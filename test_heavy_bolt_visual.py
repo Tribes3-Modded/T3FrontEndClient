@@ -27,9 +27,19 @@ local base='/Game/VFX/Weapons/BoltLauncher/Heavy/Projectile/NS_BoltLauncher_Heav
 f.one=o('NiagaraSystem '..base..'1P.NS_BoltLauncher_Heavy_Projectile_1P')
 f.three=o('NiagaraSystem '..base..'3P.NS_BoltLauncher_Heavy_Projectile_3P')
 local visualPath='/Game/Topaz/Abilities/Weapons/HeavyBoltLauncher/AV_Topaz_HeavyBoltLauncher.AV_Topaz_HeavyBoltLauncher'
+local reloadPath='NiagaraSystem /Game/VFX/Weapons/BoltLauncher/Heavy/Reload/'
+local function effect(name,socket)
+ return {ParticleSystem=o(reloadPath..name..'.'..name),SocketName={ToString=function()return socket end}}
+end
 function f.newVisual()
  local visual=o('ValDeviceAudioVisual '..visualPath)
  visual.ProjectileTrail3P=f.three
+ f.orb=effect('NS_BoltLauncher_Heavy_Bolt_Reload','EnergyBullet_Socket')
+ f.tether=effect('NS_BoltLauncher_Heavy_EnergyTether_Reload','MuzzleSocket')
+ f.other=effect('Other','MuzzleSocket')
+ visual.ReloadActions={ForEach=function(_,callback)
+  for i,action in ipairs({f.orb,f.tether,f.other})do callback(i,{get=function()return action end})end
+ end}
  local first=f.one
  return setmetatable(visual,{
   __index=function(_,key)if key=='ProjectileTrail1P'then return first end end,
@@ -55,7 +65,15 @@ class HeavyBoltTests(unittest.TestCase):
  def test_equipped_bolt_uses_world_trail_before_a_projectile_exists(self):
   f=self.fixture();f.service(f.pc,f.pawn,f.asc,16);f.service(f.pc,f.pawn,f.asc,20)
   self.assertEqual(f.visual.ProjectileTrail1P.GetAddress(f.visual.ProjectileTrail1P),f.three.GetAddress(f.three))
+  self.assertIsNone(f.orb.ParticleSystem)
+  self.assertIsNone(f.tether.ParticleSystem)
+  self.assertIsNotNone(f.other.ParticleSystem)
   self.assertEqual(f.changes,1)
+ def test_unknown_reload_action_leaves_visual_data_intact(self):
+  f=self.fixture();f.orb.SocketName=f.tether.SocketName;f.service(f.pc,f.pawn,f.asc,16)
+  self.assertIsNotNone(f.orb.ParticleSystem)
+  self.assertIsNotNone(f.tether.ParticleSystem)
+  self.assertEqual(f.changes,0)
  def test_late_loaded_and_reloaded_visual_data_is_handled(self):
   f=self.fixture();f.unloaded=True;f.service(f.pc,f.pawn,f.asc,16);self.assertEqual(f.changes,0)
   f.unloaded=False;f.service(f.pc,f.pawn,f.asc,16);self.assertEqual(f.changes,1)
