@@ -1,3 +1,9 @@
+# Heavy Bolt whiteout follow-up installed on the desktop client - 2026-11-07
+
+Rendered Rollercoaster (2026) tests reproduced the cyan whiteout while both projectile copies already used the world-space trail. Suppressing the reload orb alone also reproduced it. The combined client fix selects the original world-space trail before launch and disables the two first-person Heavy Bolt reload particle actions. The native bolt remained visible at its original 11500 cm/s initial speed. The first-person view stayed clear in two captures after a fast Fusion Mortar equip and two captures after a close-impact mortar equip.
+
+Private desktop revision `heavy-bolt-camera-safe-20261107-r1` applies only the qualified Bolt code to the installed launcher Lua. The install readback verified all 22 map fingerprints and saved a rollback copy. All 139 frontend tests and 12 paired source contracts passed. The public r9 ZIP contains the earlier stowed-trail patch. The rendered comparison and install evidence are outside Git in `verification/bolt-whiteout-reopen-20261107`.
+
 # Post-match Escape candidate - 2026-11-06
 
 The original in-map results widget owns both the final scoreboard and summary tabs. Its original `OnNavigateMenu` action requests the stock `StartMenu` when `Result` is the top route. The private player runtime adds a fallback for Escape only on that owned, visible results widget after the replicated gameplay-ended phase. It defers to the stock handler, skips other routes and ignores the Escape that just closed the original menu. It does not change the desktop launcher.
