@@ -1,3 +1,4 @@
+import json
 import tempfile
 import threading
 import unittest
@@ -229,12 +230,14 @@ class CommunityGameTest(unittest.TestCase):
             self.assertEqual(self.game.status,'stopping')
             self.assertFalse(self.game.cancellation_written)
             self.assertEqual(self.game.snapshot()['status'],'stopping')
-            self.assertTrue((self.game.current_artifacts/'stop.json').is_file())
+            stop = json.loads((self.game.current_artifacts/'stop.json').read_text())
+            self.assertTrue(stop['cancel'])
+            self.assertIn('JETPACK_INPUT_ERROR|failure after spawn', stop['reason'])
         finally:
             gate.set()
         state=self.game.wait(5)
         self.assertEqual(state['status'],'failed')
-        self.assertIn('runtime',state['error'])
+        self.assertEqual(state['error'], stop['reason'])
 
     def test_final_scoreboard_closes_only_owned_game_and_returns_to_lobby(self):
         released = threading.Event()

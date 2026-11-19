@@ -393,8 +393,9 @@ class CommunityGame:
                     phase = runtime_phase(lines, role='player' if self.role == 'public' else self.role,
                                           match_id=self.match_id, watch_id=self.watch_id)
                     if phase is not None: self.startup_phase = phase
-                    if runtime_failure(lines):
-                        self.failure_reason = self.error = 'The game client runtime reported an error.'
+                    failure = runtime_failure(lines)
+                    if failure:
+                        self.failure_reason = self.error = 'Game client runtime error. ' + failure[:512]
                         self.status = 'stopping'
                     elif self.role == 'player' and 'POST_MATCH_RETURN_READY' in lines:
                         self.scoreboard_return = self.stop_requested = True
