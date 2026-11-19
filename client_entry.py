@@ -5,7 +5,7 @@ SHA256 3baeb559c717aaad2316cdd2298e9c8e521cf373f87c358a398064dbaf8ce190.
 Source manifest SHA256 740081ed79694c486fcff871b4e5ff3329100e5f7407eaf01985d3ed4c44a009.
 """
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import json
 import os
 import re
@@ -40,6 +40,9 @@ def weather_runtime_path(root, run, package):
     if any(row['path'] == 'lua/weather.lua' for row in package['files']):
         return root / 'lua/weather.lua'
     return root / 'lua/snowblind_weather.lua'
+
+_SIGNED_SOUNDTRACK_PLAYER = None
+
 
 def write_launcher_script(binary, template):
     from client_preparation import _replace_file
@@ -293,7 +296,7 @@ def prepare_or_join(args, source, workspace, startup, stable):
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
-                        bootstrap_map=selected_bootstrap) as player_profile:
+                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as audio:
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
         print('CLIENT_PREPARATION_CONSUMED|fileCopyBytes=0|bulkHashBytes=0', flush=True)
@@ -323,6 +326,21 @@ def prepare_or_join(args, source, workspace, startup, stable):
         template = template.replace('@@GAME_CONTENT@@', json.dumps((game / 'Topaz/Content').as_posix(), ensure_ascii=False))
         settings_path = profile / 'Saved/Config/Windows/GameUserSettings.ini'
         template = template.replace('@@MUSIC_SETTINGS@@', json.dumps(settings_path.as_posix(), ensure_ascii=False))
+        if '@@MAP_SOUNDTRACK@@' in template:
+            soundtrack = 'nil'
+            soundtrack_player = _SIGNED_SOUNDTRACK_PLAYER
+            if soundtrack_player is None and any(row['path'] == 'map_soundtracks.py' for row in package['files']):
+                from map_soundtracks import soundtrack_player
+            if soundtrack_player is not None:
+                soundtrack_maps = definitions if args.public_session else (args.expected_map,)
+                maps = audio.enter_context(soundtrack_player(
+                    ROOT, run, package, soundtrack_maps, enabled=not args.headless and not args.spectate,
+                    workspace=workspace, first_map=args.expected_map))
+                if maps:
+                    keys = ','.join(f'[{json.dumps(name)}]=true' for name in maps)
+                    session = json.dumps(run.as_posix(), ensure_ascii=False)
+                    soundtrack = f'{{directory={session},maps={{{keys}}}}}'
+            template = template.replace('@@MAP_SOUNDTRACK@@', soundtrack)
         weather_module = weather_runtime_path(ROOT, run, package)
         for key, value in dict(EXPECTED=engine_command_line(argv[2:]), OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
             template = template.replace('@@' + key + '@@', json.dumps(value, ensure_ascii=False))

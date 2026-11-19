@@ -181,7 +181,7 @@ class Desktop:
         tk.Label(card,textvariable=self.phase,bg=PANEL,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x',pady=(2,8))
         maprow = tk.Frame(card,bg=PANEL);maprow.pack(fill='x')
         self.label(maprow,'MAP',9,color=ACCENT,bg=PANEL).pack(side='left',padx=(0,12))
-        self.map_options=options(LEGACY_MAPS)
+        self.map_options=sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
         self.map_combo = ttk.Combobox(maprow,textvariable=self.map_name,values=tuple(item['label'] for item in self.map_options),state='disabled')
         self.map_combo.pack(side='left',fill='x',expand=True)
         self.map_combo.bind('<<ComboboxSelected>>',lambda e:self.choose_map())
@@ -499,8 +499,8 @@ class Desktop:
             self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
             self.status.set('Unsupported server map catalog. Update the community client.')
             return
-        self.map_options=available
-        self.map_combo.configure(values=tuple(item['label'] for item in available),height=min(18,len(available)),state='readonly' if setup and leader else 'disabled')
+        self.map_options=sorted(available, key=lambda item: item['label'].casefold())
+        self.map_combo.configure(values=tuple(item['label'] for item in self.map_options),height=min(18,len(available)),state='readonly' if setup and leader else 'disabled')
         if in_room:
             if self.pending_map and self.pending_map[1] not in labels:
                 self.pending_map = None

@@ -229,7 +229,9 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.busy)
             app.render(lobby.room)
             root.update_idletasks();root.update()
-            self.assertIn('High Octane',tuple(app.map_combo['values']))
+            self.assertEqual(tuple(app.map_combo['values']),
+                             ('Damnation', 'High Octane', 'Rollercoaster', 'Scarabrae',
+                              'Snowblind (clear)', 'Stonehenge'))
             self.assertNotIn('Snowblind (weather)',tuple(app.map_combo['values']))
             app.map_name.set('High Octane');app.map_combo.event_generate('<<ComboboxSelected>>')
             end=time.monotonic()+5
@@ -250,7 +252,7 @@ class DesktopTest(unittest.TestCase):
             while app.busy and time.monotonic() < deadline:
                 root.update(); time.sleep(.02)
             app.render(lobby.room)
-            self.assertIn('New Map', app.map_combo['values'])
+            self.assertEqual(tuple(app.map_combo['values']), ('New Map', 'Stonehenge'))
             app.map_name.set('New Map')
             app.choose_map()
             while app.busy and time.monotonic() < deadline:
