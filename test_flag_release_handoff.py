@@ -32,7 +32,9 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             flag.GetOwner = function(self) return self.owner end
             flag.K2_GetActorLocation = function() return original end
             flag.world = world
-            carrier.GetWorld = function() return nil end
+            local character = object()
+            carrier.GetWorld = function(self) return self.world end
+            carrier.IsA = function(_, class) return class == character end
             parent.GetOwner = function() return carrier end
             root.GetOwner = function() return flag end
             root.GetAttachParent = function(self) return self.parent end
@@ -44,7 +46,8 @@ class FlagReleaseHandoffTests(unittest.TestCase):
                 return true
             end
             local time = 0
-            function StaticFindObject()
+            function StaticFindObject(path)
+                if path == '/Script/Valhalla.ValCharacter' then return character end
                 return {
                     GetTimeSeconds = function() return time end,
                     RebaseZeroOriginOntoLocal = function(_, actor, point)
@@ -87,9 +90,20 @@ class FlagReleaseHandoffTests(unittest.TestCase):
                 receive(true)
                 movementUpdate(context)
                 assert(writes == 1)
+                carrier.world = world
+                flag.r_HeldBy = nil
+                flag.owner = carrier
+                receive(false)
+                assert(writes == 1)
+                root.parent = nil
+                movementUpdate(context)
+                assert(writes == 1)
+                flag.owner = nil
+                movementUpdate(context)
+                assert(writes == 2)
                 assert(service.retire())
                 receive(true)
-                assert(writes == 1)
+                assert(writes == 2)
             end
         """)
         exercise(lua.execute(module))

@@ -89,6 +89,19 @@ class Desktop:
         style = ttk.Style(root)
         style.theme_use('clam')
         style.configure('TCombobox', fieldbackground='#20374a', background='#20374a', foreground=TEXT, arrowcolor=ACCENT, padding=8)
+        style.map(
+            'TCombobox',
+            fieldbackground=[('disabled', '#192c3d'), ('readonly', '#20374a')],
+            foreground=[('disabled', '#a9c1d4'), ('readonly', TEXT)],
+            selectbackground=[('readonly', '#31566c')],
+            selectforeground=[('readonly', TEXT)],
+        )
+        root.option_add('*TCombobox*Listbox.background', '#182c3d', 'widgetDefault')
+        root.option_add('*TCombobox*Listbox.foreground', TEXT, 'widgetDefault')
+        root.option_add('*TCombobox*Listbox.selectBackground', '#31566c', 'widgetDefault')
+        root.option_add('*TCombobox*Listbox.selectForeground', TEXT, 'widgetDefault')
+        root.option_add('*TCombobox.font', '{Segoe UI} 11', 'widgetDefault')
+        root.option_add('*TCombobox*Listbox.font', '{Segoe UI} 11', 'widgetDefault')
         style.configure('Live.Treeview',background='#0b1a29',fieldbackground='#0b1a29',foreground=TEXT,
                         rowheight=28,font=('Segoe UI',10))
         style.configure('Live.Treeview.Heading',background='#20374a',foreground=TEXT,font=('Segoe UI',9,'bold'))

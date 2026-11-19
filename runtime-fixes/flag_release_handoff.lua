@@ -21,6 +21,7 @@ return function(env)
   {'WorldLocation','StructProperty',8},{'ReturnValue','StructProperty',32}})
  signature('/Script/Engine.GameplayStatics:GetTimeSeconds',{{'WorldContextObject','ObjectProperty',0},{'ReturnValue','DoubleProperty',8}})
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+ local character=StaticFindObject('/Script/Valhalla.ValCharacter')
  assert(valid(statics),'flag_release_native_world_rebase_required')
  local function before_attach(context)
   local flag=context:get()
@@ -28,8 +29,15 @@ return function(env)
      or flag:HasAuthority() or not same(flag:GetWorld(),world) then return end
   scope()
   local root,holder=flag.RootComponent,flag.r_HeldBy
-  if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
-     or not valid(holder) then return end
+  if not valid(root) or not same(root:GetOwner(),flag) then return end
+  local parent=root:GetAttachParent()
+  if not valid(parent) then return end
+  if not valid(holder) then
+   -- Held state can clear before the engine processes the detach notification.
+   local carrier=parent:GetOwner()
+   if not valid(character) or not valid(carrier) or not carrier:IsA(character)
+      or not same(carrier:GetWorld(),world) then return end
+  end
   pending[flag:GetAddress()]={flag=flag,root=root,at=statics:GetTimeSeconds(world)}
  end
  local function on_movement(context)
@@ -38,10 +46,11 @@ return function(env)
   local id=flag:GetAddress()
   local release=pending[id]
   if not release then return end
+  if flag:HasAuthority() or not same(flag:GetWorld(),world)
+     or not same(flag,release.flag) or not same(flag.RootComponent,release.root)
+     or statics:GetTimeSeconds(world)-release.at>0.20 then pending[id]=nil;return end
+  if valid(release.root:GetAttachParent()) or valid(flag:GetOwner()) then return end
   pending[id]=nil
-  if not same(flag,release.flag) or not same(flag.RootComponent,release.root)
-     or valid(release.root:GetAttachParent()) or valid(flag:GetOwner())
-     or statics:GetTimeSeconds(world)-release.at>0.20 then return end
   local location=flag.ReplicatedMovement.Location
   if not bounded_vector(location) then return end
   local to=statics:RebaseZeroOriginOntoLocal(flag,{X=location.X,Y=location.Y,Z=location.Z})
