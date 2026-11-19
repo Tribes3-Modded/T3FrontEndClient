@@ -58,7 +58,7 @@ def _read_native(game_source, manifest_path):
         api.SteamAPI_Shutdown()
 
 
-def read_steam_name(game_source, manifest_path, *, timeout=12):
+def read_steam_name(game_source, manifest_path, *, timeout=30):
     env=dict(os.environ,SteamAppId='2687970',SteamGameId='2687970')
     try:
         result=subprocess.run([sys.executable,'-B',str(Path(__file__).resolve()),'--probe',
@@ -66,7 +66,9 @@ def read_steam_name(game_source, manifest_path, *, timeout=12):
                               env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',
                               timeout=timeout,creationflags=subprocess.CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired as exc:
-        raise SteamIdentityError('Steam name lookup timed out. Please check Steam and try again.') from exc
+        raise SteamIdentityError(
+            'Steam name lookup timed out. Restart Steam, sign in, then try again.'
+        ) from exc
     if len(result.stdout)>32768 or len(result.stderr)>32768:
         raise SteamIdentityError('Steam name lookup returned excessive output.')
     messages=[line[len(PREFIX):] for line in result.stdout.splitlines() if line.startswith(PREFIX)]

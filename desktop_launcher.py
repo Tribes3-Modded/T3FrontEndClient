@@ -533,11 +533,13 @@ class Desktop:
             return name,operation(name)
         def entered(value):
             name,room=value
+            self.status.set('')
             self.name.set(name)
             self.render(room)
             if not self.capabilities_loaded:
                 self.run_async(self.lobby.capabilities, self.set_capabilities)
-        self.run_async(work,entered)
+        if self.run_async(work,entered):
+            self.status.set('Reading your Steam player name…')
     def call_action(self,operation,**data):
         if operation == 'start' and self.pending_map is not None:
             self.status.set('Wait for the selected map to be confirmed.')

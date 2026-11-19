@@ -44,14 +44,16 @@ class SteamIdentityTest(unittest.TestCase):
         with patch('steam_identity.subprocess.run',return_value=response) as run:
             self.assertEqual(read_steam_name('game','manifest'),'Píløt 🚀')
             self.assertEqual(run.call_args.kwargs['env']['SteamAppId'],'2687970')
+            self.assertEqual(run.call_args.kwargs['timeout'],30)
             self.assertNotIn('SteamAPI_RestartAppIfNecessary',run.call_args.args[0])
         response=SimpleNamespace(returncode=1,stdout=PREFIX+json.dumps({'error':'Start Steam'})+'\n',stderr='')
         with patch('steam_identity.subprocess.run',return_value=response):
             with self.assertRaisesRegex(SteamIdentityError,'Start Steam'): read_steam_name('game','manifest')
 
     def test_timeout_is_bounded_and_no_name_is_invented(self):
-        with patch('steam_identity.subprocess.run',side_effect=subprocess.TimeoutExpired('helper',12)):
-            with self.assertRaisesRegex(SteamIdentityError,'timed out'): read_steam_name('game','manifest')
+        with patch('steam_identity.subprocess.run',side_effect=subprocess.TimeoutExpired('helper',30)):
+            with self.assertRaisesRegex(SteamIdentityError,'timed out.*Restart Steam'):
+                read_steam_name('game','manifest')
         with patch('steam_identity.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout='',stderr='')):
             with self.assertRaises(SteamIdentityError): read_steam_name('game','manifest')
 

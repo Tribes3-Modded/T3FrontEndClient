@@ -263,8 +263,13 @@ class DesktopTest(unittest.TestCase):
     def test_steam_name_is_readonly_and_refreshed_before_lobby_entry(self):
         root=tk.Tk();root.withdraw()
         lobby,game=FakeLobby(),FakeGame()
-        names=iter(('Initial Steam','Current Steam','Newest Steam'))
-        app=Desktop(root,lobby,lambda _:game,steam_name_loader=lambda:next(names))
+        names=iter(('Initial Steam',RuntimeError('Steam name lookup timed out.'),'Current Steam','Newest Steam'))
+        def steam_name():
+            result=next(names)
+            if isinstance(result, RuntimeError):
+                raise result
+            return result
+        app=Desktop(root,lobby,lambda _:game,steam_name_loader=steam_name)
         def wait(predicate):
             end=time.monotonic()+5
             while time.monotonic()<end:
@@ -276,8 +281,13 @@ class DesktopTest(unittest.TestCase):
             wait(lambda:not app.busy and app.name.get()=='Initial Steam')
             self.assertEqual(str(app.name_entry['state']),'readonly')
             app.create_button.invoke()
+            self.assertEqual(app.status.get(),'Reading your Steam player name…')
+            wait(lambda:not app.busy and app.status.get()=='Steam name lookup timed out.')
+            self.assertFalse(any(call[0]=='create' for call in lobby.calls))
+            app.create_button.invoke()
             wait(lambda:not app.busy and app.room is not None)
             self.assertIn(('create','Current Steam'),lobby.calls)
+            self.assertNotEqual(app.status.get(),'Reading your Steam player name…')
             app.render(None);app.code.set('abc234');app.join_button.invoke()
             wait(lambda:not app.busy and app.name.get()=='Newest Steam')
             self.assertIn(('join','ABC234','Newest Steam'),lobby.calls)
