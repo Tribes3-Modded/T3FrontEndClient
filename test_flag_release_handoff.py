@@ -19,7 +19,7 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             end
             local world, carrier, flag, parent, root = object(), object(), object(), object(), object()
             local wanted = {X = 94, Y = 0, Z = 30}
-            local original = {X = 0, Y = 0, Z = 0}
+            local position = {X = 0, Y = 0, Z = 0}
             local movement = {Location = wanted}
             flag.ReplicatedMovement, flag.RootComponent, flag.r_HeldBy = movement, root, carrier
             flag.GetClass = function()
@@ -30,7 +30,7 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             flag.GetWorld = function(self) return self.world end
             flag.HasAuthority = function(self) return self.authority end
             flag.GetOwner = function(self) return self.owner end
-            flag.K2_GetActorLocation = function() return original end
+            flag.K2_GetActorLocation = function() return position end
             flag.world = world
             local character = object()
             carrier.GetWorld = function(self) return self.world end
@@ -40,8 +40,10 @@ class FlagReleaseHandoffTests(unittest.TestCase):
             root.GetAttachParent = function(self) return self.parent end
             local writes = 0
             flag.K2_SetActorLocation = function(self, point, sweep, hit, teleport)
-                assert(self == flag and point.X == wanted.X and point.Y == wanted.Y
-                    and point.Z == wanted.Z and not sweep and teleport)
+                assert(self == flag and not sweep and teleport)
+                assert(point.X == movement.Location.X and point.Y == movement.Location.Y
+                    and point.Z == movement.Location.Z)
+                position = point
                 writes = writes + 1
                 return true
             end
@@ -100,10 +102,32 @@ class FlagReleaseHandoffTests(unittest.TestCase):
                 assert(writes == 1)
                 flag.owner = nil
                 movementUpdate(context)
-                assert(writes == 2)
+                assert(writes == 1)
+
+                -- A release that advances just a little on the first packet
+                -- still needs later positions if the engine leaves it frozen.
+                movement.Location = {X = 110, Y = 0, Z = 0}
+                movementUpdate(context)
+                assert(writes == 2 and position.X == 110)
+                movement.Location = {X = 170, Y = 0, Z = -40}
+                movementUpdate(context)
+                assert(writes == 3 and position.X == 170 and position.Z == -40)
+
+                -- Native motion has resumed. A late snapshot cannot rewind it.
+                position = {X = 185, Y = 0, Z = -43}
+                movement.Location = {X = 175, Y = 0, Z = -41}
+                movementUpdate(context)
+                assert(writes == 3 and position.X == 185)
+
+                receive(true)
+                assert(writes == 4)
+                time = time + 0.25
+                movement.Location = {X = 201, Y = 0, Z = -45}
+                movementUpdate(context)
+                assert(writes == 4 and position.X == 175)
                 assert(service.retire())
                 receive(true)
-                assert(writes == 2)
+                assert(writes == 4)
             end
         """)
         exercise(lua.execute(module))

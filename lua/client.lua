@@ -1185,7 +1185,7 @@ local function bind_post_match_escape()
 end
 
 local flagReleaseFactory=(function()
--- Initialize a detached flag proxy from its first authoritative movement update.
+-- Follow authoritative release positions until native movement takes over.
 return function(env)
  local valid,scope,signature,report=env.valid,env.scope,env.signature,env.report
  local attach='/Script/Engine.Actor:OnRep_AttachmentReplication'
@@ -1199,6 +1199,9 @@ return function(env)
   return type(v.X)=='number' and math.abs(v.X)<1e8
    and type(v.Y)=='number' and math.abs(v.Y)<1e8
    and type(v.Z)=='number' and math.abs(v.Z)<1e8
+ end
+ local function distance_squared(a,b)
+  return (a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2
  end
  signature(attach,{})
  signature(move,{})
@@ -1237,15 +1240,25 @@ return function(env)
      or not same(flag,release.flag) or not same(flag.RootComponent,release.root)
      or statics:GetTimeSeconds(world)-release.at>0.20 then pending[id]=nil;return end
   if valid(release.root:GetAttachParent()) or valid(flag:GetOwner()) then return end
-  pending[id]=nil
+  local from=flag:K2_GetActorLocation()
+  if not bounded_vector(from) then pending[id]=nil;return end
+  -- A native move away from the last sample means the normal engine path
+  -- has taken over. Never rewind it to an older position.
+  if release.last and distance_squared(from,release.last)>1 then pending[id]=nil;return end
   local location=flag.ReplicatedMovement.Location
   if not bounded_vector(location) then return end
   local to=statics:RebaseZeroOriginOntoLocal(flag,{X=location.X,Y=location.Y,Z=location.Z})
   if not bounded_vector(to) then return end
-  local from=flag:K2_GetActorLocation()
-  local distance=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2
-  if distance<1 or distance>300^2 then return end
-  if flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) and not reported then
+  local distance=distance_squared(to,from)
+  if distance>300^2 then pending[id]=nil;return end
+  if distance<1 then
+   release.last={X=from.X,Y=from.Y,Z=from.Z}
+   return
+  end
+  scope()
+  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then pending[id]=nil;return end
+  release.last={X=to.X,Y=to.Y,Z=to.Z}
+  if not reported then
    reported=true
    report('FLAG_RELEASE_POSITION_SEEDED|distanceCm='..string.format('%.1f',math.sqrt(distance)))
   end
