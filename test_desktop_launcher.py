@@ -800,6 +800,29 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    def test_application_control_block_displays_diagnostics_without_retry_hint(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby, game = FakeLobby(), FakeGame()
+        app = Desktop(root, lobby, lambda _: game)
+        try:
+            root.update_idletasks()
+            app.room = dict(lobby.room, phase='ready')
+            app.game = game
+            game.snapshot = Mock()
+            for error, expected in (
+                ('[WinError 4551] An Application Control policy has blocked this file.',
+                 'Windows App Control blocked a file (4551). Check Event Viewer for CodeIntegrity event 3077.'),
+                ('Client connection timed out.', 'Client connection timed out. Select Join game to retry.'),
+            ):
+                with self.subTest(error=error):
+                    game.snapshot.return_value = {'status': 'failed', 'error': error, 'run': None}
+                    root.after_cancel(app.poll_handle)
+                    app.poll()
+                    self.assertEqual(app.status.get(), expected)
+        finally:
+            app.close()
+
     def test_previous_preparation_failure_does_not_return_after_map_change(self):
         root = tk.Tk()
         root.withdraw()

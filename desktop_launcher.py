@@ -759,7 +759,10 @@ class Desktop:
                         self.live_status.set(state.get('progress') or {'starting':'Opening spectator view…','playing':'Watching match.','stopping':'Closing spectator view…'}[state['status']])
                 elif show_notice and state['error'] and state['error'] != self.last_game_error:
                     message = state['error']
-                    if self.room and self.room.get('phase') == 'ready' and state.get('role', 'player') == 'player':
+                    if '[WinError 4551]' in message:
+                        message = ('Windows App Control blocked a file (4551). '
+                                   'Check Event Viewer for CodeIntegrity event 3077.')
+                    elif self.room and self.room.get('phase') == 'ready' and state.get('role', 'player') == 'player':
                         message += ' Select Join game to retry.'
                     self.shown_game_error = message
                     self.status.set(message)
