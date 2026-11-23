@@ -95,6 +95,39 @@ def desktop_game_job_name(attempt):
     return 'Global\\Tribes3Starter-' + attempt
 
 
+def _retain_recovery_job(name):
+    from owned_native_session import C, EXT, K
+
+    K.GetCurrentProcess.argtypes = []
+    K.GetCurrentProcess.restype = C.wintypes.HANDLE
+    C.set_last_error(0)
+    job = K.CreateJobObjectW(None, name)
+    if not job:
+        return False
+    fresh = C.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+    limits = EXT()
+    limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (fresh and K.SetInformationJobObject(job, 9, C.byref(limits), C.sizeof(limits))
+            and K.AssignProcessToJobObject(job, K.GetCurrentProcess())):
+        K.CloseHandle(job)
+        return False
+    # The wrapper is in this Job. Windows closes its noninheritable handle when
+    # the wrapper exits, and terminates any game processes still in the Job.
+    return True
+
+
+def _recovery_job_is_gone(name):
+    from owned_native_session import C, K
+
+    K.OpenJobObjectW.argtypes = [C.wintypes.DWORD, C.wintypes.BOOL, C.wintypes.LPCWSTR]
+    K.OpenJobObjectW.restype = C.wintypes.HANDLE
+    job = K.OpenJobObjectW(0x0004, False, name)  # JOB_OBJECT_QUERY
+    if not job:
+        return C.get_last_error() == 2  # ERROR_FILE_NOT_FOUND
+    K.CloseHandle(job)
+    return False
+
+
 class StableGame:
     """A game tree whose lock is held through native Job cleanup."""
 
@@ -162,11 +195,8 @@ class StableGame:
                 return True
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             pass
-        # The recorded outer Job contained the wrapper before it was resumed, so its
-        # lifetime also covers every game process spawned by that wrapper.
         if os.name == 'nt' and desktop.get('job_name') == name:
-            from owned_native_session import named_job_is_gone
-            return named_job_is_gone(name)
+            return _recovery_job_is_gone(name)
         return False
 
     def starting(self, run, argv, desktop_job=None):
@@ -180,7 +210,7 @@ class StableGame:
                 raise ValueError('The desktop Job does not own this client process.')
             pending['desktop'] = {'path':str(desktop_job), 'pid':receipt['pid'], 'argv':receipt['argv']}
             name = self._desktop_job_name(Path(desktop_job))
-            if receipt.get('job_name') == name:
+            if os.name == 'nt' and _retain_recovery_job(name):
                 pending['desktop']['job_name'] = name
         _replace_file(self.native, lambda temporary: _write(temporary, pending))
 

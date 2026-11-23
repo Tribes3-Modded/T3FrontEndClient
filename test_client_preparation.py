@@ -221,7 +221,8 @@ class ClientPreparationTest(unittest.TestCase):
            '--workspace',str(self.workspace)]
   receipt={'argv':wrapper,'cwd':str(self.package),'pid':os.getpid(),'status':'running','assigned_suspended':True}
   path.write_text(json.dumps(receipt))
-  with self.stable() as stable:
+  from unittest.mock import patch
+  with self.stable() as stable, patch('client_preparation._retain_recovery_job', return_value=False):
    record=self.claim(self.prepare(stable=stable),stable=stable)
    stable.starting(Path(record['run']),[str(stable.game/EXECUTABLE)],path)
   with self.assertRaisesRegex(ValueError,'no confirmed cleanup'):
@@ -231,7 +232,8 @@ class ClientPreparationTest(unittest.TestCase):
  @unittest.skipUnless(os.name == 'nt', 'Windows Job objects')
  def test_named_desktop_job_recovers_a_missing_cleanup_receipt(self):
   import uuid
-  from owned_native_session import K, named_job_is_gone
+  from unittest.mock import patch
+  from owned_native_session import K
   attempt = uuid.uuid4().hex
   path = self.workspace/'direct-desktop-control'/attempt/'owner/execution.json'
   path.parent.mkdir(parents=True)
@@ -244,16 +246,17 @@ class ClientPreparationTest(unittest.TestCase):
    receipt = {'argv': wrapper, 'cwd': str(self.package), 'pid': os.getpid(), 'status': 'running',
               'assigned_suspended': True, 'job_name': name}
    path.write_text(json.dumps(receipt))
-   with self.stable() as stable:
+   with self.stable() as stable, patch('client_preparation._retain_recovery_job', return_value=True) as retain:
     record = self.claim(self.prepare(stable=stable), stable=stable)
     stable.starting(Path(record['run']), [str(stable.game/EXECUTABLE)], path)
+    retain.assert_called_once_with(name)
    path.unlink()
-   self.assertFalse(named_job_is_gone(name))
+   self.assertFalse(client_preparation._recovery_job_is_gone(name))
    with self.assertRaisesRegex(ValueError, 'no confirmed cleanup'):
     with self.stable(): self.fail('An existing Job authorized writes')
   finally:
    K.CloseHandle(job)
-  self.assertTrue(named_job_is_gone(name))
+  self.assertTrue(client_preparation._recovery_job_is_gone(name))
   with self.stable() as next_stage:
    self.assertFalse(next_stage.native.exists())
 
