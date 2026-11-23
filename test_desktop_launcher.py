@@ -859,6 +859,30 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
 
+    def test_team_headings_follow_the_live_lobby_roster(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            root.update_idletasks()
+            blue, red = lobby.room['players']
+            blue['team'], red['team'] = 'blue', 'red'
+            app.render_rosters(lobby.room)
+            self.assertTrue(app.roster_labels['blue'].cget('text').endswith('(1)'))
+            self.assertTrue(app.roster_labels['red'].cget('text').endswith('(1)'))
+            blue['team'] = 'red'
+            app.render_rosters(lobby.room)
+            self.assertTrue(app.roster_labels['blue'].cget('text').endswith('(0)'))
+            self.assertTrue(app.roster_labels['red'].cget('text').endswith('(2)'))
+            lobby.room['players'].remove(red)
+            app.render_rosters(lobby.room)
+            self.assertTrue(app.roster_labels['red'].cget('text').endswith('(1)'))
+            app.render_rosters(None)
+            self.assertTrue(app.roster_labels['red'].cget('text').endswith('(0)'))
+        finally:
+            app.close()
+
     def test_roster_refresh_preserves_selected_player_and_scroll(self):
         root=tk.Tk();root.attributes('-alpha',0);root.geometry('850x650')
         lobby,game=FakeLobby(),FakeGame()

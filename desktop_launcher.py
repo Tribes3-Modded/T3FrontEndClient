@@ -471,6 +471,7 @@ class Desktop:
             command=lambda:self.call_action('rules',retailCapturePoint=self.retail_capture_point.get()),**check_style)
         self.capture_toggle.pack(side='left')
         self.rosters = {}
+        self.roster_labels = {}
         self.roster_players = {}
         roster_frame.columnconfigure((0, 1), weight=1, uniform='teams')
         roster_frame.rowconfigure(0, weight=1)
@@ -480,7 +481,10 @@ class Desktop:
             frame = tk.Frame(roster_frame, bg=PANEL)
             frame.grid(row=1 if team is None else 0, column=col, columnspan=2 if team is None else 1,
                        sticky='nsew', padx=(0, 6) if team == 'blue' else (0, 0))
-            self.label(frame, label, 10, True, color=color, bg=PANEL).pack(anchor='w')
+            heading = self.label(frame, label, 10, True, color=color, bg=PANEL)
+            heading.pack(anchor='w')
+            if team is not None:
+                self.roster_labels[team] = heading
             roster = tk.Listbox(frame, bg='#0b1a29', fg=TEXT, selectbackground='#31566c',
                                 font=('Segoe UI', 11), relief='flat', width=1,
                                 height=1 if team is None else 4, exportselection=False)
@@ -1186,6 +1190,8 @@ class Desktop:
             offset = box.yview()[0]
             players = [p for p in self.players if (p['team'] or None) == team]
             self.roster_players[team] = players
+            if team in self.roster_labels:
+                self.roster_labels[team].configure(text=f'{TEAM_NAMES[team]} ({len(players)})')
             box.delete(0, tk.END)
             for index, player in enumerate(players):
                 box.insert(tk.END, player['name'] + ('  • leader' if player['leader'] else '')
