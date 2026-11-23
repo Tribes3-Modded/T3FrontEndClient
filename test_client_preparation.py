@@ -260,6 +260,62 @@ class ClientPreparationTest(unittest.TestCase):
   with self.stable() as next_stage:
    self.assertFalse(next_stage.native.exists())
 
+ @unittest.skipUnless(os.name == 'nt', 'Windows Job objects')
+ def test_missing_session_recovers_only_after_the_named_job_is_gone(self):
+  import uuid
+  from owned_native_session import K
+
+  attempt = uuid.uuid4().hex
+  name = client_preparation.desktop_game_job_name(attempt)
+  job = K.CreateJobObjectW(None, name)
+  self.assertTrue(job)
+  try:
+   with self.stable() as stable:
+    argv = [str(stable.game/EXECUTABLE)]
+    # The stable payload and ownership record can outlive the session directory.
+    self.assertFalse(stable.lobby.exists())
+    desktop = {
+     'path': str(self.workspace/'direct-desktop-control'/attempt/'owner/execution.json'),
+     'pid': os.getpid(),
+     'argv': [str(self.package/'python/python.exe'), '-B', '-u', str(self.package/'client.py'),
+              '--workspace', str(self.workspace)],
+     'job_name': name,
+    }
+    record = {'run': str(stable.lobby), 'argv': argv, 'desktop': desktop}
+    stable.native.write_text(json.dumps(record))
+   with self.assertRaisesRegex(ValueError, 'no confirmed cleanup'):
+    with self.stable(): self.fail('An existing Windows Job authorized writes')
+  finally:
+   K.CloseHandle(job)
+
+  with self.subTest('foreign session path'):
+   stable.native.write_text(json.dumps(dict(record, run=str(self.root/stable.lobby.name))))
+   with self.assertRaisesRegex(ValueError, 'no confirmed cleanup'):
+    with self.stable(): self.fail('A foreign session authorized writes')
+
+  with self.subTest('older reservation without named Job or terminal receipt'):
+   stable.native.write_text(json.dumps(dict(record, desktop={'path': desktop['path']})))
+   with self.assertRaisesRegex(ValueError, 'no confirmed cleanup'):
+    with self.stable(): self.fail('A legacy marker had no cleanup proof')
+
+  with self.subTest('named Job has exited'):
+   stable.native.write_text(json.dumps(record))
+   with self.stable() as next_stage:
+    self.assertFalse(next_stage.native.exists())
+
+  with self.subTest('older reservation with matching terminal desktop receipt'):
+   older = {key: value for key, value in desktop.items() if key != 'job_name'}
+   receipt = Path(older['path'])
+   receipt.parent.mkdir(parents=True)
+   receipt.write_text(json.dumps({
+    'cwd': str(self.package), 'pid': older['pid'], 'argv': older['argv'],
+    'assigned_suspended': True, 'status': 'terminal', 'job_active_processes_after_cleanup': 0,
+   }))
+   stable.native.write_text(json.dumps(dict(record, desktop=older)))
+   with self.stable() as next_stage:
+    self.assertFalse(next_stage.native.exists())
+    self.prepare(stable=next_stage)
+
  def test_exactly_one_concurrent_consumer_wins(self):
   descriptor=self.prepare();results=[];barrier=threading.Barrier(2)
   def claim():

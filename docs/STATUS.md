@@ -7,6 +7,8 @@ receipts first. If the receipts are missing after an interruption, it can
 release the reservation once Windows confirms the recorded Job is gone. A live
 Job or an inconclusive lookup keeps the reservation. Older reservations without
 a named Job still require their original cleanup receipts.
+The desktop Job evidence can release the reservation even if the previous
+session directory has gone away.
 
 The change fits the existing signed Windows update allowlist.
 

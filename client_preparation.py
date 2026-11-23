@@ -148,10 +148,16 @@ class StableGame:
             return
         try:
             pending = _read_json(self.native, 65536)
-            run = staged_session(self.workspace, pending['run'], package=self.package)
+            run = _staged_session_path(self.workspace, pending['run'], self.package)
             if pending['argv'][0] != str(self.game/EXECUTABLE):
                 raise ValueError('Unexpected pending game path.')
-            if self._native_job_empty(run, pending['argv']) or self._desktop_job_empty(pending.get('desktop')):
+            # Session metadata can be missing while the stable reservation survives.
+            # The desktop Job keeps independent ownership evidence for that case.
+            inner_done = False
+            if os.path.lexists(run):
+                staged_session(self.workspace, run, package=self.package)
+                inner_done = self._native_job_empty(run, pending['argv'])
+            if inner_done or self._desktop_job_empty(pending.get('desktop')):
                 self.native.unlink()
                 return
         except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -464,15 +470,20 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  return result
 
 
-def staged_session(workspace, path, *, package=None):
-    """Accept only an immediate, real client session directory."""
-    workspace = Path(workspace).resolve(strict=True)
+def _staged_session_path(workspace, path, package):
     run = Path(path)
     legacy = re.fullmatch(r'client-[0-9a-f]{12}', run.name)
     lobby = package is not None and run == stable_lobby_path(workspace, package)
-    if (run.parent != workspace or not (legacy or lobby)
-            or run.is_symlink() or run.is_junction()
-            or run.resolve(strict=True) != run or not run.is_dir()):
+    if run.parent != workspace or not (legacy or lobby):
+        raise ValueError('Unexpected staged client session.')
+    return run
+
+
+def staged_session(workspace, path, *, package=None):
+    """Accept only an immediate, real client session directory."""
+    workspace = Path(workspace).resolve(strict=True)
+    run = _staged_session_path(workspace, path, package)
+    if run.is_symlink() or run.is_junction() or run.resolve(strict=True) != run or not run.is_dir():
         raise ValueError('Unexpected staged client session.')
     return run
 
