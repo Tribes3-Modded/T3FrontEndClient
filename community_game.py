@@ -8,7 +8,8 @@ from pathlib import Path
 import threading
 import uuid
 
-from client_preparation import empty_client_job, logged_stage, remove_staged_game, stable_lobby_path, staged_session
+from client_preparation import (desktop_game_job_name, empty_client_job, logged_stage,
+                                remove_staged_game, stable_lobby_path, staged_session)
 from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
@@ -341,8 +342,12 @@ class CommunityGame:
         try:
             owner = artifacts / 'owner'
             env = dict(os.environ, T3_CLIENT_DESKTOP_EXECUTION=str(owner/'execution.json'))
+            job_options = {}
+            if hasattr(self.owner, 'named_job_is_gone'):
+                job_options['job_name'] = desktop_game_job_name(artifacts.name)
             result = self.owner.run_owned_job(argv, self.package, env, owner,
-                                              budget=None, cancellation_path=artifacts / 'stop.json')
+                                              budget=None, cancellation_path=artifacts / 'stop.json',
+                                              **job_options)
             empty = empty_client_job(result)
             if empty:
                 if '--prepared' in argv:

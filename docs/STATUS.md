@@ -1,3 +1,15 @@
+# Windows stable game cleanup recovery
+
+The Starter names each owned Windows game wrapper Job before the wrapper can
+launch native code. The stable game reservation records that Job's identity
+alongside its existing ownership evidence. A subsequent launch still prefers
+the terminal cleanup receipts. If they are missing after an interruption, it can
+release the reservation when Windows confirms the recorded Job is gone. A live
+Job or an inconclusive lookup keeps the reservation. Older reservations without
+a Job name still require their original cleanup receipts.
+
+This is a local source candidate.
+
 # Private-match fall damage
 
 Starter shows **Fall damage** beside **Flag indicators** when a host

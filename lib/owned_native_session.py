@@ -15,6 +15,7 @@ class EXT(C.Structure):_fields_=[('basic',LIMIT),('io',IO),('process_memory_limi
 class ACCOUNT(C.Structure):_fields_=[('user',C.c_longlong),('kernel',C.c_longlong),('period_user',C.c_longlong),('period_kernel',C.c_longlong),('page_faults',W.DWORD),('total_processes',W.DWORD),('active_processes',W.DWORD),('terminated_processes',W.DWORD)]
 class ACCOUNTIO(C.Structure):_fields_=[('basic',ACCOUNT),('io',IO)]
 K.CreateJobObjectW.argtypes=[W.LPVOID,W.LPCWSTR];K.CreateJobObjectW.restype=W.HANDLE
+K.OpenJobObjectW.argtypes=[W.DWORD,W.BOOL,W.LPCWSTR];K.OpenJobObjectW.restype=W.HANDLE
 K.SetInformationJobObject.argtypes=[W.HANDLE,W.INT,W.LPVOID,W.DWORD];K.SetInformationJobObject.restype=W.BOOL
 K.QueryInformationJobObject.argtypes=[W.HANDLE,W.INT,W.LPVOID,W.DWORD,W.LPVOID];K.QueryInformationJobObject.restype=W.BOOL
 K.AssignProcessToJobObject.argtypes=[W.HANDLE,W.HANDLE];K.AssignProcessToJobObject.restype=W.BOOL
@@ -28,9 +29,26 @@ K.TerminateJobObject.argtypes=[W.HANDLE,W.UINT];K.TerminateJobObject.restype=W.B
 K.CloseHandle.argtypes=[W.HANDLE];K.CloseHandle.restype=W.BOOL
 def require(value):
     if not value:raise C.WinError(C.get_last_error())
-def run_owned_job(argv,cwd,env,artifact,budget,cancellation_path=None):
-    artifact=Path(artifact);artifact.mkdir(exist_ok=False);log=artifact/'stdout.log';record={'argv':argv,'cwd':str(cwd),'budget_seconds':budget,'ownership':'Original process handle plus private unnamed Job; child assigned suspended before any code executes; Job kill-on-close covers descendants.','status':'preparing'}
-    job=K.CreateJobObjectW(None,None);require(job);pi=PI();out=None;stdin=None;start=time.monotonic();assigned=False
+def named_job_is_gone(name):
+    # Query only. Access denied or any other ambiguous error cannot release the reservation.
+    job = K.OpenJobObjectW(0x0004, False, name)  # JOB_OBJECT_QUERY
+    if not job:
+        return C.get_last_error() == 2  # ERROR_FILE_NOT_FOUND
+    K.CloseHandle(job)
+    return False
+
+
+def run_owned_job(argv,cwd,env,artifact,budget,cancellation_path=None,*,job_name=None):
+    artifact=Path(artifact);artifact.mkdir(exist_ok=False);log=artifact/'stdout.log';record={'argv':argv,'cwd':str(cwd),'budget_seconds':budget,'ownership':'Original process handle plus private Job; child assigned suspended before any code executes; Job kill-on-close covers descendants.','status':'preparing'}
+    C.set_last_error(0)
+    job=K.CreateJobObjectW(None,job_name)
+    require(job)
+    if job_name is not None:
+        if C.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            K.CloseHandle(job)
+            raise FileExistsError('The desktop game Job name is already in use.')
+        record['job_name'] = job_name
+    pi=PI();out=None;stdin=None;start=time.monotonic();assigned=False
     def save():(artifact/'execution.json').write_text(json.dumps(record,indent=2)+'\n')
     try:
         limits=EXT();limits.basic.flags=0x2000;require(K.SetInformationJobObject(job,9,C.byref(limits),C.sizeof(limits)))

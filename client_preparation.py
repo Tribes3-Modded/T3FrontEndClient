@@ -88,6 +88,13 @@ def stable_lobby_path(workspace, package):
     return Path(workspace) / ('lobby-install-' + _installation_key(package))
 
 
+def desktop_game_job_name(attempt):
+    # A global name lets a later Starter session find the same Job across Windows logons.
+    if not re.fullmatch(r'[0-9a-f]{32}', attempt):
+        raise ValueError('Unexpected desktop Job attempt.')
+    return 'Global\\Tribes3Starter-' + attempt
+
+
 class StableGame:
     """A game tree whose lock is held through native Job cleanup."""
 
@@ -125,13 +132,16 @@ class StableGame:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
-    def _desktop_job(self, path):
+    def _desktop_job_name(self, path):
         attempt = path.parent.parent
         control = attempt.parent
         if (path.name != 'execution.json' or path.parent.name != 'owner'
-                or control.parent != self.workspace or control.name not in ('desktop-control','direct-desktop-control')
-                or not re.fullmatch(r'[0-9a-f]{32}', attempt.name)):
+                or control.parent != self.workspace or control.name not in ('desktop-control','direct-desktop-control')):
             raise ValueError('Unexpected desktop Job location.')
+        return desktop_game_job_name(attempt.name)
+
+    def _desktop_job(self, path):
+        self._desktop_job_name(path)
         receipt = _read_json(path,65536)
         argv = receipt['argv']
         if (Path(receipt['cwd']) != self.package or Path(argv[0]) != self.package/'python/python.exe'
@@ -144,8 +154,20 @@ class StableGame:
     def _desktop_job_empty(self, desktop):
         if desktop is None:
             return False
-        receipt = self._desktop_job(Path(desktop['path']))
-        return receipt['pid'] == desktop['pid'] and receipt['argv'] == desktop['argv'] and _terminal_job_empty(receipt)
+        path = Path(desktop['path'])
+        name = self._desktop_job_name(path)
+        try:
+            receipt = self._desktop_job(path)
+            if receipt['pid'] == desktop['pid'] and receipt['argv'] == desktop['argv'] and _terminal_job_empty(receipt):
+                return True
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            pass
+        # The recorded outer Job contained the wrapper before it was resumed, so its
+        # lifetime also covers every game process spawned by that wrapper.
+        if os.name == 'nt' and desktop.get('job_name') == name:
+            from owned_native_session import named_job_is_gone
+            return named_job_is_gone(name)
+        return False
 
     def starting(self, run, argv, desktop_job=None):
         staged_session(self.workspace, run, package=self.package)
@@ -157,6 +179,9 @@ class StableGame:
             if receipt['pid'] != os.getpid() or receipt['status'] != 'running':
                 raise ValueError('The desktop Job does not own this client process.')
             pending['desktop'] = {'path':str(desktop_job), 'pid':receipt['pid'], 'argv':receipt['argv']}
+            name = self._desktop_job_name(Path(desktop_job))
+            if receipt.get('job_name') == name:
+                pending['desktop']['job_name'] = name
         _replace_file(self.native, lambda temporary: _write(temporary, pending))
 
 
