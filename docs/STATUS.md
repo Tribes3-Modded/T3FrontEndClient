@@ -1,3 +1,10 @@
+# Maps download footer
+
+The Maps tab keeps download actions and status in one footer. Cancellation
+controls only appear while the queue is active. Empty status rows stay hidden,
+and selected maps that are still being checked show that state instead of a
+zero download estimate.
+
 # Public CTF team selection and the Maps tab
 
 Public CTF shows player names and live counts by team. Auto Balance picks a

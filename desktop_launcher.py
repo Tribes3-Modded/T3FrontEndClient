@@ -1215,28 +1215,43 @@ class Desktop:
         self.map_index_busy = False
         self.map_state_busy = False
         self.map_state_version = None
-        buttons = tk.Frame(panel, bg=BG)
-        buttons.pack(fill='x')
+        footer = tk.Frame(panel, bg=PANEL, padx=12, pady=8)
+        footer.pack(fill='x')
+        footer.grid_columnconfigure(0, weight=1)
+        buttons = tk.Frame(footer, bg=PANEL)
+        buttons.grid(row=0, column=0, sticky='ew')
         self.map_download = self.button(buttons, 'Download selected', self.queue_selected_maps)
         self.map_download.pack(side='left', padx=(0, 8))
         self.map_remove = self.button(buttons, 'Remove download', self.remove_map_download, False)
         self.map_remove.pack(side='left', padx=(0, 8))
         self.map_refresh = self.button(buttons, 'Refresh', self.refresh_maps, False)
         self.map_refresh.pack(side='left')
-        queue_controls = tk.Frame(panel, bg=BG)
-        queue_controls.pack(fill='x', pady=(5, 0))
-        self.map_cancel_selected = self.button(queue_controls, 'Cancel selected', self.cancel_selected_maps, False)
-        self.map_cancel_all = self.button(queue_controls, 'Cancel all', self.cancel_all_maps, False)
-        self.map_cancel_selected.pack(side='left', padx=(0,8))
-        self.map_cancel_all.pack(side='left')
+
         self.map_selection_notice = tk.StringVar()
         self.map_queue_notice = tk.StringVar()
-        for variable in (self.map_selection_notice, self.map_queue_notice):
-            tk.Label(panel, textvariable=variable, bg=BG, fg=MUTED, wraplength=530,
-                     anchor='w', justify='left').pack(fill='x', pady=(5, 0))
         self.maps_notice = tk.StringVar()
-        tk.Label(panel, textvariable=self.maps_notice, bg=BG, fg=MUTED, wraplength=530,
-                 anchor='w', justify='left').pack(fill='x', pady=(10, 0))
+        for index, notice in enumerate((self.map_selection_notice, self.map_queue_notice, self.maps_notice), 1):
+            status = tk.Frame(footer, bg=PANEL)
+            status.grid(row=index, column=0, sticky='ew', pady=(6, 0))
+            if notice is self.map_queue_notice:
+                self.map_queue_controls = tk.Frame(status, bg=PANEL)
+                self.map_cancel_selected = self.button(
+                    self.map_queue_controls, 'Cancel selected', self.cancel_selected_maps, False)
+                self.map_cancel_all = self.button(self.map_queue_controls, 'Cancel all', self.cancel_all_maps, False)
+                self.map_cancel_selected.pack(side='left', padx=(0, 8))
+                self.map_cancel_all.pack(side='left')
+            tk.Label(status, textvariable=notice, bg=PANEL, fg=MUTED, anchor='w', justify='left',
+                     wraplength=260 if notice is self.map_queue_notice else 480).pack(
+                         side='left', fill='x', expand=True)
+
+            def update_status(*_, value=notice, row=status):
+                if value.get():
+                    row.grid()
+                else:
+                    row.grid_remove()
+
+            notice.trace_add('write', update_status)
+            update_status()
 
     def select_all_maps(self, _event=None):
         self.maps_table.selection_set(self.maps_table.get_children())
@@ -1272,9 +1287,22 @@ class Desktop:
         queued = self.queued_map_ids()
         downloadable = [row for row in rows if row['state'] in ('Not downloaded', 'Update available')]
         new = [row for row in downloadable if row['id'] not in queued]
-        total = sum(row['bytes'] for row in downloadable)
-        self.map_selection_notice.set(f'{len(rows)} selected · up to {total/1024**2:,.1f} MiB to download'
-                                      if rows else '')
+        checking = sum(row['state'] == 'Checking…' for row in rows)
+        summary = ''
+        if rows:
+            summary = f'{len(rows)} selected'
+            if new:
+                total = sum(row['bytes'] for row in new)
+                summary += f' · {len(new)} to download'
+                if total:
+                    summary += f' · up to {total/1024**2:,.1f} MiB'
+            if checking:
+                summary += f' · Checking {checking}'
+            elif queued.intersection(selected):
+                summary += ' · Already in queue'
+            elif not new:
+                summary += ' · No download needed'
+        self.map_selection_notice.set(summary)
         enabled = self.map_sync.session_enabled
         idle_game = self.game_status in ('idle', 'stopped', 'finished', 'failed')
         removable = (len(rows) == 1 and rows[0]['removable'] and rows[0]['id'] not in queued)
@@ -1284,6 +1312,11 @@ class Desktop:
                                   and not self.controls_busy else 'disabled')
         self.map_cancel_selected.configure(state='normal' if queued.intersection(selected) else 'disabled')
         self.map_cancel_all.configure(state='normal' if queued else 'disabled')
+        if queued:
+            if not self.map_queue_controls.winfo_manager():
+                self.map_queue_controls.pack(side='right', padx=(8, 0))
+        else:
+            self.map_queue_controls.pack_forget()
         self.render_map_queue_progress()
 
     def render_map_queue_progress(self):

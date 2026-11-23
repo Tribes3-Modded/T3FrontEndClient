@@ -266,6 +266,14 @@ class DesktopTest(unittest.TestCase):
             app.show_panel('maps')
             wait(lambda: len(app.map_rows)==3 and app.map_rows['First']['state']=='Not downloaded')
             self.assertEqual(str(app.maps_table.cget('selectmode')), 'extended')
+            self.assertFalse(app.map_queue_controls.winfo_manager())
+            checking = [dict(row, state='Checking…', removable=False) for row in metadata]
+            app.render_map_rows(checking)
+            app.maps_table.selection_set('First')
+            app.render_map_controls()
+            self.assertEqual(app.map_selection_notice.get(), '1 selected · Checking 1')
+            self.assertEqual(app.map_download.cget('state'), 'disabled')
+            app.render_map_rows(sync.local_maps(metadata))
             app.select_all_maps()
             app.sort_maps('size')
             self.assertEqual(app.maps_table.get_children(), ('Installed', 'First', 'Second'))
@@ -276,6 +284,8 @@ class DesktopTest(unittest.TestCase):
             self.assertTrue(started.wait(2))
             self.assertEqual(sync.sync_map.call_args.args[0], 'Second')
             wait(lambda: '1/4 files' in app.map_queue_notice.get())
+            self.assertEqual(app.map_queue_controls.winfo_manager(), 'pack')
+            self.assertIn('Already in queue', app.map_selection_notice.get())
 
             app.maps_table.selection_set('First')
             app.cancel_selected_maps()
