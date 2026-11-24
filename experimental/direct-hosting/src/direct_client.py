@@ -1579,14 +1579,20 @@ def load_server_directory(root, local):
     return None
 
 
-def choose_directory_connection(directory, local, row, browser, *, replace=False):
+def choose_directory_connection(directory, local, row, browser, *, replace=False, intent=None, current=None):
     from tkinter import filedialog
     from server_directory import DirectoryError
 
     profile = local/'directory-invitations'/(row['server_id']+'.json') if row is not None else None
     saved = profile is not None and profile.exists()
-    auto_register = row is not None and not replace and not saved and 'open_registration' in row
-    if auto_register:
+    matching = None
+    if current is not None and row is not None and not replace:
+        try:
+            matching = invitation_for_server(row, current)
+        except ValueError:
+            pass
+    auto_register = row is not None and not replace and not saved and not intent and not matching and 'open_registration' in row
+    if auto_register or matching:
         candidate = None
     elif saved and not replace:
         candidate = profile
@@ -1605,7 +1611,7 @@ def choose_directory_connection(directory, local, row, browser, *, replace=False
             if auto_register:
                 connection = public_directory_connection(row, local)
             else:
-                invitation = read_json(candidate, 16384)
+                invitation = matching if matching else read_json(candidate, 16384)
                 connection = (invitation_for_server(row, invitation) if row is not None
                               else validate_player_invitation(invitation))
                 if 'enrollment_token' in connection:
@@ -1615,6 +1621,9 @@ def choose_directory_connection(directory, local, row, browser, *, replace=False
                     caps = client.capabilities()
                     if not caps.get('gameClientReady'):
                         raise DirectoryError('This server does not support the current game client.')
+                    if intent and (caps.get('publicOnly') or not caps.get(
+                            'spectateEnabled' if intent[1] == 'spectate' else 'privateLobbyAdmission')):
+                        raise DirectoryError('Use an invitation with access to this match.')
                 finally:
                     client.close()
                 if profile is not None:
@@ -1625,7 +1634,7 @@ def choose_directory_connection(directory, local, row, browser, *, replace=False
                     directory.connected(row['server_id'])
                 except OSError:
                     logging.getLogger(__name__).warning('Could not save directory connection history.')
-            return connection
+            return (connection, intent) if intent else connection
         except CommunityError as exc:
             raise DirectoryError(str(exc)) from exc
 
@@ -1653,7 +1662,7 @@ def browse_for_server(window, directory, local, *, on_ready=None):
     return chosen
 
 
-def add_server_directory(gui, directory, local, on_connected):
+def add_server_directory(gui, directory, local, on_connected, current=None):
     from server_browser import ServerBrowserWindow
 
     browser = None
@@ -1673,9 +1682,10 @@ def add_server_directory(gui, directory, local, on_connected):
             browser.window.lift()
             return
 
-        def select(row, view, *, replace=False):
+        def select(row, view, *, replace=False, intent=None):
             if can_change_host():
-                choose_directory_connection(directory, local, row, view, replace=replace)
+                choose_directory_connection(directory, local, row, view, replace=replace, intent=intent,
+                                            current=current if current is not None and not gui.lobby.public_only else None)
             else:
                 view.status.set(message)
 
@@ -1714,6 +1724,9 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     chooser=tk.Tk();chooser.withdraw()
     lobby = source = None
+    match_intent = None
+    if isinstance(selected, tuple):
+        selected, match_intent = selected
     directory = load_server_directory(root, local)
     try:
         try:
@@ -1754,6 +1767,7 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
             on_ready()
         return
     class DirectDesktop(Desktop):
+        directory_match = match_intent
         public_panel = None
         armor_panel = None
 
@@ -1784,6 +1798,21 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
                     self.public_panel.panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
                     return
             super().show_panel(name)
+
+        def render_live_matches(self, matches):
+            super().render_live_matches(matches)
+            if self.directory_match is None:
+                return
+            match_id, operation = self.directory_match
+            self.directory_match = None
+            row = self.live_targets.get(match_id)
+            if row is None or not row.get('canSpectate' if operation == 'spectate' else 'canJoin'):
+                self.live_status.set('The host is no longer admitting players for that action.')
+                return
+            self.live_list.selection_set(match_id)
+            self.live_list.see(match_id)
+            self.render_live_controls()
+            self.root.after_idle(self.spectate_selected if operation == 'spectate' else self.join_live_selected)
 
         def refresh_voice_notice(self):
             enabled = lobby.proximity_enabled.is_set()
@@ -1855,7 +1884,7 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
             gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
                                          weapon_directory=weapon_directory or local/'weapon-library')
         if directory is not None:
-            add_server_directory(gui, directory, local, chosen.append)
+            add_server_directory(gui, directory, local, chosen.append, connection)
         if gui.settings_nav is not None:
             gui.settings_nav.pack_forget()
             gui.settings_nav.pack(fill='x', padx=18, pady=(6, 0))
@@ -1881,7 +1910,10 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
         if on_ready is not None:
             window.update_idletasks()
             on_ready()
-        window.after_idle(gui.show_connection_info_once)
+        if match_intent:
+            window.after_idle(lambda: gui.show_panel('live'))
+        else:
+            window.after_idle(gui.show_connection_info_once)
         window.mainloop()
     finally:
         lobby.close()

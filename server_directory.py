@@ -25,6 +25,8 @@ MAX_GROUPS = 16
 MAX_REVOKED = 512
 MODULUS_BYTES = (256, 384, 512)
 HEX_ID = re.compile(r'[a-f0-9]{64}')
+MATCH_ID = re.compile(r'[a-f0-9]{32}')
+MAX_LISTED_MATCHES = 10
 DNS_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 DNS_NAME = re.compile(rf'(?:{DNS_LABEL}\.)+[a-z](?:[a-z0-9-]{{0,61}}[a-z0-9])?')
 
@@ -234,17 +236,38 @@ def verify_membership(document, group, server_id, now):
     return verify(document, 'membership', group['key'])
 
 
+def verify_matches(rows):
+    if not isinstance(rows, list) or len(rows) > MAX_LISTED_MATCHES:
+        raise DirectoryError('Invalid regional match list.')
+    seen = set()
+    for row in rows:
+        _fields(row, ('id', 'map', 'players', 'max_players', 'spectators', 'can_join', 'can_spectate'))
+        ident = row['id']
+        if not isinstance(ident, str) or MATCH_ID.fullmatch(ident) is None or ident in seen:
+            raise DirectoryError('Invalid regional match identity.')
+        seen.add(ident)
+        _label(row['map'], 72)
+        _integer(row['max_players'], 1, 24)
+        _integer(row['players'], 0, row['max_players'])
+        _integer(row['spectators'], 0, 128)
+        if type(row['can_join']) is not bool or type(row['can_spectate']) is not bool:
+            raise DirectoryError('Invalid regional match availability.')
+    return rows
+
+
 def verify_heartbeat(document, now, *, stale=0):
     payload = _envelope(document)
     required = {'format', 'server_id', 'key', 'name', 'region', 'hostname', 'address', 'port', 'protocol',
                 'version', 'mode', 'map', 'game_type', 'players', 'max_players', 'spectators', 'locked',
                 'memberships', 'issued_at', 'expires_at'}
-    if not required <= payload.keys() <= required | {'open_registration'}:
+    if not required <= payload.keys() <= required | {'open_registration', 'matches'}:
         raise DirectoryError('Invalid directory heartbeat fields.')
     if 'open_registration' in payload:
         registration = payload['open_registration']
         _fields(registration, ('udp_port',))
         _integer(registration['udp_port'], 1024, 65535)
+    if 'matches' in payload:
+        verify_matches(payload['matches'])
     if len(canonical(document)) > MAX_HEARTBEAT:
         raise DirectoryError('Directory heartbeat is too large.')
     _integer(payload['format'], VERSION, VERSION)

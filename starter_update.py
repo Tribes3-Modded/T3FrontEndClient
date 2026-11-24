@@ -112,6 +112,11 @@ class DirectRedirect(HTTPRedirectHandler):
 
 
 def direct_update_authority(root):
+    coordinator = root / 'coordinator.txt'
+    if coordinator.is_file():
+        from server_directory import master_url
+        endpoint = master_url(coordinator.read_text(encoding='ascii').strip())
+        return endpoint.removeprefix('https://')
     group = root / 'group-invitation.json'
     saved = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter/connection.json'
     with (group if group.exists() else saved).open('rb') as stream:

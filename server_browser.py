@@ -145,7 +145,9 @@ class ServerBrowserWindow:
         self.pending = set()
         self.pings = {}
         self.targets = {}
+        self.match_view = tk.BooleanVar()
         self.sort_key, self.descending = 'name', False
+        self.refresh_at = 0
         self.window = tk.Toplevel(parent, background=BG)
         self.window.title('Community servers')
         self.window.geometry('1060x510')
@@ -161,6 +163,9 @@ class ServerBrowserWindow:
         self.region.pack(side='left', padx=(0, 12))
         self.region.bind('<<ComboboxSelected>>', lambda _event: self.render())
         self.region.set('All regions')
+        tk.Checkbutton(filters, text='Live matches', variable=self.match_view, command=self.render,
+                       bg=PANEL, fg=TEXT, selectcolor=BG, activebackground=PANEL,
+                       activeforeground=TEXT).pack(side='left', padx=(0, 12))
         self.flags = {}
         for key, label in (('full', 'Hide full'), ('locked', 'Hide locked'), ('incompatible', 'Compatible only'),
                            ('favourites', 'Favourites'), ('recent', 'History')):
@@ -187,6 +192,8 @@ class ServerBrowserWindow:
         self.join_button = tk.Button(actions, text='Connect', command=self.join,
                                      bg=ACCENT, fg=BG, relief='flat', padx=14, pady=6)
         self.join_button.pack(side='left', padx=(0, 8))
+        self.watch_button = ttk.Button(actions, text='Spectate', command=lambda: self.join(watch=True))
+        self.watch_button.pack(side='left', padx=(0, 8))
         self.invitation_button = ttk.Button(actions, text='Replace invitation', command=lambda: self.join(replace=True))
         self.invitation_button.pack(side='left', padx=(0, 8))
         self.open_invitation_button = ttk.Button(actions, text='Open invitation…', command=self.open_invitation)
@@ -221,7 +228,9 @@ class ServerBrowserWindow:
 
     def refresh(self):
         if 'refresh' not in self.pending:
-            self.status.set('Refreshing. Saved servers remain visible.')
+            self.refresh_at = self.directory.clock() + 18
+            if not self.directory.rows():
+                self.status.set('Refreshing. Saved servers remain visible.')
             self.submit('refresh', self.directory.refresh)
 
     def selected(self):
@@ -232,20 +241,31 @@ class ServerBrowserWindow:
         row = self.selected()
         usable = bool(row and row['live_until'] > self.directory.clock())
         can_connect = bool(usable and row['compatible'] and 'connect' not in self.pending)
-        for button in (self.join_button, self.invitation_button):
-            button.configure(state='normal' if can_connect else 'disabled')
+        match = row.get('match') if row else None
+        self.invitation_button.configure(state='normal' if can_connect else 'disabled')
+        self.join_button.configure(text='Join match' if self.match_view.get() else 'Connect',
+            state='normal' if can_connect and (match is None or match['can_join']) else 'disabled')
+        self.watch_button.configure(
+            state='normal' if can_connect and match and match['can_spectate'] else 'disabled')
         self.open_invitation_button.configure(state='disabled' if 'connect' in self.pending else 'normal')
         self.ping_button.configure(state='normal' if usable and 'ping' not in self.pending else 'disabled')
         self.favourite_button.configure(state='normal' if row else 'disabled',
             text='Remove favourite' if row and row['favourite'] else 'Favourite')
         self.refresh_button.configure(state='disabled' if 'refresh' in self.pending else 'normal')
 
-    def join(self, *, replace=False):
+    def join(self, *, replace=False, watch=False):
         row = self.selected()
         if 'connect' in self.pending:
             return
         if row and row['live_until'] > self.directory.clock() and row['compatible']:
-            self.connect(row, self, replace=replace)
+            match = row.get('match')
+            if match and not match['can_spectate' if watch else 'can_join'] and not replace:
+                self.status.set('This match is no longer accepting that action.')
+                return
+            if match and not replace:
+                self.connect(row, self, intent=(match['id'], 'spectate' if watch else 'join'))
+            else:
+                self.connect(row, self, replace=replace)
         elif row:
             self.status.set('Refresh to verify that this server is still available.')
 
@@ -282,16 +302,32 @@ class ServerBrowserWindow:
         if region not in regions:
             region = ''
             self.region.set('All regions')
-        rows = filter_rows(rows, region=region, **{key: value.get() for key, value in self.flags.items()})
-        self.targets = {row['server_id']: row for row in rows}
+        filters = {key: value.get() for key, value in self.flags.items()}
+        if self.match_view.get():
+            filters.update(full=False, locked=False)
+        rows = filter_rows(rows, region=region, **filters)
+        if self.match_view.get():
+            rows = [dict(host, match=match, map=match['map'], players=match['players'],
+                         max_players=match['max_players'], locked=not match['can_join'])
+                    for host in rows if host['live'] for match in host.get('matches', [])
+                    if (not self.flags['full'].get() or match['players'] < match['max_players'])
+                    and (not self.flags['locked'].get() or match['can_join'])]
+        for row in rows:
+            row['display_id'] = row['server_id'] + ('/' + row['match']['id'] if 'match' in row else '')
+        self.targets = {row['display_id']: row for row in rows}
         for key,title in self.columns.items():
             direction = ('  ↓' if self.descending else '  ↑') if key == self.sort_key else ''
             self.table.heading(key, text=title + direction, command=lambda item=key: self.sort(item))
         for row in rows:
             row['ping'] = self.pings.get(row['server_id'])
             row['badge'] = ', '.join(badge['name'] for badge in row['badges'])
-            row['access'] = ('Locked' if row['locked'] else 'Public CTF'
-                             if 'open_registration' in row else 'Invitation')
+            if 'match' in row:
+                match = row['match']
+                row['access'] = (f'{match["spectators"]} watching' if match['can_spectate']
+                                 else 'Invitation' if match['can_join'] else 'Closed')
+            else:
+                row['access'] = ('Locked' if row['locked'] else 'Public CTF'
+                                 if 'open_registration' in row else 'Invitation')
         known = [row for row in rows if row.get(self.sort_key) is not None]
         known.sort(key=lambda row: row[self.sort_key].casefold() if isinstance(row[self.sort_key], str)
                    else row[self.sort_key], reverse=self.descending)
@@ -301,7 +337,7 @@ class ServerBrowserWindow:
         for row in (*known, *(row for row in rows if row.get(self.sort_key) is None)):
             count = f'{row["players"]} / {row["max_players"]}' if row['live'] else 'Cached'
             version = row['version'] if row['compatible'] else row['version'] + ' · incompatible'
-            self.table.insert('', 'end', iid=row['server_id'], values=(
+            self.table.insert('', 'end', iid=row['display_id'], values=(
                 ('★ ' if row['favourite'] else '') + row['name'], row['region'], row['map'], count,
                 f'{row["ping"]} ms' if row['ping'] is not None else '—', row['mode'].title(),
                 row['access'], version, row['badge'] or '—'))
@@ -334,6 +370,9 @@ class ServerBrowserWindow:
                 self.render()
         except queue.Empty:
             pass
-        if self.directory.clock() >= self.next_expiration:
+        now = self.directory.clock()
+        if now >= self.refresh_at:
+            self.refresh()
+        if now >= self.next_expiration:
             self.render()
         self.poll_handle = self.window.after(120, self.poll)
