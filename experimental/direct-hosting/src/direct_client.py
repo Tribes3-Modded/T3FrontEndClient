@@ -1579,7 +1579,7 @@ def load_server_directory(root, local):
     return None
 
 
-def choose_directory_connection(directory, local, row, browser, *, replace=False, intent=None, current=None):
+def choose_directory_connection(directory, local, row, browser, *, replace=False, intent=None, current=None, authorize=None):
     from tkinter import filedialog
     from server_directory import DirectoryError
 
@@ -1591,8 +1591,11 @@ def choose_directory_connection(directory, local, row, browser, *, replace=False
             matching = invitation_for_server(row, current)
         except ValueError:
             pass
-    auto_register = row is not None and not replace and not saved and not intent and not matching and 'open_registration' in row
-    if auto_register or matching:
+    automatic = (row is not None and authorize is not None and not replace and not saved and not matching
+                 and 'private_enrollment' in row)
+    auto_register = (row is not None and not replace and not saved and not intent and not matching and not automatic
+                     and 'open_registration' in row)
+    if auto_register or automatic or matching:
         candidate = None
     elif saved and not replace:
         candidate = profile
@@ -1611,11 +1614,14 @@ def choose_directory_connection(directory, local, row, browser, *, replace=False
             if auto_register:
                 connection = public_directory_connection(row, local)
             else:
-                invitation = matching if matching else read_json(candidate, 16384)
-                connection = (invitation_for_server(row, invitation) if row is not None
-                              else validate_player_invitation(invitation))
-                if 'enrollment_token' in connection:
-                    connection = enroll_group_connection(connection, local)
+                if automatic:
+                    connection = authorize(row)
+                else:
+                    invitation = matching if matching else read_json(candidate, 16384)
+                    connection = (invitation_for_server(row, invitation) if row is not None
+                                  else validate_player_invitation(invitation))
+                    if 'enrollment_token' in connection:
+                        connection = enroll_group_connection(connection, local)
                 client = DirectClient(connection)
                 try:
                     caps = client.capabilities()
@@ -1638,7 +1644,7 @@ def choose_directory_connection(directory, local, row, browser, *, replace=False
         except CommunityError as exc:
             raise DirectoryError(str(exc)) from exc
 
-    browser.status.set('Registering for Public CTF…' if auto_register else 'Checking the invitation and server…')
+    browser.status.set('Connecting to the host…' if (auto_register or automatic) else 'Checking the invitation and server…')
     browser.submit('connect', check)
 
 
@@ -1662,11 +1668,17 @@ def browse_for_server(window, directory, local, *, on_ready=None):
     return chosen
 
 
-def add_server_directory(gui, directory, local, on_connected, current=None):
+def add_server_directory(gui, directory, local, on_connected, current=None, *, root=None):
     from server_browser import ServerBrowserWindow
 
     browser = None
     message = 'Leave the current lobby or game before changing servers.'
+    auto_access = root is not None and (root/'coordinator.txt').is_file()
+
+    def authorize(row):
+        from regional_player_access import authorize_host, coordinator_connection
+        primary = coordinator_connection(root,local,current,validate_connection,group_connection)
+        return authorize_host(row,local,primary=primary,client_factory=DirectClient,validate=validate_connection)
 
     def can_change_host():
         if gui.closing or gui.room or gui.watch_id or gui.controls_busy:
@@ -1685,7 +1697,8 @@ def add_server_directory(gui, directory, local, on_connected, current=None):
         def select(row, view, *, replace=False, intent=None):
             if can_change_host():
                 choose_directory_connection(directory, local, row, view, replace=replace, intent=intent,
-                                            current=current if current is not None and not gui.lobby.public_only else None)
+                                            current=current if current is not None and not gui.lobby.public_only else None,
+                                            authorize=authorize if auto_access else None)
             else:
                 view.status.set(message)
 
@@ -1700,7 +1713,21 @@ def add_server_directory(gui, directory, local, on_connected, current=None):
 
         browser = ServerBrowserWindow(gui.root, directory, connect=select, on_connected=connected)
 
-    gui.button(gui.sidebar, 'Community servers', show_directory, False).pack(fill='x', padx=18, pady=(6, 0))
+    if current is None or gui.lobby.public_only:
+        gui.button(gui.sidebar, 'Community servers', show_directory, False).pack(fill='x', padx=18, pady=(6, 0))
+        return
+    from regional_lobby_hosts import HostChoice, install_picker
+
+    def probe(host):
+        connection = host.connection or authorize(host.row)
+        client = DirectClient(connection)
+        try:
+            return HostChoice(host.label,connection,host.row),client.capabilities()
+        finally:
+            client.close()
+
+    install_picker(gui,directory,local,current,on_connected,invitation_for_server,probe,can_change_host,
+                   show_directory,auto_access=auto_access)
 
 
 def main(root=ROOT, *, on_ready=None, weapon_directory=None):
@@ -1724,9 +1751,14 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     chooser=tk.Tk();chooser.withdraw()
     lobby = source = None
-    match_intent = None
+    from regional_lobby_hosts import CreateLobby, resume_create
+    match_intent = create_intent = None
     if isinstance(selected, tuple):
-        selected, match_intent = selected
+        selected, intent = selected
+        if isinstance(intent, CreateLobby):
+            create_intent = intent
+        else:
+            match_intent = intent
     directory = load_server_directory(root, local)
     try:
         try:
@@ -1884,7 +1916,7 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
             gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
                                          weapon_directory=weapon_directory or local/'weapon-library')
         if directory is not None:
-            add_server_directory(gui, directory, local, chosen.append, connection)
+            add_server_directory(gui, directory, local, chosen.append, connection, root=root)
         if gui.settings_nav is not None:
             gui.settings_nav.pack_forget()
             gui.settings_nav.pack(fill='x', padx=18, pady=(6, 0))
@@ -1910,7 +1942,9 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
         if on_ready is not None:
             window.update_idletasks()
             on_ready()
-        if match_intent:
+        if create_intent:
+            window.after_idle(lambda:resume_create(gui,create_intent))
+        elif match_intent:
             window.after_idle(lambda: gui.show_panel('live'))
         else:
             window.after_idle(gui.show_connection_info_once)

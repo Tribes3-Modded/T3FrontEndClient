@@ -260,12 +260,17 @@ def verify_heartbeat(document, now, *, stale=0):
     required = {'format', 'server_id', 'key', 'name', 'region', 'hostname', 'address', 'port', 'protocol',
                 'version', 'mode', 'map', 'game_type', 'players', 'max_players', 'spectators', 'locked',
                 'memberships', 'issued_at', 'expires_at'}
-    if not required <= payload.keys() <= required | {'open_registration', 'matches'}:
+    if not required <= payload.keys() <= required | {'open_registration', 'matches', 'private_enrollment'}:
         raise DirectoryError('Invalid directory heartbeat fields.')
     if 'open_registration' in payload:
         registration = payload['open_registration']
         _fields(registration, ('udp_port',))
         _integer(registration['udp_port'], 1024, 65535)
+    if 'private_enrollment' in payload:
+        ports = payload['private_enrollment']
+        _fields(ports, ('first_udp_port', 'last_udp_port'))
+        first = _integer(ports['first_udp_port'], 1024, 65535)
+        _integer(ports['last_udp_port'], first, min(first+9,65535))
     if 'matches' in payload:
         verify_matches(payload['matches'])
     if len(canonical(document)) > MAX_HEARTBEAT:

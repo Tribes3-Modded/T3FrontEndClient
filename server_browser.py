@@ -327,7 +327,7 @@ class ServerBrowserWindow:
                                  else 'Invitation' if match['can_join'] else 'Closed')
             else:
                 row['access'] = ('Locked' if row['locked'] else 'Public CTF'
-                                 if 'open_registration' in row else 'Invitation')
+                                 if 'open_registration' in row else 'Automatic' if 'private_enrollment' in row else 'Invitation')
         known = [row for row in rows if row.get(self.sort_key) is not None]
         known.sort(key=lambda row: row[self.sort_key].casefold() if isinstance(row[self.sort_key], str)
                    else row[self.sort_key], reverse=self.descending)
