@@ -49,15 +49,17 @@ bool FRustMatch::Open(const FString& Endpoint, const FString& MapPath, uint8 Tea
     const auto ReadTerrain = Bind<decltype(&t3rust_world_read_terrain)>(Library, TEXT("t3rust_world_read_terrain"));
     const auto ReadSolids = Bind<decltype(&t3rust_world_read_solids)>(Library, TEXT("t3rust_world_read_solids"));
     const auto CreateClient = Bind<decltype(&t3rust_client_create)>(Library, TEXT("t3rust_client_create"));
+    const auto EnablePrediction = Bind<decltype(&t3rust_client_enable_prediction)>(Library, TEXT("t3rust_client_enable_prediction"));
     Destroy = Bind<decltype(Destroy)>(Library, TEXT("t3rust_client_destroy"));
     Advance = Bind<decltype(Advance)>(Library, TEXT("t3rust_client_update"));
     CurrentPlayer = Bind<decltype(CurrentPlayer)>(Library, TEXT("t3rust_client_player"));
     ReadMap = Bind<decltype(ReadMap)>(Library, TEXT("t3rust_client_read_map"));
     ReadState = Bind<decltype(ReadState)>(Library, TEXT("t3rust_client_read_state"));
+    ReadPrediction = Bind<decltype(ReadPrediction)>(Library, TEXT("t3rust_client_read_predicted_pilot"));
     ReadEvent = Bind<decltype(ReadEvent)>(Library, TEXT("t3rust_client_next_event"));
     if (!Version || Version() != T3RUST_ABI_VERSION || !Frequency || !CreateWorld || !DestroyWorld ||
         !MapOfWorld || !GeometrySize || !ReadTerrain || !ReadSolids || !CreateClient || !Destroy ||
-        !Advance || !CurrentPlayer || !ReadMap || !ReadState || !ReadEvent)
+        !Advance || !CurrentPlayer || !ReadMap || !ReadState || !ReadEvent || !EnablePrediction || !ReadPrediction)
     {
         Error = TEXT("Rust library exports do not match this client build.");
         return false;
@@ -85,16 +87,19 @@ bool FRustMatch::Open(const FString& Endpoint, const FString& MapPath, uint8 Tea
         bRead = ReadTerrain(World, Terrain.GetData(), Terrain.Num()) == T3RUST_OK &&
             ReadSolids(World, Solids.GetData(), Solids.Num()) == T3RUST_OK;
     }
-    DestroyWorld(World);
     if (!bRead)
     {
+        DestroyWorld(World);
         Error = TEXT("Could not read validated terrain geometry.");
         return false;
     }
     const FTCHARToUTF8 Address(*Endpoint);
-    if (CreateClient(Address.Get(), Address.Length(), Team, &Client) != T3RUST_OK)
+    const T3RustStatus Connected = CreateClient(Address.Get(), Address.Length(), Team, &Client);
+    const bool bPredictionReady = Connected == T3RUST_OK && EnablePrediction(Client, World) == T3RUST_OK;
+    DestroyWorld(World);
+    if (!bPredictionReady)
     {
-        Error = TEXT("Could not open the Rust match connection.");
+        Error = TEXT("Could not initialize the Rust match connection and prediction.");
         return false;
     }
     return true;
@@ -126,6 +131,7 @@ bool FRustMatch::Update(const T3RustControls& Controls, FString& Error)
         Error = TEXT("Could not read the Rust match state.");
         return false;
     }
+    bHasPrediction = ReadPrediction(Client, &Prediction) == T3RUST_OK;
     return true;
 }
 

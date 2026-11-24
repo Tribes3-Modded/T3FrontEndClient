@@ -13,6 +13,7 @@ public:
     bool Update(const T3RustControls& Controls, FString& Error);
     bool NextEvent(T3RustEvent& Event);
     bool Ready() const { return bVerified && bHasState; }
+    const T3RustPilot* PredictedPilot() const { return bHasPrediction ? &Prediction : nullptr; }
     uint32 Player() const;
     uint32 TickHz = 60;
     T3RustMap Map{};
@@ -30,11 +31,14 @@ private:
     T3RustClient* Client = nullptr;
     bool bVerified = false;
     bool bHasState = false;
+    bool bHasPrediction = false;
+    T3RustPilot Prediction{};
 
     decltype(&t3rust_client_destroy) Destroy = nullptr;
     decltype(&t3rust_client_update) Advance = nullptr;
     decltype(&t3rust_client_player) CurrentPlayer = nullptr;
     decltype(&t3rust_client_read_map) ReadMap = nullptr;
     decltype(&t3rust_client_read_state) ReadState = nullptr;
+    decltype(&t3rust_client_read_predicted_pilot) ReadPrediction = nullptr;
     decltype(&t3rust_client_next_event) ReadEvent = nullptr;
 };

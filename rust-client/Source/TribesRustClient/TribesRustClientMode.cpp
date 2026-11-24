@@ -233,20 +233,32 @@ void ATribesRustClientView::BuildScene()
 
 void ATribesRustClientView::Present(float DeltaSeconds)
 {
+    const T3RustPilot* Local = Match.PredictedPilot();
     TSet<uint32> ActivePilots;
     for (uint32 Index = 0; Index < Match.State.pilot_count; ++Index)
     {
-        const auto& Pilot = Match.State.pilots[Index];
-        if (Pilot.health == 0) continue;
+        const auto& Authoritative = Match.State.pilots[Index];
+        if (Authoritative.health == 0) continue;
+        const bool bPredicted = Local && Local->id == Authoritative.id;
+        const auto& Pilot = bPredicted ? *Local : Authoritative;
         ActivePilots.Add(Pilot.id);
         UStaticMeshComponent*& Mesh = Pilots.FindOrAdd(Pilot.id);
         const FVector Position = ToUnreal(Pilot.position) + FVector(0, 0, 90);
+        if (bAuto && bPredicted && !bReportedPrediction)
+        {
+            const double Lead = FVector::Dist(ToUnreal(Pilot.position), ToUnreal(Authoritative.position));
+            if (Lead > 0.0)
+            {
+                bReportedPrediction = true;
+                UE_LOG(LogTemp, Display, TEXT("T3_RUST_PREDICTION ahead_cm=%.0f"), Lead);
+            }
+        }
         if (!Mesh)
         {
             Mesh = Shape(Cube, FVector(0.85, 0.53, 1.8), TeamColor[Pilot.team]);
             Mesh->SetWorldLocation(Position);
         }
-        Mesh->SetWorldLocation(FMath::VInterpTo(Mesh->GetComponentLocation(), Position, DeltaSeconds, 22.0f));
+        Mesh->SetWorldLocation(bPredicted ? Position : FMath::VInterpTo(Mesh->GetComponentLocation(), Position, DeltaSeconds, 22.0f));
         Mesh->SetWorldRotation(FVector(Pilot.look_x, -Pilot.look_y, 0).Rotation());
     }
     RetireMissing(Pilots, ActivePilots);
@@ -266,11 +278,13 @@ void ATribesRustClientView::Present(float DeltaSeconds)
     {
         const auto& Flag = Match.State.flags[Index];
         const double Height = Flag.status == T3RUST_FLAG_HOME ? 318.0 : Flag.status == T3RUST_FLAG_CARRIED ? 208.0 : 40.0;
-        Flags[Index]->SetWorldLocation(ToUnreal(Flag.position) + FVector(45, 0, Height));
+        const bool bLocalCarrier = Local && Flag.status == T3RUST_FLAG_CARRIED && Flag.carrier == Local->id;
+        Flags[Index]->SetWorldLocation(ToUnreal(bLocalCarrier ? Local->position : Flag.position) + FVector(45, 0, Height));
     }
     if (!bAuto)
     {
-        if (const T3RustPilot* Pilot = FindPilot(Match.State, Match.Player()))
+        const T3RustPilot* Pilot = Local ? Local : FindPilot(Match.State, Match.Player());
+        if (Pilot)
         {
             const FRotator View(Pitch, Yaw, 0);
             const FVector Target = ToUnreal(Pilot->position) + FVector(0, 0, 125);
@@ -342,7 +356,9 @@ void ATribesRustClientHud::DrawHUD()
     const auto& Match = View->MatchState();
     DrawText(FString::Printf(TEXT("BLUE  %u"), Match.State.scores[0]), TeamColor[0], 39, 65, nullptr, 1.45f);
     DrawText(FString::Printf(TEXT("RED  %u"), Match.State.scores[1]), TeamColor[1], 176, 65, nullptr, 1.45f);
-    if (const T3RustPilot* Pilot = FindPilot(Match.State, Match.Player()))
+    const T3RustPilot* Pilot = Match.PredictedPilot();
+    if (!Pilot) Pilot = FindPilot(Match.State, Match.Player());
+    if (Pilot)
     {
         DrawText(FString::Printf(TEXT("Health %u    Jet %u"), static_cast<uint32>(Pilot->health),
             static_cast<uint32>(Pilot->energy)), TextColor, 39, 99, nullptr, 1.0f);

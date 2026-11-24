@@ -58,6 +58,7 @@ private:
     bool bOpen = false;
     bool bHasScene = false;
     bool bAuto = false;
+    bool bReportedPrediction = false;
     bool bExitOnCapture = false;
     bool bAttached = false;
 };
