@@ -123,6 +123,7 @@ void ATribesRustClientView::BeginPlay()
     {
         Status = Error;
         UE_LOG(LogTemp, Error, TEXT("T3_RUST_ERROR %s"), *Status);
+        if (bDiscJumpReplay) FPlatformMisc::RequestExit(false);
     }
 }
 
@@ -386,6 +387,7 @@ void ATribesRustClientView::Tick(float DeltaSeconds)
             Status = Error;
             bOpen = false;
             UE_LOG(LogTemp, Error, TEXT("T3_RUST_ERROR %s"), *Status);
+            if (bDiscJumpReplay) FPlatformMisc::RequestExit(false);
             return;
         }
     }

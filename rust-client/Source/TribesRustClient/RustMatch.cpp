@@ -116,7 +116,7 @@ bool FRustMatch::Open(const FString& Endpoint, const FString& MapPath, uint8 Tea
             return false;
         }
     }
-    JoinStarted = FPlatformTime::Seconds();
+    JoinStarted = 0.0;
     return true;
 }
 
@@ -127,6 +127,9 @@ void FRustMatch::MarkLoaded()
 
 bool FRustMatch::Update(const T3RustControls& Controls, FString& Error)
 {
+    // Unreal can spend time finishing its first frame after Open. The host
+    // only gets a chance to answer after the first network update.
+    if (JoinStarted == 0.0) JoinStarted = FPlatformTime::Seconds();
     if (Advance(Client, &Controls) != T3RUST_OK)
     {
         Error = TEXT("Rust match connection failed.");
