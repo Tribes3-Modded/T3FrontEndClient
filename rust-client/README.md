@@ -29,6 +29,8 @@ Set `$map` to the copied `crosswind-divide` directory. Set `$server` to the back
 
 Use **WASD** to move, **mouse** to look, **Left Shift** to ski, **Space** to jet, and **left mouse** to fire. Add `-T3RustTeam=red` to join Red. Omit `-T3RustMap` when joining a host using embedded Drift Yard.
 
+The disc follows the reticle's pitch and yaw. Shooting at the ground near your feet trades health for lift. The client displays each impact at the position sent by the Rust host. `-T3RustDiscJumpReplay` runs and records a ground-impact replay against an open test host, then exits.
+
 For a capture replay, launch the Unreal client with `-T3RustAutoplay -T3RustExitOnCapture` and run `& $server bot red 127.0.0.1:36741`. You can also pass `-T3RustScreenshot=<absolute-png-path>` to capture the result. The client's `T3_RUST_SCENE_READY` and `T3_RUST_CAPTURE` log lines report when it validates the map and receives a score event.
 
 The local pilot and camera use Rust movement prediction. Jet energy responds locally, and a carried flag follows the pilot's predicted position after the host confirms possession. Match events, health and scoring come from the host. The automated capture replay logs `T3_RUST_PREDICTION` when it presents a local position ahead of the latest host snapshot.

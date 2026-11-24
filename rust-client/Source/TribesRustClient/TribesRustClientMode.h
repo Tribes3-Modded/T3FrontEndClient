@@ -33,6 +33,7 @@ private:
     void BuildScene();
     void Present(float DeltaSeconds);
     void HandleEvents();
+    void PresentImpacts(double Now);
     void AttachView(APlayerController& Controller);
     T3RustControls Controls(APlayerController& Controller);
     UStaticMeshComponent* Shape(UStaticMesh* Mesh, const FVector& Scale, const FLinearColor& Color);
@@ -47,6 +48,12 @@ private:
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Flags;
     TMap<uint32, UStaticMeshComponent*> Pilots;
     TMap<uint32, UStaticMeshComponent*> Discs;
+    struct FImpactFlash
+    {
+        UStaticMeshComponent* Mesh;
+        double Started;
+    };
+    TArray<FImpactFlash> ImpactFlashes;
     FRustMatch Match;
     FString Status = TEXT("Connecting to the Rust host");
     FString Screenshot;
@@ -60,6 +67,9 @@ private:
     bool bAuto = false;
     bool bReportedPrediction = false;
     bool bExitOnCapture = false;
+    bool bDiscJumpReplay = false;
+    bool bReportedDiscLift = false;
+    int32 DiscGroundZ = 0;
     bool bAttached = false;
 };
 

@@ -16,7 +16,7 @@
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
     "map_sync_contract.py": "ee924c4f769fa1fb687a1214ffabaa46757333b8792e41f1958521b65714f36a",
     "direct_update_contract.py": "3609373a057a05a9988cf695d04d7eba8e776087f4bc2e7c79493af7521ca683",
-    "contracts/rust-stage1-wire.md": "15e17d4babf99d0228a63f9bb0bc2cdb5088bdc719118555de42cb653d715112",
+    "contracts/rust-stage1-wire.md": "a5555eed058bf63f11dc4a5ce8ec8f04c4397f5670eb47605275eefbd249db44",
     "rust_map_package.py": "52c90b7f07229b8d519d2b3d3158e722d15bd4c5b56d98a145fed5b322c5e515"
   }
 }

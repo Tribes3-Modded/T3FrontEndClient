@@ -24,6 +24,7 @@ const FLinearColor TeamColor[] = { FLinearColor(0.04f, 0.35f, 1.0f), FLinearColo
 const FLinearColor GroundColor(0.15f, 0.33f, 0.24f);
 const FLinearColor RockColor(0.42f, 0.48f, 0.54f);
 const FLinearColor TextColor(0.88f, 0.93f, 1.0f);
+constexpr double ImpactSeconds = 0.23;
 
 FVector ToUnreal(T3RustPoint Point)
 {
@@ -103,6 +104,8 @@ void ATribesRustClientView::BeginPlay()
     FParse::Value(FCommandLine::Get(), TEXT("T3RustTeam="), TeamName);
     FParse::Value(FCommandLine::Get(), TEXT("T3RustScreenshot="), Screenshot);
     bAuto = FParse::Param(FCommandLine::Get(), TEXT("T3RustAutoplay"));
+    bDiscJumpReplay = FParse::Param(FCommandLine::Get(), TEXT("T3RustDiscJumpReplay"));
+    bAuto |= bDiscJumpReplay;
     bExitOnCapture = FParse::Param(FCommandLine::Get(), TEXT("T3RustExitOnCapture"));
     Team = TeamName.Equals(TEXT("red"), ESearchCase::IgnoreCase) ? T3RUST_RED : T3RUST_BLUE;
     Yaw = Team == T3RUST_BLUE ? 0.0f : 180.0f;
@@ -137,6 +140,16 @@ void ATribesRustClientView::AttachView(APlayerController& Controller)
 T3RustControls ATribesRustClientView::Controls(APlayerController& Controller)
 {
     T3RustControls Input{};
+    if (bDiscJumpReplay)
+    {
+        const T3RustPilot* Pilot = FindPilot(Match.State, Match.Player());
+        if (bHasScene && Pilot && Pilot->health == 100)
+        {
+            Input.aim_z = -127;
+            Input.buttons = T3RUST_INPUT_FIRE;
+        }
+        return Input;
+    }
     if (bAuto)
     {
         const T3RustPilot* Pilot = FindPilot(Match.State, Match.Player());
@@ -154,8 +167,10 @@ T3RustControls ATribesRustClientView::Controls(APlayerController& Controller)
     const FVector Direction = Facing.RotateVector(FVector(Forward, Right, 0));
     Input.move_x = Axis(Direction.X, 0.35);
     Input.move_y = Axis(-Direction.Y, 0.35);
-    Input.aim_x = Axis(Facing.Vector().X, 0.35);
-    Input.aim_y = Axis(-Facing.Vector().Y, 0.35);
+    const FVector Aim = FRotator(Pitch, Yaw, 0).Vector();
+    Input.aim_x = static_cast<int8>(FMath::RoundToInt(Aim.X * 127.0));
+    Input.aim_y = static_cast<int8>(FMath::RoundToInt(-Aim.Y * 127.0));
+    Input.aim_z = static_cast<int8>(FMath::RoundToInt(Aim.Z * 127.0));
     if (Controller.IsInputKeyDown(EKeys::LeftShift)) Input.buttons |= T3RUST_INPUT_SKI;
     if (Controller.IsInputKeyDown(EKeys::SpaceBar)) Input.buttons |= T3RUST_INPUT_JET;
     if (Controller.IsInputKeyDown(EKeys::LeftMouseButton)) Input.buttons |= T3RUST_INPUT_FIRE;
@@ -288,9 +303,26 @@ void ATribesRustClientView::Present(float DeltaSeconds)
         if (Pilot)
         {
             const FRotator View(Pitch, Yaw, 0);
-            const FVector Target = ToUnreal(Pilot->position) + FVector(0, 0, 125);
+            const FVector Target = ToUnreal(Pilot->position) + FVector(0, 0, 65);
             Camera->SetWorldLocationAndRotation(Target - View.Vector() * 480, View);
         }
+    }
+}
+
+void ATribesRustClientView::PresentImpacts(double Now)
+{
+    for (int32 Index = ImpactFlashes.Num() - 1; Index >= 0; --Index)
+    {
+        const FImpactFlash& Flash = ImpactFlashes[Index];
+        const double Age = (Now - Flash.Started) / ImpactSeconds;
+        if (Age >= 1.0)
+        {
+            Flash.Mesh->DestroyComponent();
+            ImpactFlashes.RemoveAtSwap(Index);
+            continue;
+        }
+        const double Scale = FMath::Lerp(0.4, 1.55, Age);
+        Flash.Mesh->SetWorldScale3D(FVector(Scale));
     }
 }
 
@@ -299,6 +331,23 @@ void ATribesRustClientView::HandleEvents()
     T3RustEvent Event{};
     while (Match.NextEvent(Event))
     {
+        if (Event.kind == T3RUST_DISC_IMPACT && FApp::CanEverRender() && ImpactFlashes.Num() < 32)
+        {
+            const auto Color = FLinearColor(1.0f, 0.68f, 0.22f);
+            auto* Flash = Shape(Sphere, FVector(0.4), Color);
+            Flash->SetCastShadow(false);
+            Flash->SetWorldLocation(ToUnreal(Event.position));
+            ImpactFlashes.Add({Flash, FPlatformTime::Seconds()});
+        }
+        if (bDiscJumpReplay && Event.kind == T3RUST_DISC_HIT && Event.target == Match.Player())
+        {
+            DiscGroundZ = Event.position.z;
+            UE_LOG(LogTemp, Display, TEXT("T3_RUST_DISC_JUMP map=%s tick=%llu health=%u position=%d,%d,%d"),
+                *Status, Event.tick, Event.value, Event.position.x, Event.position.y, Event.position.z);
+            if (!Screenshot.IsEmpty() && FApp::CanEverRender())
+                FScreenshotRequest::RequestScreenshot(Screenshot, false, false);
+            ExitAt = FPlatformTime::Seconds() + 0.85;
+        }
         if (Event.kind != T3RUST_FLAG_CAPTURED) continue;
         UE_LOG(LogTemp, Display, TEXT("T3_RUST_CAPTURE map=%s team=%u score=%u tick=%llu pilots=%u"),
             *Status, static_cast<uint32>(Event.team), Event.value, Event.tick, Match.State.pilot_count);
@@ -314,7 +363,9 @@ void ATribesRustClientView::Tick(float DeltaSeconds)
     APlayerController* Controller = GetWorld()->GetFirstPlayerController();
     if (!Controller) return;
     if (Controller->GetViewTarget() != this || !bAttached) AttachView(*Controller);
-    if (ExitAt > 0.0 && FPlatformTime::Seconds() >= ExitAt) FPlatformMisc::RequestExit(false);
+    const double Now = FPlatformTime::Seconds();
+    if (ExitAt > 0.0 && Now >= ExitAt) FPlatformMisc::RequestExit(false);
+    PresentImpacts(Now);
     if (!bOpen) return;
     if (!bAuto)
     {
@@ -342,6 +393,15 @@ void ATribesRustClientView::Tick(float DeltaSeconds)
     if (!bHasScene) BuildScene();
     Present(DeltaSeconds);
     HandleEvents();
+    if (bDiscJumpReplay && ExitAt > 0 && !bReportedDiscLift)
+    {
+        const T3RustPilot* Pilot = FindPilot(Match.State, Match.Player());
+        if (Pilot && Pilot->position.z > DiscGroundZ + 40)
+        {
+            bReportedDiscLift = true;
+            UE_LOG(LogTemp, Display, TEXT("T3_RUST_DISC_LIFT height_cm=%d"), Pilot->position.z - DiscGroundZ);
+        }
+    }
 }
 
 void ATribesRustClientHud::DrawHUD()
