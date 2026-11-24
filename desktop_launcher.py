@@ -241,6 +241,11 @@ class Desktop:
         self.start_button = self.button(actions,'Start match',lambda:self.call_action('start'));self.start_button.pack(side='left',padx=(0,8))
         self.game_button = self.button(actions,'Join game',self.join_game);self.game_button.pack(side='left',padx=(0,8))
         self.stop_button = self.button(actions,'Stop match',lambda:self.call_action('stop'),False);self.stop_button.pack(side='left',padx=(0,8))
+        self.restart_button = ttk.Menubutton(actions, text='Restart')
+        self.restart_menu = tk.Menu(self.restart_button, tearoff=False)
+        self.restart_button.configure(menu=self.restart_menu)
+        self.restart_menu.add_command(label='Reset score and clock', command=lambda: self.restart_rust_match('full'))
+        self.restart_menu.add_command(label='Keep score and clock', command=lambda: self.restart_rust_match('keep_score'))
         self.reset_button = self.button(actions,'New setup',lambda:self.call_action('reset'),False);self.reset_button.pack(side='left',padx=(0,8))
         self.leave_button = self.button(actions,'Leave',lambda:self.call_action('leave'),False);self.leave_button.pack(side='left')
         tk.Label(main,textvariable=self.status,bg=BG,fg=MUTED,font=('Segoe UI',10),anchor='w',wraplength=700).pack(side='bottom',before=actions,fill='x',pady=(12,0))
@@ -479,10 +484,10 @@ class Desktop:
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
         try:
-            dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
+            dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION or self.caps.get('rustClientReady') is True
             if dynamic:
                 from community_transport import read_server_map_options
-                labels = read_server_map_options(available)
+                labels = read_server_map_options(available, rust=self.caps.get('rustClientReady') is True)
             else:
                 labels = read_options(available)
             if in_room and room['map'] not in labels:
@@ -491,6 +496,7 @@ class Desktop:
             self.map_combo.configure(state='disabled')
             self.start_button.configure(state='disabled')
             self.game_button.configure(state='disabled')
+            self.restart_button.pack_forget()
             self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
             self.status.set('Unsupported server map catalog. Update the community client.')
             return
@@ -509,6 +515,14 @@ class Desktop:
         self.start_button.configure(state='normal' if setup and leader and not self.controls_busy and self.pending_map is None and self.caps.get('matchStartEnabled') else 'disabled')
         self.game_button.configure(state='normal' if in_room and phase=='ready' and not self.controls_busy and self.pending_map is None and self.caps.get('gameClientReady') else 'disabled')
         self.stop_button.configure(state='normal' if leader and phase in ('starting','ready') else 'disabled')
+        match = room.get('match') if in_room else None
+        rust_phase = match.get('roundPhase') if isinstance(match,dict) and match.get('engine') == 'rust' else None
+        if rust_phase in ('countdown', 'running', 'finished') and leader and not self.controls_busy:
+            if not self.restart_button.winfo_manager():
+                self.restart_button.pack(side='left', before=self.reset_button, padx=(0,8))
+            self.restart_menu.entryconfigure(1, state='disabled' if rust_phase=='finished' else 'normal')
+        else:
+            self.restart_button.pack_forget()
         self.reset_button.configure(state='normal' if leader and phase in ('stopped','ended','failed') else 'disabled')
         self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
         # Preparation has no match endpoint or player profile. Start it as soon
@@ -555,6 +569,11 @@ class Desktop:
                 self.game.stop()
             return self.lobby.action(operation,**data)
         self.run_async(work,self.render)
+
+    def restart_rust_match(self, mode):
+        match = self.room.get('match') if self.room else None
+        if isinstance(match, dict) and match.get('engine') == 'rust' and type(match.get('round')) is int:
+            self.call_action('restart', round=match['round'], mode=mode, reason='Restart requested by the lobby leader.')
 
     def move(self,team):
         player = self.selected_player()
@@ -915,32 +934,56 @@ def main(*, ssl_context=None, on_ready=None):
     parser.add_argument('--server-address')
     parser.add_argument('--game-dir')
     parser.add_argument('--workspace')
+    parser.add_argument('--rust-editor')
+    parser.add_argument('--rust-project')
+    parser.add_argument('--rust-maps')
+    parser.add_argument('--rust-ca')
+    parser.add_argument('--rust-device', choices=('127.0.0.2', '127.0.0.3', '127.0.0.4'))
     args = parser.parse_args()
-    selected_game_directory, selected_workspace = installation_options(args.game_dir, args.workspace)
+    rust_options = (args.rust_editor, args.rust_project, args.rust_maps, args.rust_ca, args.rust_device)
+    rust = any(rust_options)
+    if rust and (not all(rust_options) or not args.port or args.hostname not in (None, 'localhost')
+                 or args.server_address not in (None, '127.0.0.1')):
+        parser.error('Rust playtests require the editor, project, map folder, trusted CA, device, and local port.')
     settings_path = ROOT / 'client-settings.json'
-    settings = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.is_file() else {}
-    hostname = args.hostname or settings.get('hostname')
-    port = args.port or settings.get('port')
-    server_address = args.server_address or settings.get('server_address')
-    if not hostname or not port or not server_address:
-        parser.error('Lobby hostname, port and server address are required.')
-    policy = json.loads((CLIENT_PACKAGE/'connection-policy.json').read_text())
-    lobby = CommunityClient(hostname,port,server_address,policy,ssl_context=ssl_context)
-    sys.path.insert(0,str(CLIENT_PACKAGE/'lib'))
-    from client_support import discover_game
-    from steam_identity import read_steam_name
-    from map_sync import MapSync
-    map_sync = MapSync(lobby, CLIENT_PACKAGE, selected_workspace)
-    def steam_name_loader():
-        return read_steam_name(discover_game(selected_game_directory),CLIENT_PACKAGE/'base-game-manifest.json')
-    def game_factory(current_lobby):
-        source = discover_game(selected_game_directory)
-        workspace = selected_workspace
-        return CommunityGame(current_lobby,CLIENT_PACKAGE,source,workspace,workspace/'desktop-control',map_sync=map_sync)
+    if rust:
+        import ssl
+        from dynamic_destination import DIRECT_BRIDGE_POLICY
+        from rust_community_game import RustCommunityGame
+        from startup_paths import session_workspace
+        workspace = session_workspace(args.workspace)
+        context = ssl.create_default_context(cafile=args.rust_ca)
+        lobby = CommunityClient('localhost', args.port, '127.0.0.1', DIRECT_BRIDGE_POLICY,
+                                ssl_context=context, test_source=args.rust_device)
+        map_sync = steam_name_loader = None
+        def game_factory(current_lobby):
+            return RustCommunityGame(current_lobby, args.rust_editor, args.rust_project, args.rust_maps,
+                                     workspace/'rust-desktop-control')
+    else:
+        selected_game_directory, selected_workspace = installation_options(args.game_dir, args.workspace)
+        settings = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.is_file() else {}
+        hostname = args.hostname or settings.get('hostname')
+        port = args.port or settings.get('port')
+        server_address = args.server_address or settings.get('server_address')
+        if not hostname or not port or not server_address:
+            parser.error('Lobby hostname, port and server address are required.')
+        policy = json.loads((CLIENT_PACKAGE/'connection-policy.json').read_text())
+        lobby = CommunityClient(hostname,port,server_address,policy,ssl_context=ssl_context)
+        sys.path.insert(0,str(CLIENT_PACKAGE/'lib'))
+        from client_support import discover_game
+        from steam_identity import read_steam_name
+        from map_sync import MapSync
+        map_sync = MapSync(lobby, CLIENT_PACKAGE, selected_workspace)
+        def steam_name_loader():
+            return read_steam_name(discover_game(selected_game_directory),CLIENT_PACKAGE/'base-game-manifest.json')
+        def game_factory(current_lobby):
+            source = discover_game(selected_game_directory)
+            workspace = selected_workspace
+            return CommunityGame(current_lobby,CLIENT_PACKAGE,source,workspace,workspace/'desktop-control',map_sync=map_sync)
     root = tk.Tk()
     from server_access import ServerAccess
     try:
-        access = ServerAccess.load(CLIENT_PACKAGE)
+        access = None if rust else ServerAccess.load(CLIENT_PACKAGE)
     except (ValueError, OSError):
         access = None
     gui = Desktop(root,lobby,game_factory,steam_name_loader=steam_name_loader,server_access=access,map_sync=map_sync)

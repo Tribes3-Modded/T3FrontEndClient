@@ -3,7 +3,7 @@
   "paired_repository": "T24085/T3BackEndServer",
   "files": {
     "community_maps.py": "0f08811d792c852fb1bca161192225f31e6ef27e2fb07fe38f5a75094c5b62e3",
-    "community_transport.py": "3d52b68c1e06276cde58be7624ca2e6b86cbf4a1e235b39add985cd7de7d652b",
+    "community_transport.py": "0f98ee6472b2fdf8d54c365f867ad7096a0ecb796b265091ae4a768ed88e12b5",
     "compare_map_packages.py": "a37c824491b17f3298a76ff1c6cf37e65367e795a741dd13cba18100cceb51b9",
     "map_catalog.py": "e3d5544be8ee18d23a87e8b128a699f64fa928fd7f3dee1b2d56a86e01bd97f1",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",
@@ -16,6 +16,6 @@
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
     "map_sync_contract.py": "ee924c4f769fa1fb687a1214ffabaa46757333b8792e41f1958521b65714f36a",
     "direct_update_contract.py": "3609373a057a05a9988cf695d04d7eba8e776087f4bc2e7c79493af7521ca683",
-    "contracts/rust-stage1-wire.md": "a3891a7bc83c2732efd9db3c71c0f866ee2cd034ffc8eaeb42fe26113b84b214"
+    "contracts/rust-stage1-wire.md": "15e17d4babf99d0228a63f9bb0bc2cdb5088bdc719118555de42cb653d715112"
   }
 }

@@ -58,7 +58,7 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
-def read_server_map_options(items):
+def read_server_map_options(items, *, rust=False):
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_MAPS:
         raise ValueError('Invalid lobby map list.')
     labels, ids, names = {}, set(), set()
@@ -66,7 +66,9 @@ def read_server_map_options(items):
         if not isinstance(item, dict) or set(item) != {'id', 'label'}:
             raise ValueError('Invalid lobby map option.')
         name, label = item['id'], item['label']
-        if (not valid_id(name) or name.casefold() in ids
+        valid_name = (isinstance(name, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,39}', name) is not None
+                      if rust else valid_id(name))
+        if (not valid_name or name.casefold() in ids
                 or not valid_label(label) or label.casefold() in names):
             raise ValueError('Invalid or duplicate server map option.')
         ids.add(name.casefold())
@@ -161,8 +163,8 @@ class CommunityClient:
         with self.lock:
             caps = self._request('capabilities')
             try:
-                self.server_maps = (read_server_map_options(caps['maps'])
-                                    if caps.get('mapFileSync') == CATALOG_VERSION else None)
+                self.server_maps = (read_server_map_options(caps['maps'], rust=caps.get('rustClientReady') is True)
+                                    if caps.get('mapFileSync') == CATALOG_VERSION or caps.get('rustClientReady') is True else None)
             except (ValueError, KeyError) as exc:
                 raise CommunityError('Invalid server map catalog.') from exc
             return caps
@@ -217,7 +219,7 @@ class CommunityClient:
 
     def action(self, operation, **data):
         with self.lock:
-            if self.code is None or operation not in ('state', 'team', 'map', 'start', 'stop', 'reset', 'leave','spectators','rules'):
+            if self.code is None or operation not in ('state', 'team', 'map', 'start', 'stop', 'reset', 'leave','spectators','rules','restart'):
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
@@ -248,7 +250,17 @@ class CommunityClient:
             match = room.get('match')
             if room.get('phase') != 'ready' or not isinstance(match,dict) or match.get('status') != 'ready':
                 raise CommunityError('The match is not ready yet.')
-            return self._validated_target(match,room.get('map'))
+            target = self._validated_target(match, room.get('map'))
+            if match.get('engine') == 'rust':
+                if self.test_source is None or not target['endpoint'].startswith('127.0.0.1:'):
+                    raise CommunityError('The Rust client is available for local playtests only.')
+                seat = self._request('rust-admission', {'code': self.code, 'matchId': target['matchId']})
+                ticket = seat.get('ticket')
+                if (seat.get('matchId') != target['matchId'] or seat.get('team') not in ('blue', 'red')
+                        or not isinstance(ticket, str) or not re.fullmatch(r'[0-9a-f]{64}', ticket)):
+                    raise CommunityError('The Rust match admission is invalid.')
+                target.update(engine='rust', team=seat['team'], ticket=ticket)
+            return target
 
     def _validated_target(self,match,name,*,spectator=False):
         if not isinstance(match,dict):raise CommunityError('Invalid match response.')

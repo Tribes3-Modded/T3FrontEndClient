@@ -226,6 +226,7 @@ void ATribesRustClientView::BuildScene()
         Flags.Add(Shape(Cube, FVector(0.9, 0.14, 0.52), TeamColor[Index]));
     }
     bHasScene = true;
+    Match.MarkLoaded();
     Status = UTF8_TO_TCHAR(Match.Map.id);
     UE_LOG(LogTemp, Display, TEXT("T3_RUST_SCENE_READY map=%s vertices=%d triangles=%d solids=%d"),
         *Status, Vertices.Num(), Triangles.Num() / 3, Match.Solids.Num());

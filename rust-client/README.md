@@ -33,4 +33,16 @@ For a capture replay, launch the Unreal client with `-T3RustAutoplay -T3RustExit
 
 The local pilot and camera use Rust movement prediction. Jet energy responds locally, and a carried flag follows the pilot's predicted position after the host confirms possession. Match events, health and scoring come from the host. The automated capture replay logs `T3_RUST_PREDICTION` when it presents a local position ahead of the latest host snapshot.
 
-This client uses prototype meshes. Production art, the Starter and lobby integration, and remote play are future milestones.
+## Open from the Clan Wars Starter
+
+Start the backend’s `run_rust_lobby.py` with the Rust release executable, the map package folders and a TLS certificate for `localhost`. Run the Startup client from the frontend checkout with the same local port and the signing CA for that certificate. Use an isolated staging workspace for each launcher instance.
+
+```powershell
+python desktop_launcher.py --port 38443 --rust-editor $editor --rust-project $uproject --rust-maps $mapRoot --rust-ca $ca --rust-device 127.0.0.2 --workspace $workspace
+```
+
+Choose a different loopback device for the other lobby member. The Starter gives Unreal each player's roster ticket through its owned process environment. The map fingerprint must match before the local scene reports loaded. The host then runs one shared countdown for the roster.
+
+The lobby leader can restart a Rust match from the Restart menu, with options to reset or keep the score and clock. The Starter shows the restart notice during the countdown.
+
+This client uses prototype meshes. Remote play, production art and retail gameplay parity are future milestones.

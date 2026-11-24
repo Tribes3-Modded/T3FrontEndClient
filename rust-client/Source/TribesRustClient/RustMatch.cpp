@@ -1,6 +1,8 @@
 #include "RustMatch.h"
 
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/Paths.h"
 
 namespace
@@ -49,9 +51,11 @@ bool FRustMatch::Open(const FString& Endpoint, const FString& MapPath, uint8 Tea
     const auto ReadTerrain = Bind<decltype(&t3rust_world_read_terrain)>(Library, TEXT("t3rust_world_read_terrain"));
     const auto ReadSolids = Bind<decltype(&t3rust_world_read_solids)>(Library, TEXT("t3rust_world_read_solids"));
     const auto CreateClient = Bind<decltype(&t3rust_client_create)>(Library, TEXT("t3rust_client_create"));
+    const auto SetAdmission = Bind<decltype(&t3rust_client_set_admission)>(Library, TEXT("t3rust_client_set_admission"));
     const auto EnablePrediction = Bind<decltype(&t3rust_client_enable_prediction)>(Library, TEXT("t3rust_client_enable_prediction"));
     Destroy = Bind<decltype(Destroy)>(Library, TEXT("t3rust_client_destroy"));
     Advance = Bind<decltype(Advance)>(Library, TEXT("t3rust_client_update"));
+    Loaded = Bind<decltype(Loaded)>(Library, TEXT("t3rust_client_mark_loaded"));
     CurrentPlayer = Bind<decltype(CurrentPlayer)>(Library, TEXT("t3rust_client_player"));
     ReadMap = Bind<decltype(ReadMap)>(Library, TEXT("t3rust_client_read_map"));
     ReadState = Bind<decltype(ReadState)>(Library, TEXT("t3rust_client_read_state"));
@@ -59,7 +63,7 @@ bool FRustMatch::Open(const FString& Endpoint, const FString& MapPath, uint8 Tea
     ReadEvent = Bind<decltype(ReadEvent)>(Library, TEXT("t3rust_client_next_event"));
     if (!Version || Version() != T3RUST_ABI_VERSION || !Frequency || !CreateWorld || !DestroyWorld ||
         !MapOfWorld || !GeometrySize || !ReadTerrain || !ReadSolids || !CreateClient || !Destroy ||
-        !Advance || !CurrentPlayer || !ReadMap || !ReadState || !ReadEvent || !EnablePrediction || !ReadPrediction)
+        !Advance || !CurrentPlayer || !ReadMap || !ReadState || !ReadEvent || !EnablePrediction || !ReadPrediction || !SetAdmission || !Loaded)
     {
         Error = TEXT("Rust library exports do not match this client build.");
         return false;
@@ -102,7 +106,23 @@ bool FRustMatch::Open(const FString& Endpoint, const FString& MapPath, uint8 Tea
         Error = TEXT("Could not initialize the Rust match connection and prediction.");
         return false;
     }
+    const FString Admission = FPlatformMisc::GetEnvironmentVariable(TEXT("T3RUST_ADMISSION"));
+    if (!Admission.IsEmpty())
+    {
+        const FTCHARToUTF8 Key(*Admission);
+        if (SetAdmission(Client, Key.Get(), Key.Length()) != T3RUST_OK)
+        {
+            Error = TEXT("Invalid Rust match admission.");
+            return false;
+        }
+    }
+    JoinStarted = FPlatformTime::Seconds();
     return true;
+}
+
+void FRustMatch::MarkLoaded()
+{
+    Loaded(Client);
 }
 
 bool FRustMatch::Update(const T3RustControls& Controls, FString& Error)
@@ -116,7 +136,12 @@ bool FRustMatch::Update(const T3RustControls& Controls, FString& Error)
     {
         T3RustMap Remote{};
         const T3RustStatus Status = ReadMap(Client, &Remote);
-        if (Status == T3RUST_NOT_READY) return true;
+        if (Status == T3RUST_NOT_READY)
+        {
+            if (FPlatformTime::Seconds() - JoinStarted < 15.0) return true;
+            Error = TEXT("The Rust host did not confirm admission in time.");
+            return false;
+        }
         if (Status != T3RUST_OK || FMemory::Memcmp(&Remote, &Map, sizeof(Map)) != 0)
         {
             Error = TEXT("The server's map fingerprint differs from the local package.");
