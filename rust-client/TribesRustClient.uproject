@@ -1,0 +1,9 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.3",
+  "Category": "Games",
+  "Description": "Native Unreal test client for Clan Wars Rust matches",
+  "DisableEnginePluginsByDefault": true,
+  "Modules": [{"Name": "TribesRustClient", "Type": "Runtime", "LoadingPhase": "Default"}],
+  "Plugins": [{"Name": "ProceduralMeshComponent", "Enabled": true}]
+}
