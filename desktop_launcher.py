@@ -941,10 +941,10 @@ def main(*, ssl_context=None, on_ready=None):
     parser.add_argument('--rust-device', choices=('127.0.0.2', '127.0.0.3', '127.0.0.4'))
     parser.add_argument('--rust-match-ports', type=int, nargs=2, metavar=('FIRST', 'LAST'))
     args = parser.parse_args()
-    rust_options = (args.rust_editor, args.rust_project, args.rust_maps, args.rust_ca)
-    rust = any(rust_options) or args.rust_device is not None or args.rust_match_ports is not None
+    rust_options = (args.rust_editor, args.rust_project, args.rust_ca)
+    rust = any(rust_options) or any((args.rust_maps, args.rust_device, args.rust_match_ports))
     if rust and (not all(rust_options) or not args.port):
-        parser.error('Rust playtests require the editor, project, map folder, trusted CA, and HTTPS port.')
+        parser.error('Rust playtests require the editor, project, trusted CA, and HTTPS port.')
     settings_path = ROOT / 'client-settings.json'
     if rust:
         import ssl

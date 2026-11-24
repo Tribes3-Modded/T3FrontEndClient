@@ -43,6 +43,8 @@ python desktop_launcher.py --port 38443 --rust-editor $editor --rust-project $up
 
 Choose a different loopback device for the other lobby member. The Starter gives Unreal each player's roster ticket through its owned process environment. The map fingerprint must match before the local scene reports loaded. The host then runs one shared countdown for the roster.
 
+When the Rust lobby serves an approved map package, the Starter downloads and validates it before launching Unreal. `--rust-maps` is optional and points to local authored packages. The immutable download cache lives inside the selected Starter workspace.
+
 The lobby leader can restart a Rust match from the Restart menu, with options to reset or keep the score and clock. The Starter shows the restart notice during the countdown.
 
 For a private Tailscale playtest, use the host's TLS certificate name, Tailscale IPv4 address and configured match port range. Use the exact same map package and a Rust SDK built from the matching backend revision.

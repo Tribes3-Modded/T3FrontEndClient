@@ -1,5 +1,4 @@
 """Owned Unreal client for an authenticated private Rust lobby seat."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +8,7 @@ import uuid
 from client_preparation import empty_client_job
 from community_transport import CommunityError
 from owned_native_session import run_owned_job
+from rust_map_sync import map_for_match
 
 
 class RustCommunityGame:
@@ -16,7 +16,7 @@ class RustCommunityGame:
         self.lobby = lobby
         self.editor = Path(editor).resolve(strict=True)
         self.project = Path(project).resolve(strict=True)
-        self.maps = Path(maps).resolve(strict=True)
+        self.maps = Path(maps).resolve(strict=True) if maps is not None else None
         self.artifacts = Path(artifacts).resolve()
         self.artifacts.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -36,10 +36,7 @@ class RustCommunityGame:
                     '-stdout', '-FullStdOutLogOutput', '-NoSteam', '-nop4',
                     '-T3RustEndpoint=' + target['endpoint'], '-T3RustTeam=' + target['team']]
             if map_id != 'drift-yard':
-                folder = self.maps / map_id
-                digest = hashlib.sha256((folder / 'manifest.json').read_bytes()).hexdigest()
-                if digest != target['contentHash']:
-                    raise CommunityError('Your Rust map differs from the lobby map.')
+                folder = map_for_match(self.lobby, self.maps, self.artifacts / 'map-cache', map_id, target['contentHash'])
                 args.append('-T3RustMap=' + str(folder))
             env = dict(os.environ, T3RUST_ADMISSION=target['ticket'])
             run = self.artifacts / uuid.uuid4().hex
