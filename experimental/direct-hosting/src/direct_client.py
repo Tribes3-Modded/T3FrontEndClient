@@ -1772,11 +1772,13 @@ def run_starter(root, *, on_ready=None, weapon_directory=None, selected=None):
             elif (root/GROUP_FILE).exists():
                 connection=group_connection(root,local)
             else:
-                if not saved.exists():
+                from regional_player_access import known_primary_connection
+                migrated = known_primary_connection(root,local,validate_connection) if not saved.exists() else None
+                if migrated is None and not saved.exists():
                     filename=filedialog.askopenfilename(title='Choose the player invitation JSON sent by your host',filetypes=[('Player invitation','*.json')])
                     if filename:
                         write_json(saved,validate_connection(read_json(filename,16384)))
-                connection=validate_connection(read_json(saved,16384)) if saved.exists() else None
+                connection=validate_connection(read_json(saved,16384)) if saved.exists() else migrated
             if connection is not None:
                 lobby=DirectClient(connection, proximity_settings=local/'proximity-voice.json')
                 try:lobby.capabilities()

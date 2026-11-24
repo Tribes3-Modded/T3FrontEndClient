@@ -1,9 +1,33 @@
 """Get private access to a regional host through an existing GameServer01 identity."""
+import re
 from urllib.parse import urlsplit
 
 from community_transport import CommunityError
 from direct_network import ENROLL_ROUTE, MAX_DEVICES, TOKEN, read_json, validate_endpoint, validate_group, write_json
 from server_directory import master_url
+
+
+def known_primary_connection(root, local, validate):
+    """Resume a previously enrolled GameServer01 group device in a fresh Starter."""
+    profile = root/'primary-host.json'
+    if not profile.is_file():
+        return None
+    descriptor = read_json(profile,4096)
+    if (not isinstance(descriptor,dict) or set(descriptor)!={'host_id','endpoint'}
+            or not isinstance(descriptor['host_id'],str) or not re.fullmatch('[0-9a-f]{32}',descriptor['host_id'])):
+        raise CommunityError('Invalid GameServer01 profile.')
+    origin = urlsplit(master_url((root/'coordinator.txt').read_text(encoding='ascii').strip()))
+    host = validate_endpoint(descriptor['endpoint'])
+    if host['hostname'].lower()!=origin.hostname or host['https_port']!=(origin.port or 443):
+        raise CommunityError('GameServer01 profile does not match the coordinator.')
+    enrolled = local/'hosts'/(descriptor['host_id']+'.json')
+    if not enrolled.is_file():
+        return None
+    device = read_json(enrolled,16384)
+    if (not isinstance(device,dict) or set(device)!={'access_token','device_id'}
+            or type(device['device_id']) is not int or not 1<=device['device_id']<=MAX_DEVICES):
+        return None
+    return validate(dict(host,format=1,access_token=device['access_token']))
 
 
 def coordinator_connection(root, local, current, validate, group_connection):
@@ -22,6 +46,9 @@ def coordinator_connection(root, local, current, validate, group_connection):
         connection = validate(read_json(saved,16384))
         if is_primary(connection):
             return connection
+    migrated = known_primary_connection(root,local,validate)
+    if migrated is not None:
+        return migrated
     raise CommunityError('Open Starter with your GameServer01 invitation to use automatic host access.')
 
 
