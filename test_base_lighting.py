@@ -36,10 +36,12 @@ end
 gen1,gen2,gen3=generator(0),generator(200),generator(2400)
 local function room(name)
  local base=object({GetFullName=function() return 'Material '..material end})
+ local slots={}
+ for index=0,332 do slots[index]=base end
  local actor=object({GetWorld=function() return world end,
   GetFullName=function() return 'StaticMeshActor '..package..'PersistentLevel.'..name end})
  actor.StaticMeshComponent=object({
-  assigned={[0]=base, [1]=base},StaticMesh={GetFullName=function() return 'StaticMesh '..mesh end},
+  assigned=slots,StaticMesh={GetFullName=function() return 'StaticMesh '..mesh end},
   GetOwner=function() return actor end, GetMaterial=function(self,index) return self.assigned[index] end,
   SetMaterial=function(self,index,instance) self.assigned[index]=instance end})
  return actor.StaticMeshComponent,actor
@@ -73,7 +75,11 @@ local function provider(group, x)
  return {role='generator',team=1,power_group=group,anchor_position_cm={x,0,0}}
 end
 local function binding(actor,group)
- return {actor=actor,asset=mesh,power_group=group,materials={{slot=0,asset=material}}}
+ local materials={}
+ for index=0,332 do
+  if index~=1 then materials[#materials+1]={slot=index,asset=material} end
+ end
+ return {actor=actor,asset=mesh,power_group=group,materials=materials}
 end
 mapDefinitions={DraftT2001={world=package,interior_power={
  entries={provider('T2Group11',0),provider('T2Group11',200),provider('T2Group12',2400)},
@@ -92,11 +98,13 @@ gen1.online=false; tick(gs)
 assert(#events==2 and east.assigned[0].value==0)
 gen2.online=false; tick(gs)
 assert(#events==3 and east.assigned[0].value==1 and west.assigned[0].value==0)
+for index=2,332 do assert(east.assigned[index].value==1 and west.assigned[index].value==0) end
 assert(east.assigned[1].value==nil and west.assigned[1].value==nil)
 gen2.x=2399; gen3.online=false; tick(gs)
 assert(#events==3 and west.assigned[0].value==0)
 gen2.x=200; gen2.online=true; tick(gs)
 assert(#events==5 and east.assigned[0].value==0 and west.assigned[0].value==1)
+for index=2,332 do assert(east.assigned[index].value==0 and west.assigned[index].value==1) end
 return true
 '''))
 

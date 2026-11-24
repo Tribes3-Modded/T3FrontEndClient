@@ -230,7 +230,7 @@ local configure_draft_interior_lighting=(function()
            'draft_interior_lighting_material')
     seen[row.slot]=true
     total=total+1
-    assert(total<=256,'draft_interior_lighting_slot_limit')
+    assert(total<=1024,'draft_interior_lighting_slot_limit')
    end
    rooms[room.actor]=room
   end
