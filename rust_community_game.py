@@ -1,4 +1,4 @@
-"""Owned Unreal client for an authenticated local Rust lobby seat."""
+"""Owned Unreal client for an authenticated private Rust lobby seat."""
 import hashlib
 import json
 import os

@@ -939,22 +939,33 @@ def main(*, ssl_context=None, on_ready=None):
     parser.add_argument('--rust-maps')
     parser.add_argument('--rust-ca')
     parser.add_argument('--rust-device', choices=('127.0.0.2', '127.0.0.3', '127.0.0.4'))
+    parser.add_argument('--rust-match-ports', type=int, nargs=2, metavar=('FIRST', 'LAST'))
     args = parser.parse_args()
-    rust_options = (args.rust_editor, args.rust_project, args.rust_maps, args.rust_ca, args.rust_device)
-    rust = any(rust_options)
-    if rust and (not all(rust_options) or not args.port or args.hostname not in (None, 'localhost')
-                 or args.server_address not in (None, '127.0.0.1')):
-        parser.error('Rust playtests require the editor, project, map folder, trusted CA, device, and local port.')
+    rust_options = (args.rust_editor, args.rust_project, args.rust_maps, args.rust_ca)
+    rust = any(rust_options) or args.rust_device is not None or args.rust_match_ports is not None
+    if rust and (not all(rust_options) or not args.port):
+        parser.error('Rust playtests require the editor, project, map folder, trusted CA, and HTTPS port.')
     settings_path = ROOT / 'client-settings.json'
     if rust:
         import ssl
         from dynamic_destination import DIRECT_BRIDGE_POLICY
         from rust_community_game import RustCommunityGame
         from startup_paths import session_workspace
+        if args.rust_device:
+            if (args.rust_match_ports or args.hostname not in (None, 'localhost')
+                    or args.server_address not in (None, '127.0.0.1')):
+                parser.error('A local Rust device connects only to the localhost lobby.')
+            hostname, address, policy = 'localhost', '127.0.0.1', DIRECT_BRIDGE_POLICY
+        else:
+            if not args.hostname or not args.server_address or not args.rust_match_ports:
+                parser.error('Tailscale Rust playtests require the server hostname, address, and match port range.')
+            hostname, address = args.hostname, args.server_address
+            first, last = args.rust_match_ports
+            policy = {'server_address': address, 'first_port': first, 'last_port': last}
         workspace = session_workspace(args.workspace)
         context = ssl.create_default_context(cafile=args.rust_ca)
-        lobby = CommunityClient('localhost', args.port, '127.0.0.1', DIRECT_BRIDGE_POLICY,
-                                ssl_context=context, test_source=args.rust_device)
+        lobby = CommunityClient(hostname, args.port, address, policy,
+                                ssl_context=context, test_source=args.rust_device, rust_playtest=True)
         map_sync = steam_name_loader = None
         def game_factory(current_lobby):
             return RustCommunityGame(current_lobby, args.rust_editor, args.rust_project, args.rust_maps,

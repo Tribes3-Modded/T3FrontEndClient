@@ -1,6 +1,6 @@
 # Clan Wars Rust client for Unreal 5.3
 
-This Windows x64 test client joins the Clan Wars Rust host over loopback. Unreal draws the terrain, solid geometry, pilots, discs, flags, and HUD from the server's map and match state. The Rust library checks the map fingerprint and provides the terrain grid and box geometry. The host owns movement, collision, damage, and scoring.
+This Windows x64 test client joins the Clan Wars Rust host over loopback or an opt-in private Tailscale connection. Unreal draws the terrain, solid geometry, pilots, discs, flags, and HUD from the server's map and match state. The Rust library checks the map fingerprint and provides the terrain grid and box geometry. The host owns movement, collision, damage, and scoring.
 
 ## Build an isolated copy
 
@@ -44,5 +44,11 @@ python desktop_launcher.py --port 38443 --rust-editor $editor --rust-project $up
 Choose a different loopback device for the other lobby member. The Starter gives Unreal each player's roster ticket through its owned process environment. The map fingerprint must match before the local scene reports loaded. The host then runs one shared countdown for the roster.
 
 The lobby leader can restart a Rust match from the Restart menu, with options to reset or keep the score and clock. The Starter shows the restart notice during the countdown.
+
+For a private Tailscale playtest, use the host's TLS certificate name, Tailscale IPv4 address and configured match port range. Use the exact same map package and a Rust SDK built from the matching backend revision.
+
+```powershell
+python desktop_launcher.py --hostname $lobbyName --server-address $tailnetAddress --port 38443 --rust-match-ports 38450 38459 --rust-editor $editor --rust-project $uproject --rust-maps $mapRoot --rust-ca $ca --workspace $workspace
+```
 
 This client uses prototype meshes. Remote play, production art and retail gameplay parity are future milestones.

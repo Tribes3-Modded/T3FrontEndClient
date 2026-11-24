@@ -78,7 +78,8 @@ def read_server_map_options(items, *, rust=False):
 
 
 class CommunityClient:
-    def __init__(self, hostname, port, server_address, policy, *, ssl_context=None, test_source=None):
+    def __init__(self, hostname, port, server_address, policy, *, ssl_context=None, test_source=None,
+                 rust_playtest=False):
         test_source=isolated_source(test_source)
         if not isinstance(hostname, str) or not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?', hostname):
             raise ValueError('Invalid lobby DNS name.')
@@ -97,6 +98,12 @@ class CommunityClient:
         self.origin = 'https://' + self.authority
         self.policy = policy
         self.test_source = test_source
+        self.rust_playtest = rust_playtest
+        if rust_playtest and test_source is None:
+            # Validate pinned match address and port policy before fetching any seat.
+            if not isinstance(policy, dict) or policy.get('server_address') != self.server_address:
+                raise ValueError('Rust matches must use the same Tailscale server as the lobby.')
+            destination(f"{self.server_address}:{policy.get('first_port')}", policy)
         self.context = ssl_context if ssl_context is not None else ssl.create_default_context()
         if self.context.verify_mode != ssl.CERT_REQUIRED or not self.context.check_hostname:
             raise ValueError('TLS certificate and hostname validation are required.')
@@ -252,8 +259,8 @@ class CommunityClient:
                 raise CommunityError('The match is not ready yet.')
             target = self._validated_target(match, room.get('map'))
             if match.get('engine') == 'rust':
-                if self.test_source is None or not target['endpoint'].startswith('127.0.0.1:'):
-                    raise CommunityError('The Rust client is available for local playtests only.')
+                if not self.rust_playtest and self.test_source is None:
+                    raise CommunityError('Open the Starter in Rust playtest mode to join this match.')
                 seat = self._request('rust-admission', {'code': self.code, 'matchId': target['matchId']})
                 ticket = seat.get('ticket')
                 if (seat.get('matchId') != target['matchId'] or seat.get('team') not in ('blue', 'red')

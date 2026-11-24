@@ -29,6 +29,26 @@ class SessionRecoveryTests(unittest.TestCase):
  def test_conflicting_match_map_is_rejected(self):
   c=self.client()
   with self.assertRaisesRegex(CommunityError,'selected map'):c._validated_target({'map':'Snowblind'},'Stonehenge')
+ def test_rust_playtest_requires_opt_in_and_same_tailscale_host(self):
+  policy={'server_address':'100.101.0.1','first_port':38450,'last_port':38459}
+  with self.assertRaisesRegex(ValueError,'same Tailscale server'):
+   CommunityClient('community.test',18443,'100.101.0.2',policy,rust_playtest=True)
+  room={'phase':'ready','map':'Stonehenge','match':{'status':'ready','engine':'rust','id':'round1',
+        'address':'100.101.0.1','port':38450,'contentHash':'b'*64}}
+  clients=[CommunityClient('community.test',18443,'100.101.0.1',policy,rust_playtest=enabled) for enabled in (False,True)]
+  for c in clients:
+   with patch.object(c,'action',return_value=room),patch.object(c,'_request',return_value={
+    'matchId':'round1','team':'blue','ticket':'c'*64,
+   }) as request:
+    if c.rust_playtest:
+     self.assertEqual(c.match_target()['ticket'],'c'*64)
+    else:
+     with self.assertRaisesRegex(CommunityError,'Rust playtest mode'):c.match_target()
+     request.assert_not_called()
+  with patch.object(clients[1],'action',return_value=room),patch.object(clients[1],'_request') as request:
+   room['match']['port']=38460
+   with self.assertRaisesRegex(CommunityError,'not approved'):clients[1].match_target()
+   request.assert_not_called()
  def test_connection_failure_is_distinct_from_a_server_rejection(self):
   c=self.client()
   with patch('community_transport.PinnedHTTPSConnection')as connection:
