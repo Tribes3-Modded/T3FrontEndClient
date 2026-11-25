@@ -1,3 +1,9 @@
+# Damnation 2026 water effects
+
+The client source observes the local and replicated player capsules in Damnation (2026). A crossing at either passable flag basin or a landing on an existing ski lake can trigger a local spray and expanding foam ring. The effect uses a fixed pool of twelve cosmetic meshes authored with the map. Older map packages skip the effect. Rendering and collision stay under the map's control.
+
+Three Lua 5.4 tests cover the contact math for crossings, ski landings and dry ground. The effect requires the matching private map and a client built with `lua/damnation_water.lua`. Live player-triggered effects still require in-game qualification.
+
 # Complete client release r6
 
 The [2026-11-05 r6 complete playtest release](https://github.com/T24085/T3FrontEndClient/releases/tag/windows-2026.11.05-r6) is published. Its 1,445,721,840-byte ZIP was rebuilt from the pinned, fully inventoried r5 archive plus canonical frontend modules and first-person spectator runtime from commit `577b697d4db1128a0061a1d77e29ae338bcce99f`. All 5,522 declared files passed streamed SHA256 verification, all 22 map fingerprints matched a fresh read of the current server, and all six remote asset digests matched locally. The public download returned HTTP 200 with the expected size, ZIP signature and checksum.
