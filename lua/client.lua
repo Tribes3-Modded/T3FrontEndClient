@@ -1301,6 +1301,78 @@ local configure_stock_clouds=(function()
     end
 end)()
 
+-- The owning third-person mesh can miss the ski state that drives its blend.
+local thirdPersonSki = (function()
+    local animationClass = "AnimBlueprintGeneratedClass /Game/Animations/ABP_CharPlayer.ABP_CharPlayer_C"
+    local controlledAnimation
+    local disabled = false
+
+    local function release()
+        local state = controlledAnimation
+        controlledAnimation = nil
+        if not state or not valid(state.animation) then return end
+        if state.wroteSki then state.animation.CharProxy.bIsSkiing = false end
+        state.animation.bUseMultiThreadedAnimationUpdate = state.parallel
+    end
+
+    local function update(controller)
+        local pawn = valid(controller) and controller.Pawn or nil
+        if not valid(pawn) or not valid(pawn.Controller) or
+           pawn.Controller:GetAddress() ~= controller:GetAddress() or not controller:IsThirdPerson() then
+            release()
+            return false
+        end
+        local mesh = pawn.Mesh
+        local animation = valid(mesh) and mesh:GetAnimInstance() or nil
+        if not valid(animation) or animation:GetClass():GetFullName() ~= animationClass then
+            release()
+            return true
+        end
+        if not controlledAnimation or controlledAnimation.animation:GetAddress() ~= animation:GetAddress() then
+            release()
+            local parallel = animation.bUseMultiThreadedAnimationUpdate
+            if type(parallel) ~= "boolean" then return false end
+            -- Defer the proxy write until this instance is updating on the game thread.
+            animation.bUseMultiThreadedAnimationUpdate = false
+            controlledAnimation = {animation = animation, parallel = parallel, wroteSki = false}
+            return true
+        end
+        local movement = pawn.CharacterMovement
+        if not valid(movement) then release(); return true end
+        local proxy = animation.CharProxy
+        local skiing = movement:IsSkiing()
+        if skiing and proxy.bIsSkiing == false then
+            proxy.bIsSkiing = true
+            controlledAnimation.wroteSki = true
+        elseif not skiing and controlledAnimation.wroteSki then
+            proxy.bIsSkiing = false
+            controlledAnimation.wroteSki = false
+        end
+        return true
+    end
+
+    local running = false
+    local function poll(controller)
+        local ok, keepRunning = pcall(update, controller)
+        if ok and keepRunning then
+            ExecuteInGameThreadWithDelay(25, function() poll(controller) end)
+        else
+            running = false
+            if not ok then
+                disabled = true
+                pcall(release)
+                report("THIRD_PERSON_SKI_ERROR|" .. tostring(keepRunning))
+            end
+        end
+    end
+
+    return function(controller)
+        if disabled or running or not controller:IsThirdPerson() then return end
+        running = true
+        poll(controller)
+    end
+end)()
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -1332,6 +1404,7 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
+    thirdPersonSki(pc)
     local pawnReady=valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local settingsApplied=pawnReady and apply_saved_sound_settings(pc)
     update_match_music(pc,gs,settingsApplied)
