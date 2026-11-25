@@ -120,8 +120,14 @@ def prepare_launch(root, command, env, *, run=subprocess.run):
     child_env['PYTHONIOENCODING'] = 'utf-8'
     # Use Proton's own path translator once. Do not assume a Z: mapping or a
     # default prefix; retain any Steam runtime/container command before Proton.
-    result = run(command[:index+1] + ['getcompatpath', '/'], env=child_env,
-                 capture_output=True, timeout=90, check=False)
+    lookup = session/'proton-preflight.log'
+    print(f'Proton path-translation log: {lookup}', flush=True)
+    with lookup.open('wb') as log:
+        log.write(b'Starting Proton path translation\n')
+        log.flush()
+        result = run(command[:index+1] + ['getcompatpath', '/'], env=child_env,
+                     stdout=subprocess.PIPE, stderr=log, timeout=90, check=False)
+        log.write(f'Proton path translation exited with code {result.returncode}\n'.encode())
     if result.returncode or len(result.stdout) > 4096:
         raise ValueError('Proton could not initialize or translate paths; check its installation in Steam.')
     dos_root = result.stdout.decode('utf-8-sig').strip()
@@ -199,19 +205,29 @@ def run_in_terminal(argv, env, cwd, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--setup', action='store_true')
-    parser.add_argument('--steam-launch', nargs=argparse.REMAINDER)
+    steam = parser.add_mutually_exclusive_group()
+    steam.add_argument('--steam-launch', nargs=argparse.REMAINDER)
+    steam.add_argument('--steam-probe', nargs=argparse.REMAINDER,
+                       help='Check how Steam invokes the wrapper without starting Proton')
     argv = sys.argv[1:]
-    if '--steam-launch' in argv:
-        index = argv.index('--steam-launch')
-        args = parser.parse_args(argv[:index + 1])
-        command = argv[index + 1:]
-        # Steam can put one separator before its command. Keep the separators
-        # inside that command opaque to argparse for reaper and the runtime.
-        args.steam_launch = command[1:] if command[:1] == ['--'] else command
-    else:
-        args = parser.parse_args(argv)
+    # Parse only the wrapper arguments. Keep Steam's separators and options
+    # opaque to argparse.
+    boundary = next((i for i, value in enumerate(argv)
+                     if value in ('--steam-launch', '--steam-probe')), None)
+    args = parser.parse_args(argv if boundary is None else argv[:boundary + 1])
+    command = [] if boundary is None else argv[boundary+1:]
+    if command[:1] == ['--']:
+        command = command[1:]
     if sys.platform != 'linux' or platform.machine().lower() not in ('x86_64', 'amd64'):
         parser.error('This client requires 64-bit x86 Linux. ARM/Jetson is not supported.')
+    if args.steam_probe is not None:
+        try:
+            steam_command(command, os.environ)
+        except ValueError as exc:
+            print(f'Steam handoff check failed: {exc}', file=sys.stderr)
+            return 1
+        print('Steam handed off the installed game and selected Proton. No game or Proton process was started.')
+        return 0
     if args.steam_launch is None:
         option = setup_option(ROOT)
         message = ('In Steam: TRIBES 3 > Properties > Compatibility: enable Proton.\n'
@@ -226,7 +242,7 @@ def main():
                             '--entry-text='+option], check=False)
         return 0
     try:
-        argv, env, session = prepare_launch(ROOT, args.steam_launch, os.environ)
+        argv, env, session = prepare_launch(ROOT, command, os.environ)
         print('Community Starter launch log: '+str(session/'linux-launcher.log'), flush=True)
         # Retain the actual child object. Do not kill a shared wineserver, Steam
         # session, or any process looked up later by PID/name.
