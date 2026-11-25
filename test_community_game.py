@@ -1,3 +1,5 @@
+import json
+import os
 import tempfile
 import threading
 import unittest
@@ -294,6 +296,33 @@ class CommunityGameTest(unittest.TestCase):
             with self.assertRaises(CommunityError): self.game.snapshot()
         finally:
             gate.set();self.game.wait(5)
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows Job owner')
+class OwnedExecutionRecordTest(unittest.TestCase):
+    def test_a_locked_receipt_stays_readable_until_atomic_replacement(self):
+        from lib import owned_native_session as owner
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'execution.json'
+            path.write_text('{"status":"running"}')
+            replace = os.replace
+            attempts = []
+
+            def replace_once_unlocked(temporary, destination):
+                attempts.append(destination)
+                self.assertEqual(json.loads(path.read_bytes())['status'], 'running')
+                if len(attempts) == 1:
+                    error = PermissionError('Temporary sharing conflict')
+                    error.winerror = 32
+                    raise error
+                return replace(temporary, destination)
+
+            with patch.object(owner.os, 'replace', replace_once_unlocked), patch.object(owner.time, 'sleep'):
+                owner.save_execution(path, {'status': 'terminal'})
+            self.assertEqual(attempts, [path, path])
+            self.assertEqual(json.loads(path.read_bytes()), {'status': 'terminal'})
+            self.assertFalse(path.with_suffix('.pending').exists())
 
 
 if __name__ == '__main__':

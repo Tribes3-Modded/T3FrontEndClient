@@ -28,10 +28,30 @@ K.TerminateJobObject.argtypes=[W.HANDLE,W.UINT];K.TerminateJobObject.restype=W.B
 K.CloseHandle.argtypes=[W.HANDLE];K.CloseHandle.restype=W.BOOL
 def require(value):
     if not value:raise C.WinError(C.get_last_error())
+
+def save_execution(path, record):
+    temporary = path.with_suffix('.pending')
+    try:
+        temporary.write_text(json.dumps(record, indent=2) + '\n')
+        for attempt in range(20):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) not in (5, 32, 33) or attempt == 19:
+                    raise
+                time.sleep(.05)
+    except BaseException as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as cleanup:
+            error.add_note(f'Owned execution record retained at {temporary}: {cleanup}')
+        raise
+
 def run_owned_job(argv,cwd,env,artifact,budget,cancellation_path=None):
     artifact=Path(artifact);artifact.mkdir(exist_ok=False);log=artifact/'stdout.log';record={'argv':argv,'cwd':str(cwd),'budget_seconds':budget,'ownership':'Original process handle plus private unnamed Job; child assigned suspended before any code executes; Job kill-on-close covers descendants.','status':'preparing'}
     job=K.CreateJobObjectW(None,None);require(job);pi=PI();out=None;stdin=None;start=time.monotonic();assigned=False
-    def save():(artifact/'execution.json').write_text(json.dumps(record,indent=2)+'\n')
+    def save():save_execution(artifact/'execution.json',record)
     try:
         limits=EXT();limits.basic.flags=0x2000;require(K.SetInformationJobObject(job,9,C.byref(limits),C.sizeof(limits)))
         security=SA(C.sizeof(SA),None,True)
@@ -58,11 +78,16 @@ def run_owned_job(argv,cwd,env,artifact,budget,cancellation_path=None):
             if budget is not None and elapsed>budget:
                 require(K.TerminateJobObject(job,137));K.WaitForSingleObject(pi.process,10000);record['status']='deadline_terminated';break
             if elapsed-last>=30:
-                last=elapsed;record.update(elapsed_seconds=round(elapsed,2),stdout_bytes=log.stat().st_size);save()
-                # Progress transport is advisory; a closed tool output pipe must
-                # not change the lifetime of the already-owned target Job.
-                with (artifact/'progress.jsonl').open('a',encoding='utf-8') as progress:
-                    progress.write(json.dumps({'elapsed_seconds':record['elapsed_seconds'],'stdout_bytes':record['stdout_bytes']})+'\n')
+                last=elapsed
+                # Readers or a file scanner may hold a progress file briefly.
+                # Telemetry does not control the lifetime of the owned Job.
+                try:
+                    record.update(elapsed_seconds=round(elapsed,2),stdout_bytes=log.stat().st_size)
+                    save()
+                    with (artifact/'progress.jsonl').open('a',encoding='utf-8') as progress:
+                        progress.write(json.dumps({'elapsed_seconds':record['elapsed_seconds'],'stdout_bytes':record['stdout_bytes']})+'\n')
+                except OSError:
+                    pass
         code=W.DWORD();require(K.GetExitCodeProcess(pi.process,C.byref(code)))
         record.update(exit_code=code.value,elapsed_seconds=round(time.monotonic()-start,2),stdout_bytes=log.stat().st_size)
         if record['status']=='running':record['status']='terminal'
@@ -96,7 +121,9 @@ def run_owned_job(argv,cwd,env,artifact,budget,cancellation_path=None):
             if K.GetExitCodeProcess(pi.process,C.byref(code)):record['exit_code']=code.value
         raise
     finally:
-        save()
-        for handle in (pi.thread,pi.process,out,stdin,job):
-            if handle and handle!=C.c_void_p(-1).value:K.CloseHandle(handle)
+        try:
+            save()
+        finally:
+            for handle in (pi.thread,pi.process,out,stdin,job):
+                if handle and handle!=C.c_void_p(-1).value:K.CloseHandle(handle)
     return record
