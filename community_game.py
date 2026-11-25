@@ -6,12 +6,17 @@ import os
 import re
 from pathlib import Path
 import threading
+import time
 import uuid
 
 from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
 from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase
+
+
+PUBLIC_CONNECT_SECONDS = 150
+JOIN_REQUEST = 'JOIN_REQUESTED'
 
 
 class CommunityGame:
@@ -51,6 +56,7 @@ class CommunityGame:
         self.preparation_revision = None
         self.role = 'player'
         self.public_round = None
+        self.public_connect_deadline = None
         self.watch_id = None
         self.match_id = None
         self.watch_releasing = False
@@ -187,6 +193,7 @@ class CommunityGame:
                 raise CommunityError('A game session is already active.')
             self.role = 'spectator' if watch_id is not None else 'public' if public_name is not None else 'player'
             self.public_round = None
+            self.public_connect_deadline = None
             self.watch_id, self.match_id = watch_id, None
             self.status, self.error, self.run = 'starting', None, None
             self.current_artifacts, self.thread = None, None
@@ -199,8 +206,9 @@ class CommunityGame:
             begin_attempt = getattr(self.lobby, 'begin_game_attempt', None)
             if begin_attempt is not None:
                 begin_attempt()
+            public_reserved = False
             if public_name is not None:
-                target_loader = self.lobby.public_target
+                target_loader = lambda: self.lobby.public_target(cancelled=lambda: self.stop_requested)
                 target = self.lobby.public_map()
             else:
                 target_loader = (lambda: self.lobby.spectator_target(watch_id)) if watch_id is not None else self.lobby.match_target
@@ -227,6 +235,9 @@ class CommunityGame:
                     raise CommunityError('Client map files could not be verified.') from exc
                 if catalog.get(target['map']) != target['contentHash']:
                     raise CommunityError('Your map files do not match this match. Update the community client.')
+            if public_name is not None and target.get('phase') == 'idle' and not self.stop_requested:
+                self.lobby.public_join(public_name)
+                public_reserved = True
             prepared=None
             if startup_contract=='prepared-client-v1':
                 revision = None
@@ -247,12 +258,35 @@ class CommunityGame:
                         self.status = 'stopped'
                         return self.status
                     self.startup_phase = 'checking_match'
-                self.lobby.public_map()
-                self.lobby.public_join(public_name)
-                target = target_loader()
+                if not public_reserved:
+                    self.lobby.public_join(public_name)
+                for _ in range(3):
+                    live_target = target_loader()
+                    if live_target is None or self.stop_requested:
+                        with self.lock:
+                            self.status = 'stopped'
+                        return self.status
+                    if startup_contract is None and catalog.get(live_target['map']) != live_target['contentHash']:
+                        raise CommunityError('Your map files do not match this match. Update the community client.')
+                    if startup_contract != 'prepared-client-v1' or (
+                            live_target['map'], live_target['contentHash']) == (target['map'], target['contentHash']):
+                        target = live_target
+                        break
+                    target = live_target
+                    if self.map_sync is not None:
+                        with self.lock:
+                            self.startup_phase = 'checking_maps'
+                        revision = self.map_sync.revision_for(target['map'], target['contentHash'])
+                    with self.lock:
+                        self.startup_phase = 'preparing_client'
+                    prepared = self._prepared_for_join(revision)
+                    if prepared is None:
+                        with self.lock:
+                            self.status = 'stopped'
+                        return self.status
+                else:
+                    raise CommunityError('The public map changed while preparing your game. Join Public CTF again.')
                 self.public_round = target.get('publicRound')
-                if startup_contract is None and catalog.get(target['map']) != target['contentHash']:
-                    raise CommunityError('Your map files do not match this match. Update the community client.')
             elif target_loader() != target:
                 raise CommunityError('The match changed while verifying your map. Please try again.')
             endpoint = target['endpoint']
@@ -371,6 +405,9 @@ class CommunityGame:
                           == 'RECONNECTING_TO_FIXED_SERVER'):
                         self.failure_reason = self.error = 'Disconnected from the match. Use Join game to reconnect.'
                         self.status = 'stopping'
+                    elif self.role == 'public' and self._public_connection_expired(lines, phase):
+                        self.failure_reason = self.error = 'Public CTF could not finish connecting. Use Join Public CTF to try again.'
+                        self.status = 'stopping'
                     elif self.status == 'starting' and phase == 'playing':
                         self.status = 'playing'
                         self.startup_phase = 'playing'
@@ -390,6 +427,16 @@ class CommunityGame:
                     'role':self.role, 'watchId':self.watch_id,
                     'progress':progress,
                     'preparation':preparation}
+
+    def _public_connection_expired(self, lines, phase):
+        if phase == 'playing':
+            self.public_connect_deadline = None
+        elif JOIN_REQUEST in lines:
+            now = time.monotonic()
+            if self.public_connect_deadline is None:
+                self.public_connect_deadline = now + PUBLIC_CONNECT_SECONDS
+            return now >= self.public_connect_deadline
+        return False
 
     def preparation_snapshot(self):
         with self.lock:

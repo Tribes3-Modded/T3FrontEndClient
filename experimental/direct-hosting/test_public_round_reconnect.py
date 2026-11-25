@@ -27,7 +27,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.closing = threading.Event()
         self.cleanup_allowed = threading.Event()
         self.successor_started = threading.Event()
-        lobby = SimpleNamespace(test_source=None, public_map=self.target, public_target=self.target,
+        lobby = SimpleNamespace(test_source=None, public_map=self.target, public_target=lambda **_: self.target(),
                                 public_join=lambda name: self.calls.append(('join', name)),
                                 public_leave=lambda: self.calls.append(('leave', None)))
         self.game = DirectGame(lobby, root, root / 'source', root / 'workspace', root / 'control',

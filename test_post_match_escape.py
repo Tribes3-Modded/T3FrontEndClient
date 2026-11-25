@@ -19,6 +19,7 @@ local resultPhase='GamePhase.GameplayEndedPhase'
 local phase,route,remote,visible=resultPhase,'Result',true,true
 local world,foreign,gs,pc,result,class,manager,menu,menuClass={},{},{},{},{},{},{},{},{}
 local calls,bindings,reports=0,0,0
+local returns=0
 local key,hide
 local deferred={}
 local stopped=false
@@ -27,6 +28,8 @@ local function scope()end
 local function signature(path,params)assert((path:match(':OnNavigateMenu$') or path:match(':OnHide$')) and #params==0)end
 local function report(message)
  if message=='POST_MATCH_ESCAPE_READY' then return end
+ if message=='POST_MATCH_SCOREBOARD_VISIBLE' then return end
+ if message=='POST_MATCH_RETURN_READY' then returns=returns+1;return end
  assert(message:match('POST_MATCH_ESCAPE_MENU'),message);reports=reports+1
 end
 local function state()return gs end
@@ -84,5 +87,11 @@ route='Result';key();key();tick();assert(calls==1 and reports==1 and route=='Sta
 hide({get=function()return menu end});route='Result'
 key();assert(#deferred==1);tick();assert(calls==1)
 route='Result';key();phase='GamePhase.GameplayStartPhase';tick();assert(calls==1)
+phase=resultPhase;observe_post_match_result();assert(#deferred==1)
+phase='GamePhase.GameplayStartPhase';key();tick();assert(returns==0 and calls==1)
+phase=resultPhase;observe_post_match_result();route='StartMenu';observe_post_match_result()
+route='Result';observe_post_match_result();tick();assert(returns==0)
+tick();assert(returns==1)
+observe_post_match_result();assert(#deferred==0)
 '''
         lua.execute(setup + SOURCE[start:end] + exercise)

@@ -371,7 +371,7 @@ class DirectClient(CommunityClient):
         if action == 'leave':
             return response
         state = response.get('public')
-        if not isinstance(state, dict) or state.get('phase') not in ('loading', 'playing', 'voting', 'traveling'):
+        if not isinstance(state, dict) or state.get('phase') not in ('idle', 'loading', 'playing', 'voting', 'traveling'):
             raise CommunityError('The host returned invalid Public CTF status.')
         return state
 
@@ -383,36 +383,36 @@ class DirectClient(CommunityClient):
         while True:
             state = self.public_state()
             map_id, fingerprint = state.get('map'), state.get('contentHash')
-            if (state['phase'] == 'playing' and isinstance(map_id, str)
+            if (isinstance(map_id, str)
                     and self.map_label(map_id) is not None and isinstance(fingerprint, str)
                     and re.fullmatch('[0-9a-f]{64}', fingerprint)):
-                return {'map': map_id, 'contentHash': fingerprint}
+                return {'map': map_id, 'contentHash': fingerprint, 'phase': state['phase']}
             if time.monotonic() >= deadline:
                 raise CommunityError(state.get('error') or 'Public CTF is preparing the next map. Try joining again.')
             time.sleep(2)
 
     def public_state(self, *, renew=False):
-        state = self._public('state')
-        if renew:
-            with self.lock:
-                previous = self.public_transport_state
-                # The next round gets a fresh native session and UDP grant.
-                if previous == (state.get('id'), state.get('round')) and state.get('target'):
-                    self._validated_target(state['target'], state.get('map'), public=True, existing_only=True)
-        return state
+        with self.lock:
+            state = self._public('state')
+            # The next round gets a fresh native session and UDP grant.
+            if (renew and self.public_transport_state == (state.get('id'), state.get('round'))
+                    and state.get('target')):
+                self._validated_target(state['target'], state.get('map'), public=True, existing_only=True)
+            return state
 
-    def public_target(self):
-        deadline = time.monotonic() + 45
-        while True:
+    def public_target(self, *, cancelled=lambda: False):
+        deadline = time.monotonic() + 275
+        while not cancelled():
             state = self.public_state()
-            if state.get('target'):
+            if state['phase'] == 'playing' and state.get('target'):
                 with self.lock:
                     target = self._validated_target(state['target'], state.get('map'), public=True)
                     self.public_transport_state = (state['id'], state['round'])
                     return dict(target, publicRound=self.public_transport_state)
             if not state.get('team') or time.monotonic() >= deadline:
-                raise CommunityError(state.get('error') or 'Your public match seat was not ready. Try joining again.')
+                raise CommunityError(state.get('error') or 'The public server did not get your seat ready. Try Join Public CTF again.')
             time.sleep(1)
+        return None
 
     def public_vote(self, round_id, map_id):
         return self._public('vote', round=round_id, map=map_id)
@@ -951,7 +951,8 @@ class PublicCTFPanel:
                     self.state = state
                     label = self.lobby.map_label(state['map']) or state['map']
                     phase = state['phase']
-                    summary = {'loading': 'Preparing the server', 'playing': label,
+                    summary = {'idle': 'Server asleep. Select Join Public CTF to start it',
+                               'loading': 'Preparing the server', 'playing': label,
                                'voting': 'Voting for the next map', 'traveling': 'Loading the next map'}[phase]
                     team_size = state.get('teamSize', 12)
                     if type(team_size) is not int or not 1 <= team_size <= 64:
@@ -969,7 +970,7 @@ class PublicCTFPanel:
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
         continuing = 'continue' in self.pending
-        can_join = state.get('phase') == 'playing' and not active and not continuing and 'start' not in self.pending
+        can_join = bool(state.get('phase')) and not active and not continuing and 'start' not in self.pending
         self.join.configure(state='normal' if can_join else 'disabled')
         self.leave.configure(state='normal' if public or continuing else 'disabled')
         self.refresh_ballot(state, public and ui.game_status == 'playing')

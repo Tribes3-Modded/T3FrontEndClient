@@ -98,13 +98,57 @@ class CommunityGameTest(unittest.TestCase):
         target = lobby.match_target()
         lobby.public_map = lambda: target
         lobby.public_join = lambda name: steps.append(('reserve', name))
-        lobby.public_target = lambda: target
+        lobby.public_target = lambda **_: target
         game._prepared_for_join = lambda revision: steps.append('prepare') or {'path':'prepared', 'sha256':'a'*64}
         game._run = lambda argv, artifacts: steps.append(argv)
         self.assertEqual(game._start(public_name='Player'), 'starting')
         game.thread.join(3)
         self.assertEqual(steps[:2], ['prepare', ('reserve', 'Player')])
         self.assertIn('--public-session', steps[2])
+
+    def test_idle_public_join_wakes_host_before_preparation(self):
+        import json
+        game, lobby = self.game, self.lobby
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract':'prepared-client-v1'}))
+        events = []
+        target = lobby.match_target()
+        lobby.public_map = lambda: dict(target, phase='idle')
+        lobby.public_join = lambda _: events.append('wake')
+        lobby.public_target = lambda **_: target
+        game._prepared_for_join = lambda _: events.append('prepare') or {'path':'prepared', 'sha256':'a'*64}
+        game._run = lambda *_: None
+        self.assertEqual(game._start(public_name='Player'), 'starting')
+        game.thread.join(3)
+        self.assertEqual(events, ['wake', 'prepare'])
+
+    def test_public_join_reprepares_when_round_changes_during_staging(self):
+        import json
+        from types import SimpleNamespace
+        game, lobby = self.game, self.lobby
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract':'prepared-client-v1'}))
+        steps = []
+        old = dict(lobby.match_target(), map='Drydock', contentHash='a'*64)
+        new = dict(old, map='Snowblind', contentHash='b'*64, publicRound=('public-server', 2))
+        lobby.public_map = lambda: old
+        lobby.public_join = lambda name: steps.append(('reserve', name))
+        lobby.public_target = lambda **_: new
+        game.map_sync = SimpleNamespace(revision_for=lambda name, fingerprint: fingerprint)
+        game._prepared_for_join = lambda revision: {'path':revision, 'sha256':revision}
+        game._run = lambda argv, _: steps.append(argv)
+        self.assertEqual(game._start(public_name='Player'), 'starting')
+        game.thread.join(3)
+        argv = steps[-1]
+        self.assertEqual(argv[argv.index('--expected-map') + 1], 'Snowblind')
+        self.assertEqual(argv[argv.index('--prepared-sha256') + 1], 'b'*64)
+
+    def test_public_connection_timeout_resets_after_a_ready_pawn(self):
+        game = self.game
+        from community_game import PUBLIC_CONNECT_SECONDS
+        with patch('community_game.time.monotonic', side_effect=[0, PUBLIC_CONNECT_SECONDS]):
+            self.assertFalse(game._public_connection_expired(['JOIN_REQUESTED'], 'connecting'))
+            self.assertTrue(game._public_connection_expired(['JOIN_REQUESTED'], 'connecting'))
+        self.assertFalse(game._public_connection_expired(['JOIN_REQUESTED'], 'playing'))
+        self.assertIsNone(game.public_connect_deadline)
 
     def test_selected_ui_map_cannot_launch_a_different_server_target(self):
         with patch.object(self.game.owner,'run_owned_job') as owner:

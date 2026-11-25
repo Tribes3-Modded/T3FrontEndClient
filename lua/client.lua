@@ -1011,13 +1011,19 @@ local function bind_post_match_escape()
   failed=true
   report('POST_MATCH_ESCAPE_ERROR|'..tostring(reason))
  end
- local returning=false
+ local returnTicket,returned
  observe_post_match_result=function()
-  if returning or not active_result() then return end
-  returning=true
+  local result=active_result()
+  if not result then returnTicket=nil;return end
+  if returned or returnTicket then return end
+  local ticket={}
+  returnTicket=ticket
   report('POST_MATCH_SCOREBOARD_VISIBLE')
   ExecuteInGameThreadWithDelay(8000,function()
-   scope()
+   if returnTicket~=ticket then return end
+   returnTicket=nil
+   if not same(result,active_result()) then return end
+   returned=true
    report('POST_MATCH_RETURN_READY')
   end)
  end
@@ -1182,7 +1188,7 @@ end
 
 local update_match_music=(function()
     local busPath='/Game/Audio/Submixes/MUS_Game_Submix.MUS_Game_Submix'
-    local world, appliedWorld, appliedPhase, bus, muted, failed
+    local world, bus, muted, failures
 
     local function saved_music_is_muted()
         local config=io.open(@@MUSIC_SETTINGS@@,'rb')
@@ -1190,23 +1196,25 @@ local update_match_music=(function()
         local raw=config:read(1048577)
         config:close()
         if not raw or #raw>1048576 then return end
-        if raw:sub(1,2)=='\255\254' or raw:sub(1,2)=='\254\255' then raw=raw:gsub('%z','') end
-        local row=raw:match('[\r\n]SavedSettingsConfig=([^\r\n]*)') or ''
+        if raw:sub(1,2)=='\255\254' or raw:sub(1,2)=='\254\255' then raw=raw:sub(3):gsub('%z','') end
+        raw=raw:gsub('^\239\187\191','')
+        local row
+        for entry in ('\n'..raw):gmatch('[\r\n]SavedSettingsConfig%s*=%s*([^\r\n]*)') do row=entry end
+        if not row then return end
         local value=tonumber(row:match('"MusicSoundVolume"%s*,%s*"([^"]+)"'))
+        if value==nil then return end
         return value==0
     end
 
-    return function(pc,gs,settingsApplied)
+    return function(pc)
         local current=pc:GetWorld()
         if not valid(current) then return end
-        if not same_object(current,world) then world=current;failed=nil end
-        if failed then return end
+        local worldChanged=not same_object(current,world)
+        if worldChanged then world=current;failures=0 end
+        if failures>=3 then return end
         local ok,why=pcall(function()
             local wantMute=saved_music_is_muted()
             if wantMute==nil or (not wantMute and not muted) then return end
-            local phase=gs.r_GameplayPhaseInfo.Phase.TagName:ToString()
-            if wantMute and muted and not settingsApplied and same_object(current,appliedWorld)
-                and phase==appliedPhase then return end
             if not valid(bus) then
                 signature('/Script/Engine.SoundSubmix:SetSubmixOutputVolume',
                           {{'WorldContextObject','ObjectProperty',0},{'InOutputVolume','FloatProperty',8}})
@@ -1214,14 +1222,17 @@ local update_match_music=(function()
                 assert(valid(bus) and bus:GetFullName()=='SoundSubmix '..busPath,'match_music_submix_required')
             end
             -- The original match soundtrack submix has unity output. The
-            -- native sound settings still own nonzero Music slider levels.
+            -- native settings own nonzero levels and can refresh the mixer
+            -- more than once during a single gameplay phase.
             bus:SetSubmixOutputVolume(pc,wantMute and 0.0 or 1.0)
+            if worldChanged or muted~=wantMute then report('MATCH_MUSIC_MUTE|'..tostring(wantMute)) end
             muted=wantMute
-            appliedWorld=current
-            appliedPhase=phase
-            report('MATCH_MUSIC_MUTE|'..tostring(muted))
         end)
-        if not ok then failed=true;report('MATCH_MUSIC_MUTE_UNAVAILABLE|'..tostring(why):sub(1,300)) end
+        if ok then failures=0
+        else
+            failures=failures+1
+            if failures==3 then report('MATCH_MUSIC_MUTE_UNAVAILABLE|'..tostring(why):sub(1,300)) end
+        end
     end
 end)()
 
@@ -1333,8 +1344,8 @@ local function client_tick(sys)
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
     local pawnReady=valid(pc.Pawn) and pc.Pawn.bInitialized==true
-    local settingsApplied=pawnReady and apply_saved_sound_settings(pc)
-    update_match_music(pc,gs,settingsApplied)
+    if pawnReady then apply_saved_sound_settings(pc) end
+    update_match_music(pc)
     configure_shield_wall_preview()
     if not scoreBarFailed then
         local ok,why=pcall(refresh_ctf_score_bar,pc,ps,gs)
