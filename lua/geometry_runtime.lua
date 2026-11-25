@@ -88,6 +88,31 @@ end
 end)()
 local edition2026Factory=(function()
 -- Split terrain, structures and containment are explicit authored level members.
+local function check_cooked_collision(body,kind,valid,first)
+ assert(valid(body),'geometry_2026_collision_body_required')
+ local trace=body.CollisionTraceFlag
+ if kind=='terrain' then
+  assert(trace==3 and body.bDoubleSidedGeometry,'geometry_2026_triangle_collision')
+  return
+ end
+ -- CTF_UseComplexAsSimple accepts either cooked triangle facing rule.
+ -- CTF_UseSimpleAsComplex requires authored shapes for all queries.
+ assert(trace==3 or trace==2,'geometry_2026_structures_collision_mode')
+ if trace==3 then
+  assert(type(body.bDoubleSidedGeometry)=='boolean','geometry_2026_structures_sidedness')
+ elseif first then
+  local shapes=body.AggGeom
+  assert(shapes,'geometry_2026_structures_simple_shapes_required')
+  local count=0
+  for _,name in ipairs({'BoxElems','ConvexElems','SphereElems','SphylElems','TaperedCapsuleElems'})do
+   local elements=shapes[name]
+   if elements then count=count+elements:GetArrayNum() end
+  end
+  assert(count>0,'geometry_2026_structures_simple_shapes_required')
+ end
+ return trace
+end
+
 return function(env)
  local valid,report=assert(env.valid),assert(env.report);local descriptors=assert(env.descriptors);local reported={};local signatures=false
  return function(context)
@@ -98,6 +123,8 @@ return function(env)
   if not descriptor then return end
   assert(#descriptor.geometry==31,'geometry_2026_member_contract')
   local world=context:GetWorld();assert(valid(world))
+  local key=context:GetFullName()..'|'..string.format('%x',context:GetAddress())
+  local first=not reported[key]
   if not signatures then
    env.signature('/Script/Engine.Actor:SetActorEnableCollision',{{'bNewActorEnableCollision','BoolProperty',0}})
    env.signature('/Script/Engine.PrimitiveComponent:SetCollisionProfileName',{{'InCollisionProfileName','NameProperty',0},{'bUpdateOverlaps','BoolProperty',8}})
@@ -114,7 +141,14 @@ return function(env)
     if row then
      local c=actor.StaticMeshComponent;assert(valid(c)and c:GetOwner():GetAddress()==actor:GetAddress())
      local mesh=c.StaticMesh;assert(valid(mesh)and mesh:GetFullName()=='StaticMesh '..row.asset,'geometry_2026_asset_identity')
-     if row.kind~='containment'then local body=mesh.BodySetup;assert(valid(body)and body.CollisionTraceFlag==3 and body.bDoubleSidedGeometry,'geometry_2026_triangle_collision')end
+     if row.kind~='containment'then
+      local body=mesh.BodySetup
+      local trace=check_cooked_collision(body,row.kind,valid,first)
+      if trace and first then
+       report('GEOMETRY_2026_STRUCTURES_COLLISION|'..descriptor.name..'|trace='..trace..
+              '|double='..tostring(body.bDoubleSidedGeometry))
+      end
+     end
      if not actor:GetActorEnableCollision()then actor:SetActorEnableCollision(true)end
      if c:GetCollisionProfileName():ToString()~='BlockAll'then c:SetCollisionProfileName(FName('BlockAll'),true)end
      if c:GetCollisionEnabled()~=3 then c:SetCollisionEnabled(3)end
@@ -126,8 +160,7 @@ return function(env)
   end
   assert(counts.terrain==25 and counts.structures==1 and counts.containment==5,'geometry_2026_missing_authored_members')
   for _ in pairs(wanted)do error('geometry_2026_missing_actor')end
-  local key=context:GetFullName()..'|'..string.format('%x',context:GetAddress())
-  if not reported[key]then reported[key]=true;report('GEOMETRY_2026_READY|'..descriptor.name..'|terrain=25|structures=1|containment=5')end
+  if first then reported[key]=true;report('GEOMETRY_2026_READY|'..descriptor.name..'|terrain=25|structures=1|containment=5')end
  end
 end
 
