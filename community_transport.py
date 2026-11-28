@@ -25,6 +25,7 @@ from player_names import display_name
 
 MAX_LOBBY_BOTS = 12
 PRIVATE_ADMISSION_HEADER = 'X-T3-Private-Join'
+MATCH_ROSTER_HEADER = 'X-T3-Match-Rosters'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
 
@@ -274,6 +275,7 @@ class CommunityClient:
     def request_headers(self):
         return {'Host': self.authority, 'Accept': 'application/json',
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',
+                MATCH_ROSTER_HEADER: '1',
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
                 WEATHER_HEADER: '1'}
 
@@ -510,6 +512,9 @@ class CommunityClient:
             value=self._request('matches',use_lobby_token=False)
             matches=value.get('matches')
             if not isinstance(matches,list):raise CommunityError('Invalid live match list.')
+            rosters = value.get('matchRosters', {})
+            if not isinstance(rosters, dict):
+                raise CommunityError('Invalid live match rosters.')
             limits = value.get('matchLimits', {})
             if not isinstance(limits, dict):
                 raise CommunityError('Invalid live match limits.')
@@ -538,9 +543,21 @@ class CommunityClient:
                             or sum(counts.values()) != item['playerCount']):
                         raise CommunityError('Invalid player admission details.')
                 seen.add(item['id']);result.append(dict(item))
+            if not rosters.keys() <= seen:
+                raise CommunityError('Invalid live match rosters.')
             if not limits.keys() <= seen:
                 raise CommunityError('Invalid live match limits.')
             for item in result:
+                roster = rosters.get(item['id'])
+                if item['id'] in rosters:
+                    if (not isinstance(roster, list) or len(roster) != item['playerCount']
+                            or len(roster) > 24 or any(not isinstance(row, dict) or set(row) != {'name', 'team'}
+                            or row['team'] not in ('blue', 'red') for row in roster)):
+                        raise CommunityError('Invalid live match roster.')
+                    try:
+                        item['roster'] = [dict(row, name=display_name(row['name'])) for row in roster]
+                    except ValueError as exc:
+                        raise CommunityError('Invalid live match display name.') from exc
                 if item['id'] in limits:
                     try:
                         item['matchLimits'] = validated_match_limits(limits[item['id']])

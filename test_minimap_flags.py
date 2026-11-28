@@ -1,0 +1,252 @@
+"""Exercise the restored native minimap flag reconciliation."""
+
+from pathlib import Path
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+
+SOURCE = Path(__file__).with_name('lua') / 'client.lua'
+FIXTURE = r'''
+local ui='/Game/UI/Components/Game/'
+local function object(class, world)
+    local o={world=world}
+    function o:GetAddress() return self end
+    function o:GetWorld() return self.world end
+    function o:GetClass()
+        return {GetFullName=function()
+            return 'WidgetBlueprintGeneratedClass '..ui..class..'.'..class..'_C'
+        end}
+    end
+    return o
+end
+local function panel()
+    local p={children={}}
+    function p:GetChildrenCount() return #self.children end
+    function p:GetChildAt(i) return self.children[i+1] end
+    function p:RemoveChildAt(i) table.remove(self.children,i+1) end
+    function p:add(child)
+        child.parent=self
+        self.children[#self.children+1]=child
+    end
+    return p
+end
+local function label()
+    return {
+        value='',
+        GetText=function(self) return {ToString=function()return self.value end} end,
+        SetText=function(self,new) self.value=new end,
+    }
+end
+local world,elsewhere=object(),object()
+local pc,other=object('controller',world),object('other player',world)
+local flags,widgets={},{}
+local f={pc=pc,world=world}
+local function FindAllOf(class)
+    if class=='TopPickup_Flag' then return flags end
+    if class=='UI_Game_Map_C' then return widgets end
+    if class=='UI_Game_Overlays_C' then return {} end
+    error(class)
+end
+local function valid(o) return o~=nil and not o.invalid end
+local function same_object(a,b)
+    return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
+end
+function f.flag(team,foreign)
+    local flag=object('flag',foreign and elsewhere or world)
+    flag.r_TeamId=team
+    flag.info={bReturned=true}
+    flag.position=team*100
+    flag.RootComponent={GetAttachParent=function()return flag.attachment end}
+    function flag:GetHeldBy()return self.info end
+    function flag:GetOwner()return self.holder end
+    function flag:attach(pawn)
+        self.holder=pawn
+        self.attachment={GetOwner=function()return pawn end}
+    end
+    function flag:replicate_holder(pawn)
+        self.info={Holder=pawn,bReturned=false}
+    end
+    function flag:take(pawn)
+        self:attach(pawn)
+        self:replicate_holder(pawn)
+    end
+    function flag:drop(position,lag)
+        self.position=position
+        self.holder,self.attachment=nil,nil
+        if not lag then self.info={bReturned=false} end
+    end
+    function flag:reset()
+        self.position=team*100
+        self.holder,self.attachment=nil,nil
+        self.info={bReturned=true}
+    end
+    flags[#flags+1]=flag
+    return flag
+end
+function f.pawn()
+    local pawn=object('pawn',world)
+    pawn.bInitialized,pawn.alive=true,true
+    function pawn:IsAlive() return self.alive end
+    return pawn
+end
+local function icon(class,flag)
+    local w=object(class,world)
+    w.CachedActor=flag
+    w.CachedHolderInfo={bReturned=false}
+    w.Text=label()
+    w.visible=false
+    function w:IsVisible()return self.visible end
+    function w:OnFlagHeldChanged(actor,info,_)
+        assert(actor==self.CachedActor)
+        self.CachedHolderInfo=info
+        self.ShouldUpdateLocation=info.bReturned or info.Holder==nil
+        self.visible=self.ShouldUpdateLocation
+        if info.bReturned then
+            self.Text.value=''
+        else
+            self.Text.value='DROPPED'
+        end
+    end
+    return w
+end
+function f.map(foreign,nonOwner,hidden)
+    local map=object('UI_Game_Map',foreign and elsewhere or world)
+    map.Flags=panel()
+    map.MapScale=0.01
+    map.binds=0
+    map.updates=0
+    function map:GetOwningPlayer()return nonOwner and other or pc end
+    function map:GetVisibility()return hidden and 1 or 0 end
+    function map:BindFlags()
+        self.binds=self.binds+1
+        self.Flags.children={}
+        for _,flag in ipairs(flags) do
+            if valid(flag) and flag.world==world then
+                local marker=object('UI_Game_Minimap_Flag',world)
+                marker.CachedActor=flag
+                marker.WBP_Game_MinimapFlagIcon=icon('WBP_Game_MinimapFlagIcon',flag)
+                self.Flags:add(marker)
+            end
+        end
+    end
+    function map:UpdateFlags()
+        self.updates=self.updates+1
+        for _,marker in ipairs(self.Flags.children) do
+            local w=marker.WBP_Game_MinimapFlagIcon
+            if w and w.ShouldUpdateLocation then
+                marker.location=marker.CachedActor.position*self.MapScale
+            end
+        end
+    end
+    widgets[#widgets+1]=map
+    return map
+end
+function f.unrelated() return object('OtherWidget',world) end
+'''
+
+
+class MinimapFlagsTest(unittest.TestCase):
+    def run_lua(self, checks):
+        source = SOURCE.read_text(encoding='utf-8')
+        start = source.index('local function flag_hud_holder')
+        end = source.index('local function flag_marker_projection', start)
+        self.assertIn('ctfFlagHud.minimap(pc,world,markers,now)', source[end:])
+        wrapper = '''
+local function minimapFlagHud(pc,world,now)
+    local _,markers=ctfFlagHud.prepare(pc,world)
+    ctfFlagHud.minimap(pc,world,markers,now)
+end
+'''
+        self.assertTrue(LuaRuntime().execute(FIXTURE + source[start:end] + wrapper + checks))
+
+    def test_minimap_rebinds_loose_flags_and_preserves_carried_and_hidden_paths(self):
+        self.run_lua(r'''
+local own,enemy=f.flag(1),f.flag(2)
+local map=f.map()
+local foreign,otherPlayer,hidden=f.map(true),f.map(false,true),f.map(false,false,true)
+local runner=f.pawn()
+local function update(now)
+    minimapFlagHud(f.pc,f.world,now)
+end
+update(1)
+local home,away=map.Flags:GetChildAt(0),map.Flags:GetChildAt(1)
+assert(home.location==1 and away.location==2)
+assert(home.WBP_Game_MinimapFlagIcon.visible and away.WBP_Game_MinimapFlagIcon.visible)
+enemy:take(runner)
+update(2)
+assert(not away.WBP_Game_MinimapFlagIcon.visible and not away.WBP_Game_MinimapFlagIcon.ShouldUpdateLocation)
+enemy:drop(750,true)
+update(3)
+assert(away.WBP_Game_MinimapFlagIcon.visible and away.location==7.5)
+assert(away.WBP_Game_MinimapFlagIcon.Text.value=='DROPPED')
+enemy:reset()
+update(4)
+assert(away.WBP_Game_MinimapFlagIcon.Text.value=='' and away.location==2)
+table.remove(map.Flags.children,2)
+update(5)
+assert(map.binds==2 and map.Flags:GetChildrenCount()==2)
+local unknown=f.unrelated()
+table.remove(map.Flags.children,2)
+map.Flags:add(unknown)
+update(10)
+assert(map.binds==2 and map.Flags:GetChildAt(1)==unknown)
+for _,skip in ipairs({foreign,otherPlayer,hidden}) do assert(skip.binds==0 and skip.updates==0) end
+return true
+''')
+
+    def test_death_and_detachment_override_a_stale_owner_on_the_minimap(self):
+        self.run_lua(r'''
+local own,enemy=f.flag(1),f.flag(2)
+local map=f.map()
+local first,second=f.pawn(),f.pawn()
+local function update(now)
+    minimapFlagHud(f.pc,f.world,now)
+end
+enemy:take(first)
+update(1)
+local marker=map.Flags:GetChildAt(1)
+local icon=marker.WBP_Game_MinimapFlagIcon
+assert(not icon.visible)
+first.alive=false
+enemy.position=750
+update(2)
+assert(icon.visible and marker.location==7.5 and icon.Text.value=='DROPPED')
+enemy.position=850
+update(3)
+assert(marker.location==8.5 and map.Flags:GetChildrenCount()==2)
+enemy:take(second)
+update(4)
+assert(not icon.visible)
+enemy.attachment=nil -- Attachment can clear while the live owner's pointer is still set.
+enemy.position=920
+update(5)
+assert(icon.visible and math.abs(marker.location-9.2)<1e-8 and icon.Text.value=='DROPPED')
+enemy:reset()
+update(6)
+assert(icon.visible and marker.location==2 and icon.Text.value=='')
+return true
+''')
+
+    def test_minimap_keeps_only_the_previously_witnessed_flag_during_actor_replacement(self):
+        self.run_lua(r'''
+local friendly,enemy=f.flag(1),f.flag(2)
+local map=f.map()
+minimapFlagHud(f.pc,f.world,1)
+assert(map.Flags:GetChildrenCount()==2)
+
+local replacement=f.flag(2)
+map:BindFlags() -- The native binder sees all three actors.
+assert(map.Flags:GetChildrenCount()==3)
+minimapFlagHud(f.pc,f.world,2)
+assert(map.Flags:GetChildrenCount()==2 and map.Flags:GetChildAt(1).CachedActor==enemy)
+
+map.Flags:RemoveChildAt(1)
+minimapFlagHud(f.pc,f.world,5)
+assert(map.Flags:GetChildrenCount()==2 and map.Flags:GetChildAt(1).CachedActor==enemy)
+
+enemy.invalid=true
+minimapFlagHud(f.pc,f.world,9)
+assert(map.Flags:GetChildrenCount()==2 and map.Flags:GetChildAt(1).CachedActor==replacement)
+return true
+''')

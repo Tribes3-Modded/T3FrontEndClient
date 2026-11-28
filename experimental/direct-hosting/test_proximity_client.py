@@ -89,6 +89,31 @@ class PushToTalkTests(unittest.TestCase):
             self.assertEqual(client().proximity_key, DEFAULT_PTT_KEY)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Uses Windows virtual key codes')
+    def test_key_picker_offers_all_five_mouse_buttons(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        parent = tk.Tk()
+        self.addCleanup(parent.destroy)
+        parent.update()
+        for number, code in enumerate((0x01, 0x02, 0x04, 0x05, 0x06), start=1):
+            with self.subTest(button=number):
+                saved = Mock()
+                choose_proximity_key(parent, saved)
+                dialog = next(child for child in parent.winfo_children() if isinstance(child, tk.Toplevel))
+                try:
+                    group = next(child for child in dialog.winfo_children() if isinstance(child, ttk.Frame))
+                    button = next(widget for widget in group.winfo_children()
+                                  if widget.cget('text') == f'Mouse {number}')
+                    button.invoke()
+                    saved.assert_called_once_with(code)
+                    self.assertFalse(dialog.winfo_exists())
+                finally:
+                    if dialog.winfo_exists():
+                        dialog.destroy()
+
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Uses Windows virtual key codes')
     def test_key_picker_binds_windows_keycode_and_escape_cancels(self):
         import tkinter as tk
 
