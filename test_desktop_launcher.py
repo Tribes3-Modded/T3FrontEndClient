@@ -231,6 +231,12 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(app.live_join_button.cget('state'), 'disabled')
             self.assertEqual(app.live_join_reason.get(), 'Match in progress, lobby locked.')
             self.assertIn('Locked', app.live_list.item(match_id, 'values')[1])
+            app.render_live_matches([dict(locked, roster=[
+                {'name': 'Blue pilot', 'team': 'blue'}, {'name': 'Red pilot', 'team': 'red'},
+            ])])
+            self.assertIsNone(app.room)
+            rows = app.live_roster_table.get_children()
+            self.assertEqual(app.live_roster_table.item(rows[0], 'values'), ('Blue pilot', 'Red pilot'))
             app.render_live_matches([dict(locked, rejoin=True, canJoin=True, joinReason='')])
             self.assertEqual(app.live_join_button.cget('text'), 'Rejoin')
             self.assertEqual(app.live_join_button.cget('state'), 'normal')

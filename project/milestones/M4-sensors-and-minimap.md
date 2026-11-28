@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-11-27
+- Updated: 2026-11-28
 - Target: not set
 - Repos: client, backend
 
@@ -16,9 +16,12 @@ The client radar and minimap show what the host's sensors and power state allow.
 
 ## Issues
 
+- [ ] #34 Minimap flag icons at home, while carried, and after a drop
 - [ ] #52 Duplicate minimap flags and stale player chevron colors during a match
 - [ ] #63 Team radar goes offline on the client while a backup sensor still works
 
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M4.
+- 2026-11-28: Branch issue-34-minimap-flags restores native CTF minimap flag reconciliation from the reviewed HUD fix. The live Windows r101 and Linux r33 Lua matched main and both lacked this code. Focused Lua tests covered home, carry, drop, return and actor replacement. Signed rollout and in-game visual confirmation remain pending.
+- 2026-11-28: Restore the reviewed minimap flag and player chevron handlers and late generator HUD rebind from the verified r92 payload. Replication, actor replacement and roster fixtures passed. Publication and in-game verification remain pending.

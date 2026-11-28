@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-11-27
+- Updated: 2026-11-28
 - Target: not set
 - Repos: client, backend
 
@@ -31,3 +31,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M6.
 - 2026-11-27: #129 adds recovery when the preparation cancellation file is denied and the owned worker is confirmed stopped. Public CTF and spectating share the recovered preparation path. An unconfirmed cleanup remains blocked.
+- 2026-11-28: Restore mouse push-to-talk, a bounded Public CTF join retry, and assigned match rosters. The optional paired roster response keeps older Starter and server versions compatible. GameServer01 and Atlanta readback remain pending.

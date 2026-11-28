@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import threading
+import time
 import uuid
 
 from client_preparation import (MAX_PREPARED_IDENTITIES, empty_client_job, logged_stage,
@@ -14,6 +15,9 @@ from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
 from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase
+
+PUBLIC_CONNECT_SECONDS = 150
+JOIN_REQUEST = 'JOIN_REQUESTED'
 
 
 class CommunityGame:
@@ -53,6 +57,7 @@ class CommunityGame:
         self.preparation_revision = None
         self.role = 'player'
         self.public_round = None
+        self.public_connect_deadline = None
         self.watch_id = None
         self.match_id = None
         self.watch_releasing = False
@@ -229,6 +234,7 @@ class CommunityGame:
                 raise CommunityError('A game session is already active.')
             self.role = 'spectator' if watch_id is not None else 'public' if public_name is not None else 'player'
             self.public_round = None
+            self.public_connect_deadline = None
             self.watch_id, self.match_id = watch_id, None
             self.status, self.error, self.run = 'starting', None, None
             self.current_artifacts, self.thread = None, None
@@ -482,6 +488,9 @@ class CommunityGame:
                           == 'RECONNECTING_TO_FIXED_SERVER'):
                         self.failure_reason = self.error = 'Disconnected from the match. Use Join game to reconnect.'
                         self.status = 'stopping'
+                    elif self.role == 'public' and self._public_connection_expired(lines, phase):
+                        self.failure_reason = self.error = 'Public CTF could not finish connecting. Use Join Public CTF to try again.'
+                        self.status = 'stopping'
                     elif self.status == 'starting' and phase == 'playing':
                         self.status = 'playing'
                         self.startup_phase = 'playing'
@@ -501,6 +510,16 @@ class CommunityGame:
                     'role':self.role, 'watchId':self.watch_id, 'matchId':self.match_id,
                     'progress':progress,
                     'preparation':preparation}
+
+    def _public_connection_expired(self, lines, phase):
+        if phase == 'playing':
+            self.public_connect_deadline = None
+        elif JOIN_REQUEST in lines:
+            now = time.monotonic()
+            if self.public_connect_deadline is None:
+                self.public_connect_deadline = now + PUBLIC_CONNECT_SECONDS
+            return now >= self.public_connect_deadline
+        return False
 
     def preparation_snapshot(self):
         with self.lock:

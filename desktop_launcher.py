@@ -2515,11 +2515,13 @@ class Desktop:
         target = self.live_targets.get(selected[0]) if selected else None
         room = self.room or {}
         match = room.get('match') or {}
-        players = room['players'] if target and target['id'] == match.get('id') else None
+        players = target.get('roster') if target else None
+        if players is None and target and target['id'] == match.get('id'):
+            players = room['players']
         if players is not None:
             self.live_roster_status.set('Assigned players')
         elif target:
-            self.live_roster_status.set('Player names are available for your current lobby.')
+            self.live_roster_status.set('Roster unavailable from this server.')
         else:
             self.live_roster_status.set('Select a match to see its assigned players.')
         children = self.live_roster_table.get_children()

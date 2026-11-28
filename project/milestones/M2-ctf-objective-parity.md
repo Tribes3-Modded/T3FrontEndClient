@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-11-27
+- Updated: 2026-11-28
 - Target: not set
 - Repos: client, backend
 
@@ -24,3 +24,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M2.
+- 2026-11-28: Reapply the verified native score-bar flag reconciliation for missing widgets, carrier names and dropped status. The focused archived HUD tests passed.

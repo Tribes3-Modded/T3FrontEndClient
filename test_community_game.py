@@ -36,6 +36,21 @@ class CommunityGameTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_stalled_public_connect_requests_cancellation_and_can_retry(self):
+        artifacts=Path(self.temp.name)/'public-fixture'
+        artifacts.mkdir()
+        (artifacts/'events.txt').write_text('JOIN_REQUESTED\n')
+        self.game.status, self.game.role = 'starting', 'public'
+        self.game.current_artifacts = artifacts
+        with (patch.object(self.game, '_session', return_value=artifacts),
+              patch.object(self.game, '_request_cancel') as cancel,
+              patch('community_game.time.monotonic', side_effect=(10, 200))):
+            self.assertEqual(self.game.snapshot()['status'], 'starting')
+            result = self.game.snapshot()
+        self.assertEqual(result['status'], 'stopping')
+        self.assertIn('try again', result['error'])
+        cancel.assert_called_once()
+
     def test_file_progress_reaches_join_status_and_invalid_counts_are_ignored(self):
         artifacts=self.game.artifacts/'prepare';(artifacts/'owner').mkdir(parents=True)
         log=artifacts/'owner/stdout.log'
