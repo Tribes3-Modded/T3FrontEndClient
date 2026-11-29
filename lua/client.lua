@@ -1210,13 +1210,14 @@ local function flag_marker_projection(valid)
   local offscreen=not front or math.abs(x)>cx or math.abs(y)>cy
   if offscreen or lift then
    local desired=widget:GetDesiredSize()
-   local edgeX,edgeY=cx-(desired.X/2+8)*dpi,cy-(desired.Y/2+8)*dpi
+   local halfWidth,halfHeight=desired.X*entry.scale/2,desired.Y*entry.scale/2
+   local edgeX,edgeY=cx-(halfWidth+8)*dpi,cy-(halfHeight+8)*dpi
    if edgeX<=0 or edgeY<=0 then return end
    if offscreen then
     local scale=math.min(edgeX/math.max(math.abs(x),0.0001),edgeY/math.max(math.abs(y),0.0001))
     x,y=x*scale,y*scale
    else
-    y=math.max(-edgeY,math.min(edgeY,y-lift*dpi))
+    y=math.max(-edgeY,math.min(edgeY,y-(lift+halfHeight)*dpi))
    end
   end
   local anchor={X=(cx+x)/viewport.X,Y=(cy+y)/viewport.Y}
@@ -1238,6 +1239,8 @@ end
 local function enabled_flag_markers(env)
  local valid,report=env.valid,env.report
  local project=flag_marker_projection(valid)
+ local markerScale=0.25
+ local center={X=0.5,Y=0.5}
  env.signature('/Script/Topaz.TopPickup_Flag:GetFlagState',{{'Querier','ObjectProperty',0},{'ReturnValue','EnumProperty',8}})
  env.signature('/Script/Engine.SceneComponent:K2_GetComponentLocation',{{'ReturnValue','StructProperty',0}})
  env.signature('/Script/Engine.KismetSystemLibrary:GetComponentBounds',{{'Component','ObjectProperty',0},
@@ -1273,6 +1276,24 @@ local function enabled_flag_markers(env)
    end
   end
   return {X=root.X,Y=root.Y,Z=root.Z+150}
+ end
+ local function carrier_anchor(holder)
+  local capsule=holder.CapsuleComponent
+  if valid(capsule) then
+   local center=capsule:K2_GetComponentLocation()
+   local halfHeight=capsule:GetScaledCapsuleHalfHeight()
+   if type(halfHeight)=='number' and halfHeight>0 and halfHeight<math.huge then
+    return {X=center.X,Y=center.Y,Z=center.Z+halfHeight+24}
+   end
+  end
+  -- Match the retail mesh lift when a remote pawn has no replicated capsule yet.
+  local mesh=holder.Mesh
+  local origin=valid(mesh) and mesh:K2_GetComponentLocation() or holder:K2_GetActorLocation()
+  return {X=origin.X,Y=origin.Y,Z=origin.Z+190}
+ end
+ local function compact(widget)
+  widget:SetRenderTransformPivot(center)
+  widget:SetRenderScale({X=markerScale,Y=markerScale})
  end
  local function pulse()
   local s=state
@@ -1321,7 +1342,10 @@ local function enabled_flag_markers(env)
      for _,base in ipairs(FindAllOf('UI_Game_Overlay_FlagBase_C') or {}) do
       if valid(base) and same(base:GetWorld(),s.pc:GetWorld()) and same(base:GetOwningPlayer(),s.pc) then
        base:OnFlagHeldChanged(flag,holderInfo,holderInfo)
-       if same(base.CachedFlag,flag) then e.nativeBase=base end
+       if same(base.CachedFlag,flag) then
+        compact(base)
+        e.nativeBase=base
+       end
       end
      end
      e.returned=returned
@@ -1349,12 +1373,9 @@ local function enabled_flag_markers(env)
      w.DistanceText:SetText(FText(string.format('%dm',math.floor(distance/100+0.5))))
      local anchor,lift
      if holder then
-      -- Retail uses the carrier's Character.Mesh origin and a 190 cm lift.
-      local mesh=holder.Mesh
-      local origin=valid(mesh) and mesh:K2_GetComponentLocation() or holder:K2_GetActorLocation()
-      anchor={X=origin.X,Y=origin.Y,Z=origin.Z+190}
-      -- The retail glyph rises by 40 Slate units nearby and 24 at range.
-      lift=40-16*math.max(0,math.min(1,(distance-1000)/11500))
+      anchor=carrier_anchor(holder)
+      -- Position the bottom of the scaled marker clear of the carrier.
+      lift=8
      else
       anchor=returned and e.homeAnchor or loose_flag_anchor(flag,b)
       lift=8
@@ -1432,13 +1453,13 @@ local function enabled_flag_markers(env)
      -- tracks it. Clear native translations so they cannot apply a second lift.
      local content=widget.Content
      local container=content:GetParent()
-     local center={X=0.5,Y=0.5}
      container.Slot:SetAnchors({Minimum=center,Maximum=center})
      container.Slot:SetAlignment(center)
      content.Slot:SetAlignment(center)
      content:SetRenderTranslation({X=0,Y=0})
      widget:SetRenderTranslation({X=0,Y=0})
-     state.entries[key]={flag=flag,widget=widget,owned=owned}
+     compact(widget)
+     state.entries[key]={flag=flag,widget=widget,owned=owned,scale=markerScale}
      report('FLAG_MARKER_BOUND|team='..flag.r_TeamId..'|created='..tostring(owned))
     end
    end
