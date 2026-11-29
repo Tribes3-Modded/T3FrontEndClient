@@ -2,6 +2,7 @@
 PREFIX = 'CLIENT_STARTUP|phase='
 PHASES = {
     'checking_match': 'Checking the selected match…',
+    'waiting_public_seat': 'Waiting for the Public CTF server to open your seat…',
     'preparing_client': 'Finishing game file preparation…',
     'checking_prepared': 'Checking prepared game files…',
     'verifying_maps': 'Checking map files…',
