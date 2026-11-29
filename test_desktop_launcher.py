@@ -54,8 +54,20 @@ class DesktopTest(unittest.TestCase):
         metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
                     'contentHash':'a'*64, 'manifestHash':'b'*64}
         download = dict(metadata, state='Update available', removable=True)
-        sync.refresh_map_index.return_value = [metadata]
-        sync.local_maps.side_effect = lambda _: [dict(download)]
+        another = dict(metadata, id='OtherMap', label='Other Map')
+        cached = dict(another, state='Downloaded', removable=False)
+        sync.refresh_map_index.return_value = [another, metadata]
+        scan_finished = Event()
+
+        def scan(_, *, on_row):
+            on_row(cached)
+            if not scan_finished.wait(5):
+                raise TimeoutError('The test did not release the map status scan.')
+            checked = dict(download)
+            on_row(checked)
+            return [cached, checked]
+
+        sync.local_maps.side_effect = scan
         sync.sync_map.side_effect = lambda *_, **__: download.update(state='Downloaded')
         sync.remove_map.side_effect = lambda *_: download.update(state='Not downloaded', removable=False)
         root = tk.Tk(); root.withdraw()
@@ -78,11 +90,16 @@ class DesktopTest(unittest.TestCase):
             sync.map_index.assert_not_called()
             sync.prefetch.assert_not_called()
             app.show_panel('maps')
-            wait(lambda: not app.busy and 'Stonehenge' in app.map_rows)
+            wait(lambda: app.map_rows.get('OtherMap', {}).get('state') == 'Downloaded')
+            self.assertEqual(app.maps_table.set('OtherMap', 'status'), 'Downloaded')
+            self.assertIn('1/2', app.maps_notice.get())
+            self.assertEqual(app.map_rows['Stonehenge']['state'], 'Checking…')
             app.maps_table.selection_set('Stonehenge')
             root.update()
             self.assertEqual(str(app.map_download.cget('state')), 'normal')
             app.map_download.invoke()
+            wait(lambda: sync.sync_map.called)
+            scan_finished.set()
             wait(lambda: not app.busy and app.map_rows['Stonehenge']['state'] == 'Downloaded')
             self.assertEqual(sync.sync_map.call_args.args, ('Stonehenge', 'a'*64, 'b'*64))
             self.assertEqual(sync.sync_map.call_args.kwargs['notice_target'], 'Stonehenge')
@@ -97,6 +114,7 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual([call.args[0] for call in sync.prefetch.call_args_list], [
                 ('Stonehenge', 'a'*64, 'b'*64), ('Snowblind', 'c'*64, 'd'*64)])
         finally:
+            scan_finished.set()
             app.close()
             app.close_worker.join(2)
 
@@ -231,6 +249,12 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(app.live_join_button.cget('state'), 'disabled')
             self.assertEqual(app.live_join_reason.get(), 'Match in progress, lobby locked.')
             self.assertIn('Locked', app.live_list.item(match_id, 'values')[1])
+            app.render_live_matches([dict(locked, roster=[
+                {'name': 'Blue pilot', 'team': 'blue'}, {'name': 'Red pilot', 'team': 'red'},
+            ])])
+            self.assertIsNone(app.room)
+            rows = app.live_roster_table.get_children()
+            self.assertEqual(app.live_roster_table.item(rows[0], 'values'), ('Blue pilot', 'Red pilot'))
             app.render_live_matches([dict(locked, rejoin=True, canJoin=True, joinReason='')])
             self.assertEqual(app.live_join_button.cget('text'), 'Rejoin')
             self.assertEqual(app.live_join_button.cget('state'), 'normal')

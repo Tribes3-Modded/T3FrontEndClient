@@ -59,13 +59,30 @@ local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,r
 local configure_base_lighting=(function()
  local current
  local tags
+ local function blink_interval(actor)
+  local interval=actor:ActorHasTag(FName('CwBlink')) and .5 or nil
+  local configured
+  local names=actor.Tags
+  if names then
+   for i=1,names:GetArrayNum() do
+    local tag=names[i]
+    local name=type(tag)=='string' and tag or tag:ToString()
+    local ms=tonumber(name:lower():match('^cwblink_(%d+)$'))
+    if ms and ms>0 and ms<=60000 then
+     if configured then return interval end
+     configured=ms/1000
+    end
+   end
+  end
+  return configured or interval
+ end
  local function same_world(actor,world)
   if not valid(actor) then return false end
   local own=actor:GetWorld()
   return valid(own) and own:GetAddress()==world:GetAddress()
  end
  local function scan(gs,world)
-  local teams={{normal={},alarm={}},{normal={},alarm={}}}
+  local teams={{normal={},alarm={},blinking={}},{normal={},alarm={},blinking={}}}
   local prefix=gs:GetFullName():match(' (/Game/.+:)PersistentLevel%.')
   if not prefix then return teams,false end
   for _,row in pairs(mapDefinitions) do
@@ -83,9 +100,15 @@ local configure_base_lighting=(function()
       group=match
      end
     end
-    if group and valid(actor.LightComponent) then
-     local set=teams[group[2]][group[3]]
-     set[#set+1]=actor
+    if group then
+     local team=teams[group[2]]
+     local half=group[3]=='alarm' and blink_interval(actor)
+     if half then
+      team.blinking[#team.blinking+1]={actor=actor,half=half}
+     else
+      local set=team[group[3]]
+      set[#set+1]=actor
+     end
      any=true
     end
    end
@@ -115,13 +138,14 @@ local configure_base_lighting=(function()
   end
   return {totals[1]==0 or online[1],totals[2]==0 or online[2]}
  end
+ local function set_visible(actor,world,visible)
+  if not same_world(actor,world) then return end
+  actor:SetActorHiddenInGame(not visible)
+  local light=actor.LightComponent
+  if valid(light) then light:SetVisibility(visible,true) end
+ end
  local function show(set,world,visible)
-  for _,actor in ipairs(set) do
-   if same_world(actor,world) and valid(actor.LightComponent) then
-    actor:SetActorHiddenInGame(not visible)
-    actor.LightComponent:SetVisibility(visible,true)
-   end
-  end
+  for _,actor in ipairs(set) do set_visible(actor,world,visible) end
  end
  return function(gs)
   local world=gs:GetWorld()
@@ -136,11 +160,28 @@ local configure_base_lighting=(function()
   if not states then return end
   for team,lights in ipairs(current.teams) do
    local powered=states[team]
-   if lights.powered~=powered and (#lights.normal>0 or #lights.alarm>0) then
+   if lights.powered~=powered and (#lights.normal>0 or #lights.alarm>0 or #lights.blinking>0) then
     show(lights.normal,world,powered)
     show(lights.alarm,world,not powered)
     lights.powered=powered
+    if #lights.blinking>0 then
+     lights.blink_started=not powered and gs:GetServerWorldTimeSeconds() or nil
+     for _,alarm in ipairs(lights.blinking) do
+      alarm.visible=not powered
+      set_visible(alarm.actor,world,alarm.visible)
+     end
+    end
     report('BASE_LIGHTING|team='..team..'|powered='..tostring(powered))
+   end
+   if not powered and lights.blink_started then
+    local elapsed=math.max(0,gs:GetServerWorldTimeSeconds()-lights.blink_started)
+    for _,alarm in ipairs(lights.blinking) do
+     local visible=math.floor(elapsed/alarm.half)%2==0
+     if alarm.visible~=visible then
+      set_visible(alarm.actor,world,visible)
+      alarm.visible=visible
+     end
+    end
    end
   end
  end
@@ -665,6 +706,477 @@ local function refresh_ctf_score_bar(pc,ps,gs)
 end
 -- END_DIRECT_PLAYTEST_PRESENTATION
 
+local generatorIconClass='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_GeneratorIcon.WBP_Game_GeneratorIcon_C'
+local generatorsReadyPath='/Game/UI/Components/Game/WBP_Game_ScoreBar_CTF.WBP_Game_ScoreBar_CTF_C:OnGeneratorsReady'
+local generatorIconRepairs={}
+
+local function replicated_generators(gs,world)
+    local generators=gs.r_Generators
+    if not generators then return end
+    local count=generators:GetArrayNum()
+    -- Wait for every weak reference and its team before touching either panel.
+    if count==0 or count>32 then return end
+    local teams={{},{}}
+    local keys={}
+    for i=1,count do
+        local weak=generators[i]
+        local actor=weak and weak:Get()
+        if not valid(actor) or not same_object(actor:GetWorld(),world) then return end
+        local team=actor.r_TeamId
+        if team~=1 and team~=2 then return end
+        local key=actor:GetAddress()
+        if not teams[team][key] then
+            teams[team][key]=true
+            keys[#keys+1]=team..':'..tostring(key)
+        end
+    end
+    table.sort(keys)
+    return teams,table.concat(keys,',')
+end
+
+local function inspect_generator_panel(panel,world,expected)
+    if not valid(panel) then return end
+    local count=panel:GetChildrenCount()
+    -- A native rebuild can briefly append a second batch before pruning.
+    if count<0 or count>64 then return end
+    local seen,duplicates,stale={},{},{}
+    for index=0,count-1 do
+        local icon=panel:GetChildAt(index)
+        if valid(icon) and icon:GetClass():GetFullName()==generatorIconClass then
+            local generator=icon.CachedActor
+            local key=valid(generator) and same_object(generator:GetWorld(),world) and generator:GetAddress()
+            if key and expected[key] then
+                if seen[key] then duplicates[#duplicates+1]=index end
+                seen[key]=true
+            else
+                stale[#stale+1]=index
+            end
+        end
+    end
+    for key in pairs(expected) do
+        if not seen[key] then return false,duplicates,stale end
+    end
+    return true,duplicates,stale
+end
+
+local function prune_generator_panels(widget,world,teams,team)
+    local friendly,enemy=widget.FriendlyGenerators,widget.EnemyGenerators
+    local haveFriendly,friendlyDuplicates,friendlyStale=inspect_generator_panel(friendly,world,teams[team])
+    local haveEnemy,enemyDuplicates,enemyStale=inspect_generator_panel(enemy,world,teams[3-team])
+    if haveFriendly==nil or haveEnemy==nil then return end
+    local complete=haveFriendly and haveEnemy
+    local function remove_known_icons(panel,duplicates,stale)
+        if complete then
+            for _,index in ipairs(stale) do duplicates[#duplicates+1]=index end
+        end
+        table.sort(duplicates,function(a,b)return a>b end)
+        for _,index in ipairs(duplicates) do panel:RemoveChildAt(index) end
+    end
+    remove_known_icons(friendly,friendlyDuplicates,friendlyStale)
+    remove_known_icons(enemy,enemyDuplicates,enemyStale)
+    return complete
+end
+
+local function refresh_generator_icons(widget,gs,world,team)
+    local teams,key=replicated_generators(gs,world)
+    if not teams then return end
+    local complete=prune_generator_panels(widget,world,teams,team)
+    if complete==nil then return end
+    local address=widget:GetAddress()
+    if complete then
+        generatorIconRepairs[address]=nil
+        return
+    end
+
+    local now=gs:GetServerWorldTimeSeconds()
+    key=team..':'..key
+    local attempt=generatorIconRepairs[address]
+    if not attempt or attempt.key~=key then
+        attempt={key=key,nextAt=now+.5,tries=0}
+        generatorIconRepairs[address]=attempt
+    end
+    if now<attempt.nextAt then return end
+    attempt.tries=attempt.tries+1
+    attempt.nextAt=now+(attempt.tries>=3 and 5 or 1)
+    local ready=StaticFindObject(generatorsReadyPath)
+    if not valid(ready) or ready:GetFullName()~='Function '..generatorsReadyPath then return end
+    local initialized=widget.bGeneratorsInitialized
+    if type(initialized)~='boolean' then return end
+
+    -- Reuse the original widget builder without re-registering its game-state delegate.
+    local ok,why=pcall(function()
+        widget.bGeneratorsInitialized=false
+        widget:OnGeneratorsReady()
+    end)
+    if not ok then
+        widget.bGeneratorsInitialized=initialized
+        if attempt.tries==1 then report('CTF_GENERATOR_HUD_REBIND_FAILED|'..tostring(why)) end
+    elseif prune_generator_panels(widget,world,teams,team) then
+        generatorIconRepairs[address]=nil
+    end
+end
+
+local function flag_hud_holder(flag,info,previousAttachment)
+    local holder=info.Holder
+    if info.bReturned or not valid(holder) then return end
+    if holder.bInitialized==true and holder:IsAlive()==false then return nil,nil,true end
+
+    local address=holder:GetAddress()
+    local root=flag.RootComponent
+    local attached=valid(root) and root:GetAttachParent() or nil
+    if valid(attached) and same_object(attached:GetOwner(),holder) then
+        return holder,address,false,true
+    end
+    if valid(root) and not valid(attached) and previousAttachment==address then
+        -- Attachment can clear before the replicated flag owner or holder.
+        return nil,address,true
+    end
+    -- A new holder can replicate before its attachment or owner.
+    return holder,previousAttachment==address and address or nil,false,same_object(flag:GetOwner(),holder)
+end
+
+local ctfFlagHud=(function()
+    local directory='/Game/UI/Components/Game/'
+    local scoreIconClass='WidgetBlueprintGeneratedClass '..directory..'WBP_Game_ScoreBar_CTF_FlagIcon.WBP_Game_ScoreBar_CTF_FlagIcon_C'
+    local mapClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Map.UI_Game_Map_C'
+    local mapMarkerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Flag.UI_Game_Minimap_Flag_C'
+    local mapIconClass='WidgetBlueprintGeneratedClass '..directory..'WBP_Game_MinimapFlagIcon.WBP_Game_MinimapFlagIcon_C'
+    local worldIdentity,controllerIdentity
+    local retry={}
+    local mapWidgets={}
+    local observedAttachments,previousFlag={},{}
+    local playerSnapshots={}
+    local overlayWidgets,overlayBindings={},{}
+    local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'
+    local characterClass,characterConfig
+    local scanDelay=0
+
+    local function class_is(widget,expected)
+        return valid(widget) and widget:GetClass():GetFullName()==expected
+    end
+
+    local function snapshot(world)
+        local flags,teams,attachments,ambiguous={},{},{},{}
+        for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
+            if valid(flag) and same_object(flag:GetWorld(),world) then
+                local team=flag.r_TeamId
+                if team~=1 and team~=2 then goto next_flag end
+                local info=flag:GetHeldBy()
+                if type(info.bReturned)~='boolean' then goto next_flag end
+                local key=flag:GetAddress()
+                if teams[team] and teams[team]~=key then ambiguous[team]=true end
+                teams[team]=key
+                local holder,attachment,released=flag_hud_holder(flag,info,observedAttachments[key])
+                attachments[key]=attachment
+                if released then info={bReturned=false} end
+                flags[key]={flag=flag,team=team,info=info,holder=holder}
+            end
+            ::next_flag::
+        end
+        local markers={}
+        for team=1,2 do
+            local key=teams[team]
+            if ambiguous[team] then key=previousFlag[team] end
+            local row=flags[key]
+            if row and row.team==team then markers[key]=row else key=nil end
+            previousFlag[team]=key
+        end
+        observedAttachments=attachments
+        -- Keep pruning stale minimap widgets while a flag actor is replaced.
+        if previousFlag[1] and previousFlag[2] and not ambiguous[1] and not ambiguous[2] then
+            return markers,markers
+        end
+        return nil,markers
+    end
+
+    local function inspect(panel,expected,flags,team)
+        if not valid(panel) then return end
+        local count=panel:GetChildrenCount()
+        if count<0 or count>32 then return end
+        local view={panel=panel,icons={},remove={},other=false}
+        for index=0,count-1 do
+            local child=panel:GetChildAt(index)
+            if class_is(child,expected) then
+                local actor=child.CachedActor
+                local key=valid(actor) and actor:GetAddress() or nil
+                local row=flags[key]
+                if row and (not team or team==row.team) and not view.icons[key] then
+                    view.icons[key]=child
+                else
+                    view.remove[#view.remove+1]=index
+                end
+            else
+                view.other=true
+            end
+        end
+        return view
+    end
+
+    local function remove_stale(view)
+        for i=#view.remove,1,-1 do view.panel:RemoveChildAt(view.remove[i]) end
+    end
+
+    local function retry_binding(widget,now)
+        local key=widget:GetAddress()
+        local due=retry[key]
+        if due and due>now then return false end
+        retry[key]=now+3
+        return true
+    end
+
+    local function matches(icon,row)
+        local current=icon.CachedHolderInfo
+        if current.bReturned~=row.info.bReturned then return false end
+        if row.info.bReturned then return true end
+        if valid(row.holder) then return same_object(current.Holder,row.holder) end
+        return not valid(current.Holder)
+    end
+
+    local function score_text(icon,row)
+        local changed=not matches(icon,row)
+        local name
+        if valid(row.holder) then
+            local player=row.holder.PlayerState
+            if valid(player) then
+                local value=player:GetPlayerName()
+                name=type(value)=='string' and value or value:ToString()
+            else
+                name=''
+            end
+        elseif row.info.bReturned then
+            name=''
+        end
+        local label=icon.Text
+        local wrongText=false
+        if valid(label) then
+            local currentText=label:GetText():ToString()
+            -- Reapply the native localized dropped text when its widget was rebuilt
+            -- from current holder data but has not filled in the label yet.
+            wrongText=(name~=nil and currentText~=name) or (name==nil and currentText=='')
+        end
+        if changed or wrongText then
+            icon:OnFlagHeldChanged(row.flag,row.info,row.info)
+            if name=='' and valid(label) and label:GetText():ToString()~='' then
+                label:SetText(FText(''))
+            end
+        end
+    end
+
+    local runtime={}
+    function runtime.prepare(pc,world)
+        if not same_object(controllerIdentity,pc) or not same_object(worldIdentity,world) then
+            controllerIdentity,worldIdentity=pc,world
+            previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
+            characterClass,characterConfig=nil,nil
+            retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
+        end
+        runtime.scan(pc,world)
+        return snapshot(world)
+    end
+
+    function runtime.score(widget,flags,team,now)
+        local friendly=inspect(widget.FriendlyObjectives,scoreIconClass,flags,team)
+        local enemy=inspect(widget.EnemyObjectives,scoreIconClass,flags,3-team)
+        if not friendly or not enemy then return end
+        remove_stale(friendly);remove_stale(enemy)
+        local missing=false
+        for key,row in pairs(flags) do
+            local view=row.team==team and friendly or enemy
+            local icon=view.icons[key]
+            if icon then
+                score_text(icon,row)
+            else
+                missing=true
+            end
+        end
+        if not missing or not retry_binding(widget,now) then return end
+        -- BindFlags always appends a fresh set. Remove only the verified flag
+        -- icons before rebinding, leaving unrelated objective widgets alone.
+        for _,view in ipairs({friendly,enemy}) do
+            for _,icon in pairs(view.icons) do
+                icon:RemoveFromParent()
+            end
+        end
+        widget:BindFlags()
+        -- Late names and the settled attachment state are read on the next tick.
+    end
+
+    -- The native map caches player widgets by PlayerState. Rebuild from its
+    -- own team data after a settled change, including a replacement pawn.
+    local function player_snapshot(gs,world,viewer)
+        local members={}
+        local count,settled=0,true
+        local players=gs.PlayerArray
+        players:ForEach(function(_,param)
+            local state=param:get()
+            if not valid(state) or not same_object(state:GetWorld(),world) then return end
+            local team=state.r_TeamId
+            if team~=1 and team~=2 then return end
+            local pawn=state.PawnPrivate
+            if not valid(pawn) then return end
+            if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
+                or pawn:GetTeamId()~=team then settled=false;return end
+            local key=state:GetAddress()
+            members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn}
+            count=count+1
+        end)
+        return {members=members,count=count,viewer=viewer,settled=settled}
+    end
+
+    local function refresh_players(widget,roster)
+        local key=widget:GetAddress()
+        local old=playerSnapshots[key]
+        if old and old.viewer==roster.viewer and old.count==roster.count then
+            local changed=false
+            for id,row in pairs(roster.members) do
+                local before=old.members[id]
+                if not before or before.team~=row.team or before.pawn~=row.pawn then
+                    changed=true
+                    break
+                end
+            end
+            if not changed then return end
+        end
+        widget:ResetPlayers()
+        widget:FlagAllTeamsNeedUpdate()
+        playerSnapshots[key]=roster
+    end
+
+    local function owned_widgets(name,class,pc,world)
+        local widgets={}
+        for _,widget in ipairs(FindAllOf(name) or {}) do
+            if class_is(widget,class) and same_object(widget:GetWorld(),world)
+                and same_object(widget:GetOwningPlayer(),pc) then widgets[#widgets+1]=widget end
+        end
+        return widgets
+    end
+
+    function runtime.scan(pc,world)
+        if scanDelay==0 then
+            mapWidgets=owned_widgets('UI_Game_Map_C',mapClass,pc,world)
+            overlayWidgets=owned_widgets('UI_Game_Overlays_C',overlayClass,pc,world)
+            local retained={}
+            for _,widget in ipairs(mapWidgets) do
+                local key=widget:GetAddress()
+                retained[key]=playerSnapshots[key]
+            end
+            playerSnapshots=retained
+            scanDelay=3
+        end
+        scanDelay=scanDelay-1
+    end
+
+    local function refresh_chevron(icon,row,viewer,bindings,config)
+        local key=icon:GetAddress()
+        if bindings[key] then return end
+        local old=overlayBindings[key]
+        -- ETeamRelation: Neutral=0, Friendly=1, Enemy=2. Leave visibility,
+        -- neutral indicators and the actual palette to the native widget.
+        local relation=icon.CachedTeamRelation
+        local expected=row.team==viewer and 1 or 2
+        local wrong=(relation==1 or relation==2) and relation~=expected
+        if not old or old.viewer~=viewer or old.team~=row.team or old.pawn~=row.pawn
+            or old.state~=row.state or (wrong and not old.wrong) then
+            icon:SetOwningConfig(row.actor,config)
+        end
+        bindings[key]={viewer=viewer,team=row.team,pawn=row.pawn,state=row.state,
+            wrong=wrong and icon.CachedTeamRelation==relation}
+    end
+
+    local function refresh_overlays(roster,pc)
+        characterClass=characterClass or StaticFindObject('/Script/Topaz.TopOverlayWidget_Character')
+        if not valid(characterClass) then characterClass=nil;return end
+        local bindings={}
+        local selfKey=pc.PlayerState:GetAddress()
+        for key,row in pairs(roster.members) do
+            if key~=selfKey then
+                local component=row.actor.TopOverlayComponent
+                if valid(component) and same_object(component:GetOwner(),row.actor) then
+                    local icon,config=component.OverlayWidget,component.OverlayConfig
+                    if valid(config) and valid(icon) and icon:IsA(characterClass) then
+                        refresh_chevron(icon,row,roster.viewer,bindings,config)
+                    end
+                end
+            end
+        end
+        -- Some HUD layouts reattach a screen-space widget by PlayerState.
+        -- Use the same character config as UI_Game_Overlays.ReattachPlayerWidget.
+        for _,widget in ipairs(overlayWidgets) do
+            if valid(widget) and valid(widget.Players) then
+                local panel=widget.Players
+                for i=0,panel:GetChildrenCount()-1 do
+                    local icon=panel:GetChildAt(i)
+                    if valid(icon) and icon:IsA(characterClass) then
+                        local state=icon:GetOwningPlayerState()
+                        local key=valid(state) and state:GetAddress() or nil
+                        local row=roster.members[key]
+                        if row and key~=selfKey and not bindings[icon:GetAddress()] then
+                            characterConfig=characterConfig or StaticFindObject('/Game/Topaz/Common/Overlays/Config/OverlayConfig_Character.OverlayConfig_Character')
+                            if valid(characterConfig) then refresh_chevron(icon,row,roster.viewer,bindings,characterConfig)
+                            else characterConfig=nil end
+                        end
+                    end
+                end
+            end
+        end
+        overlayBindings=bindings
+    end
+
+    function runtime.players(pc,world,gs,viewer)
+        if #mapWidgets==0 and #overlayWidgets==0 then return end
+        local state,pawn=pc.PlayerState,pc.Pawn
+        if not valid(state) or not valid(pawn) or not same_object(pawn,state.PawnPrivate)
+            or not same_object(pawn.PlayerState,state) or pawn:GetTeamId()~=viewer then return end
+        local roster=player_snapshot(gs,world,viewer)
+        for _,widget in ipairs(mapWidgets) do
+            if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
+                reconcile_score_bar('minimap_players',function() refresh_players(widget,roster) end)
+            end
+        end
+        reconcile_score_bar('player_chevrons',function() refresh_overlays(roster,pc) end)
+    end
+
+    function runtime.minimap(pc,world,flags,now)
+        for _,widget in ipairs(mapWidgets) do
+            if valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2
+                and type(widget.MapScale)=='number' and widget.MapScale>0 then
+                local view=inspect(widget.Flags,mapMarkerClass,flags)
+                if view then
+                    remove_stale(view)
+                    local missing=false
+                    for key in pairs(flags) do
+                        if not view.icons[key] then missing=true;break end
+                    end
+                    -- The native minimap binder clears its canvas before
+                    -- building it. Never clear a layer with unrelated children.
+                    if missing and not view.other and retry_binding(widget,now) then
+                        widget:BindFlags()
+                        view=inspect(widget.Flags,mapMarkerClass,flags)
+                        if not view then goto next_widget end
+                        remove_stale(view)
+                    end
+                    for key,marker in pairs(view.icons) do
+                        local row=flags[key]
+                        local icon=marker.WBP_Game_MinimapFlagIcon
+                        if class_is(icon,mapIconClass) and same_object(icon.CachedActor,row.flag) then
+                            local loose=not valid(row.holder)
+                            if not matches(icon,row) or icon.ShouldUpdateLocation~=loose
+                                or icon:IsVisible()~=loose then
+                                icon:OnFlagHeldChanged(row.flag,row.info,row.info)
+                            end
+                        end
+                    end
+                    -- Carried flags still use retail's moving-player marker.
+                    widget:UpdateFlags()
+                end
+            end
+            ::next_widget::
+        end
+    end
+
+    return runtime
+end)()
+
 local function flag_marker_projection(valid)
  local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
  assert(valid(layout),'flag_marker_projection_library_required')
@@ -743,14 +1255,10 @@ local function enabled_flag_markers(env)
  local function current(s)
   return valid(s.pc) and valid(s.ps) and valid(s.gs) and same(s.pc.PlayerState,s.ps) and same(s.pc:GetWorld(),s.gs:GetWorld()) and s.gs:GetFullName()==s.gameState and not s.pc:HasAuthority() and s.pc:IsLocalPlayerController()
  end
- local function flag_holder(flag,info)
-  if info.bReturned then return nil end
-  local holder=info.Holder
-  if not valid(holder) then return nil end
-  -- The replicated holder can still name the thrower after detachment.
-  local root=flag.RootComponent
-  local attached=valid(root) and root:GetAttachParent() or nil
-  if same(flag:GetOwner(),holder) or (valid(attached) and same(attached:GetOwner(),holder)) then return holder end
+ local function flag_holder(entry,info)
+  local holder,attachment,released,anchored=flag_hud_holder(entry.flag,info,entry.attachment)
+  entry.attachment=attachment
+  return anchored and holder or nil,released
  end
  local function loose_flag_anchor(flag,root)
   -- The pickup root is a collision sphere. The flag's visible mesh has its
@@ -776,16 +1284,26 @@ local function enabled_flag_markers(env)
   if team~=1 and team~=2 then return end
   local carrying=false
   for _,e in pairs(s.entries) do
-   if valid(e.flag) and e.flag.r_TeamId~=team and same(flag_holder(e.flag,e.flag:GetHeldBy()),pawn) then carrying=true end
-  end
-  for _,e in pairs(s.entries) do
    local flag,w=e.flag,e.widget
    if valid(flag) and valid(w) and same(flag:GetWorld(),s.pc:GetWorld()) then
     local friendly=flag.r_TeamId==team
     local flagState=flag:GetFlagState(pawn)
     local holderInfo=flag:GetHeldBy()
+    local holder,released=flag_holder(e,holderInfo)
+    if released then
+     holderInfo={bReturned=false}
+     flagState=4 -- A release can arrive before the native flag state changes.
+    end
+    if not friendly and same(holder,pawn) then carrying=true end
+    e.flagState,e.holderInfo,e.holder=flagState,holderInfo,holder
+   end
+  end
+  for _,e in pairs(s.entries) do
+   local flag,w=e.flag,e.widget
+   if valid(flag) and valid(w) and same(flag:GetWorld(),s.pc:GetWorld()) then
+    local friendly=flag.r_TeamId==team
+    local flagState,holderInfo,holder=e.flagState,e.holderInfo,e.holder
     local returned=holderInfo.bReturned==true
-    local holder=flag_holder(flag,holderInfo)
     local holderAddress=valid(holder) and holder:GetAddress() or nil
     if e.returned~=returned or e.holderAddress~=holderAddress then
      -- Refresh the retail Tick on detachment as well as return. Both native
@@ -892,10 +1410,17 @@ local function enabled_flag_markers(env)
    if valid(flag) and same(flag:GetWorld(),pc:GetWorld()) and (flag.r_TeamId==1 or flag.r_TeamId==2) then
     local key=flag:GetFullName()..'|'..tostring(flag:GetAddress())
     local e=state.entries[key]
-    if not e or not valid(e.widget) or not same(e.widget:GetParent(),parent) then
+    local bound=e and valid(e.widget) and same(e.widget:GetParent(),parent)
+    local widget=bound and e.widget or nil
+    for i=parent:GetChildrenCount()-1,0,-1 do
+     local child=parent:GetChildAt(i)
+     if valid(child) and child:IsA(cls) and same(child.CachedActor,flag) then
+      if not widget then widget=child
+      elseif not same(child,widget) then parent:RemoveChildAt(i) end
+     end
+    end
+    if not bound then
      if e and e.owned and valid(e.widget) then e.widget:RemoveFromParent() end
-     local widget
-     for i=0,parent:GetChildrenCount()-1 do local child=parent:GetChildAt(i);if valid(child) and child:IsA(cls) and same(child.CachedActor,flag) then assert(not widget,'duplicate_native_flag_marker');widget=child end end
      local owned=not valid(widget)
      if owned then widget=library:Create(pc,cls,pc);assert(valid(widget),'original_flag_marker_creation_failed') end
      -- The stock widget's Tick writes a second pixel position while the flag
@@ -2313,25 +2838,72 @@ local function ensure_flag_release_handoff(gs)
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end
-local soundSettingsWorld
-local function apply_saved_sound_settings(pc)
-    local world = pc:GetWorld()
-    if not valid(world) or same_object(soundSettingsWorld, world) then return end
-    soundSettingsWorld = world
-    local ok, why = pcall(function()
+local apply_saved_sound_settings=(function()
+    local factoryPath='/Script/RallyHereStart.RHSettingsDataFactory'
+    local volumeKeys={MasterSoundVolume=true,SFXSoundVolume=true,MusicSoundVolume=true,
+        LobbyMusicSoundVolume=true,VGSSoundVolume=true,AnnouncerSoundVolume=true,
+        AmbienceSoundVolume=true,VoiceSoundVolume=true}
+    local worldSeen,hudSeen,ready,applied,attempts
+    local maxAttempts=10
+
+    local function native_string(parameter)
+        local remote,value=pcall(function() return parameter:get() end)
+        if not remote then value=parameter end
+        return type(value)=='string' and value or value:ToString()
+    end
+
+    local function restore(factory)
         signature('/Script/Engine.GameUserSettings:GetGameUserSettings',{{'ReturnValue','ObjectProperty',0}})
         signature('/Script/Valhalla.ValGameUserSettings:ApplySoundSettings',{})
-        local defaults = loaded('/Script/Engine.Default__GameUserSettings',
-                                'GameUserSettings /Script/Engine.Default__GameUserSettings')
-        local settings = defaults:GetGameUserSettings()
-        local class = loaded('/Script/Valhalla.ValGameUserSettings','Class /Script/Valhalla.ValGameUserSettings')
+        signature(factoryPath..':ApplySettingAsFloat',{{'Name','NameProperty',0},{'Value','FloatProperty',8}})
+        local defaults=loaded('/Script/Engine.Default__GameUserSettings',
+                              'GameUserSettings /Script/Engine.Default__GameUserSettings')
+        local settings=defaults:GetGameUserSettings()
+        local class=loaded('/Script/Valhalla.ValGameUserSettings','Class /Script/Valhalla.ValGameUserSettings')
         assert(valid(settings) and settings:IsA(class),'native_sound_settings_required')
+        local levels={}
+        settings.SavedSettingsConfig:ForEach(function(key,value)
+            local name=native_string(key)
+            if volumeKeys[name] then
+                local level=tonumber(native_string(value))
+                if level and level>=0 and level<=1 then levels[name]=level end
+            end
+        end)
         settings:ApplySoundSettings()
-        report('SAVED_SOUND_SETTINGS_APPLIED')
-    end)
-    if not ok then report('SAVED_SOUND_SETTINGS_UNAVAILABLE|'..tostring(why):sub(1,300)) end
-    return ok
-end
+        -- ApplySoundSettings alone leaves saved slider values out of the mixer.
+        -- Use the same native entry point as the stock Settings sliders.
+        for name,level in pairs(levels) do factory:ApplySettingAsFloat(FName(name),level) end
+    end
+
+    return function(world,pc,sessionReady)
+        if not valid(world) or not valid(pc) then return end
+        local hud=pc.MyHUD
+        if not valid(hud) or not same_object(hud:GetWorld(),world) then return end
+        if not same_object(worldSeen,world) or not same_object(hudSeen,hud) then
+            worldSeen,hudSeen,ready,applied,attempts=world,hud,false,false,0
+        end
+        if sessionReady and not ready then ready,applied,attempts=true,false,0 end
+        if applied or attempts>=maxAttempts then return end
+        local factory
+        for _,candidate in ipairs(FindAllOf('RHSettingsDataFactory') or {}) do
+            if valid(candidate) and same_object(candidate:GetOuter(),hud)
+                and candidate:GetClass():GetFullName()=='Class '..factoryPath then
+                if factory then return end
+                factory=candidate
+            end
+        end
+        if not factory then return end
+        attempts=attempts+1
+        local ok,why=pcall(restore,factory)
+        if ok then
+            applied=true
+            report(ready and 'SAVED_SOUND_SETTINGS_APPLIED_READY' or 'SAVED_SOUND_SETTINGS_APPLIED')
+        elseif attempts==maxAttempts then
+            report('SAVED_SOUND_SETTINGS_UNAVAILABLE|'..tostring(why):sub(1,300))
+        end
+        return ok
+    end
+end)()
 
 local update_match_music=(function()
     local busPath='/Game/Audio/Submixes/MUS_Game_Submix.MUS_Game_Submix'
@@ -2697,6 +3269,10 @@ local function client_tick(sys)
         local modes=FindAllOf("TopGameMode_Topaz") or {};if #modes~=1 or not valid(modes[1]) then return end
         local gm=modes[1]
         assert(gm:GetClass():GetFullName()==MODE and gm:GetFullName():find("/Game/Maps/Active/Drydock/Arena_Drydock_P.Arena_Drydock_P:",1,true) and gm:HasAuthority() and sys:IsStandalone(gm)==true,"initial_standalone_drydock_required")
+        local world=gm:GetWorld()
+        local pcs=FindAllOf('ValPlayerController') or {}
+        if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
+            and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
@@ -2709,7 +3285,12 @@ local function client_tick(sys)
     configure_stock_clouds(gs,sys)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
     local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then update_match_music(nil,nil);return end
-    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() or not valid(pc.PlayerState) then update_match_music(nil,nil);return end
+    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then update_match_music(nil,nil);return end
+    local world=pc:GetWorld()
+    local pawnReady=SPECTATOR_ROLE=="player" and valid(pc.Pawn) and pc.Pawn.bInitialized==true
+    local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
+    if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
+    if not valid(pc.PlayerState) then update_match_music(nil,nil);return end
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_water(gs,pc)
@@ -2735,11 +3316,28 @@ local function client_tick(sys)
             report('NATIVE_SPECTATOR_PRESENTATION_ERROR|'..tostring(why))
         end
     end
-    local pawnReady=valid(pc.Pawn) and pc.Pawn.bInitialized==true
-    if pawnReady then apply_saved_sound_settings(pc) end
     update_match_music(pc,gs)
     configure_shield_wall_preview()
     reconcile_score_bar('refresh',function() refresh_ctf_score_bar(pc,ps,gs) end)
+    local team=ps.r_TeamId
+    local world=pc:GetWorld()
+    if (team==1 or team==2) and same_object(world,gs:GetWorld()) then
+        local now=gs:GetServerWorldTimeSeconds()
+        local flags,markers
+        reconcile_score_bar('flags',function() flags,markers=ctfFlagHud.prepare(pc,world) end)
+        if markers then
+            reconcile_score_bar('minimap_flags',function() ctfFlagHud.minimap(pc,world,markers,now) end)
+        end
+        reconcile_score_bar('players',function() ctfFlagHud.players(pc,world,gs,team) end)
+        for _,widget in ipairs(scoreBars) do
+            if valid(widget) then
+                reconcile_score_bar('generator_rebind',function() refresh_generator_icons(widget,gs,world,team) end)
+                if flags then reconcile_score_bar('score_flags',function() ctfFlagHud.score(widget,flags,team,now) end) end
+            end
+        end
+    else
+        generatorIconRepairs={}
+    end
     if not shockLanceVisualFailed then
         local ok,why=pcall(configure_shock_lance)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end

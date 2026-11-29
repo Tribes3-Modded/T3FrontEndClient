@@ -2009,11 +2009,17 @@ class Desktop:
             identities.add(self.map_active[0]['id'])
         return identities
 
+    def can_queue_map(self, row):
+        # Capability rows are placeholders until the verified per-map index arrives.
+        return (self.map_index_rows is not None
+                and row['state'] in ('Checking…', 'Not downloaded', 'Update available'))
+
     def render_map_controls(self):
         selected = self.maps_table.selection()
         rows = [self.map_rows[identity] for identity in selected if identity in self.map_rows]
         queued = self.queued_map_ids()
-        downloadable = [row for row in rows if row['state'] in ('Not downloaded', 'Update available')]
+        # An explicit download verifies and reuses local files independently of the catalog scan.
+        downloadable = [row for row in rows if self.can_queue_map(row)]
         new = [row for row in downloadable if row['id'] not in queued]
         checking = sum(row['state'] == 'Checking…' for row in rows)
         summary = ''
@@ -2139,10 +2145,37 @@ class Desktop:
         if index is None or self.map_state_busy or self.map_state_version == version:
             return
         self.map_state_busy = True
+        checked = 0
+        progress = f'Checking local map files ({checked}/{len(index)})…'
+        if index and not self.maps_notice.get():
+            self.maps_notice.set(progress)
+
+        def current():
+            return index is self.map_index_rows and version == self.map_sync.local_version
+
+        def show_row(row):
+            nonlocal checked, progress
+            if not current():
+                return
+            checked += 1
+            if self.maps_notice.get() == progress:
+                progress = f'Checking local map files ({checked}/{len(index)})…'
+                self.maps_notice.set(progress)
+            identity = row['id']
+            if row != self.map_rows.get(identity) and self.maps_table.exists(identity):
+                self.map_rows[identity] = row
+                self.maps_table.set(identity, 'status', row['state'])
+                if self.map_sort and self.map_sort[0] == 'status':
+                    self.order_maps()
+
+        def report_row(row):
+            self.access_messages.put(lambda: show_row(row))
 
         def loaded(rows, error):
             self.map_state_busy = False
-            if index is not self.map_index_rows or version != self.map_sync.local_version:
+            if self.maps_notice.get() == progress:
+                self.maps_notice.set('')
+            if not current():
                 self.refresh_map_states()
                 return
             self.map_state_version = version
@@ -2152,7 +2185,7 @@ class Desktop:
                 return
             self.render_map_rows(rows)
 
-        self.fetch_map_rows(lambda: self.map_sync.local_maps(index), loaded)
+        self.fetch_map_rows(lambda: self.map_sync.local_maps(index, on_row=report_row), loaded)
 
     def queue_selected_maps(self):
         if not self.map_sync.session_enabled:
@@ -2161,7 +2194,7 @@ class Desktop:
         queued = self.queued_map_ids()
         rows = [self.map_rows[identity] for identity in self.maps_table.get_children()
                 if identity in selected and identity not in queued
-                and self.map_rows[identity]['state'] in ('Not downloaded', 'Update available')]
+                and self.can_queue_map(self.map_rows[identity])]
         if not rows:
             return
         if not queued:
@@ -2512,15 +2545,25 @@ class Desktop:
         from itertools import zip_longest
 
         selected = self.live_list.selection()
-        item = self.live_targets.get(selected[0], {}) if selected else {}
-        roster = item.get('roster')
-        self.live_roster_status.set('Assigned players' if roster else
-                                    'Roster unavailable' if selected else 'Select a match to see its assigned players.')
+        target = self.live_targets.get(selected[0]) if selected else None
+        room = self.room or {}
+        match = room.get('match') or {}
+        players = target.get('roster') if target else None
+        if players is None and target and target['id'] == match.get('id'):
+            players = room['players']
+        if players is not None:
+            self.live_roster_status.set('Assigned players')
+        elif target:
+            self.live_roster_status.set('Roster unavailable from this server.')
+        else:
+            self.live_roster_status.set('Select a match to see its assigned players.')
         children = self.live_roster_table.get_children()
         if children:
             self.live_roster_table.delete(*children)
-        if roster:
-            for blue,red in zip_longest(roster['blue'],roster['red'],fillvalue=''):
+        if players is not None:
+            blue_names = [player['name'] for player in players if player['team'] == 'blue']
+            red_names = [player['name'] for player in players if player['team'] == 'red']
+            for blue, red in zip_longest(blue_names, red_names, fillvalue=''):
                 self.live_roster_table.insert('',tk.END,values=(blue,red))
 
     def render_live_matches(self,matches):
@@ -2552,8 +2595,6 @@ class Desktop:
         if background and self.busy:return
         if self.current_panel!='live'and self.watch_id is None:return
         watch_id=self.watch_id
-        selected = self.live_list.selection()
-        roster_match_id = selected[0] if selected else None
         def work():
             stopped=False
             if watch_id is not None:
@@ -2563,8 +2604,7 @@ class Desktop:
                     else:self.lobby.release_spectator(watch_id)
                     stopped=True
                 else:self.lobby.spectator_target(watch_id)
-            options = {'roster_match_id':roster_match_id} if roster_match_id else {}
-            return self.lobby.live_matches(**options),stopped
+            return self.lobby.live_matches(),stopped
         def refreshed(value):
             matches,stopped=value
             if stopped and self.watch_id==watch_id:self.watch_id=None

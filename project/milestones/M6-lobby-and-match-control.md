@@ -1,0 +1,34 @@
+# M6: Lobby and match control (client side)
+
+- Status: in progress
+- Updated: 2026-11-28
+- Target: not set
+- Repos: client, backend
+
+## Goal
+
+Players set up, browse, join and control matches from the Starter, with per-lobby mutators and their own settings.
+
+## Done when
+
+- [ ] Lobby mutators, the lobby browser, spectating and player settings work end to end with the host.
+- [ ] Each issue below is verified in game where it affects gameplay, and closed.
+
+## Issues
+
+- [ ] #46 Mutators (master): per-lobby match mutators and per-player HUD options
+- [ ] #47 Allow mouse buttons as keybinds for proximity voice chat
+- [ ] #49 Settings popout: full mirror of the retail T3 settings page, plus extra weapon inheritance sliders
+- [ ] #74 Weather on/off lobby mutator: client toggle hides fog, rain and snow
+- [ ] #75 Add 'Lock Lobby After Start' toggle to lobby Advanced Rules mutators
+- [ ] #76 Fix spectator exits and first- and third-person camera regressions
+- [ ] #97 Boundary lobby mutators: Flag boundary mode and its settings in Advanced Rules (host + client)
+- [ ] #119 Lobby browser: players in game not showing in match roster
+- [ ] #120 Lobby browser: player who left a lobby cannot spectate it
+- [ ] #129 Starter preparation stays blocked after a permission error during cleanup
+
+## Progress log
+
+- 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M6.
+- 2026-11-27: #129 adds recovery when the preparation cancellation file is denied and the owned worker is confirmed stopped. Public CTF and spectating share the recovered preparation path. An unconfirmed cleanup remains blocked.
+- 2026-11-28: Restore mouse push-to-talk, a bounded Public CTF join retry, and assigned match rosters. The optional paired roster response keeps older Starter and server versions compatible. GameServer01 and Atlanta readback remain pending.

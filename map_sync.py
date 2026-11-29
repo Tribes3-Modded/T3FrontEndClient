@@ -89,9 +89,8 @@ def overlay(package, remote):
     if 'objectives' in fields:
         authored = map_objective_rows(remote['objectives'], selected)
         rows.update(authored)
-        bundled_objectives = {row['path']:row for row in package['files'] if row['path'] in authored}
-        sources.update({name: name if version == SESSION_VERSION and bundled_objectives.get(name) == row else None
-                        for name, row in authored.items()})
+        # Authored inputs are staged by the host hash for the selected session.
+        sources.update(dict.fromkeys(authored))
     if 'minimap' in fields:
         entry = minimap_payload(next(iter(catalog)), remote['minimap'])
         if entry['image'] is not None:
@@ -454,7 +453,7 @@ class MapSync:
                 if self.prefetch_target == target:
                     self.prefetch_target = None
 
-    def local_maps(self, index):
+    def local_maps(self, index, *, on_row=None):
         # Receipts and assets are written atomically. Concurrent removal is
         # treated as a cache miss until the next local status refresh.
         package = json.loads((self.package / 'package-manifest.json').read_bytes())
@@ -486,7 +485,10 @@ class MapSync:
                        for path, (size, sha) in bundled_groups[row['id']].items()
                        if path.startswith('content/')):
                     state = 'Downloaded'
-            result.append(dict(row, state=state, removable=removable))
+            checked = dict(row, state=state, removable=removable)
+            result.append(checked)
+            if on_row is not None:
+                on_row(checked)
         return result
 
     @staticmethod

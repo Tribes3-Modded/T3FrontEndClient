@@ -1,3 +1,26 @@
+# Starter Server Browser roster refresh (M6)
+
+Issue #119 restores refresh when a match is selected in the Server Browser.
+Starter uses the existing match-list request and shows assigned player names
+from its current lobby when that match is selected. Other matches show counts.
+The Tk regression test uses the real client transport with a simulated host reply.
+
+# Starter prepared match launch (M6)
+
+Issue #126 fixes a client startup exception after prepared-file validation.
+The launch worker now receives the validated projectile settings from the
+client entry point. Default joins keep stock settings and configured joins
+install the requested settings. The prepared join regression check reproduces
+the old exception and verifies both paths through the native launcher handoff.
+
+# Per-map objective cache handoff (M5)
+
+Starter now carries the verified per-map cache selection through game
+preparation and launch. The shared-cache error on Beggar's Run occurred
+after its verified objective download. Authored objectives always use the
+host hash in the selected cache. Existing prepared records using the
+legacy shared cache remain supported. See issue #89.
+
 # Starter r95 regression recovery (M6)
 
 Issue #121 reconciles the controls players had before r95 with the current

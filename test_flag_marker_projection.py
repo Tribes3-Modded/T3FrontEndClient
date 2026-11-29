@@ -97,8 +97,10 @@ class FlagMarkerProjectionTest(unittest.TestCase):
     def test_hud_pulse_updates_pickup_toss_and_return_without_a_native_widget_tick(self):
         start = SOURCE.index('local function enabled_flag_markers(env)')
         end = SOURCE.index('local shockLanceVisualFailed', start)
+        holder = SOURCE[SOURCE.index('local function flag_hud_holder'):SOURCE.index('local ctfFlagHud=')]
         result = LuaRuntime().execute(r"""
             local function valid(o) return type(o)=='table' and not o.destroyed end
+            local function same_object(a,b) return valid(a) and valid(b) and a==b end
             local world={GetAddress=function(self)return self end}
             local function actor(x)
                 local a={x=x}
@@ -115,6 +117,7 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             function pc:HasAuthority() return false end
             pawn.bInitialized=true
             function pawn:GetHealth() return 1000 end
+            function pawn:IsAlive() return true end
             local flags={actor(500),actor(1500)}
             for i,flag in ipairs(flags) do
                 flag.r_TeamId,flag.mode=i,1
@@ -126,10 +129,12 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             end
             local parent,widgets={visibility=1},{}
             function parent:GetWorld() return world end
+            function parent:GetAddress() return self end
             function parent:GetVisibility() return self.visibility end
             function parent:SetVisibility(value) self.visibility=value end
             function parent:GetChildrenCount() return #widgets end
             function parent:GetChildAt(i) return widgets[i+1] end
+            function parent:RemoveChildAt(i) table.remove(widgets,i+1) end
             function parent:AddChildToCanvas(widget) table.insert(widgets,widget) end
             local overlay={Flags=parent,GetWorld=parent.GetWorld,GetFullName=function()return '/Engine/Transient.test' end}
             local bases={actor(500),actor(1500),actor(2500)}
@@ -201,13 +206,18 @@ class FlagMarkerProjectionTest(unittest.TestCase):
                 entry.widget.lift=lift
                 return true
             end end
-        """ + SOURCE[start:end] + r"""
+        """ + holder + SOURCE[start:end] + r"""
             local noop=function()end
             local tick=enabled_flag_markers({valid=valid,signature=noop,report=noop,scope=noop})
             flags[2].holderInfo.bReturned=true
             tick(pc,ps,gs)
             nextPulse()
             local home,enemy=widgets[1],widgets[2]
+            local duplicate=library:Create()
+            duplicate:UpdateFlagActor(flags[2])
+            parent:AddChildToCanvas(duplicate)
+            tick(pc,ps,gs)
+            assert(#widgets==2 and widgets[2]==enemy)
             assert(not enemy.shown and enemy.cachedReturned)
             assert(enemy.TickFrequency==0 and enemy.stoppedAnimations)
             assert(enemy.Content:GetParent().Slot.anchors.Minimum.X==0.5)
@@ -233,11 +243,24 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             carrier.Mesh=nil
             nextPulse()
             assert(enemy.projectedX==1400 and enemy.projectedY==0 and enemy.projectedZ==190)
-            flags[2].owner=nil -- A stale Holder must not keep the glyph on the thrower.
+            carrier.bInitialized,carrier.alive=true,true
+            function carrier:IsAlive() return self.alive end
+            local attachment={GetOwner=function() return carrier end}
+            local root={GetAttachParent=function(self) return self.parent end,parent=attachment}
+            flags[2].RootComponent=root
+            nextPulse()
+            root.parent=nil -- Detachment can precede the replicated owner and state.
             flags[2].x=1000
-            flags[2].mode=4
             nextPulse()
             assert(enemy.projectedX==1000 and enemy.projectedY==15 and enemy.projectedZ==120 and enemy.lift==8)
+            root.parent=attachment
+            nextPulse()
+            assert(enemy.projectedX==1400)
+            carrier.alive=false -- Death can arrive even before the attachment clears.
+            nextPulse()
+            assert(enemy.projectedX==1000 and enemy.lift==8)
+            flags[2].RootComponent,flags[2].owner=nil,nil
+            flags[2].mode=4
             local flagMesh=flags[2].Mesh
             flags[2].Mesh=nil
             nextPulse()
