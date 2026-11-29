@@ -143,7 +143,11 @@ widget.RadarSensors={children=0,GetChildrenCount=function(self) return self.chil
 function widget.RadarSensors:GetChildAt() return {GetClass=function()return radarWidgetClass end} end
 function widget.RadarSensors:ClearChildren() self.children=0 end
 function widget:GetOwningPlayer() return pc end
-function widget:UpdateSublevel() self.CachedMapScale=1024/settings.MapSize;self.MapScale=self.CachedMapScale end
+function widget:UpdateSublevel()
+    -- Without ValWorldSettings the native cast fails and Kismet divides by zero.
+    local size=f.settings_class=='Class /Script/Valhalla.ValWorldSettings' and settings.MapSize or 0
+    self.CachedMapScale=size>0 and 1024/size or 0;self.MapScale=self.CachedMapScale
+end
 function widget:BindRadarSensors() self.RadarSensors.children=#f.radars;f.binds=(f.binds or 0)+1 end
 function widget:BindMinimap() assert(gs:GetMinimapManager());f.data_binds=(f.data_binds or 0)+1 end
 function widget:OnMinimapData() f.data_rows=gs:GetMinimapManager().r_MinimapPlayers:GetArrayNum() end
@@ -449,3 +453,64 @@ class RadarProjectionTest(unittest.TestCase):
         f.settings_class = 'Class /Script/Valhalla.ValWorldSettings'
         self.assertTrue(f.tick())
         self.assertEqual(f.requests, 1)
+
+    DRAFT_MINIMAP = ("{center={-20000,35000},extent={90000,60000},scale=1.5,rotation_deg=35,"
+                     "zoom={min=.5,max=2,default=1.4},image_file='valid.png',"
+                     "image_bounds={{-65000,-10000},{25000,80000}}}")
+
+    def draft(self, minimap=DRAFT_MINIMAP):
+        f = self.fixture('DraftT2007', 'DraftT2007', 'Arena_DraftT2007_P', 0, minimap=minimap)
+        f.settings_class = 'Class /Script/Engine.WorldSettings'
+        return f
+
+    def test_level_without_native_settings_frames_from_map_json(self):
+        f = self.draft()
+        f.add_mesh('/Game/Community/DraftT2007/Terrain.Terrain', -60000, 40000, 9000)
+        self.assertTrue(f.tick())
+        self.assertTrue(f.tick())
+        self.assertEqual(f.spawns, 1)
+        self.assertEqual(f.requests, 1)
+        self.assertEqual((f.origin.X, f.origin.Y), (-20000, 35000))
+        self.assertEqual(f.height, 100000)
+        self.assertEqual(f.component.OrthoWidth, 60000)
+        world_to_canvas = 1024 / 60000
+        self.assertAlmostEqual(f.widget.CachedMapScale, world_to_canvas)
+        self.assertAlmostEqual(f.widget.MapScale, world_to_canvas)
+        self.assertAlmostEqual(f.widget.CachedMapRotationAngle, 35)
+        self.assertAlmostEqual(f.widget.TargetTranslation.X, 20000 * world_to_canvas)
+        art = f.widget.MapTexture.Slot
+        self.assertAlmostEqual(art.size.X, 90000 * world_to_canvas)
+        self.assertAlmostEqual(art.position.X, -20000 * world_to_canvas)
+        self.assertEqual(f.widget.MapTexture.Brush.ResourceObject.GetFullName(f.widget.MapTexture.Brush.ResourceObject),
+                         'valid.png')
+        reports = list(f.reports.values())
+        fallback = [line for line in reports if line.startswith('BASE_WORLD_SETTINGS_FALLBACK|')]
+        self.assertEqual(fallback, ['BASE_WORLD_SETTINGS_FALLBACK|map=DraftT2007|source=map.json|size=130000.0'])
+        self.assertFalse(any(line.startswith('BASE_WORLD_SETTINGS_NATIVE|') for line in reports))
+        self.assertFalse(any(line.startswith('BASE_RADAR_CLIENT_ERROR|') for line in reports))
+        self.assertTrue(any('|mapMeshes=1|' in line and '|projectionSource=map.json|' in line for line in reports))
+
+    def test_fallback_survives_native_settings_appearing_later(self):
+        f = self.draft()
+        self.assertTrue(f.tick())
+        f.settings_class = 'Class /Script/Valhalla.ValWorldSettings'
+        self.assertTrue(f.tick())
+        self.assertEqual(f.spawns, 1)
+        self.assertFalse(any(line.startswith('BASE_RADAR_CLIENT_ERROR|') for line in f.reports.values()))
+
+    def test_fallback_needs_a_usable_map_json_extent(self):
+        for minimap in (None, "{center={1000,2000},scale=2}", "{extent={0,0}}", "{extent={60000,60000},scale=0}"):
+            with self.subTest(minimap=minimap):
+                f = self.draft(minimap)
+                self.assertFalse(f.tick())
+                self.assertEqual(f.spawns, 0)
+                self.assertFalse(any(line.startswith('BASE_WORLD_SETTINGS_FALLBACK|') for line in f.reports.values()))
+
+    def test_native_settings_still_own_the_frame_when_map_json_is_present(self):
+        f = self.fixture(*MAPS[0], minimap="{extent={90000,60000},scale=1.5}")
+        self.assertTrue(f.tick())
+        self.assertEqual(f.component.OrthoWidth, 60000)
+        reports = list(f.reports.values())
+        self.assertTrue(any(line.startswith('BASE_WORLD_SETTINGS_NATIVE|') for line in reports))
+        self.assertFalse(any(line.startswith('BASE_WORLD_SETTINGS_FALLBACK|') for line in reports))
+        self.assertTrue(any(line.startswith('BASE_RADAR_CLIENT_CAPTURE_CREATED|mapSize=146000|') for line in reports))

@@ -146,6 +146,19 @@ def shared_map_zip(package):
     yield None
 
 
+BUSY_STATUSES = (429, 503)
+MAX_RETRY_AFTER = 10
+
+
+def retry_after(value):
+    """Seconds from a Retry-After header, kept to 1-10; None when absent or not a number of seconds."""
+    try:
+        seconds = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return min(MAX_RETRY_AFTER, max(1, seconds))
+
+
 class MapSync:
     def __init__(self, lobby, package, workspace):
         self.lobby = lobby
@@ -223,13 +236,18 @@ class MapSync:
             with closing(self._connection()) as connection:
                 connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
                 with connection.getresponse() as response:
-                    if response.status != 503:
+                    # 503 is a busy host; 429 is its per-player request limit
+                    # (T3BackEndServer#171). Both clear on their own, so wait.
+                    if response.status not in BUSY_STATUSES:
                         if (response.status != 200 or response.getheader('Content-Type') != 'application/octet-stream'
                                 or response.getheader('Content-Encoding') != 'gzip'):
                             raise CommunityError('A requested map file is unavailable. Try joining again.')
                         self._write_verified(response, output, sha, length, check=check)
                         return
-            self.cancelled.wait(min(6, 1 + attempt) + (uuid.uuid4().int % 1000) / 1000)
+                    delay = retry_after(response.getheader('Retry-After'))
+            if delay is None:
+                delay = min(6, 1 + attempt) + (uuid.uuid4().int % 1000) / 1000
+            self.cancelled.wait(delay)
         raise CommunityError('The map download server is busy. Try joining again.')
 
     def _write_verified(self, response, output, sha, length, *, check=None):
