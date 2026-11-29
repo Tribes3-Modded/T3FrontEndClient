@@ -1255,14 +1255,10 @@ local function enabled_flag_markers(env)
  local function current(s)
   return valid(s.pc) and valid(s.ps) and valid(s.gs) and same(s.pc.PlayerState,s.ps) and same(s.pc:GetWorld(),s.gs:GetWorld()) and s.gs:GetFullName()==s.gameState and not s.pc:HasAuthority() and s.pc:IsLocalPlayerController()
  end
- local function flag_holder(flag,info)
-  if info.bReturned then return nil end
-  local holder=info.Holder
-  if not valid(holder) then return nil end
-  -- The replicated holder can still name the thrower after detachment.
-  local root=flag.RootComponent
-  local attached=valid(root) and root:GetAttachParent() or nil
-  if same(flag:GetOwner(),holder) or (valid(attached) and same(attached:GetOwner(),holder)) then return holder end
+ local function flag_holder(entry,info)
+  local holder,attachment,released,anchored=flag_hud_holder(entry.flag,info,entry.attachment)
+  entry.attachment=attachment
+  return anchored and holder or nil,released
  end
  local function loose_flag_anchor(flag,root)
   -- The pickup root is a collision sphere. The flag's visible mesh has its
@@ -1288,16 +1284,26 @@ local function enabled_flag_markers(env)
   if team~=1 and team~=2 then return end
   local carrying=false
   for _,e in pairs(s.entries) do
-   if valid(e.flag) and e.flag.r_TeamId~=team and same(flag_holder(e.flag,e.flag:GetHeldBy()),pawn) then carrying=true end
-  end
-  for _,e in pairs(s.entries) do
    local flag,w=e.flag,e.widget
    if valid(flag) and valid(w) and same(flag:GetWorld(),s.pc:GetWorld()) then
     local friendly=flag.r_TeamId==team
     local flagState=flag:GetFlagState(pawn)
     local holderInfo=flag:GetHeldBy()
+    local holder,released=flag_holder(e,holderInfo)
+    if released then
+     holderInfo={bReturned=false}
+     flagState=4 -- A release can arrive before the native flag state changes.
+    end
+    if not friendly and same(holder,pawn) then carrying=true end
+    e.flagState,e.holderInfo,e.holder=flagState,holderInfo,holder
+   end
+  end
+  for _,e in pairs(s.entries) do
+   local flag,w=e.flag,e.widget
+   if valid(flag) and valid(w) and same(flag:GetWorld(),s.pc:GetWorld()) then
+    local friendly=flag.r_TeamId==team
+    local flagState,holderInfo,holder=e.flagState,e.holderInfo,e.holder
     local returned=holderInfo.bReturned==true
-    local holder=flag_holder(flag,holderInfo)
     local holderAddress=valid(holder) and holder:GetAddress() or nil
     if e.returned~=returned or e.holderAddress~=holderAddress then
      -- Refresh the retail Tick on detachment as well as return. Both native
@@ -1404,10 +1410,17 @@ local function enabled_flag_markers(env)
    if valid(flag) and same(flag:GetWorld(),pc:GetWorld()) and (flag.r_TeamId==1 or flag.r_TeamId==2) then
     local key=flag:GetFullName()..'|'..tostring(flag:GetAddress())
     local e=state.entries[key]
-    if not e or not valid(e.widget) or not same(e.widget:GetParent(),parent) then
+    local bound=e and valid(e.widget) and same(e.widget:GetParent(),parent)
+    local widget=bound and e.widget or nil
+    for i=parent:GetChildrenCount()-1,0,-1 do
+     local child=parent:GetChildAt(i)
+     if valid(child) and child:IsA(cls) and same(child.CachedActor,flag) then
+      if not widget then widget=child
+      elseif not same(child,widget) then parent:RemoveChildAt(i) end
+     end
+    end
+    if not bound then
      if e and e.owned and valid(e.widget) then e.widget:RemoveFromParent() end
-     local widget
-     for i=0,parent:GetChildrenCount()-1 do local child=parent:GetChildAt(i);if valid(child) and child:IsA(cls) and same(child.CachedActor,flag) then assert(not widget,'duplicate_native_flag_marker');widget=child end end
      local owned=not valid(widget)
      if owned then widget=library:Create(pc,cls,pc);assert(valid(widget),'original_flag_marker_creation_failed') end
      -- The stock widget's Tick writes a second pixel position while the flag

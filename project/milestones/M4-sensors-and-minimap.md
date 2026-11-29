@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-11-28
+- Updated: 2026-11-29
 - Target: not set
 - Repos: client, backend
 
@@ -25,3 +25,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M4.
 - 2026-11-28: Branch issue-34-minimap-flags restores native CTF minimap flag reconciliation from the reviewed HUD fix. The live Windows r101 and Linux r33 Lua matched main and both lacked this code. Focused Lua tests covered home, carry, drop, return and actor replacement. Signed rollout and in-game visual confirmation remain pending.
 - 2026-11-28: Restore the reviewed minimap flag and player chevron handlers and late generator HUD rebind from the verified r92 payload. Replication, actor replacement and roster fixtures passed. Publication and in-game verification remain pending.
+- 2026-11-29: Issue #34 on issue-34-restore-minimap-flags restores the archived flag-overlay handling for stale carriers and duplicate native widgets alongside the existing minimap and chevron reconciliation. Fourteen focused Lua HUD tests passed. Signed rollout and native gameplay verification are pending.
