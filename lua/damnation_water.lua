@@ -126,55 +126,9 @@ local bounds = {
 local tiers = {easy=true,medium=true,hard=true,exit=true}
 local armors = {light=true,medium=true,heavy=true}
 
--- Sound packs (T3BackEndServer#60/#90): /Game/Community/Liquids2026/<set>/ holds each game's
--- cooked waves. Lookup order: the liquid's map override, then the map's selected pack, then
--- the stock T3 water sounds. In T2 splash sounds belong to the armor, not the liquid.
-local SOUND_SETS = {T1=true,T2=true,TV=true,TA=true,T3=true,CW=true}
-local function pack_wave(set,folder,name)
-    local asset='SW_'..name
-    return '/Game/Community/Liquids2026/'..set..'/'..folder..'/'..asset..'.'..asset
-end
-local function per_armor(light,medium,heavy)
-    return {light=pack_wave('T2','Armor',light),medium=pack_wave('T2','Armor',medium),
-            heavy=pack_wave('T2','Armor',heavy)}
-end
 -- Speed gates are the T2 values at the 1.05 cm-per-unit scale: splash 4 m/s, medium 10,
--- hard 20, exit only above 5 m/s.
-local t2_water = {
-    minimum=420, medium=1050, hard=2100, exit=525,
-    sounds={easy=per_armor('general_water_smallsplash2','general_water_smallsplash','general_water_smallsplash'),
-            medium=per_armor('general_water_medsplash','general_water_medsplash','general_water_medsplash'),
-            hard=per_armor('general_water_bigsplash','general_water_bigsplash','general_water_bigsplash'),
-            exit=per_armor('general_water_exit2','general_water_exit','general_water_exit2')},
-}
--- T2 has no lava splash profile; its lava is heard through placed emitters (lavahiss,
--- lavahostile). Until a pack ships dedicated cues, lava entry uses the pack's lava bloops
--- by speed and exit uses the hiss. Maps can override any tier.
-local t2_lava = {
-    minimum=420, medium=1050, hard=2100, exit=525,
-    sounds={easy=pack_wave('T2','Environment','lavabloop1'), medium=pack_wave('T2','Environment','lavabloop4'),
-            hard=pack_wave('T2','Environment','lavabloop7'), exit=pack_wave('T2','Environment','lavahiss')},
-}
-local PACK_PROFILES = {T2={stagnant_water=t2_water, river_water=t2_water, lava=t2_lava}}
-
--- Resolve a map's sound set as T3BackEndServer#60 specifies: the descriptor's sound_set,
--- else the R24 game tag in its asset group or name (no tag means T1), and fall back to T2
--- when the chosen set has no liquid profiles yet.
-local function resolve_sound_set(descriptor, report)
-    local requested=descriptor.sound_set
-    if requested~=nil and not SOUND_SETS[requested] then
-        report('SOUND_SET_INVALID|map='..tostring(descriptor.name)..'|value='..tostring(requested))
-        requested=nil
-    end
-    if requested==nil then
-        local identity=tostring(descriptor.asset_group or descriptor.name or '')
-        requested=identity:match('T2') and 'T2' or identity:match('TA') and 'TA'
-            or identity:match('TV') and 'TV' or 'T1'
-    end
-    if PACK_PROFILES[requested] then return requested,PACK_PROFILES[requested] end
-    report('SOUND_SET_FALLBACK|map='..tostring(descriptor.name)..'|requested='..requested..'|used=T2')
-    return 'T2',PACK_PROFILES.T2
-end
+-- hard 20, exit only above 5 m/s. Starter resolves the verified pack's cue bindings.
+local t2_timing = {minimum=420, medium=1050, hard=2100, exit=525}
 
 -- Pick a tier's sound for an armor weight. A tier entry is an asset path or a table keyed by
 -- light/medium/heavy; a missing weight uses medium.
@@ -275,9 +229,9 @@ local function count_list(values,limit)
     return count
 end
 
-local function liquid_profiles(packs, report, set_profiles)
-    local profiles={stagnant_water=defaults,river_water=defaults,lava=defaults}
-    for name,profile in pairs(set_profiles or {}) do profiles[name]=merge_profile(profiles[name] or defaults,profile) end
+local function liquid_profiles(packs, report, sound_set)
+    local base=sound_set=='T2' and merge_profile(defaults,t2_timing) or defaults
+    local profiles={stagnant_water=base,river_water=base,lava=base}
     if packs==nil then return profiles end
     local ok,count=pcall(count_list,packs,8)
     if not ok then report('LIQUID_PROFILE_SKIPPED|'..tostring(count));return profiles end
@@ -343,9 +297,8 @@ local function armor_rules(descriptor)
 end
 
 local function discover_authored(descriptor,world,valid,report)
-    local set,set_profiles=resolve_sound_set(descriptor,report)
-    local profiles=liquid_profiles(descriptor.liquid_profile_packs,report,set_profiles)
-    report('LIQUID_SOUND_SET|map='..tostring(descriptor.name)..'|set='..set)
+    local profiles=liquid_profiles(descriptor.liquid_profile_packs,report,descriptor.sound_set)
+    report('LIQUID_SOUND_SET|map='..tostring(descriptor.name)..'|set='..tostring(descriptor.sound_set or 'retail_T3'))
     local count=count_list(descriptor.liquids,32)
     local surfaces,allSlots,pools,ids={},{},{},{}
     for i=1,count do
@@ -739,5 +692,4 @@ local function factory(env)
     end
 end
 
-return factory, contact, authored_surface, liquid_profiles, splash_tier, pick_sound, armor_weight,
-    resolve_sound_set
+return factory, contact, authored_surface, liquid_profiles, splash_tier, pick_sound, armor_weight

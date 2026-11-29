@@ -158,8 +158,8 @@ class MapMusicTests(unittest.TestCase):
         path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files})
         result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
         self.assertIsNone(result.music_route)
-        self.assertEqual([result.music_candidates[i].asset for i in range(1, 4)],
-                         [SOURCE+f'{name}.{name}' for name in ('Override', 'Selected', 'Default')])
+        self.assertEqual([item.asset for item in result.music_candidates.values()],
+                         [SOURCE+f'{name}.{name}' for name in ('Override', 'Selected')])
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
 
@@ -195,7 +195,7 @@ class MapMusicTests(unittest.TestCase):
         row = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
         result = row.resolve_sound(event, event+'.light')
         self.assertEqual([item.asset for item in result.values()],
-                         [SOURCE+f'{name}.{name}' for name in ('MapSplash', 'SelectedSplash', 'DefaultSplash')])
+                         [SOURCE+f'{name}.{name}' for name in ('MapSplash', 'SelectedSplash')])
         self.assertAlmostEqual(result[2].pitch, 1.3)
         self.assertEqual(row.ambient_sounds[1].event, source)
         self.assertEqual(row.ambient_sounds[1].z, 30)
@@ -215,6 +215,59 @@ class MapMusicTests(unittest.TestCase):
         result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
         self.assertEqual(result.music_route, 't2_desert')
         self.assertIsNone(result.music_candidates)
+
+    def test_only_explicit_available_packs_can_supply_global_audio(self):
+        def pack(name):
+            return json.dumps({'format': 1, 'kind': 'pack', 'set': name,
+                               'bindings': {'music.match': {'asset': SOURCE+name}}}).encode()
+
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        tagged_map = MapDefinition(MAP.id, 'Hildebrand (T2 2026)', MAP.asset_group, MAP.level)
+        legacy_pack = self.row('sound-packs/T2/pack.json', pack('T2'))
+        community_t3 = self.row('sound-packs/T3/pack.json', pack('T3'))
+        corrupt_pack_path = 'sound-packs/TV/pack.json'
+        corrupt_pack = self.row(corrupt_pack_path, pack('TV'))
+        (self.root/corrupt_pack_path).write_bytes(b'{}')
+        empty_pack = self.row('sound-packs/TA/pack.json',
+                              b'{"format":1,"kind":"pack","set":"TA","bindings":{"music.match":{"event":"Missing"}}}')
+        for index, (assignment, expected, logged) in enumerate([
+            ('', None, 'none'), ('sound_set={}', None, 'invalid'), ('sound_set="TA"', None, 'TA'),
+            ('sound_set="TV"', None, 'TV'), ('sound_set="CW"', None, 'CW'),
+            ('sound_set="T2"', 'T2', None), ('sound_set="T3"', 'T3', None),
+        ]):
+            with self.subTest(assignment=assignment):
+                authored = self.row(f'lua/{MAP.id}/objectives.lua',
+                                    descriptor.replace('sound_set="T2"', assignment).encode())
+                run = self.run/str(index)
+                run.mkdir()
+                files = [authored, legacy_pack, community_t3, corrupt_pack, empty_pack]
+                catalog = write_map_definitions(self.root, run, {MAP.id: tagged_map}, tagged_map, {'files': files})
+                lua = LuaRuntime()
+                logs = []
+                lua.globals().print = logs.append
+                row = lua.execute(catalog.read_text(encoding='utf-8'))[MAP.id]
+                self.assertEqual(row.sound_set, expected)
+                if expected:
+                    self.assertEqual(row.music_candidates[1].asset, SOURCE+f'{expected}.{expected}')
+                    self.assertEqual(logs, [])
+                else:
+                    self.assertIsNone(row.music_candidates)
+                    self.assertIsNone(row.resolve_sound)
+                    self.assertEqual(logs, [f'SOUND_SET_FALLBACK|map={MAP.id}|requested={logged}|used=retail_T3'])
+
+    def test_map_override_remains_available_with_a_missing_global_pack(self):
+        event = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 't2-desert')
+        override = {'format': 1, 'kind': 'map-override', 'set': 'T2', 'map_id': MAP.id,
+                    'bindings': {event: {'asset': SOURCE+'OwnSplash'}}}
+        files = [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode()),
+                 self.row(f'sound-packs/maps/{MAP.id}/override.json', json.dumps(override).encode())]
+        path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files})
+        row = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertIsNone(row.sound_set)
+        self.assertEqual(row.resolve_sound(event)[1].asset, SOURCE+'OwnSplash.OwnSplash')
+        self.assertIsNone(row.resolve_sound('liquid.water.exit'))
+        self.assertEqual(row.music_route, 't2_desert')
 
     def test_native_music_falls_through_incompatible_asset_and_cleans_up_at_match_end(self):
         config = self.root/'audio.ini'
