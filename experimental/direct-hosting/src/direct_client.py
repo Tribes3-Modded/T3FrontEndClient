@@ -377,6 +377,7 @@ class DirectClient(CommunityClient):
         self.public_supported = self.public_only = False
         self.armor_supported = False
         self.pug_supported = False
+        self.pug_discord_supported = False
         self.public_transport_state = None
 
     def capabilities(self):
@@ -386,6 +387,7 @@ class DirectClient(CommunityClient):
         self.public_only = self.public_supported and caps.get('publicOnly') is True
         self.armor_supported = caps.get('armorSuits') == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
+        self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
         return caps
 
     def armor_suits(self, **data):
@@ -1440,6 +1442,7 @@ class RankedPugPanel:
         self.board_query = ''
         self.board_sort = 'mu'
         self.queue_revision = 0
+        self.discord_linked = False
         self.panel = panel = tk.Frame(desktop.root, bg=BG)
         self.stats_panel = stats = tk.Frame(desktop.root, bg=BG)
         desktop.button(desktop.play_actions, 'Ranked PUG 7v7', lambda: desktop.show_panel('pug'), False).pack(
@@ -1459,6 +1462,10 @@ class RankedPugPanel:
         self.launch = desktop.button(controls, 'Launch game', self.launch_game)
         for button in (self.join, self.leave, self.launch):
             button.pack(side='left', padx=(0, 8))
+        self.discord_link = None
+        if getattr(lobby, 'pug_discord_supported', False):
+            self.discord_link = desktop.button(controls, 'Link Discord', self.link_discord, False)
+            self.discord_link.pack(side='left')
 
         self.ballot = tk.Frame(panel, bg=BG)
         self.ballot.pack(fill='x', pady=(0, 14))
@@ -1555,8 +1562,26 @@ class RankedPugPanel:
 
     def poll(self):
         revision = self.queue_revision
-        if 'queue' not in self.pending:
-            self.submit('poll', lambda: (revision, self.lobby.pug('state')))
+        if 'queue' in self.pending or 'poll' in self.pending:
+            return
+        discord_ready = {}
+        if self.discord_linked and self.ui.current_panel == 'pug' and self.idle_game():
+            try:
+                discord_ready['discordReady'] = self.ui.player_name_for_action()
+            except (ValueError, RuntimeError):
+                pass
+        self.submit('poll', lambda: (revision, self.lobby.pug('state', **discord_ready)))
+
+    def link_discord(self):
+        from tkinter import simpledialog
+
+        if self.discord_linked:
+            self.action('discord-unlink')
+            return
+        code = simpledialog.askstring('Link Discord', 'Enter your code from /pug link in Discord.',
+                                      parent=self.ui.root)
+        if code and code.strip():
+            self.action('discord-link', code=code.strip())
 
     def open(self, page):
         if page == 'pug':
@@ -1609,6 +1634,11 @@ class RankedPugPanel:
         queued = state.get('queued') is True
         idle = self.idle_game()
         busy = 'queue' in self.pending
+        if type(state.get('discordLinked')) is bool:
+            self.discord_linked = state['discordLinked']
+        if self.discord_link is not None:
+            self.discord_link.configure(text='Unlink Discord' if self.discord_linked else 'Link Discord',
+                                        state='disabled' if busy else 'normal')
         self.join.configure(state='normal' if idle and not (room or queued or busy) else 'disabled')
         self.leave.configure(text='Withdraw from match' if room else 'Leave queue',
                              state='normal' if not busy and
@@ -1642,6 +1672,8 @@ class RankedPugPanel:
             message = f"{state.get('queuedPlayers', 0)}/14 queued · Random teams · Three-map vote"
             if state.get('notice'):
                 message += '\n' + state['notice']
+            if self.discord_linked and not queued:
+                message += '\nDiscord linked. Keep this page open and type !add 1 in Discord.'
         if 'launch' in self.pending:
             message += '\nPreparing your game…'
         self.status.set(message)

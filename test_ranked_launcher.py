@@ -3,6 +3,7 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent/'experimental/direct-hosting/src'))
 from direct_client import RankedPugPanel
@@ -47,6 +48,43 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertIn('32.40', panel.profile.get())
         self.assertEqual(panel.table.set(str(row['id']), 'held'), '2:10')
         self.assertTrue(any(panel.detail.set(item, 'stat') == 'Kills' for item in panel.detail.get_children()))
+
+        self.assertIsNone(panel.discord_link)
+
+    def test_discord_join_uses_an_idle_linked_ranked_panel(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        desktop = SimpleNamespace(root=root, closing=False, current_panel='pug', game_status='idle',
+                                  controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
+                                  show_panel=lambda _: None, player_name_for_action=lambda: 'Linked Player')
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        requests = []
+        lobby = SimpleNamespace(pug_discord_supported=True, map_label=lambda key: key,
+                                pug=lambda action, **data: requests.append((action, data)))
+        panel = RankedPugPanel(tk, desktop, lobby)
+        panel.submit = lambda kind, job: job()
+        panel.action = lambda action, **data: requests.append((action, data))
+        with patch('tkinter.simpledialog.askstring', return_value=' one-time-code '):
+            panel.discord_link.invoke()
+        self.assertEqual(requests.pop(), ('discord-link', {'code': 'one-time-code'}))
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        panel.state = {'discordLinked': True}
+        panel.render()
+        self.assertIn('!add 1', panel.status.get())
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {'discordReady': 'Linked Player'}))
+        desktop.current_panel = 'stats'
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        desktop.current_panel = 'pug'
+        desktop.game_status = 'playing'
+        panel.poll()
+        self.assertEqual(requests.pop(), ('state', {}))
+        panel.discord_link.invoke()
+        self.assertEqual(requests.pop(), ('discord-unlink', {}))
 
 
 if __name__ == '__main__':
