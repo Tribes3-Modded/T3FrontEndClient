@@ -52,6 +52,50 @@ class MapSyncTest(unittest.TestCase):
         response.begin()
         return Mock(getresponse=Mock(return_value=response))
 
+    def file_connection(self, status, *, body=b'', retry_after=None):
+        headers = [f'HTTP/1.1 {status} X', f'Content-Length: {len(body)}']
+        if status == 200:
+            headers += ['Content-Type: application/octet-stream', 'Content-Encoding: gzip']
+        if retry_after is not None:
+            headers.append(f'Retry-After: {retry_after}')
+        wire = ('\r\n'.join(headers) + '\r\n\r\n').encode('ascii') + body
+        response = HTTPResponse(Mock(makefile=Mock(return_value=BytesIO(wire))))
+        response.begin()
+        return Mock(getresponse=Mock(return_value=response))
+
+    def test_rate_limited_file_download_waits_and_retries(self):
+        # T3BackEndServer#171: the host answers its per-player limit with 429.
+        data = b'converted draft asset'
+        entry = row(ASSET, data)
+        connections = [self.file_connection(429, retry_after=30), self.file_connection(429, retry_after='soon'),
+                       self.file_connection(503, retry_after=2), self.file_connection(429),
+                       self.file_connection(200, body=gzip.compress(data))]
+        output = self.root / 'fetched.asset'
+        with (patch.object(self.sync, 'lobby', Mock()), patch.object(self.sync, '_connection', side_effect=connections),
+              patch.object(self.sync.cancelled, 'wait') as wait):
+            self.sync._download(entry, output)
+        self.assertEqual(output.read_bytes(), data)
+        delays = [call.args[0] for call in wait.call_args_list]
+        self.assertEqual(len(delays), 4)
+        self.assertEqual((delays[0], delays[2]), (10, 2))
+        self.assertTrue(2 <= delays[1] < 3 and 4 <= delays[3] < 5)
+
+    def test_missing_file_still_fails_without_retrying(self):
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=[self.file_connection(404)]),
+              patch.object(self.sync.cancelled, 'wait') as wait,
+              self.assertRaisesRegex(Exception, 'requested map file is unavailable')):
+            self.sync._download(row(ASSET, b'x'), self.root / 'missing.asset')
+        wait.assert_not_called()
+
+    def test_download_gives_up_after_thirty_busy_answers(self):
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=lambda: self.file_connection(429, retry_after=1)),
+              patch.object(self.sync.cancelled, 'wait') as wait,
+              self.assertRaisesRegex(Exception, 'download server is busy')):
+            self.sync._download(row(ASSET, b'x'), self.root / 'busy.asset')
+        self.assertEqual(wait.call_count, 30)
+
     def test_per_map_sync_has_no_startup_request_and_reuses_only_shared_files(self):
         names = ('Stonehenge', 'Rollercoaster')
         prefix = 'content/Community/SharedFixture/'
