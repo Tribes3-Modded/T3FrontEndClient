@@ -173,7 +173,8 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None):
             continue
         if asset := pack_asset_path(binding.get('asset')):
             bindings[event_id] = {**controls, 'asset': asset}
-        elif isinstance(binding.get('event'), str) and SOURCE_SOUND_EVENT.fullmatch(binding['event']):
+        elif (isinstance(binding.get('event'), str) and SOURCE_SOUND_EVENT.fullmatch(binding['event'])
+              and (kind != 'pack' or binding['event'] in events)):
             bindings[event_id] = {**controls, 'event': binding['event']}
         elif isinstance(binding.get('assets'), list) and 1 <= len(binding['assets']) <= 32:
             options = [pack_asset_path(asset) for asset in binding['assets']]
@@ -183,6 +184,8 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None):
                     and any(weights) and all(options)):
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
+    if kind == 'pack' and not (events or bindings):
+        raise ValueError(f'Sound pack has no supported events or bindings: {path}')
     play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'
     ambients = placed_sounds(document.get('ambients', [])) if play_ambience else []
     return {'events': events, 'bindings': bindings, 'ambients': ambients}
@@ -250,8 +253,7 @@ def verified_sound_packs(root, files, definitions):
             packs[name] = pack
     for definition in definitions:
         key = definition.id
-        fallback = re.search(r'[(](T[123V]|TA|CW)(?: [0-9]{4})?[)]$', definition.label)
-        row = {'sound_set': fallback[1] if fallback else 'T1'}
+        row = {}
         if override := optional(f'sound-packs/maps/{key}/override.json', 'map-override', map_id=key):
             row['override'] = override
         overrides[key] = row
@@ -326,8 +328,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
 
     sound_catalog = verified_sound_packs(root, files, selected_maps)
     authored = {map_id for map_id, _ in adapters}
-    calls = [f'apply_pack({json.dumps(map_id)}, {{}})' for map_id, row in sound_catalog['maps'].items()
-             if map_id not in authored and (sound_catalog['packs'] or 'override' in row)]
+    calls = [f'apply_pack({json.dumps(map_id)}, {{}})' for map_id in sound_catalog['maps']
+             if map_id not in authored]
     calls.extend(f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
                  for map_id, source in adapters)
     if weather_off:
@@ -435,19 +437,23 @@ local function apply_pack(id, authored)
  local map=sound_catalog.maps[id]
  local row=maps[id]
  if not map or not row then return end
- local packs=sound_catalog.packs
- local name=authored.sound_set or map.sound_set
- local selected=packs[name] or packs.T2
+ local route,track=music_route(authored.music)
+ local name=authored.sound_set
+ local selected=type(name)=='string' and sound_catalog.packs[name]
+ row.sound_set=selected and name or nil
+ if not selected then
+  local requested='none'
+  if name~=nil then requested=type(name)=='string' and name:match('^[A-Z0-9][A-Z0-9]$') or 'invalid' end
+  print('SOUND_SET_FALLBACK|map='..id..'|requested='..requested..'|used=retail_T3')
+ end
  local override=map.override
  local layers={}
  if override then layers[#layers+1]={override,selected} end
  if selected then layers[#layers+1]={selected} end
- if packs.T3 and packs.T3~=selected then layers[#layers+1]={packs.T3} end
  if #layers>0 then
   row.resolve_sound=function(event, variation) return pack_candidates(layers,event,variation) end
  end
  row.ambient_sounds=override and override.ambients
- local route,track=music_route(authored.music)
  row.music_route=route
  row.music_candidates=pack_candidates(layers,'music.match',track ~= 'music.match' and track)
 end
@@ -502,12 +508,13 @@ local function apply_weather(id,path)
  if id:match('^DraftT2%d%d%d$') and type(layout)=='table' and layout.powered_interiors~=nil then
   row.interior_power={interiors=layout.powered_interiors,groups=layout.power_groups,entries=layout.entries}
  end
- row.sound_set=authored.sound_set
  apply_pack(id,authored)
+ return true
 end
 local function load_weather(id,path)
- local ok,err=pcall(apply_weather,id,path)
- if not ok then print('Map objectives could not configure client options for '..id..': '..tostring(err)) end
+ local ok,applied=pcall(apply_weather,id,path)
+ if not ok then print('Map objectives could not configure client options for '..id..': '..tostring(applied)) end
+ if not ok or not applied then apply_pack(id,{}) end
 end
 """
 
