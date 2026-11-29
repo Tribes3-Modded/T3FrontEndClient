@@ -112,7 +112,10 @@ class MapSyncTest(unittest.TestCase):
             second = meta[1]
             self.sync.revision_for(second['id'], second['contentHash'], second['manifestHash'])
             self.assertEqual(set(transfers), {item['path'] for item in files[second['id']]})
-            self.assertTrue(all(item['state'] == 'Downloaded' for item in self.sync.local_maps(index)))
+            emitted = []
+            checked = self.sync.local_maps(index, on_row=emitted.append)
+            self.assertEqual(emitted, checked)
+            self.assertTrue(all(item['state'] == 'Downloaded' for item in checked))
             changed = dict(first, manifestHash='b'*64)
             self.assertEqual(self.sync.local_maps([changed])[0]['state'], 'Update available')
             self.sync.remove_map(first['id'])

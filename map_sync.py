@@ -453,7 +453,7 @@ class MapSync:
                 if self.prefetch_target == target:
                     self.prefetch_target = None
 
-    def local_maps(self, index):
+    def local_maps(self, index, *, on_row=None):
         # Receipts and assets are written atomically. Concurrent removal is
         # treated as a cache miss until the next local status refresh.
         package = json.loads((self.package / 'package-manifest.json').read_bytes())
@@ -485,7 +485,10 @@ class MapSync:
                        for path, (size, sha) in bundled_groups[row['id']].items()
                        if path.startswith('content/')):
                     state = 'Downloaded'
-            result.append(dict(row, state=state, removable=removable))
+            checked = dict(row, state=state, removable=removable)
+            result.append(checked)
+            if on_row is not None:
+                on_row(checked)
         return result
 
     @staticmethod
