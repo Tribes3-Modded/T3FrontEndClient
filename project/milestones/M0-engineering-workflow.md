@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-11-27
+- Updated: 2026-11-29
 - Target: not set
 - Repos: client, backend
 
@@ -22,3 +22,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M0.
+- 2026-11-29: Re-applied client workflow and hook setup lost in the Nov 25 rollback on dev/aoakeley (PR #138): milestone/commit-explanation structure, LF hook scripts, and branch-only commit checks. Logged so the M0 tracker check passes; no runtime code change.

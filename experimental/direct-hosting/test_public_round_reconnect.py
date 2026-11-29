@@ -7,10 +7,44 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
-from direct_client import DirectClient, DirectGame, PublicCTFPanel
+from direct_client import CommunityError, DirectClient, DirectGame, PublicCTFPanel
 from steam_identity import SteamIdentityError
+
+
+class PublicTargetWaitTest(unittest.TestCase):
+    def test_cold_public_round_gets_a_seat_after_old_deadline(self):
+        now = 0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def state():
+            return {'team': 'blue', 'id': 'public', 'round': 1,
+                    'map': 'HighOctane2026', 'target': {'grant': True} if now >= 60 else None}
+
+        lobby = SimpleNamespace(public_state=state, lock=threading.Lock(),
+                                _validated_target=Mock(return_value={'endpoint': 'loopback'}))
+        with patch('direct_client.time.monotonic', side_effect=lambda: now), \
+                patch('direct_client.time.sleep', side_effect=advance):
+            result = DirectClient.public_target(lobby)
+        self.assertEqual(result['publicRound'], ('public', 1))
+        self.assertEqual(now, 60)
+
+    def test_cancelled_wait_does_not_allocate_a_grant_returned_in_flight(self):
+        cancelled = threading.Event()
+
+        def state():
+            cancelled.set()
+            return {'team': 'blue', 'target': {'grant': True}}
+
+        lobby = SimpleNamespace(public_state=state, _validated_target=Mock())
+        with self.assertRaisesRegex(CommunityError, 'join cancelled'):
+            DirectClient.public_target(lobby, cancelled=cancelled.is_set)
+        lobby._validated_target.assert_not_called()
 
 
 class PublicNameTest(unittest.TestCase):
