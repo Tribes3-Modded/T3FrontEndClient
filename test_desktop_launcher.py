@@ -344,6 +344,51 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    def test_projectile_sliders_save_each_weapon_and_restore_game_defaults(self):
+        from tkinter import ttk
+        from player_profile import load_projectile_settings, update_projectile_settings
+
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        self.addCleanup(root.destroy)
+        app = object.__new__(Desktop)
+        with TemporaryDirectory() as directory, patch('player_profile.user_profile_root',
+                                                       return_value=Path(directory)):
+            update_projectile_settings('assaultrifle', [37, 84])
+            update_projectile_settings('boltlauncher', [12, 98])
+            app.show_projectile_settings(root)
+            root.update()
+            window, = root.winfo_children()
+            children = window.winfo_children()
+            select = next(widget for widget in children if isinstance(widget, ttk.Combobox))
+            defaults = next(widget for widget in children if isinstance(widget, tk.Checkbutton))
+            save = next(widget for widget in children if isinstance(widget, tk.Button))
+            forward, lateral = (widget for widget in children if isinstance(widget, tk.Scale))
+            readouts = [label for header in children if isinstance(header, tk.Frame)
+                        for label in header.winfo_children() if label.cget('textvariable')]
+
+            self.assertEqual(select.get(), 'Assault Rifle')
+            self.assertEqual((forward.get(), lateral.get()), (37, 84))
+            for slider in (forward, lateral):
+                self.assertEqual((slider.cget('from'), slider.cget('to'), slider.cget('resolution')),
+                                 (0.0, 100.0, 1.0))
+
+            forward.set(0)
+            lateral.set(100)
+            self.assertEqual([label.cget('text') for label in readouts], ['0%', '100%'])
+            self.assertEqual(load_projectile_settings()['assaultrifle'], [37, 84])
+            save.invoke()
+
+            select.set('Bolt Launcher')
+            select.event_generate('<<ComboboxSelected>>')
+            self.assertEqual((forward.get(), lateral.get()), (12, 98))
+            defaults.invoke()
+            self.assertEqual([slider.cget('state') for slider in (forward, lateral)],
+                             ['disabled', 'disabled'])
+            self.assertEqual([label.cget('text') for label in readouts], ['', ''])
+            save.invoke()
+            self.assertEqual(load_projectile_settings(), {'assaultrifle': [0, 100]})
+
     def test_match_rules_controls_respect_map_and_leader(self):
         root = tk.Tk()
         root.withdraw()
