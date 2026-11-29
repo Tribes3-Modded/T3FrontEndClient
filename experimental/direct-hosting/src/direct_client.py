@@ -443,10 +443,15 @@ class DirectClient(CommunityClient):
                     self._validated_target(state['target'], state.get('map'), public=True, existing_only=True)
         return state
 
-    def public_target(self):
-        deadline = time.monotonic() + 45
+    def public_target(self, *, cancelled=None):
+        # A cold Public CTF round can take two to three minutes to admit players.
+        deadline = time.monotonic() + 180
         while True:
+            if cancelled is not None and cancelled():
+                raise CommunityError('Public CTF join cancelled.')
             state = self.public_state()
+            if cancelled is not None and cancelled():
+                raise CommunityError('Public CTF join cancelled.')
             if state.get('target'):
                 with self.lock:
                     target = self._validated_target(state['target'], state.get('map'), public=True)
