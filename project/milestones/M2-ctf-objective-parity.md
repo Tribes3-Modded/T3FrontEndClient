@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-11-28
+- Updated: 2026-11-29
 - Target: not set
 - Repos: client, backend
 
@@ -25,3 +25,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M2.
 - 2026-11-28: Reapply the verified native score-bar flag reconciliation for missing widgets, carrier names and dropped status. The focused archived HUD tests passed.
+- 2026-11-29: Port the flag-marker 1/4 scale and carrier-lift values from a780b7b onto main on branch fix/44-flag-marker-size. Source tests updated; in-match visual check still needed.
