@@ -410,21 +410,33 @@ local function asset_loader(valid,report)
 end
 
 local function spatial_audio(valid,report,load)
-    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor)
+    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates)
         local camera=valid(pc) and pc.PlayerCameraManager
         if not valid(camera) then return end
         local listener=camera:GetCameraLocation()
         local dx,dy,dz=listener.X-location.X,listener.Y-location.Y,listener.Z-location.Z
         local distance=math.sqrt(dx*dx+dy*dy+dz*dz)
         if distance>=profile.range then return end
-        local sound=load(pick_sound(profile.sounds,tier,armor),'/Script/Engine.SoundBase')
+        local sound,spec
+        for _,candidate in ipairs(candidates or {}) do
+            sound=load(candidate.asset,'/Script/Engine.SoundBase')
+            if sound then spec=candidate;break end
+        end
+        sound=sound or load(pick_sound(profile.sounds,tier,armor),'/Script/Engine.SoundBase')
             or load(fallback_sound,'/Script/Engine.SoundBase')
         if not sound then return end
-        local attenuation=load(profile.attenuation,'/Script/Engine.SoundAttenuation')
+        local attenuation=(spec and load(spec.attenuation,'/Script/Engine.SoundAttenuation'))
+            or load(profile.attenuation,'/Script/Engine.SoundAttenuation')
         local concurrency=load(profile.concurrency,'/Script/Engine.SoundConcurrency')
         local range_gain=attenuation and 1 or math.min(1,(profile.range-distance)/(profile.range-profile.inner))
-        local volume=profile.gain[tier]*range_gain*(1+profile.volume_jitter*(2*math.random()-1))
-        local pitch=1+profile.pitch_jitter*(2*math.random()-1)
+        local gain,base_pitch=profile.gain[tier],1
+        local volume_jitter,pitch_jitter=profile.volume_jitter,profile.pitch_jitter
+        if spec then
+            gain,base_pitch=gain*spec.volume,spec.pitch
+            volume_jitter,pitch_jitter=spec.volume_jitter or 0,spec.pitch_jitter or 0
+        end
+        local volume=gain*range_gain*(1+volume_jitter*(2*math.random()-1))
+        local pitch=math.max(0.1,math.min(4,base_pitch*(1+pitch_jitter*(2*math.random()-1))))
         local ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,context,sound,location,rotation,
                                  volume,pitch,0,attenuation,concurrency,true)
         if not ok then report('LIQUID_AUDIO_ERROR|'..tostring(component)) end
@@ -445,18 +457,125 @@ local function play_stock_splash(valid,report,load,context,location,rotation,siz
     end
 end
 
+local function pack_ambience(env,load)
+    local valid,report=env.valid,env.report
+    local world,voices,next_update,available=nil,{},0,nil
+    local rotation={Pitch=0,Yaw=0,Roll=0}
+    local function stop(voice)
+        if valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+    end
+    local function clear()
+        for _,voice in pairs(voices) do stop(voice) end
+        if world then world,voices,next_update=nil,{},0 end
+    end
+    local function candidates(row,descriptor)
+        if row.event then return descriptor.resolve_sound(row.event) end
+        local total=0
+        for _,choice in ipairs(row.choices) do total=total+choice.weight end
+        local pick=math.random()*total
+        local result={}
+        for _,choice in ipairs(row.choices) do
+            pick=pick-choice.weight
+            if pick<=0 then result[1]=choice;break end
+        end
+        for _,choice in ipairs(row.choices) do
+            if choice~=result[1] then result[#result+1]=choice end
+        end
+        return result
+    end
+    return function(gs,pc,descriptor)
+        local rows=descriptor and descriptor.ambient_sounds
+        if not rows or #rows==0 or not valid(pc) then clear();return end
+        if available==nil then
+            available=pcall(function()
+                env.signature('/Script/Engine.AudioComponent:Stop',{})
+                env.signature('/Script/Engine.AudioComponent:IsPlaying',{{'ReturnValue','BoolProperty',0}})
+                env.signature('/Script/Engine.AudioComponent:SetVolumeMultiplier',{{'NewVolumeMultiplier','FloatProperty',0}})
+                env.signature('/Script/Engine.GameStateBase:HasMatchEnded',{{'ReturnValue','BoolProperty',0}})
+            end)
+        end
+        if not available then return end
+        local phase=gs.r_GameplayPhaseInfo.Phase.TagName:ToString()
+        if phase~='GamePhase.GameplayStartPhase' or gs:HasMatchEnded() then clear();return end
+        local game_world=gs:GetWorld()
+        local client_world=pc:GetWorld()
+        if not valid(game_world) or not valid(client_world)
+            or game_world:GetAddress()~=client_world:GetAddress() then clear();return end
+        local current=game_world:GetAddress()
+        if world~=current then clear();world=current end
+        local now=gs:GetServerWorldTimeSeconds()
+        if now<next_update then return end
+        next_update=now+0.25
+        local camera=pc.PlayerCameraManager
+        if not valid(camera) then clear();return end
+        local listener=camera:GetCameraLocation()
+        local nearest={}
+        for index,row in ipairs(rows) do
+            local x,y,z=row.x-listener.X,row.y-listener.Y,row.z-listener.Z
+            local distance=x*x+y*y+z*z
+            if distance < row.radius*row.radius then
+                nearest[#nearest+1]={index=index,row=row,squared=distance}
+            end
+        end
+        table.sort(nearest,function(a,b)
+            if a.squared==b.squared then return a.index<b.index end
+            return a.squared<b.squared
+        end)
+        local audible={}
+        local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        if not valid(gameplay) then clear();return end
+        for i=1,math.min(#nearest,12) do
+            local item=nearest[i]
+            local row,index=item.row,item.index
+            audible[index]=true
+            local voice=voices[index]
+            local gain=math.min(1,(row.radius-math.sqrt(item.squared))/(row.radius-row.inner))
+            if voice and valid(voice.component) and voice.component:IsPlaying() then
+                voice.component:SetVolumeMultiplier(gain*voice.volume)
+                voice.due=now+2
+            elseif not voice or now>=voice.due then
+                voice={due=now+5}
+                voices[index]=voice
+                for _,candidate in ipairs(candidates(row,descriptor) or {}) do
+                    local sound=load(candidate.asset,'/Script/Engine.SoundBase')
+                    if sound then
+                        local volume=candidate.volume or 1
+                        local component=gameplay:SpawnSoundAtLocation(gs,sound,{X=row.x,Y=row.y,Z=row.z},rotation,
+                            volume*gain,candidate.pitch or 1,0,nil,nil,true)
+                        if valid(component) then voice.component,voice.volume=component,volume;break end
+                    end
+                end
+            end
+        end
+        for index,voice in pairs(voices) do
+            if not audible[index] then stop(voice);voices[index]=nil end
+        end
+    end, clear
+end
+
 local function factory(env)
     local valid, report = env.valid, env.report
     local current_world
     local load=asset_loader(valid,report)
     local play_audio=spatial_audio(valid,report,load)
+    local ambience,clear_ambience=pack_ambience(env,load)
+    local ambient_failed=false
     return function(game_state,pc)
+        if not game_state then clear_ambience();return end
         local name=game_state:GetFullName()
         local descriptor
         for _,row in pairs(env.descriptors or {}) do
-            if row.liquids~=nil and type(row.world)=='string' and name:find(row.world,1,true) then
+            if type(row.world)=='string' and name:find(row.world,1,true) then
                 descriptor=row
                 break
+            end
+        end
+        if not ambient_failed then
+            local ok,why=pcall(ambience,game_state,pc,descriptor)
+            if not ok then
+                ambient_failed=true
+                clear_ambience()
+                report('PACK_AMBIENCE_ERROR|'..tostring(why))
             end
         end
         if not descriptor and not name:find('/Game/Maps/Community/',1,true) then return end
@@ -468,7 +587,7 @@ local function factory(env)
 
         local ok, problem = pcall(function()
             local surfaces,slots
-            if descriptor then surfaces,slots=discover_authored(descriptor,world,valid,report)
+            if descriptor and descriptor.liquids~=nil then surfaces,slots=discover_authored(descriptor,world,valid,report)
             elseif name:find('/Arena_Damnation_2026_P.',1,true) then surfaces,slots=discover(world,valid) end
             local stock=not surfaces
             if stock then surfaces,slots=discover_water(world,valid) end
@@ -490,8 +609,14 @@ local function factory(env)
                 local tier=splash_tier(profile,speed,direction)
                 local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
                     or surface.water and stock_water.sounds[tier] or nil
+                local candidates
+                if descriptor and descriptor.resolve_sound then
+                    local kind=surface.water and 'water' or surface.liquid_type or 'water'
+                    local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
+                    candidates=descriptor.resolve_sound(event,armor and event..'.'..armor)
+                end
                 local sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
-                                               fallback_sound,armor)
+                                               fallback_sound,armor,candidates)
                 local size=math.min(1.55,0.66+speed/4600)
                 if stock or surface.water and #surface.pool.slots==0 then
                     local fx_spawned=play_stock_splash(valid,report,load,game_state,{X=x,Y=y,Z=z+6},rotation,size)

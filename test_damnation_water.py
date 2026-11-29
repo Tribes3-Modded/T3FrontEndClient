@@ -240,6 +240,79 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(#events==0)
         ''')
 
+    def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):
+        source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+        code = source[source.index('local function pack_ambience'):source.index('local function factory')]
+        lua = LuaRuntime()
+        lua.execute(r'''
+        local spawned={}
+        local game={}
+        function game:SpawnSoundAtLocation(_,asset,location,_,volume)
+            local voice={asset=asset,location=location,volume=volume,playing=true}
+            function voice:Stop() self.playing=false end
+            function voice:IsPlaying() return self.playing end
+            function voice:SetVolumeMultiplier(value) self.volume=value end
+            spawned[#spawned+1]=voice
+            return voice
+        end
+        function StaticFindObject() return game end
+        '''+code+r'''
+        local world={GetAddress=function() return 1 end}
+        local now,ended,x=0,false,0
+        local gs={r_GameplayPhaseInfo={Phase={TagName={ToString=function()
+            return 'GamePhase.GameplayStartPhase'
+        end}}}}
+        function gs:GetWorld() return world end
+        function gs:HasMatchEnded() return ended end
+        function gs:GetServerWorldTimeSeconds() return now end
+        local pc={PlayerCameraManager={GetCameraLocation=function() return {X=x,Y=0,Z=0} end}}
+        function pc:GetWorld() return world end
+        local tick=pack_ambience({valid=function(o) return type(o)=='table' end,
+            signature=function() end},function(asset) return asset=='Birds' and asset end)
+        local far={event='native.event',x=1000,y=0,z=0,radius=100,inner=0}
+        local near={event='native.event',x=0,y=0,z=0,radius=100,inner=20}
+        local row={ambient_sounds={far,near},resolve_sound=function()
+            return {{asset='Missing',volume=1},{asset='Birds',volume=0.5}}
+        end}
+        tick(gs,pc,row)
+        assert(#spawned==1 and spawned[1].asset=='Birds' and spawned[1].volume==0.5)
+        now,x=1,60
+        tick(gs,pc,row)
+        assert(#spawned==1 and spawned[1].volume==0.25)
+        now,x=2,1000
+        tick(gs,pc,row)
+        assert(#spawned==2 and not spawned[1].playing and spawned[2].playing)
+        ended=true
+        tick(gs,pc,row)
+        assert(not spawned[2].playing)
+        ''')
+
+    def test_splash_pack_assets_take_precedence_with_legacy_fallback(self):
+        source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+        code = source[source.index('local function spatial_audio'):source.index('local function play_stock_splash')]
+        selector = source[source.index('local function pick_sound'):source.index('local function armor_weight')]
+        LuaRuntime().execute(selector+code+r'''
+        local last
+        local gameplay={}
+        function gameplay:SpawnSoundAtLocation(_,sound,_,_,volume,pitch)
+            last={sound=sound,volume=volume,pitch=pitch}
+            return last
+        end
+        local valid=function(actor) return type(actor)=='table' end
+        local noop=function() end
+        local load=function(path)
+            if path=='legacy' or path=='pack' then return path end
+        end
+        local play=spatial_audio(valid,noop,load)
+        local location={X=0,Y=0,Z=0}
+        local pc={PlayerCameraManager={GetCameraLocation=function() return location end}}
+        local profile={range=1000,inner=0,sounds={easy='legacy'},gain={easy=0.5},volume_jitter=0,pitch_jitter=0}
+        assert(play(gameplay,{},pc,profile,'easy',location,{},nil,'light',{{asset='missing'},{asset='pack',volume=0.6,pitch=1.3}}))
+        assert(last.sound=='pack' and last.volume==0.3 and last.pitch==1.3)
+        assert(play(gameplay,{},pc,profile,'easy',location,{},'legacy','light',{{asset='missing'}}))
+        assert(last.sound=='legacy' and last.volume==0.5 and last.pitch==1)
+        ''')
+
     def test_lava_is_a_liquid_type_with_its_own_sounds_and_no_water_fallback(self):
         self.lua.execute('''
             local _,_,surface,profiles,tier,pick,armor,resolve=assert(loadfile(liquid_runtime))()
