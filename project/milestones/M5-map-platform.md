@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-11-28
+- Updated: 2026-11-29
 - Target: not set
 - Repos: client, backend
 
@@ -21,8 +21,10 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #86 Splash sounds by armor, speed and exit, plus lava (client side of backend #60)
 - [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
+- [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
 
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M5.
 - 2026-11-28: Restore tagged power-loss alarm blinking and reapply saved sound sliders at startup. Lua fixtures passed for timed alarms, initial travel, and settings mixer retries.
+- 2026-11-29: Client #137 on dev/aoakeley: ported archived 84dab9f, 6c109d1 and d2ae42f so converted T2 drafts switch baked interior lighting with generator power. Lighting fixtures and the full client suite pass; in-game check on DraftT2007 pending.
