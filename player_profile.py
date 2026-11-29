@@ -34,6 +34,7 @@ CONFIG_DIRECTORY = 'Saved/Config/Windows'
 RETAIL_INPUT_SECTION = '/Script/Valhalla.ValPlayerInput'
 RETAIL_INPUT_KEYS = {'customactionkeymappings', 'savedsettingsconfig'}
 RETAIL_PROMPT_FILE = 'retail-import-prompt.json'
+FLAG_MARKER_SIZE_FILE = 'flag-marker-size.json'
 
 # The signed builder embeds the remaining Starter skin artwork here.
 STARTER_SKIN_ART = {}
@@ -166,6 +167,24 @@ def _atomic(path, raw):
     except BaseException:
         # Keep the exactly named owned temporary if publication failed.
         raise ProfileError('Player-settings update could not be published; retained: '+str(temp))
+
+
+def load_flag_marker_size():
+    """Return the local player's marker size in quarters."""
+    try:
+        size = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
+    except (OSError, ValueError):
+        return 1
+    return size if type(size) is int and 1 <= size <= 4 else 1
+
+
+def save_flag_marker_size(size):
+    if type(size) is not int or not 1 <= size <= 4:
+        raise ProfileError('Choose a flag marker size between 25% and 100%.')
+    profile = user_profile_root()
+    path = _child(profile, FLAG_MARKER_SIZE_FILE)
+    profile.mkdir(parents=True, exist_ok=True)
+    _atomic(path, json.dumps(size).encode('ascii'))
 
 
 def load_projectile_settings():

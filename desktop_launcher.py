@@ -2415,9 +2415,38 @@ class Desktop:
                     False).pack(anchor='w', pady=(8, 0))
         tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
+        self.add_flag_marker_size_setting(window)
         self.button(window, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_flag_marker_size_setting(self, window):
+        from player_profile import ProfileError, load_flag_marker_size, save_flag_marker_size
+
+        tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
+        size = tk.IntVar(window, value=load_flag_marker_size())
+        size_label = tk.StringVar(window, value=f'In-world flag marker size · {size.get() * 25}%')
+        tk.Label(window, textvariable=size_label, bg=BG, fg=TEXT,
+                 font=('Segoe UI', 11, 'bold'), anchor='w').pack(fill='x')
+        size_status = tk.StringVar(window, value='Applies the next time you join a match with flag indicators enabled.')
+
+        def save_marker_size(*_):
+            selected = size.get()
+            size_label.set(f'In-world flag marker size · {selected * 25}%')
+            try:
+                save_flag_marker_size(selected)
+            except (OSError, ProfileError) as exc:
+                size_status.set(f'Could not save flag marker size. {exc}')
+            else:
+                size_status.set('Saved for your next match with flag indicators enabled.')
+
+        slider = tk.Scale(window, from_=1, to=4, resolution=1, orient='horizontal', variable=size,
+                          showvalue=False, highlightthickness=0, bg=BG, fg=TEXT, troughcolor=PANEL,
+                          length=260, label='25% to 100%')
+        slider.pack(anchor='w')
+        size.trace_add('write', save_marker_size)
+        tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                 justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
 
     def show_projectile_settings(self, parent):
         from community_transport import PROJECTILE_INHERITANCE_CLASSES

@@ -1374,8 +1374,8 @@ local function enabled_flag_markers(env)
      local anchor,lift
      if holder then
       anchor=carrier_anchor(holder)
-      -- Position the bottom of the scaled marker clear of the carrier.
-      lift=8
+      -- Increase the clearance with the in-world marker size, from 8 to 32.
+      lift=32*markerScale
      else
       anchor=returned and e.homeAnchor or loose_flag_anchor(flag,b)
       lift=8

@@ -21,8 +21,11 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #43 Feature request: red border around the team flag icon when the enemy has it
 - [ ] #44 Flag indicators are too large: reduce to about 1/4 size and reposition to not block site line
 
+- [ ] #139 Per-player in-world flag marker size in Starter Settings
+
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M2.
 - 2026-11-28: Reapply the verified native score-bar flag reconciliation for missing widgets, carrier names and dropped status. The focused archived HUD tests passed.
 - 2026-11-29: Port the flag-marker 1/4 scale and carrier-lift values from a780b7b onto main on branch fix/44-flag-marker-size. Source tests updated; in-match visual check still needed.
+- 2026-11-29: Issue #139 adds a per-player 25%, 50%, 75% or 100% in-world flag marker setting based on PR #140. Starter profile persistence, Windows and Ubuntu join propagation, scaled carrier clearance and edge padding passed source and regression checks. Native gameplay verification is pending.
