@@ -1160,13 +1160,17 @@ local ctfFlagHud=(function()
                         local icon=marker.WBP_Game_MinimapFlagIcon
                         if class_is(icon,mapIconClass) and same_object(icon.CachedActor,row.flag) then
                             local loose=not valid(row.holder)
-                            if not matches(icon,row) or icon.ShouldUpdateLocation~=loose
-                                or icon:IsVisible()~=loose then
+                            if not matches(icon,row) or (loose and
+                                (not icon.ShouldUpdateLocation or not icon:IsVisible())) then
                                 icon:OnFlagHeldChanged(row.flag,row.info,row.info)
+                            end
+                            if not loose then
+                                -- UpdateFlags projects the attached flag actor through the native radar.
+                                if not icon.ShouldUpdateLocation then icon.ShouldUpdateLocation=true end
+                                if not icon:IsVisible() then icon:SetVisibility(4) end
                             end
                         end
                     end
-                    -- Carried flags still use retail's moving-player marker.
                     widget:UpdateFlags()
                 end
             end

@@ -97,12 +97,13 @@ local function icon(class,flag)
     w.Text=label()
     w.visible=false
     function w:IsVisible()return self.visible end
+    function w:SetVisibility(value) self.visible=value~=1 and value~=2 end
     function w:OnFlagHeldChanged(actor,info,_)
         assert(actor==self.CachedActor)
         self.CachedHolderInfo=info
         self.ShouldUpdateLocation=info.bReturned or info.Holder==nil
         self.visible=self.ShouldUpdateLocation
-        if info.bReturned then
+        if info.bReturned or info.Holder then
             self.Text.value=''
         else
             self.Text.value='DROPPED'
@@ -160,7 +161,7 @@ end
 '''
         self.assertTrue(LuaRuntime().execute(FIXTURE + source[start:end] + wrapper + checks))
 
-    def test_minimap_rebinds_loose_flags_and_preserves_carried_and_hidden_paths(self):
+    def test_minimap_tracks_the_carried_flag_and_preserves_home_drop_and_hidden_radar(self):
         self.run_lua(r'''
 local own,enemy=f.flag(1),f.flag(2)
 local map=f.map()
@@ -174,8 +175,17 @@ local home,away=map.Flags:GetChildAt(0),map.Flags:GetChildAt(1)
 assert(home.location==1 and away.location==2)
 assert(home.WBP_Game_MinimapFlagIcon.visible and away.WBP_Game_MinimapFlagIcon.visible)
 enemy:take(runner)
+enemy.position=410 -- The attached flag actor moves with its carrier.
 update(2)
-assert(not away.WBP_Game_MinimapFlagIcon.visible and not away.WBP_Game_MinimapFlagIcon.ShouldUpdateLocation)
+local icon=away.WBP_Game_MinimapFlagIcon
+assert(icon.visible and icon.ShouldUpdateLocation)
+assert(icon.CachedHolderInfo.Holder==runner and icon.Text.value=='')
+assert(math.abs(away.location-4.1)<1e-8 and home.location==1)
+icon:OnFlagHeldChanged(enemy,enemy.info,enemy.info)
+assert(not icon.visible) -- A native update can hide the held flag again.
+enemy.position=550
+update(2.5)
+assert(icon.visible and away.location==5.5 and map.binds==1)
 enemy:drop(750,true)
 update(3)
 assert(away.WBP_Game_MinimapFlagIcon.visible and away.location==7.5)
@@ -207,7 +217,7 @@ enemy:take(first)
 update(1)
 local marker=map.Flags:GetChildAt(1)
 local icon=marker.WBP_Game_MinimapFlagIcon
-assert(not icon.visible)
+assert(icon.visible and icon.CachedHolderInfo.Holder==first)
 first.alive=false
 enemy.position=750
 update(2)
@@ -217,7 +227,7 @@ update(3)
 assert(marker.location==8.5 and map.Flags:GetChildrenCount()==2)
 enemy:take(second)
 update(4)
-assert(not icon.visible)
+assert(icon.visible and icon.CachedHolderInfo.Holder==second)
 enemy.attachment=nil -- Attachment can clear while the live owner's pointer is still set.
 enemy.position=920
 update(5)
