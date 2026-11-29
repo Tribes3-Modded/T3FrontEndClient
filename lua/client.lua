@@ -2271,7 +2271,7 @@ return function(env)
  local valid,report,scope,signature=assert(env.valid),assert(env.report),assert(env.scope),assert(env.signature)
  local contracts=assert(env.blueprint_contracts);local prefix=assert(env.world_prefix)
  if env.allow_standalone then assert(type(env.client_context_guard)=='function','radar_standalone_requires_native_context_guard') end
- local state=nil;local retired=false;local checkedBlueprints=false
+ local state=nil;local retired=false;local checkedBlueprints=false;local fallbackReported=false
  local minimap=env.descriptor.minimap
  if minimap and not next(minimap) then minimap=nil end
  local capturePath='/Game/Common/Blueprints/Cameras/BP_MinimapCapture.BP_MinimapCapture_C'
@@ -2409,11 +2409,36 @@ return function(env)
    record.background_image=valid(image)
   end
  end
+ -- Levels cooked without ValWorldSettings (Map Tool drafts) are framed from
+ -- the map.json minimap block alone. Native settings stay the owner when present.
+ local function authored_size()
+  local extent=minimap and minimap.extent
+  if type(extent)~='table' then return nil end
+  local x,y=extent[1],extent[2]
+  local scale=minimap.scale==nil and 1 or minimap.scale
+  if not (finite(x) and finite(y) and finite(scale) and scale>0 and math.max(x,y)>0) then return nil end
+  local cx,cy=0,0
+  if minimap.center then
+   cx,cy=minimap.center[1],minimap.center[2]
+   if not (finite(cx) and finite(cy)) then return nil end
+  end
+  -- Bounds filter meshes around the world origin, so cover the offset centre.
+  return math.max(x,y)/scale+2*math.max(math.abs(cx),math.abs(cy))
+ end
  local function setup(pc,gs)
   own_world(pc,gs)
   local settings=original_settings(pc)
-  if not settings then return end
-  local size,world=settings.MapSize,pc:GetWorld()
+  local size
+  if settings then size=settings.MapSize
+  else
+   size=authored_size()
+   if not size then return end
+   if not fallbackReported then
+    fallbackReported=true
+    report('BASE_WORLD_SETTINGS_FALLBACK|map='..env.descriptor.name..'|source=map.json|size='..size)
+   end
+  end
+  local world=pc:GetWorld()
 
   local width=size
   local center={X=0,Y=0}
@@ -2617,7 +2642,10 @@ return function(env)
   if not state then return false end
   if state.map_owned_capture then return true end
   assert(valid(state.capture) and state.capture:GetFullName()==state.capture_name and same(state.capture:GetWorld(),state.world),'radar_client_capture_identity_changed')
-  assert(same(original_settings(pc),state.settings) and state.settings.MapSize==state.map_size,'radar_client_authored_map_contract_changed')
+  -- A map.json fallback frame does not depend on native settings.
+  if state.settings then
+   assert(same(original_settings(pc),state.settings) and state.settings.MapSize==state.map_size,'radar_client_authored_map_contract_changed')
+  end
   local count,projected,bound=0,0,0
   for _,widget in ipairs(FindAllOf('UI_Game_Map_C') or {}) do
    if valid(widget) and same(widget:GetWorld(),state.world) and same(widget:GetOwningPlayer(),pc) then
