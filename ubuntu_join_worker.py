@@ -85,6 +85,9 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
     role = request['role']
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
+    flag_marker_size = request.get('flag_marker_size', 1)
+    if type(flag_marker_size) is not int or not 1 <= flag_marker_size <= 4:
+        raise ValueError('Invalid flag marker size in Clan Wars handoff.')
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'
     if team not in ('auto', 'blue', 'red'):
@@ -148,7 +151,8 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
             sync.start(caps.get('mapFileSync'))
         # StableGame binds the desktop Job receipt to this workspace path.
         game = DirectGame(lobby, package, game_dir, workspace,
-                          workspace/'direct-desktop-control', map_sync=sync)
+                          workspace/'direct-desktop-control', map_sync=sync,
+                          flag_marker_size=flag_marker_size)
         failure = []
         def join():
             try:

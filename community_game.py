@@ -21,10 +21,12 @@ JOIN_REQUEST = 'JOIN_REQUESTED'
 
 
 class CommunityGame:
-    def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog, map_sync=None):
+    def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
+                 map_sync=None, flag_marker_size=None):
         self.lobby = lobby
         self.catalog_loader = catalog_loader
         self.map_sync = map_sync
+        self.flag_marker_size = flag_marker_size
         self.package = Path(package).resolve(strict=True)
         self.game_source = Path(game_source).resolve(strict=True)
         self.workspace = Path(workspace).resolve()
@@ -357,6 +359,8 @@ class CommunityGame:
                     argv += ['--projectile-inheritance', json.dumps(settings, separators=(',',':'))]
             if target.get('flagIndicators') is True:
                 argv.append('--show-flag-indicators')
+                if self.flag_marker_size is not None:
+                    argv += ['--flag-marker-size', str(self.flag_marker_size)]
             if weather_off:
                 argv.append('--no-weather')
             if (target.get('boundary') or {}).get('warn_players') is False:

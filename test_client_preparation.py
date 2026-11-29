@@ -55,7 +55,7 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual((game/'Topaz/Content/Maps/map.uasset').read_bytes(),b'cooked-map')
   self.assertEqual((game/EXECUTABLE.parent/'ue4ss/runtime.dll').read_bytes(),b'runtime')
   self.assertFalse((run/'profile').exists());self.assertFalse(record['native_started']);self.assertFalse(record['profile_created'])
- def test_prepared_join_hands_default_and_configured_projectiles_to_the_native_launcher(self):
+ def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
   (self.package / 'package-manifest.json').write_text(json.dumps(self.package_manifest), encoding='utf-8')
@@ -64,12 +64,14 @@ class ClientPreparationTest(unittest.TestCase):
    path.parent.mkdir(parents=True, exist_ok=True)
    path.write_bytes((root / name).read_bytes())
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
-  for settings in ({}, {'thumper': [30, 70]}):
-   with self.subTest(settings=settings):
+  for settings, saved_size, handoff_size in (({}, None, None), ({}, 3, None), ({'thumper': [30, 70]}, 3, 4)):
+   with self.subTest(settings=settings, saved_size=saved_size, handoff_size=handoff_size):
     descriptor = self.prepare()
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
             '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
-            '--prepared-sha256', descriptor['sha256']]
+            '--prepared-sha256', descriptor['sha256'], '--show-flag-indicators']
+    if handoff_size is not None:
+     argv += ['--flag-marker-size', str(handoff_size)]
     if settings:
      argv += ['--projectile-inheritance', json.dumps(settings)]
     launched = []
@@ -77,8 +79,9 @@ class ClientPreparationTest(unittest.TestCase):
     def run_owned_job(argv, game, env, artifact, **kwargs):
      payload = artifact.parent / 'projectile-inheritance.txt'
      script = Path(argv[0]).parent / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
-     self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in script.read_text(encoding='utf-8'),
-                      bool(settings))
+     code = script.read_text(encoding='utf-8')
+     self.assertIn(f'local markerScale={(handoff_size or saved_size or 1) / 4}\n', code)
+     self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:
       self.assertEqual(payload.read_bytes(), b'T3PROJECTILE1\nthumper|30|70\n')
      else:
@@ -94,8 +97,12 @@ class ClientPreparationTest(unittest.TestCase):
           patch('client_preparation.lock_stable_game', return_value=nullcontext()),
           patch('local_http_proxy.loopback_http_failure_preflight'),
           patch('player_profile.ProfileSession') as profile,
+          patch('player_profile.user_profile_root', return_value=self.root/f'player-size-{saved_size}'),
           patch.dict(sys.modules, {'owned_native_session': SimpleNamespace(run_owned_job=run_owned_job)}),
           redirect_stdout(io.StringIO())):
+     if saved_size is not None:
+      from player_profile import save_flag_marker_size
+      save_flag_marker_size(saved_size)
      profile.return_value.__enter__.return_value.directory.side_effect = lambda run: run / 'profile'
      client_entry.main()
     self.assertEqual(len(launched), 1)

@@ -2415,9 +2415,38 @@ class Desktop:
                     False).pack(anchor='w', pady=(8, 0))
         tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
+        self.add_flag_marker_size_setting(window)
         self.button(window, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_flag_marker_size_setting(self, window):
+        from player_profile import ProfileError, load_flag_marker_size, save_flag_marker_size
+
+        tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
+        size = tk.IntVar(window, value=load_flag_marker_size())
+        size_label = tk.StringVar(window, value=f'In-world flag marker size · {size.get() * 25}%')
+        tk.Label(window, textvariable=size_label, bg=BG, fg=TEXT,
+                 font=('Segoe UI', 11, 'bold'), anchor='w').pack(fill='x')
+        size_status = tk.StringVar(window, value='Applies the next time you join a match with flag indicators enabled.')
+
+        def save_marker_size(*_):
+            selected = size.get()
+            size_label.set(f'In-world flag marker size · {selected * 25}%')
+            try:
+                save_flag_marker_size(selected)
+            except (OSError, ProfileError) as exc:
+                size_status.set(f'Could not save flag marker size. {exc}')
+            else:
+                size_status.set('Saved for your next match with flag indicators enabled.')
+
+        slider = tk.Scale(window, from_=1, to=4, resolution=1, orient='horizontal', variable=size,
+                          showvalue=False, highlightthickness=0, bg=BG, fg=TEXT, troughcolor=PANEL,
+                          length=260, label='25% to 100%')
+        slider.pack(anchor='w')
+        size.trace_add('write', save_marker_size)
+        tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                 justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
 
     def show_projectile_settings(self, parent):
         from community_transport import PROJECTILE_INHERITANCE_CLASSES
@@ -2448,46 +2477,56 @@ class Desktop:
         select = ttk.Combobox(window, textvariable=weapon, values=tuple(sorted(labels)), state='readonly', width=32)
         select.pack(anchor='w', fill='x')
         stock = tk.BooleanVar(window)
-        row = tk.Frame(window, bg=BG)
-        row.pack(anchor='w', fill='x', pady=(8, 10))
-        forward, lateral = tk.StringVar(window), tk.StringVar(window)
-        fields = []
-        for column, (label, value) in enumerate((('Forward (%)', forward), ('Lateral (%)', lateral))):
-            self.label(row, label, 10, color=MUTED).grid(row=0, column=column, sticky='w', padx=(0, 15))
-            field = ttk.Spinbox(row, from_=0, to=100, textvariable=value, width=12)
-            field.grid(row=1, column=column, sticky='w', padx=(0, 15))
-            fields.append(field)
+        forward, lateral = tk.IntVar(window), tk.IntVar(window)
+        controls = []
+        for label, value in (('Forward', forward), ('Lateral', lateral)):
+            header = tk.Frame(window, bg=BG)
+            header.pack(fill='x', pady=(10, 0))
+            self.label(header, label, 10, color=MUTED).pack(side='left')
+            readout = tk.StringVar(window)
+            tk.Label(header, textvariable=readout, bg=BG, fg=TEXT,
+                     font=('Segoe UI', 10)).pack(side='right')
+            slider = tk.Scale(window, from_=0, to=100, resolution=1, orient='horizontal',
+                              variable=value, length=280, width=20, showvalue=False,
+                              troughcolor=PANEL, activebackground=ACCENT, sliderrelief='flat',
+                              borderwidth=0, highlightthickness=1, highlightbackground=BG,
+                              highlightcolor=ACCENT)
+            slider.pack(fill='x')
+            controls.append((slider, value, readout))
 
-        def toggle():
-            for field in fields:
-                field.configure(state='disabled' if stock.get() else 'normal')
+        def update_controls(*_):
+            use_defaults = stock.get()
+            for slider, value, readout in controls:
+                slider.configure(state='disabled' if use_defaults else 'normal',
+                                 bg=PANEL if use_defaults else MUTED)
+                readout.set('' if use_defaults else f'{value.get()}%')
+
+        for variable in (stock, forward, lateral):
+            variable.trace_add('write', update_controls)
 
         def select_weapon(_event=None):
             axes = settings.get(labels[weapon.get()])
             stock.set(axes is None)
-            forward.set('' if axes is None else str(axes[0]))
-            lateral.set('' if axes is None else str(axes[1]))
+            forward_value, lateral_value = axes if axes is not None else (0, 0)
+            forward.set(forward_value)
+            lateral.set(lateral_value)
             status.set('')
-            toggle()
 
         def save_weapon():
             key = labels[weapon.get()]
             try:
-                axes = None if stock.get() else [int(forward.get()), int(lateral.get())]
+                axes = None if stock.get() else [forward.get(), lateral.get()]
                 updated = update_projectile_settings(key, axes)
-            except ValueError:
-                status.set('Enter whole percentages from 0 to 100.')
-                return
-            except (OSError, ProfileError) as exc:
+            except (OSError, ValueError) as exc:
                 status.set(str(exc))
                 return
             settings.clear()
             settings.update(updated)
             status.set(f'Saved {weapon.get()}.')
 
-        tk.Checkbutton(window, text='Use game defaults', variable=stock, command=toggle,
+        tk.Checkbutton(window, text='Use game defaults', variable=stock,
                        bg=BG, fg=TEXT, activebackground=BG, activeforeground=TEXT,
-                       selectcolor=PANEL).pack(anchor='w')
+                       selectcolor=PANEL).pack(anchor='w', pady=(8, 0))
         self.button(window, 'Save weapon setting', save_weapon).pack(anchor='w', pady=(8, 0))
         tk.Label(window, textvariable=status, bg=BG, fg=MUTED, anchor='w',
                  justify='left', wraplength=370).pack(fill='x', pady=(7, 0))

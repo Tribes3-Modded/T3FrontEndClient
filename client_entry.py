@@ -60,14 +60,14 @@ def weather_runtime_path(root, run, package):
     return root / 'lua/snowblind_weather.lua'
 
 SOUND_SETS = ('T1', 'T2', 'TV', 'TA', 'T3', 'CW')
-MUSIC_BINDINGS = frozenset(f'music.{event}' for event in ('menu', 'match', 'win', 'lose', 'flag'))
-MUSIC_ASSET = re.compile(r'/Game/Community(?:/[A-Za-z0-9_-]+)+/([A-Za-z0-9_]+)(?:[.]([A-Za-z0-9_]+))?')
-MUSIC_EVENT_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,255}')
+PACK_EVENT_ID = re.compile(r'(?:liquid|armor|weapon|explosion|powered|vehicle|flag|ui|vox|music)(\.[a-z0-9_]+){1,6}')
+PACK_ASSET = re.compile(r'/Game/Community(?:/[A-Za-z0-9_-]+)+/([A-Za-z0-9_]+)(?:[.]([A-Za-z0-9_]+))?')
+SOURCE_SOUND_EVENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,255}')
 MAX_SOUND_PACK = 32 * 1024**2
 
 
-def music_asset_path(asset):
-    if not isinstance(asset, str) or len(asset) > 416 or not (name := MUSIC_ASSET.fullmatch(asset)):
+def pack_asset_path(asset):
+    if not isinstance(asset, str) or len(asset) > 416 or not (name := PACK_ASSET.fullmatch(asset)):
         return None
     package, obj = name.groups()
     if obj is not None and obj != package:
@@ -75,14 +75,23 @@ def music_asset_path(asset):
     return asset if obj else f'{asset}.{package}'
 
 
-def music_controls(binding):
-    volume, pitch = binding.get('volume', 1), binding.get('pitch', 1)
-    if (type(volume) in (int, float) and 0 <= volume <= 4
-            and type(pitch) in (int, float) and 0.25 <= pitch <= 4):
-        return {'volume': volume, 'pitch': pitch}
+def pack_controls(binding):
+    limits = {'volume': (0, 4, 1), 'pitch': (0.1, 4, 1),
+              'volume_jitter': (0, 1, 0), 'pitch_jitter': (0, 1, 0)}
+    fields = {}
+    for name, (minimum, maximum, default) in limits.items():
+        value = binding.get(name, default)
+        if type(value) not in (int, float) or not minimum <= value <= maximum:
+            return None
+        fields[name] = value
+    if 'attenuation' in binding:
+        if not (asset := pack_asset_path(binding['attenuation'])):
+            return None
+        fields['attenuation'] = asset
+    return fields
 
 
-def music_event_asset(graph):
+def pack_event_asset(graph):
     # A match track is one persistent component. More involved graphs can be
     # cooked into a SoundCue and linked with a direct asset binding.
     for _ in range(17):
@@ -97,7 +106,32 @@ def music_event_asset(graph):
     return None
 
 
-def packaged_music(root, files, path, kind, *, sound_set=None, map_id=None):
+def pack_event_sound(graph):
+    """Use a verified wave, looping wave or weighted wave cue."""
+    if asset := pack_asset_path(pack_event_asset(graph)):
+        return {'asset': asset}
+    if not isinstance(graph, dict) or graph.get('kind') != 'random':
+        return None
+    children, properties = graph.get('children'), graph.get('properties', {})
+    if not isinstance(children, list) or not 1 <= len(children) <= 32 or not isinstance(properties, dict):
+        return None
+    weights = properties.get('Weights', [1] * len(children))
+    if (not isinstance(weights, list) or len(weights) != len(children)
+            or any(type(weight) not in (int, float) or not 0 <= weight <= 1e6 for weight in weights)):
+        return None
+    choices = []
+    for child, weight in zip(children, weights):
+        if weight <= 0:
+            continue
+        asset = pack_asset_path(pack_event_asset(child))
+        if not asset:
+            return None  # Use a cooked cue binding for graphs the client cannot interpret.
+        choices.append({'asset': asset, 'weight': weight})
+    if choices:
+        return {'choices': choices}
+
+
+def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None):
     from hashlib import sha256
 
     row = files.get(path)
@@ -106,64 +140,108 @@ def packaged_music(root, files, path, kind, *, sound_set=None, map_id=None):
     target = root / path
     size = row['bytes']
     if type(size) is not int or not 0 < size <= MAX_SOUND_PACK or target.resolve(strict=True) != target:
-        raise ValueError(f'Invalid packaged music descriptor: {path}')
+        raise ValueError(f'Invalid packaged sound descriptor: {path}')
     with target.open('rb') as stream:
         raw = stream.read(size + 1)
     if len(raw) != size or sha256(raw).hexdigest() != row['sha256']:
-        raise ValueError(f'Music descriptor failed package verification: {path}')
+        raise ValueError(f'Sound descriptor failed package verification: {path}')
     document = json.loads(raw)
     if (not isinstance(document, dict) or type(document.get('format')) is not int
             or document['format'] != 1 or document.get('kind') != kind or document.get('set') not in SOUND_SETS
             or (sound_set is not None and sound_set != document['set'])
             or (map_id is not None and document.get('map_id') != map_id)):
-        raise ValueError(f'Invalid music descriptor identity: {path}')
+        raise ValueError(f'Invalid sound descriptor identity: {path}')
     event_rows, binding_rows = document.get('events', []), document.get('bindings', {})
     if not isinstance(event_rows, list) or not isinstance(binding_rows, dict):
-        raise ValueError(f'Invalid packaged music rows: {path}')
+        raise ValueError(f'Invalid packaged sound rows: {path}')
     events, bindings = {}, {}
     for event in event_rows:
-        if not isinstance(event, dict) or event.get('category') not in ('mus', 'music'):
+        if not isinstance(event, dict):
             continue
         event_id = event.get('id')
-        asset = music_asset_path(music_event_asset(event.get('graph')))
-        if isinstance(event_id, str) and MUSIC_EVENT_ID.fullmatch(event_id) and asset:
-            events[event_id] = asset
-    for event_id in sorted(MUSIC_BINDINGS & binding_rows.keys()):
+        if isinstance(event_id, str) and SOURCE_SOUND_EVENT.fullmatch(event_id):
+            if cue := pack_event_sound(event.get('graph')):
+                events[event_id] = cue
+    for event_id in sorted(binding_rows):
+        if not PACK_EVENT_ID.fullmatch(event_id):
+            continue
         binding = binding_rows[event_id]
         if not isinstance(binding, dict) or len(binding.keys() & {'asset', 'assets', 'event'}) != 1:
             continue
-        controls = music_controls(binding)
+        controls = pack_controls(binding)
         if controls is None:
             continue
-        if asset := music_asset_path(binding.get('asset')):
+        if asset := pack_asset_path(binding.get('asset')):
             bindings[event_id] = {**controls, 'asset': asset}
-        elif isinstance(binding.get('event'), str) and MUSIC_EVENT_ID.fullmatch(binding['event']):
+        elif isinstance(binding.get('event'), str) and SOURCE_SOUND_EVENT.fullmatch(binding['event']):
             bindings[event_id] = {**controls, 'event': binding['event']}
         elif isinstance(binding.get('assets'), list) and 1 <= len(binding['assets']) <= 32:
-            options = [music_asset_path(asset) for asset in binding['assets']]
+            options = [pack_asset_path(asset) for asset in binding['assets']]
             weights = binding.get('weights', [1] * len(options))
             if (isinstance(weights, list) and len(weights) == len(options)
-                    and all(type(w) in (int, float) and 0 <= w <= 1e9 for w in weights)
-                    and all(options)):
+                    and all(type(w) in (int, float) and 0 <= w <= 1e6 for w in weights)
+                    and any(weights) and all(options)):
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
-    return {'events': events, 'bindings': bindings}
+    play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'
+    ambients = placed_sounds(document.get('ambients', [])) if play_ambience else []
+    return {'events': events, 'bindings': bindings, 'ambients': ambients}
 
 
-def music_lua(value):
+def placed_sounds(rows):
+    if not isinstance(rows, list) or len(rows) > 4096:
+        raise ValueError('Invalid placed ambient sounds.')
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        xyz = row.get('position_cm')
+        if (not isinstance(xyz, list) or len(xyz) != 3
+                or any(type(value) not in (float, int) or not -1e9 <= value <= 1e9 for value in xyz)):
+            continue
+        binding = {}
+        outer, inner = 3000, 0
+        node = row.get('ambient')
+        event = row.get('event')
+        if isinstance(node, dict) and isinstance(node.get('properties'), dict):
+            settings = node['properties']
+            outer, inner = settings.get('RadiusMax_cm', outer), settings.get('RadiusMin_cm', inner)
+            slots = node.get('slots', [])
+            if not isinstance(slots, list) or len(slots) > 32:
+                continue
+            choices = []
+            for slot in slots:
+                if not isinstance(slot, dict):
+                    continue
+                asset = pack_asset_path(slot.get('asset'))
+                weight = slot.get('weight', 1)
+                if asset and type(weight) in (int, float) and 0 < weight <= 1e6:
+                    choices.append({'asset': asset, 'weight': weight})
+            if choices:
+                binding['choices'] = choices
+        elif isinstance(event, str) and SOURCE_SOUND_EVENT.fullmatch(event):
+            binding['event'] = event
+        if (binding and type(outer) in (float, int) and 0 < outer <= 50000
+                and type(inner) in (float, int) and 0 <= inner < outer):
+            result.append({**binding, 'x': xyz[0], 'y': xyz[1], 'z': xyz[2],
+                           'radius': outer, 'inner': inner})
+    return result
+
+
+def pack_lua(value):
     if isinstance(value, dict):
-        return '{'+','.join(f'[{music_lua(key)}]={music_lua(item)}' for key, item in value.items())+'}'
+        return '{'+','.join(f'[{pack_lua(key)}]={pack_lua(item)}' for key, item in value.items())+'}'
     if isinstance(value, list):
-        return '{'+','.join(map(music_lua, value))+'}'
+        return '{'+','.join(map(pack_lua, value))+'}'
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def verified_music_packs(root, files, definitions):
+def verified_sound_packs(root, files, definitions):
     def optional(path, kind, **identity):
         try:
-            return packaged_music(root, files, path, kind, **identity)
+            return packaged_sounds(root, files, path, kind, **identity)
         except (OSError, ValueError, RecursionError) as exc:
-            print(f'Optional map music descriptor unavailable. {exc}')
+            print(f'Optional sound pack descriptor unavailable. {exc}')
             return None
 
     packs, overrides = {}, {}
@@ -177,7 +255,7 @@ def verified_music_packs(root, files, definitions):
         if override := optional(f'sound-packs/maps/{key}/override.json', 'map-override', map_id=key):
             row['override'] = override
         overrides[key] = row
-    return music_lua({'packs': packs, 'maps': overrides})
+    return {'packs': packs, 'maps': overrides}
 
 
 def write_launcher_script(binary, template):
@@ -214,11 +292,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     else:
         generated = lua_map_definitions(root, run, selected)
 
-    selected_maps = definitions.values() if public else (() if selected is None else (selected,))
+    selected_maps = tuple(definitions.values()) if public else (() if selected is None else (selected,))
     files = {row['path']: row for row in package['files']}
     downloaded = map_objective_rows(objectives, definitions) if objectives is not None else {}
     adapters = []
-    authored_maps = []
     for definition in selected_maps:
         name = f'lua/{definition.id}/objectives.lua'
         if definition.native:
@@ -246,10 +323,13 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
             with source.open('xb') as output:
                 output.write(raw)
         adapters.append((definition.id, source))
-        authored_maps.append(definition)
 
-    calls = [f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
-             for map_id, source in adapters]
+    sound_catalog = verified_sound_packs(root, files, selected_maps)
+    authored = {map_id for map_id, _ in adapters}
+    calls = [f'apply_pack({json.dumps(map_id)}, {{}})' for map_id, row in sound_catalog['maps'].items()
+             if map_id not in authored and (sound_catalog['packs'] or 'override' in row)]
+    calls.extend(f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
+                 for map_id, source in adapters)
     if weather_off:
         if selected is None or public:
             raise ValueError('The weather override requires a verified private match map.')
@@ -277,10 +357,9 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         calls.append(f'maps[{json.dumps(selected.id)}].minimap={_minimap_lua(settings)}')
     if not calls:
         return generated
-    music_packs = verified_music_packs(root, files, authored_maps)
     result = run / 'catalog-weather.lua'
     result.write_text(f'local maps=assert(loadfile({json.dumps(generated.as_posix(), ensure_ascii=False)}))()\n'
-                      + 'local sound_catalog='+music_packs+'\n'
+                      + 'local sound_catalog='+pack_lua(sound_catalog)+'\n'
                       + _MAP_WEATHER_LUA + '\n'.join([*calls, 'return maps', '']), encoding='utf-8')
     return result
 
@@ -313,42 +392,64 @@ local function music_route(music)
  return 'playlist_t1_'..string.format('%d',first)
 end
 
-local function music_candidates(id, authored, track)
- if not track then return end
+local function pack_candidates(layers, event, variation)
+ if not event then return end
  local candidates, seen={}, {}
- local function add(asset, volume, pitch)
-  if not asset then return end
-  if not seen[asset] then
-   candidates[#candidates+1]={asset=asset,volume=volume or 1,pitch=pitch or 1}
+ local function add(asset, spec)
+  if asset and not seen[asset] then
+   candidates[#candidates+1]={asset=asset,volume=spec.volume or 1,pitch=spec.pitch or 1,
+    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation}
    seen[asset]=true
   end
  end
- local function add_layer(layer, fallback)
-  if not layer then return end
-  local binding=layer.bindings[track]
-  if not binding then add(layer.events[track]);return end
-  if binding.choices then
-   local total=0
-   for _,choice in ipairs(binding.choices) do total=total+choice.weight end
-   local pick=math.random()*total
-   for _,choice in ipairs(binding.choices) do
-    pick=pick-choice.weight
-    if pick<=0 then add(choice.asset,binding.volume,binding.pitch);break end
-   end
-   for _,choice in ipairs(binding.choices) do add(choice.asset,binding.volume,binding.pitch) end
+ local function add_sound(sound, spec)
+  if not sound then return end
+  if not sound.choices then add(sound.asset,spec);return end
+  local total=0
+  for _,choice in ipairs(sound.choices) do total=total+choice.weight end
+  local pick=math.random()*total
+  for _,choice in ipairs(sound.choices) do
+   pick=pick-choice.weight
+   if pick<=0 then add(choice.asset,spec);break end
+  end
+  for _,choice in ipairs(sound.choices) do add(choice.asset,spec) end
+ end
+ local function add_binding(layer, key, fallback)
+  if not key then return end
+  local binding=layer.bindings[key]
+  if not binding then add_sound(layer.events[key],{});return end
+  if binding.event then
+   add_sound(layer.events[binding.event] or (fallback and fallback.events[binding.event]),binding)
   else
-   local asset=binding.asset or layer.events[binding.event] or (fallback and fallback.events[binding.event])
-   add(asset,binding.volume,binding.pitch)
+   add_sound(binding,binding)
   end
  end
+ for _,layer in ipairs(layers) do
+  add_binding(layer[1],variation,layer[2])
+  add_binding(layer[1],event,layer[2])
+ end
+ if #candidates>0 then return candidates end
+end
+
+local function apply_pack(id, authored)
  local map=sound_catalog.maps[id]
+ local row=maps[id]
+ if not map or not row then return end
  local packs=sound_catalog.packs
  local name=authored.sound_set or map.sound_set
  local selected=packs[name] or packs.T2
- add_layer(map.override,selected)
- add_layer(selected)
- if packs.T3~=selected then add_layer(packs.T3) end
- if #candidates>0 then return candidates end
+ local override=map.override
+ local layers={}
+ if override then layers[#layers+1]={override,selected} end
+ if selected then layers[#layers+1]={selected} end
+ if packs.T3 and packs.T3~=selected then layers[#layers+1]={packs.T3} end
+ if #layers>0 then
+  row.resolve_sound=function(event, variation) return pack_candidates(layers,event,variation) end
+ end
+ row.ambient_sounds=override and override.ambients
+ local route,track=music_route(authored.music)
+ row.music_route=route
+ row.music_candidates=pack_candidates(layers,'music.match',track ~= 'music.match' and track)
 end
 
 local function apply_weather(id,path)
@@ -367,7 +468,7 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+ elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and adapter.layout.radars_per_team~=nil)) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
          'weather_catalog_map_identity')
@@ -401,9 +502,8 @@ local function apply_weather(id,path)
  if id:match('^DraftT2%d%d%d$') and type(layout)=='table' and layout.powered_interiors~=nil then
   row.interior_power={interiors=layout.powered_interiors,groups=layout.power_groups,entries=layout.entries}
  end
- local route, track=music_route(authored.music)
- local candidates=music_candidates(id,authored,track)
- row.music_route,row.music_candidates=route,candidates
+ row.sound_set=authored.sound_set
+ apply_pack(id,authored)
 end
 local function load_weather(id,path)
  local ok,err=pcall(apply_weather,id,path)
@@ -424,6 +524,7 @@ def main():
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
+    parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
@@ -546,7 +647,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
     loopback_http_failure_preflight()
-    from player_profile import ProfileSession
+    from player_profile import ProfileSession, load_flag_marker_size
     from client_bootstrap import apply as bootstrap_runtime, map_name as bootstrap_map
     from community_maps import BY_ID, custom_definitions
     definitions = {**BY_ID, **custom_definitions(package.get('map_definitions', {})),
@@ -593,6 +694,10 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 raise ValueError('The Damnation water runtime is incomplete. Update the community client.')
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        if args.show_flag_indicators:
+            default_size = 'local markerScale=0.25\n'
+            size = (args.flag_marker_size or load_flag_marker_size()) / 4
+            template = template.replace(default_size, f'local markerScale={size}\n', 1)
         if args.no_boundary_warning:
             # The lobby turned boundary warnings off for this match (#96).
             switch_on = 'local missionBoundaryWarnings=true' + chr(10)

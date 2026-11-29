@@ -163,6 +163,45 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
 
+    def test_resolves_armor_specific_and_generic_liquid_bindings_within_each_layer(self):
+        event = 'liquid.water.enter.easy'
+        source = 'AUD_LIQUID.Splash'
+        override = {
+            'format': 1, 'kind': 'map-override', 'set': 'TA', 'map_id': MAP.id,
+            'bindings': {event: {'asset': SOURCE+'MapSplash'}},
+            'ambient_playback': 'runtime',
+            'ambients': [{'position_cm': [10, 20, 30], 'event': source}],
+        }
+        selected = {
+            'format': 1, 'kind': 'pack', 'set': 'TA',
+            'bindings': {event+'.light': {'event': source, 'pitch': 1.3}},
+            'events': [{'id': source, 'category': 'env',
+                        'graph': {'kind': 'random', 'properties': {'Weights': [0, 1]}, 'children': [
+                            {'kind': 'wave', 'asset': SOURCE+'SilentSplash'},
+                            {'kind': 'wave', 'asset': SOURCE+'SelectedSplash'},
+                        ]}}],
+        }
+        default = {'format': 1, 'kind': 'pack', 'set': 'T3',
+                   'bindings': {event: {'asset': SOURCE+'DefaultSplash'}}}
+        descriptor = (DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 't2-desert')).replace(
+            'sound_set="T2"', 'sound_set="TA"')
+        files = [
+            self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode()),
+            self.row(f'sound-packs/maps/{MAP.id}/override.json', json.dumps(override).encode()),
+            self.row('sound-packs/TA/pack.json', json.dumps(selected).encode()),
+            self.row('sound-packs/T3/pack.json', json.dumps(default).encode()),
+        ]
+        path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files})
+        row = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        result = row.resolve_sound(event, event+'.light')
+        self.assertEqual([item.asset for item in result.values()],
+                         [SOURCE+f'{name}.{name}' for name in ('MapSplash', 'SelectedSplash', 'DefaultSplash')])
+        self.assertAlmostEqual(result[2].pitch, 1.3)
+        self.assertEqual(row.ambient_sounds[1].event, source)
+        self.assertEqual(row.ambient_sounds[1].z, 30)
+        self.assertEqual(row.resolve_sound(source)[1].asset, SOURCE+'SelectedSplash.SelectedSplash')
+        self.assertEqual(row.music_route, 't2_desert')
+
     def test_corrupt_map_override_preserves_verified_legacy_track(self):
         world = f'{MAP.package}.{MAP.level}:'
         descriptor = DESCRIPTOR % (MAP.package, world, 't2-desert')

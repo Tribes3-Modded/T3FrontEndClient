@@ -93,7 +93,7 @@ Use `music = {playlist = "t1", first = 8}` to play the existing T1 playlist
 starting at track 8. The client selects a track when gameplay starts and
 releases it at match end or travel.
 
-For cooked tracks, use the shared sound pack format in
+For cooked music and liquid sounds, use the shared sound pack format in
 [backend PR #99](https://github.com/Tribes3-Modded/T3BackEndServer/pull/99).
 In a full client package, keep the Map Tool's directory layout under
 `Client Files/sound-packs/`. Put the metadata files in the verified client
@@ -101,6 +101,12 @@ inventory.
 
 - Game pack files live at `sound-packs/<SET>/pack.json`.
 - Per-map overrides live at `sound-packs/maps/<MapId>/override.json`.
+
+Place the cooked sound assets in the package inventory alongside the verified manifests.
+For a level that relies on Starter to create placed ambient emitters, set
+`"ambient_playback": "runtime"` in the map's override. Maps with cooked ambient actors can
+leave the field unset. The runtime matches a map's own verified override, the selected
+pack, then the default pack, while keeping the existing liquid and music fallback routes.
 
 Use `music = {track = "music.match"}` in `objectives.lua` to select the
 match binding. The client resolves the map override, the selected `sound_set`

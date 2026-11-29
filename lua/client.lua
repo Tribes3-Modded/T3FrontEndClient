@@ -186,7 +186,7 @@ local configure_base_lighting=(function()
   end
  end
 end)()
-local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({valid=valid,report=report,descriptors=mapDefinitions})
+local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({valid=valid,report=report,descriptors=mapDefinitions,signature=signature})
 local configure_draft_interior_lighting=(function()
  local current
  local generatorClass='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -1327,13 +1327,17 @@ local ctfFlagHud=(function()
                         local icon=marker.WBP_Game_MinimapFlagIcon
                         if class_is(icon,mapIconClass) and same_object(icon.CachedActor,row.flag) then
                             local loose=not valid(row.holder)
-                            if not matches(icon,row) or icon.ShouldUpdateLocation~=loose
-                                or icon:IsVisible()~=loose then
+                            if not matches(icon,row) or (loose and
+                                (not icon.ShouldUpdateLocation or not icon:IsVisible())) then
                                 icon:OnFlagHeldChanged(row.flag,row.info,row.info)
+                            end
+                            if not loose then
+                                -- UpdateFlags projects the attached flag actor through the native radar.
+                                if not icon.ShouldUpdateLocation then icon.ShouldUpdateLocation=true end
+                                if not icon:IsVisible() then icon:SetVisibility(4) end
                             end
                         end
                     end
-                    -- Carried flags still use retail's moving-player marker.
                     widget:UpdateFlags()
                 end
             end
@@ -1377,13 +1381,14 @@ local function flag_marker_projection(valid)
   local offscreen=not front or math.abs(x)>cx or math.abs(y)>cy
   if offscreen or lift then
    local desired=widget:GetDesiredSize()
-   local edgeX,edgeY=cx-(desired.X/2+8)*dpi,cy-(desired.Y/2+8)*dpi
+   local halfWidth,halfHeight=desired.X*entry.scale/2,desired.Y*entry.scale/2
+   local edgeX,edgeY=cx-(halfWidth+8)*dpi,cy-(halfHeight+8)*dpi
    if edgeX<=0 or edgeY<=0 then return end
    if offscreen then
     local scale=math.min(edgeX/math.max(math.abs(x),0.0001),edgeY/math.max(math.abs(y),0.0001))
     x,y=x*scale,y*scale
    else
-    y=math.max(-edgeY,math.min(edgeY,y-lift*dpi))
+    y=math.max(-edgeY,math.min(edgeY,y-(lift+halfHeight)*dpi))
    end
   end
   local anchor={X=(cx+x)/viewport.X,Y=(cy+y)/viewport.Y}
@@ -1405,6 +1410,8 @@ end
 local function enabled_flag_markers(env)
  local valid,report=env.valid,env.report
  local project=flag_marker_projection(valid)
+ local markerScale=0.25
+ local center={X=0.5,Y=0.5}
  env.signature('/Script/Topaz.TopPickup_Flag:GetFlagState',{{'Querier','ObjectProperty',0},{'ReturnValue','EnumProperty',8}})
  env.signature('/Script/Engine.SceneComponent:K2_GetComponentLocation',{{'ReturnValue','StructProperty',0}})
  env.signature('/Script/Engine.KismetSystemLibrary:GetComponentBounds',{{'Component','ObjectProperty',0},
@@ -1440,6 +1447,24 @@ local function enabled_flag_markers(env)
    end
   end
   return {X=root.X,Y=root.Y,Z=root.Z+150}
+ end
+ local function carrier_anchor(holder)
+  local capsule=holder.CapsuleComponent
+  if valid(capsule) then
+   local center=capsule:K2_GetComponentLocation()
+   local halfHeight=capsule:GetScaledCapsuleHalfHeight()
+   if type(halfHeight)=='number' and halfHeight>0 and halfHeight<math.huge then
+    return {X=center.X,Y=center.Y,Z=center.Z+halfHeight+24}
+   end
+  end
+  -- Match the retail mesh lift when a remote pawn has no replicated capsule yet.
+  local mesh=holder.Mesh
+  local origin=valid(mesh) and mesh:K2_GetComponentLocation() or holder:K2_GetActorLocation()
+  return {X=origin.X,Y=origin.Y,Z=origin.Z+190}
+ end
+ local function compact(widget)
+  widget:SetRenderTransformPivot(center)
+  widget:SetRenderScale({X=markerScale,Y=markerScale})
  end
  local function pulse()
   local s=state
@@ -1488,7 +1513,10 @@ local function enabled_flag_markers(env)
      for _,base in ipairs(FindAllOf('UI_Game_Overlay_FlagBase_C') or {}) do
       if valid(base) and same(base:GetWorld(),s.pc:GetWorld()) and same(base:GetOwningPlayer(),s.pc) then
        base:OnFlagHeldChanged(flag,holderInfo,holderInfo)
-       if same(base.CachedFlag,flag) then e.nativeBase=base end
+       if same(base.CachedFlag,flag) then
+        compact(base)
+        e.nativeBase=base
+       end
       end
      end
      e.returned=returned
@@ -1516,12 +1544,9 @@ local function enabled_flag_markers(env)
      w.DistanceText:SetText(FText(string.format('%dm',math.floor(distance/100+0.5))))
      local anchor,lift
      if holder then
-      -- Retail uses the carrier's Character.Mesh origin and a 190 cm lift.
-      local mesh=holder.Mesh
-      local origin=valid(mesh) and mesh:K2_GetComponentLocation() or holder:K2_GetActorLocation()
-      anchor={X=origin.X,Y=origin.Y,Z=origin.Z+190}
-      -- The retail glyph rises by 40 Slate units nearby and 24 at range.
-      lift=40-16*math.max(0,math.min(1,(distance-1000)/11500))
+      anchor=carrier_anchor(holder)
+      -- Increase the clearance with the in-world marker size, from 8 to 32.
+      lift=32*markerScale
      else
       anchor=returned and e.homeAnchor or loose_flag_anchor(flag,b)
       lift=8
@@ -1599,13 +1624,13 @@ local function enabled_flag_markers(env)
      -- tracks it. Clear native translations so they cannot apply a second lift.
      local content=widget.Content
      local container=content:GetParent()
-     local center={X=0.5,Y=0.5}
      container.Slot:SetAnchors({Minimum=center,Maximum=center})
      container.Slot:SetAlignment(center)
      content.Slot:SetAlignment(center)
      content:SetRenderTranslation({X=0,Y=0})
      widget:SetRenderTranslation({X=0,Y=0})
-     state.entries[key]={flag=flag,widget=widget,owned=owned}
+     compact(widget)
+     state.entries[key]={flag=flag,widget=widget,owned=owned,scale=markerScale}
      report('FLAG_MARKER_BOUND|team='..flag.r_TeamId..'|created='..tostring(owned))
     end
    end
@@ -3474,18 +3499,18 @@ local function client_tick(sys)
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
         return
     end
-    local gs=state();if not gs or gs:HasAuthority() then update_match_music(nil,nil);return end
+    local gs=state();if not gs or gs:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);return end
     configure_geometry(gs)
     configure_community_lighting(gs)
     configure_stock_clouds(gs,sys)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
-    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then update_match_music(nil,nil);return end
-    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then update_match_music(nil,nil);return end
+    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then configure_water(nil,nil);update_match_music(nil,nil);return end
+    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);return end
     local world=pc:GetWorld()
     local pawnReady=SPECTATOR_ROLE=="player" and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
-    if not valid(pc.PlayerState) then update_match_music(nil,nil);return end
+    if not valid(pc.PlayerState) then configure_water(nil,nil);update_match_music(nil,nil);return end
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)
