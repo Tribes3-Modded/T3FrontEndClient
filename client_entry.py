@@ -418,6 +418,7 @@ def main():
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
+    parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
@@ -540,7 +541,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
     loopback_http_failure_preflight()
-    from player_profile import ProfileSession
+    from player_profile import ProfileSession, load_flag_marker_size
     from client_bootstrap import apply as bootstrap_runtime, map_name as bootstrap_map
     from community_maps import BY_ID, custom_definitions
     definitions = {**BY_ID, **custom_definitions(package.get('map_definitions', {})),
@@ -587,6 +588,10 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 raise ValueError('The Damnation water runtime is incomplete. Update the community client.')
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        if args.show_flag_indicators:
+            default_size = 'local markerScale=0.25\n'
+            size = (args.flag_marker_size or load_flag_marker_size()) / 4
+            template = template.replace(default_size, f'local markerScale={size}\n', 1)
         if args.no_boundary_warning:
             # The lobby turned boundary warnings off for this match (#96).
             switch_on = 'local missionBoundaryWarnings=true' + chr(10)

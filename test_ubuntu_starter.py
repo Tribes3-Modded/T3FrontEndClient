@@ -23,7 +23,7 @@ if sys.platform == 'linux':
 
 class UbuntuJoinWorkerTest(unittest.TestCase):
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
-             public=False, team=None):
+             public=False, team=None, flag_marker_size=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root/'joins'/'fixture'
@@ -37,6 +37,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             }
             if session is not None:
                 request['direct_session'] = session
+            if flag_marker_size is not None:
+                request['flag_marker_size'] = flag_marker_size
             watch_id, watch_token = 'fixture-watch-id', 'T' * 32
             if spectator:
                 request.update(role='spectator', watch_id=watch_id, watch_token=watch_token)
@@ -101,7 +103,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             lobby = direct.DirectGame.call_args.args[0]
             map_sync.assert_called_once_with(lobby, package, workspace)
             direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
-                                                    workspace/'direct-desktop-control', map_sync=sync)
+                                                    workspace/'direct-desktop-control', map_sync=sync,
+                                                    flag_marker_size=flag_marker_size or 1)
             outcome = json.loads((directory/'status.json').read_bytes())
             if spectator:
                 game.start_spectating.assert_called_once_with(watch_id)
@@ -136,9 +139,9 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
         observed = self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, session=session)
         self.assertEqual(observed, [session, session])
 
-    def test_proton_bridge_passes_cli_paths_to_the_join_worker(self):
+    def test_proton_bridge_passes_cli_paths_and_flag_size_to_the_join_worker(self):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
-        self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True)
+        self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_size=3)
 
     def test_proton_worker_preserves_public_team_or_defaults_to_auto(self):
         for team in ('blue', 'red', 'auto', None):
@@ -181,11 +184,14 @@ class UbuntuHandoffTest(unittest.TestCase):
         handoff = GameHandoff(self.lobby,self.state,launch=lambda argv,**_:calls.append(argv))
         self.assertEqual(handoff.snapshot()['status'],'idle')
         self.assertFalse(calls)
-        with patch('ubuntu_starter.shutil.which',return_value='/usr/bin/steam'):
+        with (patch('ubuntu_starter.shutil.which',return_value='/usr/bin/steam'),
+              patch('player_profile.load_flag_marker_size', return_value=3)):
             self.assertEqual(handoff.start(expected_map='Stonehenge2026',expected_match_id='match'),'starting')
         request = handoff.directory
         self.assertEqual((request/'request.json').stat().st_mode & 0o777,0o600)
-        self.assertEqual(json.loads((request/'request.json').read_bytes())['direct_session'], self.lobby.direct_session)
+        details = json.loads((request/'request.json').read_bytes())
+        self.assertEqual(details['direct_session'], self.lobby.direct_session)
+        self.assertEqual(details['flag_marker_size'], 3)
         self.assertEqual(self.lobby.direct_session, 'b'*32)
         argv = ['proton', 'run', 'original.exe', calls[0][-1]]
         self.assertEqual(calls[0][:3],['/usr/bin/steam','-applaunch',APP_ID])
