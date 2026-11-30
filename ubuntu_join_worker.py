@@ -145,7 +145,11 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
 
         refresh_voice()
         sync = MapSync(lobby,package,workspace)
-        if hasattr(sync, 'session_enabled'):
+        if hasattr(sync, 'store_open'):  # store-first downloads (T3BackEndServer#202)
+            from map_sync_contract import CONTENT_STORE_CAPABILITY
+            sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
+                       content_store=caps.get(CONTENT_STORE_CAPABILITY))
+        elif hasattr(sync, 'session_enabled'):
             sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'))
         else:
             sync.start(caps.get('mapFileSync'))

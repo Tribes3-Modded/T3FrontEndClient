@@ -80,6 +80,95 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual((delays[0], delays[2]), (10, 2))
         self.assertTrue(2 <= delays[1] < 3 and 4 <= delays[3] < 5)
 
+    # T3BackEndServer#202: files come from the host's content store first, the host second.
+    STORE = {'url': 'https://store.example', 'prefix': '_smoke'}
+
+    class StoreResponse(BytesIO):
+        def __init__(self, data, status=200):
+            super().__init__(data)
+            self.status, self.length = status, len(data)
+
+    def test_store_hit_never_contacts_the_host(self):
+        data = b'cooked from the store'
+        entry, output, urls = row(ASSET, data), self.root / 'store.asset', []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = lambda request, timeout: urls.append(request.full_url) or self.StoreResponse(data)
+        with patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')):
+            self.sync._download(entry, output)
+        self.assertEqual(output.read_bytes(), data)
+        self.assertEqual(urls, [f'https://store.example/_smoke/files/{entry["sha256"]}'])
+
+    def test_a_wrong_store_file_falls_back_to_the_host(self):
+        data = b'the real file'
+        entry, output = row(ASSET, data), self.root / 'fallback.asset'
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = lambda request, timeout: self.StoreResponse(b'tampered bytes')
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))])):
+            self.sync._download(entry, output)
+        self.assertEqual(output.read_bytes(), data)
+        self.assertEqual(self.sync.store_misses, 1)
+        self.assertEqual(list(self.root.glob('*.tmp')), [])
+
+    def test_a_rate_limited_store_is_waited_out_not_counted_as_a_miss(self):
+        import urllib.error
+        data = b'busy store file'
+        answers = [429, 503, 'ok']
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def busy_then_ok(request, timeout):
+            answer = answers.pop(0)
+            if answer != 'ok':
+                raise urllib.error.HTTPError(request.full_url, answer, 'Busy', {'Retry-After': '1'}, None)
+            return self.StoreResponse(data)
+
+        self.sync.store_open = busy_then_ok
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              patch.object(self.sync.cancelled, 'wait') as wait):
+            self.sync._download(row(ASSET, data), self.root / 'busy.asset')
+        self.assertEqual((self.root / 'busy.asset').read_bytes(), data)
+        self.assertEqual((self.sync.store_misses, wait.call_count), (0, 2))
+
+    def test_three_store_misses_switch_the_store_off(self):
+        import urllib.error
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        calls = []
+
+        def missing(request, timeout):
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+
+        self.sync.store_open = missing
+        for index in range(5):
+            data = f'host file {index}'.encode()
+            with (patch.object(self.sync, 'lobby', Mock()),
+                  patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))])):
+                self.sync._download(row(ASSET, data), self.root / f'host{index}.asset')
+        self.assertEqual(len(calls), 3)
+        self.assertIsNone(self.sync.store)
+        self.sync.start(2, session_version=3, content_store=self.STORE)  # a new connection tries the store again
+        self.assertIsNotNone(self.sync.store)
+
+    def test_no_or_invalid_store_keeps_host_downloads(self):
+        for advertised in (None, {'url': 'http://store.example'}, {'url': 'https://store.example/path'}):
+            with self.subTest(advertised=advertised):
+                self.sync.start(2, session_version=3, content_store=advertised)
+                self.assertIsNone(self.sync.store)
+        self.sync.start(None, content_store=self.STORE)  # no map sync, no store
+        self.assertIsNone(self.sync.store)
+
+    def test_cancelling_a_store_download_does_not_fall_back(self):
+        from community_transport import CommunityError
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.sync.store_open = lambda request, timeout: self.StoreResponse(b'data')
+
+        def cancelled():
+            raise CommunityError('Map download cancelled.')
+
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              self.assertRaisesRegex(CommunityError, 'cancelled')):
+            self.sync._download(row(ASSET, b'data'), self.root / 'cancel.asset', check=cancelled)
+
     def test_missing_file_still_fails_without_retrying(self):
         with (patch.object(self.sync, 'lobby', Mock()),
               patch.object(self.sync, '_connection', side_effect=[self.file_connection(404)]),

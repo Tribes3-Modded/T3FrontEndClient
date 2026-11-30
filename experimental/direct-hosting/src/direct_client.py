@@ -2340,6 +2340,40 @@ def connect_regional(coordinator, ident, endpoint):
         raise CommunityError('The regional server returned an invalid credential.') from exc
 
 
+def starter_profile():
+    return pathlib.Path(os.environ.get('LOCALAPPDATA', pathlib.Path.home())) / 'Tribes3DirectStarter'
+
+
+def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
+    """Join a group server by player key: no invitation, no coordinator (#205). A Starter logs in only to its
+    own channel's servers (a test release to the test servers, a stable one to production), trying the next
+    of that channel when one is down."""
+    import group_connect
+    from code_sets import running_release
+    local = starter_profile()
+    servers = group_connect.load_group(root if root is not None else local, local)
+    release = running_release(root) if root is not None else None
+    failure = None
+    for server in group_connect.login_order(servers, release['channel'] if release else 'stable'):
+        try:
+            connection = group_connect.connect_listed(group_connect.endpoint(server),
+                                                      group_connect.player_seed(local), ssl_context=ssl_context)
+            lobby = DirectClient(connection, ssl_context=ssl_context, proximity_settings=proximity_settings)
+            try:
+                lobby.capabilities()
+            except BaseException:
+                lobby.close()
+                raise
+        except (CommunityError, OSError, ValueError) as exc:
+            print(f'Player key login to {server.get("name")} failed: {exc}')
+            failure = exc
+            continue
+        return lobby, (server['server_id'], f'{server["name"]} ({server["region"]})')
+    if failure is not None:
+        raise failure
+    return None, None
+
+
 def preferred_regional_lobby(coordinator, *, proximity_settings=None):
     if (coordinator.hostname, coordinator.port) != CLAN_WARS_COORDINATOR:
         return coordinator, None
@@ -2413,11 +2447,25 @@ class RegionalServerPicker:
             return
         self.loading = True
         def worker():
+            # T3BackEndServer#205: the server group list first; the coordinator only adds what it still lists.
+            rows, notice = {}, ''
             try:
-                rows = regional_servers(self.coordinator)
-                notice = ''
+                import group_connect
+                from code_sets import running_release
+                release = running_release(ROOT)
+                servers = group_connect.load_group(ROOT, starter_profile())
+                if release is not None:  # a versioned release lists only its own environment's servers
+                    servers = group_connect.channel_servers(servers, release['channel'])
+                rows.update(group_connect.server_rows(servers))
+            except (OSError, ValueError) as exc:
+                release, notice = None, str(exc)
+            try:
+                if release is None:  # the coordinator's listing has no environments: older builds only
+                    for ident, row in regional_servers(self.coordinator).items():
+                        rows.setdefault(ident, row)
             except CommunityError as exc:
-                rows, notice = None, str(exc)
+                notice = notice or ('' if rows else str(exc))
+            rows = rows or None
             def finished():
                 self.loading = False
                 if rows is not None:
@@ -2456,8 +2504,16 @@ class RegionalServerPicker:
 
         def work():
             try:
-                connection = (self.coordinator.connection if ident is None
-                              else connect_regional(self.coordinator, ident, endpoint))
+                if ident is None:
+                    connection = self.coordinator.connection
+                else:
+                    # Player key login (#205); a coordinator ticket only for a server not yet updated.
+                    import group_connect
+                    try:
+                        connection = group_connect.connect_listed(
+                            endpoint, group_connect.player_seed(starter_profile()), ssl_context=self.coordinator.context)
+                    except CommunityError:
+                        connection = connect_regional(self.coordinator, ident, endpoint)
                 with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as candidate:
                     candidate.capabilities()
                 return connection, ''
@@ -2507,6 +2563,19 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         except RuntimeError as exc:
             # Steam discovery reports a missing or ambiguous game as RuntimeError.
             raise ValueError(str(exc)) from exc
+        if primary is None and selected is None:
+            # T3BackEndServer#205: join the server group by player key first. GameServer01, the invitation
+            # file and the coordinator are only the fallback, so the network works while GameServer01 is down.
+            try:
+                group_lobby, preferred = preferred_group_lobby(root, proximity_settings=local/'proximity-voice.json')
+            except (CommunityError, OSError, ValueError) as exc:
+                print('Server group login unavailable; using the invitation instead:', exc)
+                group_lobby = None
+            if group_lobby is not None:
+                primary = group_lobby.connection
+                selected = (primary, preferred)
+                use_default = False
+                group_lobby.close()
         if primary is None:
             if (root/GROUP_FILE).exists():
                 primary = group_connection(root,local)
@@ -3017,6 +3086,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         window.after_idle(gui.show_connection_info_once)
         if os.name == 'nt':
             window.after_idle(gui.offer_windows_retail_import, workspace)
+        # T3BackEndServer#190: a release-built Starter checks GitHub for a newer release of its channel (it was
+        # only scheduled on the older Community Starter path) and offers the desktop shortcut once (#166).
+        window.after(3000, gui.check_for_newer_release)
+        window.after(1500, gui.offer_desktop_shortcut)
         window.mainloop()
         if next_server is not None:
             gui.close_worker.join()

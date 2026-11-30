@@ -1,29 +1,81 @@
 # Engineering workflow
 
-This is the working source repository for the TRIBES 3 frontend client. The paired repository is https://github.com/T24085/T3BackEndServer.
+This is the working source repository for the TRIBES 3 frontend client. The five Tribes3-Modded repositories are [T3BackEndServer](https://github.com/Tribes3-Modded/T3BackEndServer), [T3FrontEndClient](https://github.com/Tribes3-Modded/T3FrontEndClient), [Tribes3MapTool](https://github.com/Tribes3-Modded/Tribes3MapTool), [T3DevKit](https://github.com/Tribes3-Modded/T3DevKit) and [T3ServerGroup](https://github.com/Tribes3-Modded/T3ServerGroup).
 
-Edit this checkout for new work. Legacy research directories and installed packages are reference/deployment inputs, not the development source. Use feature branches for fixes. Preserve source provenance and native process/Job ownership.
+Edit this checkout for new work. Legacy research directories and installed packages are reference/deployment inputs, not the development source. Work on your `dev/<github-login>` branch (see "Shared branches are protected"). Preserve source provenance and native process/Job ownership.
 
-## Main is protected
+## Shared branches are protected
 
-Nobody commits or pushes directly to `main`: not agents, not people, not org owners. This applies to every harness (Claude Code, Gemini CLI, Cursor, Codex, Copilot and others).
+Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTool, T3DevKit and T3ServerGroup) has three shared branches: `test`, `production` and `main`. Nobody commits or pushes directly to any of them: not agents, not people, not org owners. Changes move only by pull request, in this order. This applies to every harness (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and has been in effect since Nov 29 (T3BackEndServer#177). This section is the same in all five repositories.
 
-1. Commit on the working branch and push that branch. Contributors with Read access (`T3-Mod-Devs`) push to their fork.
-2. Open a pull request into `main`. A member of the `T3-Mod-Admins` team other than the author must approve it, and a `T3-Mod-Admins` member merges it. Nobody approves or merges their own pull request.
-3. Never push to `main`, never commit while `main` is checked out, and never write to `main` through the GitHub API or web editor.
+| Pull request | Who approves and merges | Deploys to |
+|---|---|---|
+| `dev/<github-login>` → `test` | The author may approve and merge their own. | Every test server (GameServer01 today) |
+| `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server (atl1 today) |
+| `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the archive and rollback point of each stable release and is never built from (see "Releases"). |
 
-GitHub enforces this with the "Protect main" ruleset (pull request with code-owner approval from `T3-Mod-Admins`, no force-push or deletion, no bypass) and `.github/CODEOWNERS`.
+1. Commit on your `dev/<github-login>` branch and push that branch. Contributors with read access (`T3-Mod-Devs`) push the same branch name to their fork.
+2. Open a pull request into `test`. Promote to `production`, then to `main`, with the pull requests above.
+3. Merge with a merge commit; never squash or rebase. A squash leaves the developer branch's commits off `test`, so they come back in that branch's next pull request and fail the milestone check.
+4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
+
+How it is enforced:
+- **T3FrontEndClient and Tribes3MapTool** (public): GitHub rulesets with no bypass. "Protect main and production" requires a pull request with one code-owner approval from `T3-Mod-Admins` by someone other than the last pusher. "Protect test" requires a pull request with no approval.
+- **T3BackEndServer, T3DevKit and T3ServerGroup** (private on the free plan, where GitHub cannot enforce rulesets): `tools/agent_commit_guard.py` blocks agent commits on, and pushes to, the three shared branches. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
+- **Everyone else**, including people and agents in tools without hooks (Codex, Copilot), follows the same rules by instruction.
+
+## Rollout
+
+Changes stop at `test` until they have been deployed and tested on GameServer01 (the test server). They are then promoted to `production` and deployed to production servers. Only after a release is running on production does it go to `main`, which is the archive and rollback point. Nothing merges straight to `main`.
+
+Each kind of server runs exactly one branch.
+
+- **Test servers** run `test`. GameServer01 is the only test server today. There can be more, and every one of them is deployed only from `test`.
+- **Production servers** run `production`. atl1 is the production server today, and every production server added later is deployed only from `production`.
+- **`main`** is the archive and rollback point. Nothing is deployed from it or built from it.
+- **Clients follow the server.** Each server announces the release it runs, and the Starter runs the matching client code set (T3BackEndServer#190). Players on a test server get the test client; everyone else gets stable.
+- **Approval:** a deployment still needs the approval the repository's "Live server approval" rules require.
+
+## Releases
+
+Releases are built from `test` or `production`, never from `main`. `main` is the archive and rollback point.
+
+- **Test release:** build from `test`, tag that commit `test-vYYYY.MM.DD.NNN` and publish it as a GitHub pre-release.
+- **Stable release:** every promotion from `test` to `production` is one. Build from `production`, tag that commit `vYYYY.MM.DD.NNN` and publish it as a GitHub release.
+- **Release notes:** list the merged pull requests.
+- **Archive:** after a stable release is running on production, merge `production` into `main` so the archive holds it.
+- **Rollback:** redeploy an earlier tagged release. Never reset or force-push a branch.
+
+- **Versions are dates:** `YYYY.MM.DD.NNN`, where NNN is a three-digit, zero-padded count of that day's releases starting at `001` (for example `2026.11.29.001`). The padding keeps tags in order when sorted as text. The tag is `v` plus the version.
+- **One version across all five repositories:** a release tags each repository with the same version, even one that didn't change, so the host, client, tools, dev kit and server list always match.
+- **Kits are attached to the release:**
+  - the **production kit** (client and server) from `production`;
+  - the **test kit** (client and server) from `test`, as a pre-release with the same date scheme;
+  - the **dev kit** (everything a contributor needs except the Map Tool), from T3DevKit.
+- **Version reporting:** how the host and client report and match versions is tracked on T3BackEndServer#190.
 
 ## PR branch lifecycle
 
 Use the [deploy-game-server skill](.claude/skills/deploy-game-server/SKILL.md) when taking a change through PR review or preparing and verifying a production game server release.
 
-- Keep 5–10 remote branches per repository as a working target, including the default branch. Before creating an issue, bug-fix, feature or maintenance branch, check open PRs and reuse an appropriate branch. Above 10, review the backlog for branches ready to retire and record why active branches still need to exist.
-- Keep one reusable developer branch named `dev/<github-login>` for each contributor with canonical write access. Use the lowercase GitHub login. Start from current `main` and open an independently reviewed PR to `main`. Contributors with read access use the same naming in their own forks.
-- Keep issue branches for tracked fixes, concurrent changes, and PR stacks. A developer branch can carry one review scope at a time. Before reusing it, verify the previous work reached `main` and fast-forward or merge current `main` into it. Keep developer branches out of merged-topic cleanup.
-- Apply temporary branch deletion to issue, feature, and maintenance topics. When its PR merges, verify that GitHub removed the head branch. If the branch remains, check the latest remote tip, confirm its work reached the intended target and check for open PRs using it as a head or base. Remove the remote branch once those checks pass. A matching merged PR head plus its integration commit in the target also verifies a squash merge.
-- Keep branches with unmerged work, dependent PRs, or an ongoing release or maintenance purpose. For stacked PRs, retarget the dependents before deleting their previous base and verify the full stack reaches the intended target. Preserve local worktrees and local changes. For fork branches, the contributor handles deletion if you lack access.
-- Agents track branch cleanup on the linked issue or PR. Record open PR links, branch dependencies and blockers at handoff. After a merge, record whether the branch was deleted or why it is retained, then recheck retained branches when their blockers clear. Branch cleanup and issue closure each follow their own completion checks.
+### Branches are never deleted
+
+The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch that was later deleted. From Nov 29 no branch is deleted in any Tribes3-Modded repository, by agents or people. This section is the same in all five repositories.
+
+1. **The expected branches** in each repository are `main`, `test`, `production` and one developer branch `dev/<github-login>` per contributor with write access (lowercase login). Contributors with read access use the same naming in their own forks. Changes flow between them as described in "Shared branches are protected".
+2. **Work on your developer branch.** Don't create issue, feature, chore or maintenance branches, and don't stack PRs. A developer branch carries one review scope at a time. Before reusing it, check that its previous PR reached `test`, then fast-forward or merge current `test` into it.
+3. **Never delete a branch.** Don't use `git push --delete` or `-d`, `git push <remote> :<branch>`, `gh pr merge --delete-branch` or `-d`, a GitHub API ref delete, or the web UI's delete button.
+   - **Merged PRs:** GitHub's "Automatically delete head branches" is off in all five repositories.
+   - **Public repositories:** T3FrontEndClient and Tribes3MapTool have a "Keep every branch" ruleset (no deletion, no bypass).
+   - **Private repositories:** in T3BackEndServer, T3DevKit and T3ServerGroup, `tools/agent_commit_guard.py` blocks those commands for agents. People follow the rule by hand.
+4. **Any other branch is an accident to account for, not to remove.** Report it on T3BackEndServer#177 or the related issue with:
+   - its name and latest tip;
+   - its author;
+   - whether its commits reached `main`;
+   - any open PR using it.
+
+   Leave the branch in place.
+5. **At handoff,** record open PR links and blockers on the linked issue or PR. Branch accounting and issue closure follow their own completion checks.
 
 ## Harness parity
 
@@ -38,7 +90,7 @@ The T3BackEndServer repository holds the reference setup (shared skills, the age
 
 ## GitHub coordination
 
-- Before editing, check [active work in this repo](https://github.com/T24085/T3FrontEndClient/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22) and the [paired repo](https://github.com/T24085/T3BackEndServer/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22). Reuse the relevant issue or open one if needed. Coordinate overlapping work on the issue before editing the same area.
+- Before editing, check [active work in this repo](https://github.com/Tribes3-Modded/T3FrontEndClient/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22) and the [paired repo](https://github.com/Tribes3-Modded/T3BackEndServer/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22). Reuse the relevant issue or open one if needed. Coordinate overlapping work on the issue before editing the same area.
 - Claim the issue with the `in progress` label. Post the owner or agent identifier, scope, branch, and start date and time in Central Time. Link the paired issue for work that spans both repos.
 - Update the issue when the scope or status changes, when blocked, and at handoff. Include the branch, commit or PR, verification results, and what is still pending. Remove `in progress` when active work stops. Match the visibility of the repo when sharing details, and keep credentials out of issues.
 - When a tested fix is in a PR, apply `fix ready` and post a plain-language status such as **Fix ready, pending server deployment**. Link the PR, name the target server or client update feed, and state what passed and which symptoms still need verification.
@@ -89,7 +141,7 @@ Steps for any agent before committing:
 ## GitHub issues
 
 - When asked what is open, run `python tools/github_issues.py review` and summarise it in chat: urgent and security first, clusters with a likely shared cause, "(host + client)" issues that need both repositories, stale or unassigned issues, and two or three suggested next picks.
-- When working on an issue, run `python tools/github_issues.py start N` once. On a branch named `issue-N-short-name`, commits get a `Refs: #N` trailer from `.githooks/prepare-commit-msg`; on a developer branch, put `Refs #N` in the commit yourself. Post `python tools/github_issues.py update N --body "..."` at milestones (root cause, fix pushed, blocked, verification results), put `Fixes #N` or `Refs #N` in the pull request, and run `pause N` when stopping early.
+- When working on an issue, run `python tools/github_issues.py start N` once. Work on your `dev/<github-login>` branch and put `Refs #N` in each commit for the issue. Post `python tools/github_issues.py update N --body "..."` at milestones (root cause, fix pushed, blocked, verification results), put `Refs #N` in the pull request, never `Fixes #N` or `Closes #N`, and run `pause N` when stopping early.
 - Comments are public: no secrets, IP addresses, player details, configuration or native logs. Do not close, create or retitle issues unless the user asks.
 
 ## Keep the project and milestones current
@@ -101,7 +153,7 @@ Steps for any agent before committing:
    - add a dated line to its progress log (`python tools/project_milestones.py log M6 "..."`) saying what changed, on which branch or PR, and what was and was not verified;
    - tick an issue only when it is resolved and verified (`python tools/project_milestones.py issue N --done`), and add newly found issues to the right milestone;
    - change the status (`planned`, `in progress`, `blocked`, `done`) or the "Done when" list when they change. A milestone is `done` only when its "Done when" list is met; source checks never prove native gameplay, and a merge, push or Starter build is not a release.
-3. **Name the milestone in every commit** with a `Milestone: M6` trailer (`Milestone: M6, M8` for several, `Milestone: none` for work outside every milestone, such as a typo fix). The commit-msg hook rejects commits without it; on an `issue-N-...` branch `.githooks/prepare-commit-msg` adds it when issue N is listed in a milestone.
+3. **Name the milestone in every commit** with a `Milestone: M6` trailer (`Milestone: M6, M8` for several, `Milestone: none` for work outside every milestone, such as a typo fix). The commit-msg hook rejects commits without it. Work on your `dev/<github-login>` branch and put `Refs: #N` in each commit for the issue when one applies.
 4. **Update the issues too, when there are any.** The milestone file's issue line and the issue itself are updated together, and every open issue belongs to exactly one milestone. Run `python tools/project_milestones.py audit` to find open issues in no milestone and ticks that disagree with GitHub.
 5. **New work, new milestone.** When work fits no milestone, add `project/milestones/M<next>-short-name.md` in the same shape and a row to the table in `project/README.md`, and say so to the user. If the backend has the same kind of work, use its milestone ID instead.
 

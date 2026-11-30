@@ -31,7 +31,7 @@ from community_transport import (
 )
 from community_maps import BY_ID, options, read_options, LEGACY_MAPS
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from map_sync_contract import CATALOG_VERSION, SESSION_VERSION, valid_sha
+from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
 
 def normalize_lobby_code(value):
@@ -282,6 +282,17 @@ class PhoenixBackdrop:
 
 
 def starter_version(package=ROOT):
+    # A versioned release names itself by its release (T3BackEndServer#190): test releases are the dev
+    # pre-releases on GitHub, so players see which environment this Starter belongs to.
+    try:
+        from code_sets import running_release
+        release = running_release(package)
+    except ImportError:
+        release = None
+    if release is not None:  # short enough for the sidebar (#170): about 29 characters show
+        if release['channel'] == 'test':
+            return f'Dev build {release["version"]}'
+        return f'Release {release["version"]}'
     try:
         manifest = json.loads((package / 'package-manifest.json').read_bytes())
         if isinstance(manifest, dict):
@@ -998,6 +1009,95 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
+    def check_for_newer_release(self):
+        """Ask GitHub once per start whether this Starter's channel has a newer release (T3BackEndServer#205)."""
+        def work():
+            from release_installs import startup_offer
+            try:
+                return startup_offer(ROOT)
+            except Exception as exc:  # offline or GitHub unavailable: keep playing on this release
+                print('Release check skipped:', exc)
+                return None
+
+        def found(offer):
+            if not offer or self.closing:
+                return
+            from release_contract import parse_tag
+            from release_installs import STABLE
+            tag, channel = offer
+            self.release_needed = STABLE if channel == 'stable' else tag
+            self.offer_release_switch(f'A newer {channel} release ({parse_tag(tag)[1]}) is available.')
+
+        self.run_async(work, found, background=True)
+
+    def offer_desktop_shortcut(self):
+        """Ask once per install to put a Phoenix Rising shortcut with the v3 icon on the desktop (#166)."""
+        try:
+            import starter_shortcut as shortcut
+        except ImportError:
+            return  # a package from before releases
+        profile = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter'
+        try:
+            desktop = shortcut.desktop_folder()
+            if self.closing or not shortcut.should_offer(ROOT, profile, desktop):
+                return
+            answer = messagebox.askyesno('Phoenix Rising', 'Create a Phoenix Rising shortcut on your desktop?',
+                                         parent=self.root)
+            shortcut.remember(ROOT, profile, answer)
+            if answer:
+                shortcut.create(ROOT, desktop)
+        except Exception as exc:  # never in the way of playing
+            print('Desktop shortcut skipped:', exc)
+
+    def offer_release_switch(self, mismatch):
+        """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
+        needed = getattr(self, 'release_needed', None)
+        if not needed or self.closing or getattr(self, 'release_offered', None) == needed:
+            return
+        self.release_offered = needed
+        if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
+                                   'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+            return
+
+        from release_installs import STABLE
+        from release_contract import parse_tag
+        parsed = parse_tag(needed) if needed != STABLE else None
+        name = f'{parsed[0]} {parsed[1]}' if parsed else 'the newest stable release'
+        # #172: the download runs on a worker thread; it only records progress here, and this window reads it.
+        state = {'done': 0, 'total': None, 'finished': False}
+
+        def report(done, total):
+            state.update(done=done, total=total)
+
+        def work():
+            from release_installs import switch_release
+            try:
+                return switch_release(ROOT, needed, progress=report)
+            finally:
+                state['finished'] = True
+
+        def show():
+            if self.closing or state['finished']:
+                return
+            total = state['total']
+            if total is None:
+                self.status.set(f'Checking which files you already have for {name}…')
+            elif total == 0:
+                self.status.set(f'All files for {name} are already here. Preparing it…')
+            else:
+                self.status.set(f'Downloading {name}: {state["done"]} of {total} files…')
+            self.root.after(500, show)
+
+        def switched(folder):
+            from release_installs import launch_install
+            self.status.set(f'Starting {name}…')
+            launch_install(folder)
+            self.close()
+
+        self.status.set(f'Preparing {name}…')
+        self.root.after(500, show)
+        self.run_async(work, switched)
+
     def run_async(self, work, success, *, background=False):
         if self.closing:
             return False
@@ -1172,14 +1272,22 @@ class Desktop:
         self.caps = caps
         self.capabilities_loaded = True
         if self.map_sync is not None:
-            self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'))
+            self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
+                                content_store=caps.get(CONTENT_STORE_CAPABILITY))
             if self.map_sync.session_enabled and self.maps_panel is not None:
                 if self.map_index_rows is None and caps.get('maps'):
                     self.render_map_rows([
                         dict(row, state='Checking…', removable=False) for row in caps['maps']
                     ])
                 self.refresh_maps()
-        self.status.set('Community service connected.')
+        # T3BackEndServer#190: the server names the client release it needs; switching code sets comes next.
+        from code_sets import describe, needed_code_set, running_release, server_release
+        running, announced = running_release(ROOT), server_release(caps)
+        self.release_needed = needed_code_set(running, announced)
+        mismatch = describe(running, announced)
+        self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
+        if mismatch:
+            self.root.after(200, lambda: self.offer_release_switch(mismatch))
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
@@ -2871,6 +2979,7 @@ def main(*, ssl_context=None, on_ready=None):
         root.update_idletasks()
         on_ready()
     root.after_idle(gui.show_connection_info_once)
+    root.after(3000, gui.check_for_newer_release)  # updates come from GitHub, never from a game server
     root.after_idle(gui.offer_windows_retail_import, selected_workspace)
     root.mainloop()
 
