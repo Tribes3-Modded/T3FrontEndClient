@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-11-29
+- Updated: 2026-11-30
 - Target: not set
 - Repos: client, backend
 
@@ -21,6 +21,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
+- [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
 
 ## Progress log
 
@@ -35,3 +36,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-11-29: Release trust is GitHub only (DeadManWalking, T3BackEndServer#204): starter-install.json is plain JSON fetched only from the GitHub release (redirects limited to GitHub hosts) and pins the client manifest hash; no signing key. Store downloads now wait out 429/503 (r2.dev rate-limits: 58 refusals in ~4,500 requests during a check) instead of counting them as misses. 439 tests pass.
 - 2026-11-29: Server group without a coordinator (T3BackEndServer#205, dev/aoakeley): player_identity.py and server_group.py plus servers/server-group.json shared with the backend; group_connect.py loads the built-in list, refreshes it from Cloudflare and keeps the last good copy, and logs players in to listed servers by key. The Direct Starter joins Atlanta by key first and falls back to the invitation and GameServer01; the server picker lists the group and logs in by key, falling back to a coordinator ticket for servers not yet updated. build_desktop_client.py now ships the release and server-group modules (phase 3/4 modules were missing: a built Starter would have failed on connect), guarded by a test. 441 tests pass.
 - 2026-11-29: Starter checks GitHub for updates at startup (T3BackEndServer#205): three seconds after opening, the launcher asks the public client repo for the newest release of its channel (stable via the latest-release link, test via the releases list) and offers once to switch through the side-by-side installer; offline or GitHub down, it keeps playing on its release. 442 tests pass.
+- 2026-11-30: Full Starter release (#151): Panda built r107 from main af93b13 (14 Windows / 19 Linux maps bundled, untagged, rendered test pending). The release contract was posted on #151 and T3BackEndServer#190: build from test as test-v2026.11.30.001 with starter-install.json, no bundled maps, the v3 icons (#159) and the server-group/release modules; the signed r107/r38 feed update may ship separately but must not carry test code. A local test-branch client copy played on GameServer01: converted-T2 interiors switch to emergency lighting and back.
