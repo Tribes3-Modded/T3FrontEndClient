@@ -12,7 +12,7 @@ os.environ['TCL_LIBRARY'] = str(root/'python/tcl/tcl8.6')
 os.environ['TK_LIBRARY'] = str(root/'python/tcl/tk8.6')
 log = Path(os.environ.get('LOCALAPPDATA') or Path.home())/'Tribes3DirectStarter/launcher.log'
 try:
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('TribesRivals.ClanWars.CommunityMod')
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('PhoenixRising.Starter')
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open('a', encoding='utf-8', buffering=1) as stream:
         sys.stdout = sys.stderr = stream
@@ -35,4 +35,4 @@ try:
             raise
 except Exception as exc:
     ctypes.windll.user32.MessageBoxW(None, str(exc)+'\n\nLog: '+str(log),
-                                   'Tribes Rivals: Clan Wars (community mod)', 0x10)
+                                   'Phoenix Rising', 0x10)

@@ -130,8 +130,20 @@ class BuildClientRelease(unittest.TestCase):
             names = bundle.namelist()
         self.assertNotIn('Phoenix Rising.exe', names)
         # A release ZIP's root holds only the opener; everything else is in Client Files/.
-        self.assertEqual({n for n in names if '/' not in n}, {'Start Clan Wars.bat'})
+        self.assertEqual({n for n in names if '/' not in n}, {'Start Phoenix Rising.bat'})
         self.assertTrue(all(n.startswith('Client Files/') for n in names if '/' in n))
+
+    def test_release_is_branded_phoenix_rising(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        with zipfile.ZipFile(self.top / 'out' / 'Phoenix-Rising-Starter-Windows.zip') as bundle:
+            opener = bundle.read('Start Phoenix Rising.bat')
+            self.assertNotIn('Start Clan Wars.bat', bundle.namelist())
+        self.assertIn(b'clan_wars_windows.pyw', opener)  # still starts the Direct Starter entry
+        branding = (tree / 'clan_wars.py').read_text(encoding='utf-8')
+        self.assertIn('Phoenix Rising', branding)
+        self.assertNotIn('clan-wars.png', branding)  # the v3 icon is no longer overridden
+        self.assertIn(b'PhoenixRising.Starter', (tree / 'clan_wars_windows.pyw').read_bytes())
 
     def test_record_and_manifest_install_with_the_release_installer(self):
         self.build()
@@ -157,9 +169,9 @@ class BuildClientRelease(unittest.TestCase):
         archive = out / 'Phoenix-Rising-Starter-Windows.zip'
         with zipfile.ZipFile(archive) as bundle:
             names = set(bundle.namelist())
-        self.assertTrue({'Start Clan Wars.bat', 'Phoenix Rising.exe', 'Client Files/RELEASE.json'} <= names)
+        self.assertTrue({'Start Phoenix Rising.bat', 'Phoenix Rising.exe', 'Client Files/RELEASE.json'} <= names)
         # Only the opener (and the launcher when asked for) in the root; everything else in Client Files/.
-        self.assertEqual({n for n in names if '/' not in n}, {'Start Clan Wars.bat', 'Phoenix Rising.exe'})
+        self.assertEqual({n for n in names if '/' not in n}, {'Start Phoenix Rising.bat', 'Phoenix Rising.exe'})
         self.assertFalse(any(n.startswith('Client Files/content/') for n in names))
         self.assertNotIn(b'\r', (out / 'SHA256SUMS.txt').read_bytes())  # Linux sha256sum -c (T3BackEndServer#216)
         sums = (out / 'SHA256SUMS.txt').read_text()
