@@ -83,7 +83,7 @@ class WeaponPickerTest(unittest.TestCase):
         reopened = ArmorPanel(tk, desktop, lobby, weapon_state=state, weapon_viewport=lambda _: viewport)
         reopened.sections.select(reopened.weapons.panel)
         reopened.open()
-        self.assertEqual(reopened.weapons.model_directory, self.library/'models')
+        self.assertTrue(reopened.weapons.model_directory.samefile(self.library/'models'))
 
         self.assertEqual(reopened.weapons.saved_loadout, {'loadout': 527, 'slots': {'1': 1}})
         reopened.weapons.clear_equip_button.invoke()
