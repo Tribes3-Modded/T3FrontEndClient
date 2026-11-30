@@ -53,7 +53,7 @@ def starter(tag, code=b'print("hello")'):
 class ReleaseInstalls(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.top = Path(self.temp.name)
+        self.top = Path(self.temp.name).resolve()  # CI temp paths are 8.3 short names; installs resolve
         self.base = self.top / 'Client Files'
         self.base.mkdir()
         self.store = FakeStore()
