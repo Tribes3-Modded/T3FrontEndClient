@@ -178,12 +178,14 @@ def main():
         previous = decode_index(raw, channel=args.channel, now=issued)
         paths.update(previous['files'])
         revision = previous['revision'] + 1
-    projectile_dependencies = {'client.py', 'community_game.py', 'community_transport.py',
-                               'desktop_launcher.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua'}
+    match_runtime_dependencies = {'client.py', 'community_game.py', 'community_transport.py',
+                                  'desktop_launcher.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua'}
     if args.channel in (DIRECT_CHANNEL, LINUX_CHANNEL):
-        projectile_dependencies.add('direct_client.py')
-    if paths & projectile_dependencies:
-        paths.update(projectile_dependencies)
+        match_runtime_dependencies.add('direct_client.py')
+    if linux:
+        match_runtime_dependencies.update(('ubuntu_starter.py', 'ubuntu_join_worker.py'))
+    if paths & match_runtime_dependencies:
+        paths.update(match_runtime_dependencies)
     if paths & {'client.py', 'lua/client.lua'}:
         paths.update(('client.py', 'lua/client.lua'))
     if not paths or not paths <= UPDATE_CHANNELS[args.channel][1]:
