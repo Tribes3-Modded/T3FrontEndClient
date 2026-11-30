@@ -120,3 +120,20 @@ music.
 The signed Windows Direct feed can also resolve the legacy MP3 tracks by
 their existing SHA-256 addresses. The signed builder embeds their addresses
 and the player code, and updates the Python entry and Lua template together.
+
+## Light Spinfusor skin library
+
+Windows Direct Starter can equip a first-person Light Spinfusor finish from the
+private weapon library. Open **Armor → Weapons**, select **Open weapon library**
+and choose the folder containing `catalog.json`, `models/`, and `skins/`.
+Choose a skin under **Light Spinfusor → First person** and select **Equip for
+next match**. Selecting the retail Light Spinfusor again clears the skin.
+
+For a complete local test package, place the same private library at
+`weapon-library/` in the Windows Direct Starter package directory. The signed
+updates deliver the picker and runtime code. Keep the preview meshes and the
+cooked companion files out of source control. The client verifies the entire
+cook against the pinned digest, stages the matching material folder only into
+the owned game session, then removes it after the game stops. Missing or changed
+files fall back to the stock finish. Other players keep their own view of the
+weapon. The first-person ammo display continues to use the retail material.

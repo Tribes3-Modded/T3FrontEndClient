@@ -3524,6 +3524,87 @@ local starterWeaponLoadout = (function()
     end
 end)()
 
+
+local starterWeaponSkin=(function()
+    local path='/Game/Community/WeaponSkinsLocal/'
+    local light='SkeletalMesh /Game/Weapons/LightSpinfusor/1p/SK_LightSpinfusor_1p.SK_LightSpinfusor_1p'
+    local partNames={[0]='MI_Body',[2]='MI_Chamber'}
+    local slots={0,2}
+    local mesh, materials, failed
+
+    local function load_material(skin, part)
+        local assetPath=path..skin..'/'..part..'.'..part
+        local material=StaticFindObject(assetPath)
+        if not valid(material) then
+            -- These loose packages are absent from the retail asset registry.
+            local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                             'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+            material=lib:LoadAsset_Blocking(lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(assetPath)))
+        end
+        assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..assetPath,
+               'weapon_skin_material_unavailable')
+        return material
+    end
+
+    local function clear(gun)
+        for _, index in ipairs(slots) do
+            if index < gun:GetNumMaterials() and same_object(gun:GetMaterial(index),materials[index]) then
+                gun:SetMaterial(index,nil)
+            end
+        end
+    end
+
+    return function(pc, skin)
+        if not skin or failed then return end
+        local ok, err=pcall(function()
+            local gun=valid(pc.Pawn) and pc.Pawn.FP_Gun or nil
+            if not valid(gun) or not valid(gun.SkeletalMesh) then return end
+            if gun.SkeletalMesh:GetFullName()~=light then
+                if same_object(mesh,gun) then clear(gun) end
+                mesh=nil
+                return
+            end
+            if not materials or not valid(materials[0]) or not valid(materials[2]) then
+                signature('/Script/Engine.PrimitiveComponent:SetMaterial',
+                          {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+                materials={}
+                for _, index in ipairs(slots) do
+                    materials[index]=load_material(skin,partNames[index])
+                end
+            end
+            assert(gun:GetNumMaterials()==3,'weapon_skin_slot_layout_changed')
+            local old={}
+            for _, index in ipairs(slots) do
+                local current=gun:GetMaterial(index)
+                if not same_object(current,materials[index]) then old[index]=current end
+            end
+            if next(old)==nil then return end
+            local applied,why=pcall(function()
+                for _, index in ipairs(slots) do
+                    if old[index] then
+                        gun:SetMaterial(index,materials[index])
+                        assert(same_object(gun:GetMaterial(index),materials[index]),'weapon_skin_readback_failed')
+                    end
+                end
+            end)
+            if not applied then
+                for index, original in pairs(old) do
+                    pcall(function() gun:SetMaterial(index,original) end)
+                end
+                error(why)
+            end
+            mesh=gun
+            report('WEAPON_SKIN_APPLIED|skin='..skin..'|mesh=FP_Gun')
+        end)
+        if not ok then
+            failed=true
+            report('WEAPON_SKIN_UNAVAILABLE|'..tostring(err):sub(1,200))
+        end
+    end
+end)()
+
+local starterWeaponSkinChoice = nil -- Starter weapon skin
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -3568,6 +3649,7 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
+    if pawnReady then starterWeaponSkin(pc,starterWeaponSkinChoice) end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()

@@ -27,7 +27,8 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
                                  validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
-from player_profile import WEAPON_LOADOUT_FILE, load_weapon_loadout
+from player_profile import (WEAPON_LOADOUT_FILE, WEAPON_SKINS, has_weapon_skin, load_weapon_loadout,
+                            weapon_library_directories)
 from dynamic_destination import DIRECT_BRIDGE_POLICY
 
 ROOT=pathlib.Path(__file__).resolve().parent
@@ -952,10 +953,11 @@ class WeaponLibraryPanel:
         self.tk_error = tk.TclError
         self.catalog = None
         self.model_directory = None
+        self.library_directory = None
         self.viewport = None
         fields = []
         self.panel = tk.Frame(parent, bg=BG)
-        desktop.label(self.panel, 'Browse models and choose retail weapons for your next match.', color=MUTED).pack(
+        desktop.label(self.panel, 'Browse weapons and choose a loadout for your next match.', color=MUTED).pack(
             anchor='w', pady=(8, 8))
         row = tk.Frame(self.panel, bg=BG)
         row.pack(fill='x')
@@ -1000,19 +1002,7 @@ class WeaponLibraryPanel:
     def open(self):
         if self.catalog is not None:
             return
-        directories = []
-        if self.preference is not None:
-            try:
-                data = read_json(self.preference, 4096)
-                saved = data.get('directory') if isinstance(data, dict) else None
-                if isinstance(saved, str) and pathlib.Path(saved).is_absolute():
-                    directories.append(pathlib.Path(saved))
-            except (OSError, ValueError, RecursionError):
-                pass
-            directories.append(self.state / 'weapon-library')
-        if self.directory is not None:
-            directories.append(self.directory)
-        for directory in dict.fromkeys(directories):
+        for directory in weapon_library_directories(self.state, self.directory):
             try:
                 self.set_catalog(load_weapon_library(directory), directory)
                 return
@@ -1041,6 +1031,7 @@ class WeaponLibraryPanel:
 
     def set_catalog(self, catalog, directory):
         self.catalog = catalog
+        self.library_directory = directory
         self.model_directory = directory / 'models' if directory is not None else None
         self.status.set('')
         self.set_options(self.weapon, sorted(set(WEAPON_FAMILIES) | catalog.keys() | WEAPON_EQUIP_OPTIONS.keys(), key=str.casefold))
@@ -1063,11 +1054,20 @@ class WeaponLibraryPanel:
             variants, key=lambda name: (variants[name] is None, name != self.weapon.get(), name.casefold())))
         self.show_model()
 
+    def selected_skin(self):
+        label = self.variant.get()
+        if (os.name != 'nt' or self.weapon.get() != 'Light Spinfusor'
+                or self.view.get() != 'First person' or not label.endswith(' (Custom)')):
+            return None
+        skin = WEAPON_SKINS.get(label.removesuffix(' (Custom)'))
+        return skin if has_weapon_skin(self.library_directory, skin) else None
+
     def update_equip(self):
         family = self.weapon.get()
         variant = self.variant.get()
         custom = variant.endswith(' (Custom)')
-        options = {} if custom else WEAPON_EQUIP_OPTIONS.get(family, {})
+        skin = self.selected_skin()
+        options = {} if custom and skin is None else WEAPON_EQUIP_OPTIONS.get(family, {})
         self.set_options(self.equip_slot, list(options))
         self.equip_button.configure(state='normal' if self.state is not None and options else 'disabled')
         active = self.saved_loadout
@@ -1076,11 +1076,17 @@ class WeaponLibraryPanel:
             selected = {(active['loadout'], int(slot), item) for slot, item in active['slots'].items()}
             names = [name for name, destinations in WEAPON_EQUIP_OPTIONS.items()
                      if selected.intersection(destinations.values())]
+            if active.get('skin'):
+                skin_name = next(name for name, key in WEAPON_SKINS.items() if key == active['skin'])
+                names = [f'{name} – {skin_name}' if name == 'Light Spinfusor' else name for name in names]
             summary = 'Next match: ' + ', '.join(names) if names else 'Weapon choices saved for next match.'
         else:
             summary = ''
-        if custom:
-            message = 'Custom skin preview. Select a retail variant to equip the weapon.'
+        if skin:
+            message = 'First-person finish on this client.'
+        elif custom:
+            message = ('This skin requires the cooked files in your weapon library.' if os.name == 'nt'
+                       else 'In-match custom skins are available in Windows Starter.')
         elif not options:
             message = 'No retail loadout slot is available for this weapon.'
         else:
@@ -1094,12 +1100,18 @@ class WeaponLibraryPanel:
     def save_equip(self):
         options = WEAPON_EQUIP_OPTIONS.get(self.weapon.get(), {})
         destination = options.get(self.equip_slot.get())
-        if self.equip_preference is None or destination is None or self.variant.get().endswith(' (Custom)'):
+        skin = self.selected_skin()
+        if self.equip_preference is None or destination is None or (skin is None and self.variant.get().endswith(' (Custom)')):
             return
         loadout, slot, item = destination
         slots = dict(self.saved_loadout['slots']) if self.saved_loadout.get('loadout') == loadout else {}
         slots[str(slot)] = item
-        self.write_equip({'loadout': loadout, 'slots': slots})
+        choice = {'loadout': loadout, 'slots': slots}
+        if slot != 1 and loadout == self.saved_loadout.get('loadout'):
+            skin = self.saved_loadout.get('skin')
+        if skin:
+            choice['skin'] = skin
+        self.write_equip(choice)
 
     def clear_equip(self):
         if self.equip_preference is not None:

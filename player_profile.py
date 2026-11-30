@@ -7,6 +7,7 @@ profile; an existing profile always wins and is never reimported automatically.
 Canonical baseline: Worldbuilding-20261102-r1/player_profile.py,
 SHA256 a21985a96b4f58b05835fc3d9ca4f8365d6fa54a70fff64e31bc91e28c713b9a.
 """
+from contextlib import contextmanager
 import ctypes
 import errno
 import hashlib
@@ -15,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
 import uuid
 
 
@@ -42,18 +44,36 @@ RETAIL_GAME_SECTIONS = ('/Script/Valhalla.ValGameUserSettings', 'ScalabilityGrou
 
 
 WEAPON_LOADOUT_FILE = 'weapon-loadout.json'
+WEAPON_SKINS = {
+    'Annaberries': 'Annaberries',
+    'Annaberries Deep Purple': 'Annaberries_Deep_Purple',
+    'Blood Eagle': 'Blood_Eagle',
+    'Moo Cow': 'Moo_Cow',
+    'Moo Cow Full Wrap': 'Moo_Cow_Full_Wrap',
+    'PandaMonium': 'PandaMonium',
+    'PandaMonium - Gilded Fang': 'PandaMonium_Gilded_Fang',
+    'PandaMonium Wild': 'PandaMonium_Wild',
+}
+WEAPON_SKIN_PACK_SHA256 = '61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023'
 
 
 def validated_weapon_loadout(value):
     """Accept only a bounded Starter choice for one native class and its weapon slots."""
-    if not isinstance(value, dict) or set(value) != {'loadout', 'slots'}:
+    if not isinstance(value, dict) or set(value) not in ({'loadout', 'slots'}, {'loadout', 'slots', 'skin'}):
         raise ValueError('Invalid weapon loadout.')
     loadout, slots = value['loadout'], value['slots']
     if (type(loadout) is not int or not 1 <= loadout < 2**31
             or not isinstance(slots, dict) or not slots or set(slots) - {'1', '2', '3'}
             or any(type(item) is not int or not 1 <= item < 2**31 for item in slots.values())):
         raise ValueError('Invalid weapon loadout.')
-    return {'loadout': loadout, 'slots': dict(slots)}
+    choice = {'loadout': loadout, 'slots': dict(slots)}
+    if 'skin' in value:
+        skin = value['skin']
+        if (not isinstance(skin, str) or skin not in WEAPON_SKINS.values()
+                or loadout != 527 or slots.get('1') != 1):
+            raise ValueError('A custom skin requires the Light Spinfusor in the starting loadout.')
+        choice['skin'] = skin
+    return choice
 
 
 def load_weapon_loadout(path):
@@ -68,6 +88,91 @@ def load_weapon_loadout(path):
     except (OSError, ValueError, RecursionError):
         return {}
 
+
+
+def weapon_library_directories(state, default):
+    directories = []
+    if state is not None:
+        try:
+            with (state / 'weapon-library.json').open('rb') as stream:
+                raw = stream.read(4097)
+            data = json.loads(raw) if len(raw) <= 4096 else None
+            saved = data.get('directory') if isinstance(data, dict) else None
+            if isinstance(saved, str) and Path(saved).is_absolute():
+                directories.append(Path(saved))
+        except (OSError, ValueError, RecursionError):
+            pass
+        directories.append(state / 'weapon-library')
+    if default is not None:
+        directories.append(default)
+    return list(dict.fromkeys(directories))
+
+
+def has_weapon_skin(directory, skin):
+    return (directory is not None and skin in WEAPON_SKINS.values()
+            and (directory / 'skins' / skin / 'MI_Body.uasset').is_file()
+            and (directory / 'skins' / skin / 'MI_Chamber.uasset').is_file())
+
+
+def _copy_weapon_skin_pack(source, destination):
+    # Hash the exact bytes we stage. The signed source pins the entire cook inventory.
+    source = source.resolve(strict=True)
+    folders = set(WEAPON_SKINS.values())
+    entries = []
+    total = 0
+    for directory in ('', *sorted(folders)):
+        folder = source / directory
+        if folder.resolve(strict=True) != folder:
+            raise ValueError('Weapon skin folder is a link.')
+        for file in folder.iterdir():
+            if not directory and file.name in folders:
+                continue
+            if (len(entries) >= 164 or not file.is_file() or file.resolve(strict=True) != file
+                    or re.fullmatch(r'[A-Za-z0-9_]+\.(uasset|uexp|ubulk)', file.name) is None):
+                raise ValueError('Unexpected weapon skin pack member.')
+            with file.open('rb') as stream:
+                data = stream.read(16 * 1024 * 1024 + 1)
+            total += len(data)
+            if len(data) > 16 * 1024 * 1024 or total > 120 * 1024 * 1024:
+                raise ValueError('Weapon skin pack exceeds its size limit.')
+            target = destination / directory / file.name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(data)
+            entries.append([file.relative_to(source).as_posix(), hashlib.sha256(data).hexdigest()])
+    digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
+    if len(entries) != 164 or digest != WEAPON_SKIN_PACK_SHA256:
+        raise ValueError('Weapon skin pack does not match the verified Windows cook.')
+
+
+@contextmanager
+def staged_weapon_skin(library, game):
+    content = game / 'Topaz/Content'
+    if content.resolve(strict=True) != content:
+        raise ValueError('Weapon skins require an owned game content directory.')
+    parent = content / 'Community'
+    parent_existed = parent.exists()
+    parent.mkdir(exist_ok=True)
+    if parent.resolve(strict=True) != parent:
+        raise ValueError('Weapon skin namespace is a link.')
+    target = parent / 'WeaponSkinsLocal'
+    try:
+        if os.path.lexists(target):
+            raise ValueError('Weapon skin namespace is already occupied.')
+        with TemporaryDirectory(prefix='.starter-skins-', dir=parent) as temporary:
+            candidate = Path(temporary) / target.name
+            candidate.mkdir()
+            _copy_weapon_skin_pack(Path(library) / 'skins', candidate)
+            candidate.rename(target)
+            try:
+                yield
+            finally:
+                target.rename(candidate)
+    finally:
+        if not parent_existed:
+            try:
+                parent.rmdir()
+            except OSError:
+                pass
 
 
 def user_profile_root():

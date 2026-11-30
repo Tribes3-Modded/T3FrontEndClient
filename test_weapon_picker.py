@@ -1,5 +1,6 @@
 """Exercise the canonical Armor and Weapons picker with a local fixture library."""
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -29,6 +30,7 @@ class WeaponPickerTest(unittest.TestCase):
             'format': 1,
             'weapons': {'Light Spinfusor': {'First person': {
                 'Custom': self.model_file, 'Light Spinfusor': self.model_file,
+                'PandaMonium - Gilded Fang (Custom)': self.model_file,
                 'Missing': None}}}
         }), encoding='utf-8')
         model = struct.pack('<4sI', b'T3M1', 3) + b'\0'*(3*struct.calcsize('<10f'))
@@ -63,7 +65,7 @@ class WeaponPickerTest(unittest.TestCase):
         with patch('tkinter.filedialog.askdirectory', return_value=str(self.library)):
             chooser.browse_library()
         self.assertEqual(chooser.view.get(), 'First person')
-        self.assertEqual(chooser.variant['values'], ('Light Spinfusor', 'Custom', 'Missing'))
+        self.assertEqual(chooser.variant['values'], ('Light Spinfusor', 'Custom', 'PandaMonium - Gilded Fang (Custom)', 'Missing'))
         self.assertEqual(viewport.show.call_args.args[0].count, 3)
         self.assertIn('Geometry preview', chooser.caption.get())
 
@@ -86,7 +88,30 @@ class WeaponPickerTest(unittest.TestCase):
         self.assertTrue(reopened.weapons.model_directory.samefile(self.library/'models'))
 
         self.assertEqual(reopened.weapons.saved_loadout, {'loadout': 527, 'slots': {'1': 1}})
-        reopened.weapons.clear_equip_button.invoke()
+        selection = reopened.weapons
+        selection.weapon.set('Light Spinfusor')
+        selection.choose_weapon()
+        selection.variant.set('PandaMonium - Gilded Fang (Custom)')
+        selection.update_equip()
+        self.assertEqual(str(selection.equip_button['state']), 'disabled')
+        material = self.library/'skins'/'PandaMonium_Gilded_Fang'
+        material.mkdir(parents=True)
+        for part in ('Body', 'Chamber'):
+            (material/f'MI_{part}.uasset').touch()
+        selection.update_equip()
+        if os.name != 'nt':
+            self.assertEqual(str(selection.equip_button['state']), 'disabled')
+            return
+        self.assertEqual(str(selection.equip_button['state']), 'normal')
+        selection.equip_button.invoke()
+        self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()),
+                         {'loadout': 527, 'slots': {'1': 1}, 'skin': 'PandaMonium_Gilded_Fang'})
+        self.assertIn('Gilded Fang', selection.equip_status.get())
+        selection.variant.set('Light Spinfusor')
+        selection.update_equip()
+        selection.equip_button.invoke()
+        self.assertNotIn('skin', json.loads((state/'weapon-loadout.json').read_bytes()))
+        selection.clear_equip_button.invoke()
         self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()), {})
         self.assertFalse(lobby.armor_suits.called)
         reopened.sections.select(0)

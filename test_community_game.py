@@ -342,6 +342,30 @@ class CommunityGameTest(unittest.TestCase):
         self.game.wait(5)
         self.assertEqual(json.loads(argv[argv.index('--weapon-loadout')+1]), choice)
 
+    def test_custom_skin_reaches_the_owned_player_client_when_its_library_is_available(self):
+        state = self.game.workspace/'starter-state'
+        self.game.weapon_state = state
+        library = self.game.package/'weapon-library'
+        skin = 'PandaMonium_Gilded_Fang'
+        materials = library/'skins'/skin
+        materials.mkdir(parents=True)
+        state.mkdir()
+        choice = {'loadout': 527, 'slots': {'1': 1}, 'skin': skin}
+        (state/'weapon-loadout.json').write_text(json.dumps(choice), encoding='utf-8')
+        for part in ('Body', 'Chamber'):
+            (materials/f'MI_{part}.uasset').touch()
+        argv = []
+
+        def owner(command, *args, **kwargs):
+            argv.extend(command)
+            return {'status': 'cancelled_by_owner_request', 'job_active_processes_after_cleanup': 0}
+
+        self.game.owner.run_owned_job = owner
+        self.game.start()
+        self.game.wait(5)
+        self.assertEqual(json.loads(argv[argv.index('--weapon-loadout')+1]), choice)
+        self.assertEqual(Path(argv[argv.index('--weapon-library')+1]), library)
+
     def test_lobby_boundary_warning_off_reaches_the_game_client(self):
         import json
         (self.game.package/'package-manifest.json').write_text(json.dumps({'startup_contract':'verified-child-map-v1'}))

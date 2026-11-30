@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from client_entry import apply_weapon_loadout
-from player_profile import load_weapon_loadout, validated_weapon_loadout
+from player_profile import load_weapon_loadout, staged_weapon_skin, validated_weapon_loadout
 
 
 class WeaponLoadoutTest(unittest.TestCase):
@@ -25,6 +25,35 @@ class WeaponLoadoutTest(unittest.TestCase):
                     validated_weapon_loadout(invalid)
             path.write_bytes(b'{'*1025)
             self.assertEqual(load_weapon_loadout(path), {})
+
+    def test_skin_is_bound_only_to_the_native_light_spinfusor(self):
+        source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf8')
+        choice = {'loadout': 527, 'slots': {'1': 1}, 'skin': 'PandaMonium_Gilded_Fang'}
+        self.assertEqual(validated_weapon_loadout(choice), choice)
+        bound = apply_weapon_loadout(source, choice)
+        self.assertIn('local starterWeaponSkinChoice = "PandaMonium_Gilded_Fang"', bound)
+        self.assertIn('local choice = {["loadout"]=527,["slots"]={["1"]=1}}', bound)
+        self.assertIn('local starterWeaponSkinChoice = nil', apply_weapon_loadout(
+            source, {'loadout': 527, 'slots': {'1': 1}}))
+        for selection in (dict(choice, loadout=531), dict(choice, slots={'1': 3}),
+                          dict(choice, skin='../../untrusted')):
+            with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, 'requires the Light Spinfusor'):
+                validated_weapon_loadout(selection)
+
+    def test_unverified_skin_pack_never_mounts_in_the_prepared_game(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            game = root/'game'
+            content = game/'Topaz/Content'
+            content.mkdir(parents=True)
+            library = root/'library'
+            skin = library/'skins'/'PandaMonium_Gilded_Fang'
+            skin.mkdir(parents=True)
+            (skin/'MI_Body.uasset').write_bytes(b'unverified')
+            with self.assertRaises((OSError, ValueError)):
+                with staged_weapon_skin(library, game):
+                    self.fail('The unverified pack mounted.')
+            self.assertEqual(list(content.iterdir()), [])
 
     def test_binds_only_native_inventory_items_and_then_selects_the_loadout(self):
         from lupa import LuaRuntime
