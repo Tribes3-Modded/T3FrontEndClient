@@ -998,6 +998,29 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
+    def offer_release_switch(self, mismatch):
+        """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
+        needed = getattr(self, 'release_needed', None)
+        if not needed or self.closing or getattr(self, 'release_offered', None) == needed:
+            return
+        self.release_offered = needed
+        if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
+                                   'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+            return
+
+        def work():
+            from release_installs import switch_release
+            from starter_update_signing import verify
+            return switch_release(ROOT, needed, verifier=verify)
+
+        def switched(folder):
+            from release_installs import launch_install
+            launch_install(folder)
+            self.close()
+
+        self.status.set("Downloading this server's release…")
+        self.run_async(work, switched)
+
     def run_async(self, work, success, *, background=False):
         if self.closing:
             return False
@@ -1186,6 +1209,8 @@ class Desktop:
         self.release_needed = needed_code_set(running, announced)
         mismatch = describe(running, announced)
         self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
+        if mismatch:
+            self.root.after(200, lambda: self.offer_release_switch(mismatch))
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:

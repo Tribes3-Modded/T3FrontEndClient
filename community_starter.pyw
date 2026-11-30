@@ -12,6 +12,25 @@ def show_error(message):
     ctypes.windll.user32.MessageBoxW(None, message, 'TRIBES 3 Community Starter', 0x10)
 
 
+def start_selected_release(root):
+    """Start the release the player switched to, if any (T3BackEndServer#190). True when it was started.
+
+    Only the base Starter chooses; a Starter inside releases/ never redirects. Any problem with the release
+    store falls back to running this Starter, so a damaged releases/ folder can never lock a player out.
+    """
+    try:
+        from release_installs import chosen_install, launch_install
+        folder = chosen_install(root)
+        if folder is None:
+            return False
+        launch_install(folder)
+        return True
+    except Exception:
+        traceback.print_exc()
+        print('Starting this Starter instead of the selected release.')
+        return False
+
+
 def launch_startup(root, *, ssl_context=None):
     from starter_update import run_startup
 
@@ -39,6 +58,8 @@ def main():
         with stream:
             sys.stdout = sys.stderr = stream
             try:
+                if start_selected_release(root):
+                    return 0
                 launch_startup(root)
             except BaseException as exc:
                 if isinstance(exc, SystemExit) and exc.code in (None, 0):
