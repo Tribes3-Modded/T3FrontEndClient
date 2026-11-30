@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-11-27
+- Updated: 2026-11-30
 - Target: not set
 - Repos: client, backend
 
@@ -23,3 +23,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M3.
+- 2026-11-30: On issue-16-weapon-picker (backend #16), send saved Starter selections through the original native weapon inventory. The November 25 contributor kit on Katabatic reported 18 unique weapons and confirmed the Heavy Bolt Launcher in slot 1 on the spawned Heavy player. Public match and Ubuntu native rollout verification are pending.

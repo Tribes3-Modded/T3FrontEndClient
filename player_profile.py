@@ -41,6 +41,35 @@ STARTER_SKIN_ART = {}
 RETAIL_GAME_SECTIONS = ('/Script/Valhalla.ValGameUserSettings', 'ScalabilityGroups')
 
 
+WEAPON_LOADOUT_FILE = 'weapon-loadout.json'
+
+
+def validated_weapon_loadout(value):
+    """Accept only a bounded Starter choice for one native class and its weapon slots."""
+    if not isinstance(value, dict) or set(value) != {'loadout', 'slots'}:
+        raise ValueError('Invalid weapon loadout.')
+    loadout, slots = value['loadout'], value['slots']
+    if (type(loadout) is not int or not 1 <= loadout < 2**31
+            or not isinstance(slots, dict) or not slots or set(slots) - {'1', '2', '3'}
+            or any(type(item) is not int or not 1 <= item < 2**31 for item in slots.values())):
+        raise ValueError('Invalid weapon loadout.')
+    return {'loadout': loadout, 'slots': dict(slots)}
+
+
+def load_weapon_loadout(path):
+    if path is None:
+        return {}
+    try:
+        with Path(path).open('rb') as stream:
+            raw = stream.read(1025)
+        if len(raw) > 1024:
+            return {}
+        return validated_weapon_loadout(json.loads(raw))
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+
 def user_profile_root():
     """Use the OS known folder, without packaged-Python LOCALAPPDATA redirection."""
     if os.name != 'nt':

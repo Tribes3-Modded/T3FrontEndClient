@@ -239,6 +239,14 @@ def pack_lua(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def apply_weapon_loadout(template, choice):
+    from player_profile import validated_weapon_loadout
+    marker = 'local choice = nil -- Starter weapon loadout'
+    if template.count(marker) != 1:
+        raise ValueError('This build cannot apply the Starter weapon loadout.')
+    return template.replace(marker, 'local choice = ' + pack_lua(validated_weapon_loadout(choice)))
+
+
 def verified_sound_packs(root, files, definitions):
     def optional(path, kind, **identity):
         try:
@@ -533,6 +541,7 @@ def main():
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--match-id')
@@ -545,6 +554,11 @@ def main():
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--seconds', type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.weapon_loadout is not None:
+        from player_profile import validated_weapon_loadout
+        if args.spectate or args.prepare_only or args.check:
+            raise ValueError('A weapon loadout requires a player match.')
+        args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
     projectile_settings = {}
     if args.projectile_inheritance is not None:
         from community_transport import validated_projectile_settings
@@ -664,6 +678,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
     selected_bootstrap = bootstrap_map(bootstrap_contract, bootstrap_id, definitions=definitions)
     template = bootstrap_runtime((ROOT / 'lua/client.lua').read_text(encoding='utf-8'), bootstrap_contract,
                                  bootstrap_id, definitions=definitions)
+    if getattr(args, "weapon_loadout", None):
+        template = apply_weapon_loadout(template, args.weapon_loadout)
     if projectile_settings:
         template = install_projectile_runtime(template, run, projectile_settings)
     map_definitions = write_map_definitions(ROOT, run, definitions, definitions.get(args.expected_map),

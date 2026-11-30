@@ -3477,6 +3477,53 @@ local configure_stock_clouds=(function()
     end
 end)()
 
+local starterWeaponLoadout = (function()
+    local choice = nil -- Starter weapon loadout
+    if not choice then return nil end
+
+    return function(plc, loadouts)
+        local present = false
+        loadouts:ForEach(function(_, row)
+            if row:get().LoadoutId == choice.loadout then present = true end
+        end)
+        if not present then
+            report('STARTER_WEAPON_UNAVAILABLE|loadout='..choice.loadout)
+            return false
+        end
+        signature('/Script/Valhalla.PlayerLoadoutComponent:RequestLoadoutItem',
+            {{'LoadoutId','IntProperty',0},{'EquipSlot','StructProperty',4},{'InventoryItem','StructProperty',16}})
+        signature('/Script/Valhalla.PlayerLoadoutComponent:RequestLoadout',{{'LoadoutId','IntProperty',0}})
+        local selections = {}
+        for index=1,3 do
+            local itemId = choice.slots[tostring(index)]
+            if itemId then
+                local slot = {TagName=FName('EquipSlot.WeaponSlot.'..index)}
+                local options = {}
+                plc:GetLoadoutEquipSlotItems(choice.loadout,slot,options)
+                if #options > 64 then return false end
+                for _, option in ipairs(options) do
+                    local item = option:get()
+                    if item.ItemId == itemId then
+                        selections[#selections+1] = {slot=slot,item=item,index=index}
+                        break
+                    end
+                end
+                if #selections == 0 or selections[#selections].index ~= index then
+                    report('STARTER_WEAPON_UNAVAILABLE|loadout='..choice.loadout..'|slot='..index)
+                end
+            end
+        end
+        if #selections == 0 then return false end
+        for _,selection in ipairs(selections) do
+            plc:RequestLoadoutItem(choice.loadout,selection.slot,selection.item)
+            report('STARTER_WEAPON_REQUESTED|loadout='..choice.loadout..'|slot='..selection.index..
+                '|item='..selection.item.ItemId)
+        end
+        plc:RequestLoadout(choice.loadout)
+        return true
+    end
+end)()
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -3568,6 +3615,22 @@ local function client_tick(sys)
     if observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
     local r=player_record(pc,ps)
+    if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
+        local ok,applied=pcall(function()
+            if not plc:IsComponentReady() then return false end
+            local options=plc.r_PlayerLoadouts
+            local count=options:GetArrayNum()
+            if count==0 then return false end
+            r.starterWeaponAttempted=true
+            return count<=64 and starterWeaponLoadout(plc,options)
+        end)
+        if ok and applied then
+            r.selectionAttempted=true
+        elseif not ok then
+            r.starterWeaponAttempted=true
+            report('STARTER_WEAPON_ERROR|'..tostring(applied):sub(1,240))
+        end
+    end
     if pawnReady then
         observe_markers(pc,ps,gs)
         releaseRadarRuntime.tick(pc,gs)

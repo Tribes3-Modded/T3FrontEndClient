@@ -104,7 +104,7 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
             map_sync.assert_called_once_with(lobby, package, workspace)
             direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
                                                     workspace/'direct-desktop-control', map_sync=sync,
-                                                    flag_marker_size=flag_marker_size or 1)
+                                                    flag_marker_size=flag_marker_size or 1, weapon_state=directory.parent.parent)
             outcome = json.loads((directory/'status.json').read_bytes())
             if spectator:
                 game.start_spectating.assert_called_once_with(watch_id)

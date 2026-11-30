@@ -1,4 +1,5 @@
 import json
+import json
 import tempfile
 import threading
 import unittest
@@ -322,6 +323,24 @@ class CommunityGameTest(unittest.TestCase):
         self.game.wait(2)
         self.assertEqual(captured[captured.index('--expected-map')+1], 'Stonehenge')
         self.assertEqual(captured[captured.index('--expected-content-hash')+1], 'a'*64)
+
+    def test_saved_weapon_loadout_is_passed_into_the_owned_player_launch(self):
+        from player_profile import WEAPON_LOADOUT_FILE
+
+        argv = []
+        self.game.weapon_state = self.game.workspace/'starter-state'
+        self.game.weapon_state.mkdir()
+        choice = {'loadout': 531, 'slots': {'1': 380}}
+        (self.game.weapon_state/WEAPON_LOADOUT_FILE).write_text(json.dumps(choice), encoding='utf-8')
+
+        def owner(command, *args, **kwargs):
+            argv.extend(command)
+            return {'status': 'cancelled_by_owner_request', 'job_active_processes_after_cleanup': 0}
+
+        self.game.owner.run_owned_job = owner
+        self.game.start()
+        self.game.wait(5)
+        self.assertEqual(json.loads(argv[argv.index('--weapon-loadout')+1]), choice)
 
     def test_lobby_boundary_warning_off_reaches_the_game_client(self):
         import json
