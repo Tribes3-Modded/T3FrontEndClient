@@ -1180,7 +1180,12 @@ class Desktop:
                         dict(row, state='Checking…', removable=False) for row in caps['maps']
                     ])
                 self.refresh_maps()
-        self.status.set('Community service connected.')
+        # T3BackEndServer#190: the server names the client release it needs; switching code sets comes next.
+        from code_sets import describe, needed_code_set, running_release, server_release
+        running, announced = running_release(ROOT), server_release(caps)
+        self.release_needed = needed_code_set(running, announced)
+        mismatch = describe(running, announced)
+        self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
