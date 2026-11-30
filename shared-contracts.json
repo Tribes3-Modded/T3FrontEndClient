@@ -15,7 +15,7 @@
     "experimental/direct-hosting/src/direct_network.py": "161b42b9706445cd0d421c772596ca524656d99bf366d6b7ea4a65f494cb11b5",
     "tools/apply_lobby_recovery_update.py": "7b1acd94cc25c80948b66789befc289df3ff880c69dcb7abfcdcb08b1fe76068",
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
-    "map_sync_contract.py": "2de77f0c399bfe230736487f364bc4efafe1d07928d0077556c7645a9a9685a8",
+    "map_sync_contract.py": "e8c1f83c6301b76799efc4fbaffa139675ae87a7a1c56d209f0c827975df6c11",
     "direct_update_contract.py": "aae5eab1484756bc80a2e3e90bcbdd43f80f5fdf121e9a9fb80b45f282e4acbc"
   }
 }

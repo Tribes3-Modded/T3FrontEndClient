@@ -31,7 +31,7 @@ from community_transport import (
 )
 from community_maps import BY_ID, options, read_options, LEGACY_MAPS
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from map_sync_contract import CATALOG_VERSION, SESSION_VERSION, valid_sha
+from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
 
 def normalize_lobby_code(value):
@@ -1172,7 +1172,8 @@ class Desktop:
         self.caps = caps
         self.capabilities_loaded = True
         if self.map_sync is not None:
-            self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'))
+            self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
+                                content_store=caps.get(CONTENT_STORE_CAPABILITY))
             if self.map_sync.session_enabled and self.maps_panel is not None:
                 if self.map_index_rows is None and caps.get('maps'):
                     self.render_map_rows([

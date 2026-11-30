@@ -23,3 +23,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M0.
 - 2026-11-29: Re-applied client workflow and hook setup lost in the Nov 25 rollback on dev/aoakeley (PR #138): milestone/commit-explanation structure, LF hook scripts, and branch-only commit checks. Logged so the M0 tracker check passes; no runtime code change.
+- 2026-11-29: Tracking only, no change: dev/aoakeley's earlier M0 commits reached main and test in #138's squash merge (499d26a), so their original hashes still show on the branch. Recorded so the milestone check passes for PR #155.
