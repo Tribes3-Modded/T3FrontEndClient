@@ -12,7 +12,7 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 |---|---|---|
 | `dev/<github-login>` → `test` | The author may approve and merge their own. | The dev/test game server (GameServer01) |
 | `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | The live game servers |
-| `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the gold copy of each tagged release (see "Releases"). |
+| `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the backup of each stable release and is never built from (see "Releases"). |
 
 1. Commit on your `dev/<github-login>` branch and push that branch. Contributors with read access (`T3-Mod-Devs`) push the same branch name to their fork.
 2. Open a pull request into `test`. Promote to `production`, then to `main`, with the pull requests above.
@@ -26,7 +26,13 @@ How it is enforced:
 
 ## Releases
 
-Every promotion from `test` to `production` is a release. Merge `production` into `main`, tag the merge on `main` with the release version, and publish a GitHub release for that tag, with notes listing the merged pull requests. A rollback means redeploying an earlier tagged release, never resetting or force-pushing a branch.
+Releases are built from `test` or `production`, never from `main`. `main` is the backup.
+
+- **Test release:** build from `test`, tag that commit `test-vYYYY.MM.DD.NNN` and publish it as a GitHub pre-release.
+- **Stable release:** every promotion from `test` to `production` is one. Build from `production`, tag that commit `vYYYY.MM.DD.NNN` and publish it as a GitHub release.
+- **Release notes:** list the merged pull requests.
+- **Backup:** after a stable release, merge `production` into `main` so the backup holds it.
+- **Rollback:** redeploy an earlier tagged release. Never reset or force-push a branch.
 
 - **Versions are dates:** `YYYY.MM.DD.NNN`, where NNN is a three-digit, zero-padded count of that day's releases starting at `001` (for example `2026.11.29.001`). The padding keeps tags in order when sorted as text. The tag is `v` plus the version.
 - **One version across all four repositories:** a release tags each repository with the same version, even one that didn't change, so the host, client, tools and dev kit always match.
