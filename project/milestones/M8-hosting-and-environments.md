@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-11-28
+- Updated: 2026-11-29
 - Target: not set
 - Repos: client, backend
 
@@ -28,3 +28,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-11-28: `feat/regional-server-picker` adds server selection in Windows and Linux Starter using the configured coordinator directory and host-bound enrollment (Tribes3-Modded/T3BackEndServer#23). The selected host owns the browser, lobby and match connection. Live regional gameplay remains pending.
 - 2026-11-28: Branch issue-23-atlanta-default selects the listed, enrolled Atlanta server when the Clan Wars Windows and Ubuntu Starter open, so Create Lobby starts there. GameServer01 remains available through the selector and on fallback. Direct Hosting tests covered Create Lobby routing and fallback, and the live directory returned Atlanta. Native join and signed feed rollout remain pending.
 - 2026-11-28: For #89, reproduced the slow r102 local cache scan and added per-map status updates and progress. Enabled explicit downloads once the verified map index arrives, even while local checks continue.
+- 2026-11-29: Store-first map downloads (T3BackEndServer#202, dev/aoakeley): MapSync fetches each map file from the host's advertised content store (capability contentStore) and falls back to the host for the same hash; every file is still checked against the host's manifest, redirects are refused, and three misses in a row switch the store off until the next connection. map_sync_contract.py synced with the backend. 425 client tests pass; live: five real files downloaded from the public R2 store with the host connection disabled. Not released in a Starter build yet.
