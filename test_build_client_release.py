@@ -19,6 +19,8 @@ def base_zip(extra=None):
     client = {'python/pythonw.exe': b'python', 'runtime/native.dll': b'native', 'lua/community_maps.lua': b'-- maps',
               'content/Community/Stonehenge/T_Rock.uasset': b'map bytes', 'group-invitation.json': b'{"token":"x"}',
               '.starter-update/previous/x': b'state', 'desktop_launcher.py': b'old = 1\n', 'client.py': b'old = 1\n',
+              'lua/snowblind_weather.lua': b'-- retail map runtime', 'lib/dynamic_destination.py': b'old = 1\n',
+              'lib/community_maps.py': b'frozen = 1\n',
               **(extra or {})}
     manifest = {'build_id': 'base', 'community_maps': NATIVE + ['Stonehenge2026'],
                 'map_runtime': {name: RUNTIME for name in NATIVE + ['Stonehenge2026']},
@@ -74,6 +76,23 @@ class BuildClientRelease(unittest.TestCase):
         for name in ('release_installs.py', 'group_connect.py', 'servers/server-group.json',
                      'branding/icons/phoenix_rising_client_v3.ico'):
             self.assertTrue((tree / name).is_file(), name)
+
+    def test_only_files_the_pipelines_replace_come_from_source(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        # Retail map runtime and other builders' files stay as the base has them (map fingerprints keep matching).
+        self.assertEqual((tree / 'lua/snowblind_weather.lua').read_bytes(), b'-- retail map runtime')
+        self.assertEqual((tree / 'lib/community_maps.py').read_bytes(), b'frozen = 1\n')
+        # build_direct.py's replacement: lib/dynamic_destination.py comes from the root module.
+        self.assertEqual((tree / 'lib/dynamic_destination.py').read_bytes(),
+                         (bcr.ROOT / 'dynamic_destination.py').read_bytes())
+        self.assertIn(b'DIRECT_BRIDGE_POLICY', (tree / 'lib/dynamic_destination.py').read_bytes())
+
+    def test_no_launcher_exe_unless_asked(self):
+        bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
+                  self.top / 'plain', now=1796000000)
+        with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-test-v2026.11.30.001.zip') as bundle:
+            self.assertNotIn('Phoenix Rising.exe', bundle.namelist())
 
     def test_record_and_manifest_install_with_the_release_installer(self):
         self.build()

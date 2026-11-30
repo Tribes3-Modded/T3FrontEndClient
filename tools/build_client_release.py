@@ -4,10 +4,12 @@
         --version 2026.11.30.001 --source-sha <client commit> --store <content store URL> --output <new folder>
 
 Run from an exact export of the pinned client commit (T3BackEndServer's tools/build_release.py does this).
-The base archive supplies only what is not source: the portable Python, the native runtime and licences.
-Everything the repository holds comes from this checkout, packaged exactly as the signed Starter feed
-packages it (tools/build_starter_update.source_payload), plus the release modules, the Direct entry script
-and the Phoenix Rising icons. Community maps are not bundled: only the retail TRIBES 3 maps (in the
+The base archive is a verified Direct Starter. Exactly the files the existing pipelines replace come from
+this checkout: the signed feed's files, packaged as the feed packages them
+(tools/build_starter_update.source_payload), the files T3BackEndServer's build_direct.py replaces, the
+release modules, the Direct entry script and the Phoenix Rising icons. Everything else stays as the base
+has it; in particular the retail maps' runtime Lua stays, so their map fingerprints keep matching servers.
+Community maps are not bundled: only the retail TRIBES 3 maps (in the
 player's own game install) stay declared, and every community map downloads from the server and content
 store on join. Credentials and updater state in the base (the group invitation) never ship.
 
@@ -57,6 +59,11 @@ RELEASE_FILES = {
     'boundary_controls.py': 'boundary_controls.py', 'map_soundtracks.py': 'map_soundtracks.py',
     'armor_viewport.py': 'experimental/direct-hosting/src/armor_viewport.py',
     'branding/phoenix.ico': 'branding/phoenix.ico',
+    # T3BackEndServer's build_direct.py replaces these in every Direct Starter (its `replaced` map).
+    'lua/weather.lua': 'lua/weather.lua', 'lib/dynamic_destination.py': 'dynamic_destination.py',
+    'direct_update_contract.py': 'direct_update_contract.py', 'starter_update.py': 'starter_update.py',
+    'starter_update_signing.py': 'starter_update_signing.py',
+    'runtime-fixes/projectile_inheritance.lua': 'runtime-fixes/projectile_inheritance.lua',
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},
 }
@@ -133,9 +140,6 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha):
             files[name] = source_payload(ROOT, name)
     for name, source in RELEASE_FILES.items():
         files[name] = (ROOT / source).read_bytes()
-    for name in list(files):  # anything else the repository holds at the same path comes from source
-        if not name.startswith(FROZEN) and name not in RELEASE_FILES and (ROOT / name).is_file():
-            files[name] = (ROOT / name).read_bytes()
     for name, raw in files.items():
         if name.endswith(('.py', '.pyw')):
             compile(raw, name, 'exec')
@@ -184,7 +188,9 @@ def write_zip(path, members):
             bundle.writestr(info, members[name])
 
 
-def build(base, base_sha, channel, version, source_sha, store, output, *, now=None, launcher=compile_launcher):
+def build(base, base_sha, channel, version, source_sha, store, output, *, now=None, launcher=None):
+    """launcher: a function returning the icon launcher EXE (compile_launcher), or None to ship without it.
+    An unsigned new EXE trips antivirus on players' PCs, so releases leave it out until it can be signed."""
     version_key(version)
     if channel not in CHANNELS or not store.startswith('https://'):
         raise ReleaseError('Give a release channel and the https content store address.')
@@ -211,7 +217,7 @@ def build(base, base_sha, channel, version, source_sha, store, output, *, now=No
     members = {CLIENT + name: raw for name, raw in files.items()}
     members[OPENER] = top[OPENER]
     members['desktop.ini'] = FOLDER_ICON
-    exe = launcher(output, files['branding/icons/phoenix_rising_client_v3.ico'])
+    exe = launcher(output, files['branding/icons/phoenix_rising_client_v3.ico']) if launcher else None
     if exe is not None:
         members[LAUNCHER] = exe
     archive = output / f'Phoenix-Rising-Starter-{tag}.zip'
@@ -233,8 +239,11 @@ def main(argv=None):
     parser.add_argument('--source-sha', required=True, help='the client commit this tree was exported from')
     parser.add_argument('--store', required=True, help='the content store address (https)')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--launcher-exe', action='store_true',
+                        help='also compile the icon launcher EXE (unsigned: antivirus may flag it)')
     args = parser.parse_args(argv)
-    report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output)
+    report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
+                   launcher=compile_launcher if args.launcher_exe else None)
     print(json.dumps(report, indent=1))
 
 
