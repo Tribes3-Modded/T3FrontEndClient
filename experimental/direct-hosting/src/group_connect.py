@@ -111,5 +111,22 @@ def player_seed(local):
     return player_identity.load_or_create(local)
 
 
-def default_server(servers):
-    return next((s for s in servers if s['id'] == DEFAULT_SERVER and s['role'] == 'production'), None)
+ROLE = {'stable': 'production', 'test': 'test'}  # the servers each Starter channel belongs with
+
+
+def channel_servers(servers, channel='stable'):
+    """The servers a Starter of this channel belongs with: a test (dev) Starter only test servers, a stable
+    Starter only production servers. Environments stay separate (DeadManWalking, Nov 30)."""
+    role = ROLE.get(channel, 'production')
+    return [s for s in servers if s.get('role') == role]
+
+
+def login_order(servers, channel='stable'):
+    """This channel's servers in the order a Starter tries them by player key; a stable Starter starts with
+    the default production server. A server that is down falls through to the next of the same channel."""
+    return sorted(channel_servers(servers, channel), key=lambda s: s.get('id') != DEFAULT_SERVER)
+
+
+def default_server(servers, channel='stable'):
+    order = login_order(servers, channel)
+    return order[0] if order else None
