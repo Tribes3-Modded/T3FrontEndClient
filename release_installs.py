@@ -1,0 +1,347 @@
+"""Side-by-side Starter releases that share one file store (T3BackEndServer#190).
+
+Layout, next to the base ``Client Files`` folder of an install::
+
+    objects/<sha256>          every file once, by content
+    releases/<tag>/           a complete Client Files tree of hard links into objects/
+    release-selection.json    the release the base Starter starts next
+
+A second release therefore costs only the files that differ from what is already stored. Each release is
+a full tree, so every module finds its runtime, client files and manifest exactly where it always has, and
+each keeps its own forward-only update state. The base Starter is the chooser: it starts the selected
+release; a Starter running inside ``releases/`` never redirects again.
+
+Trust is GitHub releases only (DeadManWalking, Nov 29; T3BackEndServer#204, a different method can be
+added later). A release's ``starter-install.json`` is fetched only from the org's GitHub release over HTTPS,
+with redirects limited to GitHub's own hosts. It pins the content store address, the key of the release's
+``client`` manifest in that store and the manifest's SHA-256. The manifest lists every file with its size
+and SHA-256, and every downloaded file is checked against it, so files from the store are only ever trusted
+through hashes that came from GitHub.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+
+from release_contract import RELEASE_FILE, parse_tag, read_release_file
+
+RELEASES = 'releases'
+OBJECTS = 'objects'
+SELECTION = 'release-selection.json'
+INSTALL_RECORD = 'starter-install.json'
+INSTALL_CHANNEL = 'windows-install-v1'
+MAX_RECORD = 16384
+MAX_MANIFEST = 16 * 1024 * 1024
+MAX_FILE = 512 * 1024 * 1024
+MAX_FILES = 50000
+MAX_LIFETIME = 3650 * 86400
+RESERVE_BYTES = 1024 ** 3
+SHA = re.compile(r'[0-9a-f]{64}')
+PART = re.compile(r'[A-Za-z0-9_ ()\[\]+,=&@~-][A-Za-z0-9_ ()\[\]+,.=&@~-]{0,127}')
+
+
+class InstallError(RuntimeError):
+    pass
+
+
+def home(root):
+    """The folder that holds objects/, releases/ and the selection, for a base or a release Starter."""
+    root = Path(root).resolve()
+    return root.parent.parent if root.parent.name == RELEASES else root.parent
+
+
+def is_release_copy(root):
+    return Path(root).resolve().parent.name == RELEASES
+
+
+# Install record (from the GitHub release) -----------------------------------------
+
+def encoded(value):
+    return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
+
+
+def read_record(raw):
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_RECORD:
+        raise InstallError('The release install record is missing or too large.')
+    try:
+        record = json.loads(raw)
+    except ValueError as exc:
+        raise InstallError('The release install record is not valid JSON.') from exc
+    fields = {'channel', 'tag', 'store', 'manifest', 'manifestSha256', 'issued'}
+    if not isinstance(record, dict) or record.keys() != fields:
+        raise InstallError('Unsupported release install record.')
+    return record
+
+
+def decode_record(raw, tag, *, now=None):
+    """Check the starter-install.json of one release (fetched from its GitHub release) and return it."""
+    record = read_record(raw)
+    if record['channel'] != INSTALL_CHANNEL or record['tag'] != tag or parse_tag(tag) is None:
+        raise InstallError('The install record belongs to another release.')
+    store = urllib.parse.urlsplit(record['store']) if isinstance(record['store'], str) else None
+    if (store is None or store.scheme != 'https' or not store.hostname or store.query or store.fragment
+            or store.username or store.password):
+        raise InstallError('The install record names an invalid content store.')
+    if (not isinstance(record['manifest'], str) or not safe_path(record['manifest'])
+            or not isinstance(record['manifestSha256'], str) or not SHA.fullmatch(record['manifestSha256'])):
+        raise InstallError('The install record names an invalid manifest.')
+    current = int(time.time() if now is None else now)
+    if type(record['issued']) is not int or not current - MAX_LIFETIME <= record['issued'] <= current + 300:
+        raise InstallError('The install record date is invalid.')
+    return record
+
+
+def safe_path(path):
+    if not isinstance(path, str) or not 0 < len(path) <= 400 or '\\' in path or path.startswith('/'):
+        return False
+    return all(PART.fullmatch(part) and part not in ('.', '..') for part in path.split('/'))
+
+
+def validate_manifest(raw, record):
+    if len(raw) > MAX_MANIFEST or hashlib.sha256(raw).hexdigest() != record['manifestSha256']:
+        raise InstallError('The release manifest does not match its GitHub release record.')
+    manifest = json.loads(raw)
+    if (not isinstance(manifest, dict) or manifest.get('kind') != 'client' or not isinstance(manifest.get('files'), list)
+            or not 0 < len(manifest['files']) <= MAX_FILES):
+        raise InstallError('Invalid client release manifest.')
+    seen = set()
+    for row in manifest['files']:
+        if (not isinstance(row, dict) or set(row) != {'path', 'bytes', 'sha256'} or not safe_path(row['path'])
+                or type(row['bytes']) is not int or not 0 <= row['bytes'] <= MAX_FILE
+                or not isinstance(row['sha256'], str) or not SHA.fullmatch(row['sha256'])):
+            raise InstallError('Invalid client release manifest entry.')
+        key = row['path'].casefold()
+        if key in seen:
+            raise InstallError(f'Duplicate path in the client release: {row["path"]}')
+        seen.add(key)
+    if RELEASE_FILE not in {row['path'] for row in manifest['files']}:
+        raise InstallError(f'The client release has no {RELEASE_FILE}.')
+    return manifest['files']
+
+
+# Store and links ------------------------------------------------------------------
+
+def store_object(objects, sha, data):
+    target = objects / sha
+    if target.is_file():
+        return target
+    temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
+    temporary.write_bytes(data)
+    try:
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return target
+
+
+def link_or_copy(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, target)  # shares the bytes: a release costs only the files that differ
+    except OSError:
+        shutil.copyfile(source, target)  # no hard links on this volume
+
+
+def installed(root):
+    """Installed releases as {tag: folder}."""
+    folder = home(root) / RELEASES
+    result = {}
+    if folder.is_dir():
+        for path in folder.iterdir():
+            if path.is_dir() and parse_tag(path.name) is not None and (path / RELEASE_FILE).is_file():
+                result[path.name] = path
+    return result
+
+
+def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
+    """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
+    top = home(root)
+    target = top / RELEASES / tag
+    if target.is_dir() and (target / RELEASE_FILE).is_file():
+        return target
+    record = decode_record(fetch_record(tag), tag)
+    base = record['store'].rstrip('/')
+    files = validate_manifest(fetch(f'{base}/{record["manifest"]}', MAX_MANIFEST), record)
+    objects = top / OBJECTS
+    objects.mkdir(parents=True, exist_ok=True)
+    missing = {row['sha256']: row['bytes'] for row in files if not (objects / row['sha256']).is_file()}
+    need = sum(missing.values())
+    if shutil.disk_usage(top).free < need + reserve_bytes:
+        raise InstallError(f'Not enough disk space for {tag}: {need >> 20} MiB needed.')
+    for done, (sha, size) in enumerate(missing.items(), 1):
+        # The record's store address includes any key prefix, so files are always at <store>/files/<sha>.
+        data = fetch(f'{base}/files/{sha}', size)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+            raise InstallError(f'A {tag} file failed its hash check.')
+        store_object(objects, sha, data)
+        if progress is not None:
+            progress(done, len(missing))
+    staging = top / RELEASES / f'.staging-{uuid.uuid4().hex}'
+    try:
+        for row in files:
+            link_or_copy(objects / row['sha256'], staging / row['path'])
+        release = read_release_file((staging / RELEASE_FILE).read_bytes())
+        if release['client'] != tag:
+            raise InstallError(f'The downloaded release says it is {release["client"]}, not {tag}.')
+        try:
+            os.replace(staging, target)
+        except OSError:
+            if not (target / RELEASE_FILE).is_file():
+                raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return target
+
+
+# Selection and launch -------------------------------------------------------------
+
+def select(root, tag):
+    """Make the base Starter start this release next (None: the base Starter itself)."""
+    path = home(root) / SELECTION
+    if tag is None:
+        path.unlink(missing_ok=True)
+        return
+    if parse_tag(tag) is None:
+        raise InstallError('Invalid release tag.')
+    temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    temporary.write_text(json.dumps({'format': 1, 'tag': tag}) + '\n', encoding='utf-8')
+    os.replace(temporary, path)
+
+
+def selected(root):
+    try:
+        data = json.loads((home(root) / SELECTION).read_text(encoding='utf-8'))
+        return data['tag'] if data.get('format') == 1 and parse_tag(data.get('tag')) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def chosen_install(root):
+    """The release folder the base Starter should start instead of itself, or None to run itself."""
+    if is_release_copy(root):
+        return None  # a release never redirects, so this cannot loop
+    tag = selected(root)
+    folder = installed(root).get(tag) if tag else None
+    return folder
+
+
+def base_folder(root):
+    """The base Starter (the Client Files the ZIP installed), seen from the base or from a release."""
+    root = Path(root).resolve()
+    if not is_release_copy(root):
+        return root
+    for path in sorted(home(root).iterdir()):
+        if path.name not in (RELEASES, OBJECTS) and (path / 'community_starter.pyw').is_file():
+            return path
+    raise InstallError('The base Starter folder is missing.')
+
+
+# GitHub and the content store -----------------------------------------------------
+
+AGENT = 'T3-Community-Starter/releases'  # r2.dev refuses Python's default User-Agent
+
+
+def _get(url, limit, *, github):
+    import urllib.request
+    from starter_update import GitHubRedirect
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            raise InstallError('Unexpected content store redirect.')
+
+    opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect())
+    with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise InstallError('A release download is larger than allowed.')
+    return data
+
+
+def github_record(tag):
+    """A release's install record from its GitHub release; STABLE asks for the newest stable."""
+    from release_contract import asset_url, latest_stable_url
+    url = latest_stable_url(INSTALL_RECORD) if tag == STABLE else asset_url(tag, INSTALL_RECORD)
+    return _get(url, MAX_RECORD, github=True)
+
+
+def store_fetch(url, limit):
+    return _get(url, limit, github=False)
+
+
+STABLE = 'stable'
+
+
+def record_tag(raw):
+    """The release a record (from GitHub's newest stable release) belongs to, after checking it."""
+    tag = read_record(raw)['tag']
+    decode_record(raw, tag)
+    return tag
+
+
+def newest_release(channel, *, get=None):
+    """The newest published client release tag of a channel, from the public client repository."""
+    from release_contract import CLIENT_REPOSITORY, version_key
+    get = get or (lambda url, limit: _get(url, limit, github=True))
+    if channel == 'stable':
+        return record_tag(get_record_stable(get))
+    raw = get(f'https://api.github.com/repos/{CLIENT_REPOSITORY}/releases?per_page=30', 4 << 20)
+    tags = [r.get('tag_name') for r in json.loads(raw) if isinstance(r, dict) and not r.get('draft')]
+    tests = [(version_key(parse_tag(t)[1]), t) for t in tags if parse_tag(t) and parse_tag(t)[0] == 'test']
+    return max(tests)[1] if tests else None
+
+
+def get_record_stable(get):
+    from release_contract import latest_stable_url
+    return get(latest_stable_url(INSTALL_RECORD), MAX_RECORD)
+
+
+def startup_offer(root, *, get=None):
+    """(newer tag, channel) when a newer release of this Starter's channel is published, else None."""
+    try:
+        running = read_release_file((Path(root) / RELEASE_FILE).read_bytes())
+    except (OSError, ValueError):
+        return None  # an unreleased build does not update itself
+    newest = newest_release(running['channel'], get=get)
+    if newest is None or newest == running['client']:
+        return None
+    if parse_tag(newest)[1] <= running['version']:  # same-width dates compare correctly as text
+        return None
+    return newest, running['channel']
+
+
+def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetch, progress=None):
+    """Install (only what is missing) and select the release a server needs; return the folder to start."""
+    base = base_folder(root)
+    if needed == STABLE:
+        raw = fetch_record(STABLE)
+        tag = record_tag(raw)
+        base_release = None
+        try:
+            base_release = read_release_file((base / RELEASE_FILE).read_bytes())
+        except (OSError, ValueError):
+            pass
+        if base_release is not None and base_release['client'] == tag:
+            select(root, None)  # the base install already is the newest stable
+            return base
+        fetch_record = lambda wanted: raw  # noqa: E731 - reuse the record just checked
+    else:
+        tag = needed
+    folder = install(root, tag, fetch_record=fetch_record, fetch=fetch, progress=progress)
+    select(root, tag)
+    return folder
+
+
+def launch_install(folder, *, popen=subprocess.Popen):
+    """Start the Starter in a release folder with that release's own Python, detached from this one."""
+    python = folder / 'python' / 'pythonw.exe'
+    entry = folder / 'community_starter.pyw'
+    if not python.is_file() or not entry.is_file():
+        raise InstallError(f'{folder.name} is not a complete Starter.')
+    flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    return popen([str(python), str(entry)], cwd=str(folder), creationflags=flags, close_fds=True)

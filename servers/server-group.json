@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "group": "phoenix-rising",
+  "refresh": "https://pub-f5d447e676c24ecbaec39503979ceabe.r2.dev/servers/server-group.json",
+  "servers": [
+    {
+      "id": "atl1",
+      "name": "Atlanta",
+      "region": "US East",
+      "role": "production",
+      "hostname": "atl1.phoenixrises.gg",
+      "address": "64.177.62.21",
+      "https_port": 18443,
+      "server_id": "159d0238158a59fdb6fe7f3fe8ead3e653d193a63a22a051fa9fe0506b3b78eb",
+      "udp_ports": [
+        18000,
+        18004
+      ]
+    },
+    {
+      "id": "gameserver01",
+      "name": "GameServer01 (test)",
+      "region": "Primary",
+      "role": "test",
+      "hostname": "deadmansevier.duckdns.org",
+      "address": "136.56.112.119",
+      "https_port": 18443,
+      "server_id": "64dac6694c433a6c13288e1cb434a4c561acee7a014651bf569b1ad1f77a615c"
+    }
+  ]
+}

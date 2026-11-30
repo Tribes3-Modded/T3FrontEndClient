@@ -1,0 +1,184 @@
+"""Side-by-side Starter releases share one file store and start the right one (T3BackEndServer#190)."""
+import hashlib
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import release_installs as ri
+from release_contract import RELEASE_FILE, release_file
+
+STORE = 'https://store.example/_smoke'
+
+
+def record_bytes(record):
+    return json.dumps(record).encode()  # trust is GitHub only: records are plain JSON from the release
+
+
+class FakeStore:
+    def __init__(self):
+        self.objects, self.records, self.fetched = {}, {}, []
+
+    def publish(self, tag, files):
+        rows = []
+        for path, data in sorted(files.items()):
+            sha = hashlib.sha256(data).hexdigest()
+            self.objects[f'{STORE}/files/{sha}'] = data
+            rows.append({'path': path, 'bytes': len(data), 'sha256': sha})
+        channel, version = ('test', tag[6:]) if tag.startswith('test-') else ('stable', tag[1:])
+        manifest = json.dumps({'format': 1, 'kind': 'client', 'id': 'Starter', 'version': version,
+                               'files': rows}).encode()
+        key = f'clients/Starter/{version}.json'
+        self.objects[f'{STORE}/{key}'] = manifest
+        self.records[tag] = record_bytes({'channel': ri.INSTALL_CHANNEL, 'tag': tag, 'store': STORE, 'manifest': key,
+                                  'manifestSha256': hashlib.sha256(manifest).hexdigest(),
+                                  'issued': int(time.time())})
+
+    def fetch_record(self, tag):
+        return self.records[tag]
+
+    def fetch(self, url, limit):
+        self.fetched.append(url)
+        return self.objects[url]
+
+
+def starter(tag, code=b'print("hello")'):
+    channel, version = ('test', tag[6:]) if tag.startswith('test-') else ('stable', tag[1:])
+    return {RELEASE_FILE: release_file(channel, version), 'community_starter.pyw': code,
+            'python/pythonw.exe': b'python runtime', 'python/python313.zip': b'stdlib ' * 1000,
+            'lua/client.lua': b'-- client'}
+
+
+class ReleaseInstalls(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.top = Path(self.temp.name)
+        self.base = self.top / 'Client Files'
+        self.base.mkdir()
+        self.store = FakeStore()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def install(self, tag, **options):
+        return ri.install(self.base, tag, fetch_record=self.store.fetch_record, fetch=self.store.fetch,
+                          reserve_bytes=0, **options)
+
+    def test_a_release_is_a_complete_tree_from_the_shared_store(self):
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        folder = self.install('v2026.11.29.001')
+        self.assertEqual(folder, self.top / 'releases' / 'v2026.11.29.001')
+        self.assertEqual((folder / 'python' / 'pythonw.exe').read_bytes(), b'python runtime')
+        self.assertEqual(ri.installed(self.base), {'v2026.11.29.001': folder})
+        self.assertEqual(len(list((self.top / 'objects').iterdir())), 5)
+
+    def test_a_second_release_downloads_only_what_differs(self):
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        self.store.publish('test-v2026.11.30.001', starter('test-v2026.11.30.001', code=b'print("test")'))
+        self.install('v2026.11.29.001')
+        self.store.fetched.clear()
+        test = self.install('test-v2026.11.30.001')
+        downloaded = [url for url in self.store.fetched if '/files/' in url]
+        self.assertEqual(len(downloaded), 2)  # its RELEASE.json and its changed starter code only
+        self.assertEqual((test / 'community_starter.pyw').read_bytes(), b'print("test")')
+        shared = (test / 'python' / 'python313.zip').stat()
+        if shared.st_nlink > 1:  # hard links share the bytes on NTFS and most Linux volumes
+            self.assertEqual(shared.st_ino, (self.top / 'releases/v2026.11.29.001/python/python313.zip').stat().st_ino)
+
+    def test_tampering_is_refused(self):
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        bad = dict(json.loads(self.store.records['v2026.11.29.001']), manifestSha256='0' * 64)
+        self.store.records['v2026.11.29.001'] = json.dumps(bad).encode()
+        with self.assertRaisesRegex(ri.InstallError, 'does not match its GitHub release record'):
+            self.install('v2026.11.29.001')
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        sha = hashlib.sha256(b'python runtime').hexdigest()
+        self.store.objects[f'{STORE}/files/{sha}'] = b'malware runtime'
+        with self.assertRaisesRegex(ri.InstallError, 'hash check'):
+            self.install('v2026.11.29.001')
+        self.assertEqual(ri.installed(self.base), {})
+
+    def test_a_record_for_another_release_or_a_wrong_release_json_is_refused(self):
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        self.store.records['v2026.11.29.002'] = self.store.records['v2026.11.29.001']
+        with self.assertRaisesRegex(ri.InstallError, 'another release'):
+            self.install('v2026.11.29.002')
+        self.store.publish('v2026.11.29.003', starter('v2026.11.29.001'))
+        with self.assertRaisesRegex(ri.InstallError, 'says it is'):
+            self.install('v2026.11.29.003')
+        self.assertEqual(list(ri.installed(self.base)), [])
+
+    def test_the_base_starter_chooses_and_a_release_never_redirects(self):
+        self.store.publish('test-v2026.11.30.001', starter('test-v2026.11.30.001'))
+        folder = self.install('test-v2026.11.30.001')
+        self.assertIsNone(ri.chosen_install(self.base))
+        ri.select(self.base, 'test-v2026.11.30.001')
+        self.assertEqual(ri.chosen_install(self.base), folder)
+        self.assertIsNone(ri.chosen_install(folder))  # inside releases/: no loop
+        self.assertEqual(ri.selected(folder), 'test-v2026.11.30.001')  # the release sees the same home
+        ri.select(folder, None)
+        self.assertIsNone(ri.chosen_install(self.base))
+
+    def test_launch_uses_the_release_python(self):
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        folder = self.install('v2026.11.29.001')
+        calls = []
+        ri.launch_install(folder, popen=lambda args, **kw: calls.append((args, kw['cwd'])))
+        self.assertEqual(calls, [([str(folder / 'python' / 'pythonw.exe'), str(folder / 'community_starter.pyw')],
+                                  str(folder))])
+
+    def switch(self, needed):
+        def record(tag):
+            return self.store.records['latest' if tag == ri.STABLE else tag]
+        return ri.switch_release(self.base, needed, fetch_record=record, fetch=self.store.fetch)
+
+    def test_switching_to_test_and_back_to_stable(self):
+        (self.base / 'community_starter.pyw').write_bytes(b'base')
+        (self.base / RELEASE_FILE).write_bytes(release_file('stable', '2026.11.29.001'))
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        self.store.records['latest'] = self.store.records['v2026.11.29.001']
+        self.store.publish('test-v2026.11.30.001', starter('test-v2026.11.30.001'))
+        folder = self.switch('test-v2026.11.30.001')
+        self.assertEqual((folder.name, ri.selected(self.base)), ('test-v2026.11.30.001', 'test-v2026.11.30.001'))
+        # Back to stable: the base install already is the newest stable, so nothing is downloaded.
+        self.store.fetched.clear()
+        self.assertEqual(ri.switch_release(folder, ri.STABLE,
+                                           fetch_record=lambda tag: self.store.records['latest'],
+                                           fetch=self.store.fetch), self.base.resolve())
+        self.assertEqual((self.store.fetched, ri.selected(self.base)), ([], None))
+
+    def test_a_newer_stable_is_installed_beside_the_base(self):
+        (self.base / 'community_starter.pyw').write_bytes(b'base')
+        (self.base / RELEASE_FILE).write_bytes(release_file('stable', '2026.11.29.001'))
+        self.store.publish('v2026.12.01.001', starter('v2026.12.01.001'))
+        self.store.records['latest'] = self.store.records['v2026.12.01.001']
+        folder = self.switch(ri.STABLE)
+        self.assertEqual((folder.name, ri.selected(self.base)), ('v2026.12.01.001', 'v2026.12.01.001'))
+
+    def test_startup_offer_finds_a_newer_release_of_the_channel(self):
+        (self.base / RELEASE_FILE).write_bytes(release_file('stable', '2026.11.29.001'))
+        self.store.publish('v2026.12.01.001', starter('v2026.12.01.001'))
+        latest = {'tag': self.store.records['v2026.12.01.001']}
+        self.assertEqual(ri.startup_offer(self.base, get=lambda url, limit: latest['tag']),
+                         ('v2026.12.01.001', 'stable'))
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        latest['tag'] = self.store.records['v2026.11.29.001']
+        self.assertIsNone(ri.startup_offer(self.base, get=lambda url, limit: latest['tag']))  # already newest
+        (self.base / RELEASE_FILE).write_bytes(release_file('test', '2026.11.30.001'))
+        listing = json.dumps([{'tag_name': 'test-v2026.12.02.001'}, {'tag_name': 'v2026.12.05.001'},
+                              {'tag_name': 'test-v2026.12.09.001', 'draft': True}]).encode()
+        self.assertEqual(ri.startup_offer(self.base, get=lambda url, limit: listing), ('test-v2026.12.02.001', 'test'))
+        (self.base / RELEASE_FILE).unlink()
+        self.assertIsNone(ri.startup_offer(self.base, get=lambda url, limit: listing))  # unreleased build
+
+    def test_disk_space_is_checked_first(self):
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        with self.assertRaisesRegex(ri.InstallError, 'disk space'):
+            ri.install(self.base, 'v2026.11.29.001', fetch_record=self.store.fetch_record, fetch=self.store.fetch,
+                       reserve_bytes=1 << 62)
+        self.assertFalse((self.top / 'releases' / 'v2026.11.29.001').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

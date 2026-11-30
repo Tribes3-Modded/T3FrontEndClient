@@ -998,6 +998,49 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
+    def check_for_newer_release(self):
+        """Ask GitHub once per start whether this Starter's channel has a newer release (T3BackEndServer#205)."""
+        def work():
+            from release_installs import startup_offer
+            try:
+                return startup_offer(ROOT)
+            except Exception as exc:  # offline or GitHub unavailable: keep playing on this release
+                print('Release check skipped:', exc)
+                return None
+
+        def found(offer):
+            if not offer or self.closing:
+                return
+            from release_contract import parse_tag
+            from release_installs import STABLE
+            tag, channel = offer
+            self.release_needed = STABLE if channel == 'stable' else tag
+            self.offer_release_switch(f'A newer {channel} release ({parse_tag(tag)[1]}) is available.')
+
+        self.run_async(work, found, background=True)
+
+    def offer_release_switch(self, mismatch):
+        """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
+        needed = getattr(self, 'release_needed', None)
+        if not needed or self.closing or getattr(self, 'release_offered', None) == needed:
+            return
+        self.release_offered = needed
+        if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
+                                   'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+            return
+
+        def work():
+            from release_installs import switch_release
+            return switch_release(ROOT, needed)
+
+        def switched(folder):
+            from release_installs import launch_install
+            launch_install(folder)
+            self.close()
+
+        self.status.set("Downloading this server's release…")
+        self.run_async(work, switched)
+
     def run_async(self, work, success, *, background=False):
         if self.closing:
             return False
@@ -1180,7 +1223,14 @@ class Desktop:
                         dict(row, state='Checking…', removable=False) for row in caps['maps']
                     ])
                 self.refresh_maps()
-        self.status.set('Community service connected.')
+        # T3BackEndServer#190: the server names the client release it needs; switching code sets comes next.
+        from code_sets import describe, needed_code_set, running_release, server_release
+        running, announced = running_release(ROOT), server_release(caps)
+        self.release_needed = needed_code_set(running, announced)
+        mismatch = describe(running, announced)
+        self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
+        if mismatch:
+            self.root.after(200, lambda: self.offer_release_switch(mismatch))
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
@@ -2872,6 +2922,7 @@ def main(*, ssl_context=None, on_ready=None):
         root.update_idletasks()
         on_ready()
     root.after_idle(gui.show_connection_info_once)
+    root.after(3000, gui.check_for_newer_release)  # updates come from GitHub, never from a game server
     root.after_idle(gui.offer_windows_retail_import, selected_workspace)
     root.mainloop()
 
