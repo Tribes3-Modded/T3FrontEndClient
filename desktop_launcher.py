@@ -1030,6 +1030,25 @@ class Desktop:
 
         self.run_async(work, found, background=True)
 
+    def offer_desktop_shortcut(self):
+        """Ask once per install to put a Phoenix Rising shortcut with the v3 icon on the desktop (#166)."""
+        try:
+            import starter_shortcut as shortcut
+        except ImportError:
+            return  # a package from before releases
+        profile = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter'
+        try:
+            desktop = shortcut.desktop_folder()
+            if self.closing or not shortcut.should_offer(ROOT, profile, desktop):
+                return
+            answer = messagebox.askyesno('Phoenix Rising', 'Create a Phoenix Rising shortcut on your desktop?',
+                                         parent=self.root)
+            shortcut.remember(ROOT, profile, answer)
+            if answer:
+                shortcut.create(ROOT, desktop)
+        except Exception as exc:  # never in the way of playing
+            print('Desktop shortcut skipped:', exc)
+
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
         needed = getattr(self, 'release_needed', None)

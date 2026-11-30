@@ -59,6 +59,7 @@ ICONS = ('client', 'server', 'editor', 'folder')
 RELEASE_FILES = {
     'clan_wars_windows.pyw': 'branding/clan_wars_windows.pyw',
     'clan_wars.py': 'clan_wars.py',  # the Phoenix Rising window branding (#166)
+    'starter_shortcut.py': 'starter_shortcut.py',  # the desktop shortcut with the v3 icon (#166)
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'server_group.py': 'server_group.py',
