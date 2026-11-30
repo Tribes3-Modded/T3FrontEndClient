@@ -25,6 +25,7 @@
       "hostname": "deadmansevier.duckdns.org",
       "address": "136.56.112.119",
       "https_port": 18443,
+      "udp_ports": [18443, 18447],
       "server_id": "64dac6694c433a6c13288e1cb434a4c561acee7a014651bf569b1ad1f77a615c"
     }
   ]

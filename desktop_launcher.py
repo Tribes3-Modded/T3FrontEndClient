@@ -282,6 +282,17 @@ class PhoenixBackdrop:
 
 
 def starter_version(package=ROOT):
+    # A versioned release names itself by its release (T3BackEndServer#190): test releases are the dev
+    # pre-releases on GitHub, so players see which environment this Starter belongs to.
+    try:
+        from code_sets import running_release
+        release = running_release(package)
+    except ImportError:
+        release = None
+    if release is not None:
+        if release['channel'] == 'test':
+            return f'Dev build {release["version"]} (pre-release)'
+        return f'Release {release["version"]}'
     try:
         manifest = json.loads((package / 'package-manifest.json').read_bytes())
         if isinstance(manifest, dict):

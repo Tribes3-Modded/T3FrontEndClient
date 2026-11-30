@@ -53,6 +53,16 @@ class LoadGroup(unittest.TestCase):
         self.assertIn('(test)', next(row[0] for row in rows.values() if 'duckdns' in row[2]['hostname']))
         self.assertEqual(gc.default_server(servers)['id'], 'atl1')
 
+    def test_each_channel_uses_only_its_own_servers(self):
+        servers = json.loads(GROUP_RAW)['servers']
+        self.assertEqual([s['id'] for s in gc.login_order(servers, 'stable')], ['atl1'])
+        self.assertEqual([s['id'] for s in gc.login_order(servers, 'test')], ['gameserver01'])
+        self.assertEqual(gc.default_server(servers, 'test')['id'], 'gameserver01')
+        self.assertEqual([s['id'] for s in gc.channel_servers(servers, 'test')], ['gameserver01'])
+        extra = dict(servers[0], id='atl2', name='Atlanta 2')
+        self.assertEqual([s['id'] for s in gc.login_order([extra] + servers, 'stable')],
+                         ['atl1', 'atl2'])  # the default production server first, then the next production one
+
 
 class FakeServer:
     """A host's enrollment route answering with player_logins' rules, in memory."""

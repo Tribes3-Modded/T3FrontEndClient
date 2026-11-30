@@ -20,7 +20,16 @@ try:
             def launch(on_ready):
                 from clan_wars import launch as start
                 start(root, on_ready=on_ready)
-            run_startup(root, launch, channel=DIRECT_CHANNEL)
+            try:  # T3BackEndServer#190: versioned releases side by side
+                from release_installs import built_as_release, start_chosen
+            except ImportError:  # a package from before versioned releases
+                run_startup(root, launch, channel=DIRECT_CHANNEL)
+            else:
+                if not start_chosen(root):
+                    if built_as_release(root):
+                        launch(None)
+                    else:
+                        run_startup(root, launch, channel=DIRECT_CHANNEL)
         except Exception:
             traceback.print_exc()
             raise

@@ -2042,22 +2042,33 @@ def starter_profile():
 
 
 def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
-    """Join the group's default production server by player key: no invitation, no coordinator (#205)."""
+    """Join a group server by player key: no invitation, no coordinator (#205). A Starter logs in only to its
+    own channel's servers (a test release to the test servers, a stable one to production), trying the next
+    of that channel when one is down."""
     import group_connect
+    from code_sets import running_release
     local = starter_profile()
     servers = group_connect.load_group(root if root is not None else local, local)
-    server = group_connect.default_server(servers)
-    if server is None:
-        return None, None
-    connection = group_connect.connect_listed(group_connect.endpoint(server), group_connect.player_seed(local),
-                                              ssl_context=ssl_context)
-    lobby = DirectClient(connection, ssl_context=ssl_context, proximity_settings=proximity_settings)
-    try:
-        lobby.capabilities()
-    except BaseException:
-        lobby.close()
-        raise
-    return lobby, (server['server_id'], f'{server["name"]} ({server["region"]})')
+    release = running_release(root) if root is not None else None
+    failure = None
+    for server in group_connect.login_order(servers, release['channel'] if release else 'stable'):
+        try:
+            connection = group_connect.connect_listed(group_connect.endpoint(server),
+                                                      group_connect.player_seed(local), ssl_context=ssl_context)
+            lobby = DirectClient(connection, ssl_context=ssl_context, proximity_settings=proximity_settings)
+            try:
+                lobby.capabilities()
+            except BaseException:
+                lobby.close()
+                raise
+        except (CommunityError, OSError, ValueError) as exc:
+            print(f'Player key login to {server.get("name")} failed: {exc}')
+            failure = exc
+            continue
+        return lobby, (server['server_id'], f'{server["name"]} ({server["region"]})')
+    if failure is not None:
+        raise failure
+    return None, None
 
 
 def preferred_regional_lobby(coordinator, *, proximity_settings=None):
@@ -2137,12 +2148,18 @@ class RegionalServerPicker:
             rows, notice = {}, ''
             try:
                 import group_connect
-                rows.update(group_connect.server_rows(group_connect.load_group(starter_profile(), starter_profile())))
+                from code_sets import running_release
+                release = running_release(ROOT)
+                servers = group_connect.load_group(ROOT, starter_profile())
+                if release is not None:  # a versioned release lists only its own environment's servers
+                    servers = group_connect.channel_servers(servers, release['channel'])
+                rows.update(group_connect.server_rows(servers))
             except (OSError, ValueError) as exc:
-                notice = str(exc)
+                release, notice = None, str(exc)
             try:
-                for ident, row in regional_servers(self.coordinator).items():
-                    rows.setdefault(ident, row)
+                if release is None:  # the coordinator's listing has no environments: older builds only
+                    for ident, row in regional_servers(self.coordinator).items():
+                        rows.setdefault(ident, row)
             except CommunityError as exc:
                 notice = notice or ('' if rows else str(exc))
             rows = rows or None
