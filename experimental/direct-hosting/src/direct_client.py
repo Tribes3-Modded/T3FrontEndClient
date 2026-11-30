@@ -880,11 +880,13 @@ def download_armor_model(lobby, key):
 class ArmorPanel:
     classes = ('Light', 'Medium', 'Heavy')
 
-    def __init__(self, tk, desktop, lobby, *, model_directory=None):
+    def __init__(self, tk, desktop, lobby, *, model_directory=None, preview_lobby=None):
         from tkinter import ttk
         from desktop_launcher import BG, MUTED, PANEL
 
         self.tk, self.desktop, self.lobby = tk, desktop, lobby
+        self.can_save = lobby.armor_supported
+        self.preview_lobby = lobby if self.can_save else (preview_lobby if preview_lobby is not lobby else None)
         self.results = queue.Queue()
         self.catalog = {}
         self.saved = {}
@@ -899,7 +901,9 @@ class ArmorPanel:
         self.caption = tk.StringVar()
         self.panel = tk.Frame(desktop.root, bg=BG)
         desktop.label(self.panel, 'Armor', 27, True).pack(anchor='w')
-        desktop.label(self.panel, 'Choose a suit for each armor class.', color=MUTED).pack(anchor='w', pady=(4, 18))
+        instructions = ('Choose a suit for each armor class.' if self.can_save
+                        else 'Preview only. The selected server cannot save armor choices.')
+        desktop.label(self.panel, instructions, color=MUTED).pack(anchor='w', pady=(4, 18))
         row = tk.Frame(self.panel, bg=BG)
         row.pack(anchor='w')
         self.weight_box = ttk.Combobox(row, textvariable=self.weight, values=self.classes, state='readonly', width=12)
@@ -924,6 +928,19 @@ class ArmorPanel:
         desktop.button(desktop.sidebar, 'Armor', lambda: desktop.show_panel('armor'), False).pack(
             fill='x', padx=18, pady=(6, 0))
 
+    def request(self, key, **data):
+        if key == 'save':
+            if not self.can_save:
+                raise CommunityError('The selected server cannot save armor choices.')
+            return self.lobby.armor_suits(**data)
+        if self.preview_lobby is None:
+            raise CommunityError('Armor previews are unavailable for this server.')
+        if isinstance(key, tuple):
+            return download_armor_model(self.preview_lobby, key)
+        if not self.can_save and self.preview_lobby.capabilities().get('armorSuits') != 1:
+            raise CommunityError('Armor previews are unavailable for this server.')
+        return self.preview_lobby.armor_suits()
+
     def submit(self, key, **data):
         if key in self.requests:
             return
@@ -931,7 +948,7 @@ class ArmorPanel:
 
         def run():
             try:
-                response = download_armor_model(self.lobby,key) if isinstance(key,tuple) else self.lobby.armor_suits(**data)
+                response = self.request(key, **data)
                 self.results.put((key, response, None))
             except CommunityError as exc:
                 self.results.put((key, None, str(exc)))
@@ -1007,7 +1024,8 @@ class ArmorPanel:
         self.orbit_help.pack(anchor='w', before=self.save)
 
     def refresh_save(self):
-        self.save.configure(state='normal' if self.selected != self.saved and 'save' not in self.requests else 'disabled')
+        changed = self.can_save and self.selected != self.saved and 'save' not in self.requests
+        self.save.configure(state='normal' if changed else 'disabled')
 
     def save_choices(self):
         self.submit('save', choices=dict(self.selected))
@@ -2653,8 +2671,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
             gui.show_panel('public' if lobby.public_only else 'lobbies')
         if lobby.pug_supported:
             gui.pug_panel = RankedPugPanel(tk, gui, lobby)
-        if lobby.armor_supported:
-            gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models')
+        if primary is not None and isinstance(lobby, DirectClient):
+            coordinator = lobby if selected is None else DirectClient(primary)
+        gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
+                                     preview_lobby=coordinator)
         if gui.settings_nav is not None:
             gui.settings_nav.pack_forget()
             gui.settings_nav.pack(fill='x', padx=18, pady=(6, 0))
@@ -2676,9 +2696,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                       bg=sidebar_bg, fg='#9fb3c6', activebackground=sidebar_bg, activeforeground='#eff7ff',
                       relief='flat', bd=0, padx=0, pady=2, anchor='w', cursor='hand2',
                       font=('Segoe UI', 9)).pack(anchor='w')
-        if primary is not None and isinstance(lobby, DirectClient):
-            coordinator = lobby if selected is None else DirectClient(primary)
-
+        if coordinator is not None:
             def switch(connection, server):
                 nonlocal next_server
                 next_server = (connection, server)
