@@ -1,0 +1,194 @@
+"""The versioned Starter build: no community maps or credentials, installable by the release installer."""
+import hashlib
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import release_installs as ri
+from release_contract import read_release_file
+from tools import build_client_release as bcr
+
+NATIVE = ['Torment', 'DangerousCrossing', 'Drydock', 'Katabatic', 'Wavemist', 'Hollow', 'Raindance', 'Moonrise']
+RUNTIME = ['lua/community_maps.lua']
+
+
+def base_zip(extra=None):
+    client = {'python/pythonw.exe': b'python', 'runtime/native.dll': b'native', 'lua/community_maps.lua': b'-- maps',
+              'content/Community/Stonehenge/T_Rock.uasset': b'map bytes', 'group-invitation.json': b'{"token":"x"}',
+              '.starter-update/previous/x': b'state', 'desktop_launcher.py': b'old = 1\n', 'client.py': b'old = 1\n',
+              'lua/snowblind_weather.lua': b'-- retail map runtime', 'lib/dynamic_destination.py': b'old = 1\n',
+              'lib/community_maps.py': b'frozen = 1\n',
+              **(extra or {})}
+    manifest = {'build_id': 'base', 'community_maps': NATIVE + ['Stonehenge2026'],
+                'map_runtime': {name: RUNTIME for name in NATIVE + ['Stonehenge2026']},
+                'shared_content': {'content/Community/Stonehenge/': ['Stonehenge2026']},
+                'files': [{'path': n, 'bytes': len(r), 'sha256': hashlib.sha256(r).hexdigest()} for n, r in client.items()]}
+    client['package-manifest.json'] = json.dumps(manifest).encode()
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as bundle:
+        bundle.writestr('Start Clan Wars.bat', b'@echo off')
+        for name, raw in client.items():
+            bundle.writestr('Client Files/' + name, raw)
+    return buffer.getvalue()
+
+
+class BuildClientRelease(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.top = Path(self.temp.name).resolve()
+        self.base = self.top / 'base.zip'
+        self.base.write_bytes(base_zip())
+        self.sha = hashlib.sha256(self.base.read_bytes()).hexdigest()
+        # A T3ServerGroup clone whose list differs from the client repository's own copy.
+        self.group_repo = self.top / 'T3ServerGroup'
+        (self.group_repo / 'servers').mkdir(parents=True)
+        group = json.loads((bcr.ROOT / bcr.SERVER_GROUP).read_bytes())
+        group['servers'][0]['name'] = 'Atlanta (from T3ServerGroup)'
+        self.group_raw = (json.dumps(group, indent=2) + '\n').encode()
+        (self.group_repo / bcr.SERVER_GROUP).write_bytes(self.group_raw)
+        for args in (['init', '-q'], ['config', 'core.autocrlf', 'false'], ['add', '-A'],
+                     ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'list']):
+            subprocess.run(['git', '-C', str(self.group_repo), *args], check=True)
+        self.group_sha = subprocess.run(['git', '-C', str(self.group_repo), 'rev-parse', 'HEAD'],
+                                        capture_output=True, text=True, check=True).stdout.strip()
+        self.group = (bcr.server_group_list(self.group_repo, self.group_sha, 'test', branch_check=False),
+                      self.group_sha)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def build(self, output='out', **options):
+        return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
+                         self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
+
+    def test_server_list_comes_from_the_pinned_server_group_commit(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        self.assertEqual((tree / bcr.SERVER_GROUP).read_bytes(), self.group_raw)
+        source = json.loads((tree / 'SOURCE-INFO.json').read_bytes())
+        self.assertEqual(source['server_group'], {'repository': 'Tribes3-Modded/T3ServerGroup', 'commit': self.group_sha})
+
+    def test_server_list_must_be_on_the_channel_branch_and_valid(self):
+        with self.assertRaises(bcr.ReleaseError):  # no origin/test to prove the commit is on test
+            bcr.server_group_list(self.group_repo, self.group_sha, 'test')
+        with self.assertRaises(bcr.ReleaseError):
+            bcr.server_group_list(self.group_repo, 'abc', 'test', branch_check=False)
+        (self.group_repo / bcr.SERVER_GROUP).write_text('{"not": "a server group"}')
+        subprocess.run(['git', '-C', str(self.group_repo), '-c', 'user.name=t', '-c', 'user.email=t@t',
+                        'commit', '-qam', 'broken'], check=True)
+        broken = subprocess.run(['git', '-C', str(self.group_repo), 'rev-parse', 'HEAD'],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        with self.assertRaises(ValueError):
+            bcr.server_group_list(self.group_repo, broken, 'test', branch_check=False)
+
+    def test_release_has_no_community_maps_credentials_or_state(self):
+        report = self.build()
+        tree = self.top / 'out' / 'client'
+        self.assertFalse((tree / 'content').exists())
+        self.assertFalse((tree / 'group-invitation.json').exists())
+        self.assertFalse((tree / '.starter-update').exists())
+        manifest = json.loads((tree / 'package-manifest.json').read_bytes())
+        self.assertEqual(manifest['community_maps'], NATIVE)
+        self.assertEqual(manifest['shared_content'], {})
+        self.assertNotIn('Stonehenge2026', manifest['map_runtime'])
+        self.assertEqual(report['retail_maps'], NATIVE)
+        self.assertEqual(read_release_file((tree / 'RELEASE.json').read_bytes())['client'], 'test-v2026.11.30.001')
+        for row in manifest['files']:  # the package's own inventory matches every file
+            self.assertEqual(hashlib.sha256((tree / row['path']).read_bytes()).hexdigest(), row['sha256'])
+
+    def test_source_replaces_base_code_and_frozen_parts_stay(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        self.assertEqual((tree / 'python/pythonw.exe').read_bytes(), b'python')
+        self.assertEqual((tree / 'runtime/native.dll').read_bytes(), b'native')
+        self.assertNotEqual((tree / 'desktop_launcher.py').read_bytes(), b'old = 1\n')
+        self.assertEqual((tree / 'clan_wars_windows.pyw').read_bytes(),
+                         (bcr.ROOT / 'branding/clan_wars_windows.pyw').read_bytes())
+        for name in ('release_installs.py', 'group_connect.py', 'servers/server-group.json',
+                     'branding/icons/phoenix_rising_client_v3.ico'):
+            self.assertTrue((tree / name).is_file(), name)
+
+    def test_only_files_the_pipelines_replace_come_from_source(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        # Retail map runtime and other builders' files stay as the base has them (map fingerprints keep matching).
+        self.assertEqual((tree / 'lua/snowblind_weather.lua').read_bytes(), b'-- retail map runtime')
+        self.assertEqual((tree / 'lib/community_maps.py').read_bytes(), b'frozen = 1\n')
+        # build_direct.py's replacement: lib/dynamic_destination.py comes from the root module.
+        self.assertEqual((tree / 'lib/dynamic_destination.py').read_bytes(),
+                         (bcr.ROOT / 'dynamic_destination.py').read_bytes())
+        self.assertIn(b'DIRECT_BRIDGE_POLICY', (tree / 'lib/dynamic_destination.py').read_bytes())
+
+    def test_no_launcher_exe_unless_asked(self):
+        bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
+                  self.top / 'plain', self.group, now=1796000000)
+        with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-Windows-Dev.zip') as bundle:
+            names = bundle.namelist()
+        self.assertNotIn('Phoenix Rising.exe', names)
+        # A release ZIP's root holds only the opener; everything else is in Client Files/.
+        self.assertEqual({n for n in names if '/' not in n}, {'Start Phoenix Rising.bat'})
+        self.assertTrue(all(n.startswith('Client Files/') for n in names if '/' in n))
+
+    def test_release_is_branded_phoenix_rising(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        with zipfile.ZipFile(self.top / 'out' / 'Phoenix-Rising-Starter-Windows-Dev.zip') as bundle:
+            opener = bundle.read('Start Phoenix Rising.bat')
+            self.assertNotIn('Start Clan Wars.bat', bundle.namelist())
+        self.assertIn(b'clan_wars_windows.pyw', opener)  # still starts the Direct Starter entry
+        branding = (tree / 'clan_wars.py').read_text(encoding='utf-8')
+        self.assertIn('Phoenix Rising', branding)
+        self.assertNotIn('clan-wars.png', branding)  # the v3 icon is no longer overridden
+        self.assertIn(b'PhoenixRising.Starter', (tree / 'clan_wars_windows.pyw').read_bytes())
+
+    def test_the_zip_name_says_the_channel(self):
+        self.assertEqual(bcr.ARCHIVE['test'], 'Phoenix-Rising-Starter-Windows-Dev.zip')
+        stable = bcr.build(self.base, self.sha, 'stable', '2026.12.01.001', 'a' * 40, 'https://store.example',
+                           self.top / 'stable', self.group, now=1796000000)
+        self.assertTrue((self.top / 'stable' / 'Phoenix-Rising-Starter-Windows.zip').is_file())
+        self.assertEqual(stable['tag'], 'v2026.12.01.001')
+
+    def test_record_and_manifest_install_with_the_release_installer(self):
+        self.build()
+        out = self.top / 'out'
+        record = (out / 'starter-install.json').read_bytes()
+        manifest = (out / 'client-manifest.json').read_bytes()
+        rows = json.loads(manifest)['files']
+        objects = {row['sha256']: (out / 'client' / row['path']).read_bytes() for row in rows}
+
+        def fetch(url, limit):
+            return manifest if url.endswith('clients/windows-starter/2026.11.30.001.json') else objects[url.rsplit('/', 1)[1]]
+
+        home = self.top / 'player' / 'Client Files'
+        home.mkdir(parents=True)
+        folder = ri.install(home, 'test-v2026.11.30.001', fetch_record=lambda tag: record, fetch=fetch,
+                            reserve_bytes=0, )
+        self.assertTrue(ri.built_as_release(folder))
+        self.assertEqual(ri.entry_script(folder).name, 'clan_wars_windows.pyw')
+
+    def test_full_zip_has_the_launcher_folder_icon_and_checksums(self):
+        self.build()
+        out = self.top / 'out'
+        archive = out / 'Phoenix-Rising-Starter-Windows-Dev.zip'
+        with zipfile.ZipFile(archive) as bundle:
+            names = set(bundle.namelist())
+        self.assertTrue({'Start Phoenix Rising.bat', 'Phoenix Rising.exe', 'Client Files/RELEASE.json'} <= names)
+        # Only the opener (and the launcher when asked for) in the root; everything else in Client Files/.
+        self.assertEqual({n for n in names if '/' not in n}, {'Start Phoenix Rising.bat', 'Phoenix Rising.exe'})
+        self.assertFalse(any(n.startswith('Client Files/content/') for n in names))
+        self.assertNotIn(b'\r', (out / 'SHA256SUMS.txt').read_bytes())  # Linux sha256sum -c (T3BackEndServer#216)
+        sums = (out / 'SHA256SUMS.txt').read_text()
+        self.assertIn(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}', sums)
+
+    def test_a_changed_base_is_refused(self):
+        self.base.write_bytes(base_zip({'runtime/native.dll': b'swapped'}))
+        with self.assertRaises(bcr.ReleaseError):
+            self.build()
+
+
+if __name__ == '__main__':
+    unittest.main()

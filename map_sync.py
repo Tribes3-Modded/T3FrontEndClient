@@ -9,6 +9,8 @@ from pathlib import Path
 import shutil
 import ssl
 import threading
+import urllib.error
+import urllib.request
 import uuid
 import zlib
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -19,7 +21,7 @@ from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE
                                MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, OBJECTIVES_HEADER,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED, SESSION_VERSION,
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
-                               minimap_payload, session_index, sha256_bytes, valid_sha)
+                               minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
 from community_maps import BY_ID, declared_definitions, valid_id
 from verified_file_cache import MAX_MERGED_HOST_FILES, digest
 
@@ -148,6 +150,24 @@ def shared_map_zip(package):
 
 BUSY_STATUSES = (429, 503)
 MAX_RETRY_AFTER = 10
+# The host's content store (T3BackEndServer#202) is tried first for each file. After this many
+# misses in a row (a map the store doesn't hold, or the store is down), files come only from the
+# host until the next server connection.
+STORE_MISSES = 3
+STORE_BUSY_RETRIES = 4  # 429/503 from the store are waited out, not counted as misses
+STORE_TIMEOUT = 15
+STORE_AGENT = 'T3-Community-Starter/map-store'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A store answer is the file or nothing; never follow it anywhere else (or to plain HTTP)."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def store_opener():
+    return urllib.request.build_opener(_NoRedirect).open
 
 
 def retry_after(value):
@@ -181,11 +201,57 @@ class MapSync:
         self.prefetch_lock = threading.Lock()
         self.prefetch_target = None
         self.prefetch_thread = None
+        self.store = None
+        self.store_misses = 0
+        self.store_lock = threading.Lock()
+        self.store_open = store_opener()
 
-    def start(self, version, *, session_version=None):
+    def start(self, version, *, session_version=None, content_store=None):
         self.available = type(version) is int and version in (VERSION, CATALOG_VERSION)
         self.version = version if self.available else None
         self.session_enabled = type(session_version) is int and session_version == SESSION_VERSION
+        with self.store_lock:
+            self.store = content_store_address(content_store) if self.available else None
+            self.store_misses = 0
+
+    def _store_download(self, row, output, check):
+        """Fetch one file from the content store; False (and the host is used) on any miss."""
+        with self.store_lock:
+            store = self.store
+        if store is None:
+            return False
+        base, prefix = store
+        url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
+        try:
+            request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
+            for attempt in range(STORE_BUSY_RETRIES + 1):
+                try:
+                    response = self.store_open(request, timeout=STORE_TIMEOUT)
+                    break
+                except urllib.error.HTTPError as error:
+                    # A busy store (r2.dev rate-limits) is not a miss: wait and try again.
+                    if error.code not in BUSY_STATUSES or attempt == STORE_BUSY_RETRIES:
+                        raise
+                    delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
+                    self.cancelled.wait(delay if delay is not None else attempt + 1)
+                    check()
+            with response:
+                if response.status != 200 or (response.length is not None and response.length != row['bytes']):
+                    raise ValueError('The content store returned an unexpected file.')
+                # The same size and SHA-256 check as a host download: the store cannot change the file.
+                self._write_asset(response, output, row['sha256'], row['bytes'], check=check)
+        except CommunityError:
+            raise  # cancelled: stop, don't fall back
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+            with self.store_lock:
+                if self.store == store:
+                    self.store_misses += 1
+                    if self.store_misses >= STORE_MISSES:
+                        self.store = None
+            return False
+        with self.store_lock:
+            self.store_misses = 0
+        return True
 
     def _connection(self):
         lobby = self.lobby
@@ -231,6 +297,8 @@ class MapSync:
     def _download(self, row, output, *, check=None):
         check = check or self._check_cancelled
         sha, length = row['sha256'], row['bytes']
+        if self._store_download(row, output, check):
+            return
         for attempt in range(30):
             check()
             with closing(self._connection()) as connection:

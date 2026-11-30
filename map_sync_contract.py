@@ -44,6 +44,35 @@ def valid_sha(value):
     return isinstance(value, str) and SHA.fullmatch(value) is not None
 
 
+# A host whose maps come from the R2 content store advertises the store's public address in
+# /api/capabilities. Clients then fetch each map file from <url>/<prefix>/files/<sha256> first and
+# fall back to FILE_ROUTE on the host for the same hash; every file is still checked against the
+# host's own manifest, so the store can never change what a player gets (T3BackEndServer#202).
+CONTENT_STORE_CAPABILITY = 'contentStore'
+STORE_PREFIX = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}){0,3}')
+
+
+def content_store_address(value):
+    """The advertised store as (base url, prefix), or None when absent or not a plain https address."""
+    if not isinstance(value, dict) or not {'url'} <= value.keys() <= {'url', 'prefix'}:
+        return None
+    url, prefix = value['url'], value.get('prefix', '')
+    if not isinstance(url, str) or not isinstance(prefix, str) or len(url) > 200:
+        return None
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if (parts.scheme != 'https' or not parts.hostname or parts.username or parts.password or port not in (None, 443)
+            or parts.path not in ('', '/') or parts.query or parts.fragment or '\\' in url):
+        return None
+    if prefix and not STORE_PREFIX.fullmatch(prefix):
+        return None
+    return 'https://' + parts.hostname.lower(), prefix
+
+
 MINIMAP_HEADER = 'X-T3-Map-Minimap'
 MINIMAP_VERSION = '1'
 MINIMAP_MAX_IMAGE = 16 * 1024**2

@@ -86,7 +86,7 @@ class DesktopTest(unittest.TestCase):
 
         try:
             wait(lambda: not app.busy)
-            sync.start.assert_called_once_with(2, session_version=3)
+            sync.start.assert_called_once_with(2, session_version=3, content_store=None)
             sync.map_index.assert_not_called()
             sync.prefetch.assert_not_called()
             app.show_panel('maps')

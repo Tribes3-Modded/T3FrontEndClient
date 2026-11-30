@@ -5,7 +5,7 @@
     "community_maps.py": "08eabd7d6af3d49383d6529ef7d741d71043b50dcbb3a77b0614f55214a4af6d",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
     "community_transport.py": "127968295e58e647075adb62711df48a7c34a9f9c99c608b04b67f4ff1f81903",
-    "compare_map_packages.py": "12a73f192d7a2729091c86d8c7e61ed323ebf6f5db079cd4c495224fb6bf8785",
+    "compare_map_packages.py": "61a1f82a491fd6a3e62cf5a7eb3d2e9c4b8d5261465d6b99a4c386d1f16e2821",
     "map_catalog.py": "e3d5544be8ee18d23a87e8b128a699f64fa928fd7f3dee1b2d56a86e01bd97f1",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",
     "runtime_health.py": "ed278ba3c83a562d741e460cbc17aa272f65336bf6331bf7a817e37f4c01b3ef",
@@ -15,7 +15,11 @@
     "experimental/direct-hosting/src/direct_network.py": "161b42b9706445cd0d421c772596ca524656d99bf366d6b7ea4a65f494cb11b5",
     "tools/apply_lobby_recovery_update.py": "7b1acd94cc25c80948b66789befc289df3ff880c69dcb7abfcdcb08b1fe76068",
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
-    "map_sync_contract.py": "2de77f0c399bfe230736487f364bc4efafe1d07928d0077556c7645a9a9685a8",
-    "direct_update_contract.py": "aae5eab1484756bc80a2e3e90bcbdd43f80f5fdf121e9a9fb80b45f282e4acbc"
+    "map_sync_contract.py": "e8c1f83c6301b76799efc4fbaffa139675ae87a7a1c56d209f0c827975df6c11",
+    "direct_update_contract.py": "aae5eab1484756bc80a2e3e90bcbdd43f80f5fdf121e9a9fb80b45f282e4acbc",
+    "release_contract.py": "aa7c8617160e00091ade46563508d17b95c9259e42b35c1837328b931459cab4",
+    "player_identity.py": "3afca42a3155023caf03964af817d12aae95b9745fcbf1bf6d68b9814b4178d5",
+    "server_group.py": "e5c87cde9d8333d54410385bb037790498921976a249d6a24cc55c3f979a44a6",
+    "servers/server-group.json": "ad653965d27aa9f3a3cf8d82d118c744c9e68c143f84d557e669d2f9e9a5e003"
   }
 }
