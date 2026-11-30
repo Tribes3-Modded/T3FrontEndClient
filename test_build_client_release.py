@@ -126,7 +126,7 @@ class BuildClientRelease(unittest.TestCase):
     def test_no_launcher_exe_unless_asked(self):
         bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                   self.top / 'plain', self.group, now=1796000000)
-        with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-Windows.zip') as bundle:
+        with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-Windows-Dev.zip') as bundle:
             names = bundle.namelist()
         self.assertNotIn('Phoenix Rising.exe', names)
         # A release ZIP's root holds only the opener; everything else is in Client Files/.
@@ -136,7 +136,7 @@ class BuildClientRelease(unittest.TestCase):
     def test_release_is_branded_phoenix_rising(self):
         self.build()
         tree = self.top / 'out' / 'client'
-        with zipfile.ZipFile(self.top / 'out' / 'Phoenix-Rising-Starter-Windows.zip') as bundle:
+        with zipfile.ZipFile(self.top / 'out' / 'Phoenix-Rising-Starter-Windows-Dev.zip') as bundle:
             opener = bundle.read('Start Phoenix Rising.bat')
             self.assertNotIn('Start Clan Wars.bat', bundle.namelist())
         self.assertIn(b'clan_wars_windows.pyw', opener)  # still starts the Direct Starter entry
@@ -144,6 +144,13 @@ class BuildClientRelease(unittest.TestCase):
         self.assertIn('Phoenix Rising', branding)
         self.assertNotIn('clan-wars.png', branding)  # the v3 icon is no longer overridden
         self.assertIn(b'PhoenixRising.Starter', (tree / 'clan_wars_windows.pyw').read_bytes())
+
+    def test_the_zip_name_says_the_channel(self):
+        self.assertEqual(bcr.ARCHIVE['test'], 'Phoenix-Rising-Starter-Windows-Dev.zip')
+        stable = bcr.build(self.base, self.sha, 'stable', '2026.12.01.001', 'a' * 40, 'https://store.example',
+                           self.top / 'stable', self.group, now=1796000000)
+        self.assertTrue((self.top / 'stable' / 'Phoenix-Rising-Starter-Windows.zip').is_file())
+        self.assertEqual(stable['tag'], 'v2026.12.01.001')
 
     def test_record_and_manifest_install_with_the_release_installer(self):
         self.build()
@@ -166,7 +173,7 @@ class BuildClientRelease(unittest.TestCase):
     def test_full_zip_has_the_launcher_folder_icon_and_checksums(self):
         self.build()
         out = self.top / 'out'
-        archive = out / 'Phoenix-Rising-Starter-Windows.zip'
+        archive = out / 'Phoenix-Rising-Starter-Windows-Dev.zip'
         with zipfile.ZipFile(archive) as bundle:
             names = set(bundle.namelist())
         self.assertTrue({'Start Phoenix Rising.bat', 'Phoenix Rising.exe', 'Client Files/RELEASE.json'} <= names)

@@ -48,7 +48,8 @@ OPENER = 'Start Clan Wars.bat'  # the base archive's start file (older Direct St
 # The release's start file, from this repository (#166): the project is Phoenix Rising.
 RELEASE_OPENER = 'Start Phoenix Rising.bat'
 # A fixed name, so a stable release's link .../releases/latest/download/<name> never changes.
-ARCHIVE = 'Phoenix-Rising-Starter-Windows.zip'
+# One fixed name per channel (T3BackEndServer#221): a dev download says Dev, and stable keeps the plain name.
+ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Windows.zip', 'test': 'Phoenix-Rising-Starter-Windows-Dev.zip'}
 LAUNCHER = 'Phoenix Rising.exe'
 STORE_ID = 'windows-starter'
 FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
@@ -260,7 +261,7 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     exe = launcher(output, files['branding/icons/phoenix_rising_client_v3.ico']) if launcher else None
     if exe is not None:
         members[LAUNCHER] = exe
-    archive = output / ARCHIVE  # root: only the opener; everything else in Client Files/
+    archive = output / ARCHIVE[channel]  # root: only the opener; everything else in Client Files/
     write_zip(archive, members)
     sums = ''.join(f'{sha256((output / name).read_bytes())}  {name}\n'
                    for name in (archive.name, INSTALL_RECORD, 'client-manifest.json'))
