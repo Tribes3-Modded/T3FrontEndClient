@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #148 Link Starter ranked PUG to Discord queue joins (paired with backend #183)
 - [ ] #46 Mutators (master): per-lobby match mutators and per-player HUD options
 - [ ] #47 Allow mouse buttons as keybinds for proximity voice chat
 - [ ] #49 Settings popout: full mirror of the retail T3 settings page, plus extra weapon inheritance sliders
@@ -33,3 +34,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-11-27: #129 adds recovery when the preparation cancellation file is denied and the owned worker is confirmed stopped. Public CTF and spectating share the recovered preparation path. An unconfirmed cleanup remains blocked.
 - 2026-11-28: Restore mouse push-to-talk, a bounded Public CTF join retry, and assigned match rosters. The optional paired roster response keeps older Starter and server versions compatible. GameServer01 and Atlanta readback remain pending.
 - 2026-11-29: #49 on issue-49-projectile-sliders replaces the Windows Starter projectile inheritance fields with 0–100% sliders and live readouts. Local Tk tests verified per-weapon saving and restoring game defaults. The full client suite completed with 404 tests run and 17 skipped. Starter release verification is pending.
+- 2026-11-29: On issue-148-discord-pug-join, added capability-gated Discord linking and authenticated ranked queue readiness. Paired with backend #183. Live verification is pending.
+- 2026-11-29: Public CTF on r104 could finish local preparation but abandon the seat after 45 seconds on a cold GameServer01 round. The Starter candidate waits up to three minutes with a distinct status and cancellation during polling. Focused launch and reconnect regressions passed. Signed update publication remains pending.

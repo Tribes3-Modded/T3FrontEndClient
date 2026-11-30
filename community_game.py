@@ -258,7 +258,7 @@ class CommunityGame:
             if begin_attempt is not None:
                 begin_attempt()
             if public_name is not None:
-                target_loader = self.lobby.public_target
+                target_loader = lambda: self.lobby.public_target(cancelled=lambda: self.stop_requested)
                 target = self.lobby.public_map()
             elif pug_target is not None:
                 target_loader, target = pug_target, pug_map
@@ -308,7 +308,7 @@ class CommunityGame:
                     if self.stop_requested:
                         self.status = 'stopped'
                         return self.status
-                    self.startup_phase = 'checking_match'
+                    self.startup_phase = 'waiting_public_seat'
                 if not public_reserved:
                     self.lobby.public_map()
                     reserve_public()

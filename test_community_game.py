@@ -218,7 +218,7 @@ class CommunityGameTest(unittest.TestCase):
         target = lobby.match_target()
         lobby.public_map = lambda: target
         lobby.public_join = lambda name: steps.append(('reserve', name))
-        lobby.public_target = lambda: target
+        lobby.public_target = lambda **_: target
         game._prepared_for_join = lambda revision: steps.append('prepare') or {'path':'prepared', 'sha256':'a'*64}
         game._run = lambda argv, artifacts: steps.append(argv)
         self.assertEqual(game._start(public_name='Player'), 'starting')
