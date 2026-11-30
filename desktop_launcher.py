@@ -998,6 +998,27 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
+    def check_for_newer_release(self):
+        """Ask GitHub once per start whether this Starter's channel has a newer release (T3BackEndServer#205)."""
+        def work():
+            from release_installs import startup_offer
+            try:
+                return startup_offer(ROOT)
+            except Exception as exc:  # offline or GitHub unavailable: keep playing on this release
+                print('Release check skipped:', exc)
+                return None
+
+        def found(offer):
+            if not offer or self.closing:
+                return
+            from release_contract import parse_tag
+            from release_installs import STABLE
+            tag, channel = offer
+            self.release_needed = STABLE if channel == 'stable' else tag
+            self.offer_release_switch(f'A newer {channel} release ({parse_tag(tag)[1]}) is available.')
+
+        self.run_async(work, found, background=True)
+
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
         needed = getattr(self, 'release_needed', None)
@@ -2901,6 +2922,7 @@ def main(*, ssl_context=None, on_ready=None):
         root.update_idletasks()
         on_ready()
     root.after_idle(gui.show_connection_info_once)
+    root.after(3000, gui.check_for_newer_release)  # updates come from GitHub, never from a game server
     root.after_idle(gui.offer_windows_retail_import, selected_workspace)
     root.mainloop()
 
