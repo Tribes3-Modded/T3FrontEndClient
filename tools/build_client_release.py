@@ -260,7 +260,9 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     write_zip(archive, members)
     sums = ''.join(f'{sha256((output / name).read_bytes())}  {name}\n'
                    for name in (archive.name, INSTALL_RECORD, 'client-manifest.json'))
-    (output / 'SHA256SUMS.txt').write_text(sums, encoding='ascii')
+    # Bytes with \n endings: text mode on Windows writes \r\n, which Linux sha256sum -c can't read
+    # (T3BackEndServer#216).
+    (output / 'SHA256SUMS.txt').write_bytes(sums.encode('ascii'))
     report.update(tag=tag, files=len(files), bytes=manifest['total_bytes'], zip_bytes=archive.stat().st_size,
                   launcher=exe is not None)
     return report

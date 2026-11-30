@@ -161,6 +161,7 @@ class BuildClientRelease(unittest.TestCase):
         # Only the opener (and the launcher when asked for) in the root; everything else in Client Files/.
         self.assertEqual({n for n in names if '/' not in n}, {'Start Clan Wars.bat', 'Phoenix Rising.exe'})
         self.assertFalse(any(n.startswith('Client Files/content/') for n in names))
+        self.assertNotIn(b'\r', (out / 'SHA256SUMS.txt').read_bytes())  # Linux sha256sum -c (T3BackEndServer#216)
         sums = (out / 'SHA256SUMS.txt').read_text()
         self.assertIn(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}', sums)
 
