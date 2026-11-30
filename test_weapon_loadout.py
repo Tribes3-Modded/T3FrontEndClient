@@ -33,6 +33,10 @@ class WeaponLoadoutTest(unittest.TestCase):
         bound = apply_weapon_loadout(source, choice)
         self.assertIn('local starterWeaponSkinChoice = "PandaMonium_Gilded_Fang"', bound)
         self.assertIn('local choice = {["loadout"]=527,["slots"]={["1"]=1}}', bound)
+        for skin in ('PandaMonium_Gilded_Fang_Night_Finish', 'Glem_Red_Vanguard'):
+            with self.subTest(skin=skin):
+                self.assertIn(f'local starterWeaponSkinChoice = "{skin}"',
+                              apply_weapon_loadout(source, dict(choice, skin=skin)))
         self.assertIn('local starterWeaponSkinChoice = nil', apply_weapon_loadout(
             source, {'loadout': 527, 'slots': {'1': 1}}))
         for selection in (dict(choice, loadout=531), dict(choice, slots={'1': 3}),

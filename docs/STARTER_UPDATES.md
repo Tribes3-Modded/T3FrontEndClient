@@ -128,6 +128,8 @@ private weapon library. Open **Armor → Weapons**, select **Open weapon library
 and choose the folder containing `catalog.json`, `models/`, and `skins/`.
 Choose a skin under **Light Spinfusor → First person** and select **Equip for
 next match**. Selecting the retail Light Spinfusor again clears the skin.
+The ten-finish edition includes Gilded Fang Night Finish and Glem Red Vanguard.
+Existing eight-finish companion libraries remain usable.
 
 For a complete local test package, place the same private library at
 `weapon-library/` in the Windows Direct Starter package directory. The signed

@@ -48,13 +48,18 @@ WEAPON_SKINS = {
     'Annaberries': 'Annaberries',
     'Annaberries Deep Purple': 'Annaberries_Deep_Purple',
     'Blood Eagle': 'Blood_Eagle',
+    'Glem - Red Vanguard': 'Glem_Red_Vanguard',
     'Moo Cow': 'Moo_Cow',
     'Moo Cow Full Wrap': 'Moo_Cow_Full_Wrap',
     'PandaMonium': 'PandaMonium',
     'PandaMonium - Gilded Fang': 'PandaMonium_Gilded_Fang',
+    'PandaMonium - Gilded Fang - Night Finish': 'PandaMonium_Gilded_Fang_Night_Finish',
     'PandaMonium Wild': 'PandaMonium_Wild',
 }
-WEAPON_SKIN_PACK_SHA256 = '61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023'
+WEAPON_SKIN_PACK_SHA256 = {
+    164: '61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023',
+    204: '8a1762e9a09f48985fd7507f1a8c77da99c7e79900a5f13776c59e2fecef3582',
+}
 
 
 def validated_weapon_loadout(value):
@@ -120,27 +125,28 @@ def _copy_weapon_skin_pack(source, destination):
     folders = set(WEAPON_SKINS.values())
     entries = []
     total = 0
-    for directory in ('', *sorted(folders)):
+    present = sorted(name for name in folders if (source / name).is_dir())
+    for directory in ('', *present):
         folder = source / directory
         if folder.resolve(strict=True) != folder:
             raise ValueError('Weapon skin folder is a link.')
         for file in folder.iterdir():
-            if not directory and file.name in folders:
+            if not directory and file.name in present:
                 continue
-            if (len(entries) >= 164 or not file.is_file() or file.resolve(strict=True) != file
+            if (len(entries) >= max(WEAPON_SKIN_PACK_SHA256) or not file.is_file() or file.resolve(strict=True) != file
                     or re.fullmatch(r'[A-Za-z0-9_]+\.(uasset|uexp|ubulk)', file.name) is None):
                 raise ValueError('Unexpected weapon skin pack member.')
             with file.open('rb') as stream:
                 data = stream.read(16 * 1024 * 1024 + 1)
             total += len(data)
-            if len(data) > 16 * 1024 * 1024 or total > 120 * 1024 * 1024:
+            if len(data) > 16 * 1024 * 1024 or total > 150 * 1024 * 1024:
                 raise ValueError('Weapon skin pack exceeds its size limit.')
             target = destination / directory / file.name
             target.parent.mkdir(exist_ok=True)
             target.write_bytes(data)
             entries.append([file.relative_to(source).as_posix(), hashlib.sha256(data).hexdigest()])
     digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
-    if len(entries) != 164 or digest != WEAPON_SKIN_PACK_SHA256:
+    if digest != WEAPON_SKIN_PACK_SHA256.get(len(entries)):
         raise ValueError('Weapon skin pack does not match the verified Windows cook.')
 
 
