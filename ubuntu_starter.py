@@ -640,7 +640,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     if getattr(lobby, 'pug_supported', False):
         app.pug_panel = direct_client.RankedPugPanel(tk, app, lobby)
     armor_panel = getattr(direct_client, 'ArmorPanel', None)
-    if armor_panel is not None and getattr(lobby, 'armor_supported', False):
+    if armor_panel is not None:
         viewport = armor_viewport(tk, direct_client.ArmorViewport)
 
         class UbuntuArmorPanel(armor_panel):
@@ -667,7 +667,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 self.displayed_model = key
                 return True
 
-        app.armor_panel = UbuntuArmorPanel(tk, app, lobby)
+        app.armor_panel = UbuntuArmorPanel(tk, app, lobby, preview_lobby=coordinator)
     app.settings_nav = app.button(app.sidebar, 'Settings', app.show_settings, False)
     app.settings_nav.pack(fill='x', padx=18, pady=(6, 0))
     launcher_tips = getattr(direct_client, 'LauncherTips', None)
