@@ -18,7 +18,8 @@ Outputs, all in a new folder:
     client/                   the Client Files tree a release installs as releases/<tag>/
     client-manifest.json      its content store manifest (kind client), uploaded under clients/<id>/<version>.json
     starter-install.json      the GitHub release record that pins that manifest's SHA-256
-    Phoenix-Rising-Starter-<tag>.zip   the full install for new players (no maps)
+    Phoenix-Rising-Starter-Windows.zip   the full Windows install for new players (no maps): only
+                              Start Clan Wars.bat in its root, everything else in Client Files\
     SHA256SUMS.txt
 """
 import argparse
@@ -44,6 +45,8 @@ from tools.build_starter_update import source_payload  # noqa: E402
 
 CLIENT = 'Client Files/'
 OPENER = 'Start Clan Wars.bat'
+# A fixed name, so a stable release's link .../releases/latest/download/<name> never changes.
+ARCHIVE = 'Phoenix-Rising-Starter-Windows.zip'
 LAUNCHER = 'Phoenix Rising.exe'
 STORE_ID = 'windows-starter'
 FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
@@ -68,8 +71,6 @@ RELEASE_FILES = {
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},
 }
-FOLDER_ICON = (f'[.ShellClassInfo]\r\nIconResource=Client Files\\branding\\icons\\phoenix_rising_folder_v3.ico,0\r\n'
-               '[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Generic\r\n').encode('utf-8')
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 # The server whitelist comes from its own repository, at a commit on the branch of the release's channel.
 SERVER_GROUP = 'servers/server-group.json'
@@ -252,11 +253,10 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     (output / INSTALL_RECORD).write_bytes((json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode())
     members = {CLIENT + name: raw for name, raw in files.items()}
     members[OPENER] = top[OPENER]
-    members['desktop.ini'] = FOLDER_ICON
     exe = launcher(output, files['branding/icons/phoenix_rising_client_v3.ico']) if launcher else None
     if exe is not None:
         members[LAUNCHER] = exe
-    archive = output / f'Phoenix-Rising-Starter-{tag}.zip'
+    archive = output / ARCHIVE  # root: only the opener; everything else in Client Files/
     write_zip(archive, members)
     sums = ''.join(f'{sha256((output / name).read_bytes())}  {name}\n'
                    for name in (archive.name, INSTALL_RECORD, 'client-manifest.json'))

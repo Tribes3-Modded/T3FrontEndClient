@@ -126,8 +126,12 @@ class BuildClientRelease(unittest.TestCase):
     def test_no_launcher_exe_unless_asked(self):
         bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                   self.top / 'plain', self.group, now=1796000000)
-        with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-test-v2026.11.30.001.zip') as bundle:
-            self.assertNotIn('Phoenix Rising.exe', bundle.namelist())
+        with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-Windows.zip') as bundle:
+            names = bundle.namelist()
+        self.assertNotIn('Phoenix Rising.exe', names)
+        # A release ZIP's root holds only the opener; everything else is in Client Files/.
+        self.assertEqual({n for n in names if '/' not in n}, {'Start Clan Wars.bat'})
+        self.assertTrue(all(n.startswith('Client Files/') for n in names if '/' in n))
 
     def test_record_and_manifest_install_with_the_release_installer(self):
         self.build()
@@ -150,11 +154,12 @@ class BuildClientRelease(unittest.TestCase):
     def test_full_zip_has_the_launcher_folder_icon_and_checksums(self):
         self.build()
         out = self.top / 'out'
-        archive = out / 'Phoenix-Rising-Starter-test-v2026.11.30.001.zip'
+        archive = out / 'Phoenix-Rising-Starter-Windows.zip'
         with zipfile.ZipFile(archive) as bundle:
             names = set(bundle.namelist())
-        self.assertTrue({'Start Clan Wars.bat', 'Phoenix Rising.exe', 'desktop.ini',
-                         'Client Files/RELEASE.json'} <= names)
+        self.assertTrue({'Start Clan Wars.bat', 'Phoenix Rising.exe', 'Client Files/RELEASE.json'} <= names)
+        # Only the opener (and the launcher when asked for) in the root; everything else in Client Files/.
+        self.assertEqual({n for n in names if '/' not in n}, {'Start Clan Wars.bat', 'Phoenix Rising.exe'})
         self.assertFalse(any(n.startswith('Client Files/content/') for n in names))
         sums = (out / 'SHA256SUMS.txt').read_text()
         self.assertIn(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}', sums)
