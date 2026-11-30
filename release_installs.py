@@ -237,7 +237,7 @@ def base_folder(root):
     if not is_release_copy(root):
         return root
     for path in sorted(home(root).iterdir()):
-        if path.name not in (RELEASES, OBJECTS) and (path / 'community_starter.pyw').is_file():
+        if path.name not in (RELEASES, OBJECTS) and entry_script(path) is not None:
             return path
     raise InstallError('The base Starter folder is missing.')
 
@@ -337,11 +337,43 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
     return folder
 
 
+# The Direct Starter (clan_wars_windows.pyw) and the older Community Starter (community_starter.pyw).
+ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
+
+
+def entry_script(folder):
+    """The Starter entry script of a Client Files folder, or None."""
+    return next((Path(folder) / name for name in ENTRIES if (Path(folder) / name).is_file()), None)
+
+
+def built_as_release(root):
+    """A Starter from a versioned release (it carries RELEASE.json) updates from GitHub releases only,
+    never from the older signed Starter feed, which could replace release files with older ones."""
+    return is_release_copy(root) or (Path(root) / RELEASE_FILE).is_file()
+
+
+def start_chosen(root, *, popen=subprocess.Popen):
+    """Base Starter: start the release the player switched to instead of itself. True when it was started.
+
+    Any problem with the release store falls back to running this Starter, so a damaged releases/ folder can
+    never lock a player out.
+    """
+    try:
+        folder = chosen_install(root)
+        if folder is None:
+            return False
+        launch_install(folder, popen=popen)
+        return True
+    except Exception as exc:  # noqa: BLE001 - always fall back to this Starter
+        print(f'Starting this Starter instead of the selected release: {exc}')
+        return False
+
+
 def launch_install(folder, *, popen=subprocess.Popen):
     """Start the Starter in a release folder with that release's own Python, detached from this one."""
     python = folder / 'python' / 'pythonw.exe'
-    entry = folder / 'community_starter.pyw'
-    if not python.is_file() or not entry.is_file():
+    entry = entry_script(folder)
+    if not python.is_file() or entry is None:
         raise InstallError(f'{folder.name} is not a complete Starter.')
     flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
     return popen([str(python), str(entry)], cwd=str(folder), creationflags=flags, close_fds=True)

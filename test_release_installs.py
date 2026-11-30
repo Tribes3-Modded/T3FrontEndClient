@@ -128,6 +128,30 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual(calls, [([str(folder / 'python' / 'pythonw.exe'), str(folder / 'community_starter.pyw')],
                                   str(folder))])
 
+    def test_the_direct_starter_entry_is_preferred_and_started(self):
+        files = dict(starter('test-v2026.11.30.002'), **{'clan_wars_windows.pyw': b'direct'})
+        self.store.publish('test-v2026.11.30.002', files)
+        folder = self.install('test-v2026.11.30.002')
+        self.assertEqual(ri.entry_script(folder), folder / 'clan_wars_windows.pyw')
+        ri.select(self.base, 'test-v2026.11.30.002')
+        (self.base / 'clan_wars_windows.pyw').write_bytes(b'base direct')
+        calls = []
+        self.assertTrue(ri.start_chosen(self.base, popen=lambda args, **kw: calls.append(args)))
+        self.assertEqual(calls, [[str(folder / 'python' / 'pythonw.exe'), str(folder / 'clan_wars_windows.pyw')]])
+        self.assertEqual(ri.base_folder(folder), self.base)  # a Direct base is found from inside a release
+
+    def test_start_chosen_falls_back_to_this_starter(self):
+        self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('nothing chosen')))
+        ri.select(self.base, 'test-v2026.11.30.009')  # selected but never installed
+        self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('not installed')))
+
+    def test_release_built_starters_skip_the_older_signed_feed(self):
+        self.assertFalse(ri.built_as_release(self.base))
+        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
+        self.assertTrue(ri.built_as_release(self.install('v2026.11.29.001')))
+        (self.base / RELEASE_FILE).write_bytes(release_file('stable', '2026.11.29.001'))
+        self.assertTrue(ri.built_as_release(self.base))  # a base Starter installed from a release ZIP
+
     def switch(self, needed):
         def record(tag):
             return self.store.records['latest' if tag == ri.STABLE else tag]
