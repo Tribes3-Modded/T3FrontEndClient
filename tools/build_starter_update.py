@@ -131,6 +131,70 @@ def source_payload(root, name, *, windows_revision=None):
     return raw
 
 
+BRIDGE_MARKER = b'# --- Starter bridge to versioned releases (tools/build_starter_update.py --bridge) ---'
+BRIDGE_ENTRY = b'def main(root=ROOT, *, on_ready=None):'
+BRIDGE_TAIL = b"if __name__=='__main__':main()"
+BRIDGE_WRAPPER = b"""_starter_bridge_main = main
+
+
+def main(root=ROOT, *, on_ready=None):
+    try:
+        import sys, types
+        bridge = types.ModuleType('starter_bridge')
+        bridge.__file__ = '<starter bridge: starter_bridge.py>'
+        exec(compile(_STARTER_BRIDGE_SOURCE, bridge.__file__, 'exec'), bridge.__dict__)
+        sys.modules['starter_bridge'] = bridge
+        bridge.load_embedded(_STARTER_BRIDGE_EMBEDDED)
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        return _starter_bridge_main(root, on_ready=on_ready)
+    return bridge.start(root, _starter_bridge_main, on_ready=on_ready)
+"""
+
+
+def bridged_direct_client(previous, root):
+    """The published direct_client.py with starter_bridge appended and its main wrapped (#179).
+
+    Works on the bytes old Starters already run, so nothing else about them changes. The old updater cannot
+    add files, so the bridge and the two release modules it needs travel inside this one as source text.
+    """
+    from starter_bridge import EMBEDDED_ORDER
+    if BRIDGE_MARKER in previous or previous.count(BRIDGE_ENTRY) != 1:
+        raise ValueError('The published direct_client.py is already bridged or has no known entry point.')
+    sources = {}
+    for name in ('starter_bridge', *EMBEDDED_ORDER):
+        source = root / (name + '.py')
+        if source.resolve(strict=True) != source:
+            raise ValueError('Linked source is not permitted: ' + name)
+        sources[name] = source.read_text(encoding='utf-8')
+        compile(sources[name], name + '.py', 'exec')
+    embedded = {name: sources[name] for name in EMBEDDED_ORDER}
+    block = b'\n'.join((
+        BRIDGE_MARKER,
+        b'_STARTER_BRIDGE_SOURCE = ' + ascii(sources['starter_bridge']).encode('ascii'),
+        b'_STARTER_BRIDGE_EMBEDDED = ' + ascii(embedded).encode('ascii'),
+        BRIDGE_WRAPPER))
+    body = previous.rstrip(b'\r\n')
+    tail = b''
+    if body.endswith(BRIDGE_TAIL):  # keep "run as a script" last, so it runs the wrapped main
+        body, tail = body[:-len(BRIDGE_TAIL)].rstrip(b'\r\n'), b'\n\n' + BRIDGE_TAIL + b'\n'
+    return body + b'\n\n\n' + block + tail
+
+
+def bridge_payloads(previous, folder, root):
+    """{name: bytes} for a bridge revision: every published file unchanged except direct_client.py."""
+    result = {}
+    for name, row in previous['files'].items():
+        raw = (Path(folder) / ('starter-file-' + row['sha256'] + '.bin')).read_bytes()
+        if (len(raw), sha(raw)) != (row['bytes'], row['sha256']):
+            raise ValueError('A published Starter file does not match the previous index: ' + name)
+        result[name] = bridged_direct_client(raw, root) if name == 'direct_client.py' else raw
+    if 'direct_client.py' not in result:
+        raise ValueError('The previous index does not manage direct_client.py.')
+    return result
+
+
 def add_payload(name, raw, files, payloads, *, channel):
     if not 0 < len(raw) <= MAX_FILE:
         raise ValueError('Unsupported Starter update file size: ' + name)
@@ -149,12 +213,21 @@ def add_payload(name, raw, files, payloads, *, channel):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--certificate', required=True, help='Current user signing certificate thumbprint')
+    parser.add_argument('--certificate', help='Current user signing certificate thumbprint')
+    parser.add_argument('--unsigned', action='store_true',
+                        help='Write the files and the unsigned index payload for checking; not publishable')
+    parser.add_argument('--bridge', type=Path, metavar='FOLDER',
+                        help='Build the bridge to versioned releases (#179) from the published files in FOLDER '
+                             '(starter-file-<sha256>.bin of --previous); only direct_client.py changes')
     parser.add_argument('--channel', choices=UPDATE_CHANNELS, default=CHANNEL)
     parser.add_argument('--previous', type=Path, help='Last published signed index')
     parser.add_argument('--windows-index', type=Path, help='Paired signed Windows Direct index for a Linux update')
     parser.add_argument('files', nargs='*', help='Client package paths to add to the managed inventory')
     args = parser.parse_args()
+    if bool(args.certificate) == args.unsigned:
+        parser.error('Give --certificate to sign, or --unsigned to build files for checking only.')
+    if args.bridge is not None and (args.channel != DIRECT_CHANNEL or args.previous is None or args.files):
+        parser.error('--bridge needs --channel ' + DIRECT_CHANNEL + ', --previous and no file names.')
     output = args.output.resolve()
     if output == ROOT or ROOT in output.parents:
         raise ValueError('Keep update artifacts outside the source checkout.')
@@ -191,12 +264,20 @@ def main():
     if not paths or not paths <= UPDATE_CHANNELS[args.channel][1]:
         raise ValueError('Select existing supported Starter package files.')
     files, payloads = {}, {}
-    for name in sorted(paths):
-        raw = source_payload(ROOT, name, windows_revision=windows_revision)
+    bridged = bridge_payloads(previous, args.bridge, ROOT) if args.bridge is not None else None
+    for name in sorted(bridged if bridged is not None else paths):
+        raw = bridged[name] if bridged is not None else source_payload(ROOT, name, windows_revision=windows_revision)
         add_payload(name, raw, files, payloads, channel=args.channel)
     now = int(time.time())
     payload = encoded({'channel': args.channel, 'revision': revision, 'issued': now, 'expires': now + 90 * 86400,
                        'files': files})
+    if args.unsigned:
+        output.mkdir(parents=True, exist_ok=False)
+        for name, raw in payloads.items():
+            (output / name).write_bytes(raw)
+        (output / 'unsigned-payload.json').write_bytes(payload)
+        print(f'Unsigned Starter revision {revision} with {len(files)} managed file(s): for checking only.', flush=True)
+        return
     with tempfile.TemporaryDirectory() as directory:
         unsigned = Path(directory) / 'payload.json'
         signature = Path(directory) / 'signature.bin'
