@@ -43,3 +43,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-11-30: Phoenix Rising branding (#166): releases ship Start Phoenix Rising.bat; window, sidebar and Windows app ID say Phoenix Rising and the v3 icon is no longer overridden by the old Clan Wars icon.
 - 2026-11-30: #166: release-built Starters offer once to create a Phoenix Rising desktop shortcut (.lnk with the v3 icon, Windows only; Linux will need its own method or none). The Direct Starter now also schedules the startup check for a newer release of its channel, which only the older Community Starter path did.
 - 2026-11-30: Starter ZIP name says the channel (T3BackEndServer#221): Phoenix-Rising-Starter-Windows-Dev.zip for dev releases, Phoenix-Rising-Starter-Windows.zip for stable.
+- 2026-11-30: #170: the Starter's version label reads 'Dev build <version>' or 'Release <version>' so it fits the sidebar (the end of '(pre-release)' was cut off).

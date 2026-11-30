@@ -289,9 +289,9 @@ def starter_version(package=ROOT):
         release = running_release(package)
     except ImportError:
         release = None
-    if release is not None:
+    if release is not None:  # short enough for the sidebar (#170): about 29 characters show
         if release['channel'] == 'test':
-            return f'Dev build {release["version"]} (pre-release)'
+            return f'Dev build {release["version"]}'
         return f'Release {release["version"]}'
     try:
         manifest = json.loads((package / 'package-manifest.json').read_bytes())
