@@ -1,0 +1,242 @@
+"""Build the Windows Starter of a versioned release (T3BackEndServer#190, #151).
+
+    python tools/build_client_release.py --base <base.zip> --base-sha256 <sha> --channel test \\
+        --version 2026.11.30.001 --source-sha <client commit> --store <content store URL> --output <new folder>
+
+Run from an exact export of the pinned client commit (T3BackEndServer's tools/build_release.py does this).
+The base archive supplies only what is not source: the portable Python, the native runtime and licences.
+Everything the repository holds comes from this checkout, packaged exactly as the signed Starter feed
+packages it (tools/build_starter_update.source_payload), plus the release modules, the Direct entry script
+and the Phoenix Rising icons. Community maps are not bundled: only the retail TRIBES 3 maps (in the
+player's own game install) stay declared, and every community map downloads from the server and content
+store on join. Credentials and updater state in the base (the group invitation) never ship.
+
+Outputs, all in a new folder:
+    client/                   the Client Files tree a release installs as releases/<tag>/
+    client-manifest.json      its content store manifest (kind client), uploaded under clients/<id>/<version>.json
+    starter-install.json      the GitHub release record that pins that manifest's SHA-256
+    Phoenix-Rising-Starter-<tag>.zip   the full install for new players (no maps)
+    SHA256SUMS.txt
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import community_maps  # noqa: E402
+from release_contract import CHANNELS, RELEASE_FILE, release_file, release_tag, version_key  # noqa: E402
+from release_installs import INSTALL_CHANNEL, INSTALL_RECORD  # noqa: E402
+from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
+from tools.build_starter_update import source_payload  # noqa: E402
+
+CLIENT = 'Client Files/'
+OPENER = 'Start Clan Wars.bat'
+LAUNCHER = 'Phoenix Rising.exe'
+STORE_ID = 'windows-starter'
+FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
+EXCLUDED = ('content/', '.starter-update/', '__pycache__/')
+SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
+ICONS = ('client', 'server', 'editor', 'folder')
+# Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
+RELEASE_FILES = {
+    'clan_wars_windows.pyw': 'branding/clan_wars_windows.pyw',
+    'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
+    'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
+    'server_group.py': 'server_group.py', 'servers/server-group.json': 'servers/server-group.json',
+    'group_connect.py': 'experimental/direct-hosting/src/group_connect.py',
+    'boundary_controls.py': 'boundary_controls.py', 'map_soundtracks.py': 'map_soundtracks.py',
+    'armor_viewport.py': 'experimental/direct-hosting/src/armor_viewport.py',
+    'branding/phoenix.ico': 'branding/phoenix.ico',
+    **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
+       for name in ICONS},
+}
+FOLDER_ICON = (f'[.ShellClassInfo]\r\nIconResource=Client Files\\branding\\icons\\phoenix_rising_folder_v3.ico,0\r\n'
+               '[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Generic\r\n').encode('utf-8')
+ZIP_TIME = (2026, 1, 1, 0, 0, 0)
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def sha256(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def safe(name):
+    path = PurePosixPath(name)
+    if (not name or path.as_posix() != name or path.is_absolute() or ':' in name or '\\' in name
+            or any(part in ('', '.', '..') for part in path.parts)):
+        raise ReleaseError(f'Unsafe path in the base archive: {name!r}')
+    return name
+
+
+def read_base(path, expected_sha):
+    """The base archive as ({top-level name: bytes}, {Client Files path: bytes}), checked by SHA-256."""
+    raw = Path(path).read_bytes()
+    if sha256(raw) != expected_sha:
+        raise ReleaseError('The base archive does not match its pinned SHA-256.')
+    top, client, seen = {}, {}, set()
+    with zipfile.ZipFile(Path(path)) as bundle:
+        for member in bundle.infolist():
+            if member.is_dir():
+                continue
+            name = safe(member.filename)
+            if name.casefold() in seen:
+                raise ReleaseError(f'Duplicate path in the base archive: {name}')
+            seen.add(name.casefold())
+            if name.startswith(CLIENT):
+                client[name[len(CLIENT):]] = bundle.read(member)
+            else:
+                top[name] = bundle.read(member)
+    if OPENER not in top or 'package-manifest.json' not in client or 'python/pythonw.exe' not in client:
+        raise ReleaseError(f'The base must be a Windows Direct Starter: {OPENER} and Client Files/ with Python.')
+    return top, client
+
+
+def retail_maps_only(manifest):
+    """Declare only the retail maps (their content is the player's TRIBES 3 install)."""
+    definitions = community_maps.declared_definitions(manifest)
+    native = [name for name, definition in definitions.items() if definition.native]
+    if not native:
+        raise ReleaseError('The base declares no retail maps.')
+    manifest['community_maps'] = native
+    manifest['map_definitions'] = {k: v for k, v in manifest.get('map_definitions', {}).items() if k in native}
+    manifest['map_runtime'] = {k: v for k, v in manifest.get('map_runtime', {}).items() if k in native}
+    manifest['shared_content'] = {}
+    for key in ('map_art_revisions', 'map_release'):
+        if isinstance(manifest.get(key), dict):
+            manifest[key] = {k: v for k, v in manifest[key].items() if k in native}
+    community_maps.declared_shared_content(manifest)
+    return native
+
+
+def compose(base_top, base_client, channel, version, source_sha, base_sha):
+    """{Client Files path: bytes} for the release, and a report of where each file came from."""
+    tag = release_tag(channel, version)
+    files = {name: raw for name, raw in base_client.items()
+             if not name.startswith(EXCLUDED) and PurePosixPath(name).name not in SECRETS
+             and not any(part.startswith('.') for part in PurePosixPath(name).parts)}
+    report = {'dropped': len(base_client) - len(files), 'added': sum(name not in files for name in RELEASE_FILES)}
+    for name in sorted(UPDATE_CHANNELS[DIRECT_CHANNEL][1]):
+        if name in files:
+            files[name] = source_payload(ROOT, name)
+    for name, source in RELEASE_FILES.items():
+        files[name] = (ROOT / source).read_bytes()
+    for name in list(files):  # anything else the repository holds at the same path comes from source
+        if not name.startswith(FROZEN) and name not in RELEASE_FILES and (ROOT / name).is_file():
+            files[name] = (ROOT / name).read_bytes()
+    for name, raw in files.items():
+        if name.endswith(('.py', '.pyw')):
+            compile(raw, name, 'exec')
+    files[RELEASE_FILE] = release_file(channel, version)
+    files['SOURCE-INFO.json'] = (json.dumps({'format': 2, 'release': tag, 'source_commits': {'frontend': source_sha},
+                                             'base_archive_sha256': base_sha,
+                                             'frozen_inputs': 'python/, runtime/ and licenses/ from the base'},
+                                            indent=2) + '\n').encode()
+    manifest = json.loads(base_client['package-manifest.json'])
+    native = retail_maps_only(manifest)
+    manifest.update(build_id=f'Phoenix-Rising-Starter-{tag}', release_id=tag, revision_id=tag,
+                    source_commits={'frontend': source_sha}, release=json.loads(files[RELEASE_FILE]))
+    files.pop('package-manifest.json')
+    manifest['files'] = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw)} for name, raw in sorted(files.items())]
+    files['package-manifest.json'] = (json.dumps(manifest, indent=2) + '\n').encode()
+    report['unchanged_from_base'] = sum(base_client.get(name) == raw for name, raw in files.items())
+    report['from_source_or_new'] = len(files) - report['unchanged_from_base']
+    report['retail_maps'] = native
+    return files, report
+
+
+def compile_launcher(output, icon):
+    """The launcher EXE with the Phoenix Rising icon, or None where no C# compiler is installed."""
+    windows = Path(os.environ.get('WINDIR', r'C:\Windows'))
+    compiler = windows / 'Microsoft.NET' / 'Framework64' / 'v4.0.30319' / 'csc.exe'
+    if not compiler.is_file():
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        icon_path = Path(folder) / 'phoenix.ico'
+        icon_path.write_bytes(icon)
+        target = Path(folder) / LAUNCHER
+        result = subprocess.run([str(compiler), '/nologo', '/target:winexe', f'/win32icon:{icon_path}',
+                                 f'/out:{target}', str(ROOT / 'branding' / 'ClanWarsLauncher.cs')],
+                                capture_output=True, text=True)
+        if result.returncode or not target.is_file():
+            raise ReleaseError('The launcher did not compile: ' + (result.stdout + result.stderr).strip()[:500])
+        return target.read_bytes()
+
+
+def write_zip(path, members):
+    with zipfile.ZipFile(path, 'x', zipfile.ZIP_DEFLATED, compresslevel=9, allowZip64=True) as bundle:
+        for name in sorted(members):
+            info = zipfile.ZipInfo(name, ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            bundle.writestr(info, members[name])
+
+
+def build(base, base_sha, channel, version, source_sha, store, output, *, now=None, launcher=compile_launcher):
+    version_key(version)
+    if channel not in CHANNELS or not store.startswith('https://'):
+        raise ReleaseError('Give a release channel and the https content store address.')
+    tag = release_tag(channel, version)
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    top, client = read_base(base, base_sha)
+    files, report = compose(top, client, channel, version, source_sha, base_sha)
+    tree = output / 'client'
+    for name, raw in files.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_bytes(raw)
+    stamp = time.gmtime(time.time() if now is None else now)
+    rows = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw)} for name, raw in sorted(files.items())]
+    manifest = {'format': 1, 'kind': 'client', 'id': STORE_ID, 'version': version, 'source_sha': source_sha,
+                'created': time.strftime('%Y-%m-%dT%H:%M:%SZ', stamp),
+                'total_bytes': sum(row['bytes'] for row in rows), 'files': rows}
+    manifest_raw = (json.dumps(manifest, indent=1) + '\n').encode()
+    (output / 'client-manifest.json').write_bytes(manifest_raw)
+    record = {'channel': INSTALL_CHANNEL, 'tag': tag, 'store': store.rstrip('/'),
+              'manifest': f'clients/{STORE_ID}/{version}.json', 'manifestSha256': sha256(manifest_raw),
+              'issued': int(time.time() if now is None else now)}
+    (output / INSTALL_RECORD).write_bytes((json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode())
+    members = {CLIENT + name: raw for name, raw in files.items()}
+    members[OPENER] = top[OPENER]
+    members['desktop.ini'] = FOLDER_ICON
+    exe = launcher(output, files['branding/icons/phoenix_rising_client_v3.ico'])
+    if exe is not None:
+        members[LAUNCHER] = exe
+    archive = output / f'Phoenix-Rising-Starter-{tag}.zip'
+    write_zip(archive, members)
+    sums = ''.join(f'{sha256((output / name).read_bytes())}  {name}\n'
+                   for name in (archive.name, INSTALL_RECORD, 'client-manifest.json'))
+    (output / 'SHA256SUMS.txt').write_text(sums, encoding='ascii')
+    report.update(tag=tag, files=len(files), bytes=manifest['total_bytes'], zip_bytes=archive.stat().st_size,
+                  launcher=exe is not None)
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--base', type=Path, required=True)
+    parser.add_argument('--base-sha256', required=True)
+    parser.add_argument('--channel', choices=CHANNELS, required=True)
+    parser.add_argument('--version', required=True)
+    parser.add_argument('--source-sha', required=True, help='the client commit this tree was exported from')
+    parser.add_argument('--store', required=True, help='the content store address (https)')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args(argv)
+    report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output)
+    print(json.dumps(report, indent=1))
+
+
+if __name__ == '__main__':
+    main()
