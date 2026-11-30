@@ -7,7 +7,8 @@ Run from an exact export of the pinned client commit (T3BackEndServer's tools/bu
 The base archive is a verified Direct Starter. Exactly the files the existing pipelines replace come from
 this checkout: the signed feed's files, packaged as the feed packages them
 (tools/build_starter_update.source_payload), the files T3BackEndServer's build_direct.py replaces, the
-release modules, the Direct entry script and the Phoenix Rising icons. Everything else stays as the base
+release modules, the Direct entry script and the Phoenix Rising icons. The server group list comes from a pinned T3ServerGroup commit on the
+branch of the release's channel. Everything else stays as the base
 has it; in particular the retail maps' runtime Lua stays, so their map fingerprints keep matching servers.
 Community maps are not bundled: only the retail TRIBES 3 maps (in the
 player's own game install) stay declared, and every community map downloads from the server and content
@@ -54,7 +55,7 @@ RELEASE_FILES = {
     'clan_wars_windows.pyw': 'branding/clan_wars_windows.pyw',
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
-    'server_group.py': 'server_group.py', 'servers/server-group.json': 'servers/server-group.json',
+    'server_group.py': 'server_group.py',
     'group_connect.py': 'experimental/direct-hosting/src/group_connect.py',
     'boundary_controls.py': 'boundary_controls.py', 'map_soundtracks.py': 'map_soundtracks.py',
     'armor_viewport.py': 'experimental/direct-hosting/src/armor_viewport.py',
@@ -70,6 +71,10 @@ RELEASE_FILES = {
 FOLDER_ICON = (f'[.ShellClassInfo]\r\nIconResource=Client Files\\branding\\icons\\phoenix_rising_folder_v3.ico,0\r\n'
                '[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Generic\r\n').encode('utf-8')
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
+# The server whitelist comes from its own repository, at a commit on the branch of the release's channel.
+SERVER_GROUP = 'servers/server-group.json'
+SERVER_GROUP_REPOSITORY = 'Tribes3-Modded/T3ServerGroup'
+SERVER_GROUP_BRANCH = {'test': 'test', 'stable': 'production'}
 
 
 class ReleaseError(Exception):
@@ -128,7 +133,34 @@ def retail_maps_only(manifest):
     return native
 
 
-def compose(base_top, base_client, channel, version, source_sha, base_sha):
+def server_group_list(repo, sha, channel, *, branch_check=True):
+    """The server group list from a T3ServerGroup clone at a pinned commit, read from git objects.
+
+    A test release takes it from T3ServerGroup's test branch and a stable one from production, so production
+    Starters only trust servers whose admission an admin signed off.
+    """
+    import re
+    import server_group
+    if not re.fullmatch(r'[0-9a-f]{40}', sha or ''):
+        raise ReleaseError('Pin the full T3ServerGroup commit SHA.')
+
+    def git(*args):
+        result = subprocess.run(['git', '-C', str(repo), *args], capture_output=True)
+        if result.returncode:
+            raise ReleaseError(f'git {" ".join(args)} failed: {result.stderr.decode(errors="replace").strip()}')
+        return result.stdout
+
+    if branch_check:
+        branch = SERVER_GROUP_BRANCH[channel]
+        git('fetch', '--quiet', 'origin', branch)
+        if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', sha, f'origin/{branch}']).returncode:
+            raise ReleaseError(f'{sha[:7]} is not on T3ServerGroup {branch}; {channel} releases take the list from {branch}.')
+    raw = git('show', f'{sha}:{SERVER_GROUP}')
+    server_group.load(raw)  # the same validation every host and Starter runs
+    return raw
+
+
+def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group):
     """{Client Files path: bytes} for the release, and a report of where each file came from."""
     tag = release_tag(channel, version)
     files = {name: raw for name, raw in base_client.items()
@@ -140,11 +172,14 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha):
             files[name] = source_payload(ROOT, name)
     for name, source in RELEASE_FILES.items():
         files[name] = (ROOT / source).read_bytes()
+    group_raw, group_sha = server_group
+    files[SERVER_GROUP] = group_raw
     for name, raw in files.items():
         if name.endswith(('.py', '.pyw')):
             compile(raw, name, 'exec')
     files[RELEASE_FILE] = release_file(channel, version)
     files['SOURCE-INFO.json'] = (json.dumps({'format': 2, 'release': tag, 'source_commits': {'frontend': source_sha},
+                                             'server_group': {'repository': SERVER_GROUP_REPOSITORY, 'commit': group_sha},
                                              'base_archive_sha256': base_sha,
                                              'frozen_inputs': 'python/, runtime/ and licenses/ from the base'},
                                             indent=2) + '\n').encode()
@@ -188,8 +223,9 @@ def write_zip(path, members):
             bundle.writestr(info, members[name])
 
 
-def build(base, base_sha, channel, version, source_sha, store, output, *, now=None, launcher=None):
-    """launcher: a function returning the icon launcher EXE (compile_launcher), or None to ship without it.
+def build(base, base_sha, channel, version, source_sha, store, output, server_group, *, now=None, launcher=None):
+    """server_group: (list bytes, T3ServerGroup commit) from server_group_list.
+    launcher: a function returning the icon launcher EXE (compile_launcher), or None to ship without it.
     An unsigned new EXE trips antivirus on players' PCs, so releases leave it out until it can be signed."""
     version_key(version)
     if channel not in CHANNELS or not store.startswith('https://'):
@@ -198,7 +234,7 @@ def build(base, base_sha, channel, version, source_sha, store, output, *, now=No
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     top, client = read_base(base, base_sha)
-    files, report = compose(top, client, channel, version, source_sha, base_sha)
+    files, report = compose(top, client, channel, version, source_sha, base_sha, server_group)
     tree = output / 'client'
     for name, raw in files.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -239,11 +275,14 @@ def main(argv=None):
     parser.add_argument('--source-sha', required=True, help='the client commit this tree was exported from')
     parser.add_argument('--store', required=True, help='the content store address (https)')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--server-group-repo', type=Path, required=True, help='a T3ServerGroup clone')
+    parser.add_argument('--server-group-sha', required=True, help='the T3ServerGroup commit to take the list from')
     parser.add_argument('--launcher-exe', action='store_true',
                         help='also compile the icon launcher EXE (unsigned: antivirus may flag it)')
     args = parser.parse_args(argv)
+    group = (server_group_list(args.server_group_repo, args.server_group_sha, args.channel), args.server_group_sha)
     report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
-                   launcher=compile_launcher if args.launcher_exe else None)
+                   group, launcher=compile_launcher if args.launcher_exe else None)
     print(json.dumps(report, indent=1))
 
 

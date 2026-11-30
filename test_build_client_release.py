@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -42,13 +43,47 @@ class BuildClientRelease(unittest.TestCase):
         self.base = self.top / 'base.zip'
         self.base.write_bytes(base_zip())
         self.sha = hashlib.sha256(self.base.read_bytes()).hexdigest()
+        # A T3ServerGroup clone whose list differs from the client repository's own copy.
+        self.group_repo = self.top / 'T3ServerGroup'
+        (self.group_repo / 'servers').mkdir(parents=True)
+        group = json.loads((bcr.ROOT / bcr.SERVER_GROUP).read_bytes())
+        group['servers'][0]['name'] = 'Atlanta (from T3ServerGroup)'
+        self.group_raw = (json.dumps(group, indent=2) + '\n').encode()
+        (self.group_repo / bcr.SERVER_GROUP).write_bytes(self.group_raw)
+        for args in (['init', '-q'], ['config', 'core.autocrlf', 'false'], ['add', '-A'],
+                     ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'list']):
+            subprocess.run(['git', '-C', str(self.group_repo), *args], check=True)
+        self.group_sha = subprocess.run(['git', '-C', str(self.group_repo), 'rev-parse', 'HEAD'],
+                                        capture_output=True, text=True, check=True).stdout.strip()
+        self.group = (bcr.server_group_list(self.group_repo, self.group_sha, 'test', branch_check=False),
+                      self.group_sha)
 
     def tearDown(self):
         self.temp.cleanup()
 
     def build(self, output='out', **options):
         return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
-                         self.top / output, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
+                         self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
+
+    def test_server_list_comes_from_the_pinned_server_group_commit(self):
+        self.build()
+        tree = self.top / 'out' / 'client'
+        self.assertEqual((tree / bcr.SERVER_GROUP).read_bytes(), self.group_raw)
+        source = json.loads((tree / 'SOURCE-INFO.json').read_bytes())
+        self.assertEqual(source['server_group'], {'repository': 'Tribes3-Modded/T3ServerGroup', 'commit': self.group_sha})
+
+    def test_server_list_must_be_on_the_channel_branch_and_valid(self):
+        with self.assertRaises(bcr.ReleaseError):  # no origin/test to prove the commit is on test
+            bcr.server_group_list(self.group_repo, self.group_sha, 'test')
+        with self.assertRaises(bcr.ReleaseError):
+            bcr.server_group_list(self.group_repo, 'abc', 'test', branch_check=False)
+        (self.group_repo / bcr.SERVER_GROUP).write_text('{"not": "a server group"}')
+        subprocess.run(['git', '-C', str(self.group_repo), '-c', 'user.name=t', '-c', 'user.email=t@t',
+                        'commit', '-qam', 'broken'], check=True)
+        broken = subprocess.run(['git', '-C', str(self.group_repo), 'rev-parse', 'HEAD'],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        with self.assertRaises(ValueError):
+            bcr.server_group_list(self.group_repo, broken, 'test', branch_check=False)
 
     def test_release_has_no_community_maps_credentials_or_state(self):
         report = self.build()
@@ -90,7 +125,7 @@ class BuildClientRelease(unittest.TestCase):
 
     def test_no_launcher_exe_unless_asked(self):
         bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
-                  self.top / 'plain', now=1796000000)
+                  self.top / 'plain', self.group, now=1796000000)
         with zipfile.ZipFile(self.top / 'plain' / 'Phoenix-Rising-Starter-test-v2026.11.30.001.zip') as bundle:
             self.assertNotIn('Phoenix Rising.exe', bundle.namelist())
 
