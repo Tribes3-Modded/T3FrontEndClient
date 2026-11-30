@@ -152,7 +152,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         # StableGame binds the desktop Job receipt to this workspace path.
         game = DirectGame(lobby, package, game_dir, workspace,
                           workspace/'direct-desktop-control', map_sync=sync,
-                          flag_marker_size=flag_marker_size)
+                          flag_marker_size=flag_marker_size, weapon_state=state)
         failure = []
         def join():
             try:

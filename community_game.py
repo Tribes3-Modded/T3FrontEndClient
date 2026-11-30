@@ -22,11 +22,12 @@ JOIN_REQUEST = 'JOIN_REQUESTED'
 
 class CommunityGame:
     def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
-                 map_sync=None, flag_marker_size=None):
+                 map_sync=None, flag_marker_size=None, weapon_state=None):
         self.lobby = lobby
         self.catalog_loader = catalog_loader
         self.map_sync = map_sync
         self.flag_marker_size = flag_marker_size
+        self.weapon_state = weapon_state
         self.package = Path(package).resolve(strict=True)
         self.game_source = Path(game_source).resolve(strict=True)
         self.workspace = Path(workspace).resolve()
@@ -347,6 +348,19 @@ class CommunityGame:
             weather_off = target.get('weather') is False
             if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off:
                 argv += ['--expected-map', target['map'], '--expected-content-hash', target['contentHash']]
+            if watch_id is None and self.weapon_state is not None:
+                from player_profile import (WEAPON_LOADOUT_FILE, has_weapon_skin, load_weapon_loadout,
+                                            weapon_library_directories)
+                weapon_loadout = load_weapon_loadout(self.weapon_state / WEAPON_LOADOUT_FILE)
+                if weapon_loadout:
+                    skin = weapon_loadout.pop('skin', None)
+                    if skin:
+                        directories = weapon_library_directories(self.weapon_state, self.package/'weapon-library')
+                        library = next((path for path in directories if has_weapon_skin(path, skin)), None)
+                        if library is not None:
+                            weapon_loadout['skin'] = skin
+                            argv += ['--weapon-library', str(library)]
+                    argv += ['--weapon-loadout', json.dumps(weapon_loadout, separators=(',', ':'))]
             if watch_id is None and target.get('projectileSettings') is True:
                 from player_profile import load_projectile_settings
                 proposed = load_projectile_settings()

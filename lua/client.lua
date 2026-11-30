@@ -3477,6 +3477,134 @@ local configure_stock_clouds=(function()
     end
 end)()
 
+local starterWeaponLoadout = (function()
+    local choice = nil -- Starter weapon loadout
+    if not choice then return nil end
+
+    return function(plc, loadouts)
+        local present = false
+        loadouts:ForEach(function(_, row)
+            if row:get().LoadoutId == choice.loadout then present = true end
+        end)
+        if not present then
+            report('STARTER_WEAPON_UNAVAILABLE|loadout='..choice.loadout)
+            return false
+        end
+        signature('/Script/Valhalla.PlayerLoadoutComponent:RequestLoadoutItem',
+            {{'LoadoutId','IntProperty',0},{'EquipSlot','StructProperty',4},{'InventoryItem','StructProperty',16}})
+        signature('/Script/Valhalla.PlayerLoadoutComponent:RequestLoadout',{{'LoadoutId','IntProperty',0}})
+        local selections = {}
+        for index=1,3 do
+            local itemId = choice.slots[tostring(index)]
+            if itemId then
+                local slot = {TagName=FName('EquipSlot.WeaponSlot.'..index)}
+                local options = {}
+                plc:GetLoadoutEquipSlotItems(choice.loadout,slot,options)
+                if #options > 64 then return false end
+                for _, option in ipairs(options) do
+                    local item = option:get()
+                    if item.ItemId == itemId then
+                        selections[#selections+1] = {slot=slot,item=item,index=index}
+                        break
+                    end
+                end
+                if #selections == 0 or selections[#selections].index ~= index then
+                    report('STARTER_WEAPON_UNAVAILABLE|loadout='..choice.loadout..'|slot='..index)
+                end
+            end
+        end
+        if #selections == 0 then return false end
+        for _,selection in ipairs(selections) do
+            plc:RequestLoadoutItem(choice.loadout,selection.slot,selection.item)
+            report('STARTER_WEAPON_REQUESTED|loadout='..choice.loadout..'|slot='..selection.index..
+                '|item='..selection.item.ItemId)
+        end
+        plc:RequestLoadout(choice.loadout)
+        return true
+    end
+end)()
+
+
+local starterWeaponSkin=(function()
+    local path='/Game/Community/WeaponSkinsLocal/'
+    local light='SkeletalMesh /Game/Weapons/LightSpinfusor/1p/SK_LightSpinfusor_1p.SK_LightSpinfusor_1p'
+    local partNames={[0]='MI_Body',[2]='MI_Chamber'}
+    local slots={0,2}
+    local mesh, materials, failed
+
+    local function load_material(skin, part)
+        local assetPath=path..skin..'/'..part..'.'..part
+        local material=StaticFindObject(assetPath)
+        if not valid(material) then
+            -- These loose packages are absent from the retail asset registry.
+            local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                             'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+            material=lib:LoadAsset_Blocking(lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(assetPath)))
+        end
+        assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..assetPath,
+               'weapon_skin_material_unavailable')
+        return material
+    end
+
+    local function clear(gun)
+        for _, index in ipairs(slots) do
+            if index < gun:GetNumMaterials() and same_object(gun:GetMaterial(index),materials[index]) then
+                gun:SetMaterial(index,nil)
+            end
+        end
+    end
+
+    return function(pc, skin)
+        if not skin or failed then return end
+        local ok, err=pcall(function()
+            local gun=valid(pc.Pawn) and pc.Pawn.FP_Gun or nil
+            if not valid(gun) or not valid(gun.SkeletalMesh) then return end
+            if gun.SkeletalMesh:GetFullName()~=light then
+                if same_object(mesh,gun) then clear(gun) end
+                mesh=nil
+                return
+            end
+            if not materials or not valid(materials[0]) or not valid(materials[2]) then
+                signature('/Script/Engine.PrimitiveComponent:SetMaterial',
+                          {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+                materials={}
+                for _, index in ipairs(slots) do
+                    materials[index]=load_material(skin,partNames[index])
+                end
+            end
+            assert(gun:GetNumMaterials()==3,'weapon_skin_slot_layout_changed')
+            local old={}
+            for _, index in ipairs(slots) do
+                local current=gun:GetMaterial(index)
+                if not same_object(current,materials[index]) then old[index]=current end
+            end
+            if next(old)==nil then return end
+            local applied,why=pcall(function()
+                for _, index in ipairs(slots) do
+                    if old[index] then
+                        gun:SetMaterial(index,materials[index])
+                        assert(same_object(gun:GetMaterial(index),materials[index]),'weapon_skin_readback_failed')
+                    end
+                end
+            end)
+            if not applied then
+                for index, original in pairs(old) do
+                    pcall(function() gun:SetMaterial(index,original) end)
+                end
+                error(why)
+            end
+            mesh=gun
+            report('WEAPON_SKIN_APPLIED|skin='..skin..'|mesh=FP_Gun')
+        end)
+        if not ok then
+            failed=true
+            report('WEAPON_SKIN_UNAVAILABLE|'..tostring(err):sub(1,200))
+        end
+    end
+end)()
+
+local starterWeaponSkinChoice = nil -- Starter weapon skin
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -3521,6 +3649,7 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
+    if pawnReady then starterWeaponSkin(pc,starterWeaponSkinChoice) end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()
@@ -3568,6 +3697,22 @@ local function client_tick(sys)
     if observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
     local r=player_record(pc,ps)
+    if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
+        local ok,applied=pcall(function()
+            if not plc:IsComponentReady() then return false end
+            local options=plc.r_PlayerLoadouts
+            local count=options:GetArrayNum()
+            if count==0 then return false end
+            r.starterWeaponAttempted=true
+            return count<=64 and starterWeaponLoadout(plc,options)
+        end)
+        if ok and applied then
+            r.selectionAttempted=true
+        elseif not ok then
+            r.starterWeaponAttempted=true
+            report('STARTER_WEAPON_ERROR|'..tostring(applied):sub(1,240))
+        end
+    end
     if pawnReady then
         observe_markers(pc,ps,gs)
         releaseRadarRuntime.tick(pc,gs)

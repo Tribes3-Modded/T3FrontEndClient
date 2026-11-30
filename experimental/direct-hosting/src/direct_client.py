@@ -27,6 +27,8 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
                                  validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
+from player_profile import (WEAPON_LOADOUT_FILE, WEAPON_SKINS, has_weapon_skin, load_weapon_loadout,
+                            weapon_library_directories)
 from dynamic_destination import DIRECT_BRIDGE_POLICY
 
 ROOT=pathlib.Path(__file__).resolve().parent
@@ -877,10 +879,297 @@ def download_armor_model(lobby, key):
         raise CommunityError(str(exc)) from exc
 
 
+WEAPON_VIEWS = ('First person', 'Third person', 'Shared')
+WEAPON_FAMILIES = (
+    'Assault Rifle', 'Bolt Launcher', 'Bomb Sphere', 'Disclauncher', 'Flame Axe',
+    'Gladiator', 'Grenade', 'Grenade Launcher', 'HRM30KS', 'Heavy Spinfusor',
+    'Jackal', 'LMG', 'Light Bolt Launcher', 'Light Spinfusor', 'Minigun', 'Minigun B',
+    'Mortar Launcher', 'Nova Blaster', 'Phase Rifle', 'Pistol', 'Plasma Gun',
+    'Repair Tool', 'S12', 'Sabre Launcher', 'Sahara', 'Shock Lance', 'Shotgun',
+    'SMG', 'Sniper Rifle', 'Spinfusor', 'T3 Throwing Knives', 'Tactical Assault Rifle',
+    'Throwing Knives', 'Thumper',
+)
+
+
+# Retail inventory entries read for the native Katabatic loadouts. Preview
+# filenames and variants never become part of the native equip request.
+WEAPON_EQUIP_OPTIONS = {
+    'Bolt Launcher': {'Heavy · Slot 1': (531, 1, 380)},
+    'Chain Cannon': {'Heavy · Slot 2': (531, 2, 449)},
+    'Chaingun': {'Medium · Slot 2': (529, 2, 8)},
+    'Gladiator': {'Heavy · Slot 2': (531, 2, 378)},
+    'Grenade Launcher': {'Medium · Slot 2': (529, 2, 6)},
+    'Heavy Spinfusor': {'Heavy · Slot 1': (531, 1, 3)},
+    'Light Bolt Launcher': {'Light · Slot 1': (527, 1, 26)},
+    'Light Chaingun': {'Light · Slot 2': (527, 2, 448)},
+    'Light Spinfusor': {'Light · Slot 1': (527, 1, 1)},
+    'Mortar Launcher': {'Heavy · Slot 2': (531, 2, 9)},
+    'Nova Blaster': {'Medium · Slot 2': (529, 2, 421)},
+    'Phase Rifle': {'Light · Slot 2': (527, 2, 5)},
+    'Pistol': {'Light · Slot 3': (527, 3, 4), 'Medium · Slot 3': (529, 3, 4), 'Heavy · Slot 3': (531, 3, 4)},
+    'Plasma Gun': {'Medium · Slot 1': (529, 1, 370), 'Heavy · Slot 2': (531, 2, 370)},
+    'Shock Lance': {'Light · Slot 3': (527, 3, 427), 'Medium · Slot 3': (529, 3, 427), 'Heavy · Slot 3': (531, 3, 427)},
+    'Shotgun': {'Light · Slot 3': (527, 3, 7), 'Medium · Slot 3': (529, 3, 7), 'Heavy · Slot 3': (531, 3, 7)},
+    'Spinfusor': {'Medium · Slot 1': (529, 1, 2)},
+    'Thumper': {'Medium · Slot 1': (529, 1, 446)},
+}
+
+
+def load_weapon_library(directory):
+    """Read the model index from a locally supplied Clan Wars weapon library."""
+    try:
+        document = read_json(directory / 'catalog.json', 1024 * 1024)
+    except RecursionError as exc:
+        raise ValueError('Invalid weapon library index.') from exc
+    if not isinstance(document, dict) or type(document.get('format')) is not int or document['format'] != 1:
+        raise ValueError('Unsupported weapon library format.')
+    catalog = document.get('weapons')
+    if not isinstance(catalog, dict) or not catalog:
+        raise ValueError('The weapon library is empty.')
+    for weapon, views in catalog.items():
+        if not weapon.strip() or len(weapon) > 80 or not isinstance(views, dict) or not views:
+            raise ValueError('Invalid weapon library entry.')
+        for view, variants in views.items():
+            if view not in WEAPON_VIEWS or not isinstance(variants, dict) or not variants:
+                raise ValueError('Invalid weapon view.')
+            for variant, filename in variants.items():
+                if (not variant.strip() or len(variant) > 120 or
+                        (filename is not None and (not isinstance(filename, str)
+                         or not re.fullmatch(r'[a-f0-9]{16}\.t3m', filename)))):
+                    raise ValueError('Invalid weapon model entry.')
+    return catalog
+
+
+class WeaponLibraryPanel:
+    def __init__(self, tk, desktop, parent, directory, state, viewport_factory):
+        from tkinter import ttk
+        from desktop_launcher import BG, MUTED, PANEL
+
+        self.desktop = desktop
+        self.directory = directory
+        self.state = state
+        self.viewport_factory = viewport_factory
+        self.saved_loadout = load_weapon_loadout(self.equip_preference)
+        self.tk_error = tk.TclError
+        self.catalog = None
+        self.model_directory = None
+        self.library_directory = None
+        self.viewport = None
+        fields = []
+        self.panel = tk.Frame(parent, bg=BG)
+        desktop.label(self.panel, 'Browse weapons and choose a loadout for your next match.', color=MUTED).pack(
+            anchor='w', pady=(8, 8))
+        row = tk.Frame(self.panel, bg=BG)
+        row.pack(fill='x')
+        for column, (label, callback) in enumerate((
+                ('Weapon', self.choose_weapon), ('View', self.choose_view), ('Variant', self.show_model))):
+            desktop.label(row, label, size=10, color=MUTED).grid(row=0, column=column, sticky='w')
+            field = ttk.Combobox(row, state='disabled', width=19 if column != 1 else 13)
+            field.grid(row=1, column=column, sticky='ew', padx=(0, 8) if column < 2 else 0)
+            field.bind('<<ComboboxSelected>>', callback)
+            row.columnconfigure(column, weight=1)
+            fields.append(field)
+        self.weapon, self.view, self.variant = fields
+        preview = tk.Frame(self.panel, bg=PANEL, width=460, height=315)
+        preview.pack(fill='x', pady=(12, 4))
+        preview.pack_propagate(False)
+        self.model_frame = tk.Frame(preview, bg=PANEL, takefocus=True, cursor='fleur')
+        self.notice = tk.Label(preview, bg=PANEL, fg=MUTED, wraplength=400)
+        self.caption = tk.StringVar(master=self.panel)
+        self.status = tk.StringVar(master=self.panel)
+        tk.Label(self.panel, textvariable=self.caption, bg=BG, fg=MUTED).pack(anchor='w')
+        equip_controls = tk.Frame(self.panel, bg=BG)
+        equip_controls.pack(fill='x', pady=(7, 2))
+        self.equip_slot = ttk.Combobox(equip_controls, state='disabled', width=16)
+        self.equip_slot.pack(side='left')
+        self.equip_button = desktop.button(equip_controls, 'Equip for next match', self.save_equip)
+        self.equip_button.pack(side='left', padx=(8, 0))
+        self.clear_equip_button = desktop.button(equip_controls, 'Clear choices', self.clear_equip, False)
+        self.clear_equip_button.pack(side='left', padx=(8, 0))
+        self.equip_status = tk.StringVar(master=self.panel)
+        tk.Label(self.panel, textvariable=self.equip_status, bg=BG, fg=MUTED, wraplength=435,
+                 justify='left').pack(anchor='w')
+        actions = tk.Frame(self.panel, bg=BG)
+        actions.pack(fill='x', pady=(4, 0))
+        desktop.button(actions, 'Open weapon library…', self.browse_library, False).pack(side='left')
+        tk.Label(actions, textvariable=self.status, bg=BG, fg=MUTED, wraplength=285,
+                 justify='left').pack(side='left', padx=(8, 0))
+
+    @property
+    def preference(self):
+        return self.state / 'weapon-library.json' if self.state is not None else None
+
+    def open(self):
+        if self.catalog is not None:
+            return
+        for directory in weapon_library_directories(self.state, self.directory):
+            try:
+                self.set_catalog(load_weapon_library(directory), directory)
+                return
+            except (OSError, ValueError):
+                continue
+        self.set_catalog({}, None)
+
+    def browse_library(self):
+        from tkinter import filedialog
+
+        selected = filedialog.askdirectory(parent=self.panel, mustexist=True, title='Open weapon library')
+        if not selected:
+            return
+        try:
+            directory = pathlib.Path(selected).resolve(strict=True)
+            catalog = load_weapon_library(directory)
+        except (OSError, ValueError):
+            self.status.set('Choose a weapon library folder containing a valid catalog.json.')
+            return
+        self.set_catalog(catalog, directory)
+        if self.preference is not None:
+            try:
+                write_json(self.preference, {'directory': str(directory)})
+            except OSError:
+                self.status.set('Library opened for this session. The folder could not be saved.')
+
+    def set_catalog(self, catalog, directory):
+        self.catalog = catalog
+        self.library_directory = directory
+        self.model_directory = directory / 'models' if directory is not None else None
+        self.status.set('')
+        self.set_options(self.weapon, sorted(set(WEAPON_FAMILIES) | catalog.keys() | WEAPON_EQUIP_OPTIONS.keys(), key=str.casefold))
+        self.choose_weapon()
+
+    @staticmethod
+    def set_options(field, values):
+        current = field.get()
+        field.configure(values=values, state='readonly' if values else 'disabled')
+        field.set(current if current in values else values[0] if values else '')
+
+    def choose_weapon(self, _event=None):
+        views = self.catalog.get(self.weapon.get(), {})
+        self.set_options(self.view, [view for view in WEAPON_VIEWS if view in views])
+        self.choose_view()
+
+    def choose_view(self, _event=None):
+        variants = self.catalog.get(self.weapon.get(), {}).get(self.view.get(), {})
+        self.set_options(self.variant, sorted(
+            variants, key=lambda name: (variants[name] is None, name != self.weapon.get(), name.casefold())))
+        self.show_model()
+
+    def selected_skin(self):
+        label = self.variant.get()
+        if (os.name != 'nt' or self.weapon.get() != 'Light Spinfusor'
+                or self.view.get() != 'First person' or not label.endswith(' (Custom)')):
+            return None
+        skin = WEAPON_SKINS.get(label.removesuffix(' (Custom)'))
+        return skin if has_weapon_skin(self.library_directory, skin) else None
+
+    def update_equip(self):
+        family = self.weapon.get()
+        variant = self.variant.get()
+        custom = variant.endswith(' (Custom)')
+        skin = self.selected_skin()
+        options = {} if custom and skin is None else WEAPON_EQUIP_OPTIONS.get(family, {})
+        self.set_options(self.equip_slot, list(options))
+        self.equip_button.configure(state='normal' if self.state is not None and options else 'disabled')
+        active = self.saved_loadout
+        self.clear_equip_button.configure(state='normal' if active else 'disabled')
+        if active:
+            selected = {(active['loadout'], int(slot), item) for slot, item in active['slots'].items()}
+            names = [name for name, destinations in WEAPON_EQUIP_OPTIONS.items()
+                     if selected.intersection(destinations.values())]
+            if active.get('skin'):
+                skin_name = next(name for name, key in WEAPON_SKINS.items() if key == active['skin'])
+                names = [f'{name} – {skin_name}' if name == 'Light Spinfusor' else name for name in names]
+            summary = 'Next match: ' + ', '.join(names) if names else 'Weapon choices saved for next match.'
+        else:
+            summary = ''
+        if skin:
+            message = 'First-person finish on this client.'
+        elif custom:
+            message = ('This skin requires the cooked files in your weapon library.' if os.name == 'nt'
+                       else 'In-match custom skins are available in Windows Starter.')
+        elif not options:
+            message = 'No retail loadout slot is available for this weapon.'
+        else:
+            message = ''
+        self.equip_status.set('\n'.join(part for part in (summary, message) if part))
+
+    @property
+    def equip_preference(self):
+        return self.state / WEAPON_LOADOUT_FILE if self.state is not None else None
+
+    def save_equip(self):
+        options = WEAPON_EQUIP_OPTIONS.get(self.weapon.get(), {})
+        destination = options.get(self.equip_slot.get())
+        skin = self.selected_skin()
+        if self.equip_preference is None or destination is None or (skin is None and self.variant.get().endswith(' (Custom)')):
+            return
+        loadout, slot, item = destination
+        slots = dict(self.saved_loadout['slots']) if self.saved_loadout.get('loadout') == loadout else {}
+        slots[str(slot)] = item
+        choice = {'loadout': loadout, 'slots': slots}
+        if slot != 1 and loadout == self.saved_loadout.get('loadout'):
+            skin = self.saved_loadout.get('skin')
+        if skin:
+            choice['skin'] = skin
+        self.write_equip(choice)
+
+    def clear_equip(self):
+        if self.equip_preference is not None:
+            self.write_equip({})
+
+    def write_equip(self, value):
+        try:
+            write_json(self.equip_preference, value)
+        except OSError:
+            self.equip_status.set('Could not save weapon choices. Try again.')
+            return
+        self.saved_loadout = value
+        self.update_equip()
+
+
+
+    def show_notice(self, message):
+        self.model_frame.pack_forget()
+        self.notice.configure(text=message)
+        self.notice.pack(fill='both', expand=True)
+        self.caption.set('')
+
+    def show_model(self, _event=None):
+        self.update_equip()
+        views = self.catalog.get(self.weapon.get(), {})
+        filename = views.get(self.view.get(), {}).get(self.variant.get())
+        if filename is None:
+            if self.model_directory is None:
+                message = 'Open your local weapon library to view 3D models.'
+            elif not views:
+                message = 'This weapon has no preview in the selected library.'
+            else:
+                message = 'This variant has no 3D preview.'
+            self.show_notice(message)
+            return
+        try:
+            directory = self.model_directory.resolve(strict=True)
+            path = (directory / filename).resolve(strict=True)
+            if path.parent != directory or not path.is_file():
+                raise ValueError('Invalid local weapon model path.')
+            model = read_model(path)
+            self.notice.pack_forget()
+            self.model_frame.pack(fill='both', expand=True)
+            if self.viewport is None:
+                self.viewport = self.viewport_factory(self.model_frame)
+            self.viewport.show(model)
+        except (ImportError, OSError, ValueError, self.tk_error):
+            self.show_notice('The 3D preview could not be opened.')
+            return
+        finish = 'Textured preview' if model.texture is not None else 'Geometry preview'
+        self.caption.set(f'{finish} · Drag to rotate · Scroll to zoom · Home to reset')
+
+
 class ArmorPanel:
     classes = ('Light', 'Medium', 'Heavy')
 
-    def __init__(self, tk, desktop, lobby, *, model_directory=None, preview_lobby=None):
+    def __init__(self, tk, desktop, lobby, *, model_directory=None, preview_lobby=None,
+                 weapon_directory=None, weapon_state=None, weapon_viewport=ArmorViewport):
         from tkinter import ttk
         from desktop_launcher import BG, MUTED, PANEL
 
@@ -901,10 +1190,17 @@ class ArmorPanel:
         self.caption = tk.StringVar()
         self.panel = tk.Frame(desktop.root, bg=BG)
         desktop.label(self.panel, 'Armor', 27, True).pack(anchor='w')
+        self.sections = ttk.Notebook(self.panel)
+        self.sections.pack(fill='both', expand=True, pady=(8, 0))
+        suits = tk.Frame(self.sections, bg=BG)
+        self.weapons = WeaponLibraryPanel(tk, desktop, self.sections, weapon_directory, weapon_state, weapon_viewport)
+        self.sections.add(suits, text='Suits')
+        self.sections.add(self.weapons.panel, text='Weapons')
+        self.sections.bind('<<NotebookTabChanged>>', self.section_changed)
         instructions = ('Choose a suit for each armor class.' if self.can_save
                         else 'Preview only. The selected server cannot save armor choices.')
-        desktop.label(self.panel, instructions, color=MUTED).pack(anchor='w', pady=(4, 18))
-        row = tk.Frame(self.panel, bg=BG)
+        desktop.label(suits, instructions, color=MUTED).pack(anchor='w', pady=(4, 18))
+        row = tk.Frame(suits, bg=BG)
         row.pack(anchor='w')
         self.weight_box = ttk.Combobox(row, textvariable=self.weight, values=self.classes, state='readonly', width=12)
         self.weight_box.pack(side='left')
@@ -912,18 +1208,18 @@ class ArmorPanel:
         self.suit_box = ttk.Combobox(row, textvariable=self.suit, state='disabled', width=25)
         self.suit_box.pack(side='left', padx=(8, 0))
         self.suit_box.bind('<<ComboboxSelected>>', self.select_suit)
-        preview = tk.Frame(self.panel, bg=PANEL, width=460, height=335)
+        preview = tk.Frame(suits, bg=PANEL, width=460, height=335)
         preview.pack(anchor='w', pady=(12, 4), fill='x')
         preview.pack_propagate(False)
         self.model_status = tk.Label(preview, text='Loading available suits…', bg=PANEL, fg=MUTED)
         self.model_status.pack(fill='both', expand=True)
         self.model_frame = tk.Frame(preview, bg=PANEL, takefocus=True, cursor='fleur')
-        self.orbit_help = desktop.label(self.panel, 'Drag to rotate · Scroll to zoom · Home to reset', color=MUTED)
-        tk.Label(self.panel, textvariable=self.caption, bg=BG, fg=MUTED).pack(anchor='w')
-        self.save = desktop.button(self.panel, 'Save armor choices', self.save_choices)
+        self.orbit_help = desktop.label(suits, 'Drag to rotate · Scroll to zoom · Home to reset', color=MUTED)
+        tk.Label(suits, textvariable=self.caption, bg=BG, fg=MUTED).pack(anchor='w')
+        self.save = desktop.button(suits, 'Save armor choices', self.save_choices)
         self.save.pack(anchor='w', pady=(10, 0))
         self.save.configure(state='disabled')
-        tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=530,
+        tk.Label(suits, textvariable=self.status, bg=BG, fg=MUTED, wraplength=530,
                  justify='left').pack(anchor='w', pady=(6, 0))
         desktop.button(desktop.sidebar, 'Armor', lambda: desktop.show_panel('armor'), False).pack(
             fill='x', padx=18, pady=(6, 0))
@@ -957,7 +1253,14 @@ class ArmorPanel:
         if len(self.requests) == 1:
             self.desktop.root.after(80, self.tick)
 
+    def section_changed(self, _event):
+        if self.panel.winfo_ismapped():
+            self.open()
+
     def open(self):
+        if self.sections.select() == str(self.weapons.panel):
+            self.weapons.open()
+            return
         if not self.catalog:
             self.status.set('Loading available suits…')
             self.submit('load')
@@ -2376,7 +2679,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                     owner.render_live_controls()
 
             factory = lambda current: DirectGame(current, root, source, local_workspace,
-                                                 local_workspace/'direct-desktop-control', map_sync=local_sync)
+                                                 local_workspace/'direct-desktop-control', map_sync=local_sync, weapon_state=local)
             self.local_desktop = LocalDesktop(window, client, factory, map_sync=local_sync)
             if self.name.get().strip():
                 self.local_desktop.name.set(self.name.get())
@@ -2528,7 +2831,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                     owner.render_live_controls()
 
             factory = lambda current: DirectGame(current, root, source, local_workspace,
-                                                 local_workspace/'direct-desktop-control', map_sync=local_sync)
+                                                 local_workspace/'direct-desktop-control', map_sync=local_sync, weapon_state=local)
             self.local_desktop = LocalDesktop(window, client, factory, map_sync=local_sync)
             if self.name.get().strip():
                 self.local_desktop.name.set(self.name.get())
@@ -2654,7 +2957,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
     try:
         window=tk.Tk();window.title('TRIBES 3 — Direct Host Starter')
         map_sync=MapSync(lobby,root,workspace)
-        factory=lambda current:DirectGame(current,root,source,workspace,workspace/'direct-desktop-control',map_sync=map_sync)
+        factory=lambda current:DirectGame(current,root,source,workspace,workspace/'direct-desktop-control',
+                                          map_sync=map_sync,weapon_state=local)
         gui=DirectDesktop(window,lobby,factory,
                           steam_name_loader=lambda:read_steam_name(source,root/'base-game-manifest.json'),
                           map_sync=map_sync)
@@ -2674,7 +2978,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         if primary is not None and isinstance(lobby, DirectClient):
             coordinator = lobby if selected is None else DirectClient(primary)
         gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
-                                     preview_lobby=coordinator)
+                                     preview_lobby=coordinator, weapon_directory=root/'weapon-library',
+                                     weapon_state=local)
         if gui.settings_nav is not None:
             gui.settings_nav.pack_forget()
             gui.settings_nav.pack(fill='x', padx=18, pady=(6, 0))

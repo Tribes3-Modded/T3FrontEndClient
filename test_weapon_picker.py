@@ -1,0 +1,120 @@
+"""Exercise the canonical Armor and Weapons picker with a local fixture library."""
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+from tempfile import TemporaryDirectory
+import tkinter as tk
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from desktop_launcher import Desktop
+
+sys.path.insert(0, str(Path(__file__).resolve().parent/'experimental/direct-hosting/src'))
+from direct_client import ArmorPanel, WEAPON_EQUIP_OPTIONS, WEAPON_FAMILIES, load_weapon_library
+
+
+class WeaponPickerTest(unittest.TestCase):
+    model_file = 'a0123456789bcdef.t3m'
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.library = self.root/'private-library'
+        (self.library/'models').mkdir(parents=True)
+        self.index = self.library/'catalog.json'
+        self.index.write_text(json.dumps({
+            'format': 1,
+            'weapons': {'Light Spinfusor': {'First person': {
+                'Custom': self.model_file, 'Light Spinfusor': self.model_file,
+                'PandaMonium - Gilded Fang (Custom)': self.model_file,
+                'Missing': None}}}
+        }), encoding='utf-8')
+        model = struct.pack('<4sI', b'T3M1', 3) + b'\0'*(3*struct.calcsize('<10f'))
+        (self.library/'models'/self.model_file).write_bytes(model)
+
+    def test_catalog_rejects_paths_outside_the_library(self):
+        self.assertIn('Light Spinfusor', load_weapon_library(self.library))
+        self.index.write_text(self.index.read_text(encoding='utf-8').replace(
+            self.model_file, '../other.t3m'), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'Invalid weapon model entry'):
+            load_weapon_library(self.library)
+
+    def test_armor_tab_can_open_catalog_and_remember_the_selected_folder(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
+        desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
+        desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
+        lobby = Mock(armor_supported=True)
+        viewport = Mock()
+        state = self.root/'state'
+        panel = ArmorPanel(tk, desktop, lobby, weapon_state=state, weapon_viewport=Mock(return_value=viewport))
+        panel.sections.select(panel.weapons.panel)
+        panel.open()
+        chooser = panel.weapons
+        self.assertEqual(set(chooser.weapon['values']), set(WEAPON_FAMILIES) | WEAPON_EQUIP_OPTIONS.keys())
+        self.assertIn('Open your local weapon library', chooser.notice['text'])
+        self.assertFalse(lobby.armor_suits.called)
+
+        chooser.weapon.set('Light Spinfusor')
+        with patch('tkinter.filedialog.askdirectory', return_value=str(self.library)):
+            chooser.browse_library()
+        self.assertEqual(chooser.view.get(), 'First person')
+        self.assertEqual(chooser.variant['values'], ('Light Spinfusor', 'Custom', 'PandaMonium - Gilded Fang (Custom)', 'Missing'))
+        self.assertEqual(viewport.show.call_args.args[0].count, 3)
+        self.assertIn('Geometry preview', chooser.caption.get())
+
+        self.assertEqual(chooser.equip_slot.get(), 'Light · Slot 1')
+        chooser.equip_button.invoke()
+        self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()),
+                         {'loadout': 527, 'slots': {'1': 1}})
+        self.assertIn('Next match: Light Spinfusor', chooser.equip_status.get())
+
+        chooser.variant.set('Missing')
+        chooser.show_model()
+        self.assertIn('no 3D preview', chooser.notice['text'])
+        self.assertEqual(viewport.show.call_count, 1)
+        self.assertEqual(json.loads((state/'weapon-library.json').read_bytes()),
+                         {'directory': str(self.library.resolve())})
+
+        reopened = ArmorPanel(tk, desktop, lobby, weapon_state=state, weapon_viewport=lambda _: viewport)
+        reopened.sections.select(reopened.weapons.panel)
+        reopened.open()
+        self.assertTrue(reopened.weapons.model_directory.samefile(self.library/'models'))
+
+        self.assertEqual(reopened.weapons.saved_loadout, {'loadout': 527, 'slots': {'1': 1}})
+        selection = reopened.weapons
+        selection.weapon.set('Light Spinfusor')
+        selection.choose_weapon()
+        selection.variant.set('PandaMonium - Gilded Fang (Custom)')
+        selection.update_equip()
+        self.assertEqual(str(selection.equip_button['state']), 'disabled')
+        material = self.library/'skins'/'PandaMonium_Gilded_Fang'
+        material.mkdir(parents=True)
+        for part in ('Body', 'Chamber'):
+            (material/f'MI_{part}.uasset').touch()
+        selection.update_equip()
+        if os.name != 'nt':
+            self.assertEqual(str(selection.equip_button['state']), 'disabled')
+            return
+        self.assertEqual(str(selection.equip_button['state']), 'normal')
+        selection.equip_button.invoke()
+        self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()),
+                         {'loadout': 527, 'slots': {'1': 1}, 'skin': 'PandaMonium_Gilded_Fang'})
+        self.assertIn('Gilded Fang', selection.equip_status.get())
+        selection.variant.set('Light Spinfusor')
+        selection.update_equip()
+        selection.equip_button.invoke()
+        self.assertNotIn('skin', json.loads((state/'weapon-loadout.json').read_bytes()))
+        selection.clear_equip_button.invoke()
+        self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()), {})
+        self.assertFalse(lobby.armor_suits.called)
+        reopened.sections.select(0)
+        with patch.object(reopened, 'submit') as submit:
+            reopened.open()
+            submit.assert_called_once_with('load')

@@ -1,3 +1,22 @@
+# Starter weapon picker and retail loadout
+
+Armor > Weapons lists the known weapon families and can open a local
+Clan Wars preview library for first-person, third-person, and shared models.
+Starter remembers the folder and uses the existing interactive viewport.
+
+For weapons available in the retail inventory, choose the armor class and
+weapon slot, then use **Equip for next match**. Choices build one starting
+class loadout with up to three slots. **Clear choices** restores selection
+through the game's own loadout flow. The native client checks the class and
+slot against the inventory offered by the match before applying a choice.
+
+The verified Katabatic inventory offers 18 unique weapons across Light,
+Medium, and Heavy. A Windows loopback test with the November 25 contributor
+kit confirmed a configured Heavy Bolt Launcher in the spawned player's
+replicated primary slot. Model variants and custom skins are local previews.
+Source review and signed Starter rollout are pending. See
+Tribes3-Modded/T3BackEndServer#16.
+
 # Generator-linked interior lighting in portable drafts
 
 The client reads optional lighting links from the verified map descriptor.

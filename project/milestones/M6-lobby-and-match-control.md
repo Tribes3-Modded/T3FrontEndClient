@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-11-29
+- Updated: 2026-11-30
 - Target: not set
 - Repos: client, backend
 
@@ -39,3 +39,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-11-29: On issue-148-discord-pug-join, added capability-gated Discord linking and authenticated ranked queue readiness. Paired with backend #183. Live verification is pending.
 - 2026-11-29: Public CTF on r104 could finish local preparation but abandon the seat after 45 seconds on a cold GameServer01 round. The Starter candidate waits up to three minutes with a distinct status and cancellation during polling. Focused launch and reconnect regressions passed. Signed update publication remains pending.
 - 2026-11-29: Issue #156 restores the Armor tab when a selected regional server does not advertise armor support. Windows and Ubuntu can preview via the existing coordinator in this case. The selected server remains the only destination for saving armor choices.
+- 2026-11-30: On issue-16-weapon-picker (backend #16), add Armor > Weapons with local model previews and next-match weapon controls on Windows and Ubuntu. Windows OpenGL verified the 34-group local library with 66 loadable models. The signed Starter rollout is pending.
+- 2026-11-30: PR #176 compares the remembered library folder by file identity in the picker test. The Windows Actions runner reported the same folder under short and long path spellings.
+- 2026-11-30: On issue-16-weapon-picker, added Windows Direct Starter skin selection and verified companion pack staging under the owned match launch. The Windows suite and a loopback Katabatic qualification passed. Independent review, signed Starter delivery, and community-match validation remain pending.
+- 2026-11-30: PR #176 verifies the expanded ten-finish companion library and retains compatibility with the first eight-finish edition. Both real packs staged and cleaned up. Local Windows match testing passed and signed release remains pending.

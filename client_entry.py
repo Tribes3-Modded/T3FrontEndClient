@@ -239,6 +239,21 @@ def pack_lua(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def apply_weapon_loadout(template, choice):
+    from player_profile import validated_weapon_loadout
+    marker = 'local choice = nil -- Starter weapon loadout'
+    if template.count(marker) != 1:
+        raise ValueError('This build cannot apply the Starter weapon loadout.')
+    choice = validated_weapon_loadout(choice)
+    skin = choice.pop('skin', None)
+    if skin:
+        skin_marker = 'local starterWeaponSkinChoice = nil -- Starter weapon skin'
+        if template.count(skin_marker) != 1:
+            raise ValueError('This build cannot apply the Starter weapon skin.')
+        template = template.replace(skin_marker, 'local starterWeaponSkinChoice = ' + pack_lua(skin))
+    return template.replace(marker, 'local choice = ' + pack_lua(choice))
+
+
 def verified_sound_packs(root, files, definitions):
     def optional(path, kind, **identity):
         try:
@@ -533,6 +548,8 @@ def main():
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-library', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--match-id')
@@ -545,6 +562,13 @@ def main():
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--seconds', type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.weapon_loadout is not None:
+        from player_profile import validated_weapon_loadout
+        if args.spectate or args.prepare_only or args.check:
+            raise ValueError('A weapon loadout requires a player match.')
+        args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
+    if bool(args.weapon_library) != bool((args.weapon_loadout or {}).get('skin')):
+        raise ValueError('A weapon skin requires a selected local weapon library.')
     projectile_settings = {}
     if args.projectile_inheritance is not None:
         from community_transport import validated_projectile_settings
@@ -675,7 +699,17 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
-                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as audio:
+                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
+        weapon_loadout = dict(getattr(args, 'weapon_loadout', None) or {})
+        if 'skin' in weapon_loadout:
+            from player_profile import staged_weapon_skin
+            try:
+                resources.enter_context(staged_weapon_skin(args.weapon_library, game))
+            except (OSError, ValueError) as exc:
+                weapon_loadout.pop('skin')
+                print(f'Weapon skin unavailable. Using the stock finish. {exc}', flush=True)
+        if weapon_loadout:
+            template = apply_weapon_loadout(template, weapon_loadout)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
         print('CLIENT_PREPARATION_CONSUMED|fileCopyBytes=0|bulkHashBytes=0', flush=True)
@@ -722,7 +756,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if soundtrack_player is None and any(row['path']=='map_soundtracks.py' for row in package['files']):
                 from map_soundtracks import soundtrack_player
             if soundtrack_player is not None:
-                routes = audio.enter_context(soundtrack_player(
+                routes = resources.enter_context(soundtrack_player(
                     ROOT, run, package, enabled=enabled, workspace=workspace))
                 if routes:
                     keys = ','.join(f'[{json.dumps(name)}]=true' for name in routes)

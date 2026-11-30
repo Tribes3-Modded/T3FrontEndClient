@@ -667,7 +667,9 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 self.displayed_model = key
                 return True
 
-        app.armor_panel = UbuntuArmorPanel(tk, app, lobby, preview_lobby=coordinator)
+        app.armor_panel = UbuntuArmorPanel(tk, app, lobby, preview_lobby=coordinator,
+                                            weapon_directory=ROOT/'weapon-library', weapon_state=state,
+                                            weapon_viewport=viewport)
     app.settings_nav = app.button(app.sidebar, 'Settings', app.show_settings, False)
     app.settings_nav.pack(fill='x', padx=18, pady=(6, 0))
     launcher_tips = getattr(direct_client, 'LauncherTips', None)
