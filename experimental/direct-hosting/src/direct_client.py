@@ -2019,6 +2019,29 @@ def connect_regional(coordinator, ident, endpoint):
         raise CommunityError('The regional server returned an invalid credential.') from exc
 
 
+def starter_profile():
+    return pathlib.Path(os.environ.get('LOCALAPPDATA', pathlib.Path.home())) / 'Tribes3DirectStarter'
+
+
+def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
+    """Join the group's default production server by player key: no invitation, no coordinator (#205)."""
+    import group_connect
+    local = starter_profile()
+    servers = group_connect.load_group(root if root is not None else local, local)
+    server = group_connect.default_server(servers)
+    if server is None:
+        return None, None
+    connection = group_connect.connect_listed(group_connect.endpoint(server), group_connect.player_seed(local),
+                                              ssl_context=ssl_context)
+    lobby = DirectClient(connection, ssl_context=ssl_context, proximity_settings=proximity_settings)
+    try:
+        lobby.capabilities()
+    except BaseException:
+        lobby.close()
+        raise
+    return lobby, (server['server_id'], f'{server["name"]} ({server["region"]})')
+
+
 def preferred_regional_lobby(coordinator, *, proximity_settings=None):
     if (coordinator.hostname, coordinator.port) != CLAN_WARS_COORDINATOR:
         return coordinator, None
@@ -2092,11 +2115,19 @@ class RegionalServerPicker:
             return
         self.loading = True
         def worker():
+            # T3BackEndServer#205: the server group list first; the coordinator only adds what it still lists.
+            rows, notice = {}, ''
             try:
-                rows = regional_servers(self.coordinator)
-                notice = ''
+                import group_connect
+                rows.update(group_connect.server_rows(group_connect.load_group(starter_profile(), starter_profile())))
+            except (OSError, ValueError) as exc:
+                notice = str(exc)
+            try:
+                for ident, row in regional_servers(self.coordinator).items():
+                    rows.setdefault(ident, row)
             except CommunityError as exc:
-                rows, notice = None, str(exc)
+                notice = notice or ('' if rows else str(exc))
+            rows = rows or None
             def finished():
                 self.loading = False
                 if rows is not None:
@@ -2135,8 +2166,16 @@ class RegionalServerPicker:
 
         def work():
             try:
-                connection = (self.coordinator.connection if ident is None
-                              else connect_regional(self.coordinator, ident, endpoint))
+                if ident is None:
+                    connection = self.coordinator.connection
+                else:
+                    # Player key login (#205); a coordinator ticket only for a server not yet updated.
+                    import group_connect
+                    try:
+                        connection = group_connect.connect_listed(
+                            endpoint, group_connect.player_seed(starter_profile()), ssl_context=self.coordinator.context)
+                    except CommunityError:
+                        connection = connect_regional(self.coordinator, ident, endpoint)
                 with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as candidate:
                     candidate.capabilities()
                 return connection, ''
@@ -2186,6 +2225,19 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         except RuntimeError as exc:
             # Steam discovery reports a missing or ambiguous game as RuntimeError.
             raise ValueError(str(exc)) from exc
+        if primary is None and selected is None:
+            # T3BackEndServer#205: join the server group by player key first. GameServer01, the invitation
+            # file and the coordinator are only the fallback, so the network works while GameServer01 is down.
+            try:
+                group_lobby, preferred = preferred_group_lobby(root, proximity_settings=local/'proximity-voice.json')
+            except (CommunityError, OSError, ValueError) as exc:
+                print('Server group login unavailable; using the invitation instead:', exc)
+                group_lobby = None
+            if group_lobby is not None:
+                primary = group_lobby.connection
+                selected = (primary, preferred)
+                use_default = False
+                group_lobby.close()
         if primary is None:
             if (root/GROUP_FILE).exists():
                 primary = group_connection(root,local)
