@@ -11,12 +11,13 @@ a full tree, so every module finds its runtime, client files and manifest exactl
 each keeps its own forward-only update state. The base Starter is the chooser: it starts the selected
 release; a Starter running inside ``releases/`` never redirects again.
 
-What a release installs is pinned by a small record signed with the Starter's existing key
-(``starter-install.json`` on the GitHub release): the content store address, the key of the release's
+Trust is GitHub releases only (DeadManWalking, Nov 29; T3BackEndServer#204, a different method can be
+added later). A release's ``starter-install.json`` is fetched only from the org's GitHub release over HTTPS,
+with redirects limited to GitHub's own hosts. It pins the content store address, the key of the release's
 ``client`` manifest in that store and the manifest's SHA-256. The manifest lists every file with its size
-and SHA-256, and every downloaded file is checked against it.
+and SHA-256, and every downloaded file is checked against it, so files from the store are only ever trusted
+through hashes that came from GitHub.
 """
-import base64
 import hashlib
 import json
 import os
@@ -59,28 +60,28 @@ def is_release_copy(root):
     return Path(root).resolve().parent.name == RELEASES
 
 
-# Signed install record ------------------------------------------------------------
+# Install record (from the GitHub release) -----------------------------------------
 
 def encoded(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
 
 
-def decode_record(raw, tag, *, verifier, now=None):
-    """Check the signed starter-install.json of one release and return its payload."""
+def read_record(raw):
     if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_RECORD:
         raise InstallError('The release install record is missing or too large.')
     try:
-        envelope = json.loads(raw)
-        payload = base64.b64decode(envelope['payload'], validate=True)
-        signature = base64.b64decode(envelope['signature'], validate=True)
-    except (ValueError, KeyError, TypeError) as exc:
-        raise InstallError('The release install record is not a signed envelope.') from exc
-    if not isinstance(envelope, dict) or envelope.keys() != {'payload', 'signature'} or not verifier(payload, signature):
-        raise InstallError('The release install record signature is invalid.')
-    record = json.loads(payload)
+        record = json.loads(raw)
+    except ValueError as exc:
+        raise InstallError('The release install record is not valid JSON.') from exc
     fields = {'channel', 'tag', 'store', 'manifest', 'manifestSha256', 'issued'}
-    if not isinstance(record, dict) or record.keys() != fields or payload != encoded(record):
+    if not isinstance(record, dict) or record.keys() != fields:
         raise InstallError('Unsupported release install record.')
+    return record
+
+
+def decode_record(raw, tag, *, now=None):
+    """Check the starter-install.json of one release (fetched from its GitHub release) and return it."""
+    record = read_record(raw)
     if record['channel'] != INSTALL_CHANNEL or record['tag'] != tag or parse_tag(tag) is None:
         raise InstallError('The install record belongs to another release.')
     store = urllib.parse.urlsplit(record['store']) if isinstance(record['store'], str) else None
@@ -104,7 +105,7 @@ def safe_path(path):
 
 def validate_manifest(raw, record):
     if len(raw) > MAX_MANIFEST or hashlib.sha256(raw).hexdigest() != record['manifestSha256']:
-        raise InstallError('The release manifest does not match its signed record.')
+        raise InstallError('The release manifest does not match its GitHub release record.')
     manifest = json.loads(raw)
     if (not isinstance(manifest, dict) or manifest.get('kind') != 'client' or not isinstance(manifest.get('files'), list)
             or not 0 < len(manifest['files']) <= MAX_FILES):
@@ -158,13 +159,13 @@ def installed(root):
     return result
 
 
-def install(root, tag, *, fetch_record, fetch, verifier, reserve_bytes=RESERVE_BYTES, progress=None):
-    """Make releases/<tag> from the signed record, downloading only files not already stored."""
+def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
+    """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
     top = home(root)
     target = top / RELEASES / tag
     if target.is_dir() and (target / RELEASE_FILE).is_file():
         return target
-    record = decode_record(fetch_record(tag), tag, verifier=verifier)
+    record = decode_record(fetch_record(tag), tag)
     base = record['store'].rstrip('/')
     files = validate_manifest(fetch(f'{base}/{record["manifest"]}', MAX_MANIFEST), record)
     objects = top / OBJECTS
@@ -174,7 +175,7 @@ def install(root, tag, *, fetch_record, fetch, verifier, reserve_bytes=RESERVE_B
     if shutil.disk_usage(top).free < need + reserve_bytes:
         raise InstallError(f'Not enough disk space for {tag}: {need >> 20} MiB needed.')
     for done, (sha, size) in enumerate(missing.items(), 1):
-        # The signed store address includes any key prefix, so files are always at <store>/files/<sha>.
+        # The record's store address includes any key prefix, so files are always at <store>/files/<sha>.
         data = fetch(f'{base}/files/{sha}', size)
         if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
             raise InstallError(f'A {tag} file failed its hash check.')
@@ -263,7 +264,7 @@ def _get(url, limit, *, github):
 
 
 def github_record(tag):
-    """A release's signed install record from its GitHub release; STABLE asks for the newest stable."""
+    """A release's install record from its GitHub release; STABLE asks for the newest stable."""
     from release_contract import asset_url, latest_stable_url
     url = latest_stable_url(INSTALL_RECORD) if tag == STABLE else asset_url(tag, INSTALL_RECORD)
     return _get(url, MAX_RECORD, github=True)
@@ -276,23 +277,19 @@ def store_fetch(url, limit):
 STABLE = 'stable'
 
 
-def record_tag(raw, *, verifier):
-    """The release a signed record belongs to, after checking its signature."""
-    try:
-        payload = json.loads(base64.b64decode(json.loads(raw)['payload'], validate=True))
-        tag = payload['tag']
-    except (ValueError, KeyError, TypeError) as exc:
-        raise InstallError('The newest stable record is unreadable.') from exc
-    decode_record(raw, tag, verifier=verifier)
+def record_tag(raw):
+    """The release a record (from GitHub's newest stable release) belongs to, after checking it."""
+    tag = read_record(raw)['tag']
+    decode_record(raw, tag)
     return tag
 
 
-def switch_release(root, needed, *, verifier, fetch_record=github_record, fetch=store_fetch, progress=None):
+def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetch, progress=None):
     """Install (only what is missing) and select the release a server needs; return the folder to start."""
     base = base_folder(root)
     if needed == STABLE:
         raw = fetch_record(STABLE)
-        tag = record_tag(raw, verifier=verifier)
+        tag = record_tag(raw)
         base_release = None
         try:
             base_release = read_release_file((base / RELEASE_FILE).read_bytes())
@@ -304,7 +301,7 @@ def switch_release(root, needed, *, verifier, fetch_record=github_record, fetch=
         fetch_record = lambda wanted: raw  # noqa: E731 - reuse the record just checked
     else:
         tag = needed
-    folder = install(root, tag, fetch_record=fetch_record, fetch=fetch, verifier=verifier, progress=progress)
+    folder = install(root, tag, fetch_record=fetch_record, fetch=fetch, progress=progress)
     select(root, tag)
     return folder
 

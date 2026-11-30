@@ -154,6 +154,7 @@ MAX_RETRY_AFTER = 10
 # misses in a row (a map the store doesn't hold, or the store is down), files come only from the
 # host until the next server connection.
 STORE_MISSES = 3
+STORE_BUSY_RETRIES = 4  # 429/503 from the store are waited out, not counted as misses
 STORE_TIMEOUT = 15
 STORE_AGENT = 'T3-Community-Starter/map-store'
 
@@ -223,7 +224,18 @@ class MapSync:
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
         try:
             request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
-            with self.store_open(request, timeout=STORE_TIMEOUT) as response:
+            for attempt in range(STORE_BUSY_RETRIES + 1):
+                try:
+                    response = self.store_open(request, timeout=STORE_TIMEOUT)
+                    break
+                except urllib.error.HTTPError as error:
+                    # A busy store (r2.dev rate-limits) is not a miss: wait and try again.
+                    if error.code not in BUSY_STATUSES or attempt == STORE_BUSY_RETRIES:
+                        raise
+                    delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
+                    self.cancelled.wait(delay if delay is not None else attempt + 1)
+                    check()
+            with response:
                 if response.status != 200 or (response.length is not None and response.length != row['bytes']):
                     raise ValueError('The content store returned an unexpected file.')
                 # The same size and SHA-256 check as a host download: the store cannot change the file.

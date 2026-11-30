@@ -1010,8 +1010,7 @@ class Desktop:
 
         def work():
             from release_installs import switch_release
-            from starter_update_signing import verify
-            return switch_release(ROOT, needed, verifier=verify)
+            return switch_release(ROOT, needed)
 
         def switched(folder):
             from release_installs import launch_install

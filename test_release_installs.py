@@ -1,5 +1,4 @@
 """Side-by-side Starter releases share one file store and start the right one (T3BackEndServer#190)."""
-import base64
 import hashlib
 import json
 import tempfile
@@ -11,18 +10,10 @@ import release_installs as ri
 from release_contract import RELEASE_FILE, release_file
 
 STORE = 'https://store.example/_smoke'
-GOOD = b'signed-by-the-release-key'
 
 
-def verifier(payload, signature):
-    return signature == hashlib.sha256(payload + GOOD).digest()
-
-
-def sign(record):
-    payload = ri.encoded(record)
-    signature = hashlib.sha256(payload + GOOD).digest()
-    return json.dumps({'payload': base64.b64encode(payload).decode(),
-                       'signature': base64.b64encode(signature).decode()}).encode()
+def record_bytes(record):
+    return json.dumps(record).encode()  # trust is GitHub only: records are plain JSON from the release
 
 
 class FakeStore:
@@ -40,7 +31,7 @@ class FakeStore:
                                'files': rows}).encode()
         key = f'clients/Starter/{version}.json'
         self.objects[f'{STORE}/{key}'] = manifest
-        self.records[tag] = sign({'channel': ri.INSTALL_CHANNEL, 'tag': tag, 'store': STORE, 'manifest': key,
+        self.records[tag] = record_bytes({'channel': ri.INSTALL_CHANNEL, 'tag': tag, 'store': STORE, 'manifest': key,
                                   'manifestSha256': hashlib.sha256(manifest).hexdigest(),
                                   'issued': int(time.time())})
 
@@ -72,7 +63,7 @@ class ReleaseInstalls(unittest.TestCase):
 
     def install(self, tag, **options):
         return ri.install(self.base, tag, fetch_record=self.store.fetch_record, fetch=self.store.fetch,
-                          verifier=verifier, reserve_bytes=0, **options)
+                          reserve_bytes=0, **options)
 
     def test_a_release_is_a_complete_tree_from_the_shared_store(self):
         self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
@@ -97,9 +88,9 @@ class ReleaseInstalls(unittest.TestCase):
 
     def test_tampering_is_refused(self):
         self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
-        bad = dict(json.loads(self.store.records['v2026.11.29.001']), signature=base64.b64encode(b'x' * 32).decode())
+        bad = dict(json.loads(self.store.records['v2026.11.29.001']), manifestSha256='0' * 64)
         self.store.records['v2026.11.29.001'] = json.dumps(bad).encode()
-        with self.assertRaisesRegex(ri.InstallError, 'signature'):
+        with self.assertRaisesRegex(ri.InstallError, 'does not match its GitHub release record'):
             self.install('v2026.11.29.001')
         self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
         sha = hashlib.sha256(b'python runtime').hexdigest()
@@ -140,7 +131,7 @@ class ReleaseInstalls(unittest.TestCase):
     def switch(self, needed):
         def record(tag):
             return self.store.records['latest' if tag == ri.STABLE else tag]
-        return ri.switch_release(self.base, needed, verifier=verifier, fetch_record=record, fetch=self.store.fetch)
+        return ri.switch_release(self.base, needed, fetch_record=record, fetch=self.store.fetch)
 
     def test_switching_to_test_and_back_to_stable(self):
         (self.base / 'community_starter.pyw').write_bytes(b'base')
@@ -152,7 +143,7 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual((folder.name, ri.selected(self.base)), ('test-v2026.11.30.001', 'test-v2026.11.30.001'))
         # Back to stable: the base install already is the newest stable, so nothing is downloaded.
         self.store.fetched.clear()
-        self.assertEqual(ri.switch_release(folder, ri.STABLE, verifier=verifier,
+        self.assertEqual(ri.switch_release(folder, ri.STABLE,
                                            fetch_record=lambda tag: self.store.records['latest'],
                                            fetch=self.store.fetch), self.base.resolve())
         self.assertEqual((self.store.fetched, ri.selected(self.base)), ([], None))
@@ -169,7 +160,7 @@ class ReleaseInstalls(unittest.TestCase):
         self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
         with self.assertRaisesRegex(ri.InstallError, 'disk space'):
             ri.install(self.base, 'v2026.11.29.001', fetch_record=self.store.fetch_record, fetch=self.store.fetch,
-                       verifier=verifier, reserve_bytes=1 << 62)
+                       reserve_bytes=1 << 62)
         self.assertFalse((self.top / 'releases' / 'v2026.11.29.001').exists())
 
 

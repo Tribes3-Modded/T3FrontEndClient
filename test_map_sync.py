@@ -110,6 +110,25 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(self.sync.store_misses, 1)
         self.assertEqual(list(self.root.glob('*.tmp')), [])
 
+    def test_a_rate_limited_store_is_waited_out_not_counted_as_a_miss(self):
+        import urllib.error
+        data = b'busy store file'
+        answers = [429, 503, 'ok']
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def busy_then_ok(request, timeout):
+            answer = answers.pop(0)
+            if answer != 'ok':
+                raise urllib.error.HTTPError(request.full_url, answer, 'Busy', {'Retry-After': '1'}, None)
+            return self.StoreResponse(data)
+
+        self.sync.store_open = busy_then_ok
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              patch.object(self.sync.cancelled, 'wait') as wait):
+            self.sync._download(row(ASSET, data), self.root / 'busy.asset')
+        self.assertEqual((self.root / 'busy.asset').read_bytes(), data)
+        self.assertEqual((self.sync.store_misses, wait.call_count), (0, 2))
+
     def test_three_store_misses_switch_the_store_off(self):
         import urllib.error
         self.sync.start(2, session_version=3, content_store=self.STORE)
