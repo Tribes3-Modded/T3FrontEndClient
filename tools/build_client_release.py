@@ -19,7 +19,7 @@ Outputs, all in a new folder:
     client-manifest.json      its content store manifest (kind client), uploaded under clients/<id>/<version>.json
     starter-install.json      the GitHub release record that pins that manifest's SHA-256
     Phoenix-Rising-Starter-Windows.zip   the full Windows install for new players (no maps): only
-                              Start Clan Wars.bat in its root, everything else in Client Files\
+                              Start Phoenix Rising.bat in its root, everything else in Client Files\
     SHA256SUMS.txt
 """
 import argparse
@@ -44,7 +44,9 @@ from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
 
 CLIENT = 'Client Files/'
-OPENER = 'Start Clan Wars.bat'
+OPENER = 'Start Clan Wars.bat'  # the base archive's start file (older Direct Starters)
+# The release's start file, from this repository (#166): the project is Phoenix Rising.
+RELEASE_OPENER = 'Start Phoenix Rising.bat'
 # A fixed name, so a stable release's link .../releases/latest/download/<name> never changes.
 ARCHIVE = 'Phoenix-Rising-Starter-Windows.zip'
 LAUNCHER = 'Phoenix Rising.exe'
@@ -56,6 +58,7 @@ ICONS = ('client', 'server', 'editor', 'folder')
 # Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
 RELEASE_FILES = {
     'clan_wars_windows.pyw': 'branding/clan_wars_windows.pyw',
+    'clan_wars.py': 'clan_wars.py',  # the Phoenix Rising window branding (#166)
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'server_group.py': 'server_group.py',
@@ -252,7 +255,7 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
               'issued': int(time.time() if now is None else now)}
     (output / INSTALL_RECORD).write_bytes((json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode())
     members = {CLIENT + name: raw for name, raw in files.items()}
-    members[OPENER] = top[OPENER]
+    members[RELEASE_OPENER] = (ROOT / 'branding' / RELEASE_OPENER).read_bytes()
     exe = launcher(output, files['branding/icons/phoenix_rising_client_v3.ico']) if launcher else None
     if exe is not None:
         members[LAUNCHER] = exe
