@@ -1059,16 +1059,43 @@ class Desktop:
                                    'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
             return
 
+        from release_installs import STABLE
+        from release_contract import parse_tag
+        parsed = parse_tag(needed) if needed != STABLE else None
+        name = f'{parsed[0]} {parsed[1]}' if parsed else 'the newest stable release'
+        # #172: the download runs on a worker thread; it only records progress here, and this window reads it.
+        state = {'done': 0, 'total': None, 'finished': False}
+
+        def report(done, total):
+            state.update(done=done, total=total)
+
         def work():
             from release_installs import switch_release
-            return switch_release(ROOT, needed)
+            try:
+                return switch_release(ROOT, needed, progress=report)
+            finally:
+                state['finished'] = True
+
+        def show():
+            if self.closing or state['finished']:
+                return
+            total = state['total']
+            if total is None:
+                self.status.set(f'Checking which files you already have for {name}…')
+            elif total == 0:
+                self.status.set(f'All files for {name} are already here. Preparing it…')
+            else:
+                self.status.set(f'Downloading {name}: {state["done"]} of {total} files…')
+            self.root.after(500, show)
 
         def switched(folder):
             from release_installs import launch_install
+            self.status.set(f'Starting {name}…')
             launch_install(folder)
             self.close()
 
-        self.status.set("Downloading this server's release…")
+        self.status.set(f'Preparing {name}…')
+        self.root.after(500, show)
         self.run_async(work, switched)
 
     def run_async(self, work, success, *, background=False):

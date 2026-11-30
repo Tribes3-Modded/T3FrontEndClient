@@ -159,6 +159,55 @@ def installed(root):
     return result
 
 
+def seed_objects(top, wanted):
+    """Add files this install already has to the shared store (#172), so a switch downloads only what changed.
+
+    Looks in the base Starter and every installed release, using each one's package-manifest.json to find a
+    file by its SHA-256, and stores it (hard link, else copy) only after checking its size and hash. A wrong or
+    damaged local file is simply skipped and downloaded instead.
+    """
+    objects = top / OBJECTS
+    needed = {sha: size for sha, size in wanted.items() if not (objects / sha).is_file()}
+    if not needed:
+        return 0
+    trees = [path for path in top.iterdir() if path.is_dir() and path.name not in (RELEASES, OBJECTS)]
+    releases = top / RELEASES
+    if releases.is_dir():
+        trees += [path for path in releases.iterdir() if path.is_dir() and not path.name.startswith('.')]
+    added = 0
+    for tree in trees:
+        try:
+            rows = json.loads((tree / 'package-manifest.json').read_bytes()).get('files', [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        for row in rows:
+            sha = row.get('sha256') if isinstance(row, dict) else None
+            if sha not in needed or not safe_path(str(row.get('path', ''))):
+                continue
+            source = tree / row['path']
+            try:
+                if not source.is_file() or source.stat().st_size != needed[sha] or _file_sha(source) != sha:
+                    continue
+                temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
+                link_or_copy(source, temporary)
+                os.replace(temporary, objects / sha)
+            except OSError:
+                continue
+            del needed[sha]
+            added += 1
+        if not needed:
+            break
+    return added
+
+
+def _file_sha(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
     """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
     top = home(root)
@@ -170,7 +219,12 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
     files = validate_manifest(fetch(f'{base}/{record["manifest"]}', MAX_MANIFEST), record)
     objects = top / OBJECTS
     objects.mkdir(parents=True, exist_ok=True)
+    if progress is not None:
+        progress(0, None)  # checking which files this install already has
+    seed_objects(top, {row['sha256']: row['bytes'] for row in files})
     missing = {row['sha256']: row['bytes'] for row in files if not (objects / row['sha256']).is_file()}
+    if progress is not None:
+        progress(0, len(missing))
     need = sum(missing.values())
     if shutil.disk_usage(top).free < need + reserve_bytes:
         raise InstallError(f'Not enough disk space for {tag}: {need >> 20} MiB needed.')

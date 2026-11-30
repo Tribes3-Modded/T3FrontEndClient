@@ -128,6 +128,36 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual(calls, [([str(folder / 'python' / 'pythonw.exe'), str(folder / 'community_starter.pyw')],
                                   str(folder))])
 
+    def base_install(self, files):
+        """A fresh install from a release ZIP: the files plus their package-manifest.json, nothing stored yet."""
+        rows = []
+        for name, raw in files.items():
+            (self.base / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.base / name).write_bytes(raw)
+            rows.append({'path': name, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()})
+        (self.base / 'package-manifest.json').write_text(json.dumps({'files': rows}))
+
+    def test_a_switch_downloads_only_what_the_install_does_not_have(self):
+        # #172: a fresh install's own files are reused, so only the changed file is downloaded.
+        self.base_install(starter('test-v2026.11.30.005'))
+        newer = starter('test-v2026.11.30.006')
+        self.store.publish('test-v2026.11.30.006', newer)
+        calls = []
+        folder = self.install('test-v2026.11.30.006', progress=lambda done, total: calls.append((done, total)))
+        downloaded = [url for url in self.store.fetched if '/files/' in url]
+        self.assertEqual(len(downloaded), 1)  # only RELEASE.json differs
+        self.assertEqual(calls, [(0, None), (0, 1), (1, 1)])
+        self.assertEqual((folder / 'lua/client.lua').read_bytes(), b'-- client')
+
+    def test_a_damaged_local_file_is_downloaded_not_reused(self):
+        self.base_install(starter('test-v2026.11.30.005'))
+        (self.base / 'lua/client.lua').write_bytes(b'-- edited after install')  # no longer matches its listing
+        self.store.publish('test-v2026.11.30.006', starter('test-v2026.11.30.006'))
+        folder = self.install('test-v2026.11.30.006')
+        downloaded = [url for url in self.store.fetched if '/files/' in url]
+        self.assertEqual(len(downloaded), 2)  # RELEASE.json and the damaged client.lua
+        self.assertEqual((folder / 'lua/client.lua').read_bytes(), b'-- client')
+
     def test_the_direct_starter_entry_is_preferred_and_started(self):
         files = dict(starter('test-v2026.11.30.002'), **{'clan_wars_windows.pyw': b'direct'})
         self.store.publish('test-v2026.11.30.002', files)
