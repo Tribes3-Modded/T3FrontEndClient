@@ -1,12 +1,12 @@
 # Engineering workflow
 
-This is the working source repository for the TRIBES 3 frontend client. The four Tribes3-Modded repositories are [T3BackEndServer](https://github.com/Tribes3-Modded/T3BackEndServer), [T3FrontEndClient](https://github.com/Tribes3-Modded/T3FrontEndClient), [Tribes3MapTool](https://github.com/Tribes3-Modded/Tribes3MapTool) and [T3DevKit](https://github.com/Tribes3-Modded/T3DevKit).
+This is the working source repository for the TRIBES 3 frontend client. The five Tribes3-Modded repositories are [T3BackEndServer](https://github.com/Tribes3-Modded/T3BackEndServer), [T3FrontEndClient](https://github.com/Tribes3-Modded/T3FrontEndClient), [Tribes3MapTool](https://github.com/Tribes3-Modded/Tribes3MapTool), [T3DevKit](https://github.com/Tribes3-Modded/T3DevKit) and [T3ServerGroup](https://github.com/Tribes3-Modded/T3ServerGroup).
 
 Edit this checkout for new work. Legacy research directories and installed packages are reference/deployment inputs, not the development source. Work on your `dev/<github-login>` branch (see "Shared branches are protected"). Preserve source provenance and native process/Job ownership.
 
 ## Shared branches are protected
 
-Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTool and T3DevKit) has three shared branches: `test`, `production` and `main`. Nobody commits or pushes directly to any of them: not agents, not people, not org owners. Changes move only by pull request, in this order. This applies to every harness (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and has been in effect since Nov 29 (T3BackEndServer#177). This section is the same in all four repositories.
+Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTool, T3DevKit and T3ServerGroup) has three shared branches: `test`, `production` and `main`. Nobody commits or pushes directly to any of them: not agents, not people, not org owners. Changes move only by pull request, in this order. This applies to every harness (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and has been in effect since Nov 29 (T3BackEndServer#177). This section is the same in all five repositories.
 
 | Pull request | Who approves and merges | Deploys to |
 |---|---|---|
@@ -21,7 +21,7 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 
 How it is enforced:
 - **T3FrontEndClient and Tribes3MapTool** (public): GitHub rulesets with no bypass. "Protect main and production" requires a pull request with one code-owner approval from `T3-Mod-Admins` by someone other than the last pusher. "Protect test" requires a pull request with no approval.
-- **T3BackEndServer and T3DevKit** (private on the free plan, where GitHub cannot enforce rulesets): `tools/agent_commit_guard.py` blocks agent commits on, and pushes to, the three shared branches. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
+- **T3BackEndServer, T3DevKit and T3ServerGroup** (private on the free plan, where GitHub cannot enforce rulesets): `tools/agent_commit_guard.py` blocks agent commits on, and pushes to, the three shared branches. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
 - **Everyone else**, including people and agents in tools without hooks (Codex, Copilot), follows the same rules by instruction.
 
 ## Rollout
@@ -47,7 +47,7 @@ Releases are built from `test` or `production`, never from `main`. `main` is the
 - **Rollback:** redeploy an earlier tagged release. Never reset or force-push a branch.
 
 - **Versions are dates:** `YYYY.MM.DD.NNN`, where NNN is a three-digit, zero-padded count of that day's releases starting at `001` (for example `2026.11.29.001`). The padding keeps tags in order when sorted as text. The tag is `v` plus the version.
-- **One version across all four repositories:** a release tags each repository with the same version, even one that didn't change, so the host, client, tools and dev kit always match.
+- **One version across all five repositories:** a release tags each repository with the same version, even one that didn't change, so the host, client, tools, dev kit and server list always match.
 - **Kits are attached to the release:**
   - the **production kit** (client and server) from `production`;
   - the **test kit** (client and server) from `test`, as a pre-release with the same date scheme;
@@ -60,14 +60,14 @@ Use the [deploy-game-server skill](.claude/skills/deploy-game-server/SKILL.md) w
 
 ### Branches are never deleted
 
-The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch that was later deleted. From Nov 29 no branch is deleted in any Tribes3-Modded repository, by agents or people. This section is the same in all four repositories.
+The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch that was later deleted. From Nov 29 no branch is deleted in any Tribes3-Modded repository, by agents or people. This section is the same in all five repositories.
 
 1. **The expected branches** in each repository are `main`, `test`, `production` and one developer branch `dev/<github-login>` per contributor with write access (lowercase login). Contributors with read access use the same naming in their own forks. Changes flow between them as described in "Shared branches are protected".
 2. **Work on your developer branch.** Don't create issue, feature, chore or maintenance branches, and don't stack PRs. A developer branch carries one review scope at a time. Before reusing it, check that its previous PR reached `test`, then fast-forward or merge current `test` into it.
 3. **Never delete a branch.** Don't use `git push --delete` or `-d`, `git push <remote> :<branch>`, `gh pr merge --delete-branch` or `-d`, a GitHub API ref delete, or the web UI's delete button.
-   - **Merged PRs:** GitHub's "Automatically delete head branches" is off in all four repositories.
+   - **Merged PRs:** GitHub's "Automatically delete head branches" is off in all five repositories.
    - **Public repositories:** T3FrontEndClient and Tribes3MapTool have a "Keep every branch" ruleset (no deletion, no bypass).
-   - **Private repositories:** in T3BackEndServer and T3DevKit, `tools/agent_commit_guard.py` blocks those commands for agents. People follow the rule by hand.
+   - **Private repositories:** in T3BackEndServer, T3DevKit and T3ServerGroup, `tools/agent_commit_guard.py` blocks those commands for agents. People follow the rule by hand.
 4. **Any other branch is an accident to account for, not to remove.** Report it on T3BackEndServer#177 or the related issue with:
    - its name and latest tip;
    - its author;
