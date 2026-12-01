@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-11-30
+- Updated: 2026-12-01
 - Target: not set
 - Repos: client, backend
 
@@ -26,3 +26,6 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-11-30: On issue-16-weapon-picker (backend #16), send saved Starter selections through the original native weapon inventory. The November 25 contributor kit on Katabatic reported 18 unique weapons and confirmed the Heavy Bolt Launcher in slot 1 on the spawned Heavy player. Public match and Ubuntu native rollout verification are pending.
 - 2026-11-30: On issue-16-weapon-picker, applied a locally selected Light Spinfusor body and chamber finish through the owned player runtime. The Windows contributor kit on retail Katabatic confirmed the stock weapon request and Gilded Fang material assignment after spawn. Live and Linux gameplay remain pending.
 - 2026-11-30: PR #176 adds the brighter Gilded Fang Night Finish and Glem Red Vanguard. A Windows contributor-kit match on stock Katabatic applied and rendered both first-person finishes.
+- 2026-11-30: On issue-16-spinfusor-retail-alignment, added the corrected ten-finish Light Spinfusor cook to the Windows Starter allowlist while retaining the two previous verified packs. The player confirmed Moo Cow Full Wrap in offline Katabatic. The local Dev 2026.11.30.012 candidate passed community-launch selection, mount, and cleanup checks for the corrected pack. Live community gameplay and shared release are pending.
+- 2026-12-01: Fixed the one-second Light Spinfusor skin flash on re-equip. The native Katabatic test confirmed the selected finish on the first sampled frame of four returns and preserved the stock ammo material. Installed the local Dev 2026.12.01.002 package for community-match verification.
+- 2026-12-01: On dev/t24085, moved the tested Light Spinfusor fix to the current Dev source for review and verified extraction and staging of the private ten-skin companion archive. A live community match is pending.

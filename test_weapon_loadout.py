@@ -44,6 +44,115 @@ class WeaponLoadoutTest(unittest.TestCase):
             with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, 'requires the Light Spinfusor'):
                 validated_weapon_loadout(selection)
 
+    def test_skin_reapplies_after_native_equip_and_rolls_back_failed_binding(self):
+        from lupa import LuaRuntime
+
+        source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf-8')
+        binding = source[source.index('local starterWeaponSkin=(function()'):
+                         source.index('local starterWeaponSkinChoice = nil')]
+        setup = """
+            local body = 'stock body'
+            local ammo = 'native ammo'
+            local chamber = 'stock chamber'
+            local writes = 0
+            local materialSlots = {body, ammo, chamber}
+            local appearancePath = '/Game/Topaz/Abilities/Weapons/LightSpinfusor/AV_Topaz_LightSpinfusor.AV_Topaz_LightSpinfusor'
+            local skinPath = '/Game/Community/WeaponSkinsLocal/PandaMonium_Wild/'
+            local av = {GetFullName=function() return 'ValDeviceAudioVisual '..appearancePath end}
+            av.MaterialOverrides1P = setmetatable({GetArrayNum=function() return 3 end}, {
+                __index=function(_, i) return materialSlots[i] end,
+                __newindex=function(_, i, value)
+                    assert(i == 1 or i == 3)
+                    materialSlots[i] = value
+                    writes = writes + 1
+                end,
+            })
+            local assets = {}
+            function av:GetMaterialOverride1P(slot)
+                if rejectChamber and slot == 2 then return nil end
+                return assets[materialSlots[slot+1]]
+            end
+            local function valid(value) return value ~= nil end
+            local function same_object(a, b) return a == b end
+            local function signature() end
+            local function report(line) message = line end
+            local queued
+            local function IsInGameThread() return true end
+            local function ExecuteInGameThreadAfterFrames(frames, callback)
+                assert(frames == 1 and not queued)
+                queued = callback
+            end
+            local function run_frame()
+                local callback = assert(queued)
+                queued = nil
+                callback()
+            end
+            local function StaticFindObject(path) assert(path == appearancePath); return av end
+            local function loaded()
+                return {MakeSoftObjectPath=function(_, path) return path end,
+                        Conv_SoftObjPathToSoftObjRef=function(_, path) return path end,
+                        LoadAsset_Blocking=function(_, path)
+                            local material = {GetFullName=function() return 'MaterialInstanceConstant '..path end}
+                            assets[path] = material
+                            return material
+                        end}
+            end
+        """
+        check = """
+            starterWeaponSkin.prepare('PandaMonium_Wild')
+            starterWeaponSkin.prepare('PandaMonium_Wild')
+            assert(materialSlots[2] == ammo)
+            if rejectChamber then
+                assert(materialSlots[1] == body and materialSlots[3] == chamber and writes == 4)
+                assert(message:find('WEAPON_SKIN_UNAVAILABLE', 1, true))
+            else
+                assert(materialSlots[1] == skinPath..'MI_Body.MI_Body')
+                assert(materialSlots[3] == skinPath..'MI_Chamber.MI_Chamber' and writes == 2)
+                assert(message:find('WEAPON_SKIN_BOUND', 1, true))
+                local expectedBody = av:GetMaterialOverride1P(0)
+                local chamberMID = {Parent=av:GetMaterialOverride1P(2)}
+                local parts = {[0]=body, [1]=ammo, [2]=chamberMID}
+                local lightMesh = {GetFullName=function()
+                    return 'SkeletalMesh /Game/Weapons/LightSpinfusor/1p/SK_LightSpinfusor_1p.SK_LightSpinfusor_1p'
+                end}
+                local otherMesh = {GetFullName=function() return 'other mesh' end}
+                local gun = {SkeletalMesh=lightMesh}
+                local changes = 0
+                function gun:GetNumMaterials() return 3 end
+                function gun:GetMaterial(index) return parts[index] end
+                function gun:SetMaterial(index, material)
+                    assert(index == 0)
+                    parts[index] = material
+                    changes = changes + 1
+                end
+                local pc = {Pawn={bInitialized=true, FP_Gun=gun}, world={}}
+                function pc:GetWorld() return self.world end
+                starterWeaponSkin.watch(pc, 'PandaMonium_Wild')
+                starterWeaponSkin.watch(pc, 'PandaMonium_Wild')
+                assert(parts[0] == expectedBody and changes == 1)
+                run_frame()
+                assert(changes == 1)
+                gun.SkeletalMesh = otherMesh
+                run_frame()
+                assert(parts[0] == nil and changes == 2)
+                parts[0] = 'native secondary'
+                run_frame()
+                assert(parts[0] == 'native secondary' and changes == 2)
+                gun.SkeletalMesh, parts[0] = lightMesh, body
+                run_frame()
+                assert(parts[0] == expectedBody and changes == 3)
+                assert(parts[1] == ammo and parts[2] == chamberMID)
+                pc.world = {}
+                run_frame()
+                assert(not queued)
+            end
+        """
+        for reject_chamber in (False, True):
+            with self.subTest(reject_chamber=reject_chamber):
+                lua = LuaRuntime()
+                lua.globals().rejectChamber = reject_chamber
+                lua.execute(setup + binding + check)
+
     def test_unverified_skin_pack_never_mounts_in_the_prepared_game(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

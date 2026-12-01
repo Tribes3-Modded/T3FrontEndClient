@@ -3526,81 +3526,133 @@ end)()
 
 
 local starterWeaponSkin=(function()
-    local path='/Game/Community/WeaponSkinsLocal/'
+    local skinPath='/Game/Community/WeaponSkinsLocal/'
+    local appearancePath='/Game/Topaz/Abilities/Weapons/LightSpinfusor/AV_Topaz_LightSpinfusor.AV_Topaz_LightSpinfusor'
     local light='SkeletalMesh /Game/Weapons/LightSpinfusor/1p/SK_LightSpinfusor_1p.SK_LightSpinfusor_1p'
     local partNames={[0]='MI_Body',[2]='MI_Chamber'}
     local slots={0,2}
-    local mesh, materials, failed
+    local appearance, materials, activeWatch, failed
 
-    local function load_material(skin, part)
-        local assetPath=path..skin..'/'..part..'.'..part
-        local material=StaticFindObject(assetPath)
-        if not valid(material) then
-            -- These loose packages are absent from the retail asset registry.
-            local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
-                             'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
-            material=lib:LoadAsset_Blocking(lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(assetPath)))
-        end
-        assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..assetPath,
-               'weapon_skin_material_unavailable')
-        return material
+    local function fail(why)
+        failed=true
+        report('WEAPON_SKIN_UNAVAILABLE|'..tostring(why):sub(1,200))
     end
 
-    local function clear(gun)
-        for _, index in ipairs(slots) do
-            if index < gun:GetNumMaterials() and same_object(gun:GetMaterial(index),materials[index]) then
-                gun:SetMaterial(index,nil)
-            end
+    local function configure(skin)
+        local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                         'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+        local function soft(path)
+            return lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path))
         end
-    end
+        local av=StaticFindObject(appearancePath)
+        if not valid(av) then av=lib:LoadAsset_Blocking(soft(appearancePath)) end
+        assert(valid(av) and av:GetFullName()=='ValDeviceAudioVisual '..appearancePath,
+               'weapon_skin_appearance_unavailable')
+        signature('/Script/Valhalla.ValAbilityAudioVisual:GetMaterialOverride1P',
+                  {{'Index','IntProperty',0},{'ReturnValue','ObjectProperty',8}})
+        local overrides=av.MaterialOverrides1P
+        assert(overrides:GetArrayNum()==3,'weapon_skin_slot_layout_changed')
+        local loadedMaterials, references, originals = {}, {}, {}
+        for _,index in ipairs(slots) do
+            local part=partNames[index]
+            local path=skinPath..skin..'/'..part..'.'..part
+            local reference=soft(path)
+            local material=lib:LoadAsset_Blocking(reference)
+            assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..path,
+                   'weapon_skin_material_unavailable')
+            loadedMaterials[index],references[index],originals[index]=material,reference,overrides[index+1]
+        end
 
-    return function(pc, skin)
-        if not skin or failed then return end
-        local ok, err=pcall(function()
-            local gun=valid(pc.Pawn) and pc.Pawn.FP_Gun or nil
-            if not valid(gun) or not valid(gun.SkeletalMesh) then return end
-            if gun.SkeletalMesh:GetFullName()~=light then
-                if same_object(mesh,gun) then clear(gun) end
-                mesh=nil
-                return
+        -- Equip uses these overrides when it rebuilds the first-person materials.
+        local ok,why=pcall(function()
+            for _,index in ipairs(slots) do overrides[index+1]=references[index] end
+            for _,index in ipairs(slots) do
+                assert(same_object(av:GetMaterialOverride1P(index),loadedMaterials[index]),
+                       'weapon_skin_readback_failed')
             end
-            if not materials or not valid(materials[0]) or not valid(materials[2]) then
-                signature('/Script/Engine.PrimitiveComponent:SetMaterial',
-                          {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
-                materials={}
-                for _, index in ipairs(slots) do
-                    materials[index]=load_material(skin,partNames[index])
-                end
-            end
-            assert(gun:GetNumMaterials()==3,'weapon_skin_slot_layout_changed')
-            local old={}
-            for _, index in ipairs(slots) do
-                local current=gun:GetMaterial(index)
-                if not same_object(current,materials[index]) then old[index]=current end
-            end
-            if next(old)==nil then return end
-            local applied,why=pcall(function()
-                for _, index in ipairs(slots) do
-                    if old[index] then
-                        gun:SetMaterial(index,materials[index])
-                        assert(same_object(gun:GetMaterial(index),materials[index]),'weapon_skin_readback_failed')
-                    end
-                end
-            end)
-            if not applied then
-                for index, original in pairs(old) do
-                    pcall(function() gun:SetMaterial(index,original) end)
-                end
-                error(why)
-            end
-            mesh=gun
-            report('WEAPON_SKIN_APPLIED|skin='..skin..'|mesh=FP_Gun')
         end)
         if not ok then
-            failed=true
-            report('WEAPON_SKIN_UNAVAILABLE|'..tostring(err):sub(1,200))
+            for _,index in ipairs(slots) do
+                pcall(function() overrides[index+1]=originals[index] end)
+            end
+            error(why)
         end
+        appearance,materials=av,loadedMaterials
+        report('WEAPON_SKIN_BOUND|skin='..skin..'|appearance=LightSpinfusor')
     end
+
+    local function prepare(skin)
+        if failed or (valid(appearance) and valid(materials[0]) and valid(materials[2])) then return end
+        local ok,why=pcall(configure,skin)
+        if not ok then fail(why) end
+    end
+
+    local function watch(pc, skin)
+        prepare(skin)
+        if failed or (activeWatch and same_object(activeWatch.controller,pc)) then return end
+        local watchState={controller=pc,world=pc:GetWorld()}
+        if not valid(watchState.world) then return end
+        local function refresh()
+            assert(IsInGameThread()==true,'game_thread_required')
+            if not valid(pc) or not same_object(pc:GetWorld(),watchState.world) then return false end
+            if not valid(materials[0]) or not valid(materials[2]) then return false end
+            local pawn=pc.Pawn
+            local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
+            local mesh=valid(gun) and gun.SkeletalMesh or nil
+            if not valid(mesh) then return true end
+            if not same_object(watchState.mesh,mesh) then
+                watchState.mesh=mesh
+                watchState.isLight=mesh:GetFullName()==light
+            end
+            if not watchState.isLight then
+                if same_object(watchState.paintedGun,gun) then
+                    local count=gun:GetNumMaterials()
+                    for _,index in ipairs(slots) do
+                        if index<count and same_object(gun:GetMaterial(index),materials[index]) then
+                            gun:SetMaterial(index,nil)
+                        end
+                    end
+                end
+                watchState.paintedGun=nil
+                return true
+            end
+
+            -- Native equip can replace the body independently of the appearance asset.
+            -- Keep its dynamic chamber when the parent already has the selected finish.
+            assert(gun:GetNumMaterials()==3,'weapon_skin_slot_layout_changed')
+            local changed=false
+            for _,index in ipairs(slots) do
+                local current=gun:GetMaterial(index)
+                if not same_object(current,materials[index]) and
+                   not (valid(current) and same_object(current.Parent,materials[index])) then
+                    gun:SetMaterial(index,materials[index])
+                    assert(same_object(gun:GetMaterial(index),materials[index]),'weapon_skin_readback_failed')
+                    watchState.paintedGun=gun
+                    changed=true
+                end
+            end
+            if changed then report('WEAPON_SKIN_APPLIED|skin='..skin..'|mesh=FP_Gun') end
+            return true
+        end
+
+        local function nextFrame()
+            if failed or activeWatch~=watchState then return end
+            local ok,keepWatching=pcall(refresh)
+            if ok and keepWatching then
+                ok,keepWatching=pcall(ExecuteInGameThreadAfterFrames,1,nextFrame)
+                if ok then return end
+            end
+            activeWatch=nil
+            if not ok then fail(keepWatching) end
+        end
+        local ok,why=pcall(signature,'/Script/Engine.PrimitiveComponent:SetMaterial',
+                          {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+        if not ok then fail(why);return end
+        activeWatch=watchState
+        nextFrame()
+    end
+
+    return {prepare=prepare,watch=watch}
 end)()
 
 local starterWeaponSkinChoice = nil -- Starter weapon skin
@@ -3622,6 +3674,7 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then starterWeaponSkin.prepare(starterWeaponSkinChoice) end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
@@ -3649,7 +3702,7 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
-    if pawnReady then starterWeaponSkin(pc,starterWeaponSkinChoice) end
+    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()
