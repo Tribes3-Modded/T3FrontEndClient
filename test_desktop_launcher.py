@@ -32,6 +32,8 @@ class FakeLobby:
         elif operation=='map': self.room['map']=data['map']
         elif operation == 'rules' and 'locked' in data:
             self.room['locked'] = data['locked']
+        elif operation == 'rules' and 'waitForAllPlayers' in data:
+            self.room['waitForAllPlayers'] = data['waitForAllPlayers']
         elif operation=='start': self.room['phase']='ready'
         elif operation=='stop': self.room['phase']='stopped'
         elif operation=='leave': return None
@@ -362,8 +364,8 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.room_lock_toggle.winfo_manager())
             app.caps[LOBBY_LOCK_RULES_ENABLED] = True
             app.render(lobby.room)
-            app.advanced_button.invoke()
-            self.assertEqual(app.rules_row.winfo_manager(), 'pack')
+            app.mutators_button.invoke()
+            self.assertIs(app.room_lock_toggle.winfo_toplevel(), app.mutators_window)
             self.assertEqual(app.room_lock_toggle.cget('state'), 'normal')
             self.assertTrue(app.room_locked.get())
             self.assertNotIn('Locked', app.room_heading.get())
@@ -380,6 +382,40 @@ class DesktopTest(unittest.TestCase):
             app.render(dict(lobby.room, phase='starting', locked=True))
             self.assertIn('Locked', app.room_heading.get())
             self.assertEqual(app.room_lock_toggle.cget('state'), 'disabled')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    def test_wait_for_all_players_requires_capability_and_setup_leader(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+
+        def wait_idle():
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertFalse(app.busy)
+
+        try:
+            wait_idle()
+            app.render(lobby.room)
+            self.assertFalse(app.wait_for_all_toggle.winfo_manager())
+            app.caps.update(matchRulesEnabled=True, waitForAllPlayersEnabled=True)
+            lobby.room['waitForAllPlayers'] = False
+            app.render(lobby.room)
+            self.assertEqual(app.wait_for_all_toggle.cget('state'), 'normal')
+            self.assertFalse(app.wait_for_all_players.get())
+            app.wait_for_all_toggle.invoke()
+            wait_idle()
+            self.assertIn(('rules', {'waitForAllPlayers': True}), lobby.calls)
+            self.assertTrue(app.wait_for_all_players.get())
+            for room in (dict(lobby.room, playerId='two'), dict(lobby.room, phase='starting')):
+                app.render(dict(room, waitForAllPlayers=True))
+                self.assertTrue(app.wait_for_all_players.get())
+                self.assertEqual(app.wait_for_all_toggle.cget('state'), 'disabled')
         finally:
             app.close()
             app.close_worker.join(2)
@@ -501,16 +537,16 @@ class DesktopTest(unittest.TestCase):
                 root.update()
                 time.sleep(.01)
             self.assertFalse(app.busy)
-            self.assertFalse(app.rules_row.winfo_manager())
+            self.assertEqual(app.mutators_window.state(), 'withdrawn')
             app.caps['matchRulesEnabled'] = True
             lobby.room.update(map='Katabatic', blueSide='A',
                               availableMaps=options(('Katabatic', 'Rollercoaster2026')), rules={
                 'flagIndicators':True, 'botCount':4, 'retailCapturePoint':False,
             })
             app.render(lobby.room)
-            self.assertFalse(app.rules_row.winfo_manager())
-            app.advanced_button.invoke()
-            self.assertEqual(app.rules_row.winfo_manager(), 'pack')
+            self.assertEqual(app.mutators_window.state(), 'withdrawn')
+            app.mutators_button.invoke()
+            self.assertIs(app.flag_toggle.winfo_toplevel(), app.mutators_window)
             self.assertFalse(app.fall_toggle.winfo_manager())
             self.assertFalse(app.limits_row.winfo_manager())
             self.assertFalse(app.weather_row.winfo_manager())
@@ -826,41 +862,52 @@ class DesktopTest(unittest.TestCase):
         root=tk.Tk();root.attributes('-alpha',0)
         lobby,game=FakeLobby(),FakeGame()
         caps = dict(matchRulesEnabled=True, matchLimitsEnabled=True, fallDamageEnabled=True, spectateEnabled=True,
-                    matchRestartEnabled=True)
+                    matchRestartEnabled=True, waitForAllPlayersEnabled=True, **{LOBBY_LOCK_RULES_ENABLED: True})
         lobby.capabilities = lambda: caps
         app=Desktop(root,lobby,lambda _:game)
         try:
             root.geometry('%dx%d' % root.minsize())
-            lobby.room['blueSide'] = 'B'
+            lobby.room.update(blueSide='B', waitForAllPlayers=True, locked=True,
+                              weatherDefault=True, weather=None, boundaryDefault=None)
             app.caps = caps
             app.render(lobby.room)
             app.status.set('Community service connected.')
             root.update_idletasks();root.update()
-            width,height=root.winfo_width(),root.winfo_height()
+            roster_bounds = app.rosters['blue'].winfo_geometry()
             status = app.room_status
             self.assertFalse(app.name_entry.winfo_ismapped())
             self.assertFalse(app.flag_toggle.winfo_ismapped())
-            app.advanced_button.invoke()
+            app.mutators_button.invoke()
             app.render(lobby.room)
             root.update()
-            widgets=(app.entry_toggle, app.map_combo, app.side_combo, app.score_limit, app.match_minutes,
-                     app.flag_toggle, app.fall_toggle, app.bot_spinner, app.capture_toggle, app.spectator_toggle,
+            self.assertEqual(app.mutators_window.title(), 'Lobby mutators')
+            self.assertEqual(app.rosters['blue'].winfo_geometry(), roster_bounds)
+            app.mutators_button.invoke()
+            self.assertEqual([widget for widget in root.winfo_children() if isinstance(widget, tk.Toplevel)],
+                             [app.mutators_window])
+            widgets=(app.entry_toggle, app.map_combo, app.side_combo,
                      *app.rosters.values(),app.blue_button,app.red_button,app.move_blue,app.move_red,
-                     app.start_button,app.game_button,app.stop_button,app.reset_button,app.leave_button,status)
+                     app.start_button,app.game_button,app.stop_button,app.reset_button,app.leave_button,status,
+                     app.score_limit, app.match_minutes, app.flag_toggle, app.fall_toggle, app.bot_spinner,
+                     app.capture_toggle, app.spectator_toggle, app.room_lock_toggle, app.wait_for_all_toggle,
+                     app.weather_choice, app.boundary_choice, app.boundary_settings, app.rule_presets)
             self.assertGreaterEqual(status.winfo_height(),status.winfo_reqheight())
             for widget in widgets:
                 self.assertTrue(widget.winfo_ismapped(), str(widget))
-                right=widget.winfo_rootx()-root.winfo_rootx()+widget.winfo_width()
-                bottom=widget.winfo_rooty()-root.winfo_rooty()+widget.winfo_height()
-                self.assertLessEqual(right,width, str(widget))
-                self.assertLessEqual(bottom,height, str(widget))
+                window = widget.winfo_toplevel()
                 parent=widget.master
-                while parent is not root:
+                while True:
                     right_in_parent=widget.winfo_rootx()-parent.winfo_rootx()+widget.winfo_width()
                     bottom_in_parent=widget.winfo_rooty()-parent.winfo_rooty()+widget.winfo_height()
                     self.assertLessEqual(right_in_parent,parent.winfo_width(), str(widget))
                     self.assertLessEqual(bottom_in_parent,parent.winfo_height(), str(widget))
+                    if parent is window:
+                        break
                     parent=parent.master
+            app.close_mutators()
+            self.assertEqual(app.mutators_window.state(), 'withdrawn')
+            app.mutators_button.invoke()
+            self.assertTrue(app.wait_for_all_players.get())
             lobby.room['phase'] = 'ready'
             app.caps['matchRestartEnabled'] = True
             app.render(lobby.room)
@@ -873,7 +920,8 @@ class DesktopTest(unittest.TestCase):
             app.render(None)
             root.update()
             self.assertTrue(app.join_button.winfo_ismapped())
-            self.assertFalse(app.advanced_button.winfo_ismapped())
+            self.assertFalse(app.mutators_button.winfo_ismapped())
+            self.assertEqual(app.mutators_window.state(), 'withdrawn')
         finally:
             app.close()
 
