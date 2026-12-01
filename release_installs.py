@@ -338,37 +338,6 @@ def record_tag(raw):
     return tag
 
 
-def newest_release(channel, *, get=None):
-    """The newest published client release tag of a channel, from the public client repository."""
-    from release_contract import CLIENT_REPOSITORY, version_key
-    get = get or (lambda url, limit: _get(url, limit, github=True))
-    if channel == 'stable':
-        return record_tag(get_record_stable(get))
-    raw = get(f'https://api.github.com/repos/{CLIENT_REPOSITORY}/releases?per_page=30', 4 << 20)
-    tags = [r.get('tag_name') for r in json.loads(raw) if isinstance(r, dict) and not r.get('draft')]
-    tests = [(version_key(parse_tag(t)[1]), t) for t in tags if parse_tag(t) and parse_tag(t)[0] == 'test']
-    return max(tests)[1] if tests else None
-
-
-def get_record_stable(get):
-    from release_contract import latest_stable_url
-    return get(latest_stable_url(INSTALL_RECORD), MAX_RECORD)
-
-
-def startup_offer(root, *, get=None):
-    """(newer tag, channel) when a newer release of this Starter's channel is published, else None."""
-    try:
-        running = read_release_file((Path(root) / RELEASE_FILE).read_bytes())
-    except (OSError, ValueError):
-        return None  # an unreleased build does not update itself
-    newest = newest_release(running['channel'], get=get)
-    if newest is None or newest == running['client']:
-        return None
-    if parse_tag(newest)[1] <= running['version']:  # same-width dates compare correctly as text
-        return None
-    return newest, running['channel']
-
-
 def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetch, progress=None):
     """Install (only what is missing) and select the release a server needs; return the folder to start."""
     base = base_folder(root)

@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-11-30
+- Updated: 2026-12-01
 - Target: not set
 - Repos: client, backend
 
@@ -22,6 +22,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
 - [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
+- [ ] #170 Starter version label too long for the sidebar: the end is cut off
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
 - [ ] #181 Starter offers a newer release on every start even when no server of its channel runs it
 
@@ -51,3 +52,5 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-11-30: #179: bridge for old Direct Starters. starter_bridge.py and tools/build_starter_update.py --bridge build a last Direct revision in which only direct_client.py changes; it installs the newest stable release and hands over to it. Verified on an untouched r106 install: its own updater accepted r107 (signature check replaced; the certificate is not on this PC), and under its own Python the bridge installed v2026.11.30.011 from the real GitHub release and content store (35 of 1075 files downloaded) and handed over on a second start. Not verified: a signed revision through a live feed, and the new Starter actually starting from the old shortcut. dev/aoakeley.
 - 2026-11-30: #181 opened: a release Starter offers the newest published release of its channel on every start, even when no server of that channel runs it (seen Dec 1 when a test release was published before the test server was updated). Not started.
 - 2026-12-01: #172 follow-up: the Server Browser hid the Play panel that contained release switch progress. The desktop now shows the check, download, restart, and failure messages in a status bar shared by every panel. A Windows Tk test reproduced the hidden status and exercises the mapped progress, failure, and restart messages at the minimum window size.
+- 2026-12-01: #181: Prepared for dev/t24085 from test at 0d206d2. Starter offers the connected host release after capabilities arrive, and ignores a queued or accepted offer if the host has since announced a different release. Removed the independent GitHub startup offer. The full 495-test suite passed (17 skipped), both generated launcher payloads compiled, and all 19 paired contracts passed. Windows Dev release and player verification are pending.
+- 2026-12-01: #170: Reproduced clipped Dev and Stable labels in published Windows packages with scaled Tk fonts. The sidebar label now fills its allotted width and wraps the full version when needed. Both package fixtures passed at 100%, 125%, and 150% scaling, and the full 495-test suite passed with 17 skips. Staged against test 0d206d2 for a standalone review after #181. Published build and player check pending.

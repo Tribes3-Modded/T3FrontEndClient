@@ -32,6 +32,22 @@ local function signature(path,fields)
         assert(p:GetFullName()==field[2].." "..path..":"..field[1] and p:GetOffset_Internal()==field[3],"function_parameter_changed="..path)
     end);assert(n==#fields,"parameter_count_changed="..path)
 end
+local function load_community_asset(path)
+    local asset,registered=LoadAsset(path)
+    if valid(asset) or registered~=false then return asset end
+    local package=path:match('^(/Game/Community/[A-Za-z0-9_/-]+)%.[A-Za-z0-9_]+$')
+    if not package then return end
+    local helpers=loaded('/Script/AssetRegistry.Default__AssetRegistryHelpers',
+                         'AssetRegistryHelpers /Script/AssetRegistry.Default__AssetRegistryHelpers')
+    signature('/Script/AssetRegistry.AssetRegistryHelpers:GetAssetRegistry',
+              {{'ReturnValue','InterfaceProperty',0}})
+    signature('/Script/AssetRegistry.AssetRegistry:ScanFilesSynchronous',
+              {{'InFilePaths','ArrayProperty',0},{'bForceRescan','BoolProperty',16}})
+    local registry=helpers:GetAssetRegistry()
+    assert(valid(registry),'community_asset_registry_required')
+    registry:ScanFilesSynchronous({package..'.uasset'},false)
+    return LoadAsset(path)
+end
 local function scope()
     assert(IsInGameThread()==true,"game_thread_required")
     local sys=loaded("/Script/Engine.Default__KismetSystemLibrary","KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary")
@@ -186,7 +202,8 @@ local configure_base_lighting=(function()
   end
  end
 end)()
-local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({valid=valid,report=report,descriptors=mapDefinitions,signature=signature})
+local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({
+    valid=valid,report=report,descriptors=mapDefinitions,signature=signature,load_asset=load_community_asset})
 local configure_draft_interior_lighting=(function()
  local current
  local generatorClass='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -2812,10 +2829,59 @@ local releaseRadarRuntimeFactory=(function()
 -- Normal network clients only. Actual remote world owns map selection.
 return function(env)
  local valid,report,scope=assert(env.valid),assert(env.report),assert(env.scope)
- local descriptors=assert(env.map_descriptors);local service,power,identity;local retired={}
+ local descriptors=assert(env.map_descriptors);local service,power,turrets,identity;local retired={}
  local captureBounds=assert(env.capture_bounds_factory)(env)
  local guard=assert(env.guard_factory)(env)
  local nativeSettings=assert(env.world_settings_guard_factory)(env)
+ local function draft_turret_recovery(descriptor,pc,world)
+  local expected=descriptor.turrets_per_team
+  if not expected or descriptor.hide_minimap or not descriptor.name:match('^DraftT2%d%d%d$') then return end
+  local bindPath='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets'
+  local turretClass='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
+  local attempted={}
+  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+  return function()
+   local ps=pc.PlayerState
+   if not valid(ps) or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
+   local pending={}
+   for _,widget in ipairs(FindAllOf('UI_Game_Map_C') or {}) do
+    if valid(widget) and same(widget:GetWorld(),world) and same(widget:GetOwningPlayer(),pc)
+       and type(widget.MapScale)=='number' and widget.MapScale>0 and widget.MapScale<math.huge then
+     local key=widget:GetAddress()
+     local canvas=widget.Turrets
+     if not attempted[key] and valid(canvas) and canvas:GetChildrenCount()==0 then
+      pending[#pending+1]={widget=widget,canvas=canvas,key=key}
+     end
+    end
+   end
+   if #pending==0 then return end
+   local teams,seen={0,0},{}
+   for _,actor in ipairs(FindAllOf('BP_Topaz_BaseTurret_C') or {}) do
+    if valid(actor) and same(actor:GetWorld(),world) then
+     local key=actor:GetAddress()
+     if not seen[key] then
+      seen[key]=true
+      if actor:GetClass():GetFullName()~=turretClass then return end
+      local team=actor:GetTeamId()
+      if team~=1 and team~=2 then return end
+      teams[team]=teams[team]+1
+     end
+    end
+   end
+   if teams[1]~=expected or teams[2]~=expected then return end
+   local binder=StaticFindObject(bindPath)
+   if not valid(binder) or binder:GetFullName()~='Function '..bindPath then return end
+   for _,entry in ipairs(pending) do
+    -- The stock Blueprint owns widget creation, position and team colour.
+    -- Calling it on an already populated canvas can add duplicate icons.
+    attempted[entry.key]=true
+    entry.widget:BindTurrets()
+    local actual=entry.canvas:GetChildrenCount()
+    local event=actual==2*expected and 'DRAFT_MINIMAP_TURRETS_BOUND' or 'DRAFT_MINIMAP_TURRETS_INCOMPLETE'
+    report(event..'|map='..descriptor.name..'|expected='..(2*expected)..'|actual='..tostring(actual))
+   end
+  end
+ end
  local runtime={}
  function runtime.tick(pc,gs)
   scope();guard(pc,gs)
@@ -2824,7 +2890,7 @@ return function(env)
   if identity~=key then
    if power then power.retire();power=nil end
    if service then service.retire('remote_world_changed');retired[#retired+1]=service end
-   service=nil;identity=key
+   service=nil;turrets=nil;identity=key
    local selected
    for _,descriptor in pairs(descriptors) do
     if community_radar_group(descriptor) and name:find(descriptor.world,1,true) then
@@ -2838,6 +2904,7 @@ return function(env)
    e.capture_bounds=captureBounds
    power=releaseRadarPowerFactory(e)
    service=assert(env.helper_factory)(e)
+   turrets=draft_turret_recovery(selected,pc,world)
   end
   if power then
    local ok,why=pcall(power.tick,gs)
@@ -2848,7 +2915,16 @@ return function(env)
   end
   if not service then return true end
   local ok,result=pcall(service.tick,pc,gs)
-  if ok then return result end
+  if ok then
+   if result and turrets then
+    local bound,why=pcall(turrets)
+    if not bound then
+     report('DRAFT_MINIMAP_TURRETS_ERROR|'..tostring(why):sub(1,400))
+     turrets=nil
+    end
+   end
+   return result
+  end
   report('BASE_RADAR_CLIENT_ERROR|'..tostring(result):sub(1,500))
   service.retire('capture_failed');retired[#retired+1]=service;service=nil
   return false
@@ -3144,21 +3220,7 @@ local update_match_music=(function()
     end
 
     local function native_candidate(spec)
-        local asset, registered=LoadAsset(spec.asset)
-        if not valid(asset) and registered==false then
-            local package=assert(spec.asset:match('^(/Game/Community/[A-Za-z0-9_/-]+)%.[A-Za-z0-9_]+$'),
-                                 'soundtrack_package_path_required')
-            local helpers=loaded('/Script/AssetRegistry.Default__AssetRegistryHelpers',
-                                 'AssetRegistryHelpers /Script/AssetRegistry.Default__AssetRegistryHelpers')
-            signature('/Script/AssetRegistry.AssetRegistryHelpers:GetAssetRegistry',
-                      {{'ReturnValue','InterfaceProperty',0}})
-            signature('/Script/AssetRegistry.AssetRegistry:ScanFilesSynchronous',
-                      {{'InFilePaths','ArrayProperty',0},{'bForceRescan','BoolProperty',16}})
-            local registry=helpers:GetAssetRegistry()
-            assert(valid(registry),'soundtrack_registry_required')
-            registry:ScanFilesSynchronous({package..'.uasset'},false)
-            asset=LoadAsset(spec.asset)
-        end
+        local asset=load_community_asset(spec.asset)
         assert(valid(asset),'soundtrack_asset_unavailable')
         local kind,path=asset:GetFullName():match('^(%S+) (.+)$')
         assert((kind=='SoundWave' or kind=='SoundCue') and path==spec.asset,'soundtrack_asset_identity')

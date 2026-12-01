@@ -468,7 +468,10 @@ class Desktop:
             from server_access import show_setup
             self.access_button = self.button(side, 'Set up server access', lambda: show_setup(self, server_access), False)
             self.access_button.pack(fill='x', padx=18, pady=(20, 0))
-        self.label(side, starter_version(), 10, color=MUTED, bg='#0d1927').pack(side='bottom', anchor='w', padx=26, pady=24)
+        version_label = self.label(side, starter_version(), 10, color=MUTED, bg='#0d1927')
+        version_label.configure(padx=0, borderwidth=0, highlightthickness=0, justify='left')
+        version_label.pack(side='bottom', fill='x', padx=18, pady=24)
+        version_label.bind('<Configure>', lambda event: version_label.configure(wraplength=event.width))
         tk.Label(side,textvariable=self.preparation,bg='#0d1927',fg=MUTED,font=('Segoe UI',10),
                  anchor='w',justify='left',wraplength=175).pack(side='bottom',anchor='w',padx=26,pady=(0,12))
         if self.map_sync is not None:
@@ -1074,27 +1077,6 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
-    def check_for_newer_release(self):
-        """Ask GitHub once per start whether this Starter's channel has a newer release (T3BackEndServer#205)."""
-        def work():
-            from release_installs import startup_offer
-            try:
-                return startup_offer(ROOT)
-            except Exception as exc:  # offline or GitHub unavailable: keep playing on this release
-                print('Release check skipped:', exc)
-                return None
-
-        def found(offer):
-            if not offer or self.closing:
-                return
-            from release_contract import parse_tag
-            from release_installs import STABLE
-            tag, channel = offer
-            self.release_needed = STABLE if channel == 'stable' else tag
-            self.offer_release_switch(f'A newer {channel} release ({parse_tag(tag)[1]}) is available.')
-
-        self.run_async(work, found, background=True)
-
     def offer_desktop_shortcut(self):
         """Ask once per install to put a Phoenix Rising shortcut with the v3 icon on the desktop (#166)."""
         try:
@@ -1127,6 +1109,8 @@ class Desktop:
         self.release_offered = needed
         if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
                                    'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+            return
+        if self.closing or self.release_needed != needed:
             return
 
         from release_installs import STABLE
@@ -1371,14 +1355,18 @@ class Desktop:
                         dict(row, state='Checking…', removable=False) for row in caps['maps']
                     ])
                 self.refresh_maps()
-        # T3BackEndServer#190: the server names the client release it needs; switching code sets comes next.
+        # Offer the connected server's release once its capabilities arrive (#181).
         from code_sets import describe, needed_code_set, running_release, server_release
         running, announced = running_release(ROOT), server_release(caps)
-        self.release_needed = needed_code_set(running, announced)
+        needed = self.release_needed = needed_code_set(running, announced)
         mismatch = describe(running, announced)
         self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
         if mismatch:
-            self.root.after(200, lambda: self.offer_release_switch(mismatch))
+            def offer_current_release():
+                if self.release_needed == needed:
+                    self.offer_release_switch(mismatch)
+
+            self.root.after(200, offer_current_release)
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
@@ -3100,7 +3088,6 @@ def main(*, ssl_context=None, on_ready=None):
         root.update_idletasks()
         on_ready()
     root.after_idle(gui.show_connection_info_once)
-    root.after(3000, gui.check_for_newer_release)  # updates come from GitHub, never from a game server
     root.after_idle(gui.offer_windows_retail_import, selected_workspace)
     root.mainloop()
 

@@ -22,6 +22,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
+- [ ] #152 Resolve Environmental and Music packs independently with retail fallback
 
 ## Progress log
 
@@ -35,3 +36,6 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-11-29: Tracking only, no change: dev/aoakeley commits for M5 reached test in #155's squash merge (243436d), so their hashes still show on the branch. Merging this PR with a merge commit ends that.
 - 2026-11-29: Tracking only, no change: earlier M5 commits on dev/aoakeley reached test through squash merges (#155, #158); merging PR #161 with a merge commit makes them part of test's history so this stops recurring.
 - 2026-12-01: #102 replaces the external PowerShell soundtrack helper with native Windows playback. Existing match controls, verified track downloads and stock music fallback are retained. An AVG-equipped in-game run remains pending.
+- 2026-12-01: #152 resolves verified ENV and MUS descriptors separately, preserves map overrides and combined libraries, and looks up authored playlist IDs while retaining the Windows soundtrack route. Store delivery and an in-match check remain pending.
+- 2026-12-01: Frontend #86 reuses exact-package Unreal registration for loose liquid cues and map ambience. The existing match music path and missing-asset fallback passed Lua fixtures. Sound-pack delivery and native playback remain pending.
+- 2026-12-01: T3BackEndServer#171 follow-up. The Starter makes a final request after the last busy wait. With a two-second Retry-After, this lands at the existing 60-second host request-window boundary. Local host/Starter TLS verification passed. A clean large-map download on the test server remains pending.

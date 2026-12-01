@@ -3086,9 +3086,6 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         window.after_idle(gui.show_connection_info_once)
         if os.name == 'nt':
             window.after_idle(gui.offer_windows_retail_import, workspace)
-        # T3BackEndServer#190: a release-built Starter checks GitHub for a newer release of its channel (it was
-        # only scheduled on the older Community Starter path) and offers the desktop shortcut once (#166).
-        window.after(3000, gui.check_for_newer_release)
         window.after(1500, gui.offer_desktop_shortcut)
         window.mainloop()
         if next_server is not None:
