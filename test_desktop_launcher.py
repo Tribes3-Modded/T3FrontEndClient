@@ -49,6 +49,77 @@ class DesktopTest(unittest.TestCase):
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
+    def test_release_switch_shows_download_failure_and_restart_on_server_browser(self):
+        root = tk.Tk()
+        root.withdraw()
+        with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
+            app = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            root.geometry('850x570+24000+24000')
+            root.deiconify()
+            finish = Event()
+            worker_left = Event()
+            errors = []
+            root.report_callback_exception = lambda _type, error, _tb: errors.append(error)
+
+            def switch(_root, _tag, *, progress):
+                try:
+                    progress(1, 3)
+                    if not finish.wait(5):
+                        raise TimeoutError('Test did not release the download.')
+                    raise OSError('Store unavailable.')
+                finally:
+                    worker_left.set()
+
+            def shown(message):
+                widgets = [root]
+                while widgets:
+                    widget = widgets.pop()
+                    if not widget.winfo_ismapped():
+                        continue
+                    if isinstance(widget, tk.Label) and message in widget.cget('text'):
+                        return True
+                    widgets.extend(widget.winfo_children())
+                return False
+
+            def wait(predicate, failure):
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    root.update()
+                    if predicate():
+                        return
+                    time.sleep(.01)
+                self.fail(failure)
+
+            try:
+                wait(lambda: not app.busy, 'Starter did not connect.')
+                app.show_panel('live')
+                app.release_needed = 'test-v2026.12.01.002'
+                with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
+                        patch('release_installs.switch_release', side_effect=switch):
+                    app.offer_release_switch('The server is running a newer release.')
+                    wait(lambda: shown('1 of 3 files'), 'Release progress is hidden in Server Browser.')
+                    finish.set()
+                    wait(lambda: shown('Store unavailable.'), 'Release error is hidden in Server Browser.')
+                self.assertEqual(app.current_panel, 'live')
+                self.assertFalse(app.closing)
+
+                def launch(_folder):
+                    self.assertTrue(shown('Starting test 2026.12.01.002'))
+
+                with (patch('desktop_launcher.messagebox.askyesno', return_value=True),
+                      patch('release_installs.switch_release', return_value=Path(profile)),
+                      patch('release_installs.launch_install', side_effect=launch) as start):
+                    app.offer_release_switch('The server is running a newer release.')
+                    wait(lambda: app.closing, 'Starter did not restart after a successful download.')
+                    start.assert_called_once_with(Path(profile))
+                self.assertEqual(errors, [])
+            finally:
+                finish.set()
+                if app.release_offered:
+                    worker_left.wait(2)
+                if not app.closing:
+                    app.close()
+
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
         metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
