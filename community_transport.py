@@ -158,7 +158,7 @@ MAX_RULE_PRESET_BYTES = 8192
 
 
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
@@ -174,6 +174,10 @@ def validated_match_rule_preset(value):
         result['weather'] = weather
     if 'boundary' in value:
         result['boundary'] = None if value['boundary'] is None else validated_boundary(value['boundary'])
+    if 'waitForAllPlayers' in value:
+        if type(value['waitForAllPlayers']) is not bool:
+            raise ValueError('Use a checkbox to set whether to wait for all players.')
+        result['waitForAllPlayers'] = value['waitForAllPlayers']
     return result
 
 
