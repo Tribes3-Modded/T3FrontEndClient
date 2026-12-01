@@ -412,6 +412,8 @@ class Desktop:
         self.code = tk.StringVar()
         self.map_name = tk.StringVar(value='Stonehenge')
         self.status = tk.StringVar(value='Checking community service…')
+        self.release_progress = tk.Label(root, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
+                                         anchor='w', justify='left', wraplength=760, padx=20, pady=8)
         self.room_heading = tk.StringVar(value='Not in a lobby')
         self.phase = tk.StringVar(value='Create a lobby or enter a code.')
         self.preparation = tk.StringVar(value='')
@@ -1049,6 +1051,11 @@ class Desktop:
         except Exception as exc:  # never in the way of playing
             print('Desktop shortcut skipped:', exc)
 
+    def show_release_progress(self, message):
+        self.release_progress.configure(text=message)
+        if not self.release_progress.winfo_manager():
+            self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
+
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
         needed = getattr(self, 'release_needed', None)
@@ -1072,7 +1079,9 @@ class Desktop:
         def work():
             from release_installs import switch_release
             try:
-                return switch_release(ROOT, needed, progress=report)
+                return switch_release(ROOT, needed, progress=report), None
+            except Exception as exc:
+                return None, exc
             finally:
                 state['finished'] = True
 
@@ -1081,22 +1090,36 @@ class Desktop:
                 return
             total = state['total']
             if total is None:
-                self.status.set(f'Checking which files you already have for {name}…')
+                message = f'Checking which files you already have for {name}…'
             elif total == 0:
-                self.status.set(f'All files for {name} are already here. Preparing it…')
+                message = f'All files for {name} are already here. Preparing it…'
             else:
-                self.status.set(f'Downloading {name}: {state["done"]} of {total} files…')
+                message = f'Downloading {name}: {state["done"]} of {total} files…'
+            self.show_release_progress(message)
             self.root.after(500, show)
 
-        def switched(folder):
+        def switched(result):
             from release_installs import launch_install
-            self.status.set(f'Starting {name}…')
-            launch_install(folder)
+            folder, error = result
+            if error is None:
+                self.show_release_progress(f'Starting {name}…')
+                self.root.update_idletasks()
+                try:
+                    launch_install(folder)
+                except Exception as exc:
+                    error = exc
+            if error is not None:
+                self.release_offered = None
+                self.show_release_progress(f'Could not switch to {name}. {error}')
+                return
             self.close()
 
-        self.status.set(f'Preparing {name}…')
-        self.root.after(500, show)
-        self.run_async(work, switched)
+        if self.run_async(work, switched):
+            self.show_release_progress(f'Preparing {name}…')
+            self.root.after(500, show)
+        else:
+            self.release_offered = None
+            self.show_release_progress('Starter is busy. Reconnect to retry the release switch.')
 
     def run_async(self, work, success, *, background=False):
         if self.closing:
@@ -1215,7 +1238,10 @@ class Desktop:
                     if (isinstance(error,CommunityError) and error.code in ('spectator_session_invalid','spectator_unavailable')
                             and self.watch_id is not None):
                         self.stop_watching()
-                else: success(value)
+                else:
+                    success(value)
+                    if self.closing:
+                        return
         except queue.Empty:
             pass
         if self.queued_action is not None and not self.busy:
