@@ -57,8 +57,11 @@ WEAPON_SKINS = {
     'PandaMonium Wild': 'PandaMonium_Wild',
 }
 WEAPON_SKIN_PACK_SHA256 = {
-    164: '61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023',
-    204: '8a1762e9a09f48985fd7507f1a8c77da99c7e79900a5f13776c59e2fecef3582',
+    164: {'61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023'},
+    204: {
+        '8a1762e9a09f48985fd7507f1a8c77da99c7e79900a5f13776c59e2fecef3582',
+        '16ccef1f258f7aa4d26e3c70c5fe24d8cfeec235c40ae6fc6e2e66056200bb5d',
+    },
 }
 
 
@@ -146,7 +149,7 @@ def _copy_weapon_skin_pack(source, destination):
             target.write_bytes(data)
             entries.append([file.relative_to(source).as_posix(), hashlib.sha256(data).hexdigest()])
     digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
-    if digest != WEAPON_SKIN_PACK_SHA256.get(len(entries)):
+    if digest not in WEAPON_SKIN_PACK_SHA256.get(len(entries), ()):
         raise ValueError('Weapon skin pack does not match the verified Windows cook.')
 
 
