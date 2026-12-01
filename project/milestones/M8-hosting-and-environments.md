@@ -23,6 +23,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
 - [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
+- [ ] #181 Starter offers a newer release on every start even when no server of its channel runs it
 
 ## Progress log
 
@@ -48,3 +49,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-11-30: #172: a release switch reuses the files the install already has (base Starter and installed releases, checked by size and SHA-256), so it downloads only what changed; the window shows checking, 'Downloading <release>: n of N files' and starting. Found when a fresh 005 Starter switched itself to 006 on GameServer01 (it worked, but fetched all ~1,069 files silently).
 - 2026-11-30: #173: the shared map package check (compare_map_packages.py, root and lib copies) ignores unlisted files under content/Community/SoundPacks/, paired with T3BackEndServer#230, which blocked every match start on GameServer01. Client suite and paired contract check pass on dev/aoakeley; no Starter downloads packs yet.
 - 2026-11-30: #179: bridge for old Direct Starters. starter_bridge.py and tools/build_starter_update.py --bridge build a last Direct revision in which only direct_client.py changes; it installs the newest stable release and hands over to it. Verified on an untouched r106 install: its own updater accepted r107 (signature check replaced; the certificate is not on this PC), and under its own Python the bridge installed v2026.11.30.011 from the real GitHub release and content store (35 of 1075 files downloaded) and handed over on a second start. Not verified: a signed revision through a live feed, and the new Starter actually starting from the old shortcut. dev/aoakeley.
+- 2026-11-30: #181 opened: a release Starter offers the newest published release of its channel on every start, even when no server of that channel runs it (seen Dec 1 when a test release was published before the test server was updated). Not started.
