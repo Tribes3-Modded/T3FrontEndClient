@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-11-29
+- Updated: 2026-12-01
 - Target: not set
 - Repos: client, backend
 
@@ -34,3 +34,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-11-29: Tracking only, no change: dev/aoakeley's earlier M5 commits reached main and test in #138's squash merge (499d26a), so their original hashes still show on the branch. Recorded so the milestone check passes for PR #155.
 - 2026-11-29: Tracking only, no change: dev/aoakeley commits for M5 reached test in #155's squash merge (243436d), so their hashes still show on the branch. Merging this PR with a merge commit ends that.
 - 2026-11-29: Tracking only, no change: earlier M5 commits on dev/aoakeley reached test through squash merges (#155, #158); merging PR #161 with a merge commit makes them part of test's history so this stops recurring.
+- 2026-12-01: #102 replaces the external PowerShell soundtrack helper with native Windows playback. Existing match controls, verified track downloads and stock music fallback are retained. An AVG-equipped in-game run remains pending.
