@@ -201,6 +201,66 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
 
+    def test_split_packs_resolve_separately_and_cannot_fill_another_pack_type(self):
+        splash = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        for kinds in (('ENV',), ('MUS',), ('ENV', 'MUS'), ('ENV', 'invalid-MUS')):
+            with self.subTest(kinds=kinds):
+                files = [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]
+                legacy = {'format': 1, 'kind': 'pack', 'set': 'T2',
+                          'bindings': {'music.match': {'asset': SOURCE+'LegacyMusic'},
+                                       splash: {'asset': SOURCE+'LegacySplash'}}}
+                files.append(self.row('sound-packs/T2/pack.json', json.dumps(legacy).encode()))
+                for name in kinds:
+                    kind = name.removeprefix('invalid-')
+                    pack = {'format': 1, 'kind': 'pack', 'set': 'T2',
+                            'pack': f'T2-{kind}', 'pack_type': 'VOX' if name.startswith('invalid') else kind,
+                            'bindings': {'music.match': {'asset': SOURCE+kind+'Music'},
+                                         splash: {'asset': SOURCE+kind+'Splash'}}}
+                    files.append(self.row(f'sound-packs/T2-{kind}/pack.json', json.dumps(pack).encode()))
+                run = self.run / '-'.join(kinds)
+                run.mkdir()
+                path = write_map_definitions(self.root, run, {MAP.id: MAP}, MAP, {'files': files})
+                result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+
+                if 'ENV' in kinds:
+                    self.assertEqual(result.sound_set, 'T2')
+                    sounds = result.resolve_sound(splash)
+                    self.assertEqual([item.asset for item in sounds.values()], [SOURCE+'ENVSplash.ENVSplash'])
+                    self.assertIsNone(result.resolve_sound('music.match'))
+                else:
+                    self.assertIsNone(result.sound_set)
+                    self.assertIsNone(result.resolve_sound)
+                if 'MUS' in kinds:
+                    self.assertEqual([item.asset for item in result.music_candidates.values()],
+                                     [SOURCE+'MUSMusic.MUSMusic'])
+                else:
+                    self.assertIsNone(result.music_candidates)
+
+    def test_mus_playlist_keeps_the_existing_windows_route(self):
+        playlist = 'playlist_t1_4'
+        asset = '/Game/Community/SoundPacks/T1/MUS/Playlist4'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'unused')
+        descriptor = descriptor.replace('track="unused"', 'playlist="t1",first=4')
+        descriptor = descriptor.replace('sound_set="T2"', 'sound_set="T1"')
+        authored = self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())
+        pack = {'format': 1, 'kind': 'pack', 'set': 'T1', 'pack': 'T1-MUS', 'pack_type': 'MUS',
+                'events': [{'id': playlist, 'graph': {'kind': 'wave', 'asset': asset}}]}
+        packaged = self.row('sound-packs/T1-MUS/pack.json', json.dumps(pack).encode())
+
+        for name, files in (('installed', [authored, packaged]), ('missing', [authored])):
+            with self.subTest(name=name):
+                run = self.run / name
+                run.mkdir()
+                path = write_map_definitions(self.root, run, {MAP.id: MAP}, MAP, {'files': files})
+                result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+
+                self.assertEqual(result.music_route, playlist)
+                if name == 'installed':
+                    self.assertEqual(result.music_candidates[1].asset, f'{asset}.Playlist4')
+                else:
+                    self.assertIsNone(result.music_candidates)
+
     def test_resolves_armor_specific_and_generic_liquid_bindings_within_each_layer(self):
         event = 'liquid.water.enter.easy'
         source = 'AUD_LIQUID.Splash'
@@ -311,12 +371,13 @@ class MapMusicTests(unittest.TestCase):
         config = self.root/'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
+        loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
         start = source.index('local update_match_music=(function()')
         end = source.index('local shieldWallPreviewChecked', start)
         body = source[start:end].replace('@@MAP_SOUNDTRACK@@', '{routes={}}')
         body = body.replace('@@MUSIC_SETTINGS@@', json.dumps(config.as_posix()))
         lua = LuaRuntime()
-        tick = lua.execute(PLAYBACK+body+'return update_match_music')
+        tick = lua.execute(PLAYBACK+loader+body+'return update_match_music')
         env = lua.globals()
         tick(env.pc, env.gs)
         selected = env.playing[1]
@@ -339,13 +400,14 @@ class MapMusicTests(unittest.TestCase):
         config = self.root/'audio.ini'
         config.write_text('SavedSettingsConfig=("MusicSoundVolume","0.5"),("MasterSoundVolume","0.25")\n')
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
+        loader = source[source.index('local function load_community_asset'):source.index('local function scope()')]
         start = source.index('local update_match_music=(function()')
         end = source.index('local shieldWallPreviewChecked', start)
         playback = '{directory='+json.dumps(self.run.as_posix())+',routes={t2_desert=true}}'
         body = source[start:end].replace('@@MAP_SOUNDTRACK@@', playback)
         body = body.replace('@@MUSIC_SETTINGS@@', json.dumps(config.as_posix()))
         lua = LuaRuntime()
-        tick = lua.execute(PLAYBACK+body+'return update_match_music')
+        tick = lua.execute(PLAYBACK+loader+body+'return update_match_music')
         env = lua.globals()
         env.use_legacy()
         request = self.run/'map-soundtrack-request'

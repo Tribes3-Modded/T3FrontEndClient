@@ -7,6 +7,7 @@ import gc
 import sys
 from threading import Event
 import tkinter as tk
+import tkinter.font as tkfont
 import unittest
 from unittest.mock import Mock, patch
 
@@ -121,6 +122,67 @@ class DesktopTest(unittest.TestCase):
                     worker_left.wait(2)
                 if not app.closing:
                     app.close()
+
+    def test_only_the_current_server_release_can_trigger_a_switch(self):
+        running = {'channel': 'test', 'version': '2026.11.30.012', 'client': 'test-v2026.11.30.012'}
+        first = {'channel': 'test', 'version': '2026.12.01.001', 'client': 'test-v2026.12.01.001'}
+        second = {'channel': 'test', 'version': '2026.12.01.002', 'client': 'test-v2026.12.01.002'}
+        app = Mock(map_sync=None, room=None, current_panel='lobbies')
+        with patch('code_sets.running_release', return_value=running):
+            Desktop.set_capabilities(app, {'release': running})
+            self.assertIsNone(app.release_needed)
+            app.root.after.assert_not_called()
+
+            Desktop.set_capabilities(app, {'release': first})
+            Desktop.set_capabilities(app, {'release': second})
+            self.assertEqual(app.release_needed, second['client'])
+
+        for scheduled in app.root.after.call_args_list:
+            scheduled.args[1]()
+        app.offer_release_switch.assert_called_once()
+        self.assertIn(second['version'], app.offer_release_switch.call_args.args[0])
+
+    def test_confirming_an_outdated_release_offer_never_starts_its_download(self):
+        original = 'test-v2026.12.01.001'
+        latest = 'test-v2026.12.01.002'
+        app = Mock(closing=False, release_needed=original, release_offered=None)
+
+        def confirm(*args, **kwargs):
+            app.release_needed = latest
+            return True
+
+        with patch('desktop_launcher.messagebox.askyesno', side_effect=confirm):
+            Desktop.offer_release_switch(app, 'Server release changed.')
+
+        app.run_async.assert_not_called()
+        app.root.after.assert_not_called()
+
+    def test_version_label_wraps_inside_narrow_sidebar_at_high_dpi(self):
+        for version in ('Dev build 2026.12.01.002', 'Release 2026.11.30.011'):
+            with self.subTest(version=version), TemporaryDirectory() as profile:
+                root = tk.Tk()
+                app = None
+                try:
+                    root.withdraw()
+                    root.tk.call('tk', 'scaling', 2.0)
+                    with patch('desktop_launcher.starter_version', return_value=version):
+                        app = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+                    root.geometry('850x570')
+                    root.deiconify()
+                    root.update()
+                    label, = [widget for widget in app.sidebar.winfo_children()
+                              if isinstance(widget, tk.Label) and widget.cget('text') == version]
+                    font = tkfont.Font(root=root, font=label.cget('font'))
+                    self.assertGreater(font.measure(version), label.winfo_width())
+                    self.assertLessEqual(font.measure(version.split()[-1]), label.winfo_width())
+                    self.assertEqual(int(label.cget('wraplength')), label.winfo_width())
+                    self.assertGreaterEqual(label.winfo_height(), 2 * font.metrics('linespace'))
+                finally:
+                    if app is None:
+                        root.destroy()
+                    else:
+                        app.close()
+                        app.close_worker.join(timeout=1)
 
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)

@@ -210,22 +210,6 @@ class ReleaseInstalls(unittest.TestCase):
         folder = self.switch(ri.STABLE)
         self.assertEqual((folder.name, ri.selected(self.base)), ('v2026.12.01.001', 'v2026.12.01.001'))
 
-    def test_startup_offer_finds_a_newer_release_of_the_channel(self):
-        (self.base / RELEASE_FILE).write_bytes(release_file('stable', '2026.11.29.001'))
-        self.store.publish('v2026.12.01.001', starter('v2026.12.01.001'))
-        latest = {'tag': self.store.records['v2026.12.01.001']}
-        self.assertEqual(ri.startup_offer(self.base, get=lambda url, limit: latest['tag']),
-                         ('v2026.12.01.001', 'stable'))
-        self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
-        latest['tag'] = self.store.records['v2026.11.29.001']
-        self.assertIsNone(ri.startup_offer(self.base, get=lambda url, limit: latest['tag']))  # already newest
-        (self.base / RELEASE_FILE).write_bytes(release_file('test', '2026.11.30.001'))
-        listing = json.dumps([{'tag_name': 'test-v2026.12.02.001'}, {'tag_name': 'v2026.12.05.001'},
-                              {'tag_name': 'test-v2026.12.09.001', 'draft': True}]).encode()
-        self.assertEqual(ri.startup_offer(self.base, get=lambda url, limit: listing), ('test-v2026.12.02.001', 'test'))
-        (self.base / RELEASE_FILE).unlink()
-        self.assertIsNone(ri.startup_offer(self.base, get=lambda url, limit: listing))  # unreleased build
-
     def test_disk_space_is_checked_first(self):
         self.store.publish('v2026.11.29.001', starter('v2026.11.29.001'))
         with self.assertRaisesRegex(ri.InstallError, 'disk space'):
