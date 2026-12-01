@@ -4,13 +4,51 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import Mock, call
 
 from lupa.lua54 import LuaRuntime
 
 from client_entry import write_map_definitions
 from community_maps import MapDefinition
-from map_soundtracks import REMOTE_TRACKS, fetch_track
+from map_soundtracks import REMOTE_TRACKS, _play_soundtracks, fetch_track
 from tools.build_starter_update import soundtrack_entry
+
+
+class NativeSoundtrackLifecycleTests(unittest.TestCase):
+    def test_match_requests_control_playback_and_clear_readiness(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            first, second = run / 'first.mp3', run / 'second.mp3'
+            first.touch()
+            second.touch()
+            request = run / 'map-soundtrack-request'
+            ready = run / 'map-soundtrack-ready'
+            request.write_text('music 400 1', encoding='ascii')
+            device = Mock(opened=False)
+            device.open.side_effect = lambda _: setattr(device, 'opened', True)
+            device.close.side_effect = lambda: setattr(device, 'opened', False)
+            device.finished.side_effect = (True, False, False)
+            stop = Mock()
+            stop.is_set.side_effect = (False, False, False, False, False, True)
+            polls = iter(('music 600 1', 'music 600 0', 'music 600 1', 'unknown 0 1', None))
+
+            def advance(_):
+                update = next(polls)
+                if update is not None:
+                    self.assertTrue(ready.read_text(encoding='ascii').startswith('music '))
+                    request.write_text(update, encoding='ascii')
+                else:
+                    self.assertFalse(ready.exists())
+
+            stop.wait.side_effect = advance
+            _play_soundtracks(run, {'music': [first, second]}, stop, device)
+
+            self.assertEqual(device.open.call_args_list, [call(first), call(second)])
+            self.assertEqual(device.volume.call_args_list, [call(400), call(600)])
+            self.assertEqual(device.play.call_count, 3)
+            device.pause.assert_called_once_with()
+            self.assertFalse(device.opened)
+            self.assertFalse(ready.exists())
 
 
 ROOT = Path(__file__).resolve().parent
