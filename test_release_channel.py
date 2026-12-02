@@ -1,0 +1,381 @@
+"""The Stable/Beta switch (#154): channel choice, server filtering and content index selection."""
+import hashlib
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import release_channel as rc
+import release_installs as ri
+import server_group
+from release_contract import RELEASE_FILE, parse_tag, release_file
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'experimental' / 'direct-hosting' / 'src'))
+import group_connect  # noqa: E402
+
+
+def server(ident, role):
+    return {'id': ident, 'name': ident.upper(), 'region': 'Somewhere', 'role': role}
+
+
+def listing(*releases):
+    return json.dumps([{'tag_name': tag, 'prerelease': pre, 'draft': draft} for tag, pre, draft in releases]).encode()
+
+
+class ChannelChoice(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve() / 'Client Files'
+        self.root.mkdir()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_the_running_release_is_the_channel(self):
+        (self.root / RELEASE_FILE).write_bytes(release_file('test', '2026.12.02.001'))
+        self.assertEqual(rc.current(self.root), 'test')
+        (self.root / RELEASE_FILE).write_bytes(release_file('stable', '2026.12.02.002'))
+        self.assertEqual(rc.current(self.root), 'stable')
+
+    def test_an_unreleased_or_damaged_build_has_no_channel(self):
+        self.assertIsNone(rc.current(self.root))
+        (self.root / RELEASE_FILE).write_text('{"format": 1, "channel": "nightly"}', encoding='utf-8')
+        self.assertIsNone(rc.current(self.root))
+        self.assertEqual(rc.picker_text(None), 'Unreleased build')
+
+    def test_stable_is_the_default_and_beta_is_the_test_channel(self):
+        self.assertEqual(rc.DEFAULT, 'stable')
+        self.assertEqual(rc.label('stable'), 'Stable')
+        self.assertEqual(rc.label('test'), 'Beta')
+        self.assertEqual(rc.picker_text('test'), 'Beta: test servers')
+        self.assertEqual(rc.picker_text('stable'), 'Stable: production servers')
+        self.assertIn('can break', rc.DESCRIPTIONS['test'])
+        with self.assertRaises(ValueError):
+            rc.label('production')
+
+
+class ServerFiltering(unittest.TestCase):
+    SERVERS = [server('atl1', 'production'), server('gameserver01', 'test'), server('nrt1', 'production'),
+               server('pao1', 'production')]
+
+    def test_each_channel_lists_only_its_own_servers(self):
+        self.assertEqual([s['id'] for s in rc.servers_for(self.SERVERS, 'stable')], ['atl1', 'nrt1', 'pao1'])
+        self.assertEqual([s['id'] for s in rc.servers_for(self.SERVERS, 'test')], ['gameserver01'])
+
+    def test_roles_match_the_server_group_and_the_group_login(self):
+        for channel in ('stable', 'test'):
+            role = rc.server_role(channel)
+            self.assertEqual(server_group.ROLES[role], channel)
+            self.assertEqual(group_connect.ROLE[channel], role)
+            self.assertEqual(rc.servers_for(self.SERVERS, channel),
+                             group_connect.channel_servers(self.SERVERS, channel))
+
+    def test_the_shipped_server_group_splits_cleanly(self):
+        servers = server_group.load((ROOT / server_group.PATH).read_bytes())['servers']
+        stable, beta = rc.servers_for(servers, 'stable'), rc.servers_for(servers, 'test')
+        self.assertTrue(stable)
+        self.assertEqual(len(stable) + len(beta), len(servers))
+        self.assertFalse({s['id'] for s in stable} & {s['id'] for s in beta})
+
+    def test_an_unknown_channel_is_refused(self):
+        with self.assertRaises(ValueError):
+            rc.servers_for(self.SERVERS, 'nightly')
+
+
+class ContentIndex(unittest.TestCase):
+    def test_each_channel_reads_its_own_index(self):
+        self.assertEqual(rc.content_index('stable'), 'index/production.json')
+        self.assertEqual(rc.content_index('test'), 'index/test.json')
+
+    def test_the_index_is_named_by_the_server_role(self):
+        # T3BackEndServer content_index.index_key(role) names the store object index/<role>.json.
+        for channel in ('stable', 'test'):
+            self.assertEqual(rc.content_index(channel), f'index/{rc.server_role(channel)}.json')
+        with self.assertRaises(ValueError):
+            rc.content_index('production')
+
+
+class NewestRelease(unittest.TestCase):
+    RELEASES = listing(('v2026.12.02.002', False, False), ('test-v2026.12.02.001', True, False),
+                       ('test-v2026.12.03.001', True, True),  # a draft is not published
+                       ('v2026.12.04.001', True, False),  # a stable tag marked pre-release is not stable
+                       ('test-v2026.11.30.012', True, False), ('windows-2026.11.04-r5', True, False))
+
+    def test_newest_published_release_of_each_channel(self):
+        self.assertEqual(rc.newest_tag('test', self.RELEASES), 'test-v2026.12.02.001')
+        self.assertEqual(rc.newest_tag('stable', self.RELEASES), 'v2026.12.02.002')
+
+    def test_versions_sort_by_date_and_count_not_listing_order(self):
+        releases = listing(('test-v2026.12.02.001', True, False), ('test-v2026.12.02.010', True, False),
+                           ('test-v2026.12.02.002', True, False))
+        self.assertEqual(rc.newest_tag('test', releases), 'test-v2026.12.02.010')
+
+    def test_no_release_and_bad_listings(self):
+        self.assertIsNone(rc.newest_tag('test', listing(('v2026.12.02.002', False, False))))
+        for raw in (b'not json', b'{"tag_name": "x"}', None):
+            with self.assertRaises(ValueError):
+                rc.newest_tag('test', raw)
+
+    def test_each_channel_needs_its_own_newest_tag(self):
+        self.assertEqual(rc.needed_release('stable', listing=lambda: self.RELEASES), 'v2026.12.02.002')
+        self.assertEqual(rc.needed_release('test', listing=lambda: self.RELEASES), 'test-v2026.12.02.001')
+        self.assertEqual(rc.needed_release('stable', listing=lambda: listing()), ri.STABLE)
+        with self.assertRaises(ValueError):
+            rc.needed_release('test', listing=lambda: listing())
+
+
+STABLE_TAG, BETA_TAG, NEWER_BETA = 'v2026.12.02.002', 'test-v2026.12.02.001', 'test-v2026.12.03.001'
+
+
+class Switching(unittest.TestCase):
+    """Beta is opt-in; once installed both stay, switching is instant, and servers stay in the chosen channel."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.top = Path(self.temp.name).resolve()  # CI temp folders can be 8.3 short names
+        self.base = self.top / 'Client Files'
+        self.base.mkdir()
+        (self.base / 'clan_wars_windows.pyw').write_text('', encoding='utf-8')
+        (self.base / RELEASE_FILE).write_bytes(release_file('stable', STABLE_TAG[1:]))
+        self.calls = []
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def add_release(self, tag):
+        channel, version = parse_tag(tag)
+        folder = self.top / 'releases' / tag
+        folder.mkdir(parents=True)
+        data = release_file(channel, version)
+        (folder / RELEASE_FILE).write_bytes(data)
+        row = {'path': RELEASE_FILE, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+        (folder / 'package-manifest.json').write_text(json.dumps({'files': [row]}), encoding='utf-8')
+        return folder
+
+    def switch_release(self, root, needed, *, progress=None):
+        self.calls.append(needed)
+        folder = self.top / 'releases' / needed
+        if not folder.is_dir():
+            folder = self.add_release(needed)
+        elif not ri._installed_release_is_intact(folder, needed):
+            shutil.rmtree(folder)
+            folder = self.add_release(needed)  # the repair
+        ri.select(root, needed)
+        return folder
+
+    def switch(self, channel, releases=None):
+        source = (lambda: releases) if releases is not None else self.offline
+        return rc.switch(self.base, channel, listing=source, switch_release=self.switch_release)
+
+    @staticmethod
+    def offline():
+        raise OSError('GitHub is unreachable.')
+
+    def test_a_stable_install_has_no_beta_until_the_player_opts_in(self):
+        self.assertEqual(rc.versions_text(self.base), f'Stable {STABLE_TAG} (current) / Beta not installed')
+        folder = self.switch('stable', NewestRelease.RELEASES)
+        self.assertEqual(folder, self.base.resolve())
+        self.assertEqual(self.calls, [])  # nothing from the test channel is downloaded
+        self.assertEqual(ri.selected_channel(self.base), 'stable')
+
+    def test_first_beta_choice_installs_the_newest_test_release_and_remembers_it(self):
+        folder = self.switch('test', NewestRelease.RELEASES)
+        self.assertEqual(self.calls, [BETA_TAG])
+        self.assertEqual(folder.name, BETA_TAG)
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, 'test'))
+        self.assertEqual(ri.chosen_install(self.base), folder)
+        self.assertEqual(rc.versions_text(self.base), f'Stable {STABLE_TAG} (current) / Beta {BETA_TAG}')
+
+    def test_switching_between_installed_releases_downloads_nothing(self):
+        self.add_release(BETA_TAG)
+        self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
+        self.assertEqual(self.switch('stable', NewestRelease.RELEASES), self.base.resolve())
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))
+        self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
+        self.assertEqual(self.calls, [])
+
+    def test_a_damaged_installed_release_is_repaired_not_selected(self):
+        beta = self.add_release(BETA_TAG)
+        (beta / 'package-manifest.json').write_text('{}', encoding='utf-8')
+        with self.assertRaises(OSError):
+            self.switch('test')  # offline: nothing to repair from, so nothing changes
+        self.assertIsNone(ri.selected_channel(self.base))
+        self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
+        self.assertEqual(self.calls, [BETA_TAG])
+        self.assertEqual(ri.chosen_install(self.base), beta)
+
+    def test_installed_release_is_used_when_github_is_out_of_reach(self):
+        self.add_release(BETA_TAG)
+        self.assertEqual(self.switch('test').name, BETA_TAG)
+        self.assertEqual(self.switch('stable'), self.base.resolve())
+        self.assertEqual(self.calls, [])
+
+    def test_no_beta_and_no_github_changes_nothing(self):
+        ri.select(self.base, None, channel='stable')
+        for releases in (None, listing((STABLE_TAG, False, False))):
+            with self.assertRaises((OSError, ValueError)):
+                self.switch('test', releases)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))
+
+    def test_a_channel_updates_only_when_it_has_a_newer_release(self):
+        self.add_release(BETA_TAG)
+        newer = listing((STABLE_TAG, False, False), (BETA_TAG, True, False), (NEWER_BETA, True, False))
+        self.assertEqual(self.switch('test', newer).name, NEWER_BETA)
+        self.assertEqual(self.calls, [NEWER_BETA])
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+
+    def test_a_failed_download_falls_back_to_the_installed_release(self):
+        self.add_release(BETA_TAG)
+        newer = listing((NEWER_BETA, True, False))
+
+        def broken(*_args, **_kwargs):
+            raise ri.InstallError('Store unavailable.')
+        folder = rc.switch(self.base, 'test', listing=lambda: newer, switch_release=broken)
+        self.assertEqual(folder.name, BETA_TAG)
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+
+    def test_servers_move_an_install_only_within_the_chosen_channel(self):
+        beta = self.add_release(BETA_TAG)
+        ri.select(self.base, BETA_TAG, channel='test')
+        self.assertEqual(rc.chosen(beta), 'test')
+        self.assertFalse(rc.follows(beta, ri.STABLE))  # a stable server never flips Beta
+        self.assertFalse(rc.follows(beta, STABLE_TAG))
+        self.assertTrue(rc.follows(beta, NEWER_BETA))
+        ri.select(self.base, None, channel='stable')
+        self.assertFalse(rc.follows(self.base, NEWER_BETA))  # a test server never flips Stable
+        self.assertTrue(rc.follows(self.base, ri.STABLE))
+
+    def test_without_a_saved_choice_the_running_release_is_the_channel(self):
+        beta = self.add_release(BETA_TAG)
+        self.assertEqual(rc.chosen(beta), 'test')
+        self.assertEqual(rc.chosen(self.base), 'stable')
+        self.assertIsNone(rc.chosen(self.top))  # an unreleased build follows any server
+        self.assertTrue(rc.follows(self.top, NEWER_BETA))
+
+    def test_picking_a_release_keeps_the_chosen_channel(self):
+        ri.select(self.base, BETA_TAG, channel='test')
+        ri.select(self.base, NEWER_BETA)  # a server offer within the channel
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (NEWER_BETA, 'test'))
+        ri.select(self.base, None)
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+        self.assertIsNone(json.loads((self.top / ri.SELECTION).read_text(encoding='utf-8'))['tag'])
+        ri.select(self.base, None, channel=None)
+        self.assertFalse((self.top / ri.SELECTION).exists())
+        with self.assertRaises(ri.InstallError):
+            ri.select(self.base, None, channel='nightly')
+
+    def test_a_selection_from_an_older_starter_still_reads(self):
+        (self.top / ri.SELECTION).write_text(json.dumps({'format': 1, 'tag': BETA_TAG}), encoding='utf-8')
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, None))
+
+
+class ServerOffers(unittest.TestCase):
+    """A connected server's release is offered only within the chosen channel (#154)."""
+
+    def offer(self, chosen, announced):
+        from unittest.mock import Mock, patch
+        from desktop_launcher import Desktop
+        running = {'channel': 'test', 'version': '2026.12.02.001', 'client': BETA_TAG}
+        app = Mock(map_sync=None, room=None, current_panel='lobbies')
+        with patch('code_sets.running_release', return_value=running),                 patch('release_channel.chosen', return_value=chosen):
+            Desktop.set_capabilities(app, {'release': announced})
+        return app
+
+    def test_a_stable_server_never_flips_a_beta_starter(self):
+        app = self.offer('test', {'channel': 'stable', 'version': '2026.12.02.002', 'client': STABLE_TAG})
+        self.assertIsNone(app.release_needed)
+        app.root.after.assert_not_called()
+        self.assertIn('This server is on Stable; this Starter is on Beta.', app.status.set.call_args.args[0])
+
+    def test_a_newer_beta_server_is_still_offered_to_a_beta_starter(self):
+        app = self.offer('test', {'channel': 'test', 'version': '2026.12.03.001', 'client': NEWER_BETA})
+        self.assertEqual(app.release_needed, NEWER_BETA)
+        app.root.after.assert_called_once()
+
+
+class ReleaseChannelSetting(unittest.TestCase):
+    """The Settings section (#154): shows the channel, and switching goes through the release switch."""
+
+    def setUp(self):
+        import tkinter as tk
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f'No display: {exc}')
+        self.root.withdraw()
+        self.window = tk.Toplevel(self.root)
+
+    def tearDown(self):
+        import gc
+        self.root.destroy()
+        gc.collect()  # Tcl variables retain thread affinity after root.destroy().
+
+    def widgets(self):
+        found, stack = [], [self.window]
+        while stack:
+            widget = stack.pop()
+            found.append(widget)
+            stack.extend(widget.winfo_children())
+        return found
+
+    def texts(self):
+        return [w.cget('text') for w in self.widgets() if 'text' in w.keys()]
+
+    def desktop(self):
+        from unittest.mock import Mock
+        from desktop_launcher import Desktop
+        app = Mock(room=None, controls_busy=False, game_status='idle', closing=False)
+        app.label = lambda *args, **kwargs: Desktop.label(app, *args, **kwargs)
+        app.button = lambda *args, **kwargs: Desktop.button(app, *args, **kwargs)
+        app.start_release_switch = Mock(return_value=True)
+        return Desktop, app
+
+    def test_switch_to_beta_restarts_in_the_newest_test_release(self):
+        import tkinter as tk
+        from unittest.mock import patch
+        Desktop, app = self.desktop()
+        with patch('release_channel.current', return_value='stable'):
+            Desktop.add_release_channel_setting(app, self.window)
+        self.window.update_idletasks()
+        self.assertTrue(any(text.startswith('Now: Stable') for text in self.texts()))
+        self.assertFalse(any(text.startswith('Switch to') for text in self.texts() if text))
+        beta = next(w for w in self.widgets() if isinstance(w, tk.Radiobutton) and w.cget('text') == 'Beta')
+        beta.invoke()
+        button = next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
+        self.assertEqual(button.cget('text'), 'Switch to Beta and restart')
+        with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
+                patch('release_channel.switch', return_value=Path('folder')) as switch:
+            button.invoke()
+            name, install = app.start_release_switch.call_args.args
+            self.assertEqual(name, 'the newest Beta release')
+            self.assertEqual(install('report'), Path('folder'))
+            self.assertEqual(switch.call_args.args[1], 'test')
+
+    def test_no_switch_from_a_lobby_or_without_a_release(self):
+        import tkinter as tk
+        from unittest.mock import patch
+        Desktop, app = self.desktop()
+        app.room = {'code': 'ABC234'}
+        with patch('release_channel.current', return_value='test'):
+            Desktop.add_release_channel_setting(app, self.window)
+        next(w for w in self.widgets() if isinstance(w, tk.Radiobutton) and w.cget('text') == 'Stable').invoke()
+        button = next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
+        with patch('desktop_launcher.messagebox.askyesno') as ask:
+            button.invoke()
+            ask.assert_not_called()
+        app.start_release_switch.assert_not_called()
+        self.assertTrue(any('Leave your lobby' in text for text in self.texts()))
+        for child in self.window.winfo_children():
+            child.destroy()
+        with patch('release_channel.current', return_value=None):
+            Desktop.add_release_channel_setting(app, self.window)
+        self.assertTrue(any('unreleased build' in text for text in self.texts()))
+        self.assertFalse(any(isinstance(w, tk.Radiobutton) for w in self.widgets()))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from release_contract import RELEASE_FILE, parse_tag, read_release_file
+from release_contract import CHANNELS, RELEASE_FILE, parse_tag, read_release_file
 
 RELEASES = 'releases'
 OBJECTS = 'objects'
@@ -303,25 +303,49 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
 
 # Selection and launch -------------------------------------------------------------
 
-def select(root, tag):
-    """Make the base Starter start this release next (None: the base Starter itself)."""
+KEEP = object()  # select(): leave the player's chosen channel as it is
+
+
+def select(root, tag, *, channel=KEEP):
+    """Make the base Starter start this release next (None: the base Starter itself).
+
+    The file also keeps the player's chosen channel (#154, ``stable`` or ``test``), which only the Stable/Beta
+    setting changes; picking a release keeps it. Older Starters read only ``tag`` and ignore ``channel``."""
     path = home(root) / SELECTION
-    if tag is None:
+    if channel is KEEP:
+        channel = selected_channel(root)
+    elif channel is not None and channel not in CHANNELS:
+        raise InstallError('Invalid release channel.')
+    if tag is not None and parse_tag(tag) is None:
+        raise InstallError('Invalid release tag.')
+    if tag is None and channel is None:
         path.unlink(missing_ok=True)
         return
-    if parse_tag(tag) is None:
-        raise InstallError('Invalid release tag.')
+    data = {'format': 1, 'tag': tag}
+    if channel is not None:
+        data['channel'] = channel
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    temporary.write_text(json.dumps({'format': 1, 'tag': tag}) + '\n', encoding='utf-8')
+    temporary.write_text(json.dumps(data) + '\n', encoding='utf-8')
     os.replace(temporary, path)
 
 
-def selected(root):
+def _selection(root):
     try:
         data = json.loads((home(root) / SELECTION).read_text(encoding='utf-8'))
-        return data['tag'] if data.get('format') == 1 and parse_tag(data.get('tag')) else None
-    except (OSError, ValueError, AttributeError):
-        return None
+        return data if isinstance(data, dict) and data.get('format') == 1 else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def selected(root):
+    tag = _selection(root).get('tag')
+    return tag if parse_tag(tag) else None
+
+
+def selected_channel(root):
+    """The channel the player chose in Settings, or None when they never chose one."""
+    channel = _selection(root).get('channel')
+    return channel if channel in CHANNELS else None
 
 
 def chosen_install(root):

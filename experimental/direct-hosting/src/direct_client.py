@@ -2418,6 +2418,13 @@ class RegionalServerPicker:
         connect = desktop.button(row, 'Connect', self.connect)
         connect.pack(side='left', padx=(0, 8))
         desktop.button(row, 'Refresh servers', self.refresh).pack(side='left')
+        try:  # #154: which servers this Starter lists, for example "Beta: test servers"
+            import release_channel
+            channel_text = release_channel.picker_text(release_channel.current(ROOT))
+        except ImportError:  # a package from before the channel switch
+            channel_text = ''
+        if channel_text:
+            desktop.label(row, channel_text, 10, color=MUTED).pack(side='left', padx=(10, 0))
         self.status = desktop.label(desktop.live_panel, '', 10, color=MUTED)
         self.status.pack(anchor='w', before=desktop.live_summary)
         self.render({})
