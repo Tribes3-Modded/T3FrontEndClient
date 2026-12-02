@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-REQUIRED = {'release_contract', 'code_sets', 'release_installs', 'release_channel', 'player_identity', 'server_group', 'map_sync',
+REQUIRED = {'release_contract', 'code_sets', 'release_installs', 'release_channel', 'sound_packs', 'player_identity', 'server_group', 'map_sync',
             'map_sync_contract', 'desktop_launcher', 'community_starter'}
 
 

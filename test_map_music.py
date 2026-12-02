@@ -201,6 +201,32 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
 
+    def test_downloaded_packs_beside_the_session_select_the_maps_set(self):
+        """Packs the Starter downloaded (#117) are staged as run/sound-packs/<id>/pack.json, not in the package."""
+        splash = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        files = [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]
+        pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                'bindings': {splash: {'asset': SOURCE+'DownloadedSplash'}}}
+        raw = json.dumps(pack).encode()
+        name = 'sound-packs/T2-ENV/pack.json'
+        (self.run/name).parent.mkdir(parents=True)
+        (self.run/name).write_bytes(raw)
+        downloaded = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]
+        path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files},
+                                     sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertEqual(result.sound_set, 'T2')
+        self.assertEqual([item.asset for item in result.resolve_sound(splash).values()],
+                         [SOURCE+'DownloadedSplash.DownloadedSplash'])
+
+        rerun = self.run/'tampered'
+        (rerun/name).parent.mkdir(parents=True)
+        (rerun/name).write_bytes(raw.replace(b'Downloaded', b'Tampered!!'))
+        path = write_map_definitions(self.root, rerun, {MAP.id: MAP}, MAP, {'files': files}, sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertIsNone(result.sound_set)  # a changed descriptor falls back to retail T3
+
     def test_split_packs_resolve_separately_and_cannot_fill_another_pack_type(self):
         splash = 'liquid.water.enter.easy'
         descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')

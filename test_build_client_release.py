@@ -164,7 +164,7 @@ else:
         self.assertNotEqual((tree / 'desktop_launcher.py').read_bytes(), b'old = 1\n')
         self.assertEqual((tree / 'clan_wars_windows.pyw').read_bytes(),
                          (bcr.ROOT / 'branding/clan_wars_windows.pyw').read_bytes())
-        for name in ('release_installs.py', 'release_channel.py', 'group_connect.py', 'servers/server-group.json',
+        for name in ('release_installs.py', 'release_channel.py', 'sound_packs.py', 'group_connect.py', 'servers/server-group.json',
                      'branding/icons/phoenix_rising_client_v3.ico'):
             self.assertTrue((tree / name).is_file(), name)
 

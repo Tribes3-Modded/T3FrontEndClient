@@ -273,18 +273,38 @@ def apply_weapon_loadout(template, choice):
     return template.replace(marker, 'local choice = ' + pack_lua(choice))
 
 
-def verified_sound_packs(root, files, definitions):
+def installed_sound_packs(workspace, package):
+    """Verified sound packs the Starter downloaded for its channel (T3BackEndServer#117); none on any problem."""
+    try:
+        from sound_packs import SoundPackCache, index_channel, stage_rows
+        rows, versions = stage_rows(SoundPackCache(workspace, index_channel(ROOT)),
+                                    bundled={row['path'] for row in package['files']})
+    except Exception as exc:  # noqa: BLE001 - a pack problem only means retail T3 sounds
+        print(f'Installed sound packs unavailable. {exc}', flush=True)
+        return []
+    for pack_id, version in sorted(versions.items()):
+        print(f'SOUND_PACK_STAGED|id={pack_id}|version={version}', flush=True)
+    return rows
+
+
+def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_root=None):
+    """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``)."""
+    downloaded = {row['path']: row for row in downloaded or ()
+                  if isinstance(row, dict) and isinstance(row.get('path'), str)}
+
     def optional(path, kind, **identity):
         try:
+            if path in downloaded and path not in files:
+                return packaged_sounds(downloaded_root, downloaded, path, kind, **identity)
             return packaged_sounds(root, files, path, kind, **identity)
-        except (OSError, ValueError, RecursionError) as exc:
+        except (OSError, ValueError, RecursionError, TypeError, KeyError) as exc:
             print(f'Optional sound pack descriptor unavailable. {exc}')
             return None
 
     packs, overrides = {}, {}
     for name in SOUND_SETS:
         paths = {kind: f'sound-packs/{name}-{kind}/pack.json' for kind in ('ENV', 'MUS')}
-        if any(path in files for path in paths.values()):
+        if any(path in files or path in downloaded for path in paths.values()):
             packs[name] = {kind: pack for kind, path in paths.items()
                            if (pack := optional(path, 'pack', sound_set=name, pack_type=kind))}
         elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name):
@@ -311,7 +331,8 @@ def write_launcher_script(binary, template):
 
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
-                          weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False):
+                          weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
+                          sound_packs=None):
     """Extend the map catalog with descriptors verified during map preparation."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
@@ -364,7 +385,9 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                 output.write(raw)
         adapters.append((definition.id, source))
 
-    sound_catalog = verified_sound_packs(root, files, selected_maps)
+    sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run)
+    for name, kinds in sorted(sound_catalog['packs'].items()):
+        print(f'SOUND_SET_AVAILABLE|set={name}|packs={",".join(sorted(kinds))}', flush=True)
     authored = {map_id for map_id, _ in adapters}
     calls = [f'apply_pack({json.dumps(map_id)}, {{}})' for map_id in sound_catalog['maps']
              if map_id not in authored]
@@ -702,7 +725,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         with startup.phase('client-preparation'):
             descriptor=stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=stable, minimap=minimap,
-                             session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True))
+                             session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
+                             sound_packs=installed_sound_packs(workspace, package))
         if args.prepare_only:return
         prepared=consume(ROOT,source,workspace,descriptor['path'],descriptor['sha256'],
                          expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
@@ -738,7 +762,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives=prepared.get('map_objectives'), weather_off=args.no_weather,
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
-                                            minimap=prepared.get('map_minimap'))
+                                            minimap=prepared.get('map_minimap'),
+                                            sound_packs=prepared.get('sound_packs'))
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,

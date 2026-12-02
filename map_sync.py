@@ -206,6 +206,8 @@ class MapSync:
         self.store_misses = 0
         self.store_lock = threading.Lock()
         self.store_open = store_opener()
+        self.pack_store = None
+        self.pack_opener = None
 
     def start(self, version, *, session_version=None, content_store=None):
         self.available = type(version) is int and version in (VERSION, CATALOG_VERSION)
@@ -214,6 +216,8 @@ class MapSync:
         with self.store_lock:
             self.store = content_store_address(content_store) if self.available else None
             self.store_misses = 0
+            # Sound packs come only from the store (T3BackEndServer#117); map misses never turn this off.
+            self.pack_store = self.store
 
     def _store_download(self, row, output, check):
         """Fetch one file from the content store; False (and the host is used) on any miss."""
@@ -509,6 +513,7 @@ class MapSync:
                 self._store(self.session_path(f'map-{map_id}.json'),
                             encode({'revision': revision, 'manifestHash': manifest_hash}))
                 self.local_version += 1
+                self.sync_sound_packs(map_id, rows, sources)
                 self.status = 'Map ready.'
                 return revision
             except (OSError, ValueError, TypeError, KeyError, EOFError, http.client.HTTPException, zlib.error) as exc:
@@ -520,6 +525,33 @@ class MapSync:
             finally:
                 self.notice_active = False
                 self.progress = None
+
+    def sync_sound_packs(self, map_id, rows, sources):
+        """Fetch the sound packs the map's objectives ask for. Never fails the map: the match uses retail T3."""
+        name = f'lua/{map_id}/objectives.lua'
+        row = rows.get(name)
+        with self.store_lock:
+            store = self.pack_store
+        if row is None or store is None:
+            return None
+        try:
+            from sound_packs import SoundPackCache, SoundPackSync, index_channel, requested_set
+            path = self.session_path(row['sha256'] + '.asset') if sources[name] is None else self.package / sources[name]
+            with path.open('rb') as stream:
+                raw = stream.read(row['bytes'] + 1)
+            if len(raw) != row['bytes'] or sha256_bytes(raw) != row['sha256']:
+                raise ValueError('The cached map objectives changed.')
+            sound_set = requested_set(raw)
+            if sound_set is None:
+                return None
+            self.status = f'Checking {sound_set} sound packs…'
+            cache = SoundPackCache(self.workspace, index_channel(self.package))
+            sync = SoundPackSync(store, cache, opener=self.pack_opener, cancelled=self.cancelled,
+                                 disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
+            return sync.sync(sound_set)
+        except Exception as exc:  # noqa: BLE001 - a pack failure only means retail T3 sounds
+            print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
+            return None
 
     def prefetch(self, target):
         """Keep only the latest lobby selection when members switch maps."""
