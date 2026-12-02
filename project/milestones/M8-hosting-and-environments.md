@@ -28,6 +28,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
 - [ ] #181 Starter offers a newer release on every start even when no server of its channel runs it
 - [ ] #196 Starter opens invitation picker after HTTPS certificate failures
+- [ ] #214 Linux Starter can fail to launch a match with WinError 144
+- [ ] #215 Linux server switch leaves Tk callbacks from the old window
 
 ## Progress log
 
@@ -65,3 +67,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-01: Client #172: verify cached release objects and restore damaged installs before reuse. Healthy installed releases remain usable offline. A broken selected release falls back to the base Starter and can be repaired on the next switch. A packaged Dev restart and player check are pending.
 - 2026-12-02: Stable/Beta switch (#154, dev/aoakeley): release_channel.py maps Stable to production servers, v releases and index/production.json and Beta to test servers, test-v pre-releases and index/test.json. Settings shows the current channel and switches by installing only the missing files of that channel's newest release with release_installs.switch_release, then restarting into it; the server picker shows the channel (for example 'Beta: test servers'). The module ships in desktop and release builds. 534 client tests and 46 Direct Hosting tests pass, and the peer source check passes against backend test. Not yet checked on a real install, and joining GameServer01 on Beta and atl1 on Stable is still to be verified.
 - 2026-12-02: Stable/Beta switch follow-up (#154, PR #208), after DeadManWalking's install was moved back to stable by a server announcement: the chosen channel is now saved as channel beside tag in release-selection.json, and a server's release is offered only within that channel. Beta is opt-in. Once installed, both releases stay and switching is instant, downloading only a newer release of that channel or using the installed one when GitHub is unreachable. Settings shows both versions. Client and Direct Hosting tests and the peer check pass; a live switch is not yet verified.
+- 2026-12-02: Restore the Proton error-144 volume fallback and cancel owned Tk timers before replacing a Starter window (#214, #215). The Stable Linux installer reproduced both code paths in local fixtures. With the patch overlaid, its bundled native Tk left no stale callbacks and its Windows Python copied verified data for both error-144 probes. The current test-based Starter suite ran 588 tests with 17 skips; all 47 Direct Hosting tests and 19 contracts passed. A real Steam join and regional switch on the affected PC are pending.

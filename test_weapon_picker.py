@@ -80,6 +80,7 @@ class WeaponPickerTest(unittest.TestCase):
         root.withdraw()
         self.addCleanup(root.destroy)
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
+        desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
         lobby = Mock(armor_supported=True)

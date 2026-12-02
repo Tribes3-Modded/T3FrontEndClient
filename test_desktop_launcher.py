@@ -52,6 +52,39 @@ class DesktopTest(unittest.TestCase):
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
+    def test_replacing_window_cancels_owned_timers_and_keeps_new_window_responsive(self):
+        calls = []
+        with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
+            root = tk.Tk()
+            root.withdraw()
+            app = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            try:
+                app.schedule_ui(None, calls.append, 'first idle')
+                root.update_idletasks()
+                self.assertEqual(calls, ['first idle'])
+                self.assertFalse(app.ui_timers)
+
+                app.schedule_ui(0, calls.append, 'stale timer')
+                app.schedule_ui(None, calls.append, 'stale idle')
+                handles = set(app.ui_timers)
+                self.assertEqual(len(handles), 2)
+            finally:
+                app.close()
+                app.close_worker.join()
+
+            self.assertFalse(handles.intersection(root.tk.splitlist(root.tk.call('after', 'info'))))
+            replacement = tk.Tk()
+            replacement.withdraw()
+            new_app = Desktop(replacement, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            try:
+                new_app.schedule_ui(0, calls.append, 'replacement timer')
+                replacement.update()
+                self.assertEqual(calls, ['first idle', 'replacement timer'])
+                self.assertFalse(new_app.ui_timers)
+            finally:
+                new_app.close()
+                new_app.close_worker.join()
+
     def test_release_switch_shows_download_failure_and_restart_on_server_browser(self):
         root = tk.Tk()
         root.withdraw()

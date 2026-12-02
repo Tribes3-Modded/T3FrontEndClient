@@ -396,6 +396,7 @@ class Desktop:
         self.closing = False
         self.copy_reset_handle = None
         self.notice_timers = {}
+        self.ui_timers = set()
         self.ignore_departed_game_notices = False
         self.last_map_notice = None
         root.title(APP_TITLE)
@@ -1078,6 +1079,19 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
+    def schedule_ui(self, delay, callback, *args):
+        """Schedule a callback owned by this Starter window."""
+        if self.closing:
+            return
+
+        def invoke():
+            self.ui_timers.discard(handle)
+            if not self.closing:
+                callback(*args)
+
+        handle = self.root.after_idle(invoke) if delay is None else self.root.after(delay, invoke)
+        self.ui_timers.add(handle)
+
     def offer_desktop_shortcut(self):
         """Ask once per install to put a Phoenix Rising shortcut with the v3 icon on the desktop (#166)."""
         try:
@@ -1159,7 +1173,7 @@ class Desktop:
             else:
                 message = f'Downloading {name}: {state["done"]} of {total} files…'
             self.show_release_progress(message)
-            self.root.after(500, show)
+            self.schedule_ui(500, show)
 
         def switched(result):
             from release_installs import launch_install
@@ -1181,7 +1195,7 @@ class Desktop:
         if not self.run_async(work, switched):
             return False
         self.show_release_progress(f'Preparing {name}…')
-        self.root.after(500, show)
+        self.schedule_ui(500, show)
         return True
 
     def run_async(self, work, success, *, background=False):
@@ -3139,6 +3153,9 @@ class Desktop:
         for handle in self.notice_timers.values():
             self.root.after_cancel(handle)
         self.notice_timers.clear()
+        for handle in self.ui_timers:
+            self.root.after_cancel(handle)
+        self.ui_timers.clear()
         self.backdrop.close()
         if self.map_sync is not None:
             self.map_sync.cancelled.set()
@@ -3209,8 +3226,8 @@ def main(*, ssl_context=None, on_ready=None):
     if on_ready is not None:
         root.update_idletasks()
         on_ready()
-    root.after_idle(gui.show_connection_info_once)
-    root.after_idle(gui.offer_windows_retail_import, selected_workspace)
+    gui.schedule_ui(None, gui.show_connection_info_once)
+    gui.schedule_ui(None, gui.offer_windows_retail_import, selected_workspace)
     root.mainloop()
 
 
