@@ -105,7 +105,7 @@ class BuildClientRelease(unittest.TestCase):
         stale = b'def inventory(bundle): raise RuntimeError("obsolete verifier")'
         self.base.write_bytes(base_zip({
             'base-game-manifest.json': b'{}',
-            'community_maps.py': (bcr.ROOT / 'community_maps.py').read_bytes(),
+            'community_maps.py': b'old = 1',
             'verified_file_cache.py': (bcr.ROOT / 'verified_file_cache.py').read_bytes(),
             'map_catalog.py': b'old = 1',
             'compare_map_packages.py': stale,
@@ -117,16 +117,27 @@ class BuildClientRelease(unittest.TestCase):
             archive.extractall(self.top / 'extracted')
         tree = self.top / 'extracted' / 'Client Files'
         self.assertFalse((tree / 'content').exists())
-        for path in ('compare_map_packages.py', 'lib/compare_map_packages.py'):
-            self.assertEqual((tree / path).read_bytes(),
-                             (bcr.ROOT / 'compare_map_packages.py').read_bytes())
+        for module in ('community_maps.py', 'compare_map_packages.py'):
+            expected = (bcr.ROOT / module).read_bytes()
+            for path in (tree / module, tree / 'lib' / module):
+                self.assertEqual(path.read_bytes(), expected, str(path))
         script = r'''
 import sys
 from pathlib import Path
 tree = Path(sys.argv[1])
 sys.path[:0] = [str(tree), str(tree / 'lib')]
+from boundary_controls import override_from_fields
 from compare_map_packages import CompatibilityError
 from map_catalog import verified_catalog
+
+assert override_from_fields({'grace_s': '5'}, {}) == {'grace_s': 5}
+for fields in ({'grace_s': '-1'}, {'flag_rule': 'Return home after a delay'}):
+    try:
+        override_from_fields(fields, {})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f'Invalid boundary accepted: {fields}')
 
 baseline = verified_catalog(tree)
 assert set(baseline) == set(sys.argv[2:])
@@ -162,7 +173,6 @@ else:
         tree = self.top / 'out' / 'client'
         # Retail map runtime and other builders' files stay as the base has them (map fingerprints keep matching).
         self.assertEqual((tree / 'lua/snowblind_weather.lua').read_bytes(), b'-- retail map runtime')
-        self.assertEqual((tree / 'lib/community_maps.py').read_bytes(), b'frozen = 1\n')
         # build_direct.py's replacement: lib/dynamic_destination.py comes from the root module.
         self.assertEqual((tree / 'lib/dynamic_destination.py').read_bytes(),
                          (bcr.ROOT / 'dynamic_destination.py').read_bytes())
