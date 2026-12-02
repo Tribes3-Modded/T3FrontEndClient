@@ -82,8 +82,34 @@ def _read_json(path, limit=MAX_DESCRIPTOR_BYTES):
     return json.loads(raw)
 
 
+RELEASES_FOLDER = 'releases'  # release_installs.RELEASES: <install>/releases/<tag>/ beside the base Client Files
+
+
+def _install_identity(package):
+    """(install folder, channel) for a Starter code set: the base ``Client Files`` and every
+    ``releases/<tag>`` of one install, on one channel, share a single game slot (#228)."""
+    from release_channel import current
+    package = Path(package)
+    base = package.parent.parent if package.parent.name.casefold() == RELEASES_FOLDER else package.parent
+    return base, current(package) or 'unreleased'
+
+
 def _installation_key(package):
-    return hashlib.sha256(os.path.normcase(str(package)).encode('utf-8')).hexdigest()[:24]
+    # One slot per install and channel, so updates and Stable/Beta switches reuse one exe path. Keying by the
+    # release folder made a new game copy for every release (#228, a regression of #6).
+    base, channel = _install_identity(package)
+    return hashlib.sha256((os.path.normcase(str(base)) + '|' + channel).encode('utf-8')).hexdigest()[:24]
+
+
+def _legacy_installation_keys(package):
+    """Keys the per-release-folder scheme gave this install's code sets before #228."""
+    base, _ = _install_identity(package)
+    folders = [base / 'Client Files']
+    try:
+        folders += [path for path in (base / RELEASES_FOLDER).iterdir() if path.is_dir()]
+    except OSError:
+        pass
+    return {hashlib.sha256(os.path.normcase(str(path)).encode('utf-8')).hexdigest()[:24] for path in folders}
 
 
 def stable_lobby_path(workspace, package):
@@ -267,7 +293,59 @@ def lock_stable_game(root, source, workspace):
             raise ValueError('This Starter installation is already preparing or running the game.') from exc
         stable.check_idle()
         _plain_directory(stable.game)
+        retire_legacy_slots(root, workspace, keep=stable.slot)
         yield stable
+
+
+def _try_lock(path):
+    """An exclusive non-blocking lock on path's first byte, or None when someone holds it."""
+    handle = path.open('a+b')
+    try:
+        if path.stat().st_size == 0:
+            handle.write(b'\0')
+            handle.flush()
+        handle.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except OSError:
+        handle.close()
+        return None
+
+
+def retire_legacy_slots(root, workspace, *, keep):
+    """Remove this install's per-release game slots from before #228: only a slot whose lock is free and that
+    records no game still running (native.json) goes, with its lobby folder. Returns the slots removed."""
+    removed = []
+    for key in sorted(_legacy_installation_keys(root)):
+        slot = Path(workspace) / ('game-install-' + key)
+        if slot == keep or not slot.is_dir() or slot.is_symlink() or slot.is_junction():
+            continue
+        lock = slot / 'game.lock'
+        handle = _try_lock(lock) if lock.is_file() else None
+        if lock.is_file() and handle is None:
+            continue  # in use by another Starter
+        try:
+            if os.path.lexists(slot / 'native.json'):
+                continue  # a game Job without confirmed cleanup still owns it
+            if handle is not None:
+                handle.close()
+                handle = None
+            shutil.rmtree(slot)
+            lobby = Path(workspace) / ('lobby-install-' + key)
+            if lobby.is_dir() and not lobby.is_symlink() and not lobby.is_junction():
+                shutil.rmtree(lobby, ignore_errors=True)
+            removed.append(slot.name)
+        except OSError:
+            continue  # best effort: a later launch tries again
+        finally:
+            if handle is not None:
+                handle.close()
+    return removed
 
 
 def _game_files(game):
