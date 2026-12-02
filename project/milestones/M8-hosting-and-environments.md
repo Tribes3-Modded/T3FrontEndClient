@@ -27,6 +27,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #172 Release switch downloads every file and shows no progress
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
 - [ ] #181 Starter offers a newer release on every start even when no server of its channel runs it
+- [ ] #196 Starter opens invitation picker after HTTPS certificate failures
 
 ## Progress log
 
@@ -57,6 +58,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-01: #181: Prepared for dev/t24085 from test at 0d206d2. Starter offers the connected host release after capabilities arrive, and ignores a queued or accepted offer if the host has since announced a different release. Removed the independent GitHub startup offer. The full 495-test suite passed (17 skipped), both generated launcher payloads compiled, and all 19 paired contracts passed. Windows Dev release and player verification are pending.
 - 2026-12-01: #170: Reproduced clipped Dev and Stable labels in published Windows packages with scaled Tk fonts. The sidebar label now fills its allotted width and wraps the full version when needed. Both package fixtures passed at 100%, 125%, and 150% scaling, and the full 495-test suite passed with 17 skips. Staged against test 0d206d2 for a standalone review after #181. Published build and player check pending.
 - 2026-12-01: For #181, dev/t24085 passes the selected server identity across a release restart. The new Starter tries that server first within its channel. The multi-server regression and isolated picker checks passed. Published release and player verification remain pending.
+- 2026-12-01: On issue-196-starter-certificate-errors, preserve certificate errors in Starter release downloads and show recovery steps when every listed server fails HTTPS verification. The startup regression test also covers the existing invitation fallback after a timeout. Affected-player verification and release rollout are pending.
+- 2026-12-01: For #196 and PR #197, recorded the player report that trusting ISRG Root X1 restored sign-in. Added the verified root download and SHA-256 to the Windows support guide and referenced trusted roots in the Starter diagnostic. Windows Dev rollout remains pending.
 - 2026-12-01: Client #173 packages the map catalog and matching verifier together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
 - 2026-12-01: Client #173 packages the map catalog, matching verifier and boundary validation together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
 - 2026-12-01: Client #172: verify cached release objects and restore damaged installs before reuse. Healthy installed releases remain usable offline. A broken selected release falls back to the base Starter and can be repaired on the next switch. A packaged Dev restart and player check are pending.
