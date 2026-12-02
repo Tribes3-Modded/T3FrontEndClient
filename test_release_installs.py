@@ -1,6 +1,7 @@
 """Side-by-side Starter releases share one file store and start the right one (T3BackEndServer#190)."""
 import hashlib
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -127,6 +128,16 @@ class ReleaseInstalls(unittest.TestCase):
         ri.launch_install(folder, popen=lambda args, **kw: calls.append((args, kw['cwd'])))
         self.assertEqual(calls, [([str(folder / 'python' / 'pythonw.exe'), str(folder / 'community_starter.pyw')],
                                   str(folder))])
+
+    def test_launch_passes_the_server_identity_to_the_new_process(self):
+        self.store.publish('test-v2026.12.01.002', starter('test-v2026.12.01.002'))
+        folder = self.install('test-v2026.12.01.002')
+        server_id = 'b' * 64
+        calls = []
+        ri.launch_install(folder, reconnect_server=server_id, popen=lambda args, **kw: calls.append(kw))
+        self.assertEqual(calls[0]['env']['PHOENIX_STARTER_RECONNECT_SERVER'], server_id)
+        self.assertEqual(calls[0]['cwd'], str(folder))
+        self.assertIsNot(calls[0]['env'], os.environ)
 
     def base_install(self, files):
         """A fresh install from a release ZIP: the files plus their package-manifest.json, nothing stored yet."""

@@ -1,9 +1,11 @@
 """The Starter finds the server group and logs in by key, with no coordinator (T3BackEndServer#205)."""
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -62,6 +64,52 @@ class LoadGroup(unittest.TestCase):
         extra = dict(servers[0], id='atl2', name='Atlanta 2')
         self.assertEqual([s['id'] for s in gc.login_order([extra] + servers, 'stable')],
                          ['atl1', 'atl2'])  # the default production server first, then the next production one
+
+    def test_reconnect_prefers_the_requested_host_only_within_the_release_channel(self):
+        atlanta, gameserver = json.loads(GROUP_RAW)['servers']
+        tokyo = dict(gameserver, id='nrt1', server_id='b' * 64)
+        servers = [atlanta, gameserver, tokyo]
+        self.assertEqual(gc.login_order(servers, 'test', reconnect_server=tokyo['server_id']),
+                         [tokyo, gameserver])
+        self.assertEqual(gc.login_order(servers, 'stable', reconnect_server=tokyo['server_id']), [atlanta])
+        self.assertEqual(gc.login_order(servers, 'test', reconnect_server='f' * 64), [gameserver, tokyo])
+
+    def test_release_restart_reconnects_once_to_the_host_that_requested_it(self):
+        from code_sets import needed_code_set, running_release, server_release
+        from direct_client import preferred_group_lobby
+        from release_contract import RELEASE_FILE, release_file
+        from release_installs import RECONNECT_SERVER_ENV, launch_install
+
+        atlanta, gameserver = json.loads(GROUP_RAW)['servers']
+        tokyo = dict(gameserver, id='nrt1', server_id='b' * 64, hostname='tokyo.example.com',
+                     name='Tokyo', region='Japan')
+        (self.root / RELEASE_FILE).write_bytes(release_file('test', '2026.12.01.002'))
+        (self.root / 'python').mkdir()
+        (self.root / 'python/pythonw.exe').touch()
+        (self.root / 'clan_wars_windows.pyw').touch()
+        start = Mock()
+        launch_install(self.root, reconnect_server=tokyo['server_id'], popen=start)
+        inherited = start.call_args.kwargs['env'][RECONNECT_SERVER_ENV]
+        running = running_release(self.root)
+        other = dict(running, version='2026.12.01.004', client='test-v2026.12.01.004')
+
+        def fake_client(connection, **kwargs):
+            release = running if connection['hostname'] == tokyo['hostname'] else other
+            return Mock(capabilities=Mock(return_value={'release': release}))
+
+        with (patch.dict(os.environ, {RECONNECT_SERVER_ENV: inherited}),
+              patch('group_connect.load_group', return_value=[atlanta, gameserver, tokyo]),
+              patch('group_connect.player_seed', return_value=b'key'),
+              patch('group_connect.connect_listed', side_effect=lambda endpoint, *args, **kw: endpoint),
+              patch('direct_client.DirectClient', side_effect=fake_client)):
+            lobby, selected = preferred_group_lobby(self.root)
+            self.assertEqual(selected[0], tokyo['server_id'])
+            self.assertIsNone(needed_code_set(running, server_release(lobby.capabilities())))
+            self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
+
+            lobby, selected = preferred_group_lobby(self.root)
+            self.assertEqual(selected[0], gameserver['server_id'])
+            self.assertEqual(needed_code_set(running, server_release(lobby.capabilities())), other['client'])
 
 
 class FakeServer:

@@ -349,8 +349,9 @@ def match_result_for(state):
 
 class Desktop:
     def __init__(self, root, lobby, game_factory, *, steam_name_loader=None, server_access=None, map_sync=None,
-                 name_settings_dir=None):
+                 name_settings_dir=None, release_server_id=None):
         self.root, self.lobby, self.game_factory = root, lobby, game_factory
+        self.release_server_id = release_server_id
         self.steam_name_loader = steam_name_loader
         name_settings = Path(name_settings_dir) if name_settings_dir is not None else local_directory()
         self.skin_path = name_settings / 'starter-skin.json'
@@ -1152,7 +1153,7 @@ class Desktop:
                 self.show_release_progress(f'Starting {name}…')
                 self.root.update_idletasks()
                 try:
-                    launch_install(folder)
+                    launch_install(folder, reconnect_server=self.release_server_id)
                 except Exception as exc:
                     error = exc
             if error is not None:

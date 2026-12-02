@@ -97,6 +97,7 @@ class DesktopTest(unittest.TestCase):
                 wait(lambda: not app.busy, 'Starter did not connect.')
                 app.show_panel('live')
                 app.release_needed = 'test-v2026.12.01.002'
+                app.release_server_id = 'b' * 64
                 with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
                         patch('release_installs.switch_release', side_effect=switch):
                     app.offer_release_switch('The server is running a newer release.')
@@ -106,7 +107,7 @@ class DesktopTest(unittest.TestCase):
                 self.assertEqual(app.current_panel, 'live')
                 self.assertFalse(app.closing)
 
-                def launch(_folder):
+                def launch(_folder, *, reconnect_server):
                     self.assertTrue(shown('Starting test 2026.12.01.002'))
 
                 with (patch('desktop_launcher.messagebox.askyesno', return_value=True),
@@ -114,7 +115,7 @@ class DesktopTest(unittest.TestCase):
                       patch('release_installs.launch_install', side_effect=launch) as start):
                     app.offer_release_switch('The server is running a newer release.')
                     wait(lambda: app.closing, 'Starter did not restart after a successful download.')
-                    start.assert_called_once_with(Path(profile))
+                    start.assert_called_once_with(Path(profile), reconnect_server=app.release_server_id)
                 self.assertEqual(errors, [])
             finally:
                 finish.set()
