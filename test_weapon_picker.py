@@ -55,7 +55,7 @@ class WeaponPickerTest(unittest.TestCase):
         self.assertNotIn('Orbital Strike (Custom)', chooser.variant['values'])
 
         from player_profile import CHAMPION_WEAPON_SKINS
-        library = self.root / 'champions elsewhere'
+        library = (self.root / 'champions elsewhere').resolve()
         library.mkdir()
         with (patch('direct_client.available_champion_weapon_skins',
                     side_effect=lambda path: CHAMPION_WEAPON_SKINS if path == library else {}),
