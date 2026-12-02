@@ -61,6 +61,10 @@ CHAMPION_WEAPON_SKINS = {
     'SlalomGold': ('Thumper', 'Slalom Gold', 529, 1, 446),
     'OrbitalStrike': ('Mortar Launcher', 'Orbital Strike', 531, 2, 9),
 }
+WEAPON_SKIN_ITEMS = {
+    **dict.fromkeys(WEAPON_SKINS.values(), 1),
+    **{skin: record[4] for skin, record in CHAMPION_WEAPON_SKINS.items()},
+}
 # Only a verified Windows cook can be loaded into the game content namespace.
 CHAMPION_WEAPON_PACK_SHA256 = {
     '10e055645ff3623d1ed5e90976a50a5ca1983bb78f2bab89bd3d19f28f5d345e',
@@ -76,15 +80,26 @@ WEAPON_SKIN_PACK_SHA256 = {
 
 
 def validated_weapon_loadout(value):
-    """Accept only a bounded Starter choice for one native class and its weapon slots."""
-    if not isinstance(value, dict) or set(value) not in ({'loadout', 'slots'}, {'loadout', 'slots', 'skin'}):
+    """Validate the starting inventory and the independent per-weapon finishes."""
+    if (not isinstance(value, dict)
+            or set(value) not in ({'loadout', 'slots'}, {'loadout', 'slots', 'skin'},
+                                  {'loadout', 'slots', 'skins'}, {'skins'})):
         raise ValueError('Invalid weapon loadout.')
-    loadout, slots = value['loadout'], value['slots']
-    if (type(loadout) is not int or not 1 <= loadout < 2**31
-            or not isinstance(slots, dict) or not slots or set(slots) - {'1', '2', '3'}
-            or any(type(item) is not int or not 1 <= item < 2**31 for item in slots.values())):
-        raise ValueError('Invalid weapon loadout.')
-    choice = {'loadout': loadout, 'slots': dict(slots)}
+    choice = {}
+    if 'loadout' in value:
+        loadout, slots = value['loadout'], value['slots']
+        if (type(loadout) is not int or not 1 <= loadout < 2**31
+                or not isinstance(slots, dict) or not slots or set(slots) - {'1', '2', '3'}
+                or any(type(item) is not int or not 1 <= item < 2**31 for item in slots.values())):
+            raise ValueError('Invalid weapon loadout.')
+        choice.update(loadout=loadout, slots=dict(slots))
+    if 'skins' in value:
+        skins = value['skins']
+        if (not isinstance(skins, dict) or not skins or len(skins) > len(set(WEAPON_SKIN_ITEMS.values()))
+                or any(not isinstance(skin, str) or skin not in WEAPON_SKIN_ITEMS
+                       or item != str(WEAPON_SKIN_ITEMS[skin]) for item, skin in skins.items())):
+            raise ValueError('Invalid weapon skins.')
+        choice['skins'] = dict(skins)
     if 'skin' in value:
         skin = value['skin']
         if not isinstance(skin, str):
@@ -98,6 +113,29 @@ def validated_weapon_loadout(value):
             raise ValueError(f'A custom skin requires the {required_weapon} in the starting loadout.')
         choice['skin'] = skin
     return choice
+
+
+def weapon_skin_choices(choice):
+    """Read new profiles and profiles saved by single-finish releases."""
+    if 'skin' in choice:
+        skin = choice['skin']
+        return {str(WEAPON_SKIN_ITEMS[skin]): skin}
+    return dict(choice.get('skins', {}))
+
+
+def with_weapon_skins(choice, skins):
+    """Keep the legacy representation for a previous Starter's single finish."""
+    result = {key: choice[key] for key in ('loadout', 'slots') if key in choice}
+    if 'skin' in choice and skins == weapon_skin_choices(choice):
+        result['skin'] = choice['skin']
+    elif skins:
+        result['skins'] = skins
+    return result
+
+
+def shared_light_finish(choice):
+    skin = weapon_skin_choices(choice).get('1')
+    return skin if skin in WEAPON_SKINS.values() else None
 
 
 def weapon_finish_snapshot(response, match_id, timestamp):

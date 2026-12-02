@@ -1,20 +1,27 @@
 # Starter weapon picker and retail loadout
 
-Armor > Weapons lists the known weapon families and can open a local
-Clan Wars preview library for first-person, third-person, and shared models.
-Starter remembers the folder and uses the existing interactive viewport.
+Armor > Weapons groups the native inventory under Light, Medium, and Heavy.
+All lists the complete library and More previews contains models without a
+verified retail loadout slot. A number beside a weapon counts its distinct
+custom skins in the library, including preview-only variants.
 
-For weapons available in the retail inventory, choose the armor class and
-weapon slot, then use **Equip for next match**. Choices build one starting
-class loadout with up to three slots. **Clear choices** restores selection
-through the game's own loadout flow. The native client checks the class and
-slot against the inventory offered by the match before applying a choice.
+On Windows, choose an installed first-person finish and use **Save skin**.
+Starter remembers one finish per weapon across armor classes and applies the
+saved finish when the matching weapon is used. Choosing the stock variant
+and pressing **Use stock skin** resets that weapon alone. Champion finishes
+stay local. The existing supported Light Spinfusor finishes can still be
+shared through compatible community matches.
+
+**Set starting weapon** can save a finish and set an item in one starting class
+loadout. Up to three slots in that class are retained. **Clear choices** resets
+all saved weapon and skin preferences. The native client checks starting items
+against the inventory offered by the match before applying them.
 
 The verified Katabatic inventory offers 18 unique weapons across Light,
 Medium, and Heavy. A Windows loopback test with the November 25 contributor
 kit confirmed a configured Heavy Bolt Launcher in the spawned player's
-replicated primary slot. Model variants and custom skins are local previews.
-Source review and signed Starter rollout are pending. See
+replicated primary slot. The multi-finish UI and switch flow are covered by
+source fixtures. Live verification is pending. See #216 and
 Tribes3-Modded/T3BackEndServer#16.
 
 # Generator-linked interior lighting in portable drafts

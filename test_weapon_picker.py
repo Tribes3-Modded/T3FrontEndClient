@@ -37,7 +37,7 @@ class WeaponPickerTest(unittest.TestCase):
         (self.library/'models'/self.model_file).write_bytes(model)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows champion pack')
-    def test_champion_pack_appears_in_an_empty_library_and_equips_its_weapon(self):
+    def test_reopened_starter_uses_manually_chosen_folder_and_all_saved_skins(self):
         root = tk.Tk()
         root.withdraw()
         self.addCleanup(root.destroy)
@@ -55,18 +55,70 @@ class WeaponPickerTest(unittest.TestCase):
         self.assertNotIn('Orbital Strike (Custom)', chooser.variant['values'])
 
         from player_profile import CHAMPION_WEAPON_SKINS
-        library = state / 'weapon-library'
+        library = self.root / 'champions elsewhere'
+        library.mkdir()
+        with (patch('direct_client.available_champion_weapon_skins',
+                    side_effect=lambda path: CHAMPION_WEAPON_SKINS if path == library else {}),
+              patch('tkinter.filedialog.askdirectory', return_value=str(library))):
+            chooser.browse_library()
+        self.assertEqual(json.loads((state / 'weapon-library.json').read_bytes()),
+                         {'directory': str(library)})
+        for armor, weapon, finish in [
+            ('Light', 'Light Spinfusor', 'Emerald Disc'),
+            ('Medium', 'Thumper', 'Slalom Gold'),
+            ('Heavy', 'Mortar Launcher', 'Orbital Strike'),
+        ]:
+            chooser.armor_class.set(armor)
+            chooser.choose_class()
+            label = f'{weapon} (1)'
+            self.assertIn(label, chooser.weapon['values'])
+            self.assertEqual(sum(value.endswith(' (1)') for value in chooser.weapon['values']), 1)
+            chooser.weapon.set(label)
+            chooser.choose_weapon()
+            self.assertEqual(chooser.view.get(), 'First person')
+            self.assertEqual(chooser.variant['values'], (weapon, f'{finish} (Custom)'))
+            chooser.variant.set(f'{finish} (Custom)')
+            chooser.show_model()
+            chooser.skin_button.invoke()
+        preference = state / 'weapon-loadout.json'
+        skins = {'1': 'EmeraldDisc', '446': 'SlalomGold', '9': 'OrbitalStrike'}
+        self.assertEqual(json.loads(preference.read_bytes()), {'skins': skins})
+        chooser.equip_button.invoke()
+        self.assertEqual(json.loads(preference.read_bytes()),
+                         {'loadout': 531, 'slots': {'2': 9}, 'skins': skins})
         with patch('direct_client.available_champion_weapon_skins',
                    side_effect=lambda path: CHAMPION_WEAPON_SKINS if path == library else {}):
-            chooser.open()
-        self.assertEqual(chooser.view.get(), 'First person')
-        self.assertEqual(chooser.variant['values'], ('Mortar Launcher', 'Orbital Strike (Custom)'))
-        chooser.variant.set('Orbital Strike (Custom)')
+            reopened = ArmorPanel(tk, desktop, Mock(armor_supported=True),
+                                  weapon_state=state, weapon_viewport=Mock())
+            reopened.sections.select(reopened.weapons.panel)
+            reopened.open()
+        chooser = reopened.weapons
+        self.assertEqual(chooser.saved_loadout['skins'], skins)
+        from community_game import CommunityGame
+
+        game = CommunityGame.__new__(CommunityGame)
+        game.weapon_state = state
+        game.package = self.root / 'new release'
+        game.lobby = SimpleNamespace(weapon_finishes_supported=False)
+        argv = []
+        with patch('player_profile.available_champion_weapon_skins',
+                   side_effect=lambda path: CHAMPION_WEAPON_SKINS if path == library else {}):
+            game._weapon_options(argv, {}, None)
+        self.assertEqual(argv[:2], ['--champion-weapon-library', str(library)])
+        self.assertEqual(json.loads(argv[argv.index('--weapon-loadout') + 1]),
+                         {'loadout': 531, 'slots': {'2': 9}, 'skins': skins})
+        chooser.armor_class.set('Light')
+        chooser.choose_class()
+        chooser.weapon.set('Light Spinfusor (1)')
+        chooser.choose_weapon()
+        self.assertEqual(chooser.variant.get(), 'Emerald Disc (Custom)')
+        chooser.variant.set('Light Spinfusor')
         chooser.show_model()
-        self.assertEqual(chooser.equip_slot.get(), 'Heavy · Slot 2')
-        chooser.equip_button.invoke()
-        self.assertEqual(json.loads((state / 'weapon-loadout.json').read_bytes()),
-                         {'loadout': 531, 'slots': {'2': 9}, 'skin': 'OrbitalStrike'})
+        chooser.skin_button.invoke()
+        del skins['1']
+        self.assertEqual(json.loads(preference.read_bytes()),
+                         {'loadout': 531, 'slots': {'2': 9}, 'skins': skins})
+
 
     def test_catalog_rejects_paths_outside_the_library(self):
         self.assertIn('Light Spinfusor', load_weapon_library(self.library))
@@ -138,12 +190,12 @@ class WeaponPickerTest(unittest.TestCase):
         self.assertEqual(str(selection.equip_button['state']), 'normal')
         selection.equip_button.invoke()
         self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()),
-                         {'loadout': 527, 'slots': {'1': 1}, 'skin': 'PandaMonium_Gilded_Fang'})
+                         {'loadout': 527, 'slots': {'1': 1}, 'skins': {'1': 'PandaMonium_Gilded_Fang'}})
         self.assertIn('Gilded Fang', selection.equip_status.get())
         selection.variant.set('Light Spinfusor')
         selection.update_equip()
         selection.equip_button.invoke()
-        self.assertNotIn('skin', json.loads((state/'weapon-loadout.json').read_bytes()))
+        self.assertNotIn('skins', json.loads((state/'weapon-loadout.json').read_bytes()))
         selection.clear_equip_button.invoke()
         self.assertEqual(json.loads((state/'weapon-loadout.json').read_bytes()), {})
         self.assertFalse(lobby.armor_suits.called)

@@ -403,7 +403,8 @@ class CommunityGame:
 
     def _weapon_options(self, argv, target, watch_id):
         from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, available_weapon_skins,
-                                    has_weapon_skin, load_weapon_loadout, weapon_library_directories)
+                                    has_weapon_skin, load_weapon_loadout, shared_light_finish,
+                                    weapon_library_directories, weapon_skin_choices, with_weapon_skins)
         match_id = target.get('matchId')
         shared = (getattr(self.lobby, 'weapon_finishes_supported', False) is True
                   and isinstance(match_id, str) and re.fullmatch('[0-9a-f]{32}', match_id) is not None)
@@ -412,26 +413,29 @@ class CommunityGame:
         if not loadout and not shared:
             return
         directories = weapon_library_directories(state, self.package/'weapon-library')
-        skin = loadout.pop('skin', None)
-        if skin in CHAMPION_WEAPON_SKINS:
-            library = next((path for path in directories if has_weapon_skin(path, skin)), None)
+        skins = weapon_skin_choices(loadout)
+        champion_skins = {item: skin for item, skin in skins.items() if skin in CHAMPION_WEAPON_SKINS}
+        enabled = {}
+        if champion_skins:
+            library = next((path for path in directories if has_weapon_skin(path, next(iter(champion_skins.values())))), None)
             if library is not None:
-                loadout['skin'] = skin
+                enabled.update(champion_skins)
                 argv += ['--champion-weapon-library', str(library)]
-            skin = None
+        skin = shared_light_finish(loadout)
         if shared:
             candidates = [(path, available_weapon_skins(path/'skins')) for path in directories]
             candidates = sorted(((path, paints) for path, paints in candidates if paints),
-                                key=lambda entry: (skin in entry[1], len(entry[1])), reverse=True)
+                                key=lambda entry: (skin in entry[1], len(entry[1])), reverse=True)[:4]
             if candidates and skin in candidates[0][1]:
-                loadout['skin'] = skin
+                enabled['1'] = skin
             for library, _ in candidates:
                 argv += ['--weapon-library', str(library)]
         elif skin:
             library = next((path for path in directories if has_weapon_skin(path, skin)), None)
             if library is not None:
-                loadout['skin'] = skin
+                enabled['1'] = skin
                 argv += ['--weapon-library', str(library)]
+        loadout = with_weapon_skins(loadout, enabled)
         if loadout:
             argv += ['--weapon-loadout', json.dumps(loadout, separators=(',', ':'))]
         if shared:
@@ -497,7 +501,9 @@ class CommunityGame:
             env = dict(os.environ, T3_CLIENT_DESKTOP_EXECUTION=str(owner/'execution.json'))
             if '--weapon-finish-match' in argv:
                 match_id = argv[argv.index('--weapon-finish-match') + 1]
-                finish = (json.loads(argv[argv.index('--weapon-loadout') + 1]).get('skin')
+                from player_profile import shared_light_finish
+
+                finish = (shared_light_finish(json.loads(argv[argv.index('--weapon-loadout') + 1]))
                           if '--weapon-loadout' in argv else None)
                 threading.Thread(target=self._poll_weapon_finishes,
                                  args=(stop_finishes, artifacts, match_id, self.watch_id, finish),

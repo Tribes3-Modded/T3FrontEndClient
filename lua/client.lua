@@ -3913,7 +3913,7 @@ local championWeaponSkin = (function()
             state.gun:SetVisibility(showGun~=false and state.originalVisibility,false)
             state.gun.VisibilityBasedAnimTickOption=state.originalTick
         end
-        state.overlay, state.gun, state.hidden = nil, nil, nil
+        state.overlay, state.gun, state.hidden, state.skin = nil, nil, nil, nil
     end
 
     local function apply(state, pawn, gun, skin)
@@ -3969,15 +3969,22 @@ local championWeaponSkin = (function()
         report('CHAMPION_WEAPON_APPLIED|skin='..skin..'|weapon='..weapons[skin])
     end
 
-    local function watch(pc, skin)
-        if watchState and same_object(watchState.controller,pc) then return end
+    local function watch(pc, choices)
+        local world=pc:GetWorld()
+        if not valid(world) then return end
+        if watchState and same_object(watchState.controller,pc) and same_object(watchState.world,world) then return end
         if watchState then restore(watchState) end
-        local state={controller=pc,world=pc:GetWorld()}
-        if not valid(state.world) then return end
+        local state={controller=pc,world=world}
         watchState=state
-        local weapon=weapons[skin]
-        local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
-        local stock='SkeletalMesh '..prefix..'.SK_'..weapon..'_1p'
+        local byMesh={}
+        for _,skin in ipairs(choices) do
+            local weapon=weapons[skin]
+            if weapon then
+                local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
+                byMesh['SkeletalMesh '..prefix..'.SK_'..weapon..'_1p']=skin
+            end
+        end
+        local rejected={}
         local function refresh()
             assert(IsInGameThread()==true,'game_thread_required')
             if not valid(pc) or not same_object(pc:GetWorld(),state.world) then
@@ -3988,13 +3995,21 @@ local championWeaponSkin = (function()
             local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
             local mesh=valid(gun) and gun.SkeletalMesh or nil
             local firstPerson=not pc:IsThirdPerson()
-            if not valid(mesh) or mesh:GetFullName()~=stock or not firstPerson or gun.bHiddenInGame==true then
+            local skin=valid(mesh) and byMesh[mesh:GetFullName()] or nil
+            if not skin or rejected[skin] or not firstPerson or gun.bHiddenInGame==true then
                 restore(state,firstPerson)
             else
-                if not same_object(gun,state.gun) or not valid(state.overlay) then
+                if state.skin~=skin or not same_object(gun,state.gun) or not valid(state.overlay) then
                     restore(state)
                     if not gun:IsVisible() then return true end
-                    apply(state,pawn,gun,skin)
+                    local ok,why=pcall(apply,state,pawn,gun,skin)
+                    if not ok then
+                        restore(state)
+                        rejected[skin]=true
+                        report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
+                        return true
+                    end
+                    state.skin=skin
                 end
                 local display=gun:GetMaterial(1)
                 if valid(display) and not same_object(state.overlay:GetMaterial(state.display),display) then
@@ -4038,10 +4053,11 @@ local championWeaponSkin = (function()
         end
         nextFrame()
     end
-    return {recognizes=function(skin) return weapons[skin]~=nil end,watch=watch}
+    return {watch=watch}
 end)()
 
 local starterWeaponSkinChoice = nil -- Starter weapon skin
+local starterChampionSkinChoices = nil -- Starter champion weapon skins
 
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
@@ -4060,8 +4076,7 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
-        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice and
-           not championWeaponSkin.recognizes(starterWeaponSkinChoice) then
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then
             starterWeaponSkin.prepare(starterWeaponSkinChoice)
         end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
@@ -4092,12 +4107,9 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
-    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then
-        if championWeaponSkin.recognizes(starterWeaponSkinChoice) then
-            championWeaponSkin.watch(pc,starterWeaponSkinChoice)
-        else
-            starterWeaponSkin.watch(pc,starterWeaponSkinChoice)
-        end
+    if same_object(world,gs:GetWorld()) then
+        if starterChampionSkinChoices then championWeaponSkin.watch(pc,starterChampionSkinChoices) end
+        if starterWeaponSkinChoice then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then

@@ -28,8 +28,8 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
 from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
-                            available_champion_weapon_skins, has_weapon_skin, load_weapon_loadout,
-                            weapon_library_directories)
+                            available_champion_weapon_skins, available_weapon_skins, has_weapon_skin,
+                            load_weapon_loadout, weapon_library_directories, weapon_skin_choices, with_weapon_skins)
 from dynamic_destination import DIRECT_BRIDGE_POLICY
 
 ROOT=pathlib.Path(__file__).resolve().parent
@@ -969,24 +969,26 @@ class WeaponLibraryPanel:
         self.tk_error = tk.TclError
         self.catalog = None
         self.champion_skins = {}
+        self.weapon_labels = {}
         self.model_directory = None
         self.library_directory = None
         self.viewport = None
         fields = []
         self.panel = tk.Frame(parent, bg=BG)
-        desktop.label(self.panel, 'Browse weapons and choose a loadout for your next match.', color=MUTED).pack(
+        desktop.label(self.panel, 'Browse by armor class and save a skin for each weapon.', color=MUTED).pack(
             anchor='w', pady=(8, 8))
         row = tk.Frame(self.panel, bg=BG)
         row.pack(fill='x')
         for column, (label, callback) in enumerate((
-                ('Weapon', self.choose_weapon), ('View', self.choose_view), ('Variant', self.show_model))):
+                ('Class', self.choose_class), ('Weapon', self.choose_weapon),
+                ('View', self.choose_view), ('Variant / skin', self.show_model))):
             desktop.label(row, label, size=10, color=MUTED).grid(row=0, column=column, sticky='w')
-            field = ttk.Combobox(row, state='disabled', width=19 if column != 1 else 13)
-            field.grid(row=1, column=column, sticky='ew', padx=(0, 8) if column < 2 else 0)
+            field = ttk.Combobox(row, state='disabled', width=(8, 18, 12, 18)[column])
+            field.grid(row=1, column=column, sticky='ew', padx=(0, 8) if column < 3 else 0)
             field.bind('<<ComboboxSelected>>', callback)
             row.columnconfigure(column, weight=1)
             fields.append(field)
-        self.weapon, self.view, self.variant = fields
+        self.armor_class, self.weapon, self.view, self.variant = fields
         preview = tk.Frame(self.panel, bg=PANEL, width=460, height=315)
         preview.pack(fill='x', pady=(12, 4))
         preview.pack_propagate(False)
@@ -999,7 +1001,9 @@ class WeaponLibraryPanel:
         equip_controls.pack(fill='x', pady=(7, 2))
         self.equip_slot = ttk.Combobox(equip_controls, state='disabled', width=16)
         self.equip_slot.pack(side='left')
-        self.equip_button = desktop.button(equip_controls, 'Equip for next match', self.save_equip)
+        self.skin_button = desktop.button(equip_controls, 'Save skin', self.save_skin)
+        self.skin_button.pack(side='left', padx=(8, 0))
+        self.equip_button = desktop.button(equip_controls, 'Set starting weapon', self.save_equip)
         self.equip_button.pack(side='left', padx=(8, 0))
         self.clear_equip_button = desktop.button(equip_controls, 'Clear choices', self.clear_equip, False)
         self.clear_equip_button.pack(side='left', padx=(8, 0))
@@ -1017,16 +1021,15 @@ class WeaponLibraryPanel:
         return self.state / 'weapon-library.json' if self.state is not None else None
 
     def open(self):
+        catalog, preview_directory = {}, None
         for directory in weapon_library_directories(self.state, self.directory):
             try:
                 catalog = load_weapon_library(directory)
             except (OSError, ValueError):
-                catalog = {}
-            champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
-            if catalog or champions:
-                self.set_catalog(catalog, directory, champions)
-                return
-        self.set_catalog({}, None)
+                continue
+            preview_directory = directory
+            break
+        self.set_catalog(catalog, preview_directory)
 
     def browse_library(self):
         from tkinter import filedialog
@@ -1043,16 +1046,29 @@ class WeaponLibraryPanel:
         if not catalog and not champions:
             self.status.set('Choose a folder containing a valid weapon catalog or champion pack.')
             return
-        self.set_catalog(catalog, directory, champions)
+        self.set_catalog(catalog, directory)
         if self.preference is not None:
             try:
                 write_json(self.preference, {'directory': str(directory)})
             except OSError:
                 self.status.set('Library opened for this session. The folder could not be saved.')
 
-    def set_catalog(self, catalog, directory, champions=None):
-        if champions is None:
-            champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
+    def set_catalog(self, catalog, directory):
+        champions = {}
+        self.legacy_skins = set()
+        if os.name == 'nt':
+            directories = dict.fromkeys(([directory] if directory is not None else [])
+                                        + weapon_library_directories(self.state, self.directory))
+            for path in directories:
+                if not champions:
+                    champions = available_champion_weapon_skins(path)
+                self.legacy_skins.update(available_weapon_skins(path / 'skins'))
+        if self.legacy_skins:
+            variants = catalog.setdefault('Light Spinfusor', {}).setdefault('First person', {})
+            variants.setdefault('Light Spinfusor', None)
+            for name, skin in WEAPON_SKINS.items():
+                if skin in self.legacy_skins:
+                    variants.setdefault(f'{name} (Custom)', None)
         self.champion_skins = {}
         for skin, (family, name, *_) in champions.items():
             label = f'{name} (Custom)'
@@ -1064,8 +1080,33 @@ class WeaponLibraryPanel:
         self.library_directory = directory
         self.model_directory = directory / 'models' if directory is not None else None
         self.status.set('')
-        self.set_options(self.weapon, sorted(set(WEAPON_FAMILIES) | catalog.keys() | WEAPON_EQUIP_OPTIONS.keys(), key=str.casefold))
+        self.set_options(self.armor_class, ['All', 'Light', 'Medium', 'Heavy', 'More previews'])
+        self.choose_class()
+
+    def choose_class(self, _event=None):
+        previous = self.weapon_family()
+        armor_class = self.armor_class.get()
+        weapons = sorted(set(WEAPON_FAMILIES) | self.catalog.keys() | WEAPON_EQUIP_OPTIONS.keys(), key=str.casefold)
+        self.weapon_labels = {}
+        for weapon in weapons:
+            options = WEAPON_EQUIP_OPTIONS.get(weapon, {})
+            if armor_class == 'More previews':
+                if options:
+                    continue
+            elif armor_class != 'All' and not any(label.startswith(armor_class + ' ·') for label in options):
+                continue
+            skins = {label for variants in self.catalog.get(weapon, {}).values()
+                     for label in variants if label.endswith(' (Custom)')}
+            self.weapon_labels[f'{weapon} ({len(skins)})' if skins else weapon] = weapon
+        self.set_options(self.weapon, list(self.weapon_labels))
+        for label, weapon in self.weapon_labels.items():
+            if weapon == previous:
+                self.weapon.set(label)
+                break
         self.choose_weapon()
+
+    def weapon_family(self):
+        return self.weapon_labels.get(self.weapon.get(), self.weapon.get())
 
     @staticmethod
     def set_options(field, values):
@@ -1074,20 +1115,30 @@ class WeaponLibraryPanel:
         field.set(current if current in values else values[0] if values else '')
 
     def choose_weapon(self, _event=None):
-        views = self.catalog.get(self.weapon.get(), {})
+        views = self.catalog.get(self.weapon_family(), {})
         self.set_options(self.view, [view for view in WEAPON_VIEWS if view in views])
-        self.choose_view()
+        self.choose_view(restore_skin=True)
 
-    def choose_view(self, _event=None):
-        variants = self.catalog.get(self.weapon.get(), {}).get(self.view.get(), {})
+    def choose_view(self, _event=None, *, restore_skin=False):
+        variants = self.catalog.get(self.weapon_family(), {}).get(self.view.get(), {})
         self.set_options(self.variant, sorted(
-            variants, key=lambda name: (variants[name] is None, name != self.weapon.get(), name.casefold())))
+            variants, key=lambda name: (variants[name] is None, name != self.weapon_family(), name.casefold())))
+        if restore_skin and self.view.get() == 'First person':
+            saved = weapon_skin_choices(self.saved_loadout)
+            for label in variants:
+                skin = self.skin_for_label(self.weapon_family(), label)
+                if skin is not None and skin in saved.values():
+                    self.variant.set(label)
+                    break
         self.show_model()
 
     def selected_skin(self):
-        label = self.variant.get()
-        family = self.weapon.get()
-        if os.name != 'nt' or self.view.get() != 'First person' or not label.endswith(' (Custom)'):
+        if self.view.get() != 'First person':
+            return None
+        return self.skin_for_label(self.weapon_family(), self.variant.get())
+
+    def skin_for_label(self, family, label):
+        if os.name != 'nt' or not label.endswith(' (Custom)'):
             return None
         champion_skin = self.champion_skins.get((family, label))
         if champion_skin:
@@ -1095,33 +1146,32 @@ class WeaponLibraryPanel:
         if family != 'Light Spinfusor':
             return None
         skin = WEAPON_SKINS.get(label.removesuffix(' (Custom)'))
-        return skin if has_weapon_skin(self.library_directory, skin) else None
+        return skin if skin in self.legacy_skins or has_weapon_skin(self.library_directory, skin) else None
 
     def update_equip(self):
-        family = self.weapon.get()
+        family = self.weapon_family()
         variant = self.variant.get()
         custom = variant.endswith(' (Custom)')
         skin = self.selected_skin()
-        options = {} if custom and skin is None else WEAPON_EQUIP_OPTIONS.get(family, {})
+        options = self.equip_destinations(family)
+        can_select = not custom or skin is not None
         self.set_options(self.equip_slot, list(options))
-        self.equip_button.configure(state='normal' if self.state is not None and options else 'disabled')
+        ready = self.state is not None and bool(options) and can_select
+        self.equip_button.configure(state='normal' if ready else 'disabled')
         active = self.saved_loadout
+        saved = weapon_skin_choices(active)
+        can_clear_skin = (not custom and self.view.get() in ('', 'First person')
+                          and any(str(item) in saved for _, _, item in options.values()))
+        self.skin_button.configure(state='normal' if ready and (skin or can_clear_skin) else 'disabled',
+                                   text='Use stock skin' if can_clear_skin else 'Save skin')
         self.clear_equip_button.configure(state='normal' if active else 'disabled')
-        if active:
-            selected = {(active['loadout'], int(slot), item) for slot, item in active['slots'].items()}
-            names = [name for name, destinations in WEAPON_EQUIP_OPTIONS.items()
-                     if selected.intersection(destinations.values())]
-            if active.get('skin'):
-                champion = CHAMPION_WEAPON_SKINS.get(active['skin'])
-                if champion:
-                    family, skin_name = champion[:2]
-                else:
-                    family = 'Light Spinfusor'
-                    skin_name = next(name for name, key in WEAPON_SKINS.items() if key == active['skin'])
-                names = [f'{name} – {skin_name}' if name == family else name for name in names]
-            summary = 'Next match: ' + ', '.join(names) if names else 'Weapon choices saved for next match.'
-        else:
-            summary = ''
+        selected = {(active.get('loadout'), int(slot), item) for slot, item in active.get('slots', {}).items()}
+        names = [name for name, destinations in WEAPON_EQUIP_OPTIONS.items()
+                 if selected.intersection(destinations.values())]
+        summary = 'Next match: ' + ', '.join(names) if names else ''
+        skin_names = {key: name for name, key in WEAPON_SKINS.items()}
+        skin_names.update({key: record[1] for key, record in CHAMPION_WEAPON_SKINS.items()})
+        finishes = 'Saved skins: ' + ', '.join(skin_names[key] for key in saved.values()) if saved else ''
         if skin:
             message = 'First-person finish on this client.'
         elif custom:
@@ -1131,29 +1181,45 @@ class WeaponLibraryPanel:
             message = 'No retail loadout slot is available for this weapon.'
         else:
             message = ''
-        self.equip_status.set('\n'.join(part for part in (summary, message) if part))
+        self.equip_status.set('\n'.join(part for part in (summary, finishes, message) if part))
 
     @property
     def equip_preference(self):
         return self.state / WEAPON_LOADOUT_FILE if self.state is not None else None
 
+    def equip_destinations(self, family):
+        options = WEAPON_EQUIP_OPTIONS.get(family, {})
+        armor_class = self.armor_class.get()
+        if armor_class in ('Light', 'Medium', 'Heavy'):
+            return {label: slot for label, slot in options.items() if label.startswith(armor_class + ' ·')}
+        return options
+
     def save_equip(self):
-        options = WEAPON_EQUIP_OPTIONS.get(self.weapon.get(), {})
-        destination = options.get(self.equip_slot.get())
+        self.save_weapon_choice(starting=True)
+
+    def save_skin(self):
+        self.save_weapon_choice(starting=False)
+
+    def save_weapon_choice(self, *, starting):
+        destination = self.equip_destinations(self.weapon_family()).get(self.equip_slot.get())
         skin = self.selected_skin()
         if self.equip_preference is None or destination is None or (skin is None and self.variant.get().endswith(' (Custom)')):
             return
         loadout, slot, item = destination
-        slots = dict(self.saved_loadout['slots']) if self.saved_loadout.get('loadout') == loadout else {}
-        slots[str(slot)] = item
-        choice = {'loadout': loadout, 'slots': slots}
-        if not skin and loadout == self.saved_loadout.get('loadout'):
-            previous_skin = self.saved_loadout.get('skin')
-            champion = CHAMPION_WEAPON_SKINS.get(previous_skin)
-            if slot != (champion[3] if champion else 1):
-                skin = previous_skin
+        previous = self.saved_loadout
+        skins = weapon_skin_choices(previous)
         if skin:
-            choice['skin'] = skin
+            skins[str(item)] = skin
+        elif self.view.get() in ('', 'First person'):
+            skins.pop(str(item), None)
+        choice = with_weapon_skins(previous, skins)
+        if starting:
+            slots = dict(previous['slots']) if previous.get('loadout') == loadout else {}
+            slots[str(slot)] = item
+            choice.pop('skin', None)
+            if skins:
+                choice['skins'] = skins
+            choice.update(loadout=loadout, slots=slots)
         self.write_equip(choice)
 
     def clear_equip(self):
@@ -1179,7 +1245,7 @@ class WeaponLibraryPanel:
 
     def show_model(self, _event=None):
         self.update_equip()
-        views = self.catalog.get(self.weapon.get(), {})
+        views = self.catalog.get(self.weapon_family(), {})
         filename = views.get(self.view.get(), {}).get(self.variant.get())
         if filename is None:
             if self.model_directory is None:
