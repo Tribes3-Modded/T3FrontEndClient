@@ -87,6 +87,7 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.desktop = SimpleNamespace(closing=False,room=None,watch_id=None,game_status='idle',busy=False)
         picker.desktop.run_async = lambda work, done: (done(work()),True)[1]
         picker.coordinator = self.client
+        picker.profile = Path("fixture-profile")
         picker.selected = None
         endpoint = {'hostname': 'atl.example.com'}
         seed = b's' * 32
@@ -98,7 +99,7 @@ class CommunityHostTargetTests(unittest.TestCase):
         selected = dict(self.client.connection, hostname='atl.example.com')
 
         with (
-            patch('group_connect.player_seed', return_value=seed),
+            patch('group_connect.player_seed', return_value=seed) as player_seed,
             patch('group_connect.connect_listed', side_effect=CommunityError('Player-key login refused')) as listed,
             patch('direct_client.connect_regional', side_effect=CommunityError('Connection refused')) as legacy,
         ):
@@ -107,6 +108,7 @@ class CommunityHostTargetTests(unittest.TestCase):
             picker.status.configure.assert_called_with(text='Connection refused')
             picker.desktop.room = {'phase': 'setup'}
             picker.connect()
+            player_seed.assert_called_once_with(picker.profile)
             listed.assert_called_once_with(endpoint, seed, ssl_context=self.client.context)
             legacy.assert_called_once_with(self.client, 'a'*64, endpoint)
             picker.on_switch.assert_not_called()

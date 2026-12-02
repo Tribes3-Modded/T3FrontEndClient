@@ -72,6 +72,17 @@ class WeaponLoadoutTest(unittest.TestCase):
             with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, 'requires the Light Spinfusor'):
                 validated_weapon_loadout(selection)
 
+    def test_independent_finishes_validate_per_weapon_and_can_launch_without_slots(self):
+        source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf-8')
+        choice = {'skins': {'1': 'Moo_Cow', '446': 'SlalomGold', '9': 'OrbitalStrike'}}
+        bound = apply_weapon_loadout(source, choice)
+        self.assertIn('local choice = nil', bound)
+        self.assertIn('local starterWeaponSkinChoice = "Moo_Cow"', bound)
+        self.assertIn('local starterChampionSkinChoices = {"SlalomGold","OrbitalStrike"}', bound)
+        for bad in ({'9': 'SlalomGold'}, {'1': ['Moo_Cow']}, {'999': 'Unknown'}):
+            with self.assertRaisesRegex(ValueError, 'Invalid weapon skins'):
+                validated_weapon_loadout({'skins': bad})
+
     def test_champion_pack_is_detected_and_restored_only_when_all_files_verify(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -289,17 +300,26 @@ class WeaponLoadoutTest(unittest.TestCase):
             }
             pawn.FP_Gun=gun
             pawn.AddComponentByClass=function() return overlay end
-            championWeaponSkin.watch({Pawn=pawn,GetWorld=function() return world end,IsThirdPerson=function() return false end},skin)
+            championWeaponSkin.watch({Pawn=pawn,GetWorld=function() return world end,IsThirdPerson=function() return false end},{skin, "SlalomGold", "OrbitalStrike"})
             if not matching then
-                assert(overlay.destroyed and gun.visible and not queued)
+                assert(overlay.destroyed and gun.visible and queued)
                 return log[1]
             end
             assert(overlay.visible and not gun.visible)
             assert(overlay.materials[3]==stockDisplay and gun.SkeletalMesh==stockMesh)
             assert(overlay.materials[0]:GetFullName():find('/M_Championship_enamel',1,true))
+            -- The same FP_Gun is reused for another selected finish. The old
+            -- overlay must be destroyed before the new overlay is shown.
+            local other=weapon=='Thumper' and 'MortarLauncher' or 'Thumper'
+            local replacement=setmetatable({materials={}}, {__index=overlay})
+            pawn.AddComponentByClass=function() return replacement end
+            gun.SkeletalMesh=mesh('/Game/Weapons/'..other..'/1p/SK_'..other..'_1p.SK_'..other..'_1p')
+            queued()
+            assert(overlay.destroyed and replacement.visible and not gun.visible)
+            assert(replacement:GetMaterial(3)==stockDisplay)
             gun.SkeletalMesh=mesh('/OtherWeapon')
             queued()
-            assert(overlay.destroyed and gun.visible)
+            assert(not replacement.visible and gun.visible)
             assert(gun.VisibilityBasedAnimTickOption==1)
             return log[1]
         '''
