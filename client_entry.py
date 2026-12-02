@@ -772,7 +772,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         if 'skin' in weapon_loadout:
             from player_profile import staged_weapon_skin
             try:
-                resources.enter_context(staged_weapon_skin(args.weapon_library, game))
+                resources.enter_context(staged_weapon_skin(args.weapon_library, game, weapon_loadout['skin']))
             except (OSError, ValueError) as exc:
                 weapon_loadout.pop('skin')
                 print(f'Weapon skin unavailable. Using the stock finish. {exc}', flush=True)

@@ -56,6 +56,14 @@ WEAPON_SKINS = {
     'PandaMonium - Gilded Fang - Night Finish': 'PandaMonium_Gilded_Fang_Night_Finish',
     'PandaMonium Wild': 'PandaMonium_Wild',
 }
+CHAMPION_WEAPON_SKINS = {
+    'EmeraldDisc': ('Light Spinfusor', 'Emerald Disc', 527, 1, 1),
+    'SlalomGold': ('Thumper', 'Slalom Gold', 529, 1, 446),
+    'OrbitalStrike': ('Mortar Launcher', 'Orbital Strike', 531, 2, 9),
+}
+# Only a verified Windows cook can be loaded into the game content namespace.
+CHAMPION_WEAPON_PACK_SHA256 = frozenset()
+CHAMPION_WEAPON_PACK = 'ChampionWeaponSkins'
 WEAPON_SKIN_PACK_SHA256 = {
     164: {'61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023'},
     204: {
@@ -77,9 +85,15 @@ def validated_weapon_loadout(value):
     choice = {'loadout': loadout, 'slots': dict(slots)}
     if 'skin' in value:
         skin = value['skin']
-        if (not isinstance(skin, str) or skin not in WEAPON_SKINS.values()
-                or loadout != 527 or slots.get('1') != 1):
-            raise ValueError('A custom skin requires the Light Spinfusor in the starting loadout.')
+        if not isinstance(skin, str):
+            raise ValueError('Invalid weapon skin.')
+        champion = CHAMPION_WEAPON_SKINS.get(skin)
+        required = champion[2:] if champion else (527, 1, 1)
+        required_loadout, required_slot, required_item = required
+        if ((champion is None and skin not in WEAPON_SKINS.values()) or
+                loadout != required_loadout or slots.get(str(required_slot)) != required_item):
+            required_weapon = champion[0] if champion else 'Light Spinfusor'
+            raise ValueError(f'A custom skin requires the {required_weapon} in the starting loadout.')
         choice['skin'] = skin
     return choice
 
@@ -124,9 +138,58 @@ def weapon_library_directories(state, default):
 
 
 def has_weapon_skin(directory, skin):
-    return (directory is not None and skin in WEAPON_SKINS.values()
+    if directory is None:
+        return False
+    if skin in CHAMPION_WEAPON_SKINS:
+        return bool(available_champion_weapon_skins(directory))
+    return (skin in WEAPON_SKINS.values()
             and (directory / 'skins' / skin / 'MI_Body.uasset').is_file()
             and (directory / 'skins' / skin / 'MI_Chamber.uasset').is_file())
+
+
+def _verify_champion_weapon_pack(source, destination=None):
+    source = source.absolute()
+    if source.resolve(strict=True) != source:
+        raise ValueError('Champion skin pack is a link.')
+    folders = set()
+    entries = []
+    total = 0
+    for folder in source.iterdir():
+        if (folder.name not in CHAMPION_WEAPON_SKINS or folder.resolve(strict=True) != folder
+                or not folder.is_dir()):
+            raise ValueError('Unexpected champion skin pack folder.')
+        folders.add(folder.name)
+        if not (folder / 'SK_Champion.uasset').is_file():
+            raise ValueError('Champion weapon mesh is missing.')
+        for file in folder.iterdir():
+            if (len(entries) >= 256 or file.resolve(strict=True) != file or not file.is_file()
+                    or re.fullmatch(r'[A-Za-z0-9_]+\.(uasset|uexp|ubulk)', file.name) is None):
+                raise ValueError('Unexpected champion skin pack file.')
+            with file.open('rb') as stream:
+                data = stream.read(32 * 1024 * 1024 + 1)
+            total += len(data)
+            if len(data) > 32 * 1024 * 1024 or total > 150 * 1024 * 1024:
+                raise ValueError('Champion skin pack exceeds its size limit.')
+            relative = file.relative_to(source)
+            entries.append([relative.as_posix(), hashlib.sha256(data).hexdigest()])
+            if destination is not None:
+                target = destination / relative
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(data)
+    digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
+    if folders != CHAMPION_WEAPON_SKINS.keys() or digest not in CHAMPION_WEAPON_PACK_SHA256:
+        raise ValueError('Champion skin pack does not match a verified Windows cook.')
+
+
+def available_champion_weapon_skins(directory):
+    if directory is None:
+        return {}
+    try:
+        _verify_champion_weapon_pack(directory / CHAMPION_WEAPON_PACK)
+    except (OSError, ValueError, RuntimeError):
+        return {}
+    return CHAMPION_WEAPON_SKINS
+
 
 
 def _copy_weapon_skin_pack(source, destination):
@@ -161,7 +224,7 @@ def _copy_weapon_skin_pack(source, destination):
 
 
 @contextmanager
-def staged_weapon_skin(library, game):
+def staged_weapon_skin(library, game, skin=None):
     content = game / 'Topaz/Content'
     if content.resolve(strict=True) != content:
         raise ValueError('Weapon skins require an owned game content directory.')
@@ -170,14 +233,18 @@ def staged_weapon_skin(library, game):
     parent.mkdir(exist_ok=True)
     if parent.resolve(strict=True) != parent:
         raise ValueError('Weapon skin namespace is a link.')
-    target = parent / 'WeaponSkinsLocal'
+    is_champion = skin in CHAMPION_WEAPON_SKINS
+    target = parent / (CHAMPION_WEAPON_PACK if is_champion else 'WeaponSkinsLocal')
     try:
         if os.path.lexists(target):
             raise ValueError('Weapon skin namespace is already occupied.')
         with TemporaryDirectory(prefix='.starter-skins-', dir=parent) as temporary:
             candidate = Path(temporary) / target.name
             candidate.mkdir()
-            _copy_weapon_skin_pack(Path(library) / 'skins', candidate)
+            if is_champion:
+                _verify_champion_weapon_pack(Path(library) / CHAMPION_WEAPON_PACK, candidate)
+            else:
+                _copy_weapon_skin_pack(Path(library) / 'skins', candidate)
             candidate.rename(target)
             try:
                 yield

@@ -3742,6 +3742,145 @@ local starterWeaponSkin=(function()
     return {prepare=prepare,watch=watch}
 end)()
 
+
+local championWeaponSkin = (function()
+    local weapons = {
+        EmeraldDisc='LightSpinfusor',
+        SlalomGold='Thumper',
+        OrbitalStrike='MortarLauncher',
+    }
+    local transform = {
+        Rotation={X=0,Y=0,Z=0,W=1}, Translation={X=0,Y=0,Z=0}, Scale3D={X=1,Y=1,Z=1},
+    }
+    local watchState
+
+    local function restore(state)
+        if valid(state.overlay) then
+            state.overlay:SetVisibility(false,false)
+            state.overlay:K2_DestroyComponent(state.overlay)
+        end
+        if valid(state.gun) and state.hidden then
+            state.gun:SetRenderInMainPass(state.originalMain)
+            state.gun:SetRenderInDepthPass(state.originalDepth)
+            state.gun.VisibilityBasedAnimTickOption=state.originalTick
+        end
+        state.overlay, state.gun, state.hidden = nil, nil, nil
+    end
+
+    local function apply(state, pawn, gun, skin)
+        local library=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                             'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+        local path='/Game/Community/ChampionWeaponSkins/'..skin..'/SK_Champion.SK_Champion'
+        local mesh=library:LoadAsset_Blocking(library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path)))
+        assert(valid(mesh) and mesh:GetFullName()=='SkeletalMesh '..path,'champion_weapon_mesh_unavailable')
+        state.gun=gun
+        local overlay=pawn:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,transform,false)
+        state.overlay=overlay
+        assert(valid(overlay) and same_object(overlay:GetOwner(),pawn),'champion_weapon_owner_required')
+        overlay:SetVisibility(false,false)
+        overlay:SetCollisionEnabled(0)
+        overlay:SetCastShadow(false)
+        overlay:SetOnlyOwnerSee(true)
+        assert(overlay:K2_AttachToComponent(gun,FName('None'),2,2,2,false),'champion_weapon_attach_failed')
+        overlay:SetSkeletalMeshAsset(mesh)
+        local bones=overlay:GetNumBones()
+        assert(bones>0 and bones<=256,'champion_weapon_skeleton_unavailable')
+        for index=0,bones-1 do
+            assert(gun:GetBoneIndex(overlay:GetBoneName(index))>=0,'champion_weapon_skeleton_mismatch')
+        end
+        overlay:SetLeaderPoseComponent(gun,true,false)
+        assert(same_object(overlay.SkeletalMesh,mesh),'champion_weapon_mesh_readback_failed')
+        local display=overlay:GetMaterialIndex(FName('Telemetry_glass'))
+        assert(display>=0 and valid(gun:GetMaterial(1)),'champion_weapon_display_missing')
+        state.display=display
+
+        -- The retail component still owns sockets, animation, readout and weapon mechanics.
+        state.originalMain=gun.bRenderInMainPass
+        state.originalDepth=gun.bRenderInDepthPass
+        state.originalTick=gun.VisibilityBasedAnimTickOption
+        assert(state.originalMain==true and type(state.originalDepth)=='boolean' and state.originalTick~=nil,
+               'champion_weapon_render_state_unavailable')
+        state.hidden=true
+        gun.VisibilityBasedAnimTickOption=0
+        gun:SetRenderInMainPass(false)
+        gun:SetRenderInDepthPass(false)
+        overlay:SetMaterial(display,gun:GetMaterial(1))
+        overlay:SetVisibility(gun:IsVisible(),false)
+        report('CHAMPION_WEAPON_APPLIED|skin='..skin..'|weapon='..weapons[skin])
+    end
+
+    local function watch(pc, skin)
+        if watchState and same_object(watchState.controller,pc) then return end
+        if watchState then restore(watchState) end
+        local state={controller=pc,world=pc:GetWorld()}
+        if not valid(state.world) then return end
+        watchState=state
+        local weapon=weapons[skin]
+        local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
+        local stock='SkeletalMesh '..prefix..'.SK_'..weapon..'_1p'
+        local function refresh()
+            assert(IsInGameThread()==true,'game_thread_required')
+            if not valid(pc) or not same_object(pc:GetWorld(),state.world) then
+                restore(state)
+                return false
+            end
+            local pawn=pc.Pawn
+            local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
+            local mesh=valid(gun) and gun.SkeletalMesh or nil
+            if not valid(mesh) or mesh:GetFullName()~=stock then
+                restore(state)
+            else
+                if not same_object(gun,state.gun) or not valid(state.overlay) then
+                    restore(state)
+                    apply(state,pawn,gun,skin)
+                end
+                local display=gun:GetMaterial(1)
+                if valid(display) and not same_object(state.overlay:GetMaterial(state.display),display) then
+                    state.overlay:SetMaterial(state.display,display)
+                end
+                local visible=gun:IsVisible() and gun.bHiddenInGame~=true
+                if state.overlay:IsVisible()~=visible then state.overlay:SetVisibility(visible,false) end
+            end
+            return true
+        end
+
+        local function nextFrame()
+            if watchState~=state then return end
+            local ok,keepWatching=pcall(refresh)
+            if ok and keepWatching then
+                ok,keepWatching=pcall(ExecuteInGameThreadAfterFrames,1,nextFrame)
+                if ok then return end
+            end
+            if not ok then
+                pcall(restore,state)
+                report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(keepWatching):sub(1,200))
+            end
+        end
+
+        local ok,why=pcall(function()
+            signature('/Script/Engine.Actor:AddComponentByClass',{{'Class','ClassProperty',0},{'bManualAttachment','BoolProperty',8},{'RelativeTransform','StructProperty',16},{'bDeferredFinish','BoolProperty',112},{'ReturnValue','ObjectProperty',120}})
+            signature('/Script/Engine.SceneComponent:K2_AttachToComponent',{{'Parent','ObjectProperty',0},{'SocketName','NameProperty',8},{'LocationRule','EnumProperty',16},{'RotationRule','EnumProperty',17},{'ScaleRule','EnumProperty',18},{'bWeldSimulatedBodies','BoolProperty',19},{'ReturnValue','BoolProperty',20}})
+            signature('/Script/Engine.SkeletalMeshComponent:SetSkeletalMeshAsset',{{'NewMesh','ObjectProperty',0}})
+            signature('/Script/Engine.SkinnedMeshComponent:SetLeaderPoseComponent',{{'NewLeaderBoneComponent','ObjectProperty',0},{'bForceUpdate','BoolProperty',8},{'bInFollowerShouldTickPose','BoolProperty',9}})
+            signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
+            signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetCollisionEnabled',{{'NewType','ByteProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetCastShadow',{{'NewCastShadow','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetOnlyOwnerSee',{{'bNewOnlyOwnerSee','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetRenderInMainPass',{{'bValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetRenderInDepthPass',{{'bValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetMaterial',{{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+            signature('/Script/Engine.ActorComponent:K2_DestroyComponent',{{'Object','ObjectProperty',0}})
+        end)
+        if not ok then
+            report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
+            return
+        end
+        nextFrame()
+    end
+    return {recognizes=function(skin) return weapons[skin]~=nil end,watch=watch}
+end)()
+
 local starterWeaponSkinChoice = nil -- Starter weapon skin
 
 local function client_tick(sys)
@@ -3761,7 +3900,10 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
-        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then starterWeaponSkin.prepare(starterWeaponSkinChoice) end
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice and
+           not championWeaponSkin.recognizes(starterWeaponSkinChoice) then
+            starterWeaponSkin.prepare(starterWeaponSkinChoice)
+        end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
@@ -3789,7 +3931,13 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
-    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
+    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then
+        if championWeaponSkin.recognizes(starterWeaponSkinChoice) then
+            championWeaponSkin.watch(pc,starterWeaponSkinChoice)
+        else
+            starterWeaponSkin.watch(pc,starterWeaponSkinChoice)
+        end
+    end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()

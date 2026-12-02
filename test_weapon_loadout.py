@@ -1,11 +1,14 @@
 """Verify that Starter weapon preferences use inventory supplied by the native game."""
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from client_entry import apply_weapon_loadout
-from player_profile import (load_weapon_loadout, staged_weapon_skin, validated_weapon_loadout,
+from player_profile import (CHAMPION_WEAPON_PACK, CHAMPION_WEAPON_SKINS, available_champion_weapon_skins,
+                            load_weapon_loadout, staged_weapon_skin, validated_weapon_loadout,
                             weapon_library_directories)
 
 
@@ -68,6 +71,42 @@ class WeaponLoadoutTest(unittest.TestCase):
                           dict(choice, skin='../../untrusted')):
             with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, 'requires the Light Spinfusor'):
                 validated_weapon_loadout(selection)
+
+    def test_champion_pack_is_detected_and_restored_only_when_all_files_verify(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            pack = root / 'library' / CHAMPION_WEAPON_PACK
+            game = root / 'game'
+            content = game / 'Topaz/Content'
+            content.mkdir(parents=True)
+            entries = []
+            for skin, (_, _, loadout, slot, item) in CHAMPION_WEAPON_SKINS.items():
+                mesh = pack / skin / 'SK_Champion.uasset'
+                mesh.parent.mkdir(parents=True)
+                data = skin.encode()
+                mesh.write_bytes(data)
+                entries.append([mesh.relative_to(pack).as_posix(), hashlib.sha256(data).hexdigest()])
+                choice = {'loadout': loadout, 'slots': {str(slot): item}, 'skin': skin}
+                self.assertEqual(validated_weapon_loadout(choice), choice)
+                with self.assertRaisesRegex(ValueError, 'requires'):
+                    validated_weapon_loadout(dict(choice, slots={str(slot): item + 1}))
+            digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
+            library = pack.parent
+            self.assertEqual(available_champion_weapon_skins(library), {})
+            with patch('player_profile.CHAMPION_WEAPON_PACK_SHA256', {digest}):
+                self.assertEqual(available_champion_weapon_skins(library), CHAMPION_WEAPON_SKINS)
+                with staged_weapon_skin(library, game, 'SlalomGold'):
+                    self.assertEqual(
+                        (content / 'Community' / CHAMPION_WEAPON_PACK / 'SlalomGold/SK_Champion.uasset').read_bytes(),
+                        b'SlalomGold',
+                    )
+                self.assertFalse((content / 'Community').exists())
+                mesh.write_bytes(b'tampered')
+                self.assertEqual(available_champion_weapon_skins(library), {})
+                with self.assertRaisesRegex(ValueError, 'verified'):
+                    with staged_weapon_skin(library, game, 'SlalomGold'):
+                        self.fail('An invalid cook was staged.')
+                self.assertFalse((content / 'Community').exists())
 
     def test_skin_reapplies_after_native_equip_and_rolls_back_failed_binding(self):
         from lupa import LuaRuntime
@@ -177,6 +216,89 @@ class WeaponLoadoutTest(unittest.TestCase):
                 lua = LuaRuntime()
                 lua.globals().rejectChamber = reject_chamber
                 lua.execute(setup + binding + check)
+
+    def test_champion_overlay_keeps_retail_gun_and_restores_it_on_switch(self):
+        from lupa.lua54 import LuaRuntime
+
+        script = (Path(__file__).resolve().parent / 'lua/client.lua').read_text(encoding='utf-8')
+        start = script.index('local championWeaponSkin =')
+        end = script.index('local starterWeaponSkinChoice =', start)
+        fixture = '''
+            local function valid(value) return type(value)=='table' end
+            local function same_object(a,b) return a==b end
+            local function signature(...) end
+            local function FName(name) return name end
+            local function StaticFindObject(path) return {} end
+            local function IsInGameThread() return true end
+            local queued
+            local function ExecuteInGameThreadAfterFrames(_,fn) queued=fn end
+            local log={}
+            local function report(message) table.insert(log,message) end
+            local function mesh(name)
+                return {GetFullName=function() return 'SkeletalMesh '..name end}
+            end
+            local library = {
+                LoadAsset_Blocking=function(_, path) return mesh(path) end,
+                Conv_SoftObjPathToSoftObjRef=function(_, path) return path end,
+                MakeSoftObjectPath=function(_, path) return path end,
+            }
+            local function loaded(...) return library end
+        '''
+        verify = '''
+            local weapon, skin, matching = ...
+            local world = {}
+            local pawn={bInitialized=true}
+            local stockMesh=mesh('/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p.SK_'..weapon..'_1p')
+            local stockDisplay={}
+            local gun={
+                SkeletalMesh=stockMesh, bRenderInMainPass=true, bRenderInDepthPass=true,
+                VisibilityBasedAnimTickOption=1,
+                GetMaterial=function(_,i) assert(i==1); return stockDisplay end,
+                GetBoneIndex=function(_,name) return matching and 0 or -1 end,
+                IsVisible=function() return true end,
+                SetRenderInMainPass=function(self,value) self.bRenderInMainPass=value end,
+                SetRenderInDepthPass=function(self,value) self.bRenderInDepthPass=value end,
+            }
+            local overlay={
+                GetOwner=function() return pawn end,
+                SetCollisionEnabled=function(_,value) assert(value==0) end,
+                SetCastShadow=function(_,value) assert(value==false) end,
+                SetOnlyOwnerSee=function(_,value) assert(value==true) end,
+                GetMaterialIndex=function() return 3 end,
+                SetSkeletalMeshAsset=function(self,value) self.SkeletalMesh=value end,
+                SetLeaderPoseComponent=function(_,leader) assert(leader==gun) end,
+                K2_AttachToComponent=function(_,parent) return parent==gun end,
+                SetVisibility=function(self,value) self.visible=value end,
+                IsVisible=function(self) return self.visible end,
+                SetMaterial=function(self,slot,value) assert(slot==3);self.display=value end,
+                GetMaterial=function(self) return self.display end,
+                GetNumBones=function() return 1 end,
+                GetBoneName=function() return 'R_WEP_root' end,
+                K2_DestroyComponent=function(self) self.destroyed=true end,
+            }
+            pawn.FP_Gun=gun
+            pawn.AddComponentByClass=function() return overlay end
+            championWeaponSkin.watch({Pawn=pawn,GetWorld=function() return world end},skin)
+            if not matching then
+                assert(overlay.destroyed and gun.bRenderInMainPass and not queued)
+                return log[1]
+            end
+            assert(overlay.visible and not gun.bRenderInMainPass and not gun.bRenderInDepthPass)
+            assert(overlay.display==stockDisplay and gun.SkeletalMesh==stockMesh)
+            gun.SkeletalMesh=mesh('/OtherWeapon')
+            queued()
+            assert(overlay.destroyed and gun.bRenderInMainPass and gun.bRenderInDepthPass)
+            assert(gun.VisibilityBasedAnimTickOption==1)
+            return log[1]
+        '''
+        runtime = LuaRuntime()
+        for weapon, skin in [('LightSpinfusor', 'EmeraldDisc'), ('Thumper', 'SlalomGold'),
+                             ('MortarLauncher', 'OrbitalStrike')]:
+            with self.subTest(skin=skin):
+                self.assertEqual(runtime.execute(fixture + script[start:end] + verify, weapon, skin, True),
+                                 f'CHAMPION_WEAPON_APPLIED|skin={skin}|weapon={weapon}')
+                self.assertIn('champion_weapon_skeleton_mismatch',
+                              runtime.execute(fixture + script[start:end] + verify, weapon, skin, False))
 
     def test_unverified_skin_pack_never_mounts_in_the_prepared_game(self):
         with TemporaryDirectory() as temporary:
