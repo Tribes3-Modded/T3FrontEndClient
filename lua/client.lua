@@ -32,6 +32,22 @@ local function signature(path,fields)
         assert(p:GetFullName()==field[2].." "..path..":"..field[1] and p:GetOffset_Internal()==field[3],"function_parameter_changed="..path)
     end);assert(n==#fields,"parameter_count_changed="..path)
 end
+local function load_community_asset(path)
+    local asset,registered=LoadAsset(path)
+    if valid(asset) or registered~=false then return asset end
+    local package=path:match('^(/Game/Community/[A-Za-z0-9_/-]+)%.[A-Za-z0-9_]+$')
+    if not package then return end
+    local helpers=loaded('/Script/AssetRegistry.Default__AssetRegistryHelpers',
+                         'AssetRegistryHelpers /Script/AssetRegistry.Default__AssetRegistryHelpers')
+    signature('/Script/AssetRegistry.AssetRegistryHelpers:GetAssetRegistry',
+              {{'ReturnValue','InterfaceProperty',0}})
+    signature('/Script/AssetRegistry.AssetRegistry:ScanFilesSynchronous',
+              {{'InFilePaths','ArrayProperty',0},{'bForceRescan','BoolProperty',16}})
+    local registry=helpers:GetAssetRegistry()
+    assert(valid(registry),'community_asset_registry_required')
+    registry:ScanFilesSynchronous({package..'.uasset'},false)
+    return LoadAsset(path)
+end
 local function scope()
     assert(IsInGameThread()==true,"game_thread_required")
     local sys=loaded("/Script/Engine.Default__KismetSystemLibrary","KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary")
@@ -186,7 +202,8 @@ local configure_base_lighting=(function()
   end
  end
 end)()
-local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({valid=valid,report=report,descriptors=mapDefinitions,signature=signature})
+local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({
+    valid=valid,report=report,descriptors=mapDefinitions,signature=signature,load_asset=load_community_asset})
 local configure_draft_interior_lighting=(function()
  local current
  local generatorClass='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -2812,10 +2829,59 @@ local releaseRadarRuntimeFactory=(function()
 -- Normal network clients only. Actual remote world owns map selection.
 return function(env)
  local valid,report,scope=assert(env.valid),assert(env.report),assert(env.scope)
- local descriptors=assert(env.map_descriptors);local service,power,identity;local retired={}
+ local descriptors=assert(env.map_descriptors);local service,power,turrets,identity;local retired={}
  local captureBounds=assert(env.capture_bounds_factory)(env)
  local guard=assert(env.guard_factory)(env)
  local nativeSettings=assert(env.world_settings_guard_factory)(env)
+ local function draft_turret_recovery(descriptor,pc,world)
+  local expected=descriptor.turrets_per_team
+  if not expected or descriptor.hide_minimap or not descriptor.name:match('^DraftT2%d%d%d$') then return end
+  local bindPath='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets'
+  local turretClass='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
+  local attempted={}
+  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+  return function()
+   local ps=pc.PlayerState
+   if not valid(ps) or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
+   local pending={}
+   for _,widget in ipairs(FindAllOf('UI_Game_Map_C') or {}) do
+    if valid(widget) and same(widget:GetWorld(),world) and same(widget:GetOwningPlayer(),pc)
+       and type(widget.MapScale)=='number' and widget.MapScale>0 and widget.MapScale<math.huge then
+     local key=widget:GetAddress()
+     local canvas=widget.Turrets
+     if not attempted[key] and valid(canvas) and canvas:GetChildrenCount()==0 then
+      pending[#pending+1]={widget=widget,canvas=canvas,key=key}
+     end
+    end
+   end
+   if #pending==0 then return end
+   local teams,seen={0,0},{}
+   for _,actor in ipairs(FindAllOf('BP_Topaz_BaseTurret_C') or {}) do
+    if valid(actor) and same(actor:GetWorld(),world) then
+     local key=actor:GetAddress()
+     if not seen[key] then
+      seen[key]=true
+      if actor:GetClass():GetFullName()~=turretClass then return end
+      local team=actor:GetTeamId()
+      if team~=1 and team~=2 then return end
+      teams[team]=teams[team]+1
+     end
+    end
+   end
+   if teams[1]~=expected or teams[2]~=expected then return end
+   local binder=StaticFindObject(bindPath)
+   if not valid(binder) or binder:GetFullName()~='Function '..bindPath then return end
+   for _,entry in ipairs(pending) do
+    -- The stock Blueprint owns widget creation, position and team colour.
+    -- Calling it on an already populated canvas can add duplicate icons.
+    attempted[entry.key]=true
+    entry.widget:BindTurrets()
+    local actual=entry.canvas:GetChildrenCount()
+    local event=actual==2*expected and 'DRAFT_MINIMAP_TURRETS_BOUND' or 'DRAFT_MINIMAP_TURRETS_INCOMPLETE'
+    report(event..'|map='..descriptor.name..'|expected='..(2*expected)..'|actual='..tostring(actual))
+   end
+  end
+ end
  local runtime={}
  function runtime.tick(pc,gs)
   scope();guard(pc,gs)
@@ -2824,7 +2890,7 @@ return function(env)
   if identity~=key then
    if power then power.retire();power=nil end
    if service then service.retire('remote_world_changed');retired[#retired+1]=service end
-   service=nil;identity=key
+   service=nil;turrets=nil;identity=key
    local selected
    for _,descriptor in pairs(descriptors) do
     if community_radar_group(descriptor) and name:find(descriptor.world,1,true) then
@@ -2838,6 +2904,7 @@ return function(env)
    e.capture_bounds=captureBounds
    power=releaseRadarPowerFactory(e)
    service=assert(env.helper_factory)(e)
+   turrets=draft_turret_recovery(selected,pc,world)
   end
   if power then
    local ok,why=pcall(power.tick,gs)
@@ -2848,7 +2915,16 @@ return function(env)
   end
   if not service then return true end
   local ok,result=pcall(service.tick,pc,gs)
-  if ok then return result end
+  if ok then
+   if result and turrets then
+    local bound,why=pcall(turrets)
+    if not bound then
+     report('DRAFT_MINIMAP_TURRETS_ERROR|'..tostring(why):sub(1,400))
+     turrets=nil
+    end
+   end
+   return result
+  end
   report('BASE_RADAR_CLIENT_ERROR|'..tostring(result):sub(1,500))
   service.retire('capture_failed');retired[#retired+1]=service;service=nil
   return false
@@ -3144,21 +3220,7 @@ local update_match_music=(function()
     end
 
     local function native_candidate(spec)
-        local asset, registered=LoadAsset(spec.asset)
-        if not valid(asset) and registered==false then
-            local package=assert(spec.asset:match('^(/Game/Community/[A-Za-z0-9_/-]+)%.[A-Za-z0-9_]+$'),
-                                 'soundtrack_package_path_required')
-            local helpers=loaded('/Script/AssetRegistry.Default__AssetRegistryHelpers',
-                                 'AssetRegistryHelpers /Script/AssetRegistry.Default__AssetRegistryHelpers')
-            signature('/Script/AssetRegistry.AssetRegistryHelpers:GetAssetRegistry',
-                      {{'ReturnValue','InterfaceProperty',0}})
-            signature('/Script/AssetRegistry.AssetRegistry:ScanFilesSynchronous',
-                      {{'InFilePaths','ArrayProperty',0},{'bForceRescan','BoolProperty',16}})
-            local registry=helpers:GetAssetRegistry()
-            assert(valid(registry),'soundtrack_registry_required')
-            registry:ScanFilesSynchronous({package..'.uasset'},false)
-            asset=LoadAsset(spec.asset)
-        end
+        local asset=load_community_asset(spec.asset)
         assert(valid(asset),'soundtrack_asset_unavailable')
         local kind,path=asset:GetFullName():match('^(%S+) (.+)$')
         assert((kind=='SoundWave' or kind=='SoundCue') and path==spec.asset,'soundtrack_asset_identity')
@@ -3477,6 +3539,186 @@ local configure_stock_clouds=(function()
     end
 end)()
 
+local starterWeaponLoadout = (function()
+    local choice = nil -- Starter weapon loadout
+    if not choice then return nil end
+
+    return function(plc, loadouts)
+        local present = false
+        loadouts:ForEach(function(_, row)
+            if row:get().LoadoutId == choice.loadout then present = true end
+        end)
+        if not present then
+            report('STARTER_WEAPON_UNAVAILABLE|loadout='..choice.loadout)
+            return false
+        end
+        signature('/Script/Valhalla.PlayerLoadoutComponent:RequestLoadoutItem',
+            {{'LoadoutId','IntProperty',0},{'EquipSlot','StructProperty',4},{'InventoryItem','StructProperty',16}})
+        signature('/Script/Valhalla.PlayerLoadoutComponent:RequestLoadout',{{'LoadoutId','IntProperty',0}})
+        local selections = {}
+        for index=1,3 do
+            local itemId = choice.slots[tostring(index)]
+            if itemId then
+                local slot = {TagName=FName('EquipSlot.WeaponSlot.'..index)}
+                local options = {}
+                plc:GetLoadoutEquipSlotItems(choice.loadout,slot,options)
+                if #options > 64 then return false end
+                for _, option in ipairs(options) do
+                    local item = option:get()
+                    if item.ItemId == itemId then
+                        selections[#selections+1] = {slot=slot,item=item,index=index}
+                        break
+                    end
+                end
+                if #selections == 0 or selections[#selections].index ~= index then
+                    report('STARTER_WEAPON_UNAVAILABLE|loadout='..choice.loadout..'|slot='..index)
+                end
+            end
+        end
+        if #selections == 0 then return false end
+        for _,selection in ipairs(selections) do
+            plc:RequestLoadoutItem(choice.loadout,selection.slot,selection.item)
+            report('STARTER_WEAPON_REQUESTED|loadout='..choice.loadout..'|slot='..selection.index..
+                '|item='..selection.item.ItemId)
+        end
+        plc:RequestLoadout(choice.loadout)
+        return true
+    end
+end)()
+
+
+local starterWeaponSkin=(function()
+    local skinPath='/Game/Community/WeaponSkinsLocal/'
+    local appearancePath='/Game/Topaz/Abilities/Weapons/LightSpinfusor/AV_Topaz_LightSpinfusor.AV_Topaz_LightSpinfusor'
+    local light='SkeletalMesh /Game/Weapons/LightSpinfusor/1p/SK_LightSpinfusor_1p.SK_LightSpinfusor_1p'
+    local partNames={[0]='MI_Body',[2]='MI_Chamber'}
+    local slots={0,2}
+    local appearance, materials, activeWatch, failed
+
+    local function fail(why)
+        failed=true
+        report('WEAPON_SKIN_UNAVAILABLE|'..tostring(why):sub(1,200))
+    end
+
+    local function configure(skin)
+        local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                         'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+        local function soft(path)
+            return lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path))
+        end
+        local av=StaticFindObject(appearancePath)
+        if not valid(av) then av=lib:LoadAsset_Blocking(soft(appearancePath)) end
+        assert(valid(av) and av:GetFullName()=='ValDeviceAudioVisual '..appearancePath,
+               'weapon_skin_appearance_unavailable')
+        signature('/Script/Valhalla.ValAbilityAudioVisual:GetMaterialOverride1P',
+                  {{'Index','IntProperty',0},{'ReturnValue','ObjectProperty',8}})
+        local overrides=av.MaterialOverrides1P
+        assert(overrides:GetArrayNum()==3,'weapon_skin_slot_layout_changed')
+        local loadedMaterials, references, originals = {}, {}, {}
+        for _,index in ipairs(slots) do
+            local part=partNames[index]
+            local path=skinPath..skin..'/'..part..'.'..part
+            local reference=soft(path)
+            local material=lib:LoadAsset_Blocking(reference)
+            assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..path,
+                   'weapon_skin_material_unavailable')
+            loadedMaterials[index],references[index],originals[index]=material,reference,overrides[index+1]
+        end
+
+        -- Equip uses these overrides when it rebuilds the first-person materials.
+        local ok,why=pcall(function()
+            for _,index in ipairs(slots) do overrides[index+1]=references[index] end
+            for _,index in ipairs(slots) do
+                assert(same_object(av:GetMaterialOverride1P(index),loadedMaterials[index]),
+                       'weapon_skin_readback_failed')
+            end
+        end)
+        if not ok then
+            for _,index in ipairs(slots) do
+                pcall(function() overrides[index+1]=originals[index] end)
+            end
+            error(why)
+        end
+        appearance,materials=av,loadedMaterials
+        report('WEAPON_SKIN_BOUND|skin='..skin..'|appearance=LightSpinfusor')
+    end
+
+    local function prepare(skin)
+        if failed or (valid(appearance) and valid(materials[0]) and valid(materials[2])) then return end
+        local ok,why=pcall(configure,skin)
+        if not ok then fail(why) end
+    end
+
+    local function watch(pc, skin)
+        prepare(skin)
+        if failed or (activeWatch and same_object(activeWatch.controller,pc)) then return end
+        local watchState={controller=pc,world=pc:GetWorld()}
+        if not valid(watchState.world) then return end
+        local function refresh()
+            assert(IsInGameThread()==true,'game_thread_required')
+            if not valid(pc) or not same_object(pc:GetWorld(),watchState.world) then return false end
+            if not valid(materials[0]) or not valid(materials[2]) then return false end
+            local pawn=pc.Pawn
+            local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
+            local mesh=valid(gun) and gun.SkeletalMesh or nil
+            if not valid(mesh) then return true end
+            if not same_object(watchState.mesh,mesh) then
+                watchState.mesh=mesh
+                watchState.isLight=mesh:GetFullName()==light
+            end
+            if not watchState.isLight then
+                if same_object(watchState.paintedGun,gun) then
+                    local count=gun:GetNumMaterials()
+                    for _,index in ipairs(slots) do
+                        if index<count and same_object(gun:GetMaterial(index),materials[index]) then
+                            gun:SetMaterial(index,nil)
+                        end
+                    end
+                end
+                watchState.paintedGun=nil
+                return true
+            end
+
+            -- Native equip can replace the body independently of the appearance asset.
+            -- Keep its dynamic chamber when the parent already has the selected finish.
+            assert(gun:GetNumMaterials()==3,'weapon_skin_slot_layout_changed')
+            local changed=false
+            for _,index in ipairs(slots) do
+                local current=gun:GetMaterial(index)
+                if not same_object(current,materials[index]) and
+                   not (valid(current) and same_object(current.Parent,materials[index])) then
+                    gun:SetMaterial(index,materials[index])
+                    assert(same_object(gun:GetMaterial(index),materials[index]),'weapon_skin_readback_failed')
+                    watchState.paintedGun=gun
+                    changed=true
+                end
+            end
+            if changed then report('WEAPON_SKIN_APPLIED|skin='..skin..'|mesh=FP_Gun') end
+            return true
+        end
+
+        local function nextFrame()
+            if failed or activeWatch~=watchState then return end
+            local ok,keepWatching=pcall(refresh)
+            if ok and keepWatching then
+                ok,keepWatching=pcall(ExecuteInGameThreadAfterFrames,1,nextFrame)
+                if ok then return end
+            end
+            activeWatch=nil
+            if not ok then fail(keepWatching) end
+        end
+        local ok,why=pcall(signature,'/Script/Engine.PrimitiveComponent:SetMaterial',
+                          {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+        if not ok then fail(why);return end
+        activeWatch=watchState
+        nextFrame()
+    end
+
+    return {prepare=prepare,watch=watch}
+end)()
+
+local starterWeaponSkinChoice = nil -- Starter weapon skin
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -3494,6 +3736,7 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then starterWeaponSkin.prepare(starterWeaponSkinChoice) end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
@@ -3521,6 +3764,7 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
+    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()
@@ -3568,6 +3812,22 @@ local function client_tick(sys)
     if observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
     local r=player_record(pc,ps)
+    if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
+        local ok,applied=pcall(function()
+            if not plc:IsComponentReady() then return false end
+            local options=plc.r_PlayerLoadouts
+            local count=options:GetArrayNum()
+            if count==0 then return false end
+            r.starterWeaponAttempted=true
+            return count<=64 and starterWeaponLoadout(plc,options)
+        end)
+        if ok and applied then
+            r.selectionAttempted=true
+        elseif not ok then
+            r.starterWeaponAttempted=true
+            report('STARTER_WEAPON_ERROR|'..tostring(applied):sub(1,240))
+        end
+    end
     if pawnReady then
         observe_markers(pc,ps,gs)
         releaseRadarRuntime.tick(pc,gs)

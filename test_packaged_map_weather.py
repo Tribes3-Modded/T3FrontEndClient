@@ -187,7 +187,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         self.definitions[draft.id] = draft
         source = f'''return setmetatable({{editor_layout={{format=1,map_id={draft.id!r},
           package={draft.package!r},world={(draft.package+'.'+draft.level+':')!r},
-          layout={{radars_per_team=1, powered_interiors={{{{actor="Room"}}}},
+          layout={{radars_per_team=1, turrets_per_team=2, powered_interiors={{{{actor="Room"}}}},
                 power_groups={{T2Group1={{mode="generators"}}}}, entries={{{{role="generator"}}}}}} }} }},
           {{__call=function() return nil end}})'''
         row = self.add_adapter(source, draft)
@@ -196,6 +196,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         self.assertEqual(data.interior_power.interiors[1].actor, 'Room')
         self.assertEqual(data.interior_power.groups.T2Group1.mode, 'generators')
         self.assertEqual(data.radars_per_team, 1)
+        self.assertEqual(data.turrets_per_team, 2)
 
     def test_downloaded_objectives_override_bundled_and_signed_runtime_is_independent(self):
         module = (ROOT / 'lua/weather.lua').read_bytes()

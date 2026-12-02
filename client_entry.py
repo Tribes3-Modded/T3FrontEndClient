@@ -59,7 +59,7 @@ def weather_runtime_path(root, run, package):
         return root / 'lua/weather.lua'
     return root / 'lua/snowblind_weather.lua'
 
-SOUND_SETS = ('T1', 'T2', 'TV', 'TA', 'T3', 'CW')
+SOUND_SETS = ('T1', 'T2', 'TV', 'TA', 'T3', 'PR', 'CW')
 PACK_EVENT_ID = re.compile(r'(?:liquid|armor|weapon|explosion|powered|vehicle|flag|ui|vox|music)(\.[a-z0-9_]+){1,6}')
 PACK_ASSET = re.compile(r'/Game/Community(?:/[A-Za-z0-9_-]+)+/([A-Za-z0-9_]+)(?:[.]([A-Za-z0-9_]+))?')
 SOURCE_SOUND_EVENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,255}')
@@ -131,7 +131,7 @@ def pack_event_sound(graph):
         return {'choices': choices}
 
 
-def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None):
+def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None):
     from hashlib import sha256
 
     row = files.get(path)
@@ -149,7 +149,9 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None):
     if (not isinstance(document, dict) or type(document.get('format')) is not int
             or document['format'] != 1 or document.get('kind') != kind or document.get('set') not in SOUND_SETS
             or (sound_set is not None and sound_set != document['set'])
-            or (map_id is not None and document.get('map_id') != map_id)):
+            or (map_id is not None and document.get('map_id') != map_id)
+            or (pack_type is not None and (document.get('pack_type') != pack_type
+                                           or document.get('pack') != f'{sound_set}-{pack_type}'))):
         raise ValueError(f'Invalid sound descriptor identity: {path}')
     event_rows, binding_rows = document.get('events', []), document.get('bindings', {})
     if not isinstance(event_rows, list) or not isinstance(binding_rows, dict):
@@ -164,6 +166,10 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None):
                 events[event_id] = cue
     for event_id in sorted(binding_rows):
         if not PACK_EVENT_ID.fullmatch(event_id):
+            continue
+        category = event_id.split('.', 1)[0]
+        if ((pack_type == 'ENV' and category in ('music', 'vox'))
+                or (pack_type == 'MUS' and category != 'music')):
             continue
         binding = binding_rows[event_id]
         if not isinstance(binding, dict) or len(binding.keys() & {'asset', 'assets', 'event'}) != 1:
@@ -239,6 +245,21 @@ def pack_lua(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def apply_weapon_loadout(template, choice):
+    from player_profile import validated_weapon_loadout
+    marker = 'local choice = nil -- Starter weapon loadout'
+    if template.count(marker) != 1:
+        raise ValueError('This build cannot apply the Starter weapon loadout.')
+    choice = validated_weapon_loadout(choice)
+    skin = choice.pop('skin', None)
+    if skin:
+        skin_marker = 'local starterWeaponSkinChoice = nil -- Starter weapon skin'
+        if template.count(skin_marker) != 1:
+            raise ValueError('This build cannot apply the Starter weapon skin.')
+        template = template.replace(skin_marker, 'local starterWeaponSkinChoice = ' + pack_lua(skin))
+    return template.replace(marker, 'local choice = ' + pack_lua(choice))
+
+
 def verified_sound_packs(root, files, definitions):
     def optional(path, kind, **identity):
         try:
@@ -249,8 +270,12 @@ def verified_sound_packs(root, files, definitions):
 
     packs, overrides = {}, {}
     for name in SOUND_SETS:
-        if pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name):
-            packs[name] = pack
+        paths = {kind: f'sound-packs/{name}-{kind}/pack.json' for kind in ('ENV', 'MUS')}
+        if any(path in files for path in paths.values()):
+            packs[name] = {kind: pack for kind, path in paths.items()
+                           if (pack := optional(path, 'pack', sound_set=name, pack_type=kind))}
+        elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name):
+            packs[name] = {'ENV': pack, 'MUS': pack}
     for definition in definitions:
         key = definition.id
         row = {}
@@ -391,7 +416,8 @@ local function music_route(music)
  local first=music.first
  assert(music.playlist=='t1' and type(first)=='number' and first%1==0 and first>=1 and first<=10,
         'map_music_contract')
- return 'playlist_t1_'..string.format('%d',first)
+ local playlist='playlist_t1_'..string.format('%d',first)
+ return playlist,playlist
 end
 
 local function pack_candidates(layers, event, variation)
@@ -439,23 +465,28 @@ local function apply_pack(id, authored)
  if not map or not row then return end
  local route,track=music_route(authored.music)
  local name=authored.sound_set
- local selected=type(name)=='string' and sound_catalog.packs[name]
- row.sound_set=selected and name or nil
- if not selected then
+ local selected=(type(name)=='string' and sound_catalog.packs[name]) or {}
+ local environmental,music=selected.ENV,selected.MUS
+ row.sound_set=environmental and name or nil
+ if not environmental and not music then
   local requested='none'
   if name~=nil then requested=type(name)=='string' and name:match('^[A-Z0-9][A-Z0-9]$') or 'invalid' end
   print('SOUND_SET_FALLBACK|map='..id..'|requested='..requested..'|used=retail_T3')
  end
  local override=map.override
- local layers={}
- if override then layers[#layers+1]={override,selected} end
- if selected then layers[#layers+1]={selected} end
- if #layers>0 then
-  row.resolve_sound=function(event, variation) return pack_candidates(layers,event,variation) end
+ local function layers_for(pack)
+  local layers={}
+  if override then layers[#layers+1]={override,pack} end
+  if pack then layers[#layers+1]={pack} end
+  return layers
+ end
+ local environmental_layers=layers_for(environmental)
+ if #environmental_layers>0 then
+  row.resolve_sound=function(event, variation) return pack_candidates(environmental_layers,event,variation) end
  end
  row.ambient_sounds=override and override.ambients
  row.music_route=route
- row.music_candidates=pack_candidates(layers,'music.match',track ~= 'music.match' and track)
+ row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
 end
 
 local function apply_weather(id,path)
@@ -475,7 +506,8 @@ local function apply_weather(id,path)
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
  elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
-     or (type(adapter.layout)=='table' and adapter.layout.radars_per_team~=nil)) then
+     or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
+         or (id:match('^DraftT2%d%d%d$') and adapter.layout.turrets_per_team~=nil)))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
          'weather_catalog_map_identity')
   authored=adapter
@@ -488,6 +520,10 @@ local function apply_weather(id,path)
  assert(hide==nil or hide==false or (hide==true and radars==0),'radar_catalog_hide_requires_no_radars')
  row.radars_per_team=radars
  row.hide_minimap=hide
+ if id:match('^DraftT2%d%d%d$') and type(layout)=='table' then
+  local count=layout.turrets_per_team
+  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+ end
  if authored.weather~=nil then
   assert(authored.weather==false or type(authored.weather)=='table','weather_catalog_config_required')
   row.weather=authored.weather or nil
@@ -533,6 +569,8 @@ def main():
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-library', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--match-id')
@@ -545,6 +583,13 @@ def main():
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--seconds', type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.weapon_loadout is not None:
+        from player_profile import validated_weapon_loadout
+        if args.spectate or args.prepare_only or args.check:
+            raise ValueError('A weapon loadout requires a player match.')
+        args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
+    if bool(args.weapon_library) != bool((args.weapon_loadout or {}).get('skin')):
+        raise ValueError('A weapon skin requires a selected local weapon library.')
     projectile_settings = {}
     if args.projectile_inheritance is not None:
         from community_transport import validated_projectile_settings
@@ -675,7 +720,17 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
-                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as audio:
+                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
+        weapon_loadout = dict(getattr(args, 'weapon_loadout', None) or {})
+        if 'skin' in weapon_loadout:
+            from player_profile import staged_weapon_skin
+            try:
+                resources.enter_context(staged_weapon_skin(args.weapon_library, game))
+            except (OSError, ValueError) as exc:
+                weapon_loadout.pop('skin')
+                print(f'Weapon skin unavailable. Using the stock finish. {exc}', flush=True)
+        if weapon_loadout:
+            template = apply_weapon_loadout(template, weapon_loadout)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
         print('CLIENT_PREPARATION_CONSUMED|fileCopyBytes=0|bulkHashBytes=0', flush=True)
@@ -722,7 +777,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if soundtrack_player is None and any(row['path']=='map_soundtracks.py' for row in package['files']):
                 from map_soundtracks import soundtrack_player
             if soundtrack_player is not None:
-                routes = audio.enter_context(soundtrack_player(
+                routes = resources.enter_context(soundtrack_player(
                     ROOT, run, package, enabled=enabled, workspace=workspace))
                 if routes:
                     keys = ','.join(f'[{json.dumps(name)}]=true' for name in routes)

@@ -343,7 +343,8 @@ local function splash_tier(profile,speed,direction)
     return 'easy'
 end
 
-local function asset_loader(valid,report)
+local function asset_loader(valid,report,load_asset)
+    load_asset=load_asset or LoadAsset
     local unavailable={}
     return function(path, expected)
         if not path then return end
@@ -353,7 +354,7 @@ local function asset_loader(valid,report)
         if not valid(class) then return end
         local asset=StaticFindObject(path)
         if not valid(asset) then
-            local ok,loaded=pcall(LoadAsset,path)
+            local ok,loaded=pcall(load_asset,path)
             asset=ok and loaded or nil
         end
         if valid(asset) and asset:IsA(class) then return asset end
@@ -509,7 +510,7 @@ end
 local function factory(env)
     local valid, report = env.valid, env.report
     local current_world
-    local load=asset_loader(valid,report)
+    local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
     local ambient_failed=false

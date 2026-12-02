@@ -20,7 +20,7 @@ MAPS = (
 
 
 FIXTURE = '''
-local f={captures={},radars={},managers={},meshes={},requests=0,spawns=0,reports={}}
+local f={captures={},radars={},turrets={},managers={},meshes={},requests=0,spawns=0,reports={}}
 local next_address=0
 local function object(name)
     local actor={}
@@ -93,6 +93,13 @@ function StaticFindObject(path)
         end
     end
 end
+local stored_find=StaticFindObject
+function StaticFindObject(path)
+    if path=='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets' then
+        return object('Function '..path)
+    end
+    return stored_find(path)
+end
 local widget=object('UI_Game_Map');widget.world=world
 widget.visibility=0
 function widget:GetVisibility() return self.visibility end
@@ -149,6 +156,27 @@ function widget:UpdateSublevel()
     self.CachedMapScale=size>0 and 1024/size or 0;self.MapScale=self.CachedMapScale
 end
 function widget:BindRadarSensors() self.RadarSensors.children=#f.radars;f.binds=(f.binds or 0)+1 end
+widget.Turrets={children=0,GetChildrenCount=widget.RadarSensors.GetChildrenCount}
+function widget:BindTurrets()
+    for _,actor in ipairs(f.turrets) do
+        if actor.world==world then
+            assert(actor.team==1 or actor.team==2)
+            self.Turrets.children=self.Turrets.children+1
+        end
+    end
+    f.turret_binds=(f.turret_binds or 0)+1
+end
+function f.add_turret(team, elsewhere)
+    local actor=object('Base turret')
+    actor.world=elsewhere and foreign or world
+    actor.team=team
+    function actor:GetTeamId()return self.team end
+    function actor:GetClass()
+        return object('BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C')
+    end
+    f.turrets[#f.turrets+1]=actor
+    return actor
+end
 function widget:BindMinimap() assert(gs:GetMinimapManager());f.data_binds=(f.data_binds or 0)+1 end
 function widget:OnMinimapData() f.data_rows=gs:GetMinimapManager().r_MinimapPlayers:GetArrayNum() end
 local foreignWidget=object('Foreign map widget');foreignWidget.world=foreign
@@ -161,7 +189,7 @@ local teams={}
 local radarPost
 function FindAllOf(klass)
     return ({BP_MinimapCapture_C=f.captures,StaticMeshActor=f.meshes,UI_Game_Map_C={widget,foreignWidget,otherPlayerWidget},
-        BP_Objective_RadarSensor_C=f.radars,TeamState=teams,ValMinimapManager=f.managers})[klass]
+        BP_Objective_RadarSensor_C=f.radars,BP_Topaz_BaseTurret_C=f.turrets,TeamState=teams,ValMinimapManager=f.managers})[klass]
 end
 function RegisterHook(path,_,post)
     assert(path=='/Script/Topaz.TopRadarSensor:SetRadarStatus' and not radarPost)
@@ -248,7 +276,8 @@ return f
 
 
 class RadarProjectionTest(unittest.TestCase):
-    def fixture(self, map_id, group, level, size, *, retail=False, radar_count=None, hide=False, minimap=None):
+    def fixture(self, map_id, group, level, size, *, retail=False, radar_count=None, turret_count=None,
+                hide=False, minimap=None):
         lua = LuaRuntime()
         if retail:
             package = f'/Game/Maps/Active/{group}/{level}'
@@ -263,6 +292,7 @@ class RadarProjectionTest(unittest.TestCase):
             self.assertTrue(row.native)
             self.assertIsNone(row.assembly_asset)
         row.radars_per_team = radar_count
+        row.turrets_per_team = turret_count
         row.hide_minimap = hide
         if minimap:
             row.minimap = lua.execute("return " + minimap)
@@ -418,6 +448,50 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertTrue(f.retire())
         f.deactivate_sensor(1, False)
         self.assertTrue(f.teams[1].r_bIsRadarOnline)
+
+    def test_draft_turret_canvas_recovers_after_team_replication(self):
+        f = self.fixture('DraftT2001', 'DraftT2001', 'Arena_DraftT2001_P', 172000, turret_count=1)
+        f.add_radars()
+        self.assertTrue(f.tick())
+        f.add_turret(1)
+        f.add_turret(2, True)
+        self.assertTrue(f.tick())
+        self.assertEqual(f.widget.Turrets.children, 0)
+        late = f.add_turret(0)
+        self.assertTrue(f.tick())
+        self.assertEqual(f.widget.Turrets.children, 0)
+        late.team = 2
+        self.assertTrue(f.tick())
+        self.assertTrue(f.tick())
+        self.assertTrue(f.tick())
+        self.assertEqual((f.widget.Turrets.children, f.turret_binds), (2, 1))
+        self.assertEqual((f.widget.RadarSensors.children, f.binds), (2, 1))
+
+    def test_turret_recovery_preserves_existing_retail_and_draft_canvases(self):
+        for retail in (True, False):
+            with self.subTest(retail=retail):
+                f = self.fixture('DraftT2001', 'DraftT2001', 'Arena_DraftT2001_P', 172000,
+                                 retail=retail, turret_count=1)
+                f.add_turret(1)
+                f.add_turret(2)
+                f.widget.Turrets.children = 0 if retail else 2
+                self.assertTrue(f.tick())
+                self.assertTrue(f.tick())
+                self.assertIsNone(f.turret_binds)
+                self.assertEqual(f.widget.Turrets.children, 0 if retail else 2)
+
+    def test_draft_turret_recovery_uses_an_initialized_native_capture(self):
+        f = self.fixture('DraftT2001', 'DraftT2001', 'Arena_DraftT2001_P', 172000, turret_count=1)
+        f.add_map_capture()
+        f.add_turret(1)
+        f.add_turret(2)
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.turret_binds)  # No native projection scale yet.
+        f.widget.MapScale = 1024 / 172000
+        self.assertTrue(f.tick())
+        self.assertTrue(f.tick())
+        self.assertEqual((f.widget.Turrets.children, f.turret_binds), (2, 1))
+        self.assertEqual((f.requests, f.spawns), (0, 0))
 
     def test_no_radar_map_keeps_the_minimap_by_default(self):
         f = self.fixture(*MAPS[-1], radar_count=0)

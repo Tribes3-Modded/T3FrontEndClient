@@ -1,0 +1,213 @@
+"""Verify that Starter weapon preferences use inventory supplied by the native game."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from client_entry import apply_weapon_loadout
+from player_profile import load_weapon_loadout, staged_weapon_skin, validated_weapon_loadout
+
+
+class WeaponLoadoutTest(unittest.TestCase):
+    def test_profile_loads_only_the_bounded_native_loadout(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'weapons.json'
+            options = {'loadout': 531, 'slots': {'1': 380, '3': 32}}
+            path.write_text(json.dumps(options), encoding='utf-8')
+            self.assertEqual(load_weapon_loadout(path), options)
+            for invalid in [
+                {'loadout': True, 'slots': {'1': 10}},
+                {'loadout': 1, 'slots': {'4': 10}},
+                {'loadout': 1, 'slots': {'2': 'unsafe'}},
+                {'loadout': 1, 'slots': {}},
+            ]:
+                with self.assertRaisesRegex(ValueError, 'Invalid weapon loadout'):
+                    validated_weapon_loadout(invalid)
+            path.write_bytes(b'{'*1025)
+            self.assertEqual(load_weapon_loadout(path), {})
+
+    def test_skin_is_bound_only_to_the_native_light_spinfusor(self):
+        source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf8')
+        choice = {'loadout': 527, 'slots': {'1': 1}, 'skin': 'PandaMonium_Gilded_Fang'}
+        self.assertEqual(validated_weapon_loadout(choice), choice)
+        bound = apply_weapon_loadout(source, choice)
+        self.assertIn('local starterWeaponSkinChoice = "PandaMonium_Gilded_Fang"', bound)
+        self.assertIn('local choice = {["loadout"]=527,["slots"]={["1"]=1}}', bound)
+        for skin in ('PandaMonium_Gilded_Fang_Night_Finish', 'Glem_Red_Vanguard'):
+            with self.subTest(skin=skin):
+                self.assertIn(f'local starterWeaponSkinChoice = "{skin}"',
+                              apply_weapon_loadout(source, dict(choice, skin=skin)))
+        self.assertIn('local starterWeaponSkinChoice = nil', apply_weapon_loadout(
+            source, {'loadout': 527, 'slots': {'1': 1}}))
+        for selection in (dict(choice, loadout=531), dict(choice, slots={'1': 3}),
+                          dict(choice, skin='../../untrusted')):
+            with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, 'requires the Light Spinfusor'):
+                validated_weapon_loadout(selection)
+
+    def test_skin_reapplies_after_native_equip_and_rolls_back_failed_binding(self):
+        from lupa import LuaRuntime
+
+        source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf-8')
+        binding = source[source.index('local starterWeaponSkin=(function()'):
+                         source.index('local starterWeaponSkinChoice = nil')]
+        setup = """
+            local body = 'stock body'
+            local ammo = 'native ammo'
+            local chamber = 'stock chamber'
+            local writes = 0
+            local materialSlots = {body, ammo, chamber}
+            local appearancePath = '/Game/Topaz/Abilities/Weapons/LightSpinfusor/AV_Topaz_LightSpinfusor.AV_Topaz_LightSpinfusor'
+            local skinPath = '/Game/Community/WeaponSkinsLocal/PandaMonium_Wild/'
+            local av = {GetFullName=function() return 'ValDeviceAudioVisual '..appearancePath end}
+            av.MaterialOverrides1P = setmetatable({GetArrayNum=function() return 3 end}, {
+                __index=function(_, i) return materialSlots[i] end,
+                __newindex=function(_, i, value)
+                    assert(i == 1 or i == 3)
+                    materialSlots[i] = value
+                    writes = writes + 1
+                end,
+            })
+            local assets = {}
+            function av:GetMaterialOverride1P(slot)
+                if rejectChamber and slot == 2 then return nil end
+                return assets[materialSlots[slot+1]]
+            end
+            local function valid(value) return value ~= nil end
+            local function same_object(a, b) return a == b end
+            local function signature() end
+            local function report(line) message = line end
+            local queued
+            local function IsInGameThread() return true end
+            local function ExecuteInGameThreadAfterFrames(frames, callback)
+                assert(frames == 1 and not queued)
+                queued = callback
+            end
+            local function run_frame()
+                local callback = assert(queued)
+                queued = nil
+                callback()
+            end
+            local function StaticFindObject(path) assert(path == appearancePath); return av end
+            local function loaded()
+                return {MakeSoftObjectPath=function(_, path) return path end,
+                        Conv_SoftObjPathToSoftObjRef=function(_, path) return path end,
+                        LoadAsset_Blocking=function(_, path)
+                            local material = {GetFullName=function() return 'MaterialInstanceConstant '..path end}
+                            assets[path] = material
+                            return material
+                        end}
+            end
+        """
+        check = """
+            starterWeaponSkin.prepare('PandaMonium_Wild')
+            starterWeaponSkin.prepare('PandaMonium_Wild')
+            assert(materialSlots[2] == ammo)
+            if rejectChamber then
+                assert(materialSlots[1] == body and materialSlots[3] == chamber and writes == 4)
+                assert(message:find('WEAPON_SKIN_UNAVAILABLE', 1, true))
+            else
+                assert(materialSlots[1] == skinPath..'MI_Body.MI_Body')
+                assert(materialSlots[3] == skinPath..'MI_Chamber.MI_Chamber' and writes == 2)
+                assert(message:find('WEAPON_SKIN_BOUND', 1, true))
+                local expectedBody = av:GetMaterialOverride1P(0)
+                local chamberMID = {Parent=av:GetMaterialOverride1P(2)}
+                local parts = {[0]=body, [1]=ammo, [2]=chamberMID}
+                local lightMesh = {GetFullName=function()
+                    return 'SkeletalMesh /Game/Weapons/LightSpinfusor/1p/SK_LightSpinfusor_1p.SK_LightSpinfusor_1p'
+                end}
+                local otherMesh = {GetFullName=function() return 'other mesh' end}
+                local gun = {SkeletalMesh=lightMesh}
+                local changes = 0
+                function gun:GetNumMaterials() return 3 end
+                function gun:GetMaterial(index) return parts[index] end
+                function gun:SetMaterial(index, material)
+                    assert(index == 0)
+                    parts[index] = material
+                    changes = changes + 1
+                end
+                local pc = {Pawn={bInitialized=true, FP_Gun=gun}, world={}}
+                function pc:GetWorld() return self.world end
+                starterWeaponSkin.watch(pc, 'PandaMonium_Wild')
+                starterWeaponSkin.watch(pc, 'PandaMonium_Wild')
+                assert(parts[0] == expectedBody and changes == 1)
+                run_frame()
+                assert(changes == 1)
+                gun.SkeletalMesh = otherMesh
+                run_frame()
+                assert(parts[0] == nil and changes == 2)
+                parts[0] = 'native secondary'
+                run_frame()
+                assert(parts[0] == 'native secondary' and changes == 2)
+                gun.SkeletalMesh, parts[0] = lightMesh, body
+                run_frame()
+                assert(parts[0] == expectedBody and changes == 3)
+                assert(parts[1] == ammo and parts[2] == chamberMID)
+                pc.world = {}
+                run_frame()
+                assert(not queued)
+            end
+        """
+        for reject_chamber in (False, True):
+            with self.subTest(reject_chamber=reject_chamber):
+                lua = LuaRuntime()
+                lua.globals().rejectChamber = reject_chamber
+                lua.execute(setup + binding + check)
+
+    def test_unverified_skin_pack_never_mounts_in_the_prepared_game(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            game = root/'game'
+            content = game/'Topaz/Content'
+            content.mkdir(parents=True)
+            library = root/'library'
+            skin = library/'skins'/'PandaMonium_Gilded_Fang'
+            skin.mkdir(parents=True)
+            (skin/'MI_Body.uasset').write_bytes(b'unverified')
+            with self.assertRaises((OSError, ValueError)):
+                with staged_weapon_skin(library, game):
+                    self.fail('The unverified pack mounted.')
+            self.assertEqual(list(content.iterdir()), [])
+
+    def test_binds_only_native_inventory_items_and_then_selects_the_loadout(self):
+        from lupa import LuaRuntime
+
+        source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf-8')
+        block = source[source.index('local starterWeaponLoadout ='):source.index('local function client_tick(sys)')]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+            FName = function(tag) return tag end
+            report = function(_) end
+            signature = function(_, _) end
+            local inventoryItem = {ItemId=380}
+            calls = {}
+            inventory = {
+                GetLoadoutEquipSlotItems = function(_, id, slot, out)
+                    assert(id==531)
+                    if slot.TagName=='EquipSlot.WeaponSlot.1' then
+                        out[1] = {get=function() return inventoryItem end}
+                    end
+                end,
+                RequestLoadoutItem = function(_, id, slot, item)
+                    assert(id==531 and slot.TagName=='EquipSlot.WeaponSlot.1' and item==inventoryItem)
+                    calls[#calls+1] = 'item'
+                end,
+                RequestLoadout = function(_, id)
+                    assert(id==531)
+                    calls[#calls+1] = 'loadout'
+                end,
+            }
+            available = {ForEach=function(_, iterator)
+                iterator(0,{get=function() return {LoadoutId=531} end})
+            end}
+            empty = {ForEach=function(_, _) end}
+        ''')
+        desired = {'loadout': 531, 'slots': {'1': 380, '2': 555}}
+        equip = lua.execute(apply_weapon_loadout(block, desired)+'\nreturn starterWeaponLoadout')
+        self.assertFalse(equip(lua.globals().inventory, lua.globals().empty))
+        self.assertEqual(len(lua.globals().calls), 0)
+        self.assertTrue(equip(lua.globals().inventory, lua.globals().available))
+        self.assertEqual(list(lua.globals().calls.values()), ['item', 'loadout'])
+        unavailable = {'loadout': 531, 'slots': {'2': 555}}
+        equip = lua.execute(apply_weapon_loadout(block, unavailable)+'\nreturn starterWeaponLoadout')
+        self.assertFalse(equip(lua.globals().inventory, lua.globals().available))
+        self.assertEqual(len(lua.globals().calls), 2)

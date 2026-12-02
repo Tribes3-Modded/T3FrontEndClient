@@ -169,6 +169,29 @@ class MapSyncTest(unittest.TestCase):
               self.assertRaisesRegex(CommunityError, 'cancelled')):
             self.sync._download(row(ASSET, b'data'), self.root / 'cancel.asset', check=cancelled)
 
+    def test_first_download_retries_at_the_end_of_the_hosts_request_window(self):
+        payload = b'first map download'
+        output = self.root / 'fetched.asset'
+        elapsed = 0
+        requested_at = []
+
+        def get_file():
+            requested_at.append(elapsed)
+            if elapsed < 60:
+                return self.file_connection(503, retry_after=2)
+            return self.file_connection(200, body=gzip.compress(payload))
+
+        def wait(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=get_file),
+              patch.object(self.sync.cancelled, 'wait', side_effect=wait)):
+            self.sync._download(row(ASSET, payload), output)
+        self.assertEqual(requested_at, list(range(0, 61, 2)))
+        self.assertEqual(output.read_bytes(), payload)
+
     def test_missing_file_still_fails_without_retrying(self):
         with (patch.object(self.sync, 'lobby', Mock()),
               patch.object(self.sync, '_connection', side_effect=[self.file_connection(404)]),
@@ -177,13 +200,15 @@ class MapSyncTest(unittest.TestCase):
             self.sync._download(row(ASSET, b'x'), self.root / 'missing.asset')
         wait.assert_not_called()
 
-    def test_download_gives_up_after_thirty_busy_answers(self):
+    def test_download_gives_up_after_thirty_retries(self):
         with (patch.object(self.sync, 'lobby', Mock()),
-              patch.object(self.sync, '_connection', side_effect=lambda: self.file_connection(429, retry_after=1)),
+              patch.object(self.sync, '_connection',
+                           side_effect=lambda: self.file_connection(429, retry_after=1)) as connect,
               patch.object(self.sync.cancelled, 'wait') as wait,
               self.assertRaisesRegex(Exception, 'download server is busy')):
             self.sync._download(row(ASSET, b'x'), self.root / 'busy.asset')
         self.assertEqual(wait.call_count, 30)
+        self.assertEqual(connect.call_count, 31)
 
     def test_per_map_sync_has_no_startup_request_and_reuses_only_shared_files(self):
         names = ('Stonehenge', 'Rollercoaster')

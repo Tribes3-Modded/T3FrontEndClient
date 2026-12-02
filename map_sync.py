@@ -150,6 +150,7 @@ def shared_map_zip(package):
 
 BUSY_STATUSES = (429, 503)
 MAX_RETRY_AFTER = 10
+HOST_BUSY_RETRIES = 30
 # The host's content store (T3BackEndServer#202) is tried first for each file. After this many
 # misses in a row (a map the store doesn't hold, or the store is down), files come only from the
 # host until the next server connection.
@@ -299,7 +300,7 @@ class MapSync:
         sha, length = row['sha256'], row['bytes']
         if self._store_download(row, output, check):
             return
-        for attempt in range(30):
+        for attempt in range(HOST_BUSY_RETRIES + 1):
             check()
             with closing(self._connection()) as connection:
                 connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
@@ -313,6 +314,10 @@ class MapSync:
                         self._write_verified(response, output, sha, length, check=check)
                         return
                     delay = retry_after(response.getheader('Retry-After'))
+            # Each wait must lead to another request, including the wait that
+            # reaches the host's 60-second request window when it asks for 2s.
+            if attempt == HOST_BUSY_RETRIES:
+                break
             if delay is None:
                 delay = min(6, 1 + attempt) + (uuid.uuid4().int % 1000) / 1000
             self.cancelled.wait(delay)

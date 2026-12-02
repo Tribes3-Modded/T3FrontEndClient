@@ -45,6 +45,49 @@ Record the results on the release issue and preserve the current feed if
 a released control disappears. See
 [issue #121](https://github.com/Tribes3-Modded/T3FrontEndClient/issues/121).
 
+## Bridge to versioned releases (the last Direct revision)
+
+Old Direct Starters (r105, r106) cannot become a release Starter through a normal update: the signed feed may
+replace only the allowlisted files and add none. The bridge revision (#179) moves them instead. It is built
+from the files the feed already publishes, not from the current source:
+
+- every published file stays byte-identical except `direct_client.py`;
+- `direct_client.py` keeps its published bytes and gets `starter_bridge.py` appended, with `release_contract.py`
+  and `release_installs.py` inside it as source text, and its `main` wrapped.
+
+What a player sees: on the next start the old Starter says it is updating, installs the newest stable release
+beside its own files (files already on disk are reused), and starts it. Later starts hand over at once. If the
+move fails, the old Starter opens as before and offers the download page.
+
+**Build**, from a clean commit, with the previous signed Direct index and the files it lists in one folder
+(`starter-update.json` and each `starter-file-<sha256>.bin`, fetched from the host's
+`/api/direct-starter-updates/`):
+
+```powershell
+python tools/build_starter_update.py --channel windows-direct-r12-v1 --previous <folder>/starter-update.json --bridge <folder> --output <outside-checkout> --certificate <thumbprint>
+```
+
+Use `--unsigned` in place of `--certificate` to write the same files with `unsigned-payload.json` for
+checking. An unsigned build cannot be published.
+
+**Check before publishing**, on a copy of the current full ZIP with a fresh device profile:
+
+1. The old updater accepts the revision and only `direct_client.py` and `package-manifest.json` change.
+2. The first start installs `releases/<newest stable tag>` and starts it; `release-selection.json` names it.
+3. A second start hands over without downloading.
+4. With the network blocked, the old Starter still opens and offers the download page.
+
+**Publish** like any Direct revision: upload the changed content file to
+`operator/direct-local/starter-updates` on the host, then replace `starter-update.json`.
+
+**When:** together with the production server's move to a versioned release. A release Starter signs in by
+player key, which the production server accepts only once it runs a versioned release, so publishing the
+bridge earlier would move players to a Starter that cannot join yet.
+
+**Afterwards** the old feed must stay published while old Starters still exist: a later Direct revision built
+from current source would replace the bridged `direct_client.py`. Renew the same index when it expires
+(a signed index is valid for 90 days) instead of building a new revision.
+
 ## Ubuntu Direct Starter updates
 
 Build the Windows Direct index first. Build the Linux update from the same
@@ -120,3 +163,22 @@ music.
 The signed Windows Direct feed can also resolve the legacy MP3 tracks by
 their existing SHA-256 addresses. The signed builder embeds their addresses
 and the player code, and updates the Python entry and Lua template together.
+
+## Light Spinfusor skin library
+
+Windows Direct Starter can equip a first-person Light Spinfusor finish from the
+private weapon library. Open **Armor → Weapons**, select **Open weapon library**
+and choose the folder containing `catalog.json`, `models/`, and `skins/`.
+Choose a skin under **Light Spinfusor → First person** and select **Equip for
+next match**. Selecting the retail Light Spinfusor again clears the skin.
+The ten-finish edition includes Gilded Fang Night Finish and Glem Red Vanguard.
+Existing eight-finish companion libraries remain usable.
+
+For a complete local test package, place the same private library at
+`weapon-library/` in the Windows Direct Starter package directory. The signed
+updates deliver the picker and runtime code. Keep the preview meshes and the
+cooked companion files out of source control. The client verifies the entire
+cook against the pinned digest, stages the matching material folder only into
+the owned game session, then removes it after the game stops. Missing or changed
+files fall back to the stock finish. Other players keep their own view of the
+weapon. The first-person ammo display continues to use the retail material.
