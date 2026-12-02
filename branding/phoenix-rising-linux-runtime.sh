@@ -52,14 +52,11 @@ fi
 case "${1:-}" in
     --ubuntu-native)
         shift
-        if [ "$#" -eq 0 ]; then
-            exec "$launcher_python" -I -B "$root/ubuntu_startup.py"
-        fi
-        exec "$launcher_python" -I -B "$root/ubuntu_starter.py" "$@"
+        exec "$launcher_python" -I -B "$root/ubuntu_startup.py" "$@"
         ;;
     --ubuntu-dispatch)
         shift
-        exec "$launcher_python" -I -B "$root/ubuntu_starter.py" --dispatch "$@"
+        exec "$launcher_python" -I -B "$root/ubuntu_startup.py" --dispatch "$@"
         ;;
 esac
 exec "$launcher_python" -I -B "$root/linux_launcher.py" "$@"

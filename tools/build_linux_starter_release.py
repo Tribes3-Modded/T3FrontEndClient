@@ -1,6 +1,7 @@
 """Build a versioned Linux Starter installer from a checksum-pinned Windows ZIP."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -11,15 +12,18 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from linux_release import CLIENT_ID, INSTALL_CHANNEL, INSTALL_RECORD, PLATFORM
 from release_contract import read_release_file
+from release_installs import InstallError, decode_record
 from tools.build_starter_update import source_payload
 
 ENTRY = 'Start Phoenix Rising Linux.sh'
-PLATFORM = 'linux-x86_64-native-starter-steam-proton'
+CLIENT_MANIFEST = 'linux-client-manifest.json'
 ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Linux.run', 'test': 'Phoenix-Rising-Starter-Linux-Dev.run'}
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 LINUX_MODULES = ('linux_launcher.py', 'linux_bootstrap.pyw', 'ubuntu_startup.py',
-                 'ubuntu_starter.py', 'ubuntu_join_worker.py')
+                 'ubuntu_starter.py', 'ubuntu_join_worker.py', 'linux_release.py',
+                 'desktop_launcher.py', 'release_channel.py', 'release_installs.py')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
@@ -192,15 +196,30 @@ def source_package(windows, expected_source):
     return payload, manifest, release
 
 
-def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, output):
+def content_manifest(package_inventory, package_manifest, release, source_sha, created):
+    # The updater must verify the inventory itself as well as everything listed in it.
+    datetime.strptime(created, '%Y-%m-%dT%H:%M:%SZ')
+    files = sorted([*package_inventory,
+                    {'path': 'package-manifest.json', 'bytes': len(package_manifest),
+                     'sha256': sha(package_manifest)}], key=lambda row: row['path'])
+    return encoded({
+        'format': 1, 'kind': 'client', 'id': CLIENT_ID, 'version': release['version'],
+        'source_sha': source_sha, 'created': created,
+        'total_bytes': sum(row['bytes'] for row in files), 'files': files,
+    })
+
+
+def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, output, *, created=None, store=None):
+    if store is not None and created is None:
+        raise ValueError('The Linux install record needs the release creation time.')
     verified(windows, windows_sha256)
     verified(runtime_path, runtime_sha256)
     payload, manifest, release = source_package(windows, source_sha)
     tag = release['client']
     runtime = runtime_path.read_bytes()
-    payload['direct_client.py'] = source_payload(ROOT, 'direct_client.py')
-    for name in LINUX_MODULES:
-        payload[name] = (ROOT / name).read_bytes()
+    # Keep the Linux updater and the shared launcher modules it calls at the same revision.
+    for name in ('direct_client.py', *LINUX_MODULES):
+        payload[name] = source_payload(ROOT, name)
     payload['Start Community Starter.sh'] = (ROOT / 'branding/phoenix-rising-linux-runtime.sh').read_bytes()
     payload[ENTRY] = (
         '#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
@@ -209,7 +228,7 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
     payload['Linux Python.sha256'] = (runtime_sha256 + '\n').encode()
     payload['linux-support.json'] = encoded({
         'platform': PLATFORM, 'release': tag, 'frontend_source_commit': source_sha,
-        'gameplay_qualified': False, 'updates': 'matching Linux installer required',
+        'gameplay_qualified': False, 'updates': 'Linux updates use GitHub release records',
         'windows_archive_sha256': windows_sha256, 'portable_runtime_sha256': runtime_sha256,
     })
     payload['README-FIRST-LINUX.txt'] = (
@@ -217,8 +236,8 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         'Open Start Phoenix Rising Linux.sh. In Steam Setup, copy the launch option. In Steam, '
         'enable Proton under TRIBES 3: Rivals > Properties > Compatibility. Paste the entire line '
         'into Properties > General > Launch Options, including %command%. Return to Starter to join.\n\n'
-        'Stable builds list production servers. Dev builds list test servers. Install the matching '
-        'Linux release to change versions or channels, then copy its Steam launch option again. '
+        'Stable lists production servers. Beta lists test servers. Use Settings to switch channels '
+        'once a verified Linux release is available. Keep the same Steam launch option. '
         'Community maps download when needed.\n').encode()
     manifest.update(platform=PLATFORM, build_id=f'Phoenix-Rising-Starter-Linux-{tag}',
                     qualification='linux-installer-candidate')
@@ -228,6 +247,19 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
     manifest['files'] = [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)}
                          for name, raw in sorted(payload.items())]
     payload['package-manifest.json'] = encoded(manifest)
+    update_inventory = None
+    install_record = None
+    if created is not None:
+        update_inventory = content_manifest(manifest['files'], payload['package-manifest.json'],
+                                            release, source_sha, created)
+    if store is not None:
+        issued = datetime.strptime(created, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        install_record = encoded({
+            'channel': INSTALL_CHANNEL, 'tag': tag, 'store': store.rstrip('/'),
+            'manifest': f'clients/{CLIENT_ID}/{release["version"]}.json',
+            'manifestSha256': sha(update_inventory), 'issued': int(issued.timestamp()),
+        })
+        decode_record(install_record, tag, now=int(issued.timestamp()), install_channel=INSTALL_CHANNEL)
     binary = io.BytesIO()
     with zipfile.ZipFile(binary, 'w', zipfile.ZIP_DEFLATED, compresslevel=5) as archive:
         for name, raw in sorted(payload.items()):
@@ -252,6 +284,10 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         stream.write(zipped)
     hash_value = digest(artifact)
     artifact.with_suffix('.run.sha256').write_bytes(f'{hash_value}  {artifact.name}\n'.encode('ascii'))
+    if update_inventory is not None:
+        (output / CLIENT_MANIFEST).write_bytes(update_inventory)
+    if install_record is not None:
+        (output / INSTALL_RECORD).write_bytes(install_record)
     return artifact
 
 
@@ -263,11 +299,13 @@ def main():
     parser.add_argument('--runtime-sha256', required=True)
     parser.add_argument('--frontend-sha', required=True, help='Full frontend commit from the release build plan')
     parser.add_argument('--output', type=Path, required=True, help='Output directory')
+    parser.add_argument('--created', help='Release plan UTC timestamp, to also write the Linux content manifest')
+    parser.add_argument('--store', help='HTTPS store URL, to also write the Linux install record')
     args = parser.parse_args()
     try:
         artifact = build(args.windows_zip, args.windows_sha256, args.runtime, args.runtime_sha256,
-                         args.frontend_sha, args.output)
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+                         args.frontend_sha, args.output, created=args.created, store=args.store)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, InstallError) as exc:
         parser.exit(1, f'Linux Starter build failed: {exc}\n')
     print(artifact)
 
