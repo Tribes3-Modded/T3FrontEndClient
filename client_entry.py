@@ -259,18 +259,23 @@ def pack_lua(value):
 
 
 def apply_weapon_loadout(template, choice):
-    from player_profile import validated_weapon_loadout
-    marker = 'local choice = nil -- Starter weapon loadout'
-    if template.count(marker) != 1:
-        raise ValueError('This build cannot apply the Starter weapon loadout.')
+    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, validated_weapon_loadout, weapon_skin_choices
+
     choice = validated_weapon_loadout(choice)
-    skin = choice.pop('skin', None)
-    if skin:
-        skin_marker = 'local starterWeaponSkinChoice = nil -- Starter weapon skin'
-        if template.count(skin_marker) != 1:
-            raise ValueError('This build cannot apply the Starter weapon skin.')
-        template = template.replace(skin_marker, 'local starterWeaponSkinChoice = ' + pack_lua(skin))
-    return template.replace(marker, 'local choice = ' + pack_lua(choice))
+    skins = weapon_skin_choices(choice)
+    champions = [skin for skin in skins.values() if skin in CHAMPION_WEAPON_SKINS]
+    bindings = (
+        ('choice', 'weapon loadout', {key: choice[key] for key in ('loadout', 'slots')} if 'slots' in choice else None),
+        ('starterWeaponSkinChoice', 'weapon skin', shared_light_finish(choice)),
+        ('starterChampionSkinChoices', 'champion weapon skins', champions),
+    )
+    for name, label, value in bindings:
+        if value:
+            marker = f'local {name} = nil -- Starter {label}'
+            if template.count(marker) != 1:
+                raise ValueError(f'This build cannot apply the Starter {label}.')
+            template = template.replace(marker, f'local {name} = ' + pack_lua(value))
+    return template
 
 
 def installed_sound_packs(workspace, package):
@@ -635,10 +640,10 @@ def main():
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    from player_profile import CHAMPION_WEAPON_SKINS
-    skin = (args.weapon_loadout or {}).get('skin')
-    champion = skin in CHAMPION_WEAPON_SKINS
-    has_legacy_skin = bool(skin) and not champion
+    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, weapon_skin_choices
+    loadout = args.weapon_loadout or {}
+    champion = any(skin in CHAMPION_WEAPON_SKINS for skin in weapon_skin_choices(loadout).values())
+    has_legacy_skin = shared_light_finish(loadout) is not None
     if champion != (args.champion_weapon_library is not None):
         raise ValueError('A champion finish requires a selected champion weapon library.')
     args.weapon_finishes = None
@@ -705,20 +710,24 @@ def main():
 
 
 def apply_match_weapon_choices(template, args, game, resources):
-    from player_profile import CHAMPION_WEAPON_SKINS, available_weapon_skins, staged_weapon_skin
+    from player_profile import (CHAMPION_WEAPON_SKINS, available_weapon_skins, shared_light_finish,
+                                staged_weapon_skin, weapon_skin_choices, with_weapon_skins)
 
-    loadout = dict(getattr(args, 'weapon_loadout', None) or {})
+    loadout = getattr(args, 'weapon_loadout', None) or {}
     shared_finishes = getattr(args, 'weapon_finishes', None)
-    skin = loadout.get('skin')
-    champion = skin in CHAMPION_WEAPON_SKINS
-    if champion:
+    skins = weapon_skin_choices(loadout)
+    champions = {item: skin for item, skin in skins.items() if skin in CHAMPION_WEAPON_SKINS}
+    if champions:
         try:
-            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game, skin))
+            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game,
+                                                       next(iter(champions.values()))))
         except (OSError, ValueError) as exc:
-            loadout.pop('skin')
-            print(f'Champion skin unavailable. Using the stock finish. {exc}', flush=True)
+            for item in champions:
+                skins.pop(item)
+            print(f'Champion skin pack unavailable. Using stock finishes for its weapons. {exc}', flush=True)
+    skin = shared_light_finish(loadout)
     installed = set()
-    if (skin is not None and not champion) or shared_finishes is not None:
+    if skin or shared_finishes is not None:
         for library in args.weapon_library:
             try:
                 mounted = resources.enter_context(staged_weapon_skin(library, game))
@@ -727,16 +736,17 @@ def apply_match_weapon_choices(template, args, game, resources):
                 continue
             installed = available_weapon_skins(mounted)
             break
-    if skin is not None and not champion and skin not in installed:
-        loadout.pop('skin')
+    if skin and skin not in installed:
+        skins.pop('1')
         print('Selected weapon skin unavailable. Using the stock finish.', flush=True)
+    loadout = with_weapon_skins(loadout, skins)
     if shared_finishes is not None:
         marker = 'local sharedFinishes = nil -- Starter shared weapon finishes'
         status = b'stock'
         if installed and template.count(marker) == 1:
             config = {'path': shared_finishes.as_posix(), 'allowed': dict.fromkeys(sorted(installed), True)}
             template = template.replace(marker, 'local sharedFinishes = ' + pack_lua(config))
-            applied = loadout.get('skin')
+            applied = shared_light_finish(loadout)
             status = f'verified:{applied}'.encode('ascii') if applied in installed else b'verified'
         try:
             signal = shared_finishes.with_suffix('.status.tmp')
