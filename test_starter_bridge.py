@@ -67,9 +67,12 @@ class OldInstall(unittest.TestCase):
             (self.root / name).write_bytes(raw)
         rows = [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)} for name, raw in files.items()]
         (self.root / 'package-manifest.json').write_text(json.dumps({'files': rows}), encoding='utf-8')
-        self.store = FakeStore({RELEASE_FILE: release_file('stable', TAG[1:]), 'shared.bin': self.kept,
-                                'clan_wars_windows.pyw': b'# new entry\n', 'python/pythonw.exe': b'python',
-                                'release_installs.py': b'# new module\n'})
+        current = {RELEASE_FILE: release_file('stable', TAG[1:]), 'shared.bin': self.kept,
+                   'clan_wars_windows.pyw': b'# new entry\n', 'python/pythonw.exe': b'python',
+                   'release_installs.py': b'# new module\n'}
+        inventory = [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)} for name, raw in current.items()]
+        current['package-manifest.json'] = json.dumps({'files': inventory}).encode()
+        self.store = FakeStore(current)
         self.events = []
         for patch in (mock.patch.object(bridge.os, 'name', 'nt'), mock.patch.object(bridge.traceback, 'print_exc')):
             patch.start()

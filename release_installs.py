@@ -127,13 +127,20 @@ def validate_manifest(raw, record):
 
 # Store and links ------------------------------------------------------------------
 
+def _matches_file(path, sha, size):
+    try:
+        return path.is_file() and path.stat().st_size == size and _file_sha(path) == sha
+    except OSError:
+        return False
+
+
 def store_object(objects, sha, data):
     target = objects / sha
-    if target.is_file():
+    if _matches_file(target, sha, len(data)):
         return target
     temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
-    temporary.write_bytes(data)
     try:
+        temporary.write_bytes(data)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -148,6 +155,15 @@ def link_or_copy(source, target):
         shutil.copyfile(source, target)  # no hard links on this volume
 
 
+def _replace_link(source, target):
+    temporary = target.with_name(f'.{uuid.uuid4().hex}.tmp')
+    try:
+        link_or_copy(source, temporary)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def installed(root):
     """Installed releases as {tag: folder}."""
     folder = home(root) / RELEASES
@@ -160,21 +176,19 @@ def installed(root):
 
 
 def seed_objects(top, wanted):
-    """Add files this install already has to the shared store (#172), so a switch downloads only what changed.
+    """Verify the shared store, seed it from installed files, and return the objects still needed.
 
-    Looks in the base Starter and every installed release, using each one's package-manifest.json to find a
-    file by its SHA-256, and stores it (hard link, else copy) only after checking its size and hash. A wrong or
-    damaged local file is simply skipped and downloaded instead.
+    Reuse only files with the expected size and SHA-256. Try the base Starter and installed releases
+    before downloading a missing or damaged object.
     """
     objects = top / OBJECTS
-    needed = {sha: size for sha, size in wanted.items() if not (objects / sha).is_file()}
+    needed = {sha: size for sha, size in wanted.items() if not _matches_file(objects / sha, sha, size)}
     if not needed:
-        return 0
+        return needed
     trees = [path for path in top.iterdir() if path.is_dir() and path.name not in (RELEASES, OBJECTS)]
     releases = top / RELEASES
     if releases.is_dir():
         trees += [path for path in releases.iterdir() if path.is_dir() and not path.name.startswith('.')]
-    added = 0
     for tree in trees:
         try:
             rows = json.loads((tree / 'package-manifest.json').read_bytes()).get('files', [])
@@ -185,19 +199,16 @@ def seed_objects(top, wanted):
             if sha not in needed or not safe_path(str(row.get('path', ''))):
                 continue
             source = tree / row['path']
+            if not _matches_file(source, sha, needed[sha]):
+                continue
             try:
-                if not source.is_file() or source.stat().st_size != needed[sha] or _file_sha(source) != sha:
-                    continue
-                temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
-                link_or_copy(source, temporary)
-                os.replace(temporary, objects / sha)
+                _replace_link(source, objects / sha)
             except OSError:
                 continue
             del needed[sha]
-            added += 1
         if not needed:
             break
-    return added
+    return needed
 
 
 def _file_sha(path):
@@ -208,11 +219,35 @@ def _file_sha(path):
     return digest.hexdigest()
 
 
+def _verify_release_name(path, tag):
+    release = read_release_file(path.read_bytes())
+    if release['client'] != tag:
+        raise InstallError(f'The downloaded release says it is {release["client"]}, not {tag}.')
+
+
+def _installed_release_is_intact(target, tag):
+    # The local inventory is an offline fast path. Repairs always use the GitHub-pinned inventory.
+    try:
+        _verify_release_name(target / RELEASE_FILE, tag)
+        with (target / 'package-manifest.json').open('rb') as stream:
+            raw = stream.read(MAX_MANIFEST + 1)
+        if len(raw) > MAX_MANIFEST:
+            return False
+        rows = json.loads(raw)['files']
+        return 0 < len(rows) <= MAX_FILES and all(
+            safe_path(row['path']) and _matches_file(target / row['path'], row['sha256'], row['bytes'])
+            for row in rows
+        )
+    except (OSError, ValueError, KeyError, TypeError, InstallError):
+        return False
+
+
 def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
     """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
     top = home(root)
     target = top / RELEASES / tag
-    if target.is_dir() and (target / RELEASE_FILE).is_file():
+    existing = target.is_dir()
+    if existing and _installed_release_is_intact(target, tag):
         return target
     record = decode_record(fetch_record(tag), tag)
     base = record['store'].rstrip('/')
@@ -221,8 +256,16 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
     objects.mkdir(parents=True, exist_ok=True)
     if progress is not None:
         progress(0, None)  # checking which files this install already has
-    seed_objects(top, {row['sha256']: row['bytes'] for row in files})
-    missing = {row['sha256']: row['bytes'] for row in files if not (objects / row['sha256']).is_file()}
+    needed = files
+    if existing:
+        needed = []
+        for row in files:
+            member = target / row['path']
+            if member.resolve() != member:
+                raise InstallError('Cannot repair a release that contains linked paths.')
+            if not _matches_file(member, row['sha256'], row['bytes']):
+                needed.append(row)
+    missing = seed_objects(top, {row['sha256']: row['bytes'] for row in needed})
     if progress is not None:
         progress(0, len(missing))
     need = sum(missing.values())
@@ -236,17 +279,22 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
         store_object(objects, sha, data)
         if progress is not None:
             progress(done, len(missing))
+    if existing:
+        release_row = next((row for row in needed if row['path'] == RELEASE_FILE), None)
+        release_file = objects / release_row['sha256'] if release_row else target / RELEASE_FILE
+        _verify_release_name(release_file, tag)
+        for row in needed:
+            _replace_link(objects / row['sha256'], target / row['path'])
+        return target
     staging = top / RELEASES / f'.staging-{uuid.uuid4().hex}'
     try:
         for row in files:
             link_or_copy(objects / row['sha256'], staging / row['path'])
-        release = read_release_file((staging / RELEASE_FILE).read_bytes())
-        if release['client'] != tag:
-            raise InstallError(f'The downloaded release says it is {release["client"]}, not {tag}.')
+        _verify_release_name(staging / RELEASE_FILE, tag)
         try:
             os.replace(staging, target)
         except OSError:
-            if not (target / RELEASE_FILE).is_file():
+            if not all(_matches_file(target / row['path'], row['sha256'], row['bytes']) for row in files):
                 raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -282,6 +330,9 @@ def chosen_install(root):
         return None  # a release never redirects, so this cannot loop
     tag = selected(root)
     folder = installed(root).get(tag) if tag else None
+    if folder is not None and not _installed_release_is_intact(folder, tag):
+        print(f'Starting this Starter instead of {tag}: its installed files need repair.')
+        return None
     return folder
 
 
