@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -99,6 +100,50 @@ class BuildClientRelease(unittest.TestCase):
         self.assertEqual(read_release_file((tree / 'RELEASE.json').read_bytes())['client'], 'test-v2026.11.30.001')
         for row in manifest['files']:  # the package's own inventory matches every file
             self.assertEqual(hashlib.sha256((tree / row['path']).read_bytes()).hexdigest(), row['sha256'])
+
+    def test_packaged_map_verifier_handles_a_retail_only_archive_and_optional_sound_packs(self):
+        stale = b'def inventory(bundle): raise RuntimeError("obsolete verifier")'
+        self.base.write_bytes(base_zip({
+            'base-game-manifest.json': b'{}',
+            'community_maps.py': (bcr.ROOT / 'community_maps.py').read_bytes(),
+            'verified_file_cache.py': (bcr.ROOT / 'verified_file_cache.py').read_bytes(),
+            'map_catalog.py': b'old = 1',
+            'compare_map_packages.py': stale,
+            'lib/compare_map_packages.py': stale,
+        }))
+        self.sha = hashlib.sha256(self.base.read_bytes()).hexdigest()
+        self.build()
+        with zipfile.ZipFile(self.top / 'out' / bcr.ARCHIVE['test']) as archive:
+            archive.extractall(self.top / 'extracted')
+        tree = self.top / 'extracted' / 'Client Files'
+        self.assertFalse((tree / 'content').exists())
+        for path in ('compare_map_packages.py', 'lib/compare_map_packages.py'):
+            self.assertEqual((tree / path).read_bytes(),
+                             (bcr.ROOT / 'compare_map_packages.py').read_bytes())
+        script = r'''
+import sys
+from pathlib import Path
+tree = Path(sys.argv[1])
+sys.path[:0] = [str(tree), str(tree / 'lib')]
+from compare_map_packages import CompatibilityError
+from map_catalog import verified_catalog
+
+baseline = verified_catalog(tree)
+assert set(baseline) == set(sys.argv[2:])
+sound = tree / 'content/Community/SoundPacks/T2/ENV/Splash.uasset'
+sound.parent.mkdir(parents=True)
+sound.write_bytes(b'sound pack outside the map inventory')
+assert verified_catalog(tree) == baseline
+stray = tree / 'content/Extra.uasset'
+stray.write_bytes(b'unlisted non-pack content')
+try:
+    verified_catalog(tree)
+except CompatibilityError as exc:
+    assert 'differs from the package inventory' in str(exc)
+else:
+    raise AssertionError('Unlisted non-pack content passed verification')
+'''
+        subprocess.run([sys.executable, '-I', '-c', script, str(tree), *NATIVE], check=True)
 
     def test_source_replaces_base_code_and_frozen_parts_stay(self):
         self.build()

@@ -64,6 +64,10 @@ RELEASE_FILES = {
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'server_group.py': 'server_group.py',
+    # Keep the catalog and verifier from the same revision at either import path.
+    'map_catalog.py': 'map_catalog.py',
+    'compare_map_packages.py': 'compare_map_packages.py',
+    'lib/compare_map_packages.py': 'compare_map_packages.py',
     'group_connect.py': 'experimental/direct-hosting/src/group_connect.py',
     'boundary_controls.py': 'boundary_controls.py', 'map_soundtracks.py': 'map_soundtracks.py',
     'armor_viewport.py': 'experimental/direct-hosting/src/armor_viewport.py',
