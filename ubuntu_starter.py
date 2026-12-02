@@ -415,6 +415,12 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 return label
             return super().label(parent, text, *args, **kwargs)
 
+        def offer_release_switch(self, mismatch):
+            needed = getattr(self, 'release_needed', None)
+            if needed and getattr(self, 'release_offered', None) != needed:
+                self.release_offered = needed
+                self.show_release_progress(mismatch + ' Install the matching Linux Starter from GitHub Releases.')
+
         def set_capabilities(self, caps):
             lobby.proximity_supported = caps.get('proximityVoice') == VOICE_PROTOCOL
             super().set_capabilities(caps)
@@ -706,7 +712,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             nonlocal next_server
             next_server = connection, server
             app.close()
-        direct_client.RegionalServerPicker(app, coordinator, selected, switch)
+        direct_client.RegionalServerPicker(app, coordinator, selected, switch, profile=state)
         if browser:
             app.show_panel('live')
 
@@ -736,20 +742,30 @@ def main(args=None, *, owned_state=None, on_ready=None):
     import direct_client
     state = private_area() if owned_state is None else owned_state
     with exclusive(state/'starter.lock') if owned_state is None else nullcontext():
-        primary = direct_client.group_connection(ROOT,state)
+        from code_sets import running_release
+        versioned = running_release(ROOT) is not None
         selected, browser = None, False
-        coordinator = direct_client.DirectClient(primary)
+        if versioned:
+            coordinator, selected = direct_client.preferred_group_lobby(ROOT, profile=state)
+            if coordinator is None:
+                raise ValueError('No server is listed for this Linux Starter release channel.')
+            lobby = coordinator
+        else:
+            primary = direct_client.group_connection(ROOT, state)
+            coordinator = direct_client.DirectClient(primary)
+            lobby = coordinator
         try:
             if parsed.check_lobby:
                 capabilities = coordinator.capabilities()
                 coordinator.live_matches()
-                print(f'Connected to Clan Wars. {len(coordinator.server_maps)} maps; '
+                print(f'Connected to Phoenix Rising. {len(coordinator.server_maps)} maps; '
                       f'Public CTF: {capabilities.get("publicCTF") is True}. Proton was not started.')
                 return 0
-            lobby, selected = direct_client.preferred_regional_lobby(coordinator)
-            needs_probe = lobby is coordinator
-            if needs_probe:
-                lobby = direct_client.DirectClient(primary)
+            if not versioned:
+                lobby, selected = direct_client.preferred_regional_lobby(coordinator)
+                if lobby is coordinator:
+                    lobby = direct_client.DirectClient(primary)
+            needs_probe = not versioned and selected is None
             while True:
                 try:
                     if needs_probe:
@@ -757,7 +773,8 @@ def main(args=None, *, owned_state=None, on_ready=None):
                     next_server = show_starter(lobby,state,on_ready,coordinator=coordinator,
                                                selected=selected,browser=browser)
                 finally:
-                    lobby.close()
+                    if lobby is not coordinator:
+                        lobby.close()
                 if next_server is None:
                     break
                 connection, selected = next_server

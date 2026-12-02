@@ -2457,7 +2457,7 @@ class GroupCertificateError(CommunityConnectionError):
     """Every server attempted for this Starter rejected certificate verification."""
 
 
-def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
+def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None, profile=None):
     """Join a group server by player key: no invitation, no coordinator (#205). A Starter logs in only to its
     own channel's servers (a test release to the test servers, a stable one to production), trying the next
     of that channel when one is down."""
@@ -2466,7 +2466,7 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
     from release_installs import RECONNECT_SERVER_ENV, certificate_failure_message
 
     reconnect_server = os.environ.pop(RECONNECT_SERVER_ENV, None)
-    local = starter_profile()
+    local = profile if profile is not None else starter_profile()
     servers = group_connect.load_group(root if root is not None else local, local)
     release = running_release(root) if root is not None else None
     failure = None
@@ -2519,13 +2519,14 @@ def preferred_regional_lobby(coordinator, *, proximity_settings=None):
 
 
 class RegionalServerPicker:
-    def __init__(self, desktop, coordinator, selected, on_switch):
+    def __init__(self, desktop, coordinator, selected, on_switch, *, profile=None):
         import tkinter as tk
         from tkinter import ttk
         from desktop_launcher import BG, MUTED
 
         self.desktop, self.coordinator, self.on_switch = desktop, coordinator, on_switch
         self.selected = selected  # The current regional (id, label) or None for the coordinator.
+        self.profile = profile if profile is not None else starter_profile()
         self.choices, self.loading = [], False
         row = tk.Frame(desktop.live_panel, bg=BG)
         row.pack(fill='x', pady=(8, 0), before=desktop.live_summary)
@@ -2581,7 +2582,7 @@ class RegionalServerPicker:
                 import group_connect
                 from code_sets import running_release
                 release = running_release(ROOT)
-                servers = group_connect.load_group(ROOT, starter_profile())
+                servers = group_connect.load_group(ROOT, self.profile)
                 if release is not None:  # a versioned release lists only its own environment's servers
                     servers = group_connect.channel_servers(servers, release['channel'])
                 rows.update(group_connect.server_rows(servers))
@@ -2639,7 +2640,7 @@ class RegionalServerPicker:
                     import group_connect
                     try:
                         connection = group_connect.connect_listed(
-                            endpoint, group_connect.player_seed(starter_profile()), ssl_context=self.coordinator.context)
+                            endpoint, group_connect.player_seed(self.profile), ssl_context=self.coordinator.context)
                     except CommunityError:
                         connection = connect_regional(self.coordinator, ident, endpoint)
                 with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as candidate:
