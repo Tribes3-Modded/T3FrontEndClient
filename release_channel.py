@@ -133,6 +133,8 @@ def chosen(root):
     running = current(root)
     if running is None:
         return None
+    if (Path(root) / 'linux-support.json').is_file():
+        return running  # Linux's selected release determines its active channel.
     from release_installs import selected_channel
     try:
         return selected_channel(root) or running

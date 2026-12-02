@@ -35,7 +35,11 @@ def write_private(path, value):
 
 
 def steam_option():
-    return '/bin/sh ' + shlex.quote(str(ROOT/'Start Community Starter.sh')) + ' --ubuntu-dispatch %command%'
+    root = ROOT
+    if (ROOT/'linux-support.json').is_file() and (ROOT/'linux_release.py').is_file():
+        from linux_release import base_folder
+        root = base_folder(ROOT)
+    return '/bin/sh ' + shlex.quote(str(root/'Start Community Starter.sh')) + ' --ubuntu-dispatch %command%'
 
 
 def steam_snap_common(steam, home):
@@ -400,6 +404,9 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     revision = manifest.get('linux_starter_update_revision', 0)
     build = SOURCE_STARTER_REVISION if revision and SOURCE_STARTER_REVISION else manifest.get('starter_update_revision')
     base_label = starter_version()
+    versioned = (ROOT/'linux-support.json').is_file() and (ROOT/'linux_release.py').is_file()
+    if versioned:
+        import linux_release
 
     class UbuntuDesktop(Desktop):
         public_panel = None
@@ -416,10 +423,33 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             return super().label(parent, text, *args, **kwargs)
 
         def offer_release_switch(self, mismatch):
+            if versioned:
+                if self.room is None and self.game_status not in ACTIVE:
+                    super().offer_release_switch(mismatch)
+                return
             needed = getattr(self, 'release_needed', None)
             if needed and getattr(self, 'release_offered', None) != needed:
                 self.release_offered = needed
                 self.show_release_progress(mismatch + ' Install the matching Linux Starter from GitHub Releases.')
+
+        def installed_release_versions(self):
+            return linux_release.versions_text(ROOT)
+
+        def install_release_channel(self, channel, report):
+            return linux_release.switch_channel(ROOT, channel, progress=report)
+
+        def install_server_release(self, needed, report):
+            from release_installs import STABLE
+            if needed == STABLE:
+                return self.install_release_channel('stable', report)
+            return linux_release.stage(ROOT, needed, progress=report)
+
+        def launch_switched_release(self, folder, reconnect_server):
+            from release_installs import RECONNECT_SERVER_ENV
+            from server_group import SERVER_ID
+            linux_release.select(ROOT, folder)
+            if isinstance(reconnect_server, str) and SERVER_ID.fullmatch(reconnect_server):
+                os.environ[RECONNECT_SERVER_ENV] = reconnect_server
 
         def set_capabilities(self, caps):
             lobby.proximity_supported = caps.get('proximityVoice') == VOICE_PROTOCOL
@@ -586,6 +616,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 picker.bind('<<ComboboxSelected>>', lambda _event: save_voice())
                 note(voice_status)
 
+            if versioned:
+                self.add_release_channel_setting(settings)
             self.add_flag_marker_size_setting(settings)
             self.button(settings, 'About this launcher', lambda: messagebox.showinfo(
                 'About this launcher',
@@ -626,7 +658,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     except (OSError, ValueError, KeyError, TypeError):
         warrior_name = ''
     map_sync = MapSync(lobby, ROOT, workspace)
-    app = UbuntuDesktop(window, lobby, lambda current:GameHandoff(current,state), map_sync=map_sync)
+    app = UbuntuDesktop(window, lobby, lambda current:GameHandoff(current,state), map_sync=map_sync,
+                        release_server_id=selected[0] if selected else None)
 
     def fill_steam_name():
         if app.closing or app.name.get().strip():

@@ -165,13 +165,14 @@ class DesktopTest(unittest.TestCase):
         with patch('code_sets.running_release', return_value=running):
             Desktop.set_capabilities(app, {'release': running})
             self.assertIsNone(app.release_needed)
-            app.root.after.assert_not_called()
+            app.schedule_ui.assert_not_called()
 
             Desktop.set_capabilities(app, {'release': first})
             Desktop.set_capabilities(app, {'release': second})
             self.assertEqual(app.release_needed, second['client'])
 
-        for scheduled in app.root.after.call_args_list:
+        self.assertEqual(app.schedule_ui.call_count, 2)
+        for scheduled in app.schedule_ui.call_args_list:
             scheduled.args[1]()
         app.offer_release_switch.assert_called_once()
         self.assertIn(second['version'], app.offer_release_switch.call_args.args[0])

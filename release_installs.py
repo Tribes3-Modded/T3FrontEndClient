@@ -98,10 +98,10 @@ def read_record(raw):
     return record
 
 
-def decode_record(raw, tag, *, now=None):
+def decode_record(raw, tag, *, now=None, install_channel=INSTALL_CHANNEL):
     """Check the starter-install.json of one release (fetched from its GitHub release) and return it."""
     record = read_record(raw)
-    if record['channel'] != INSTALL_CHANNEL or record['tag'] != tag or parse_tag(tag) is None:
+    if record['channel'] != install_channel or record['tag'] != tag or parse_tag(tag) is None:
         raise InstallError('The install record belongs to another release.')
     store = urllib.parse.urlsplit(record['store']) if isinstance(record['store'], str) else None
     if (store is None or store.scheme != 'https' or not store.hostname or store.query or store.fragment
@@ -122,13 +122,17 @@ def safe_path(path):
     return all(PART.fullmatch(part) and part not in ('.', '..') for part in path.split('/'))
 
 
-def validate_manifest(raw, record):
+def validate_manifest(raw, record, *, client_id=None):
     if len(raw) > MAX_MANIFEST or hashlib.sha256(raw).hexdigest() != record['manifestSha256']:
         raise InstallError('The release manifest does not match its GitHub release record.')
     manifest = json.loads(raw)
     if (not isinstance(manifest, dict) or manifest.get('kind') != 'client' or not isinstance(manifest.get('files'), list)
             or not 0 < len(manifest['files']) <= MAX_FILES):
         raise InstallError('Invalid client release manifest.')
+    if client_id is not None:
+        _, version = parse_tag(record['tag'])
+        if (manifest.get('id'), manifest.get('version')) != (client_id, version):
+            raise InstallError('The manifest belongs to another client platform or release.')
     seen = set()
     for row in manifest['files']:
         if (not isinstance(row, dict) or set(row) != {'path', 'bytes', 'sha256'} or not safe_path(row['path'])
@@ -194,7 +198,7 @@ def installed(root):
     return result
 
 
-def seed_objects(top, wanted):
+def seed_objects(top, wanted, *, seed_from=()):
     """Verify the shared store, seed it from installed files, and return the objects still needed.
 
     Reuse only files with the expected size and SHA-256. Try the base Starter and installed releases
@@ -208,7 +212,7 @@ def seed_objects(top, wanted):
     releases = top / RELEASES
     if releases.is_dir():
         trees += [path for path in releases.iterdir() if path.is_dir() and not path.name.startswith('.')]
-    for tree in trees:
+    for tree in (*seed_from, *trees):
         try:
             rows = json.loads((tree / 'package-manifest.json').read_bytes()).get('files', [])
         except (OSError, ValueError, AttributeError):
@@ -263,14 +267,23 @@ def _installed_release_is_intact(target, tag):
 
 def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
     """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
-    top = home(root)
+    return install_into(home(root), tag, fetch_record=fetch_record, fetch=fetch,
+                        reserve_bytes=reserve_bytes, progress=progress)
+
+
+def install_into(top, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None,
+                 install_channel=INSTALL_CHANNEL, client_id=None, seed_from=(), required_files=()):
+    """Install a hash-verified release into a platform's own object store."""
     target = top / RELEASES / tag
     existing = target.is_dir()
-    if existing and _installed_release_is_intact(target, tag):
+    if (existing and all((target / name).is_file() for name in required_files)
+            and _installed_release_is_intact(target, tag)):
         return target
-    record = decode_record(fetch_record(tag), tag)
+    record = decode_record(fetch_record(tag), tag, install_channel=install_channel)
     base = record['store'].rstrip('/')
-    files = validate_manifest(fetch(f'{base}/{record["manifest"]}', MAX_MANIFEST), record)
+    files = validate_manifest(fetch(f'{base}/{record["manifest"]}', MAX_MANIFEST), record, client_id=client_id)
+    if not set(required_files).issubset(row['path'] for row in files):
+        raise InstallError('The release manifest omits required Starter files.')
     objects = top / OBJECTS
     objects.mkdir(parents=True, exist_ok=True)
     if progress is not None:
@@ -284,7 +297,7 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
                 raise InstallError('Cannot repair a release that contains linked paths.')
             if not _matches_file(member, row['sha256'], row['bytes']):
                 needed.append(row)
-    missing = seed_objects(top, {row['sha256']: row['bytes'] for row in needed})
+    missing = seed_objects(top, {row['sha256']: row['bytes'] for row in needed}, seed_from=seed_from)
     if progress is not None:
         progress(0, len(missing))
     need = sum(missing.values())

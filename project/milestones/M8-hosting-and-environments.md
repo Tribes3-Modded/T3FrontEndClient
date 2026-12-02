@@ -30,6 +30,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #196 Starter opens invitation picker after HTTPS certificate failures
 - [ ] #214 Linux Starter can fail to launch a match with WinError 144
 - [ ] #215 Linux server switch leaves Tk callbacks from the old window
+- [ ] #220 Linux Starter packaging and verified in-app release updates
 
 ## Progress log
 
@@ -70,3 +71,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: Restore the Proton error-144 volume fallback and cancel owned Tk timers before replacing a Starter window (#214, #215). The Stable Linux installer reproduced both code paths in local fixtures. With the patch overlaid, its bundled native Tk left no stale callbacks and its Windows Python copied verified data for both error-144 probes. The current test-based Starter suite ran 588 tests with 17 skips; all 47 Direct Hosting tests and 19 contracts passed. A real Steam join and regional switch on the affected PC are pending.
 - 2026-12-02: #154: Stable/Beta Settings now finds the newest intact install in the chosen channel when the newest local copy is damaged and GitHub or repair is unavailable. A stale release listing keeps the newer intact local copy. Published Dev .005 and .007 reproduced the fallback failure. On test 4e5dad9, 591 Windows Starter cases ran with 17 skips, 47 Direct Hosting cases and 51 Ubuntu headless release cases passed, and 19 paired contracts were verified. A Windows player switch and restart on the updated Dev build are pending.
 - 2026-12-02: #220: Build the versioned Linux .run from the verified Windows ZIP and pinned Linux Python/Tk runtime. Native startup uses the selected release environment and Linux player profile. Cross-version installs still require a Linux download. The Dev .008 installer verified on Ubuntu. Real Steam/Proton gameplay remains pending.
+- 2026-12-02: #220 Linux update follow-up. Emit a content-store client inventory from the same verified payload as the Linux installer. This gives T3BackEndServer#320 separate Linux release inventory bytes to pin when publishing the Linux update feed.
+- 2026-12-02: #220 Linux updater follow-up. Use a separate GitHub-pinned Linux client record and the existing hash-addressed installer. Keep one Steam entry point and support switching between verified Stable and Beta installations. The Ubuntu release fixture verified a switch in both directions. Live publication and a Steam/Proton match still need verification.
+- 2026-12-02: On dev/t24085, the packaged Ubuntu update fixture switched from Stable .010 to Beta .011, returned to Stable offline, kept one Steam launch option, and repaired a missing file after rejecting a corrupt download. Bundle the shared updater modules at the same revision so the staged release can start.
+- 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.
