@@ -1,5 +1,7 @@
 """The Stable/Beta switch (#154): channel choice, server filtering and content index selection."""
+import hashlib
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -147,12 +149,20 @@ class Switching(unittest.TestCase):
         channel, version = parse_tag(tag)
         folder = self.top / 'releases' / tag
         folder.mkdir(parents=True)
-        (folder / RELEASE_FILE).write_bytes(release_file(channel, version))
+        data = release_file(channel, version)
+        (folder / RELEASE_FILE).write_bytes(data)
+        row = {'path': RELEASE_FILE, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+        (folder / 'package-manifest.json').write_text(json.dumps({'files': [row]}), encoding='utf-8')
         return folder
 
     def switch_release(self, root, needed, *, progress=None):
         self.calls.append(needed)
-        folder = self.add_release(needed)
+        folder = self.top / 'releases' / needed
+        if not folder.is_dir():
+            folder = self.add_release(needed)
+        elif not ri._installed_release_is_intact(folder, needed):
+            shutil.rmtree(folder)
+            folder = self.add_release(needed)  # the repair
         ri.select(root, needed)
         return folder
 
@@ -186,6 +196,16 @@ class Switching(unittest.TestCase):
         self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))
         self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
         self.assertEqual(self.calls, [])
+
+    def test_a_damaged_installed_release_is_repaired_not_selected(self):
+        beta = self.add_release(BETA_TAG)
+        (beta / 'package-manifest.json').write_text('{}', encoding='utf-8')
+        with self.assertRaises(OSError):
+            self.switch('test')  # offline: nothing to repair from, so nothing changes
+        self.assertIsNone(ri.selected_channel(self.base))
+        self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
+        self.assertEqual(self.calls, [BETA_TAG])
+        self.assertEqual(ri.chosen_install(self.base), beta)
 
     def test_installed_release_is_used_when_github_is_out_of_reach(self):
         self.add_release(BETA_TAG)

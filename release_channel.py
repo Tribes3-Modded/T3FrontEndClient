@@ -187,6 +187,14 @@ def versions_text(root):
     return ' / '.join(parts)
 
 
+def _ready(root, tag, folder):
+    """True when an installed release can start as it is: the base install, or a release whose files are intact
+    (the base Starter refuses a damaged one, so selecting it would start the other channel instead)."""
+    from release_installs import _installed_release_is_intact, base_folder
+    folder = Path(folder).resolve()
+    return folder == base_folder(root) or _installed_release_is_intact(folder, tag)
+
+
 def _use(root, tag, folder, channel):
     from release_installs import base_folder, select
     select(root, None if Path(folder).resolve() == base_folder(root) else tag, channel=channel)
@@ -204,18 +212,19 @@ def switch(root, channel, *, listing=github_listing, switch_release=None, progre
         from release_installs import switch_release
     checked(channel)
     local = installed_releases(root).get(channel)
+    usable = local is not None and _ready(root, *local)
     try:
         needed = needed_release(channel, listing=listing)
     except (OSError, ValueError):
-        if local is None:
+        if not usable:
             raise
         return _use(root, *local, channel)
-    if local is not None and needed == local[0]:
+    if usable and needed == local[0]:
         return _use(root, *local, channel)  # already installed: instant, nothing downloaded
     try:
-        folder = switch_release(root, needed, progress=progress)
+        folder = switch_release(root, needed, progress=progress)  # also repairs a damaged install
     except Exception:
-        if local is None:
+        if not usable:
             raise
         return _use(root, *local, channel)
     from release_installs import select, selected
