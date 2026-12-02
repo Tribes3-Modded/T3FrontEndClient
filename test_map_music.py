@@ -237,6 +237,29 @@ class MapMusicTests(unittest.TestCase):
                 else:
                     self.assertIsNone(result.music_candidates)
 
+    def test_first_t2_env_pack_exposes_its_underwater_loops(self):
+        from client_entry import verified_sound_packs
+
+        root = '/Game/Community/SoundPacks/T2/ENV/Armor/'
+        existing = {'liquid.water.enter.medium': {'asset': root + 'SW_water'}}
+        for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+            asset = root + f'SW_{source}'
+            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': True}}
+            for name, waves, explicit, expected in (
+                ('published', [wave], {}, f'{asset}.SW_{source}'),
+                ('missing', [], {}, None),
+                ('not_looped', [{**wave, 'properties': {'looping': False}}], {}, None),
+                ('bound', [wave], {event: {'asset': root + 'SW_new'}}, root + 'SW_new.SW_new'),
+            ):
+                with self.subTest(event=event, name=name):
+                    pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                            'waves': waves, 'bindings': {**existing, **explicit}}
+                    path = 'sound-packs/T2-ENV/pack.json'
+                    row = self.row(path, json.dumps(pack).encode())
+                    catalog = verified_sound_packs(self.root, {path: row}, [])
+                    binding = catalog['packs']['T2']['ENV']['bindings'].get(event, {})
+                    self.assertEqual(binding.get('asset'), expected)
+
     def test_mus_playlist_keeps_the_existing_windows_route(self):
         playlist = 'playlist_t1_4'
         asset = '/Game/Community/SoundPacks/T1/MUS/Playlist4'
