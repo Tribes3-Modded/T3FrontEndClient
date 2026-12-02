@@ -201,6 +201,32 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
 
+    def test_downloaded_packs_beside_the_session_select_the_maps_set(self):
+        """Packs the Starter downloaded (#117) are staged as run/sound-packs/<id>/pack.json, not in the package."""
+        splash = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        files = [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]
+        pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                'bindings': {splash: {'asset': SOURCE+'DownloadedSplash'}}}
+        raw = json.dumps(pack).encode()
+        name = 'sound-packs/T2-ENV/pack.json'
+        (self.run/name).parent.mkdir(parents=True)
+        (self.run/name).write_bytes(raw)
+        downloaded = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]
+        path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files},
+                                     sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertEqual(result.sound_set, 'T2')
+        self.assertEqual([item.asset for item in result.resolve_sound(splash).values()],
+                         [SOURCE+'DownloadedSplash.DownloadedSplash'])
+
+        rerun = self.run/'tampered'
+        (rerun/name).parent.mkdir(parents=True)
+        (rerun/name).write_bytes(raw.replace(b'Downloaded', b'Tampered!!'))
+        path = write_map_definitions(self.root, rerun, {MAP.id: MAP}, MAP, {'files': files}, sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertIsNone(result.sound_set)  # a changed descriptor falls back to retail T3
+
     def test_split_packs_resolve_separately_and_cannot_fill_another_pack_type(self):
         splash = 'liquid.water.enter.easy'
         descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
@@ -236,6 +262,29 @@ class MapMusicTests(unittest.TestCase):
                                      [SOURCE+'MUSMusic.MUSMusic'])
                 else:
                     self.assertIsNone(result.music_candidates)
+
+    def test_first_t2_env_pack_exposes_its_underwater_loops(self):
+        from client_entry import verified_sound_packs
+
+        root = '/Game/Community/SoundPacks/T2/ENV/Armor/'
+        existing = {'liquid.water.enter.medium': {'asset': root + 'SW_water'}}
+        for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+            asset = root + f'SW_{source}'
+            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': True}}
+            for name, waves, explicit, expected in (
+                ('published', [wave], {}, f'{asset}.SW_{source}'),
+                ('missing', [], {}, None),
+                ('not_looped', [{**wave, 'properties': {'looping': False}}], {}, None),
+                ('bound', [wave], {event: {'asset': root + 'SW_new'}}, root + 'SW_new.SW_new'),
+            ):
+                with self.subTest(event=event, name=name):
+                    pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                            'waves': waves, 'bindings': {**existing, **explicit}}
+                    path = 'sound-packs/T2-ENV/pack.json'
+                    row = self.row(path, json.dumps(pack).encode())
+                    catalog = verified_sound_packs(self.root, {path: row}, [])
+                    binding = catalog['packs']['T2']['ENV']['bindings'].get(event, {})
+                    self.assertEqual(binding.get('asset'), expected)
 
     def test_mus_playlist_keeps_the_existing_windows_route(self):
         playlist = 'playlist_t1_4'

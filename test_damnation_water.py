@@ -51,7 +51,16 @@ class DamnationWaterContactTests(unittest.TestCase):
         ''')
 
     def test_authored_water_uses_stock_audio_when_a_wave_is_missing(self):
+        self.check_authored_water_splashes(None, None)
+
+    def test_selected_ta_pack_keeps_unbound_or_missing_splash_audio_silent(self):
+        for binding in (None, 'missing', 'override'):
+            with self.subTest(binding=binding):
+                self.check_authored_water_splashes('TA', binding)
+
+    def check_authored_water_splashes(self, sound_set, binding):
         self.lua.execute('''
+            local sound_set,binding=...
             local factory,contact,surface,profiles,tier=assert(loadfile(liquid_runtime))()
             local prefix='/Game/Community/Water/Audio/'
             local packs={{format=1,profiles={river_water={minimum=500,medium=800,hard=2000,
@@ -105,31 +114,57 @@ class DamnationWaterContactTests(unittest.TestCase):
                 if path=='/Script/Valhalla.ValCharacter' then return {} end
             end
             function LoadAsset(path)
-                if path==prefix..'S.S' then return nil end
+                if path==prefix..'S.S' or path==prefix..'Missing.Missing' then return nil end
                 local kind=path==prefix..'A.A' and attenuation_class or sound_class
                 return {path=path,IsA=function(_,class)return class==kind end}
             end
             function ExecuteInGameThreadWithDelay(ms,cb)assert(ms==50);nextTick=cb end
-            local tick=factory({valid=function(v)return v~=nil and v~=false end,
-                descriptors={{name='TestMap',world='TestMap:',liquids={false,liquid},liquid_profile_packs=packs}},
+            local descriptor={name='TestMap',world='TestMap:',liquids={false,liquid},
+                liquid_profile_packs=packs,sound_set=sound_set}
+            if binding then
+                local cue=prefix..(binding=='missing' and 'Missing.Missing' or 'Override.Override')
+                descriptor.resolve_sound=function(event)
+                    assert(event=='liquid.water.enter.medium' or event=='liquid.water.exit')
+                    return {{asset=cue,volume=1,pitch=1,volume_jitter=.10,pitch_jitter=.06}}
+                end
+            end
+            local tick=factory({valid=function(v)return v~=nil and v~=false end,descriptors={descriptor},
                 report=function(line)events[#events+1]=line end})
             tick(gs,pc);nextTick()
             z=-35;t=.05;nextTick()
-            assert(sounds[1]:find('Land_Water_02.Land_Water_02',1,true) and actor.impact.Z==23 and actor.hidden==false)
+            assert(actor.impact.Z==23 and actor.hidden==false, 'splash FX still shows')
             t=.20;nextTick()
             z=35;t=.26;nextTick()
-            assert(sounds[2]==prefix..'E.E')
+            if not sound_set then
+                assert(sounds[1]:find('Land_Water_02.Land_Water_02',1,true) and sounds[2]==prefix..'E.E')
+            elseif binding=='override' then
+                assert(sounds[1]==prefix..'Override.Override' and sounds[2]==sounds[1])
+            else
+                assert(#sounds==0, 'selected TA pack should not play other splash waves')
+            end
+            local prior_count=#sounds
             camera={X=20000,Y=20000,Z=20000}
             t=.43;nextTick();t=.47;z=-35;nextTick()
-            assert(#sounds==2)
+            assert(#sounds==prior_count)
             local joined=table.concat(events,string.char(10))
             assert(joined:find('LIQUID_READY|map=TestMap',1,true) and joined:find('LIQUID_ENTRY_SKIPPED',1,true))
             assert(not joined:find('LIQUID_ERROR',1,true) and not joined:find('LIQUID_AUDIO_ERROR',1,true))
-        ''')
+        ''', sound_set, binding)
 
     def test_community_water_uses_stock_sound_and_effect_without_a_descriptor(self):
+        self.check_detected_water_splashes(None, None)
+
+    def test_detected_water_respects_selected_ta_silence_and_valid_overrides(self):
+        for binding in (None, 'missing', 'override'):
+            with self.subTest(binding=binding):
+                self.check_detected_water_splashes('TA', binding)
+
+    def check_detected_water_splashes(self, sound_set, binding):
         self.lua.execute('''
+            local sound_set,binding=...
             local factory=assert(loadfile(liquid_runtime))()
+            local override='/Game/Community/Water/Audio/Splash.Splash'
+            local missing='/Game/Community/Water/Audio/Missing.Missing'
             local water='/Game/Community/Stonehenge/Wildlands2026/Materials/M_Lake.M_Lake'
             local acid='/Game/Community/HighOctane/Toxic2026/Materials/M_Acid.M_Acid'
             local rain='/Game/Community/RaindanceT2/Edition2026/Water/'
@@ -185,11 +220,22 @@ class DamnationWaterContactTests(unittest.TestCase):
                 if path=='/Script/Valhalla.ValCharacter' then return character_class end
             end
             function LoadAsset(path)
-                local expected=path:find('/Game/Audio/',1,true) and sound_class or fx_class
+                if path==missing then return nil end
+                local is_sound=path==override or path:find('/Game/Audio/',1,true)
+                local expected=is_sound and sound_class or fx_class
                 return {path=path,IsA=function(_,class)return class==expected end}
             end
             function ExecuteInGameThreadWithDelay(ms,cb)assert(ms==50);update=cb end
-            local tick=factory({valid=function(v)return v~=nil end,report=function(e)events[#events+1]=e end})
+            local descriptors
+            if sound_set then
+                descriptors={{world='/Game/Maps/Community/Map.Test',sound_set=sound_set,
+                    resolve_sound=function()
+                        local path=binding=='override' and override or binding=='missing' and missing
+                        if path then return {{asset=path,volume=1,pitch=1}} end
+                    end}}
+            end
+            local tick=factory({valid=function(v)return v~=nil end,report=function(e)events[#events+1]=e end,
+                                descriptors=descriptors})
             tick(gs,pc)
             assert(events[1]=='WATER_SPLASH_READY|surfaces=2|splash_pool=0')
             local function sample(at,height)
@@ -202,19 +248,26 @@ class DamnationWaterContactTests(unittest.TestCase):
             sample(1010,150);sample(1010,90)
             assert(#sounds==0 and #effects==0)
             sample(1010,150)
+            local audible=not sound_set or binding=='override'
+            local function check_splash(number,tier,retail)
+                assert(#effects==number and effects[number]:find('NS_Sprint_Footstep_WaterSplash_A',1,true))
+                assert(#sounds==(audible and number or 0),'detected water used unexpected fallback audio')
+                if audible then
+                    assert(sounds[number]:find(sound_set and override or retail,1,true))
+                end
+                assert(events[#events]=='WATER_SPLASH|tier='..tier..'|fx=true|audio='..tostring(audible))
+            end
             sample(50,150);sample(50,102)
-            assert(#sounds==1 and sounds[1]:find('Land_Water_02.Land_Water_02',1,true))
-            assert(#effects==1 and effects[1]:find('NS_Sprint_Footstep_WaterSplash_A',1,true))
-            assert(events[2]=='WATER_SPLASH|tier=medium|fx=true|audio=true')
+            check_splash(1,'medium','Land_Water_02.Land_Water_02')
             for _=1,5 do sample(900,150) end
             sample(900,102)
-            assert(#sounds==1 and #effects==1)
+            assert(#effects==1)
             sample(900,92)
-            assert(events[3]=='WATER_SPLASH|tier=easy|fx=true|audio=true')
+            check_splash(2,'easy','Land_Water_01.Land_Water_01')
             for _=1,5 do sample(900,92) end
             sample(900,150)
-            assert(events[4]=='WATER_SPLASH|tier=exit|fx=true|audio=true')
-        ''')
+            check_splash(3,'exit','Land_Water_01.Land_Water_01')
+        ''', sound_set, binding)
 
     def test_t2_timing_uses_the_selected_pack_without_hard_coded_waves(self):
         self.lua.execute('''
@@ -226,6 +279,111 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(pick(p.sounds,'easy','light')==nil and pick(p.sounds,'exit','heavy')==nil)
             local stock=profiles(nil,report).stagnant_water
             assert(stock.minimum==367.5 and stock.medium==735 and stock.hard==2205 and stock.exit==367.5)
+        ''')
+
+    def test_underwater_audio_tracks_jet_and_swim_bubbles_independently(self):
+        self.lua.execute('''
+            local factory=assert(loadfile(liquid_runtime))()
+            local t,x,z,listener,next_tick=0,0,-30,0,nil
+            local swim_speed,health=0,100
+            local present,ended,loop=true,false,nil
+            local started,stopped=0,0
+            local bubble_loop,bubble_started,bubble_stopped=nil,0,0
+            local world={GetAddress=function()return 1 end}
+            local from_world=function()return world end
+            local capsule={GetScaledCapsuleHalfHeight=function()return 20 end}
+            local pawn={GetAddress=function()return 2 end,bInitialized=true,IsA=function()return true end,
+                K2_GetActorLocation=function()return {X=x,Y=0,Z=z}end,CapsuleComponent=capsule,
+                GetVelocity=function()return {X=0,Y=0,Z=swim_speed}end,GetHealth=function()return health end,
+                CharacterMovement={bIsJetpackActive=true}}
+            local player={GetWorld=from_world,GetPawn=function()return pawn end}
+            local gs={GetFullName=function()return 'TestMap:PersistentLevel.State' end,GetWorld=from_world,
+                HasMatchEnded=function()return ended end,
+                PlayerArray={ForEach=function(_,f)if present then f(1,{get=function()return player end}) end end}}
+            local pc={PlayerCameraManager={GetCameraLocation=function()return {X=listener,Y=0,Z=z}end}}
+            local class={}
+            local function sound_base(_,kind)return kind==class end
+            local jet_wave,bubble_wave={IsA=sound_base},{IsA=sound_base}
+            local statics={GetTimeSeconds=function()return t end}
+            function statics:SpawnSoundAttached(sound,c,pin,location,rotation,mode,destroy_on_detach,
+                    gain,pitch,start,attenuation,concurrency,auto_destroy)
+                assert(c==capsule and pin=='None' and mode==0 and destroy_on_detach and auto_destroy)
+                assert(pitch==1 and start==0 and attenuation==nil and concurrency==nil)
+                local component={playing=true,gain=gain,IsPlaying=function(self)return self.playing end,
+                    SetVolumeMultiplier=function(self,value)self.gain=value end}
+                function component:Stop()
+                    assert(self.playing)
+                    self.playing=false
+                    if sound==jet_wave then stopped=stopped+1 else bubble_stopped=bubble_stopped+1 end
+                end
+                if sound==jet_wave then
+                    started=started+1;loop=component
+                else
+                    assert(sound==bubble_wave);bubble_started=bubble_started+1;bubble_loop=component
+                end
+                return component
+            end
+            function StaticFindObject(path)
+                if path:find('GameplayStatics') then return statics end
+                if path=='/Script/Engine.SoundBase' or path=='/Script/Valhalla.ValCharacter' then return class end
+            end
+            function FindAllOf()return {}end
+            function FName(value)return value end
+            function LoadAsset(path)
+                if path=='WetJet' then return jet_wave end
+                if path=='Bubbles' then return bubble_wave end
+            end
+            function ExecuteInGameThreadWithDelay(ms,callback)assert(ms==50);next_tick=callback end
+            local function step()
+                t=t+.05
+                next_tick()
+            end
+            local descriptor={name='TestMap',world='TestMap:',sound_set='T2',liquids={{id='water',
+                liquid_type='river_water',splash_pool_tag='Splash',box_min_cm={-1000,-1000,-200},
+                box_max_cm={1000,1000,0},surface_z_cm=0}},
+                resolve_sound=function(event)
+                    if event=='armor.jet.underwater' then return {{asset='WetJet'}} end
+                    if event=='armor.underwater.bubbles' then return {{asset='Bubbles'}} end
+                end}
+            local errors={}
+            local env={valid=function(v)return v~=nil and v~=false end,
+                descriptors={descriptor},signature=function()end,report=function(line)
+                    if line:find('_ERROR|',1,true) then errors[#errors+1]=line end
+                end}
+            local configure=factory(env)
+            configure(gs,pc);step();step()
+            assert(started==1 and stopped==0 and loop.gain==1)
+            listener=3000;step();assert(started==1 and loop.gain>0 and loop.gain<1)
+            z=-10;step();assert(stopped==1 and not loop.playing) -- partly above the surface
+            z=-30;step();assert(started==2)
+            pawn.CharacterMovement.bIsJetpackActive=false;step();assert(stopped==2)
+            pawn.CharacterMovement.bIsJetpackActive=true;step();assert(started==3)
+            present=false;step();assert(stopped==3)
+            present=true;step();assert(started==4)
+            ended=true;step();assert(stopped==4)
+            ended=false;step();assert(started==5)
+            configure(nil,nil);step();assert(stopped==5 and started==5)
+            configure(gs,pc);step();assert(started==6)
+            z=-220;step();assert(stopped==6) -- below the authored volume
+            x,z=1200,-30;step();assert(started==6)
+            assert(bubble_started==0)
+            x=0
+            pawn.CharacterMovement.bIsJetpackActive=false
+            swim_speed=105;step();assert(bubble_started==0)
+            swim_speed=106;step();step();assert(bubble_started==1 and bubble_loop.playing and started==6)
+            pawn.CharacterMovement.bIsJetpackActive=true;step()
+            assert(bubble_started==1 and started==7 and loop.playing)
+            swim_speed=0;step();assert(bubble_stopped==1 and loop.playing)
+            swim_speed=-106;step();assert(bubble_started==2 and bubble_loop.playing)
+            pawn.CharacterMovement.bIsJetpackActive=false;step()
+            assert(stopped==7 and bubble_loop.playing)
+            pawn.CharacterMovement.bIsJetpackActive=true;step()
+            health=0;step();assert(stopped==8 and bubble_stopped==2)
+            health=100;z=-10;step();assert(started==8 and bubble_started==2)
+            descriptor.sound_set='TA'
+            configure=factory(env)
+            z=-30;configure(gs,pc);step();assert(started==8 and bubble_started==2)
+            assert(#errors==0,table.concat(errors,', '))
         ''')
 
     def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):

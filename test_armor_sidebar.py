@@ -18,6 +18,7 @@ class ArmorSidebarTests(unittest.TestCase):
         root.withdraw()
         navigated = []
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=navigated.append)
+        desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
         panel = ArmorPanel(tk, desktop, server, preview_lobby=coordinator)

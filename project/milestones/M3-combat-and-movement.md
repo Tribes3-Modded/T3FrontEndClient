@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-01
+- Updated: 2026-12-02
 - Target: not set
 - Repos: client, backend
 
@@ -20,6 +20,8 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - [ ] #45 Discussion: free character orientation on all axes (not locked to the horizon), like Rocket League
 - [ ] #60 Blink cues play twice and can precede arrival at high ping
 
+- [ ] #216 Detect and equip the private Holiday Showdown champions skin pack
+
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M3.
@@ -29,3 +31,6 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-11-30: On issue-16-spinfusor-retail-alignment, added the corrected ten-finish Light Spinfusor cook to the Windows Starter allowlist while retaining the two previous verified packs. The player confirmed Moo Cow Full Wrap in offline Katabatic. The local Dev 2026.11.30.012 candidate passed community-launch selection, mount, and cleanup checks for the corrected pack. Live community gameplay and shared release are pending.
 - 2026-12-01: Fixed the one-second Light Spinfusor skin flash on re-equip. The native Katabatic test confirmed the selected finish on the first sampled frame of four returns and preserved the stock ammo material. Installed the local Dev 2026.12.01.002 package for community-match verification.
 - 2026-12-01: On dev/t24085, moved the tested Light Spinfusor fix to the current Dev source for review and verified extraction and staging of the private ten-skin companion archive. A live community match is pending.
+- 2026-12-02: Added Windows Starter discovery and equip handling for the Holiday Showdown finishes (#216). Picker, pack verification, and stock restoration passed fixtures. Unreal cook and native qualification are pending.
+- 2026-12-02: The #216 Windows cook now embeds material shaders. Starter verifies that exact inventory and binds the cooked materials by their slots. An offline Katabatic capture showed the Emerald Disc finish with the stock ammo display. Native checks for the full pack remain in progress.
+- 2026-12-02: Verified all three #216 champion finishes in first person on retail Katabatic, including a Mortar switch to stock and back. Integrated the merged shared weapon renderer while keeping champion equip local. Dev and Stable publication remain pending.

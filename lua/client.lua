@@ -2612,12 +2612,14 @@ return function(env)
   local canvas=widget.RadarSensors
   if not valid(canvas) then return false end
   local before=canvas:GetChildrenCount();assert(type(before)=='number' and before>=0 and before<=64,'radar_client_native_radar_canvas_capacity')
+  if env.retail and before~=0 then return true end
   local perTeam=env.descriptor.radars_per_team or 1
   local expected=2*perTeam
   local teams={0,0}
   local friendly
   local ps=state.pc.PlayerState
   local localTeam=valid(ps) and ps.r_TeamId
+  if env.retail and localTeam~=1 and localTeam~=2 then return false end
   for _,actor in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
    if valid(actor) and same(actor:GetWorld(),state.world) then
     assert(actor:GetClass():GetFullName()=='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C','radar_client_original_radar_class_required')
@@ -2630,7 +2632,7 @@ return function(env)
   local complete=teams[1]==perTeam and teams[2]==perTeam
   -- The original widget has one detection center. Match its range to the
   -- friendly sensor only where there is exactly one center for that team.
-  if perTeam==1 then sync_detection_range(widget,record,complete and friendly or nil) end
+  if not env.retail and perTeam==1 then sync_detection_range(widget,record,complete and friendly or nil) end
   if not complete then return false end
   -- Native initialization can run while only some replicated sensors exist.
   -- Rebuild that partial sensor layer once, after every team ID has arrived.
@@ -2648,6 +2650,7 @@ return function(env)
   if before==0 then
    -- Invoke the exact original zero-parameter Blueprint only on its empty
    -- native canvas; it owns creation, binding, friendliness and positions.
+   if env.retail then verify_blueprints() end
    widget:BindRadarSensors()
    local after=canvas:GetChildrenCount()
    if after~=expected then return false end
@@ -2663,6 +2666,26 @@ return function(env)
  local service={}
  function service.tick(pc,gs)
   own_world(pc,gs)
+  if env.retail and env.descriptor.hide_minimap~=true then
+   if env.descriptor.radars_per_team==0 then return true end
+   if not state then
+    signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
+    state={pc=pc,gs=gs,world=pc:GetWorld(),widgets={}}
+   end
+   for _,widget in ipairs(FindAllOf('UI_Game_Map_C') or {}) do
+    if valid(widget) and same(widget:GetWorld(),state.world) and same(widget:GetOwningPlayer(),pc)
+     and finite(widget.MapScale) and widget.MapScale>0
+     and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
+     local key,name=widget:GetAddress(),widget:GetFullName()
+     local record=state.widgets[key]
+     if not record or not same(widget,record.widget) or record.name~=name then
+      record={widget=widget,name=name};state.widgets[key]=record
+     end
+     if not record.radar_canvas_ready then record.radar_canvas_ready=bind_native_radars(widget,record) end
+    end
+   end
+   return true
+  end
   if env.descriptor.hide_minimap==true then
    if not state then
     signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
@@ -2891,18 +2914,20 @@ return function(env)
    if power then power.retire();power=nil end
    if service then service.retire('remote_world_changed');retired[#retired+1]=service end
    service=nil;turrets=nil;identity=key
-   local selected
+   local selected,retail
    for _,descriptor in pairs(descriptors) do
-    if community_radar_group(descriptor) and name:find(descriptor.world,1,true) then
+    local stock=descriptor.native==true and type(descriptor.package)=='string'
+     and descriptor.package:find('/Game/Maps/Active/',1,true)==1
+    if (stock or community_radar_group(descriptor)) and name:find(descriptor.world,1,true) then
      assert(not selected,'radar_runtime_ambiguous_actual_remote_map')
-     selected=descriptor
+     selected,retail=descriptor,stock
     end
    end
    if not selected then return true end
    local e={};for k,v in pairs(env) do e[k]=v end
    e.world_prefix=selected.world;e.client_context_guard=guard;e.descriptor=selected;e.world_settings_guard=nativeSettings
-   e.capture_bounds=captureBounds
-   power=releaseRadarPowerFactory(e)
+   e.capture_bounds=captureBounds;e.retail=retail
+   if not retail then power=releaseRadarPowerFactory(e) end
    service=assert(env.helper_factory)(e)
    turrets=draft_turret_recovery(selected,pc,world)
   end
@@ -3714,7 +3739,306 @@ local starterWeaponSkin=(function()
         nextFrame()
     end
 
-    return {prepare=prepare,watch=watch}
+    local sharedFinishes = nil -- Starter shared weapon finishes
+    local sharedWorld, sharedSignature, sharedFailed
+    local sharedMaterials, sharedPaint = {}, {}
+
+    local function requested_finishes()
+        local stream = io.open(sharedFinishes.path,'rb')
+        if not stream then return {} end
+        local raw=stream:read(4097)
+        stream:close()
+        if not raw or #raw>4096 or raw:sub(-4)~='end\n' then return {} end
+        local stamp=tonumber(raw:match('^(%d+)\n'))
+        if not stamp then return {} end
+        local age=os.time()-stamp
+        if age<0 or age>5 then return {} end
+        local wanted,seen={},{}
+        local lines=0
+        for line in raw:gmatch('([^\n]*)\n') do
+            lines=lines+1
+            if lines>66 then return {} end
+            if lines>1 and line~='end' then
+                local ident, skin=line:match('^(%d+) ([%w_]+)$')
+                ident=tonumber(ident)
+                if not ident or not skin or seen[ident] then return {} end
+                seen[ident]=true
+                if sharedFinishes.allowed[skin] then wanted[ident]=skin end
+            end
+        end
+        return wanted
+    end
+
+    local function shared_materials(skin)
+        local cached=sharedMaterials[skin]
+        if cached==nil or (cached and (not valid(cached[0]) or not valid(cached[2]))) then
+            local ok,result=pcall(function()
+                local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                                 'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+                local entries={}
+                for _,index in ipairs(slots) do
+                    local part=partNames[index]
+                    local path=skinPath..skin..'/'..part..'.'..part
+                    local reference=lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path))
+                    local value=lib:LoadAsset_Blocking(reference)
+                    assert(valid(value) and value:GetFullName()=='MaterialInstanceConstant '..path)
+                    entries[index]=value
+                end
+                return entries
+            end)
+            sharedMaterials[skin]=ok and result or false
+        end
+        return sharedMaterials[skin]
+    end
+
+    local function uses_finish(current, finish)
+        return same_object(current,finish) or (valid(current) and same_object(current.Parent,finish))
+    end
+
+    local function restore_shared(entry)
+        local gun=entry.gun
+        if not valid(gun) or not same_object(gun:GetOwner(),entry.pawn) then return end
+        local sameMesh=same_object(gun:GetSkeletalMeshAsset(),entry.mesh)
+        for _,index in ipairs(slots) do
+            if entry.changed[index] and index<gun:GetNumMaterials()
+             and uses_finish(gun:GetMaterial(index),entry.finish[index]) then
+                local original=entry.original[index]
+                gun:SetMaterial(index,sameMesh and valid(original) and original or nil)
+            end
+        end
+    end
+
+    local function paint_shared(world)
+        if not sharedSignature then
+            signature('/Script/Engine.PlayerState:GetPlayerId',{{'ReturnValue','IntProperty',0}})
+            signature('/Script/Engine.PlayerState:IsABot',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetMaterial',
+                      {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+            sharedSignature=true
+        end
+        local wanted,candidates=requested_finishes(),{}
+        if next(wanted)~=nil then
+            for _,pawn in ipairs(FindAllOf('ValCharacter') or {}) do
+                if valid(pawn) and same_object(pawn:GetWorld(),world) and pawn.bInitialized==true then
+                    local player=pawn.PlayerState
+                    if valid(player) and same_object(player:GetWorld(),world)
+                     and player:IsABot()==false and player.r_bDead==false then
+                        local ident=player:GetPlayerId()
+                        if wanted[ident] then
+                            if candidates[ident]~=nil then candidates[ident]=false
+                            else candidates[ident]=pawn end
+                        end
+                    end
+                end
+            end
+        end
+        for ident,entry in pairs(sharedPaint) do
+            local pawn=candidates[ident] or nil
+            local gun=valid(pawn) and pawn:GetGunMesh3P() or nil
+            if not same_object(entry.pawn,pawn) or not same_object(entry.gun,gun)
+             or wanted[ident]~=entry.skin or not same_object(gun:GetSkeletalMeshAsset(),entry.mesh) then
+                restore_shared(entry)
+                sharedPaint[ident]=nil
+            end
+        end
+        for ident,pawn in pairs(candidates) do
+            local gun=pawn and valid(pawn) and pawn:GetGunMesh3P() or nil
+            local mesh=valid(gun) and gun:GetSkeletalMeshAsset() or nil
+            if valid(mesh) and mesh:GetFullName()==light and gun:GetNumMaterials()==3
+             and same_object(gun:GetOwner(),pawn) then
+                local skin=wanted[ident]
+                local finish=shared_materials(skin)
+                if finish then
+                    local entry=sharedPaint[ident]
+                    if not entry then
+                        entry={pawn=pawn,gun=gun,mesh=mesh,skin=skin,finish=finish,original={},changed={}}
+                        sharedPaint[ident]=entry
+                    end
+                    for _,index in ipairs(slots) do
+                        local current=gun:GetMaterial(index)
+                        if not uses_finish(current,finish[index]) then
+                            entry.original[index],entry.changed[index]=current,true
+                            gun:SetMaterial(index,finish[index])
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function observe_remote(world)
+        if not sharedFinishes or sharedFailed then return end
+        local ok,why=pcall(function()
+            if not same_object(world,sharedWorld) then
+                for _,entry in pairs(sharedPaint) do restore_shared(entry) end
+                sharedWorld,sharedPaint=world,{}
+            end
+            paint_shared(world)
+        end)
+        if not ok then
+            sharedFailed=true
+            for _,entry in pairs(sharedPaint) do pcall(restore_shared,entry) end
+            sharedPaint={}
+            report('SHARED_WEAPON_FINISH_UNAVAILABLE|'..tostring(why):sub(1,150))
+        end
+    end
+
+    return {prepare=prepare,watch=watch,observe_remote=observe_remote}
+end)()
+
+
+local championWeaponSkin = (function()
+    local weapons = {
+        EmeraldDisc='LightSpinfusor',
+        SlalomGold='Thumper',
+        OrbitalStrike='MortarLauncher',
+    }
+    local bodyMaterials = {
+        'Championship_enamel_and_engraved_gold',
+        'Champions_engraving',
+        'Polished_trophy_brass',
+    }
+    local transform = {
+        Rotation={X=0,Y=0,Z=0,W=1}, Translation={X=0,Y=0,Z=0}, Scale3D={X=1,Y=1,Z=1},
+    }
+    local watchState
+
+    local function restore(state, showGun)
+        if valid(state.overlay) then
+            state.overlay:SetVisibility(false,false)
+            state.overlay:K2_DestroyComponent(state.overlay)
+        end
+        if valid(state.gun) and state.hidden then
+            state.gun:SetVisibility(showGun~=false and state.originalVisibility,false)
+            state.gun.VisibilityBasedAnimTickOption=state.originalTick
+        end
+        state.overlay, state.gun, state.hidden = nil, nil, nil
+    end
+
+    local function apply(state, pawn, gun, skin)
+        local library=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                             'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+        local namespace='/Game/Community/ChampionWeaponSkins/'..skin..'/'
+        local function loadAsset(name, class)
+            local path=namespace..name..'.'..name
+            local asset=library:LoadAsset_Blocking(library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path)))
+            assert(valid(asset) and asset:GetFullName()==class..' '..path,'champion_weapon_asset_unavailable='..name)
+            return asset
+        end
+        local mesh=loadAsset('SK_Champion','SkeletalMesh')
+        state.gun=gun
+        local overlay=pawn:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,transform,false)
+        state.overlay=overlay
+        assert(valid(overlay) and same_object(overlay:GetOwner(),pawn),'champion_weapon_owner_required')
+        overlay:SetVisibility(false,false)
+        overlay:SetCollisionEnabled(0)
+        overlay:SetCastShadow(false)
+        overlay:SetBoundsScale(6)
+        assert(overlay:K2_AttachToComponent(gun,FName('None'),2,2,2,false),'champion_weapon_attach_failed')
+        overlay:SetSkeletalMeshAsset(mesh)
+        local bones=overlay:GetNumBones()
+        assert(bones>0 and bones<=256,'champion_weapon_skeleton_unavailable')
+        for index=0,bones-1 do
+            assert(gun:GetBoneIndex(overlay:GetBoneName(index))>=0,'champion_weapon_skeleton_mismatch')
+        end
+        overlay:SetLeaderPoseComponent(gun,true,false)
+        assert(same_object(overlay.SkeletalMesh,mesh),'champion_weapon_mesh_readback_failed')
+        local function applyMaterial(name)
+            local slot=overlay:GetMaterialIndex(FName(name))
+            assert(slot>=0,'champion_weapon_slot_missing='..name)
+            local material=loadAsset('M_'..name,'Material')
+            overlay:SetMaterial(slot,material)
+            assert(same_object(overlay:GetMaterial(slot),material),'champion_weapon_material_readback_failed='..name)
+        end
+        for _,name in ipairs(bodyMaterials) do applyMaterial(name) end
+        if skin=='EmeraldDisc' then applyMaterial('Emerald_disc_chamber') end
+        local display=overlay:GetMaterialIndex(FName('Telemetry_glass'))
+        assert(display>=0 and valid(gun:GetMaterial(1)),'champion_weapon_display_missing')
+        state.display=display
+
+        -- The retail component still owns sockets, animation, readout and weapon mechanics.
+        state.originalVisibility=gun:IsVisible()
+        state.originalTick=gun.VisibilityBasedAnimTickOption
+        assert(state.originalVisibility==true and state.originalTick~=nil,'champion_weapon_render_state_unavailable')
+        state.hidden=true
+        gun.VisibilityBasedAnimTickOption=0
+        gun:SetVisibility(false,false)
+        overlay:SetMaterial(display,gun:GetMaterial(1))
+        overlay:SetVisibility(true,false)
+        report('CHAMPION_WEAPON_APPLIED|skin='..skin..'|weapon='..weapons[skin])
+    end
+
+    local function watch(pc, skin)
+        if watchState and same_object(watchState.controller,pc) then return end
+        if watchState then restore(watchState) end
+        local state={controller=pc,world=pc:GetWorld()}
+        if not valid(state.world) then return end
+        watchState=state
+        local weapon=weapons[skin]
+        local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
+        local stock='SkeletalMesh '..prefix..'.SK_'..weapon..'_1p'
+        local function refresh()
+            assert(IsInGameThread()==true,'game_thread_required')
+            if not valid(pc) or not same_object(pc:GetWorld(),state.world) then
+                restore(state)
+                return false
+            end
+            local pawn=pc.Pawn
+            local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
+            local mesh=valid(gun) and gun.SkeletalMesh or nil
+            local firstPerson=not pc:IsThirdPerson()
+            if not valid(mesh) or mesh:GetFullName()~=stock or not firstPerson or gun.bHiddenInGame==true then
+                restore(state,firstPerson)
+            else
+                if not same_object(gun,state.gun) or not valid(state.overlay) then
+                    restore(state)
+                    if not gun:IsVisible() then return true end
+                    apply(state,pawn,gun,skin)
+                end
+                local display=gun:GetMaterial(1)
+                if valid(display) and not same_object(state.overlay:GetMaterial(state.display),display) then
+                    state.overlay:SetMaterial(state.display,display)
+                end
+                if gun:IsVisible() then gun:SetVisibility(false,false) end
+            end
+            return true
+        end
+
+        local function nextFrame()
+            if watchState~=state then return end
+            local ok,keepWatching=pcall(refresh)
+            if ok and keepWatching then
+                ok,keepWatching=pcall(ExecuteInGameThreadAfterFrames,1,nextFrame)
+                if ok then return end
+            end
+            if not ok then
+                pcall(restore,state)
+                report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(keepWatching):sub(1,200))
+            end
+        end
+
+        local ok,why=pcall(function()
+            signature('/Script/Engine.Actor:AddComponentByClass',{{'Class','ClassProperty',0},{'bManualAttachment','BoolProperty',8},{'RelativeTransform','StructProperty',16},{'bDeferredFinish','BoolProperty',112},{'ReturnValue','ObjectProperty',120}})
+            signature('/Script/Engine.SceneComponent:K2_AttachToComponent',{{'Parent','ObjectProperty',0},{'SocketName','NameProperty',8},{'LocationRule','EnumProperty',16},{'RotationRule','EnumProperty',17},{'ScaleRule','EnumProperty',18},{'bWeldSimulatedBodies','BoolProperty',19},{'ReturnValue','BoolProperty',20}})
+            signature('/Script/Engine.SkeletalMeshComponent:SetSkeletalMeshAsset',{{'NewMesh','ObjectProperty',0}})
+            signature('/Script/Engine.SkinnedMeshComponent:SetLeaderPoseComponent',{{'NewLeaderBoneComponent','ObjectProperty',0},{'bForceUpdate','BoolProperty',8},{'bInFollowerShouldTickPose','BoolProperty',9}})
+            signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
+            signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetCollisionEnabled',{{'NewType','ByteProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetCastShadow',{{'NewCastShadow','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetBoundsScale',{{'NewBoundsScale','FloatProperty',0}})
+            signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetMaterial',{{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+            signature('/Script/Engine.ActorComponent:K2_DestroyComponent',{{'Object','ObjectProperty',0}})
+        end)
+        if not ok then
+            report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
+            return
+        end
+        nextFrame()
+    end
+    return {recognizes=function(skin) return weapons[skin]~=nil end,watch=watch}
 end)()
 
 local starterWeaponSkinChoice = nil -- Starter weapon skin
@@ -3736,7 +4060,10 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
-        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then starterWeaponSkin.prepare(starterWeaponSkinChoice) end
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice and
+           not championWeaponSkin.recognizes(starterWeaponSkinChoice) then
+            starterWeaponSkin.prepare(starterWeaponSkinChoice)
+        end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
@@ -3758,13 +4085,20 @@ local function client_tick(sys)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)
     configure_water(gs,pc)
+    if starterWeaponSkin and same_object(world,gs:GetWorld()) then starterWeaponSkin.observe_remote(world) end
     local ps=pc.PlayerState
     if SPECTATOR_ROLE=="spectator" then
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
-    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
+    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then
+        if championWeaponSkin.recognizes(starterWeaponSkinChoice) then
+            championWeaponSkin.watch(pc,starterWeaponSkinChoice)
+        else
+            starterWeaponSkin.watch(pc,starterWeaponSkinChoice)
+        end
+    end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()

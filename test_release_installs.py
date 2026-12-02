@@ -1,15 +1,46 @@
 """Side-by-side Starter releases share one file store and start the right one (T3BackEndServer#190)."""
 import hashlib
 import json
+import os
+import ssl
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
 
 import release_installs as ri
 from release_contract import RELEASE_FILE, release_file
 
 STORE = 'https://store.example/_smoke'
+
+
+class ReleaseHTTPS(unittest.TestCase):
+    def test_certificate_dates_get_clock_guidance_and_keep_the_cause(self):
+        for verify_code in (9, 10):
+            with self.subTest(verify_code=verify_code):
+                cert_error = ssl.SSLCertVerificationError('invalid date')
+                cert_error.verify_code = verify_code
+                failure = URLError(cert_error)
+                with patch('urllib.request.OpenerDirector.open', side_effect=failure) as fetch:
+                    with self.assertRaisesRegex(ri.InstallError, 'Sync now') as raised:
+                        ri.store_fetch(STORE, 16)
+                self.assertIs(raised.exception.__cause__, failure)
+                self.assertIn('ISRG Root X1', str(raised.exception))
+                fetch.assert_called_once()
+
+    def test_other_certificate_errors_and_timeouts_keep_distinct_diagnostics(self):
+        cert_error = ssl.SSLCertVerificationError('untrusted issuer')
+        cert_error.verify_code = 20
+        with patch('urllib.request.OpenerDirector.open', side_effect=URLError(cert_error)):
+            with self.assertRaisesRegex(ri.InstallError, 'ISRG Root X1'):
+                ri.github_record(ri.STABLE)
+        failure = URLError(TimeoutError())
+        with patch('urllib.request.OpenerDirector.open', side_effect=failure):
+            with self.assertRaises(URLError) as raised:
+                ri.store_fetch(STORE, 16)
+        self.assertIs(raised.exception, failure)
 
 
 def record_bytes(record):
@@ -48,6 +79,12 @@ def starter(tag, code=b'print("hello")'):
     return {RELEASE_FILE: release_file(channel, version), 'community_starter.pyw': code,
             'python/pythonw.exe': b'python runtime', 'python/python313.zip': b'stdlib ' * 1000,
             'lua/client.lua': b'-- client'}
+
+
+def with_package_inventory(files):
+    rows = [{'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+            for name, data in files.items()]
+    return {**files, 'package-manifest.json': json.dumps({'files': rows}).encode()}
 
 
 class ReleaseInstalls(unittest.TestCase):
@@ -110,7 +147,8 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual(list(ri.installed(self.base)), [])
 
     def test_the_base_starter_chooses_and_a_release_never_redirects(self):
-        self.store.publish('test-v2026.11.30.001', starter('test-v2026.11.30.001'))
+        tag = 'test-v2026.11.30.001'
+        self.store.publish(tag, with_package_inventory(starter(tag)))
         folder = self.install('test-v2026.11.30.001')
         self.assertIsNone(ri.chosen_install(self.base))
         ri.select(self.base, 'test-v2026.11.30.001')
@@ -127,6 +165,16 @@ class ReleaseInstalls(unittest.TestCase):
         ri.launch_install(folder, popen=lambda args, **kw: calls.append((args, kw['cwd'])))
         self.assertEqual(calls, [([str(folder / 'python' / 'pythonw.exe'), str(folder / 'community_starter.pyw')],
                                   str(folder))])
+
+    def test_launch_passes_the_server_identity_to_the_new_process(self):
+        self.store.publish('test-v2026.12.01.002', starter('test-v2026.12.01.002'))
+        folder = self.install('test-v2026.12.01.002')
+        server_id = 'b' * 64
+        calls = []
+        ri.launch_install(folder, reconnect_server=server_id, popen=lambda args, **kw: calls.append(kw))
+        self.assertEqual(calls[0]['env']['PHOENIX_STARTER_RECONNECT_SERVER'], server_id)
+        self.assertEqual(calls[0]['cwd'], str(folder))
+        self.assertIsNot(calls[0]['env'], os.environ)
 
     def base_install(self, files):
         """A fresh install from a release ZIP: the files plus their package-manifest.json, nothing stored yet."""
@@ -158,9 +206,80 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual(len(downloaded), 2)  # RELEASE.json and the damaged client.lua
         self.assertEqual((folder / 'lua/client.lua').read_bytes(), b'-- client')
 
+    def test_damaged_cached_object_is_downloaded_before_switching(self):
+        first, newer = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        self.store.publish(first, starter(first))
+        self.install(first)
+        expected = starter(newer)['lua/client.lua']
+        pin = hashlib.sha256(expected).hexdigest()
+        (self.top / 'objects' / pin).write_bytes(b' ' * len(expected))
+        self.store.fetched.clear()
+        self.store.publish(newer, starter(newer))
+        progress = []
+        folder = self.install(newer, progress=lambda done, total: progress.append((done, total)))
+        self.assertEqual((folder / 'lua/client.lua').read_bytes(), expected)
+        self.assertIn(f'{STORE}/files/{pin}', self.store.fetched)
+        self.assertEqual(progress, [(0, None), (0, 2), (1, 2), (2, 2)])
+
+    def test_damaged_cached_object_is_repaired_from_the_verified_base(self):
+        first, newer = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        self.base_install(starter(first))
+        expected = starter(newer)['lua/client.lua']
+        pin = hashlib.sha256(expected).hexdigest()
+        objects = self.top / 'objects'
+        objects.mkdir()
+        (objects / pin).write_bytes(b'short')
+        self.store.publish(newer, starter(newer))
+        folder = self.install(newer)
+        self.assertEqual((folder / 'lua/client.lua').read_bytes(), expected)
+        self.assertEqual((objects / pin).read_bytes(), expected)
+        self.assertNotIn(f'{STORE}/files/{pin}', self.store.fetched)
+        self.assertEqual(len([url for url in self.store.fetched if '/files/' in url]), 1)
+
+    def test_switch_to_an_installed_release_repairs_its_damaged_file(self):
+        tag = 'test-v2026.11.30.006'
+        payload = starter(tag)
+        self.store.publish(tag, payload)
+        output = self.switch(tag)
+        damaged = output / 'lua/client.lua'
+        damaged.write_bytes(b'x' * len(payload['lua/client.lua']))
+        unmanaged = output / 'player-settings.json'
+        unmanaged.write_bytes(b'settings')
+        self.store.fetched.clear()
+        self.assertEqual(self.switch(tag), output)
+        self.assertEqual(damaged.read_bytes(), payload['lua/client.lua'])
+        self.assertEqual(unmanaged.read_bytes(), b'settings')
+        expected = hashlib.sha256(payload['lua/client.lua']).hexdigest()
+        self.assertEqual([url for url in self.store.fetched if '/files/' in url],
+                         [f'{STORE}/files/{expected}'])
+
+    def test_failed_installed_release_repair_leaves_the_selected_release(self):
+        first, second = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        payload = starter(second, code=b'second release')
+        self.store.publish(first, starter(first))
+        self.store.publish(second, payload)
+        output = self.install(second)
+        self.switch(first)
+        corrupt = b'x' * len(payload['community_starter.pyw'])
+        (output / 'community_starter.pyw').write_bytes(corrupt)
+        key = hashlib.sha256(payload['community_starter.pyw']).hexdigest()
+        self.store.objects[f'{STORE}/files/{key}'] = corrupt
+        with self.assertRaisesRegex(ri.InstallError, 'hash check'):
+            self.switch(second)
+        self.assertEqual(ri.selected(self.base), first)
+        self.assertEqual((output / 'community_starter.pyw').read_bytes(), corrupt)
+
+    def test_healthy_installed_release_can_be_reused_offline(self):
+        tag = 'test-v2026.11.30.006'
+        self.store.publish(tag, with_package_inventory(starter(tag)))
+        output = self.install(tag)
+        self.store.records.clear()
+        self.store.objects.clear()
+        self.assertEqual(self.switch(tag), output)
+
     def test_the_direct_starter_entry_is_preferred_and_started(self):
         files = dict(starter('test-v2026.11.30.002'), **{'clan_wars_windows.pyw': b'direct'})
-        self.store.publish('test-v2026.11.30.002', files)
+        self.store.publish('test-v2026.11.30.002', with_package_inventory(files))
         folder = self.install('test-v2026.11.30.002')
         self.assertEqual(ri.entry_script(folder), folder / 'clan_wars_windows.pyw')
         ri.select(self.base, 'test-v2026.11.30.002')
@@ -174,6 +293,21 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('nothing chosen')))
         ri.select(self.base, 'test-v2026.11.30.009')  # selected but never installed
         self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('not installed')))
+
+    def test_start_chosen_falls_back_until_the_damaged_install_is_repaired(self):
+        tag = 'test-v2026.11.30.006'
+        files = with_package_inventory(starter(tag))
+        self.store.publish(tag, files)
+        output = self.switch(tag)
+        entry = output / 'community_starter.pyw'
+        entry.write_bytes(b'x' * len(files[entry.name]))
+        self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('damaged release launched')))
+        self.assertEqual(ri.selected(self.base), tag)
+
+        self.assertEqual(self.switch(tag), output)
+        calls = []
+        self.assertTrue(ri.start_chosen(self.base, popen=lambda args, **kw: calls.append(args[-1])))
+        self.assertEqual(calls, [str(entry)])
 
     def test_release_built_starters_skip_the_older_signed_feed(self):
         self.assertFalse(ri.built_as_release(self.base))

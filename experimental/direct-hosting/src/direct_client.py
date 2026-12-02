@@ -27,7 +27,8 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
                                  validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
-from player_profile import (WEAPON_LOADOUT_FILE, WEAPON_SKINS, has_weapon_skin, load_weapon_loadout,
+from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
+                            available_champion_weapon_skins, has_weapon_skin, load_weapon_loadout,
                             weapon_library_directories)
 from dynamic_destination import DIRECT_BRIDGE_POLICY
 
@@ -378,6 +379,7 @@ class DirectClient(CommunityClient):
         self.proximity_status = proximity_prompt(self.proximity_key)
         self.public_supported = self.public_only = False
         self.armor_supported = False
+        self.weapon_finishes_supported = False
         self.pug_supported = False
         self.pug_discord_supported = False
         self.public_transport_state = None
@@ -388,12 +390,26 @@ class DirectClient(CommunityClient):
         self.public_supported = caps.get('publicCTF') is True
         self.public_only = self.public_supported and caps.get('publicOnly') is True
         self.armor_supported = caps.get('armorSuits') == 1
+        self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
         return caps
 
     def armor_suits(self, **data):
         return self._request('armor-suits', data, use_lobby_token=False)
+
+    def weapon_finishes(self, match_id, *, watch_id=None, update=False, finish=None):
+        if watch_id is not None:
+            with self.lock:
+                token = self._watch_tokens.get(watch_id)
+            if token is None:
+                raise CommunityError('No observer session is available.', 'spectator_session_invalid')
+            return self._request('spectator-weapon-finishes', {'watchId': watch_id},
+                                 spectator_token=token, use_lobby_token=False)
+        data = {'matchId': match_id}
+        if update:
+            data['finish'] = finish
+        return self._request('weapon-finishes', data, use_lobby_token=False)
 
     def pug(self, action, **data):
         response = self._request('pug-' + action, data, use_lobby_token=False)
@@ -952,6 +968,7 @@ class WeaponLibraryPanel:
         self.saved_loadout = load_weapon_loadout(self.equip_preference)
         self.tk_error = tk.TclError
         self.catalog = None
+        self.champion_skins = {}
         self.model_directory = None
         self.library_directory = None
         self.viewport = None
@@ -1000,14 +1017,15 @@ class WeaponLibraryPanel:
         return self.state / 'weapon-library.json' if self.state is not None else None
 
     def open(self):
-        if self.catalog is not None:
-            return
         for directory in weapon_library_directories(self.state, self.directory):
             try:
-                self.set_catalog(load_weapon_library(directory), directory)
-                return
+                catalog = load_weapon_library(directory)
             except (OSError, ValueError):
-                continue
+                catalog = {}
+            champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
+            if catalog or champions:
+                self.set_catalog(catalog, directory, champions)
+                return
         self.set_catalog({}, None)
 
     def browse_library(self):
@@ -1016,20 +1034,32 @@ class WeaponLibraryPanel:
         selected = filedialog.askdirectory(parent=self.panel, mustexist=True, title='Open weapon library')
         if not selected:
             return
+        directory = pathlib.Path(selected).resolve()
         try:
-            directory = pathlib.Path(selected).resolve(strict=True)
             catalog = load_weapon_library(directory)
         except (OSError, ValueError):
-            self.status.set('Choose a weapon library folder containing a valid catalog.json.')
+            catalog = {}
+        champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
+        if not catalog and not champions:
+            self.status.set('Choose a folder containing a valid weapon catalog or champion pack.')
             return
-        self.set_catalog(catalog, directory)
+        self.set_catalog(catalog, directory, champions)
         if self.preference is not None:
             try:
                 write_json(self.preference, {'directory': str(directory)})
             except OSError:
                 self.status.set('Library opened for this session. The folder could not be saved.')
 
-    def set_catalog(self, catalog, directory):
+    def set_catalog(self, catalog, directory, champions=None):
+        if champions is None:
+            champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
+        self.champion_skins = {}
+        for skin, (family, name, *_) in champions.items():
+            label = f'{name} (Custom)'
+            variants = catalog.setdefault(family, {}).setdefault('First person', {})
+            variants.setdefault(family, None)
+            variants[label] = None
+            self.champion_skins[(family, label)] = skin
         self.catalog = catalog
         self.library_directory = directory
         self.model_directory = directory / 'models' if directory is not None else None
@@ -1056,8 +1086,13 @@ class WeaponLibraryPanel:
 
     def selected_skin(self):
         label = self.variant.get()
-        if (os.name != 'nt' or self.weapon.get() != 'Light Spinfusor'
-                or self.view.get() != 'First person' or not label.endswith(' (Custom)')):
+        family = self.weapon.get()
+        if os.name != 'nt' or self.view.get() != 'First person' or not label.endswith(' (Custom)'):
+            return None
+        champion_skin = self.champion_skins.get((family, label))
+        if champion_skin:
+            return champion_skin
+        if family != 'Light Spinfusor':
             return None
         skin = WEAPON_SKINS.get(label.removesuffix(' (Custom)'))
         return skin if has_weapon_skin(self.library_directory, skin) else None
@@ -1077,8 +1112,13 @@ class WeaponLibraryPanel:
             names = [name for name, destinations in WEAPON_EQUIP_OPTIONS.items()
                      if selected.intersection(destinations.values())]
             if active.get('skin'):
-                skin_name = next(name for name, key in WEAPON_SKINS.items() if key == active['skin'])
-                names = [f'{name} – {skin_name}' if name == 'Light Spinfusor' else name for name in names]
+                champion = CHAMPION_WEAPON_SKINS.get(active['skin'])
+                if champion:
+                    family, skin_name = champion[:2]
+                else:
+                    family = 'Light Spinfusor'
+                    skin_name = next(name for name, key in WEAPON_SKINS.items() if key == active['skin'])
+                names = [f'{name} – {skin_name}' if name == family else name for name in names]
             summary = 'Next match: ' + ', '.join(names) if names else 'Weapon choices saved for next match.'
         else:
             summary = ''
@@ -1107,8 +1147,11 @@ class WeaponLibraryPanel:
         slots = dict(self.saved_loadout['slots']) if self.saved_loadout.get('loadout') == loadout else {}
         slots[str(slot)] = item
         choice = {'loadout': loadout, 'slots': slots}
-        if slot != 1 and loadout == self.saved_loadout.get('loadout'):
-            skin = self.saved_loadout.get('skin')
+        if not skin and loadout == self.saved_loadout.get('loadout'):
+            previous_skin = self.saved_loadout.get('skin')
+            champion = CHAMPION_WEAPON_SKINS.get(previous_skin)
+            if slot != (champion[3] if champion else 1):
+                skin = previous_skin
         if skin:
             choice['skin'] = skin
         self.write_equip(choice)
@@ -1251,7 +1294,7 @@ class ArmorPanel:
 
         threading.Thread(target=run, daemon=True).start()
         if len(self.requests) == 1:
-            self.desktop.root.after(80, self.tick)
+            self.desktop.schedule_ui(80, self.tick)
 
     def section_changed(self, _event):
         if self.panel.winfo_ismapped():
@@ -1386,7 +1429,7 @@ class ArmorPanel:
                 if self.catalog:
                     self.refresh_save()
         if self.requests:
-            self.desktop.root.after(80, self.tick)
+            self.desktop.schedule_ui(80, self.tick)
 
 
 class DirectGame(CommunityGame):
@@ -1525,7 +1568,7 @@ class PublicCTFPanel:
             desktop.lobbies_nav.pack_forget()
             desktop.live_nav.pack_forget()
         desktop.show_panel('public')
-        self.root.after(150, self.tick)
+        self.desktop.schedule_ui(150, self.tick)
 
     def submit(self, action, work):
         if action in self.pending:
@@ -1728,7 +1771,7 @@ class PublicCTFPanel:
         if now >= self.poll_at and (public or ui.current_panel == 'public'):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
-        self.root.after(150, self.tick)
+        self.desktop.schedule_ui(150, self.tick)
 
 RANKED_TOTALS = (
     ('kills', 'Kills', 51, ('kills', 'kill')),
@@ -1860,7 +1903,7 @@ class RankedPugPanel:
         self.detail.pack(side='left', fill='both', expand=True)
         detail_scroll.pack(side='right', fill='y')
         self.render()
-        desktop.root.after(150, self.tick)
+        desktop.schedule_ui(150, self.tick)
 
     def submit(self, kind, work):
         if kind in self.pending:
@@ -2100,7 +2143,7 @@ class RankedPugPanel:
                                     or self.state.get('queued') or self.state.get('room')):
             self.poll_at = now + 2
             self.poll()
-        self.ui.root.after(150, self.tick)
+        self.ui.schedule_ui(150, self.tick)
 
 class LauncherTips:
     """Present optional host messages without blocking the launcher event loop."""
@@ -2244,7 +2287,7 @@ class LauncherTips:
             self.render_key = key
             self.populate(self.admin, admin)
             self.populate(self.body, tips)
-        self.desktop.root.after(600, self.tick)
+        self.desktop.schedule_ui(600, self.tick)
 
 
 class OfflineLobby(CommunityClient):
@@ -2344,17 +2387,26 @@ def starter_profile():
     return pathlib.Path(os.environ.get('LOCALAPPDATA', pathlib.Path.home())) / 'Tribes3DirectStarter'
 
 
+class GroupCertificateError(CommunityConnectionError):
+    """Every server attempted for this Starter rejected certificate verification."""
+
+
 def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
     """Join a group server by player key: no invitation, no coordinator (#205). A Starter logs in only to its
     own channel's servers (a test release to the test servers, a stable one to production), trying the next
     of that channel when one is down."""
     import group_connect
     from code_sets import running_release
+    from release_installs import RECONNECT_SERVER_ENV, certificate_failure_message
+
+    reconnect_server = os.environ.pop(RECONNECT_SERVER_ENV, None)
     local = starter_profile()
     servers = group_connect.load_group(root if root is not None else local, local)
     release = running_release(root) if root is not None else None
     failure = None
-    for server in group_connect.login_order(servers, release['channel'] if release else 'stable'):
+    only_certificate_failures = True
+    for server in group_connect.login_order(servers, release['channel'] if release else 'stable',
+                                           reconnect_server=reconnect_server):
         try:
             connection = group_connect.connect_listed(group_connect.endpoint(server),
                                                       group_connect.player_seed(local), ssl_context=ssl_context)
@@ -2367,9 +2419,12 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
         except (CommunityError, OSError, ValueError) as exc:
             print(f'Player key login to {server.get("name")} failed: {exc}')
             failure = exc
+            only_certificate_failures = only_certificate_failures and certificate_failure_message(exc) is not None
             continue
         return lobby, (server['server_id'], f'{server["name"]} ({server["region"]})')
     if failure is not None:
+        if only_certificate_failures:
+            raise GroupCertificateError(certificate_failure_message(failure)) from failure
         raise failure
     return None, None
 
@@ -2414,6 +2469,13 @@ class RegionalServerPicker:
         connect = desktop.button(row, 'Connect', self.connect)
         connect.pack(side='left', padx=(0, 8))
         desktop.button(row, 'Refresh servers', self.refresh).pack(side='left')
+        try:  # #154: which servers this Starter lists, for example "Beta: test servers"
+            import release_channel
+            channel_text = release_channel.picker_text(release_channel.current(ROOT))
+        except ImportError:  # a package from before the channel switch
+            channel_text = ''
+        if channel_text:
+            desktop.label(row, channel_text, 10, color=MUTED).pack(side='left', padx=(10, 0))
         self.status = desktop.label(desktop.live_panel, '', 10, color=MUTED)
         self.status.pack(anchor='w', before=desktop.live_summary)
         self.render({})
@@ -2548,12 +2610,14 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
     from startup_paths import installation_options
     from client_support import discover_game
     from map_sync import MapSync
+    from release_installs import certificate_failure_message
     from steam_identity import read_steam_name
     local=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()))/'Tribes3DirectStarter'
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     chooser=tk.Tk();chooser.withdraw()
     lobby=None
     local_available=False
+    group_certificate_error = None
     open_browser = primary is not None
     use_default = not open_browser and (root/GROUP_FILE).exists()
     try:
@@ -2568,6 +2632,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
             # file and the coordinator are only the fallback, so the network works while GameServer01 is down.
             try:
                 group_lobby, preferred = preferred_group_lobby(root, proximity_settings=local/'proximity-voice.json')
+            except GroupCertificateError as exc:
+                print('Server group certificate verification failed:', exc)
+                group_certificate_error = str(exc)
+                group_lobby = None
             except (CommunityError, OSError, ValueError) as exc:
                 print('Server group login unavailable; using the invitation instead:', exc)
                 group_lobby = None
@@ -2580,10 +2648,13 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
             if (root/GROUP_FILE).exists():
                 primary = group_connection(root,local)
             else:
-                if not saved.exists() and not local_available:
-                    filename=filedialog.askopenfilename(title='Choose the player invitation JSON sent by your host',filetypes=[('Player invitation','*.json')])
-                    if filename:
-                        write_json(saved,validate_connection(read_json(filename,16384)))
+                if not saved.exists():
+                    if group_certificate_error:
+                        messagebox.showerror('Secure server sign-in', group_certificate_error, parent=chooser)
+                    elif not local_available:
+                        filename=filedialog.askopenfilename(title='Choose the player invitation JSON sent by your host',filetypes=[('Player invitation','*.json')])
+                        if filename:
+                            write_json(saved,validate_connection(read_json(filename,16384)))
                 primary = validate_connection(read_json(saved,16384)) if saved.exists() else None
         connection = primary if selected is None else selected[0]
         if connection is not None:
@@ -2599,10 +2670,13 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                         primary_lobby.close()
                 if preferred is None:
                     lobby.capabilities()
-            except CommunityError:
+            except CommunityError as exc:
                 lobby.close()
                 lobby=None
-                if not local_available:
+                certificate_error = certificate_failure_message(exc)
+                if certificate_error:
+                    messagebox.showerror('Secure server sign-in', certificate_error, parent=chooser)
+                elif not local_available:
                     messagebox.showerror('Direct host connection','Could not open the lobby. Ask the host to check your access, certificate and TCP forwarding.')
     except (OSError, ValueError, CommunityError) as exc:
         if lobby is not None:
@@ -2771,7 +2845,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                 desktop.close()
                 self.status.set('The local host stopped. The local match was closed.')
                 return
-            self.root.after(500, self.watch_local_host, server, desktop)
+            self.schedule_ui(500, self.watch_local_host, server, desktop)
         pug_panel = None
         local_host = None
         local_desktop = None
@@ -2923,7 +2997,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                 desktop.close()
                 self.status.set('The local host stopped. The local match was closed.')
                 return
-            self.root.after(500, self.watch_local_host, server, desktop)
+            self.schedule_ui(500, self.watch_local_host, server, desktop)
 
         def show_panel(self, name):
             if self.closing:
@@ -3030,7 +3104,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                                           map_sync=map_sync,weapon_state=local)
         gui=DirectDesktop(window,lobby,factory,
                           steam_name_loader=lambda:read_steam_name(source,root/'base-game-manifest.json'),
-                          map_sync=map_sync)
+                          map_sync=map_sync, release_server_id=selected[1][0] if selected and selected[1] else None)
         if local_available:
             gui.local_buttons = [
                 gui.button(parent, 'Start local host', gui.toggle_local_host, False)
@@ -3083,10 +3157,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         if on_ready is not None:
             window.update_idletasks()
             on_ready()
-        window.after_idle(gui.show_connection_info_once)
+        gui.schedule_ui(None, gui.show_connection_info_once)
         if os.name == 'nt':
-            window.after_idle(gui.offer_windows_retail_import, workspace)
-        window.after(1500, gui.offer_desktop_shortcut)
+            gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
+        gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         window.mainloop()
         if next_server is not None:
             gui.close_worker.join()

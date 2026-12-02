@@ -55,6 +55,23 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual((game/'Topaz/Content/Maps/map.uasset').read_bytes(),b'cooked-map')
   self.assertEqual((game/EXECUTABLE.parent/'ue4ss/runtime.dll').read_bytes(),b'runtime')
   self.assertFalse((run/'profile').exists());self.assertFalse(record['native_started']);self.assertFalse(record['profile_created'])
+ def test_downloaded_sound_packs_are_staged_and_recorded(self):
+  from sound_packs import SoundPackCache
+  cache=SoundPackCache(self.workspace,'test')
+  rows=[]
+  for name,raw in (('pack.json',b'{"pack":"T2-ENV"}'),('content/Community/SoundPacks/T2/ENV/SW_a.uasset',b'cooked-sound'),
+                   ('content/Maps/map.uasset',b'cooked-map')):
+   row={'path':name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+   path=cache.file(row['sha256']);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+   rows.append((dict(row,path='sound-packs/T2-ENV/pack.json') if name=='pack.json' else row,path))
+  # Only pack files under content/Community/SoundPacks/ and pack.json descriptors are accepted.
+  descriptor=self.prepare(sound_packs=rows[:2])
+  record=self.claim(descriptor);run=Path(record['run'])
+  self.assertEqual((run/'game/Topaz/Content/Community/SoundPacks/T2/ENV/SW_a.uasset').read_bytes(),b'cooked-sound')
+  self.assertEqual((run/'sound-packs/T2-ENV/pack.json').read_bytes(),b'{"pack":"T2-ENV"}')
+  self.assertEqual(record['sound_packs'],[rows[0][0]])
+  with self.assertRaisesRegex(ValueError,'Unexpected sound pack file'):
+   self.prepare(sound_packs=[rows[2]])
  def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
@@ -106,6 +123,39 @@ class ClientPreparationTest(unittest.TestCase):
      profile.return_value.__enter__.return_value.directory.side_effect = lambda run: run / 'profile'
      client_entry.main()
     self.assertEqual(len(launched), 1)
+ @unittest.skipUnless(sys.platform == 'win32', 'Uses Win32 volume probes')
+ def test_proton_non_root_volume_falls_back_to_verified_copy(self):
+  from unittest.mock import Mock
+  import bulk_asset_cache as bulk
+
+  def drive_path(_, volume, __):
+   volume.value = self.workspace.anchor
+   return True
+
+  source = self.source/'Topaz/Content/Paks/original.pak'
+  for probe in ('GetVolumePathNameW', 'GetVolumeInformationW'):
+   with self.subTest(probe=probe):
+    kernel = SimpleNamespace(GetVolumePathNameW=Mock(side_effect=drive_path),
+                             GetDriveTypeW=Mock(return_value=3),
+                             GetVolumeInformationW=Mock(return_value=False))
+    if probe == 'GetVolumePathNameW':
+     kernel.GetVolumePathNameW.side_effect = None
+     kernel.GetVolumePathNameW.return_value = False
+    target = self.workspace/probe/'session/original.pak'
+    with patch.object(bulk.ctypes, 'WinDLL', return_value=kernel):
+     with patch.object(bulk.ctypes, 'get_last_error', return_value=144):
+      cache = BulkStageCache(self.workspace/probe/'cache', emit=lambda _: None)
+      self.assertFalse(cache.enabled)
+      self.assertEqual(cache.stage(source, target, expected_sha256=digest(source),
+                                   expected_bytes=source.stat().st_size), 'copy')
+      self.assertEqual(target.read_bytes(), source.read_bytes())
+      self.assertFalse(target.samefile(source))
+      self.assertFalse(cache.root.exists())
+     with patch.object(bulk.ctypes, 'get_last_error', return_value=5):
+      with self.assertRaises(OSError) as error:
+       bulk.local_filesystem(self.workspace)
+      self.assertEqual(error.exception.winerror, 5)
+
  def test_private_copy_is_exclusive_and_never_a_hardlink(self):
   source=self.source/EXECUTABLE;target=self.root/'private.exe'
   client_preparation._copy_private(source,target)

@@ -23,13 +23,15 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import time
 import urllib.parse
 import uuid
 from pathlib import Path
+from urllib.error import URLError
 
-from release_contract import RELEASE_FILE, parse_tag, read_release_file
+from release_contract import CHANNELS, RELEASE_FILE, parse_tag, read_release_file
 
 RELEASES = 'releases'
 OBJECTS = 'objects'
@@ -48,6 +50,23 @@ PART = re.compile(r'[A-Za-z0-9_ ()\[\]+,=&@~-][A-Za-z0-9_ ()\[\]+,.=&@~-]{0,127}
 
 class InstallError(RuntimeError):
     pass
+
+
+def certificate_failure_message(error):
+    """Explain an HTTPS certificate failure without changing certificate validation."""
+    while error is not None:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            trust_help = ('Run Windows Update to refresh trusted root certificates and reopen Starter. '
+                          'If the error persists, ask support to check ISRG Root X1 and any HTTPS inspection.')
+            # OpenSSL: certificate not yet valid (9) or expired (10).
+            if getattr(error, 'verify_code', None) in (9, 10):
+                return ('The HTTPS certificate could not be verified for the current date. '
+                        'In Windows Settings, open Time & language > Date & time. Turn on Set time '
+                        'automatically, check the time zone, select Sync now, and reopen Starter. '
+                        + trust_help)
+            return 'Starter could not verify an HTTPS certificate. ' + trust_help
+        error = error.reason if isinstance(error, URLError) else getattr(error, '__cause__', None)
+    return None
 
 
 def home(root):
@@ -127,13 +146,20 @@ def validate_manifest(raw, record):
 
 # Store and links ------------------------------------------------------------------
 
+def _matches_file(path, sha, size):
+    try:
+        return path.is_file() and path.stat().st_size == size and _file_sha(path) == sha
+    except OSError:
+        return False
+
+
 def store_object(objects, sha, data):
     target = objects / sha
-    if target.is_file():
+    if _matches_file(target, sha, len(data)):
         return target
     temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
-    temporary.write_bytes(data)
     try:
+        temporary.write_bytes(data)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -148,6 +174,15 @@ def link_or_copy(source, target):
         shutil.copyfile(source, target)  # no hard links on this volume
 
 
+def _replace_link(source, target):
+    temporary = target.with_name(f'.{uuid.uuid4().hex}.tmp')
+    try:
+        link_or_copy(source, temporary)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def installed(root):
     """Installed releases as {tag: folder}."""
     folder = home(root) / RELEASES
@@ -160,21 +195,19 @@ def installed(root):
 
 
 def seed_objects(top, wanted):
-    """Add files this install already has to the shared store (#172), so a switch downloads only what changed.
+    """Verify the shared store, seed it from installed files, and return the objects still needed.
 
-    Looks in the base Starter and every installed release, using each one's package-manifest.json to find a
-    file by its SHA-256, and stores it (hard link, else copy) only after checking its size and hash. A wrong or
-    damaged local file is simply skipped and downloaded instead.
+    Reuse only files with the expected size and SHA-256. Try the base Starter and installed releases
+    before downloading a missing or damaged object.
     """
     objects = top / OBJECTS
-    needed = {sha: size for sha, size in wanted.items() if not (objects / sha).is_file()}
+    needed = {sha: size for sha, size in wanted.items() if not _matches_file(objects / sha, sha, size)}
     if not needed:
-        return 0
+        return needed
     trees = [path for path in top.iterdir() if path.is_dir() and path.name not in (RELEASES, OBJECTS)]
     releases = top / RELEASES
     if releases.is_dir():
         trees += [path for path in releases.iterdir() if path.is_dir() and not path.name.startswith('.')]
-    added = 0
     for tree in trees:
         try:
             rows = json.loads((tree / 'package-manifest.json').read_bytes()).get('files', [])
@@ -185,19 +218,16 @@ def seed_objects(top, wanted):
             if sha not in needed or not safe_path(str(row.get('path', ''))):
                 continue
             source = tree / row['path']
+            if not _matches_file(source, sha, needed[sha]):
+                continue
             try:
-                if not source.is_file() or source.stat().st_size != needed[sha] or _file_sha(source) != sha:
-                    continue
-                temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
-                link_or_copy(source, temporary)
-                os.replace(temporary, objects / sha)
+                _replace_link(source, objects / sha)
             except OSError:
                 continue
             del needed[sha]
-            added += 1
         if not needed:
             break
-    return added
+    return needed
 
 
 def _file_sha(path):
@@ -208,11 +238,35 @@ def _file_sha(path):
     return digest.hexdigest()
 
 
+def _verify_release_name(path, tag):
+    release = read_release_file(path.read_bytes())
+    if release['client'] != tag:
+        raise InstallError(f'The downloaded release says it is {release["client"]}, not {tag}.')
+
+
+def _installed_release_is_intact(target, tag):
+    # The local inventory is an offline fast path. Repairs always use the GitHub-pinned inventory.
+    try:
+        _verify_release_name(target / RELEASE_FILE, tag)
+        with (target / 'package-manifest.json').open('rb') as stream:
+            raw = stream.read(MAX_MANIFEST + 1)
+        if len(raw) > MAX_MANIFEST:
+            return False
+        rows = json.loads(raw)['files']
+        return 0 < len(rows) <= MAX_FILES and all(
+            safe_path(row['path']) and _matches_file(target / row['path'], row['sha256'], row['bytes'])
+            for row in rows
+        )
+    except (OSError, ValueError, KeyError, TypeError, InstallError):
+        return False
+
+
 def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, progress=None):
     """Make releases/<tag> from its GitHub release record, downloading only files not already stored."""
     top = home(root)
     target = top / RELEASES / tag
-    if target.is_dir() and (target / RELEASE_FILE).is_file():
+    existing = target.is_dir()
+    if existing and _installed_release_is_intact(target, tag):
         return target
     record = decode_record(fetch_record(tag), tag)
     base = record['store'].rstrip('/')
@@ -221,8 +275,16 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
     objects.mkdir(parents=True, exist_ok=True)
     if progress is not None:
         progress(0, None)  # checking which files this install already has
-    seed_objects(top, {row['sha256']: row['bytes'] for row in files})
-    missing = {row['sha256']: row['bytes'] for row in files if not (objects / row['sha256']).is_file()}
+    needed = files
+    if existing:
+        needed = []
+        for row in files:
+            member = target / row['path']
+            if member.resolve() != member:
+                raise InstallError('Cannot repair a release that contains linked paths.')
+            if not _matches_file(member, row['sha256'], row['bytes']):
+                needed.append(row)
+    missing = seed_objects(top, {row['sha256']: row['bytes'] for row in needed})
     if progress is not None:
         progress(0, len(missing))
     need = sum(missing.values())
@@ -236,17 +298,22 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
         store_object(objects, sha, data)
         if progress is not None:
             progress(done, len(missing))
+    if existing:
+        release_row = next((row for row in needed if row['path'] == RELEASE_FILE), None)
+        release_file = objects / release_row['sha256'] if release_row else target / RELEASE_FILE
+        _verify_release_name(release_file, tag)
+        for row in needed:
+            _replace_link(objects / row['sha256'], target / row['path'])
+        return target
     staging = top / RELEASES / f'.staging-{uuid.uuid4().hex}'
     try:
         for row in files:
             link_or_copy(objects / row['sha256'], staging / row['path'])
-        release = read_release_file((staging / RELEASE_FILE).read_bytes())
-        if release['client'] != tag:
-            raise InstallError(f'The downloaded release says it is {release["client"]}, not {tag}.')
+        _verify_release_name(staging / RELEASE_FILE, tag)
         try:
             os.replace(staging, target)
         except OSError:
-            if not (target / RELEASE_FILE).is_file():
+            if not all(_matches_file(target / row['path'], row['sha256'], row['bytes']) for row in files):
                 raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -255,25 +322,49 @@ def install(root, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, prog
 
 # Selection and launch -------------------------------------------------------------
 
-def select(root, tag):
-    """Make the base Starter start this release next (None: the base Starter itself)."""
+KEEP = object()  # select(): leave the player's chosen channel as it is
+
+
+def select(root, tag, *, channel=KEEP):
+    """Make the base Starter start this release next (None: the base Starter itself).
+
+    The file also keeps the player's chosen channel (#154, ``stable`` or ``test``), which only the Stable/Beta
+    setting changes; picking a release keeps it. Older Starters read only ``tag`` and ignore ``channel``."""
     path = home(root) / SELECTION
-    if tag is None:
+    if channel is KEEP:
+        channel = selected_channel(root)
+    elif channel is not None and channel not in CHANNELS:
+        raise InstallError('Invalid release channel.')
+    if tag is not None and parse_tag(tag) is None:
+        raise InstallError('Invalid release tag.')
+    if tag is None and channel is None:
         path.unlink(missing_ok=True)
         return
-    if parse_tag(tag) is None:
-        raise InstallError('Invalid release tag.')
+    data = {'format': 1, 'tag': tag}
+    if channel is not None:
+        data['channel'] = channel
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    temporary.write_text(json.dumps({'format': 1, 'tag': tag}) + '\n', encoding='utf-8')
+    temporary.write_text(json.dumps(data) + '\n', encoding='utf-8')
     os.replace(temporary, path)
 
 
-def selected(root):
+def _selection(root):
     try:
         data = json.loads((home(root) / SELECTION).read_text(encoding='utf-8'))
-        return data['tag'] if data.get('format') == 1 and parse_tag(data.get('tag')) else None
-    except (OSError, ValueError, AttributeError):
-        return None
+        return data if isinstance(data, dict) and data.get('format') == 1 else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def selected(root):
+    tag = _selection(root).get('tag')
+    return tag if parse_tag(tag) else None
+
+
+def selected_channel(root):
+    """The channel the player chose in Settings, or None when they never chose one."""
+    channel = _selection(root).get('channel')
+    return channel if channel in CHANNELS else None
 
 
 def chosen_install(root):
@@ -282,6 +373,9 @@ def chosen_install(root):
         return None  # a release never redirects, so this cannot loop
     tag = selected(root)
     folder = installed(root).get(tag) if tag else None
+    if folder is not None and not _installed_release_is_intact(folder, tag):
+        print(f'Starting this Starter instead of {tag}: its installed files need repair.')
+        return None
     return folder
 
 
@@ -310,8 +404,14 @@ def _get(url, limit, *, github):
             raise InstallError('Unexpected content store redirect.')
 
     opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect())
-    with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
-        data = response.read(limit + 1)
+    try:
+        with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
+            data = response.read(limit + 1)
+    except OSError as exc:
+        message = certificate_failure_message(exc)
+        if message is not None:
+            raise InstallError(message) from exc
+        raise
     if len(data) > limit:
         raise InstallError('A release download is larger than allowed.')
     return data
@@ -362,6 +462,7 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
 
 # The Direct Starter (clan_wars_windows.pyw) and the older Community Starter (community_starter.pyw).
 ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
+RECONNECT_SERVER_ENV = 'PHOENIX_STARTER_RECONNECT_SERVER'
 
 
 def entry_script(folder):
@@ -392,11 +493,17 @@ def start_chosen(root, *, popen=subprocess.Popen):
         return False
 
 
-def launch_install(folder, *, popen=subprocess.Popen):
+def launch_install(folder, *, reconnect_server=None, popen=subprocess.Popen):
     """Start the Starter in a release folder with that release's own Python, detached from this one."""
+    from server_group import SERVER_ID
+
     python = folder / 'python' / 'pythonw.exe'
     entry = entry_script(folder)
     if not python.is_file() or entry is None:
         raise InstallError(f'{folder.name} is not a complete Starter.')
     flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
-    return popen([str(python), str(entry)], cwd=str(folder), creationflags=flags, close_fds=True)
+    options = {}
+    if isinstance(reconnect_server, str) and SERVER_ID.fullmatch(reconnect_server):
+        # Carry only the server identity into the next process. No settings or invitations are changed.
+        options['env'] = dict(os.environ, **{RECONNECT_SERVER_ENV: reconnect_server})
+    return popen([str(python), str(entry)], cwd=str(folder), creationflags=flags, close_fds=True, **options)

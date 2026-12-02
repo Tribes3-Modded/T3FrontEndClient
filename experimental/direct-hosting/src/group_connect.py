@@ -121,10 +121,10 @@ def channel_servers(servers, channel='stable'):
     return [s for s in servers if s.get('role') == role]
 
 
-def login_order(servers, channel='stable'):
-    """This channel's servers in the order a Starter tries them by player key; a stable Starter starts with
-    the default production server. A server that is down falls through to the next of the same channel."""
-    return sorted(channel_servers(servers, channel), key=lambda s: s.get('id') != DEFAULT_SERVER)
+def login_order(servers, channel='stable', *, reconnect_server=None):
+    """Try the server selected before a release switch, then the usual defaults for this channel."""
+    return sorted(channel_servers(servers, channel),
+                  key=lambda s: (s.get('server_id') != reconnect_server, s.get('id') != DEFAULT_SERVER))
 
 
 def default_server(servers, channel='stable'):

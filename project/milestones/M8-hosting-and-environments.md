@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-01
+- Updated: 2026-12-02
 - Target: not set
 - Repos: client, backend
 
@@ -21,10 +21,15 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
+- [ ] #154 Client setting to switch between Stable and Beta (production or test servers, releases and content index)
 - [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
 - [ ] #170 Starter version label too long for the sidebar: the end is cut off
+- [ ] #172 Release switch downloads every file and shows no progress
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
 - [ ] #181 Starter offers a newer release on every start even when no server of its channel runs it
+- [ ] #196 Starter opens invitation picker after HTTPS certificate failures
+- [ ] #214 Linux Starter can fail to launch a match with WinError 144
+- [ ] #215 Linux server switch leaves Tk callbacks from the old window
 
 ## Progress log
 
@@ -54,3 +59,12 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-01: #172 follow-up: the Server Browser hid the Play panel that contained release switch progress. The desktop now shows the check, download, restart, and failure messages in a status bar shared by every panel. A Windows Tk test reproduced the hidden status and exercises the mapped progress, failure, and restart messages at the minimum window size.
 - 2026-12-01: #181: Prepared for dev/t24085 from test at 0d206d2. Starter offers the connected host release after capabilities arrive, and ignores a queued or accepted offer if the host has since announced a different release. Removed the independent GitHub startup offer. The full 495-test suite passed (17 skipped), both generated launcher payloads compiled, and all 19 paired contracts passed. Windows Dev release and player verification are pending.
 - 2026-12-01: #170: Reproduced clipped Dev and Stable labels in published Windows packages with scaled Tk fonts. The sidebar label now fills its allotted width and wraps the full version when needed. Both package fixtures passed at 100%, 125%, and 150% scaling, and the full 495-test suite passed with 17 skips. Staged against test 0d206d2 for a standalone review after #181. Published build and player check pending.
+- 2026-12-01: For #181, dev/t24085 passes the selected server identity across a release restart. The new Starter tries that server first within its channel. The multi-server regression and isolated picker checks passed. Published release and player verification remain pending.
+- 2026-12-01: On issue-196-starter-certificate-errors, preserve certificate errors in Starter release downloads and show recovery steps when every listed server fails HTTPS verification. The startup regression test also covers the existing invitation fallback after a timeout. Affected-player verification and release rollout are pending.
+- 2026-12-01: For #196 and PR #197, recorded the player report that trusting ISRG Root X1 restored sign-in. Added the verified root download and SHA-256 to the Windows support guide and referenced trusted roots in the Starter diagnostic. Windows Dev rollout remains pending.
+- 2026-12-01: Client #173 packages the map catalog and matching verifier together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
+- 2026-12-01: Client #173 packages the map catalog, matching verifier and boundary validation together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
+- 2026-12-01: Client #172: verify cached release objects and restore damaged installs before reuse. Healthy installed releases remain usable offline. A broken selected release falls back to the base Starter and can be repaired on the next switch. A packaged Dev restart and player check are pending.
+- 2026-12-02: Stable/Beta switch (#154, dev/aoakeley): release_channel.py maps Stable to production servers, v releases and index/production.json and Beta to test servers, test-v pre-releases and index/test.json. Settings shows the current channel and switches by installing only the missing files of that channel's newest release with release_installs.switch_release, then restarting into it; the server picker shows the channel (for example 'Beta: test servers'). The module ships in desktop and release builds. 534 client tests and 46 Direct Hosting tests pass, and the peer source check passes against backend test. Not yet checked on a real install, and joining GameServer01 on Beta and atl1 on Stable is still to be verified.
+- 2026-12-02: Stable/Beta switch follow-up (#154, PR #208), after DeadManWalking's install was moved back to stable by a server announcement: the chosen channel is now saved as channel beside tag in release-selection.json, and a server's release is offered only within that channel. Beta is opt-in. Once installed, both releases stay and switching is instant, downloading only a newer release of that channel or using the installed one when GitHub is unreachable. Settings shows both versions. Client and Direct Hosting tests and the peer check pass; a live switch is not yet verified.
+- 2026-12-02: Restore the Proton error-144 volume fallback and cancel owned Tk timers before replacing a Starter window (#214, #215). The Stable Linux installer reproduced both code paths in local fixtures. With the patch overlaid, its bundled native Tk left no stale callbacks and its Windows Python copied verified data for both error-144 probes. The current test-based Starter suite ran 588 tests with 17 skips; all 47 Direct Hosting tests and 19 contracts passed. A real Steam join and regional switch on the affected PC are pending.

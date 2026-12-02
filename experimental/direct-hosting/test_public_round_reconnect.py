@@ -78,6 +78,7 @@ class PublicNameTest(unittest.TestCase):
         self.addCleanup(root.destroy)
         from desktop_launcher import Desktop
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), closing=True, show_panel=lambda _: None)
+        desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
         panel = PublicCTFPanel(tk, desktop, SimpleNamespace(public_only=False))

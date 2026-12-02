@@ -100,11 +100,14 @@ def inventory(bundle, *, manifest_reader=read_package_manifest):
     if any(path not in listed for paths in runtime.values() for path in paths):
         raise CompatibilityError('Declared map runtime is missing from the package inventory.')
     content=root/'content'
-    if not content.is_dir() or content.is_symlink() or content.is_junction():
+    present=content.is_dir()
+    # A retail-only Windows Starter contains runtime files, but no cooked map content.
+    if content.is_symlink() or content.is_junction() or (not present and (expected_content or content.exists())):
         raise CompatibilityError('Content root is missing or is a link.')
     actual_content=set()
     def walk_error(error): raise CompatibilityError('Content directory could not be inspected.') from error
-    for directory, directories, files in os.walk(content,followlinks=False,onerror=walk_error):
+    walk=os.walk(content,followlinks=False,onerror=walk_error) if present else ()
+    for directory, directories, files in walk:
         for name in directories+files:
             target=Path(directory)/name
             if target.is_symlink() or target.is_junction():

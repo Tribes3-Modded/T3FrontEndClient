@@ -348,19 +348,7 @@ class CommunityGame:
             weather_off = target.get('weather') is False
             if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off:
                 argv += ['--expected-map', target['map'], '--expected-content-hash', target['contentHash']]
-            if watch_id is None and self.weapon_state is not None:
-                from player_profile import (WEAPON_LOADOUT_FILE, has_weapon_skin, load_weapon_loadout,
-                                            weapon_library_directories)
-                weapon_loadout = load_weapon_loadout(self.weapon_state / WEAPON_LOADOUT_FILE)
-                if weapon_loadout:
-                    skin = weapon_loadout.pop('skin', None)
-                    if skin:
-                        directories = weapon_library_directories(self.weapon_state, self.package/'weapon-library')
-                        library = next((path for path in directories if has_weapon_skin(path, skin)), None)
-                        if library is not None:
-                            weapon_loadout['skin'] = skin
-                            argv += ['--weapon-library', str(library)]
-                    argv += ['--weapon-loadout', json.dumps(weapon_loadout, separators=(',', ':'))]
+            self._weapon_options(argv, target, watch_id)
             if watch_id is None and target.get('projectileSettings') is True:
                 from player_profile import load_projectile_settings
                 proposed = load_projectile_settings()
@@ -413,6 +401,72 @@ class CommunityGame:
             if prepared is not None:
                 self._retire_payload(Path(prepared['path']).parent)
 
+    def _weapon_options(self, argv, target, watch_id):
+        from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, available_weapon_skins,
+                                    has_weapon_skin, load_weapon_loadout, weapon_library_directories)
+        match_id = target.get('matchId')
+        shared = (getattr(self.lobby, 'weapon_finishes_supported', False) is True
+                  and isinstance(match_id, str) and re.fullmatch('[0-9a-f]{32}', match_id) is not None)
+        state = self.weapon_state
+        loadout = load_weapon_loadout(state / WEAPON_LOADOUT_FILE) if state is not None and watch_id is None else {}
+        if not loadout and not shared:
+            return
+        directories = weapon_library_directories(state, self.package/'weapon-library')
+        skin = loadout.pop('skin', None)
+        if skin in CHAMPION_WEAPON_SKINS:
+            library = next((path for path in directories if has_weapon_skin(path, skin)), None)
+            if library is not None:
+                loadout['skin'] = skin
+                argv += ['--champion-weapon-library', str(library)]
+            skin = None
+        if shared:
+            candidates = [(path, available_weapon_skins(path/'skins')) for path in directories]
+            candidates = sorted(((path, paints) for path, paints in candidates if paints),
+                                key=lambda entry: (skin in entry[1], len(entry[1])), reverse=True)
+            if candidates and skin in candidates[0][1]:
+                loadout['skin'] = skin
+            for library, _ in candidates:
+                argv += ['--weapon-library', str(library)]
+        elif skin:
+            library = next((path for path in directories if has_weapon_skin(path, skin)), None)
+            if library is not None:
+                loadout['skin'] = skin
+                argv += ['--weapon-library', str(library)]
+        if loadout:
+            argv += ['--weapon-loadout', json.dumps(loadout, separators=(',', ':'))]
+        if shared:
+            argv += ['--weapon-finish-match', match_id]
+
+    def _poll_weapon_finishes(self, stop, artifacts, match_id, watch_id, finish):
+        from player_profile import WEAPON_SKINS, weapon_finish_snapshot
+
+        snapshot = artifacts/'weapon-finishes.txt'
+        status = snapshot.with_suffix('.status')
+        temporary = snapshot.with_suffix('.tmp')
+        registered = watch_id is not None
+        expected = b'verified:' + finish.encode('ascii') if finish in WEAPON_SKINS.values() else None
+        while not stop.is_set():
+            try:
+                if status.is_file():
+                    with status.open('rb') as stream:
+                        signal = stream.read(128)
+                    equipped = signal == expected
+                    mounted = equipped or signal == b'verified'
+                    if mounted or not registered:
+                        response = self.lobby.weapon_finishes(match_id, watch_id=watch_id,
+                                                             update=not registered, finish=finish if equipped else None)
+                        if not mounted or stop.is_set():
+                            return
+                        payload = weapon_finish_snapshot(response, match_id, int(time.time()))
+                        temporary.write_bytes(payload)
+                        os.replace(temporary, snapshot)
+                        registered = True
+                    else:
+                        return
+            except (CommunityError, OSError, ValueError):
+                pass  # An expired snapshot falls back to stock without interrupting the match.
+            stop.wait(1)
+
     def _map_revision(self, target):
         args = (target['map'], target['contentHash'])
         if 'manifestHash' in target:
@@ -437,9 +491,17 @@ class CommunityGame:
 
     def _run(self, argv, artifacts):
         retire = None
+        stop_finishes = threading.Event()
         try:
             owner = artifacts / 'owner'
             env = dict(os.environ, T3_CLIENT_DESKTOP_EXECUTION=str(owner/'execution.json'))
+            if '--weapon-finish-match' in argv:
+                match_id = argv[argv.index('--weapon-finish-match') + 1]
+                finish = (json.loads(argv[argv.index('--weapon-loadout') + 1]).get('skin')
+                          if '--weapon-loadout' in argv else None)
+                threading.Thread(target=self._poll_weapon_finishes,
+                                 args=(stop_finishes, artifacts, match_id, self.watch_id, finish),
+                                 name='match-weapon-finishes', daemon=True).start()
             result = self.owner.run_owned_job(argv, self.package, env, owner,
                                               budget=None, cancellation_path=artifacts / 'stop.json')
             empty = empty_client_job(result)
@@ -472,6 +534,7 @@ class CommunityGame:
             with self.lock:
                 self.status, self.error = 'quarantined', 'Client ownership or cleanup failed: ' + repr(exc)
         finally:
+            stop_finishes.set()
             self._retire_payload(retire)
         # A native Job with unknown cleanup keeps its watcher grant and ownership.
         try:

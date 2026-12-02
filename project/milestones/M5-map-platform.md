@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-01
+- Updated: 2026-12-02
 - Target: not set
 - Repos: client, backend
 
@@ -23,6 +23,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
+- [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
+- [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 
 ## Progress log
 
@@ -39,3 +41,12 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-01: #152 resolves verified ENV and MUS descriptors separately, preserves map overrides and combined libraries, and looks up authored playlist IDs while retaining the Windows soundtrack route. Store delivery and an in-match check remain pending.
 - 2026-12-01: Frontend #86 reuses exact-package Unreal registration for loose liquid cues and map ambience. The existing match music path and missing-asset fallback passed Lua fixtures. Sound-pack delivery and native playback remain pending.
 - 2026-12-01: T3BackEndServer#171 follow-up. The Starter makes a final request after the last busy wait. With a two-second Retry-After, this lands at the existing 60-second host request-window boundary. Local host/Starter TLS verification passed. A clean large-map download on the test server remains pending.
+- 2026-12-01: Client #192 on dev/t24085 refreshes the connected host map catalog alongside the Maps download index. The regression fixture reproduces the stale picker and covers host recovery and selection preservation. GameServer01 Starter verification remains pending.
+- 2026-12-01: For backend #60, a selected verified Ascend environment pack leaves unbound water splash entry and exit silent. Valid map override cues, splash visuals, and retail fallback for unavailable packs are preserved. The local fixture covers absent and unavailable cues. Native playback and the remaining T2 event categories are pending.
+- 2026-12-01: For T3BackEndServer#60, dev/t24085 plays independent T2 jet and bubble loops for living, submerged pawns. The existing pack's bindings and the playback lifecycle passed local tests. A native match on a map that selects T2 audio remains a player check.
+- 2026-12-01: For backend #60, apply selected Ascend splash silence to both authored liquids and geometry-detected water. Collision and non-colliding planes keep their splash visuals, and valid overrides still play. Native Ascend playback remains pending.
+- 2026-12-02: Map Tool T2 drafts keep their top-level sound_set, liquids and music when the client reads the layout from editor_layout (dev/aoakeley). Quagmire T2 v004 (DraftT2047) on GameServer01 fell back to retail sounds and had no splashes (SOUND_SET_FALLBACK requested=none). Test added; client suite and peer contracts pass. Splashes not yet heard in game.
+- 2026-12-02: Starter sound pack downloader (backend #117, client #152; dev/aoakeley): a map whose objectives ask for a source set (sound_set="T2") makes the Starter fetch that set's released ENV/MUS packs from the advertised content store, from its own channel index (test for Beta, production for Stable), once per set and version, with size and SHA-256 checks. Staging mounts the cooked files and puts pack.json beside the session for the sound catalog. Any missing or failed pack still falls back to retail T3. The client map check (#173) already ignores content/Community/SoundPacks. Unit tests, full suite and peer contracts pass. Not yet heard in game: Quagmire T2 v004 on GameServer01 should show varied splashes and no used=retail_T3.
+- 2026-12-02: Sound pack receipts are keyed by the release manifest's SHA-256 (backend #117; dev/aoakeley, DeadManWalking's decision): a manifest verified for either channel is reused by the other with no download, while each channel's index still selects its version. Per-channel receipts from older Starters still count and move to the shared receipt on first read; staging still re-hashes cached files. Unit tests (cross-channel reuse, separate versions, old receipts), full suite and peer contracts pass. A live Stable sync reused test-verified T2 packs with no download. Not heard in game yet.
+- 2026-12-02: For T3BackEndServer#137, the Starter renders allowed third-person Light Spinfusor finishes only for a current match and with a verified companion pack. Weapon swaps, respawn, duplicate player IDs, missing packs, and stock fallback passed local coverage. The offline native renderer applied and restored a finish without changing the ammo display. A match with two admitted players remains a player check.
+- 2026-12-02: For T3BackEndServer#137, prefer installed libraries with more finishes on a sharing-capable host, fall back across hash-verified local copies, and publish only the finish present in the mounted pack. A compatible older pack still shows its available finishes. Private companion distribution stays separate. Connected peer verification remains a player check.

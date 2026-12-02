@@ -190,6 +190,19 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                     and any(weights) and all(options)):
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
+    if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
+        # The first T2-ENV release lists these loops in its wave inventory without canonical bindings.
+        waves = document.get('waves')
+        if isinstance(waves, list):
+            for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+                asset = f'/Game/Community/SoundPacks/T2/ENV/Armor/SW_{source}'
+                if event not in bindings and any(
+                    isinstance(wave, dict) and wave.get('object_path') == f'audio/fx/armor/{source}.wav'
+                    and wave.get('asset') == asset and isinstance(wave.get('properties'), dict)
+                    and wave['properties'].get('looping') is True
+                    for wave in waves
+                ):
+                    bindings[event] = {'asset': pack_asset_path(asset)}
     if kind == 'pack' and not (events or bindings):
         raise ValueError(f'Sound pack has no supported events or bindings: {path}')
     play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'
@@ -260,18 +273,38 @@ def apply_weapon_loadout(template, choice):
     return template.replace(marker, 'local choice = ' + pack_lua(choice))
 
 
-def verified_sound_packs(root, files, definitions):
+def installed_sound_packs(workspace, package):
+    """Verified sound packs the Starter downloaded for its channel (T3BackEndServer#117); none on any problem."""
+    try:
+        from sound_packs import SoundPackCache, index_channel, stage_rows
+        rows, versions = stage_rows(SoundPackCache(workspace, index_channel(ROOT)),
+                                    bundled={row['path'] for row in package['files']})
+    except Exception as exc:  # noqa: BLE001 - a pack problem only means retail T3 sounds
+        print(f'Installed sound packs unavailable. {exc}', flush=True)
+        return []
+    for pack_id, version in sorted(versions.items()):
+        print(f'SOUND_PACK_STAGED|id={pack_id}|version={version}', flush=True)
+    return rows
+
+
+def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_root=None):
+    """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``)."""
+    downloaded = {row['path']: row for row in downloaded or ()
+                  if isinstance(row, dict) and isinstance(row.get('path'), str)}
+
     def optional(path, kind, **identity):
         try:
+            if path in downloaded and path not in files:
+                return packaged_sounds(downloaded_root, downloaded, path, kind, **identity)
             return packaged_sounds(root, files, path, kind, **identity)
-        except (OSError, ValueError, RecursionError) as exc:
+        except (OSError, ValueError, RecursionError, TypeError, KeyError) as exc:
             print(f'Optional sound pack descriptor unavailable. {exc}')
             return None
 
     packs, overrides = {}, {}
     for name in SOUND_SETS:
         paths = {kind: f'sound-packs/{name}-{kind}/pack.json' for kind in ('ENV', 'MUS')}
-        if any(path in files for path in paths.values()):
+        if any(path in files or path in downloaded for path in paths.values()):
             packs[name] = {kind: pack for kind, path in paths.items()
                            if (pack := optional(path, 'pack', sound_set=name, pack_type=kind))}
         elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name):
@@ -298,7 +331,8 @@ def write_launcher_script(binary, template):
 
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
-                          weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False):
+                          weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
+                          sound_packs=None):
     """Extend the map catalog with descriptors verified during map preparation."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
@@ -351,7 +385,9 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                 output.write(raw)
         adapters.append((definition.id, source))
 
-    sound_catalog = verified_sound_packs(root, files, selected_maps)
+    sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run)
+    for name, kinds in sorted(sound_catalog['packs'].items()):
+        print(f'SOUND_SET_AVAILABLE|set={name}|packs={",".join(sorted(kinds))}', flush=True)
     authored = {map_id for map_id, _ in adapters}
     calls = [f'apply_pack({json.dumps(map_id)}, {{}})' for map_id in sound_catalog['maps']
              if map_id not in authored]
@@ -496,7 +532,11 @@ local function apply_weather(id,path)
  local adapter, metadata=assert(loadfile(path,'t',env))()
  if type(adapter)=='function' and type(metadata)=='table' then adapter=metadata end
  if type(adapter)~='table' then return end
+ -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
+ -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
+ local draft
  if id:match('^DraftT2%d%d%d$') and type(adapter.editor_layout)=='table' then
+  if adapter.format==1 and adapter.map_id==id then draft=adapter end
   adapter=adapter.editor_layout
  end
  local authored,layout=adapter.descriptor
@@ -513,6 +553,11 @@ local function apply_weather(id,path)
   authored=adapter
   layout=authored.layout
  else return end
+ if draft then
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music'}) do
+   if authored[key]==nil then authored[key]=draft[key] end
+  end
+ end
  local radars
  if type(layout)=='table' then radars=layout.radars_per_team end
  assert(radars==nil or (type(radars)=='number' and radars%1==0 and radars>=0 and radars<=10),'radar_catalog_count_required')
@@ -570,7 +615,9 @@ def main():
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
-    parser.add_argument('--weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
+    parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--match-id')
@@ -588,7 +635,26 @@ def main():
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    if bool(args.weapon_library) != bool((args.weapon_loadout or {}).get('skin')):
+    from player_profile import CHAMPION_WEAPON_SKINS
+    skin = (args.weapon_loadout or {}).get('skin')
+    champion = skin in CHAMPION_WEAPON_SKINS
+    has_legacy_skin = bool(skin) and not champion
+    if champion != (args.champion_weapon_library is not None):
+        raise ValueError('A champion finish requires a selected champion weapon library.')
+    args.weapon_finishes = None
+    if args.weapon_finish_match is not None:
+        execution = os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
+        if (args.prepare_only or args.check or not execution
+                or re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
+                or args.spectate and args.weapon_finish_match != args.match_id):
+            raise ValueError('Shared weapon finishes require an owned match.')
+        owner = Path(execution).resolve()
+        if owner.name != 'execution.json' or owner.parent.name != 'owner' or not owner.parent.parent.is_dir():
+            raise ValueError('Shared weapon finishes require the owned match directory.')
+        args.weapon_finishes = owner.parent.parent/'weapon-finishes.txt'
+    if (has_legacy_skin and not args.weapon_library
+            or args.weapon_library and not has_legacy_skin and args.weapon_finishes is None
+            or len(args.weapon_library) > 4):
         raise ValueError('A weapon skin requires a selected local weapon library.')
     projectile_settings = {}
     if args.projectile_inheritance is not None:
@@ -638,6 +704,49 @@ def main():
         prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings)
 
 
+def apply_match_weapon_choices(template, args, game, resources):
+    from player_profile import CHAMPION_WEAPON_SKINS, available_weapon_skins, staged_weapon_skin
+
+    loadout = dict(getattr(args, 'weapon_loadout', None) or {})
+    shared_finishes = getattr(args, 'weapon_finishes', None)
+    skin = loadout.get('skin')
+    champion = skin in CHAMPION_WEAPON_SKINS
+    if champion:
+        try:
+            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game, skin))
+        except (OSError, ValueError) as exc:
+            loadout.pop('skin')
+            print(f'Champion skin unavailable. Using the stock finish. {exc}', flush=True)
+    installed = set()
+    if (skin is not None and not champion) or shared_finishes is not None:
+        for library in args.weapon_library:
+            try:
+                mounted = resources.enter_context(staged_weapon_skin(library, game))
+            except (OSError, ValueError) as exc:
+                print(f'Weapon skin library unavailable. {exc}', flush=True)
+                continue
+            installed = available_weapon_skins(mounted)
+            break
+    if skin is not None and not champion and skin not in installed:
+        loadout.pop('skin')
+        print('Selected weapon skin unavailable. Using the stock finish.', flush=True)
+    if shared_finishes is not None:
+        marker = 'local sharedFinishes = nil -- Starter shared weapon finishes'
+        status = b'stock'
+        if installed and template.count(marker) == 1:
+            config = {'path': shared_finishes.as_posix(), 'allowed': dict.fromkeys(sorted(installed), True)}
+            template = template.replace(marker, 'local sharedFinishes = ' + pack_lua(config))
+            applied = loadout.get('skin')
+            status = f'verified:{applied}'.encode('ascii') if applied in installed else b'verified'
+        try:
+            signal = shared_finishes.with_suffix('.status.tmp')
+            signal.write_bytes(status)
+            signal.replace(shared_finishes.with_suffix('.status'))
+        except OSError:
+            pass  # Cosmetic sharing remains optional for the owned game process.
+    return apply_weapon_loadout(template, loadout) if loadout else template
+
+
 def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings):
     from client_preparation import CONTRACT, stage, consume
 
@@ -680,7 +789,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         with startup.phase('client-preparation'):
             descriptor=stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=stable, minimap=minimap,
-                             session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True))
+                             session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
+                             sound_packs=installed_sound_packs(workspace, package))
         if args.prepare_only:return
         prepared=consume(ROOT,source,workspace,descriptor['path'],descriptor['sha256'],
                          expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
@@ -716,21 +826,13 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives=prepared.get('map_objectives'), weather_off=args.no_weather,
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
-                                            minimap=prepared.get('map_minimap'))
+                                            minimap=prepared.get('map_minimap'),
+                                            sound_packs=prepared.get('sound_packs'))
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
                         bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
-        weapon_loadout = dict(getattr(args, 'weapon_loadout', None) or {})
-        if 'skin' in weapon_loadout:
-            from player_profile import staged_weapon_skin
-            try:
-                resources.enter_context(staged_weapon_skin(args.weapon_library, game))
-            except (OSError, ValueError) as exc:
-                weapon_loadout.pop('skin')
-                print(f'Weapon skin unavailable. Using the stock finish. {exc}', flush=True)
-        if weapon_loadout:
-            template = apply_weapon_loadout(template, weapon_loadout)
+        template = apply_match_weapon_choices(template, args, game, resources)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
         print('CLIENT_PREPARATION_CONSUMED|fileCopyBytes=0|bulkHashBytes=0', flush=True)

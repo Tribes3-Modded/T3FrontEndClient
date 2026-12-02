@@ -52,6 +52,39 @@ class DesktopTest(unittest.TestCase):
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
+    def test_replacing_window_cancels_owned_timers_and_keeps_new_window_responsive(self):
+        calls = []
+        with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
+            root = tk.Tk()
+            root.withdraw()
+            app = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            try:
+                app.schedule_ui(None, calls.append, 'first idle')
+                root.update_idletasks()
+                self.assertEqual(calls, ['first idle'])
+                self.assertFalse(app.ui_timers)
+
+                app.schedule_ui(0, calls.append, 'stale timer')
+                app.schedule_ui(None, calls.append, 'stale idle')
+                handles = set(app.ui_timers)
+                self.assertEqual(len(handles), 2)
+            finally:
+                app.close()
+                app.close_worker.join()
+
+            self.assertFalse(handles.intersection(root.tk.splitlist(root.tk.call('after', 'info'))))
+            replacement = tk.Tk()
+            replacement.withdraw()
+            new_app = Desktop(replacement, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            try:
+                new_app.schedule_ui(0, calls.append, 'replacement timer')
+                replacement.update()
+                self.assertEqual(calls, ['first idle', 'replacement timer'])
+                self.assertFalse(new_app.ui_timers)
+            finally:
+                new_app.close()
+                new_app.close_worker.join()
+
     def test_release_switch_shows_download_failure_and_restart_on_server_browser(self):
         root = tk.Tk()
         root.withdraw()
@@ -97,6 +130,7 @@ class DesktopTest(unittest.TestCase):
                 wait(lambda: not app.busy, 'Starter did not connect.')
                 app.show_panel('live')
                 app.release_needed = 'test-v2026.12.01.002'
+                app.release_server_id = 'b' * 64
                 with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
                         patch('release_installs.switch_release', side_effect=switch):
                     app.offer_release_switch('The server is running a newer release.')
@@ -106,7 +140,7 @@ class DesktopTest(unittest.TestCase):
                 self.assertEqual(app.current_panel, 'live')
                 self.assertFalse(app.closing)
 
-                def launch(_folder):
+                def launch(_folder, *, reconnect_server):
                     self.assertTrue(shown('Starting test 2026.12.01.002'))
 
                 with (patch('desktop_launcher.messagebox.askyesno', return_value=True),
@@ -114,7 +148,7 @@ class DesktopTest(unittest.TestCase):
                       patch('release_installs.launch_install', side_effect=launch) as start):
                     app.offer_release_switch('The server is running a newer release.')
                     wait(lambda: app.closing, 'Starter did not restart after a successful download.')
-                    start.assert_called_once_with(Path(profile))
+                    start.assert_called_once_with(Path(profile), reconnect_server=app.release_server_id)
                 self.assertEqual(errors, [])
             finally:
                 finish.set()
@@ -253,6 +287,72 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+
+    def test_maps_refresh_updates_the_connected_host_picker_without_restarting(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        offered = options(('Stonehenge', 'HighOctane'))
+        added = {'id': 'DraftT2028', 'label': 'Katabatic T2 v002'}
+        store_only = {'id': 'StoreOnly', 'label': 'Store-only map'}
+        version = {'gameTag': 'T2', 'bytes': 1, 'contentHash': 'a'*64, 'manifestHash': 'b'*64}
+        rows = [dict(row, **version) for row in (added, store_only)]
+        sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+        sync.refresh_map_index.return_value = rows
+        sync.local_maps.side_effect = lambda index, **_: [
+            dict(row, state='Not downloaded', removable=False) for row in index
+        ]
+        def capabilities():
+            return {'mapFileSync': 2, 'mapSessionSync': 3, 'maps': list(offered),
+                    'matchStartEnabled': True, 'gameClientReady': True}
+
+        lobby.capabilities = Mock(side_effect=capabilities)
+        with TemporaryDirectory() as profile:
+            app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync, name_settings_dir=profile)
+
+            def wait(predicate):
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    root.update()
+                    if predicate():
+                        return
+                    time.sleep(.01)
+                self.fail('Map catalog did not settle.')
+
+            try:
+                wait(lambda: app.capabilities_loaded)
+                app.show_panel('maps')
+                wait(lambda: (not app.map_index_busy and not app.map_state_busy
+                              and not app.lobby_map_catalog_busy and added['id'] in app.map_rows))
+                selection = offered[1]['label']
+                app.create_map_name.set(selection)
+                self.assertNotIn(added['label'], app.create_map['values'])
+
+                offered.append(added)
+                lobby.capabilities.side_effect = CommunityError('Host unavailable for refresh.')
+                app.map_refresh.invoke()
+                wait(lambda: not app.map_index_busy and not app.lobby_map_catalog_busy)
+                self.assertIn('Could not refresh lobby maps', app.lobby_map_catalog_notice.get())
+                self.assertNotIn(added['label'], app.entry_map['values'])
+                self.assertIn(added['id'], app.map_rows)
+
+                lobby.capabilities.side_effect = capabilities
+                app.map_refresh.invoke()
+                wait(lambda: not app.map_index_busy and added['label'] in app.entry_map['values'])
+                self.assertEqual(app.lobby_map_catalog_notice.get(), '')
+                app.maps_table.selection_set(added['id'])
+                root.update()
+                app.map_download.invoke()
+                wait(lambda: sync.sync_map.called and app.map_active is None)
+                sync.sync_map.assert_called_once()
+                app.show_panel('lobbies')
+                for picker in (app.create_map, app.entry_map, app.map_combo):
+                    self.assertIn(added['label'], picker['values'])
+                    self.assertNotIn(store_only['label'], picker['values'])
+                self.assertEqual(app.create_map_name.get(), selection)
+            finally:
+                app.close()
+                app.close_worker.join(2)
 
     def test_released_lobby_code_paste_and_skin_selection(self):
         profile = self.enterContext(TemporaryDirectory())

@@ -349,8 +349,9 @@ def match_result_for(state):
 
 class Desktop:
     def __init__(self, root, lobby, game_factory, *, steam_name_loader=None, server_access=None, map_sync=None,
-                 name_settings_dir=None):
+                 name_settings_dir=None, release_server_id=None):
         self.root, self.lobby, self.game_factory = root, lobby, game_factory
+        self.release_server_id = release_server_id
         self.steam_name_loader = steam_name_loader
         name_settings = Path(name_settings_dir) if name_settings_dir is not None else local_directory()
         self.skin_path = name_settings / 'starter-skin.json'
@@ -395,6 +396,7 @@ class Desktop:
         self.closing = False
         self.copy_reset_handle = None
         self.notice_timers = {}
+        self.ui_timers = set()
         self.ignore_departed_game_notices = False
         self.last_map_notice = None
         root.title(APP_TITLE)
@@ -1077,6 +1079,19 @@ class Desktop:
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
 
+    def schedule_ui(self, delay, callback, *args):
+        """Schedule a callback owned by this Starter window."""
+        if self.closing:
+            return
+
+        def invoke():
+            self.ui_timers.discard(handle)
+            if not self.closing:
+                callback(*args)
+
+        handle = self.root.after_idle(invoke) if delay is None else self.root.after(delay, invoke)
+        self.ui_timers.add(handle)
+
     def offer_desktop_shortcut(self):
         """Ask once per install to put a Phoenix Rising shortcut with the v3 icon on the desktop (#166)."""
         try:
@@ -1117,6 +1132,22 @@ class Desktop:
         from release_contract import parse_tag
         parsed = parse_tag(needed) if needed != STABLE else None
         name = f'{parsed[0]} {parsed[1]}' if parsed else 'the newest stable release'
+
+        def install(report):
+            from release_installs import switch_release
+            return switch_release(ROOT, needed, progress=report)
+
+        def failed():
+            self.release_offered = None
+
+        if not self.start_release_switch(name, install, reconnect_server=self.release_server_id, failed=failed):
+            self.release_offered = None
+            self.show_release_progress('Starter is busy. Reconnect to retry the release switch.')
+
+    def start_release_switch(self, name, install, *, reconnect_server=None, failed=None):
+        """Install a release on a worker thread with progress at the bottom, then restart into it (#190, #154).
+
+        ``install(report)`` returns the folder to start. False when Starter is busy and nothing started."""
         # #172: the download runs on a worker thread; it only records progress here, and this window reads it.
         state = {'done': 0, 'total': None, 'finished': False}
 
@@ -1124,9 +1155,8 @@ class Desktop:
             state.update(done=done, total=total)
 
         def work():
-            from release_installs import switch_release
             try:
-                return switch_release(ROOT, needed, progress=report), None
+                return install(report), None
             except Exception as exc:
                 return None, exc
             finally:
@@ -1143,7 +1173,7 @@ class Desktop:
             else:
                 message = f'Downloading {name}: {state["done"]} of {total} files…'
             self.show_release_progress(message)
-            self.root.after(500, show)
+            self.schedule_ui(500, show)
 
         def switched(result):
             from release_installs import launch_install
@@ -1152,21 +1182,21 @@ class Desktop:
                 self.show_release_progress(f'Starting {name}…')
                 self.root.update_idletasks()
                 try:
-                    launch_install(folder)
+                    launch_install(folder, reconnect_server=reconnect_server)
                 except Exception as exc:
                     error = exc
             if error is not None:
-                self.release_offered = None
+                if failed is not None:
+                    failed()
                 self.show_release_progress(f'Could not switch to {name}. {error}')
                 return
             self.close()
 
-        if self.run_async(work, switched):
-            self.show_release_progress(f'Preparing {name}…')
-            self.root.after(500, show)
-        else:
-            self.release_offered = None
-            self.show_release_progress('Starter is busy. Reconnect to retry the release switch.')
+        if not self.run_async(work, switched):
+            return False
+        self.show_release_progress(f'Preparing {name}…')
+        self.schedule_ui(500, show)
+        return True
 
     def run_async(self, work, success, *, background=False):
         if self.closing:
@@ -1358,10 +1388,20 @@ class Desktop:
         # Offer the connected server's release once its capabilities arrive (#181).
         from code_sets import describe, needed_code_set, running_release, server_release
         running, announced = running_release(ROOT), server_release(caps)
-        needed = self.release_needed = needed_code_set(running, announced)
+        needed = needed_code_set(running, announced)
         mismatch = describe(running, announced)
+        if needed is not None:
+            # #154: a server moves this install only within the player's chosen channel (Stable or Beta).
+            import release_channel
+            if not release_channel.follows(ROOT, needed):
+                other = release_channel.label(release_channel.release_channel_of(needed) or 'stable')
+                mismatch = (f'This server is on {other}; this Starter is on '
+                            f'{release_channel.label(release_channel.chosen(ROOT))}. '
+                            'Change the release channel in Settings to play here.')
+                needed = None
+        self.release_needed = needed
         self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
-        if mismatch:
+        if mismatch and needed is not None:
             def offer_current_release():
                 if self.release_needed == needed:
                     self.offer_release_switch(mismatch)
@@ -2158,6 +2198,7 @@ class Desktop:
         self.map_queue_errors = []
         self.map_index_rows = None
         self.map_index_busy = False
+        self.lobby_map_catalog_busy = False
         self.map_state_busy = False
         self.map_state_version = None
         footer = tk.Frame(panel, bg=PANEL, padx=12, pady=8)
@@ -2175,7 +2216,9 @@ class Desktop:
         self.map_selection_notice = tk.StringVar()
         self.map_queue_notice = tk.StringVar()
         self.maps_notice = tk.StringVar()
-        for index, notice in enumerate((self.map_selection_notice, self.map_queue_notice, self.maps_notice), 1):
+        self.lobby_map_catalog_notice = tk.StringVar()
+        for index, notice in enumerate((self.map_selection_notice, self.map_queue_notice, self.maps_notice,
+                                        self.lobby_map_catalog_notice), 1):
             status = tk.Frame(footer, bg=PANEL)
             status.grid(row=index, column=0, sticky='ew', pady=(6, 0))
             if notice is self.map_queue_notice:
@@ -2257,7 +2300,8 @@ class Desktop:
         enabled = self.map_sync.session_enabled
         idle_game = self.game_status in ('idle', 'stopped', 'finished', 'failed')
         removable = (len(rows) == 1 and rows[0]['removable'] and rows[0]['id'] not in queued)
-        self.map_refresh.configure(state='normal' if enabled and not self.map_index_busy else 'disabled')
+        refresh_busy = self.map_index_busy or self.lobby_map_catalog_busy
+        self.map_refresh.configure(state='normal' if enabled and not refresh_busy else 'disabled')
         self.map_download.configure(state='normal' if enabled and new else 'disabled')
         self.map_remove.configure(state='normal' if enabled and removable and idle_game
                                   and not self.controls_busy else 'disabled')
@@ -2324,6 +2368,24 @@ class Desktop:
 
         threading.Thread(target=worker, name='maps-catalog', daemon=True).start()
 
+    def refresh_lobby_map_catalog(self):
+        if (self.caps.get('mapFileSync') != CATALOG_VERSION or 'maps' not in self.caps
+                or self.lobby_map_catalog_busy):
+            return
+        self.lobby_map_catalog_busy = True
+
+        def loaded(caps, error):
+            self.lobby_map_catalog_busy = False
+            maps = caps.get('maps') if not error and caps.get('mapFileSync') == CATALOG_VERSION else None
+            self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
+            self.render_map_controls()
+            if maps is not None and maps != self.caps['maps']:
+                self.caps = dict(self.caps, maps=maps)
+                if self.room is None:
+                    self.render(None)
+
+        self.fetch_map_rows(self.lobby.capabilities, loaded)
+
     def refresh_maps(self):
         if not self.capabilities_loaded or self.map_index_busy:
             return
@@ -2331,6 +2393,7 @@ class Desktop:
             self.maps_notice.set('Per-map downloads are unavailable on this server.')
             self.render_map_controls()
             return
+        self.refresh_lobby_map_catalog()
         self.map_index_busy = True
         if not self.map_rows:
             self.maps_notice.set('Checking map catalog…')
@@ -2581,6 +2644,7 @@ class Desktop:
         window.title('Settings')
         window.transient(self.root)
         window.resizable(False, False)
+        self.add_release_channel_setting(window)
         if self.steam_name_loader:
             self.label(window, 'Warrior Name', 16, True).pack(anchor='w')
             self.label(window, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
@@ -2636,6 +2700,78 @@ class Desktop:
         self.button(window, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_release_channel_setting(self, window):
+        """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
+        import release_channel as rc
+
+        current = rc.current(ROOT)
+        self.label(window, 'Release channel', 16, True).pack(anchor='w')
+        if current is None:
+            note = self.label(window, 'This is an unreleased build, so it has no release channel. Install a '
+                              'Phoenix Rising release to choose Stable or Beta.', 10, color=MUTED)
+            note.configure(wraplength=420, justify='left')
+            note.pack(anchor='w', pady=(4, 0))
+            tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
+            return
+        self.label(window, f'Now: {rc.label(current)} · {starter_version()} · {rc.server_role(current)} servers',
+                   11, color=ACCENT).pack(anchor='w', pady=(4, 0))
+        installed = self.label(window, rc.versions_text(ROOT), 10, color=MUTED)
+        installed.configure(wraplength=420, justify='left')
+        installed.pack(anchor='w', pady=(2, 6))
+        choice = tk.StringVar(window, value=current)
+        description = tk.StringVar(window)
+        status = tk.StringVar(window)
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor='w')
+        switch_button = self.button(window, '', lambda: switch(), False)
+
+        def update(*_):
+            wanted = choice.get()
+            description.set(rc.DESCRIPTIONS[wanted])
+            if wanted == current:
+                switch_button.pack_forget()
+                status.set('')
+            else:
+                switch_button.configure(text=f'Switch to {rc.label(wanted)} and restart')
+                switch_button.pack(anchor='w', pady=(8, 0), before=notice)
+
+        def switch():
+            wanted = choice.get()
+            if wanted == current or self.closing:
+                return
+            if (self.room is not None or self.controls_busy
+                    or self.game_status not in ('idle', 'stopped', 'finished', 'failed')):
+                status.set('Leave your lobby, close TRIBES 3 and wait for Starter to finish before switching.')
+                return
+            name = rc.label(wanted)
+            if not messagebox.askyesno(
+                    'Release channel',
+                    f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter restarts in the newest {name} '
+                    'release. The first time, it downloads only the files it does not have yet; after that both '
+                    'releases stay installed, and switching downloads only a newer release. Your maps, settings '
+                    'and player key are shared between Stable and Beta.', parent=window):
+                return
+
+            def install(report):
+                return rc.switch(ROOT, wanted, progress=report)
+
+            if self.start_release_switch(f'the newest {name} release', install):
+                window.destroy()
+            else:
+                status.set('Starter is busy. Try again in a moment.')
+
+        for channel in ('stable', 'test'):
+            tk.Radiobutton(row, text=rc.label(channel), value=channel, variable=choice, command=update,
+                           bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT,
+                           font=('Segoe UI', 11)).pack(side='left', padx=(0, 18))
+        tk.Label(window, textvariable=description, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                 justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+        notice = tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                          justify='left', wraplength=420, anchor='w')
+        notice.pack(fill='x', pady=(4, 0))
+        update()
+        tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 
     def add_flag_marker_size_setting(self, window):
         from player_profile import ProfileError, load_flag_marker_size, save_flag_marker_size
@@ -3017,6 +3153,9 @@ class Desktop:
         for handle in self.notice_timers.values():
             self.root.after_cancel(handle)
         self.notice_timers.clear()
+        for handle in self.ui_timers:
+            self.root.after_cancel(handle)
+        self.ui_timers.clear()
         self.backdrop.close()
         if self.map_sync is not None:
             self.map_sync.cancelled.set()
@@ -3087,8 +3226,8 @@ def main(*, ssl_context=None, on_ready=None):
     if on_ready is not None:
         root.update_idletasks()
         on_ready()
-    root.after_idle(gui.show_connection_info_once)
-    root.after_idle(gui.offer_windows_retail_import, selected_workspace)
+    gui.schedule_ui(None, gui.show_connection_info_once)
+    gui.schedule_ui(None, gui.offer_windows_retail_import, selected_workspace)
     root.mainloop()
 
 
