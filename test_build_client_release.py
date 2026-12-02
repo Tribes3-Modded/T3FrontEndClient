@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -100,6 +101,61 @@ class BuildClientRelease(unittest.TestCase):
         for row in manifest['files']:  # the package's own inventory matches every file
             self.assertEqual(hashlib.sha256((tree / row['path']).read_bytes()).hexdigest(), row['sha256'])
 
+    def test_packaged_map_verifier_handles_a_retail_only_archive_and_optional_sound_packs(self):
+        stale = b'def inventory(bundle): raise RuntimeError("obsolete verifier")'
+        self.base.write_bytes(base_zip({
+            'base-game-manifest.json': b'{}',
+            'community_maps.py': b'old = 1',
+            'verified_file_cache.py': (bcr.ROOT / 'verified_file_cache.py').read_bytes(),
+            'map_catalog.py': b'old = 1',
+            'compare_map_packages.py': stale,
+            'lib/compare_map_packages.py': stale,
+        }))
+        self.sha = hashlib.sha256(self.base.read_bytes()).hexdigest()
+        self.build()
+        with zipfile.ZipFile(self.top / 'out' / bcr.ARCHIVE['test']) as archive:
+            archive.extractall(self.top / 'extracted')
+        tree = self.top / 'extracted' / 'Client Files'
+        self.assertFalse((tree / 'content').exists())
+        for module in ('community_maps.py', 'compare_map_packages.py'):
+            expected = (bcr.ROOT / module).read_bytes()
+            for path in (tree / module, tree / 'lib' / module):
+                self.assertEqual(path.read_bytes(), expected, str(path))
+        script = r'''
+import sys
+from pathlib import Path
+tree = Path(sys.argv[1])
+sys.path[:0] = [str(tree), str(tree / 'lib')]
+from boundary_controls import override_from_fields
+from compare_map_packages import CompatibilityError
+from map_catalog import verified_catalog
+
+assert override_from_fields({'grace_s': '5'}, {}) == {'grace_s': 5}
+for fields in ({'grace_s': '-1'}, {'flag_rule': 'Return home after a delay'}):
+    try:
+        override_from_fields(fields, {})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f'Invalid boundary accepted: {fields}')
+
+baseline = verified_catalog(tree)
+assert set(baseline) == set(sys.argv[2:])
+sound = tree / 'content/Community/SoundPacks/T2/ENV/Splash.uasset'
+sound.parent.mkdir(parents=True)
+sound.write_bytes(b'sound pack outside the map inventory')
+assert verified_catalog(tree) == baseline
+stray = tree / 'content/Extra.uasset'
+stray.write_bytes(b'unlisted non-pack content')
+try:
+    verified_catalog(tree)
+except CompatibilityError as exc:
+    assert 'differs from the package inventory' in str(exc)
+else:
+    raise AssertionError('Unlisted non-pack content passed verification')
+'''
+        subprocess.run([sys.executable, '-I', '-c', script, str(tree), *NATIVE], check=True)
+
     def test_source_replaces_base_code_and_frozen_parts_stay(self):
         self.build()
         tree = self.top / 'out' / 'client'
@@ -108,7 +164,7 @@ class BuildClientRelease(unittest.TestCase):
         self.assertNotEqual((tree / 'desktop_launcher.py').read_bytes(), b'old = 1\n')
         self.assertEqual((tree / 'clan_wars_windows.pyw').read_bytes(),
                          (bcr.ROOT / 'branding/clan_wars_windows.pyw').read_bytes())
-        for name in ('release_installs.py', 'group_connect.py', 'servers/server-group.json',
+        for name in ('release_installs.py', 'release_channel.py', 'group_connect.py', 'servers/server-group.json',
                      'branding/icons/phoenix_rising_client_v3.ico'):
             self.assertTrue((tree / name).is_file(), name)
 
@@ -117,7 +173,6 @@ class BuildClientRelease(unittest.TestCase):
         tree = self.top / 'out' / 'client'
         # Retail map runtime and other builders' files stay as the base has them (map fingerprints keep matching).
         self.assertEqual((tree / 'lua/snowblind_weather.lua').read_bytes(), b'-- retail map runtime')
-        self.assertEqual((tree / 'lib/community_maps.py').read_bytes(), b'frozen = 1\n')
         # build_direct.py's replacement: lib/dynamic_destination.py comes from the root module.
         self.assertEqual((tree / 'lib/dynamic_destination.py').read_bytes(),
                          (bcr.ROOT / 'dynamic_destination.py').read_bytes())
