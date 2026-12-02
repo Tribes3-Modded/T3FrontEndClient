@@ -23,6 +23,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
+- [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
 
 ## Progress log
 
@@ -39,3 +40,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-01: #152 resolves verified ENV and MUS descriptors separately, preserves map overrides and combined libraries, and looks up authored playlist IDs while retaining the Windows soundtrack route. Store delivery and an in-match check remain pending.
 - 2026-12-01: Frontend #86 reuses exact-package Unreal registration for loose liquid cues and map ambience. The existing match music path and missing-asset fallback passed Lua fixtures. Sound-pack delivery and native playback remain pending.
 - 2026-12-01: T3BackEndServer#171 follow-up. The Starter makes a final request after the last busy wait. With a two-second Retry-After, this lands at the existing 60-second host request-window boundary. Local host/Starter TLS verification passed. A clean large-map download on the test server remains pending.
+- 2026-12-01: Client #192 on dev/t24085 refreshes the connected host map catalog alongside the Maps download index. The regression fixture reproduces the stale picker and covers host recovery and selection preservation. GameServer01 Starter verification remains pending.
+- 2026-12-01: For backend #60, a selected verified Ascend environment pack leaves unbound water splash entry and exit silent. Valid map override cues, splash visuals, and retail fallback for unavailable packs are preserved. The local fixture covers absent and unavailable cues. Native playback and the remaining T2 event categories are pending.
+- 2026-12-01: For T3BackEndServer#60, dev/t24085 plays independent T2 jet and bubble loops for living, submerged pawns. The existing pack's bindings and the playback lifecycle passed local tests. A native match on a map that selects T2 audio remains a player check.
+- 2026-12-01: For backend #60, apply selected Ascend splash silence to both authored liquids and geometry-detected water. Collision and non-colliding planes keep their splash visuals, and valid overrides still play. Native Ascend playback remains pending.

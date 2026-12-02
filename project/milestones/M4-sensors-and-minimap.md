@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-11-29
+- Updated: 2026-12-01
 - Target: not set
 - Repos: client, backend
 
@@ -32,3 +32,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-11-29: Tracking only, no change: dev/aoakeley commits for M4 reached test in #155's squash merge (243436d), so their hashes still show on the branch. Merging this PR with a merge commit ends that.
 - 2026-11-29: Tracking only, no change: earlier M4 commits on dev/aoakeley reached test through squash merges (#155, #158); merging PR #161 with a merge commit makes them part of test's history so this stops recurring.
 - 2026-12-01: Tribes3-Modded/Tribes3MapTool#57: retry the native turret minimap binding on an empty converted T2 layer after the declared turrets on both teams replicate. The fixture reproduced missing icons when actors or team IDs arrived late. Retail and already-populated layers retain their original handling. A rendered match still needs to confirm icons and team colors.
+- 2026-12-01: Refreshed Tribes3-Modded/T3BackEndServer#244 against Starter test 0f65e77 after the converted-map turret fix merged. The stock Katabatic radar fixture reproduced an empty sensor layer before the fix. The native binder now runs once after the visible map and both sensor teams are ready, preserving stock range, power and populated layers. Forty focused tests, the 507-test Starter suite with 17 skips and 19 shared contracts passed. Rendered retail Katabatic verification is pending.

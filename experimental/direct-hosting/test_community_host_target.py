@@ -88,23 +88,42 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.desktop.run_async = lambda work, done: (done(work()),True)[1]
         picker.coordinator = self.client
         picker.selected = None
-        picker.choices = [(None,'Primary',None),('a'*64,'Atlanta',{'hostname':'atl.example.com'})]
-        picker.menu = Mock(); picker.menu.current.return_value = 1
-        picker.status = Mock(); picker.on_switch = Mock()
-        with patch('direct_client.connect_regional',side_effect=CommunityError('Connection refused')) as open_host:
+        endpoint = {'hostname': 'atl.example.com'}
+        seed = b's' * 32
+        picker.choices = [(None, 'Primary', None), ('a'*64, 'Atlanta', endpoint)]
+        picker.menu = Mock()
+        picker.menu.current.return_value = 1
+        picker.status = Mock()
+        picker.on_switch = Mock()
+        selected = dict(self.client.connection, hostname='atl.example.com')
+
+        with (
+            patch('group_connect.player_seed', return_value=seed),
+            patch('group_connect.connect_listed', side_effect=CommunityError('Player-key login refused')) as listed,
+            patch('direct_client.connect_regional', side_effect=CommunityError('Connection refused')) as legacy,
+        ):
             picker.connect()
             picker.on_switch.assert_not_called()
             picker.status.configure.assert_called_with(text='Connection refused')
-            picker.desktop.room = {'phase':'setup'}
+            picker.desktop.room = {'phase': 'setup'}
             picker.connect()
-            open_host.assert_called_once()
+            listed.assert_called_once_with(endpoint, seed, ssl_context=self.client.context)
+            legacy.assert_called_once_with(self.client, 'a'*64, endpoint)
+            picker.on_switch.assert_not_called()
+
         picker.desktop.room = None
-        selected = dict(self.client.connection,hostname='atl.example.com')
-        with patch('direct_client.connect_regional',return_value=selected), patch('direct_client.DirectClient') as target:
+        with (
+            patch('group_connect.player_seed', return_value=seed),
+            patch('group_connect.connect_listed', return_value=selected) as listed,
+            patch('direct_client.connect_regional') as legacy,
+            patch('direct_client.DirectClient') as target,
+        ):
             picker.connect()
-            target.assert_called_once_with(selected,ssl_context=self.client.context)
+            listed.assert_called_once_with(endpoint, seed, ssl_context=self.client.context)
+            legacy.assert_not_called()
+            target.assert_called_once_with(selected, ssl_context=self.client.context)
             target.return_value.capabilities.assert_called_once()
-        picker.on_switch.assert_called_once_with(selected,('a'*64,'Atlanta'))
+        picker.on_switch.assert_called_once_with(selected, ('a'*64, 'Atlanta'))
 
     def test_windows_reopens_the_browser_with_the_selected_connection(self):
         primary = self.client.connection

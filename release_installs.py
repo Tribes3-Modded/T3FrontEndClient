@@ -362,6 +362,7 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
 
 # The Direct Starter (clan_wars_windows.pyw) and the older Community Starter (community_starter.pyw).
 ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
+RECONNECT_SERVER_ENV = 'PHOENIX_STARTER_RECONNECT_SERVER'
 
 
 def entry_script(folder):
@@ -392,11 +393,17 @@ def start_chosen(root, *, popen=subprocess.Popen):
         return False
 
 
-def launch_install(folder, *, popen=subprocess.Popen):
+def launch_install(folder, *, reconnect_server=None, popen=subprocess.Popen):
     """Start the Starter in a release folder with that release's own Python, detached from this one."""
+    from server_group import SERVER_ID
+
     python = folder / 'python' / 'pythonw.exe'
     entry = entry_script(folder)
     if not python.is_file() or entry is None:
         raise InstallError(f'{folder.name} is not a complete Starter.')
     flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
-    return popen([str(python), str(entry)], cwd=str(folder), creationflags=flags, close_fds=True)
+    options = {}
+    if isinstance(reconnect_server, str) and SERVER_ID.fullmatch(reconnect_server):
+        # Carry only the server identity into the next process. No settings or invitations are changed.
+        options['env'] = dict(os.environ, **{RECONNECT_SERVER_ENV: reconnect_server})
+    return popen([str(python), str(entry)], cwd=str(folder), creationflags=flags, close_fds=True, **options)

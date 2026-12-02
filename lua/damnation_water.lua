@@ -276,7 +276,7 @@ local function authored_surface(item,profiles)
     end
     if item.overrides~=nil then profile=merge_profile(profile,item.overrides) end
     local water=item.liquid_type=='stagnant_water' or item.liquid_type=='river_water'
-    return {id=item.id,tag=item.splash_pool_tag,xmin=lo[1],xmax=hi[1],ymin=lo[2],ymax=hi[2],z=z,water=water,
+    return {id=item.id,tag=item.splash_pool_tag,xmin=lo[1],xmax=hi[1],ymin=lo[2],ymax=hi[2],zmin=lo[3],z=z,water=water,
             profile=profile,tint=tint,local_sounds=local_sounds,liquid_type=item.liquid_type}
 end
 
@@ -364,7 +364,7 @@ local function asset_loader(valid,report,load_asset)
 end
 
 local function spatial_audio(valid,report,load)
-    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates)
+    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates,pack_only)
         local camera=valid(pc) and pc.PlayerCameraManager
         if not valid(camera) then return end
         local listener=camera:GetCameraLocation()
@@ -376,8 +376,10 @@ local function spatial_audio(valid,report,load)
             sound=load(candidate.asset,'/Script/Engine.SoundBase')
             if sound then spec=candidate;break end
         end
-        sound=sound or load(pick_sound(profile.sounds,tier,armor),'/Script/Engine.SoundBase')
-            or load(fallback_sound,'/Script/Engine.SoundBase')
+        if not sound and not pack_only then
+            sound=load(pick_sound(profile.sounds,tier,armor),'/Script/Engine.SoundBase')
+                or load(fallback_sound,'/Script/Engine.SoundBase')
+        end
         if not sound then return end
         local attenuation=(spec and load(spec.attenuation,'/Script/Engine.SoundAttenuation'))
             or load(profile.attenuation,'/Script/Engine.SoundAttenuation')
@@ -507,15 +509,122 @@ local function pack_ambience(env,load)
     end, clear
 end
 
+local function underwater_loops(env,load,jet,bubbles)
+    local valid=env.valid
+    local stop_distance,inner_distance=5250,1050 -- T2 CloseLooping3d, scaled by 1.05.
+    local bubble_speed_squared=105^2 -- The Torque player starts bubbles above 1 m/s.
+    local loops={}
+    if jet then
+        loops[#loops+1]={candidates=jet,active=function(pawn)
+            local movement=pawn.CharacterMovement
+            return valid(movement) and movement.bIsJetpackActive==true
+        end}
+    end
+    if bubbles then
+        loops[#loops+1]={candidates=bubbles,active=function(pawn)
+            local v=pawn:GetVelocity()
+            return v.X*v.X+v.Y*v.Y+v.Z*v.Z>bubble_speed_squared
+        end}
+    end
+    local voices={}
+    local checked=false
+    local origin,rotation={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0}
+    local function stop(voice)
+        if voice and valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+    end
+    local function stop_player(key,player_voices)
+        for _,voice in pairs(player_voices) do stop(voice) end
+        voices[key]=nil
+    end
+    local function clear()
+        for key,player_voices in pairs(voices) do stop_player(key,player_voices) end
+    end
+    local function submerged(row,surfaces)
+        local p=row.position
+        for _,surface in ipairs(surfaces) do
+            if surface.water and surface.zmin and p.Z>=surface.zmin and row.top<surface.z
+                and p.X>=surface.xmin and p.X<=surface.xmax and p.Y>=surface.ymin and p.Y<=surface.ymax then
+                return true
+            end
+        end
+    end
+    local function refresh(gameplay,capsule,candidates,voice,gain,now)
+        if voice then
+            if valid(voice.component) and voice.component:IsPlaying() then
+                voice.component:SetVolumeMultiplier(voice.volume*(voice.attenuated and 1 or gain))
+                return voice
+            end
+            if now<voice.retry_at then return voice end
+            stop(voice)
+        end
+        voice={retry_at=now+.25}
+        for _,candidate in ipairs(candidates) do
+            local sound=load(candidate.asset,'/Script/Engine.SoundBase')
+            if sound then
+                local volume=candidate.volume or 1
+                local attenuation=load(candidate.attenuation,'/Script/Engine.SoundAttenuation')
+                -- KeepRelativeOffset=0 and stop when the pawn's capsule is destroyed.
+                local component=gameplay:SpawnSoundAttached(sound,capsule,FName('None'),origin,rotation,0,
+                    true,volume*(attenuation and 1 or gain),candidate.pitch or 1,0,attenuation,nil,true)
+                if valid(component) then
+                    voice.component,voice.volume,voice.attenuated=component,volume,attenuation~=nil
+                    break
+                end
+            end
+        end
+        return voice
+    end
+    local function update(gameplay,gs,pc,surfaces,players,now)
+        local camera=valid(pc) and pc.PlayerCameraManager
+        if not valid(camera) then clear();return end
+        if not checked then
+            env.signature('/Script/Engine.AudioComponent:Stop',{})
+            env.signature('/Script/Engine.AudioComponent:IsPlaying',{{'ReturnValue','BoolProperty',0}})
+            env.signature('/Script/Engine.AudioComponent:SetVolumeMultiplier',{{'NewVolumeMultiplier','FloatProperty',0}})
+            env.signature('/Script/Engine.GameStateBase:HasMatchEnded',{{'ReturnValue','BoolProperty',0}})
+            checked=true
+        end
+        if gs:HasMatchEnded() then clear();return end
+        local listener=camera:GetCameraLocation()
+        local audible={}
+        for key,row in pairs(players) do
+            local p=row.position
+            local dx,dy,dz=p.X-listener.X,p.Y-listener.Y,p.Z-listener.Z
+            local distance_squared=dx*dx+dy*dy+dz*dz
+            if distance_squared<stop_distance*stop_distance and submerged(row,surfaces) and row.pawn:GetHealth()>0 then
+                local player_voices=voices[key] or {}
+                voices[key]=player_voices
+                local gain=math.min(1,(stop_distance-math.sqrt(distance_squared))/(stop_distance-inner_distance))
+                for index,loop in ipairs(loops) do
+                    local voice=player_voices[index]
+                    if loop.active(row.pawn) then
+                        player_voices[index]=refresh(gameplay,row.capsule,loop.candidates,voice,gain,now)
+                    else
+                        stop(voice)
+                        player_voices[index]=nil
+                    end
+                end
+                audible[key]=next(player_voices)~=nil
+            end
+        end
+        for key,player_voices in pairs(voices) do
+            if not audible[key] then stop_player(key,player_voices) end
+        end
+    end
+    return update,clear
+end
+
 local function factory(env)
     local valid, report = env.valid, env.report
-    local current_world
+    local current_world,current_pc
+    local clear_underwater=function()end
     local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
     local ambient_failed=false
     return function(game_state,pc)
-        if not game_state then clear_ambience();return end
+        current_pc=pc
+        if not game_state then clear_ambience();clear_underwater();return end
         local name=game_state:GetFullName()
         local descriptor
         for _,row in pairs(env.descriptors or {}) do
@@ -532,10 +641,13 @@ local function factory(env)
                 report('PACK_AMBIENCE_ERROR|'..tostring(why))
             end
         end
-        if not descriptor and not name:find('/Game/Maps/Community/',1,true) then return end
+        if not descriptor and not name:find('/Game/Maps/Community/',1,true) then
+            current_pc=nil;clear_underwater();return
+        end
         local world = game_state:GetWorld()
         local world_address = world:GetAddress()
         if current_world == world_address then return end
+        clear_underwater()
         current_world = world_address
         local error_prefix=descriptor and 'LIQUID_ERROR|' or 'WATER_SPLASH_ERROR|'
 
@@ -558,19 +670,27 @@ local function factory(env)
             local event_count=0
             local rules=descriptor and armor_rules(descriptor) or DEFAULT_ARMOR_RULES
             local unresolved_armor={}
+            local update_underwater
+            if not stock and descriptor and descriptor.sound_set=='T2' and descriptor.resolve_sound then
+                local jet=descriptor.resolve_sound('armor.jet.underwater')
+                local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
+                if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
+            end
             local function splash(surface,x,y,z,speed,now,direction,armor)
                 local profile=surface.profile or stock_water
                 local tier=splash_tier(profile,speed,direction)
                 local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
                     or surface.water and stock_water.sounds[tier] or nil
+                local kind=surface.water and 'water' or surface.liquid_type or 'water'
                 local candidates
                 if descriptor and descriptor.resolve_sound then
-                    local kind=surface.water and 'water' or surface.liquid_type or 'water'
                     local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
                     candidates=descriptor.resolve_sound(event,armor and event..'.'..armor)
                 end
+                -- A verified Ascend environment pack can leave water splashes intentionally silent.
+                local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
                 local sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
-                                               fallback_sound,armor,candidates)
+                                               fallback_sound,armor,candidates,pack_only)
                 local size=math.min(1.55,0.66+speed/4600)
                 if stock or surface.water and #surface.pool.slots==0 then
                     local fx_spawned=play_stock_splash(valid,report,load,game_state,{X=x,Y=y,Z=z+6},rotation,size)
@@ -628,6 +748,7 @@ local function factory(env)
                 end
 
                 local observed = {}
+                local underwater_players=update_underwater and {}
                 game_state.PlayerArray:ForEach(function(_, item)
                     local player = item:get()
                     if valid(player) and player:GetWorld():GetAddress() == world_address then
@@ -635,7 +756,12 @@ local function factory(env)
                         if valid(pawn) and pawn:IsA(character_class) and pawn.bInitialized == true then
                             local key = pawn:GetAddress()
                             local p = pawn:K2_GetActorLocation()
-                            local sample = {X=p.X, Y=p.Y, Z=p.Z-pawn.CapsuleComponent:GetScaledCapsuleHalfHeight()}
+                            local capsule=pawn.CapsuleComponent
+                            local half_height=capsule:GetScaledCapsuleHalfHeight()
+                            local sample = {X=p.X, Y=p.Y, Z=p.Z-half_height}
+                            if underwater_players then
+                                underwater_players[key]={pawn=pawn,capsule=capsule,position=p,top=p.Z+half_height}
+                            end
                             observed[key] = sample
                             local old = previous[key]
                             if old and dt > 0 and dt < .23 and now >= (old.next_splash or 0) then
@@ -676,13 +802,22 @@ local function factory(env)
                     end
                 end)
                 previous = observed
+                if update_underwater then
+                    local ok,why=pcall(update_underwater,gameplay,game_state,current_pc,surfaces,underwater_players,now)
+                    if not ok then
+                        clear_underwater()
+                        update_underwater=nil
+                        report('UNDERWATER_AUDIO_ERROR|'..tostring(why))
+                    end
+                end
             end
 
             local function tick()
                 ExecuteInGameThreadWithDelay(INTERVAL_MS, function()
-                    if not valid(game_state) or not valid(world) or current_world ~= world_address then return end
+                    if current_world ~= world_address then return end
+                    if not valid(game_state) or not valid(world) then clear_underwater();return end
                     local success, reason = pcall(update)
-                    if success then tick() else report(error_prefix..tostring(reason)) end
+                    if success then tick() else clear_underwater();report(error_prefix..tostring(reason)) end
                 end)
             end
             report((stock and 'WATER_SPLASH_READY' or descriptor and 'LIQUID_READY|map='..descriptor.name or 'DAMNATION_WATER_READY')

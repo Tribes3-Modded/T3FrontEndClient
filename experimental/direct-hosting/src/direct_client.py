@@ -2350,11 +2350,15 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
     of that channel when one is down."""
     import group_connect
     from code_sets import running_release
+    from release_installs import RECONNECT_SERVER_ENV
+
+    reconnect_server = os.environ.pop(RECONNECT_SERVER_ENV, None)
     local = starter_profile()
     servers = group_connect.load_group(root if root is not None else local, local)
     release = running_release(root) if root is not None else None
     failure = None
-    for server in group_connect.login_order(servers, release['channel'] if release else 'stable'):
+    for server in group_connect.login_order(servers, release['channel'] if release else 'stable',
+                                           reconnect_server=reconnect_server):
         try:
             connection = group_connect.connect_listed(group_connect.endpoint(server),
                                                       group_connect.player_seed(local), ssl_context=ssl_context)
@@ -3030,7 +3034,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                                           map_sync=map_sync,weapon_state=local)
         gui=DirectDesktop(window,lobby,factory,
                           steam_name_loader=lambda:read_steam_name(source,root/'base-game-manifest.json'),
-                          map_sync=map_sync)
+                          map_sync=map_sync, release_server_id=selected[1][0] if selected and selected[1] else None)
         if local_available:
             gui.local_buttons = [
                 gui.button(parent, 'Start local host', gui.toggle_local_host, False)

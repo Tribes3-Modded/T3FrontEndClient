@@ -190,6 +190,19 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                     and any(weights) and all(options)):
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
+    if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
+        # The first T2-ENV release lists these loops in its wave inventory without canonical bindings.
+        waves = document.get('waves')
+        if isinstance(waves, list):
+            for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+                asset = f'/Game/Community/SoundPacks/T2/ENV/Armor/SW_{source}'
+                if event not in bindings and any(
+                    isinstance(wave, dict) and wave.get('object_path') == f'audio/fx/armor/{source}.wav'
+                    and wave.get('asset') == asset and isinstance(wave.get('properties'), dict)
+                    and wave['properties'].get('looping') is True
+                    for wave in waves
+                ):
+                    bindings[event] = {'asset': pack_asset_path(asset)}
     if kind == 'pack' and not (events or bindings):
         raise ValueError(f'Sound pack has no supported events or bindings: {path}')
     play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'

@@ -113,6 +113,13 @@ def weapon_library_directories(state, default):
         directories.append(state / 'weapon-library')
     if default is not None:
         directories.append(default)
+        from release_installs import InstallError, base_folder, is_release_copy
+        try:
+            if is_release_copy(default.parent):
+                directories.append(base_folder(default.parent) / default.name)
+        except (InstallError, OSError):
+            # A missing base install cannot prevent opening the picker or starting a match.
+            pass
     return list(dict.fromkeys(directories))
 
 

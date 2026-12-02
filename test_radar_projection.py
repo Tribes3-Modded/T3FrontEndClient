@@ -519,6 +519,45 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertTrue(authored.tick())
         self.assertEqual((authored.requests, authored.spawns), (0, 0))
 
+    def test_retail_rebinds_empty_native_radar_canvas_after_team_replication(self):
+        retail = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000, retail=True)
+        widget = retail.widget
+        retail.add_radars()
+        retail.tick()  # Native minimap scale has not initialized yet.
+        self.assertIsNone(retail.binds)
+        widget.UpdateSublevel(widget)
+        scale = widget.MapScale
+        retail.radars[2].r_TeamId = 0
+        retail.tick()
+        self.assertIsNone(retail.binds)
+        retail.radars[2].r_TeamId = 2
+        retail.player_state.r_TeamId = 0
+        retail.tick()
+        self.assertIsNone(retail.binds)
+        retail.player_state.r_TeamId = 1
+        widget.visibility = 1
+        retail.tick()
+        self.assertIsNone(retail.binds)
+        widget.visibility = 0
+        retail.tick()
+        retail.tick()
+        self.assertEqual((retail.binds, widget.RadarSensors.children), (1, 2))
+        self.assertEqual((widget.MapScale, widget.DetectionRange), (scale, 42500))
+        self.assertEqual((retail.spawns, retail.requests), (0, 0))
+
+    def test_retail_preserves_an_existing_native_sensor_layer(self):
+        retail = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000, retail=True)
+        widget = retail.widget
+        retail.add_radars()
+        widget.UpdateSublevel(widget)
+        widget.RadarSensors.children = 1
+        retail.tick()
+        self.assertIsNone(retail.binds)
+        self.assertEqual(widget.RadarSensors.children, 1)
+        widget.RadarSensors.children = 0
+        retail.tick()
+        self.assertIsNone(retail.binds)
+
     def test_waits_for_compatible_world_settings(self):
         f = self.fixture(*MAPS[2])
         f.settings_class = 'Class /Script/Engine.WorldSettings'
