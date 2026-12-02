@@ -200,8 +200,14 @@ updates deliver the picker and runtime code. Keep the preview meshes and the
 cooked companion files out of source control. The client verifies the entire
 cook against the pinned digest, stages the matching material folder only into
 the owned game session, then removes it after the game stops. Missing or changed
-files fall back to the stock finish. Other players keep their own view of the
-weapon. The first-person ammo display continues to use the retail material.
+files fall back to the stock finish. The first-person ammo display continues
+to use the retail material.
+
+On hosts that support shared weapon finishes, both the player and the viewer
+need an installed, verified private companion pack to see the custom finish.
+Starter checks the complete pack and can use another installed copy if a
+preferred library fails verification. A legacy pack displays the finishes it
+contains and uses the retail finish for unavailable choices.
 
 ### Holiday Showdown champions
 
@@ -214,3 +220,5 @@ Choose **First person** and the champion variant for the Light Spinfusor,
 Thumper, or Mortar Launcher, then select **Equip for next match**. The
 current starting loadout keeps one custom weapon finish. Removing the ZIP's
 extracted folder or selecting the stock weapon restores the stock finish.
+
+Champion finishes are shown in the winner’s own first-person view.

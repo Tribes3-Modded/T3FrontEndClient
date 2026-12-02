@@ -615,7 +615,9 @@ def main():
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
-    parser.add_argument('--weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
+    parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--match-id')
@@ -633,7 +635,26 @@ def main():
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    if bool(args.weapon_library) != bool((args.weapon_loadout or {}).get('skin')):
+    from player_profile import CHAMPION_WEAPON_SKINS
+    skin = (args.weapon_loadout or {}).get('skin')
+    champion = skin in CHAMPION_WEAPON_SKINS
+    has_legacy_skin = bool(skin) and not champion
+    if champion != (args.champion_weapon_library is not None):
+        raise ValueError('A champion finish requires a selected champion weapon library.')
+    args.weapon_finishes = None
+    if args.weapon_finish_match is not None:
+        execution = os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
+        if (args.prepare_only or args.check or not execution
+                or re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
+                or args.spectate and args.weapon_finish_match != args.match_id):
+            raise ValueError('Shared weapon finishes require an owned match.')
+        owner = Path(execution).resolve()
+        if owner.name != 'execution.json' or owner.parent.name != 'owner' or not owner.parent.parent.is_dir():
+            raise ValueError('Shared weapon finishes require the owned match directory.')
+        args.weapon_finishes = owner.parent.parent/'weapon-finishes.txt'
+    if (has_legacy_skin and not args.weapon_library
+            or args.weapon_library and not has_legacy_skin and args.weapon_finishes is None
+            or len(args.weapon_library) > 4):
         raise ValueError('A weapon skin requires a selected local weapon library.')
     projectile_settings = {}
     if args.projectile_inheritance is not None:
@@ -681,6 +702,49 @@ def main():
     from client_preparation import lock_stable_game
     with (nullcontext() if args.check else lock_stable_game(ROOT, source, workspace)) as stable:
         prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings)
+
+
+def apply_match_weapon_choices(template, args, game, resources):
+    from player_profile import CHAMPION_WEAPON_SKINS, available_weapon_skins, staged_weapon_skin
+
+    loadout = dict(getattr(args, 'weapon_loadout', None) or {})
+    shared_finishes = getattr(args, 'weapon_finishes', None)
+    skin = loadout.get('skin')
+    champion = skin in CHAMPION_WEAPON_SKINS
+    if champion:
+        try:
+            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game, skin))
+        except (OSError, ValueError) as exc:
+            loadout.pop('skin')
+            print(f'Champion skin unavailable. Using the stock finish. {exc}', flush=True)
+    installed = set()
+    if (skin is not None and not champion) or shared_finishes is not None:
+        for library in args.weapon_library:
+            try:
+                mounted = resources.enter_context(staged_weapon_skin(library, game))
+            except (OSError, ValueError) as exc:
+                print(f'Weapon skin library unavailable. {exc}', flush=True)
+                continue
+            installed = available_weapon_skins(mounted)
+            break
+    if skin is not None and not champion and skin not in installed:
+        loadout.pop('skin')
+        print('Selected weapon skin unavailable. Using the stock finish.', flush=True)
+    if shared_finishes is not None:
+        marker = 'local sharedFinishes = nil -- Starter shared weapon finishes'
+        status = b'stock'
+        if installed and template.count(marker) == 1:
+            config = {'path': shared_finishes.as_posix(), 'allowed': dict.fromkeys(sorted(installed), True)}
+            template = template.replace(marker, 'local sharedFinishes = ' + pack_lua(config))
+            applied = loadout.get('skin')
+            status = f'verified:{applied}'.encode('ascii') if applied in installed else b'verified'
+        try:
+            signal = shared_finishes.with_suffix('.status.tmp')
+            signal.write_bytes(status)
+            signal.replace(shared_finishes.with_suffix('.status'))
+        except OSError:
+            pass  # Cosmetic sharing remains optional for the owned game process.
+    return apply_weapon_loadout(template, loadout) if loadout else template
 
 
 def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings):
@@ -768,16 +832,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
                         bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
-        weapon_loadout = dict(getattr(args, 'weapon_loadout', None) or {})
-        if 'skin' in weapon_loadout:
-            from player_profile import staged_weapon_skin
-            try:
-                resources.enter_context(staged_weapon_skin(args.weapon_library, game, weapon_loadout['skin']))
-            except (OSError, ValueError) as exc:
-                weapon_loadout.pop('skin')
-                print(f'Weapon skin unavailable. Using the stock finish. {exc}', flush=True)
-        if weapon_loadout:
-            template = apply_weapon_loadout(template, weapon_loadout)
+        template = apply_match_weapon_choices(template, args, game, resources)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
         print('CLIENT_PREPARATION_CONSUMED|fileCopyBytes=0|bulkHashBytes=0', flush=True)

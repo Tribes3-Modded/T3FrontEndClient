@@ -3739,7 +3739,152 @@ local starterWeaponSkin=(function()
         nextFrame()
     end
 
-    return {prepare=prepare,watch=watch}
+    local sharedFinishes = nil -- Starter shared weapon finishes
+    local sharedWorld, sharedSignature, sharedFailed
+    local sharedMaterials, sharedPaint = {}, {}
+
+    local function requested_finishes()
+        local stream = io.open(sharedFinishes.path,'rb')
+        if not stream then return {} end
+        local raw=stream:read(4097)
+        stream:close()
+        if not raw or #raw>4096 or raw:sub(-4)~='end\n' then return {} end
+        local stamp=tonumber(raw:match('^(%d+)\n'))
+        if not stamp then return {} end
+        local age=os.time()-stamp
+        if age<0 or age>5 then return {} end
+        local wanted,seen={},{}
+        local lines=0
+        for line in raw:gmatch('([^\n]*)\n') do
+            lines=lines+1
+            if lines>66 then return {} end
+            if lines>1 and line~='end' then
+                local ident, skin=line:match('^(%d+) ([%w_]+)$')
+                ident=tonumber(ident)
+                if not ident or not skin or seen[ident] then return {} end
+                seen[ident]=true
+                if sharedFinishes.allowed[skin] then wanted[ident]=skin end
+            end
+        end
+        return wanted
+    end
+
+    local function shared_materials(skin)
+        local cached=sharedMaterials[skin]
+        if cached==nil or (cached and (not valid(cached[0]) or not valid(cached[2]))) then
+            local ok,result=pcall(function()
+                local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                                 'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+                local entries={}
+                for _,index in ipairs(slots) do
+                    local part=partNames[index]
+                    local path=skinPath..skin..'/'..part..'.'..part
+                    local reference=lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path))
+                    local value=lib:LoadAsset_Blocking(reference)
+                    assert(valid(value) and value:GetFullName()=='MaterialInstanceConstant '..path)
+                    entries[index]=value
+                end
+                return entries
+            end)
+            sharedMaterials[skin]=ok and result or false
+        end
+        return sharedMaterials[skin]
+    end
+
+    local function uses_finish(current, finish)
+        return same_object(current,finish) or (valid(current) and same_object(current.Parent,finish))
+    end
+
+    local function restore_shared(entry)
+        local gun=entry.gun
+        if not valid(gun) or not same_object(gun:GetOwner(),entry.pawn) then return end
+        local sameMesh=same_object(gun:GetSkeletalMeshAsset(),entry.mesh)
+        for _,index in ipairs(slots) do
+            if entry.changed[index] and index<gun:GetNumMaterials()
+             and uses_finish(gun:GetMaterial(index),entry.finish[index]) then
+                local original=entry.original[index]
+                gun:SetMaterial(index,sameMesh and valid(original) and original or nil)
+            end
+        end
+    end
+
+    local function paint_shared(world)
+        if not sharedSignature then
+            signature('/Script/Engine.PlayerState:GetPlayerId',{{'ReturnValue','IntProperty',0}})
+            signature('/Script/Engine.PlayerState:IsABot',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetMaterial',
+                      {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+            sharedSignature=true
+        end
+        local wanted,candidates=requested_finishes(),{}
+        if next(wanted)~=nil then
+            for _,pawn in ipairs(FindAllOf('ValCharacter') or {}) do
+                if valid(pawn) and same_object(pawn:GetWorld(),world) and pawn.bInitialized==true then
+                    local player=pawn.PlayerState
+                    if valid(player) and same_object(player:GetWorld(),world)
+                     and player:IsABot()==false and player.r_bDead==false then
+                        local ident=player:GetPlayerId()
+                        if wanted[ident] then
+                            if candidates[ident]~=nil then candidates[ident]=false
+                            else candidates[ident]=pawn end
+                        end
+                    end
+                end
+            end
+        end
+        for ident,entry in pairs(sharedPaint) do
+            local pawn=candidates[ident] or nil
+            local gun=valid(pawn) and pawn:GetGunMesh3P() or nil
+            if not same_object(entry.pawn,pawn) or not same_object(entry.gun,gun)
+             or wanted[ident]~=entry.skin or not same_object(gun:GetSkeletalMeshAsset(),entry.mesh) then
+                restore_shared(entry)
+                sharedPaint[ident]=nil
+            end
+        end
+        for ident,pawn in pairs(candidates) do
+            local gun=pawn and valid(pawn) and pawn:GetGunMesh3P() or nil
+            local mesh=valid(gun) and gun:GetSkeletalMeshAsset() or nil
+            if valid(mesh) and mesh:GetFullName()==light and gun:GetNumMaterials()==3
+             and same_object(gun:GetOwner(),pawn) then
+                local skin=wanted[ident]
+                local finish=shared_materials(skin)
+                if finish then
+                    local entry=sharedPaint[ident]
+                    if not entry then
+                        entry={pawn=pawn,gun=gun,mesh=mesh,skin=skin,finish=finish,original={},changed={}}
+                        sharedPaint[ident]=entry
+                    end
+                    for _,index in ipairs(slots) do
+                        local current=gun:GetMaterial(index)
+                        if not uses_finish(current,finish[index]) then
+                            entry.original[index],entry.changed[index]=current,true
+                            gun:SetMaterial(index,finish[index])
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function observe_remote(world)
+        if not sharedFinishes or sharedFailed then return end
+        local ok,why=pcall(function()
+            if not same_object(world,sharedWorld) then
+                for _,entry in pairs(sharedPaint) do restore_shared(entry) end
+                sharedWorld,sharedPaint=world,{}
+            end
+            paint_shared(world)
+        end)
+        if not ok then
+            sharedFailed=true
+            for _,entry in pairs(sharedPaint) do pcall(restore_shared,entry) end
+            sharedPaint={}
+            report('SHARED_WEAPON_FINISH_UNAVAILABLE|'..tostring(why):sub(1,150))
+        end
+    end
+
+    return {prepare=prepare,watch=watch,observe_remote=observe_remote}
 end)()
 
 
@@ -3940,6 +4085,7 @@ local function client_tick(sys)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)
     configure_water(gs,pc)
+    if starterWeaponSkin and same_object(world,gs:GetWorld()) then starterWeaponSkin.observe_remote(world) end
     local ps=pc.PlayerState
     if SPECTATOR_ROLE=="spectator" then
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end

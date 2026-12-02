@@ -100,6 +100,21 @@ def validated_weapon_loadout(value):
     return choice
 
 
+def weapon_finish_snapshot(response, match_id, timestamp):
+    """Keep the engine's local snapshot limited to the owned match and known finishes."""
+    if (not isinstance(response, dict) or response.get('matchId') != match_id
+            or not isinstance(response.get('finishes'), dict) or len(response['finishes']) > 64):
+        raise ValueError('Invalid match weapon finishes.')
+    lines = [str(timestamp)]
+    allowed = WEAPON_SKINS.values()
+    for ident, finish in response['finishes'].items():
+        if (not isinstance(ident, str) or re.fullmatch(r'(?:0|[1-9][0-9]{0,9})', ident) is None
+                or int(ident) >= 2**31 or not isinstance(finish, str) or finish not in allowed):
+            raise ValueError('Invalid player weapon finish.')
+        lines.append(f'{ident} {finish}')
+    return ('\n'.join((*lines, 'end')) + '\n').encode('ascii')
+
+
 def load_weapon_loadout(path):
     if path is None:
         return {}
@@ -139,14 +154,21 @@ def weapon_library_directories(state, default):
     return list(dict.fromkeys(directories))
 
 
+def _weapon_skin_present(skins, skin):
+    return ((skins / skin / 'MI_Body.uasset').is_file()
+            and (skins / skin / 'MI_Chamber.uasset').is_file())
+
+
 def has_weapon_skin(directory, skin):
     if directory is None:
         return False
     if skin in CHAMPION_WEAPON_SKINS:
         return bool(available_champion_weapon_skins(directory))
-    return (skin in WEAPON_SKINS.values()
-            and (directory / 'skins' / skin / 'MI_Body.uasset').is_file()
-            and (directory / 'skins' / skin / 'MI_Chamber.uasset').is_file())
+    return skin in WEAPON_SKINS.values() and _weapon_skin_present(directory / 'skins', skin)
+
+
+def available_weapon_skins(skins):
+    return {skin for skin in WEAPON_SKINS.values() if _weapon_skin_present(skins, skin)}
 
 
 def _verify_champion_weapon_pack(source, destination=None):
@@ -249,7 +271,7 @@ def staged_weapon_skin(library, game, skin=None):
                 _copy_weapon_skin_pack(Path(library) / 'skins', candidate)
             candidate.rename(target)
             try:
-                yield
+                yield target
             finally:
                 target.rename(candidate)
     finally:
