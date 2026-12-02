@@ -36,6 +36,38 @@ class WeaponPickerTest(unittest.TestCase):
         model = struct.pack('<4sI', b'T3M1', 3) + b'\0'*(3*struct.calcsize('<10f'))
         (self.library/'models'/self.model_file).write_bytes(model)
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows champion pack')
+    def test_champion_pack_appears_in_an_empty_library_and_equips_its_weapon(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
+        desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
+        desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
+        state = self.root / 'state'
+        panel = ArmorPanel(tk, desktop, Mock(armor_supported=True),
+                           weapon_state=state, weapon_viewport=Mock())
+        panel.sections.select(panel.weapons.panel)
+        panel.open()
+        chooser = panel.weapons
+        chooser.weapon.set('Mortar Launcher')
+        chooser.choose_weapon()
+        self.assertNotIn('Orbital Strike (Custom)', chooser.variant['values'])
+
+        from player_profile import CHAMPION_WEAPON_SKINS
+        library = state / 'weapon-library'
+        with patch('direct_client.available_champion_weapon_skins',
+                   side_effect=lambda path: CHAMPION_WEAPON_SKINS if path == library else {}):
+            chooser.open()
+        self.assertEqual(chooser.view.get(), 'First person')
+        self.assertEqual(chooser.variant['values'], ('Mortar Launcher', 'Orbital Strike (Custom)'))
+        chooser.variant.set('Orbital Strike (Custom)')
+        chooser.show_model()
+        self.assertEqual(chooser.equip_slot.get(), 'Heavy · Slot 2')
+        chooser.equip_button.invoke()
+        self.assertEqual(json.loads((state / 'weapon-loadout.json').read_bytes()),
+                         {'loadout': 531, 'slots': {'2': 9}, 'skin': 'OrbitalStrike'})
+
     def test_catalog_rejects_paths_outside_the_library(self):
         self.assertIn('Light Spinfusor', load_weapon_library(self.library))
         self.index.write_text(self.index.read_text(encoding='utf-8').replace(

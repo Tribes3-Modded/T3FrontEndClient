@@ -116,6 +116,51 @@ class SharedWeaponFinishesTest(unittest.TestCase):
         self.assertEqual(args[:2], ['--weapon-library', str(saved)])
         self.assertEqual(args.count('--weapon-library'), 1)
 
+    def test_champion_pack_coexists_with_legacy_viewer_pack_without_sharing_its_choice(self):
+        from player_profile import CHAMPION_WEAPON_PACK, CHAMPION_WEAPON_SKINS
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        game = CommunityGame.__new__(CommunityGame)
+        game.package = root / 'release'
+        game.weapon_state = root / 'state'
+        game.lobby = SimpleNamespace(weapon_finishes_supported=True)
+        champion_library = game.weapon_state / 'weapon-library'
+        legacy_library = game.package / 'weapon-library'
+        count, legacy_digest = self.make_library(legacy_library, (LEGACY,))
+        champion_entries = []
+        for skin in CHAMPION_WEAPON_SKINS:
+            name = f'{skin}/SK_Champion.uasset'
+            path = champion_library / CHAMPION_WEAPON_PACK / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(skin.encode('ascii'))
+            champion_entries.append([name, hashlib.sha256(path.read_bytes()).hexdigest()])
+        champion_digest = hashlib.sha256(json.dumps(sorted(champion_entries), separators=(',', ':')).encode()).hexdigest()
+        loadout = {'loadout': 531, 'slots': {'2': 9}, 'skin': 'OrbitalStrike'}
+        (game.weapon_state / 'weapon-loadout.json').write_text(json.dumps(loadout), encoding='ascii')
+        native = root / 'owned'
+        mounts = native / 'Topaz/Content/Community'
+        mounts.parent.mkdir(parents=True)
+        snapshot = root / 'weapon-finishes.txt'
+        template = ('local sharedFinishes = nil -- Starter shared weapon finishes\n'
+                    'local choice = nil -- Starter weapon loadout\n'
+                    'local starterWeaponSkinChoice = nil -- Starter weapon skin')
+        with (patch('player_profile.WEAPON_SKIN_PACK_SHA256', {count: {legacy_digest}}),
+              patch('player_profile.CHAMPION_WEAPON_PACK_SHA256', {champion_digest}), ExitStack() as resources):
+            argv = []
+            game._weapon_options(argv, {'matchId': MATCH}, None)
+            self.assertEqual(argv[:4], ['--champion-weapon-library', str(champion_library),
+                                       '--weapon-library', str(legacy_library)])
+            self.assertEqual(json.loads(argv[argv.index('--weapon-loadout') + 1]), loadout)
+            args = SimpleNamespace(champion_weapon_library=champion_library, weapon_library=[legacy_library],
+                                   weapon_finishes=snapshot, weapon_loadout=loadout)
+            result = apply_match_weapon_choices(template, args, native, resources)
+            self.assertIn('local starterWeaponSkinChoice = "OrbitalStrike"', result)
+            self.assertNotIn('OrbitalStrike', result.splitlines()[0])
+            self.assertEqual(snapshot.with_suffix('.status').read_bytes(), b'verified')
+            self.assertTrue((mounts / 'WeaponSkinsLocal').is_dir())
+            self.assertTrue((mounts / CHAMPION_WEAPON_PACK).is_dir())
+        self.assertFalse(mounts.exists())
+
     def test_child_falls_back_to_verified_legacy_files_without_advertising_missing_choice(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         game = root/'game'

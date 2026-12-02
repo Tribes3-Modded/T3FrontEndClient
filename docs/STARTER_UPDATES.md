@@ -208,3 +208,17 @@ need an installed, verified private companion pack to see the custom finish.
 Starter checks the complete pack and can use another installed copy if a
 preferred library fails verification. A legacy pack displays the finishes it
 contains and uses the retail finish for unavailable choices.
+
+### Holiday Showdown champions
+
+Extract the organizer's private ZIP so that `ChampionWeaponSkins/` is
+inside the selected weapon-library folder. Starter detects the pack when
+you open **Armor → Weapons**. If you do not have a library configured,
+select the parent of `ChampionWeaponSkins/` using **Open weapon library**.
+
+Choose **First person** and the champion variant for the Light Spinfusor,
+Thumper, or Mortar Launcher, then select **Equip for next match**. The
+current starting loadout keeps one custom weapon finish. Removing the ZIP's
+extracted folder or selecting the stock weapon restores the stock finish.
+
+Champion finishes are shown in the winner’s own first-person view.

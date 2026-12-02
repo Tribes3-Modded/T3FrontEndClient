@@ -402,8 +402,8 @@ class CommunityGame:
                 self._retire_payload(Path(prepared['path']).parent)
 
     def _weapon_options(self, argv, target, watch_id):
-        from player_profile import (WEAPON_LOADOUT_FILE, available_weapon_skins, has_weapon_skin,
-                                    load_weapon_loadout, weapon_library_directories)
+        from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, available_weapon_skins,
+                                    has_weapon_skin, load_weapon_loadout, weapon_library_directories)
         match_id = target.get('matchId')
         shared = (getattr(self.lobby, 'weapon_finishes_supported', False) is True
                   and isinstance(match_id, str) and re.fullmatch('[0-9a-f]{32}', match_id) is not None)
@@ -413,6 +413,12 @@ class CommunityGame:
             return
         directories = weapon_library_directories(state, self.package/'weapon-library')
         skin = loadout.pop('skin', None)
+        if skin in CHAMPION_WEAPON_SKINS:
+            library = next((path for path in directories if has_weapon_skin(path, skin)), None)
+            if library is not None:
+                loadout['skin'] = skin
+                argv += ['--champion-weapon-library', str(library)]
+            skin = None
         if shared:
             candidates = [(path, available_weapon_skins(path/'skins')) for path in directories]
             candidates = sorted(((path, paints) for path, paints in candidates if paints),
@@ -432,13 +438,13 @@ class CommunityGame:
             argv += ['--weapon-finish-match', match_id]
 
     def _poll_weapon_finishes(self, stop, artifacts, match_id, watch_id, finish):
-        from player_profile import weapon_finish_snapshot
+        from player_profile import WEAPON_SKINS, weapon_finish_snapshot
 
         snapshot = artifacts/'weapon-finishes.txt'
         status = snapshot.with_suffix('.status')
         temporary = snapshot.with_suffix('.tmp')
         registered = watch_id is not None
-        expected = b'verified:' + finish.encode('ascii') if finish else None
+        expected = b'verified:' + finish.encode('ascii') if finish in WEAPON_SKINS.values() else None
         while not stop.is_set():
             try:
                 if status.is_file():

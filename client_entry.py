@@ -616,6 +616,7 @@ def main():
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
+    parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
@@ -634,7 +635,12 @@ def main():
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    has_skin = bool((args.weapon_loadout or {}).get('skin'))
+    from player_profile import CHAMPION_WEAPON_SKINS
+    skin = (args.weapon_loadout or {}).get('skin')
+    champion = skin in CHAMPION_WEAPON_SKINS
+    has_legacy_skin = bool(skin) and not champion
+    if champion != (args.champion_weapon_library is not None):
+        raise ValueError('A champion finish requires a selected champion weapon library.')
     args.weapon_finishes = None
     if args.weapon_finish_match is not None:
         execution = os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
@@ -646,8 +652,8 @@ def main():
         if owner.name != 'execution.json' or owner.parent.name != 'owner' or not owner.parent.parent.is_dir():
             raise ValueError('Shared weapon finishes require the owned match directory.')
         args.weapon_finishes = owner.parent.parent/'weapon-finishes.txt'
-    if (has_skin and not args.weapon_library
-            or args.weapon_library and not has_skin and args.weapon_finishes is None
+    if (has_legacy_skin and not args.weapon_library
+            or args.weapon_library and not has_legacy_skin and args.weapon_finishes is None
             or len(args.weapon_library) > 4):
         raise ValueError('A weapon skin requires a selected local weapon library.')
     projectile_settings = {}
@@ -699,13 +705,20 @@ def main():
 
 
 def apply_match_weapon_choices(template, args, game, resources):
-    from player_profile import available_weapon_skins, staged_weapon_skin
+    from player_profile import CHAMPION_WEAPON_SKINS, available_weapon_skins, staged_weapon_skin
 
     loadout = dict(getattr(args, 'weapon_loadout', None) or {})
     shared_finishes = getattr(args, 'weapon_finishes', None)
     skin = loadout.get('skin')
+    champion = skin in CHAMPION_WEAPON_SKINS
+    if champion:
+        try:
+            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game, skin))
+        except (OSError, ValueError) as exc:
+            loadout.pop('skin')
+            print(f'Champion skin unavailable. Using the stock finish. {exc}', flush=True)
     installed = set()
-    if skin is not None or shared_finishes is not None:
+    if (skin is not None and not champion) or shared_finishes is not None:
         for library in args.weapon_library:
             try:
                 mounted = resources.enter_context(staged_weapon_skin(library, game))
@@ -714,7 +727,7 @@ def apply_match_weapon_choices(template, args, game, resources):
                 continue
             installed = available_weapon_skins(mounted)
             break
-    if skin is not None and skin not in installed:
+    if skin is not None and not champion and skin not in installed:
         loadout.pop('skin')
         print('Selected weapon skin unavailable. Using the stock finish.', flush=True)
     if shared_finishes is not None:
@@ -724,7 +737,7 @@ def apply_match_weapon_choices(template, args, game, resources):
             config = {'path': shared_finishes.as_posix(), 'allowed': dict.fromkeys(sorted(installed), True)}
             template = template.replace(marker, 'local sharedFinishes = ' + pack_lua(config))
             applied = loadout.get('skin')
-            status = f'verified:{applied}'.encode('ascii') if applied else b'verified'
+            status = f'verified:{applied}'.encode('ascii') if applied in installed else b'verified'
         try:
             signal = shared_finishes.with_suffix('.status.tmp')
             signal.write_bytes(status)
