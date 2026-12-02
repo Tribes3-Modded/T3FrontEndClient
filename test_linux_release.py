@@ -14,7 +14,7 @@ class LinuxReleaseTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name) / 'Stable install'
+        self.base = Path(temporary.name).resolve() / 'Stable install'
         self.stable = 'v2026.12.02.010'
         self.beta = 'test-v2026.12.02.011'
         self.base.mkdir()
