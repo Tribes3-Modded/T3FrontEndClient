@@ -2,15 +2,44 @@
 import hashlib
 import json
 import os
+import ssl
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
 
 import release_installs as ri
 from release_contract import RELEASE_FILE, release_file
 
 STORE = 'https://store.example/_smoke'
+
+
+class ReleaseHTTPS(unittest.TestCase):
+    def test_certificate_dates_get_clock_guidance_and_keep_the_cause(self):
+        for verify_code in (9, 10):
+            with self.subTest(verify_code=verify_code):
+                cert_error = ssl.SSLCertVerificationError('invalid date')
+                cert_error.verify_code = verify_code
+                failure = URLError(cert_error)
+                with patch('urllib.request.OpenerDirector.open', side_effect=failure) as fetch:
+                    with self.assertRaisesRegex(ri.InstallError, 'Sync now') as raised:
+                        ri.store_fetch(STORE, 16)
+                self.assertIs(raised.exception.__cause__, failure)
+                fetch.assert_called_once()
+
+    def test_other_certificate_errors_and_timeouts_keep_distinct_diagnostics(self):
+        cert_error = ssl.SSLCertVerificationError('untrusted issuer')
+        cert_error.verify_code = 20
+        with patch('urllib.request.OpenerDirector.open', side_effect=URLError(cert_error)):
+            with self.assertRaisesRegex(ri.InstallError, 'HTTPS inspection'):
+                ri.github_record(ri.STABLE)
+        failure = URLError(TimeoutError())
+        with patch('urllib.request.OpenerDirector.open', side_effect=failure):
+            with self.assertRaises(URLError) as raised:
+                ri.store_fetch(STORE, 16)
+        self.assertIs(raised.exception, failure)
 
 
 def record_bytes(record):

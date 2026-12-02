@@ -23,11 +23,13 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import time
 import urllib.parse
 import uuid
 from pathlib import Path
+from urllib.error import URLError
 
 from release_contract import RELEASE_FILE, parse_tag, read_release_file
 
@@ -48,6 +50,23 @@ PART = re.compile(r'[A-Za-z0-9_ ()\[\]+,=&@~-][A-Za-z0-9_ ()\[\]+,.=&@~-]{0,127}
 
 class InstallError(RuntimeError):
     pass
+
+
+def certificate_failure_message(error):
+    """Explain an HTTPS certificate failure without changing certificate validation."""
+    while error is not None:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            # OpenSSL: certificate not yet valid (9) or expired (10).
+            if getattr(error, 'verify_code', None) in (9, 10):
+                return ('The HTTPS certificate could not be verified for the current date. '
+                        'In Windows Settings, open Time & language > Date & time. Turn on Set time '
+                        'automatically, check the time zone, select Sync now, and reopen Starter. '
+                        'If the date and time are correct, ask your network administrator to check '
+                        'the certificate and any HTTPS inspection.')
+            return ('Starter could not verify an HTTPS certificate. Check for Windows updates '
+                    'and ask your network administrator to check the certificate and any HTTPS inspection.')
+        error = error.reason if isinstance(error, URLError) else getattr(error, '__cause__', None)
+    return None
 
 
 def home(root):
@@ -310,8 +329,14 @@ def _get(url, limit, *, github):
             raise InstallError('Unexpected content store redirect.')
 
     opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect())
-    with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
-        data = response.read(limit + 1)
+    try:
+        with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
+            data = response.read(limit + 1)
+    except OSError as exc:
+        message = certificate_failure_message(exc)
+        if message is not None:
+            raise InstallError(message) from exc
+        raise
     if len(data) > limit:
         raise InstallError('A release download is larger than allowed.')
     return data
