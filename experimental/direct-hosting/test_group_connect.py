@@ -1,6 +1,7 @@
 """The Starter finds the server group and logs in by key, with no coordinator (T3BackEndServer#205)."""
 import json
 import os
+import ssl
 import sys
 import tempfile
 import unittest
@@ -110,6 +111,42 @@ class LoadGroup(unittest.TestCase):
             lobby, selected = preferred_group_lobby(self.root)
             self.assertEqual(selected[0], gameserver['server_id'])
             self.assertEqual(needed_code_set(running, server_release(lobby.capabilities())), other['client'])
+
+    def test_failed_certificate_signins_show_guidance_without_invitation_picker(self):
+        from direct_client import CommunityConnectionError, show_direct_starter
+
+        cert_error = ssl.SSLCertVerificationError('certificate has expired')
+        cert_error.verify_code = 10
+        tls_failure = CommunityConnectionError('Could not securely contact the community lobby.')
+        tls_failure.__cause__ = cert_error
+        atlanta = json.loads(GROUP_RAW)['servers'][0]
+        servers = [atlanta, dict(atlanta, id='atl2', name='Second production server')]
+        for failures, certificate_only in (
+            ([tls_failure, tls_failure], True),
+            ([tls_failure, TimeoutError('network timeout')], False),
+        ):
+            with self.subTest(certificate_only=certificate_only):
+                on_ready = Mock()
+                with (patch.dict(os.environ, {'LOCALAPPDATA': str(self.cache)}),
+                      patch('group_connect.load_group', return_value=servers),
+                      patch('group_connect.player_seed', return_value=b'key'),
+                      patch('group_connect.connect_listed', side_effect=failures) as sign_in,
+                      patch('startup_paths.installation_options', return_value=(self.root, self.cache)),
+                      patch('client_support.discover_game', return_value=self.root),
+                      patch('direct_client.LocalHostSession', return_value=Mock(available=False)),
+                      patch('tkinter.Tk'),
+                      patch('tkinter.messagebox.showerror') as show_error,
+                      patch('tkinter.filedialog.askopenfilename', return_value='') as ask_for_invite):
+                    self.assertIsNone(show_direct_starter(self.root, on_ready=on_ready))
+                self.assertEqual(sign_in.call_count, 2)
+                on_ready.assert_called_once()
+                if certificate_only:
+                    ask_for_invite.assert_not_called()
+                    show_error.assert_called_once()
+                    self.assertIn('Sync now', show_error.call_args.args[1])
+                else:
+                    ask_for_invite.assert_called_once()
+                    show_error.assert_not_called()
 
 
 class FakeServer:

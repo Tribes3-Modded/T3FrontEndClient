@@ -2344,19 +2344,24 @@ def starter_profile():
     return pathlib.Path(os.environ.get('LOCALAPPDATA', pathlib.Path.home())) / 'Tribes3DirectStarter'
 
 
+class GroupCertificateError(CommunityConnectionError):
+    """Every server attempted for this Starter rejected certificate verification."""
+
+
 def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
     """Join a group server by player key: no invitation, no coordinator (#205). A Starter logs in only to its
     own channel's servers (a test release to the test servers, a stable one to production), trying the next
     of that channel when one is down."""
     import group_connect
     from code_sets import running_release
-    from release_installs import RECONNECT_SERVER_ENV
+    from release_installs import RECONNECT_SERVER_ENV, certificate_failure_message
 
     reconnect_server = os.environ.pop(RECONNECT_SERVER_ENV, None)
     local = starter_profile()
     servers = group_connect.load_group(root if root is not None else local, local)
     release = running_release(root) if root is not None else None
     failure = None
+    only_certificate_failures = True
     for server in group_connect.login_order(servers, release['channel'] if release else 'stable',
                                            reconnect_server=reconnect_server):
         try:
@@ -2371,9 +2376,12 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None):
         except (CommunityError, OSError, ValueError) as exc:
             print(f'Player key login to {server.get("name")} failed: {exc}')
             failure = exc
+            only_certificate_failures = only_certificate_failures and certificate_failure_message(exc) is not None
             continue
         return lobby, (server['server_id'], f'{server["name"]} ({server["region"]})')
     if failure is not None:
+        if only_certificate_failures:
+            raise GroupCertificateError(certificate_failure_message(failure)) from failure
         raise failure
     return None, None
 
@@ -2559,12 +2567,14 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
     from startup_paths import installation_options
     from client_support import discover_game
     from map_sync import MapSync
+    from release_installs import certificate_failure_message
     from steam_identity import read_steam_name
     local=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()))/'Tribes3DirectStarter'
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     chooser=tk.Tk();chooser.withdraw()
     lobby=None
     local_available=False
+    group_certificate_error = None
     open_browser = primary is not None
     use_default = not open_browser and (root/GROUP_FILE).exists()
     try:
@@ -2579,6 +2589,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
             # file and the coordinator are only the fallback, so the network works while GameServer01 is down.
             try:
                 group_lobby, preferred = preferred_group_lobby(root, proximity_settings=local/'proximity-voice.json')
+            except GroupCertificateError as exc:
+                print('Server group certificate verification failed:', exc)
+                group_certificate_error = str(exc)
+                group_lobby = None
             except (CommunityError, OSError, ValueError) as exc:
                 print('Server group login unavailable; using the invitation instead:', exc)
                 group_lobby = None
@@ -2591,10 +2605,13 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
             if (root/GROUP_FILE).exists():
                 primary = group_connection(root,local)
             else:
-                if not saved.exists() and not local_available:
-                    filename=filedialog.askopenfilename(title='Choose the player invitation JSON sent by your host',filetypes=[('Player invitation','*.json')])
-                    if filename:
-                        write_json(saved,validate_connection(read_json(filename,16384)))
+                if not saved.exists():
+                    if group_certificate_error:
+                        messagebox.showerror('Secure server sign-in', group_certificate_error, parent=chooser)
+                    elif not local_available:
+                        filename=filedialog.askopenfilename(title='Choose the player invitation JSON sent by your host',filetypes=[('Player invitation','*.json')])
+                        if filename:
+                            write_json(saved,validate_connection(read_json(filename,16384)))
                 primary = validate_connection(read_json(saved,16384)) if saved.exists() else None
         connection = primary if selected is None else selected[0]
         if connection is not None:
@@ -2610,10 +2627,13 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                         primary_lobby.close()
                 if preferred is None:
                     lobby.capabilities()
-            except CommunityError:
+            except CommunityError as exc:
                 lobby.close()
                 lobby=None
-                if not local_available:
+                certificate_error = certificate_failure_message(exc)
+                if certificate_error:
+                    messagebox.showerror('Secure server sign-in', certificate_error, parent=chooser)
+                elif not local_available:
                     messagebox.showerror('Direct host connection','Could not open the lobby. Ask the host to check your access, certificate and TCP forwarding.')
     except (OSError, ValueError, CommunityError) as exc:
         if lobby is not None:
