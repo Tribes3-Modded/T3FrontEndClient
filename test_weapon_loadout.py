@@ -238,7 +238,12 @@ class WeaponLoadoutTest(unittest.TestCase):
                 return {GetFullName=function() return 'SkeletalMesh '..name end}
             end
             local library = {
-                LoadAsset_Blocking=function(_, path) return mesh(path) end,
+                LoadAsset_Blocking=function(_, path)
+                    if path:find('/M_',1,true) then
+                        return {GetFullName=function() return 'Material '..path end}
+                    end
+                    return mesh(path)
+                end,
                 Conv_SoftObjPathToSoftObjRef=function(_, path) return path end,
                 MakeSoftObjectPath=function(_, path) return path end,
             }
@@ -251,43 +256,50 @@ class WeaponLoadoutTest(unittest.TestCase):
             local stockMesh=mesh('/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p.SK_'..weapon..'_1p')
             local stockDisplay={}
             local gun={
-                SkeletalMesh=stockMesh, bRenderInMainPass=true, bRenderInDepthPass=true,
+                SkeletalMesh=stockMesh, visible=true,
                 VisibilityBasedAnimTickOption=1,
                 GetMaterial=function(_,i) assert(i==1); return stockDisplay end,
                 GetBoneIndex=function(_,name) return matching and 0 or -1 end,
-                IsVisible=function() return true end,
-                SetRenderInMainPass=function(self,value) self.bRenderInMainPass=value end,
-                SetRenderInDepthPass=function(self,value) self.bRenderInDepthPass=value end,
+                IsVisible=function(self) return self.visible end,
+                SetVisibility=function(self,value) self.visible=value end,
             }
             local overlay={
                 GetOwner=function() return pawn end,
                 SetCollisionEnabled=function(_,value) assert(value==0) end,
                 SetCastShadow=function(_,value) assert(value==false) end,
-                SetOnlyOwnerSee=function(_,value) assert(value==true) end,
-                GetMaterialIndex=function() return 3 end,
+                SetBoundsScale=function(_,value) assert(value==6) end,
+                GetMaterialIndex=function(_, name)
+                    local slots={
+                        Championship_enamel_and_engraved_gold=0, Champions_engraving=1,
+                        Polished_trophy_brass=2, Telemetry_glass=3, Emerald_disc_chamber=4,
+                    }
+                    return slots[name] or -1
+                end,
                 SetSkeletalMeshAsset=function(self,value) self.SkeletalMesh=value end,
                 SetLeaderPoseComponent=function(_,leader) assert(leader==gun) end,
                 K2_AttachToComponent=function(_,parent) return parent==gun end,
                 SetVisibility=function(self,value) self.visible=value end,
                 IsVisible=function(self) return self.visible end,
-                SetMaterial=function(self,slot,value) assert(slot==3);self.display=value end,
-                GetMaterial=function(self) return self.display end,
+                materials={},
+                SetMaterial=function(self,slot,value) self.materials[slot]=value end,
+                GetMaterial=function(self,slot) return self.materials[slot] end,
                 GetNumBones=function() return 1 end,
                 GetBoneName=function() return 'R_WEP_root' end,
                 K2_DestroyComponent=function(self) self.destroyed=true end,
             }
             pawn.FP_Gun=gun
             pawn.AddComponentByClass=function() return overlay end
-            championWeaponSkin.watch({Pawn=pawn,GetWorld=function() return world end},skin)
+            championWeaponSkin.watch({Pawn=pawn,GetWorld=function() return world end,IsThirdPerson=function() return false end},skin)
             if not matching then
-                assert(overlay.destroyed and gun.bRenderInMainPass and not queued)
+                assert(overlay.destroyed and gun.visible and not queued)
                 return log[1]
             end
-            assert(overlay.visible and not gun.bRenderInMainPass and not gun.bRenderInDepthPass)
-            assert(overlay.display==stockDisplay and gun.SkeletalMesh==stockMesh)
+            assert(overlay.visible and not gun.visible)
+            assert(overlay.materials[3]==stockDisplay and gun.SkeletalMesh==stockMesh)
+            assert(overlay.materials[0]:GetFullName():find('/M_Championship_enamel',1,true))
             gun.SkeletalMesh=mesh('/OtherWeapon')
             queued()
-            assert(overlay.destroyed and gun.bRenderInMainPass and gun.bRenderInDepthPass)
+            assert(overlay.destroyed and gun.visible)
             assert(gun.VisibilityBasedAnimTickOption==1)
             return log[1]
         '''

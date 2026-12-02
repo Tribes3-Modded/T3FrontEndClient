@@ -1041,7 +1041,9 @@ class WeaponLibraryPanel:
         self.champion_skins = {}
         for skin, (family, name, *_) in champions.items():
             label = f'{name} (Custom)'
-            catalog.setdefault(family, {}).setdefault('First person', {})[label] = None
+            variants = catalog.setdefault(family, {}).setdefault('First person', {})
+            variants.setdefault(family, None)
+            variants[label] = None
             self.champion_skins[(family, label)] = skin
         self.catalog = catalog
         self.library_directory = directory

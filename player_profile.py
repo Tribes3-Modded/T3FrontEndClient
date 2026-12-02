@@ -62,7 +62,9 @@ CHAMPION_WEAPON_SKINS = {
     'OrbitalStrike': ('Mortar Launcher', 'Orbital Strike', 531, 2, 9),
 }
 # Only a verified Windows cook can be loaded into the game content namespace.
-CHAMPION_WEAPON_PACK_SHA256 = frozenset()
+CHAMPION_WEAPON_PACK_SHA256 = {
+    '10e055645ff3623d1ed5e90976a50a5ca1983bb78f2bab89bd3d19f28f5d345e',
+}
 CHAMPION_WEAPON_PACK = 'ChampionWeaponSkins'
 WEAPON_SKIN_PACK_SHA256 = {
     164: {'61e3ad027338c1ebc46df3bf40b7286e09eff9d0e364d4707a583c22ba642023'},

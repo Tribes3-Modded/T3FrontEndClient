@@ -60,7 +60,7 @@ class WeaponPickerTest(unittest.TestCase):
                    side_effect=lambda path: CHAMPION_WEAPON_SKINS if path == library else {}):
             chooser.open()
         self.assertEqual(chooser.view.get(), 'First person')
-        self.assertIn('Orbital Strike (Custom)', chooser.variant['values'])
+        self.assertEqual(chooser.variant['values'], ('Mortar Launcher', 'Orbital Strike (Custom)'))
         chooser.variant.set('Orbital Strike (Custom)')
         chooser.show_model()
         self.assertEqual(chooser.equip_slot.get(), 'Heavy · Slot 2')

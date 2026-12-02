@@ -202,3 +202,15 @@ cook against the pinned digest, stages the matching material folder only into
 the owned game session, then removes it after the game stops. Missing or changed
 files fall back to the stock finish. Other players keep their own view of the
 weapon. The first-person ammo display continues to use the retail material.
+
+### Holiday Showdown champions
+
+Extract the organizer's private ZIP so that `ChampionWeaponSkins/` is
+inside the selected weapon-library folder. Starter detects the pack when
+you open **Armor → Weapons**. If you do not have a library configured,
+select the parent of `ChampionWeaponSkins/` using **Open weapon library**.
+
+Choose **First person** and the champion variant for the Light Spinfusor,
+Thumper, or Mortar Launcher, then select **Equip for next match**. The
+current starting loadout keeps one custom weapon finish. Removing the ZIP's
+extracted folder or selecting the stock weapon restores the stock finish.

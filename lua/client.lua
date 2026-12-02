@@ -3749,19 +3749,23 @@ local championWeaponSkin = (function()
         SlalomGold='Thumper',
         OrbitalStrike='MortarLauncher',
     }
+    local bodyMaterials = {
+        'Championship_enamel_and_engraved_gold',
+        'Champions_engraving',
+        'Polished_trophy_brass',
+    }
     local transform = {
         Rotation={X=0,Y=0,Z=0,W=1}, Translation={X=0,Y=0,Z=0}, Scale3D={X=1,Y=1,Z=1},
     }
     local watchState
 
-    local function restore(state)
+    local function restore(state, showGun)
         if valid(state.overlay) then
             state.overlay:SetVisibility(false,false)
             state.overlay:K2_DestroyComponent(state.overlay)
         end
         if valid(state.gun) and state.hidden then
-            state.gun:SetRenderInMainPass(state.originalMain)
-            state.gun:SetRenderInDepthPass(state.originalDepth)
+            state.gun:SetVisibility(showGun~=false and state.originalVisibility,false)
             state.gun.VisibilityBasedAnimTickOption=state.originalTick
         end
         state.overlay, state.gun, state.hidden = nil, nil, nil
@@ -3770,9 +3774,14 @@ local championWeaponSkin = (function()
     local function apply(state, pawn, gun, skin)
         local library=loaded('/Script/Engine.Default__KismetSystemLibrary',
                              'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
-        local path='/Game/Community/ChampionWeaponSkins/'..skin..'/SK_Champion.SK_Champion'
-        local mesh=library:LoadAsset_Blocking(library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path)))
-        assert(valid(mesh) and mesh:GetFullName()=='SkeletalMesh '..path,'champion_weapon_mesh_unavailable')
+        local namespace='/Game/Community/ChampionWeaponSkins/'..skin..'/'
+        local function loadAsset(name, class)
+            local path=namespace..name..'.'..name
+            local asset=library:LoadAsset_Blocking(library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path)))
+            assert(valid(asset) and asset:GetFullName()==class..' '..path,'champion_weapon_asset_unavailable='..name)
+            return asset
+        end
+        local mesh=loadAsset('SK_Champion','SkeletalMesh')
         state.gun=gun
         local overlay=pawn:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,transform,false)
         state.overlay=overlay
@@ -3780,7 +3789,7 @@ local championWeaponSkin = (function()
         overlay:SetVisibility(false,false)
         overlay:SetCollisionEnabled(0)
         overlay:SetCastShadow(false)
-        overlay:SetOnlyOwnerSee(true)
+        overlay:SetBoundsScale(6)
         assert(overlay:K2_AttachToComponent(gun,FName('None'),2,2,2,false),'champion_weapon_attach_failed')
         overlay:SetSkeletalMeshAsset(mesh)
         local bones=overlay:GetNumBones()
@@ -3790,22 +3799,28 @@ local championWeaponSkin = (function()
         end
         overlay:SetLeaderPoseComponent(gun,true,false)
         assert(same_object(overlay.SkeletalMesh,mesh),'champion_weapon_mesh_readback_failed')
+        local function applyMaterial(name)
+            local slot=overlay:GetMaterialIndex(FName(name))
+            assert(slot>=0,'champion_weapon_slot_missing='..name)
+            local material=loadAsset('M_'..name,'Material')
+            overlay:SetMaterial(slot,material)
+            assert(same_object(overlay:GetMaterial(slot),material),'champion_weapon_material_readback_failed='..name)
+        end
+        for _,name in ipairs(bodyMaterials) do applyMaterial(name) end
+        if skin=='EmeraldDisc' then applyMaterial('Emerald_disc_chamber') end
         local display=overlay:GetMaterialIndex(FName('Telemetry_glass'))
         assert(display>=0 and valid(gun:GetMaterial(1)),'champion_weapon_display_missing')
         state.display=display
 
         -- The retail component still owns sockets, animation, readout and weapon mechanics.
-        state.originalMain=gun.bRenderInMainPass
-        state.originalDepth=gun.bRenderInDepthPass
+        state.originalVisibility=gun:IsVisible()
         state.originalTick=gun.VisibilityBasedAnimTickOption
-        assert(state.originalMain==true and type(state.originalDepth)=='boolean' and state.originalTick~=nil,
-               'champion_weapon_render_state_unavailable')
+        assert(state.originalVisibility==true and state.originalTick~=nil,'champion_weapon_render_state_unavailable')
         state.hidden=true
         gun.VisibilityBasedAnimTickOption=0
-        gun:SetRenderInMainPass(false)
-        gun:SetRenderInDepthPass(false)
+        gun:SetVisibility(false,false)
         overlay:SetMaterial(display,gun:GetMaterial(1))
-        overlay:SetVisibility(gun:IsVisible(),false)
+        overlay:SetVisibility(true,false)
         report('CHAMPION_WEAPON_APPLIED|skin='..skin..'|weapon='..weapons[skin])
     end
 
@@ -3827,19 +3842,20 @@ local championWeaponSkin = (function()
             local pawn=pc.Pawn
             local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
             local mesh=valid(gun) and gun.SkeletalMesh or nil
-            if not valid(mesh) or mesh:GetFullName()~=stock then
-                restore(state)
+            local firstPerson=not pc:IsThirdPerson()
+            if not valid(mesh) or mesh:GetFullName()~=stock or not firstPerson or gun.bHiddenInGame==true then
+                restore(state,firstPerson)
             else
                 if not same_object(gun,state.gun) or not valid(state.overlay) then
                     restore(state)
+                    if not gun:IsVisible() then return true end
                     apply(state,pawn,gun,skin)
                 end
                 local display=gun:GetMaterial(1)
                 if valid(display) and not same_object(state.overlay:GetMaterial(state.display),display) then
                     state.overlay:SetMaterial(state.display,display)
                 end
-                local visible=gun:IsVisible() and gun.bHiddenInGame~=true
-                if state.overlay:IsVisible()~=visible then state.overlay:SetVisibility(visible,false) end
+                if gun:IsVisible() then gun:SetVisibility(false,false) end
             end
             return true
         end
@@ -3866,9 +3882,8 @@ local championWeaponSkin = (function()
             signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
             signature('/Script/Engine.PrimitiveComponent:SetCollisionEnabled',{{'NewType','ByteProperty',0}})
             signature('/Script/Engine.PrimitiveComponent:SetCastShadow',{{'NewCastShadow','BoolProperty',0}})
-            signature('/Script/Engine.PrimitiveComponent:SetOnlyOwnerSee',{{'bNewOnlyOwnerSee','BoolProperty',0}})
-            signature('/Script/Engine.PrimitiveComponent:SetRenderInMainPass',{{'bValue','BoolProperty',0}})
-            signature('/Script/Engine.PrimitiveComponent:SetRenderInDepthPass',{{'bValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetBoundsScale',{{'NewBoundsScale','FloatProperty',0}})
+            signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
             signature('/Script/Engine.PrimitiveComponent:SetMaterial',{{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
             signature('/Script/Engine.ActorComponent:K2_DestroyComponent',{{'Object','ObjectProperty',0}})
         end)
