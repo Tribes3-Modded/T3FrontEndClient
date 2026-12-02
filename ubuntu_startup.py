@@ -37,12 +37,40 @@ def exclusive(path):
         yield
 
 
-def main():
+def launch_release(folder, args):
+    from linux_release import ENTRY
+
+    mode = '--ubuntu-dispatch' if args[:1] == ['--dispatch'] else '--ubuntu-native'
+    arguments = args[1:] if mode == '--ubuntu-dispatch' else args
+    os.execv('/bin/sh', ['/bin/sh', str(folder / ENTRY), mode, *arguments])
+
+
+def main(args=None):
     os.umask(0o077)
+    args = sys.argv[1:] if args is None else list(args)
     sys.path[:0] = [str(ROOT), str(ROOT/'lib')]
+    versioned = (ROOT/'linux-support.json').is_file() and (ROOT/'linux_release.py').is_file()
+    if versioned:
+        from linux_release import active_folder, base_folder
+        active = active_folder(ROOT)
+        if ROOT == base_folder(ROOT) and active != ROOT:
+            launch_release(active, args)
+    if args:
+        from ubuntu_starter import main as launch_native
+        return launch_native(args)
+
     from starter_update import LINUX_CHANNEL, inside, launch_updated
 
     state = private_area()
+    if versioned:
+        from ubuntu_starter import main as launch_native
+        with exclusive(state/'starter.lock'):
+            result = launch_native([], owned_state=state)
+        selected = active_folder(ROOT)
+        if result == 0 and selected != active and selected != ROOT:
+            launch_release(selected, [])
+        return result
+
     with exclusive(state/'starter.lock'), ExitStack() as steam:
         updates = inside(ROOT, UPDATE_STATE)
 

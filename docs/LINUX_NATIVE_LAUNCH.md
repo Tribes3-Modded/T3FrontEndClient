@@ -44,6 +44,18 @@ startup changes alongside that verified .008 client. Subsequent release builds
 use both builders from the same pinned source. The backend publication step
 attaches the resulting `.run` and includes its SHA-256 in the release totals.
 
+For an update release, pass `--created` with the UTC timestamp from the release
+plan and `--store` with the same HTTPS store URL as the Windows build. The
+builder writes `linux-client-manifest.json` and `linux-starter-install.json`.
+Every manifest row maps to an identically named ZIP member inside the `.run`,
+including `package-manifest.json`.
+
+Upload those members by hash and publish the exact manifest bytes under
+`clients/linux-starter/<version>.json`. Attach `linux-starter-install.json` to
+the matching GitHub release after verifying the manifest in the store. The
+Linux Starter uses that record to select its platform and verify the file
+hashes before setting the active release.
+
 ### Install, update and verify
 
 1. Verify the published installer SHA-256. Run `sh <installer>.run --verify`
@@ -61,10 +73,11 @@ attaches the resulting `.run` and includes its SHA-256 in the release totals.
    test environment. Exercise Tokyo or Palo Alto on a matching Stable build
    when available. Installer verification alone leaves
    `gameplay_qualified` false.
-4. Versioned Linux uses the channel baked into the package. To change releases
-   or channels, install the matching Linux download. The Windows
-   `starter-install.json` and Stable/Beta switch currently start a Windows
-   entry point. The older signed Linux feed is a separate mechanism for legacy
+4. Install a Linux build that supports in-app updates. Open **Settings →
+   Release channel** to switch between Stable and Beta. You can reuse the same
+   Steam launch option across updates and channel switches. Leave active
+   matches before switching. Starter can offer the release announced by a
+   server in your current channel. The older signed Linux feed serves legacy
    installers.
 
 ## Legacy native Linux preview

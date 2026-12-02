@@ -32,6 +32,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #196 Starter opens invitation picker after HTTPS certificate failures
 - [ ] #214 Linux Starter can fail to launch a match with WinError 144
 - [ ] #215 Linux server switch leaves Tk callbacks from the old window
+- [ ] #220 Linux Starter packaging and verified in-app release updates
 
 ## Progress log
 
@@ -75,3 +76,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: #220: Build the versioned Linux .run from the verified Windows ZIP and pinned Linux Python/Tk runtime. Native startup uses the selected release environment and Linux player profile. Cross-version installs still require a Linux download. The Dev .008 installer verified on Ubuntu. Real Steam/Proton gameplay remains pending.
 - 2026-12-02: #228 filed (high): the stable game slot is keyed by the release folder, so every release or channel switch makes a new game-install slot and exe path (22 slots on DeadManWalking's PC); regression of #6 since the versioned releases. Paired with backend #327.
 - 2026-12-02: #228 fix on dev/aoakeley: the Starter's stable game slot is keyed by install folder + channel (from RELEASE.json) instead of the release folder, so updates and Stable/Beta switches reuse one exe path per channel; each launch retires this install's old per-release game-install slots when their lock is free and no game Job is pending. Unit tests pass (599); not yet checked on a real install.
+- 2026-12-02: #220 Linux update follow-up. Emit a content-store client inventory from the same verified payload as the Linux installer. This gives T3BackEndServer#320 separate Linux release inventory bytes to pin when publishing the Linux update feed.
+- 2026-12-02: #220 Linux updater follow-up. Use a separate GitHub-pinned Linux client record and the existing hash-addressed installer. Keep one Steam entry point and support switching between verified Stable and Beta installations. The Ubuntu release fixture verified a switch in both directions. Live publication and a Steam/Proton match still need verification.
+- 2026-12-02: On dev/t24085, the packaged Ubuntu update fixture switched from Stable .010 to Beta .011, returned to Stable offline, kept one Steam launch option, and repaired a missing file after rejecting a corrupt download. Bundle the shared updater modules at the same revision so the staged release can start.
+- 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.

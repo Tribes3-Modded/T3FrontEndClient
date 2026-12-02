@@ -320,13 +320,13 @@ class ServerOffers(unittest.TestCase):
     def test_a_stable_server_never_flips_a_beta_starter(self):
         app = self.offer('test', {'channel': 'stable', 'version': '2026.12.02.002', 'client': STABLE_TAG})
         self.assertIsNone(app.release_needed)
-        app.root.after.assert_not_called()
+        app.schedule_ui.assert_not_called()
         self.assertIn('This server is on Stable; this Starter is on Beta.', app.status.set.call_args.args[0])
 
     def test_a_newer_beta_server_is_still_offered_to_a_beta_starter(self):
         app = self.offer('test', {'channel': 'test', 'version': '2026.12.03.001', 'client': NEWER_BETA})
         self.assertEqual(app.release_needed, NEWER_BETA)
-        app.root.after.assert_called_once()
+        app.schedule_ui.assert_called_once()
 
 
 class ReleaseChannelSetting(unittest.TestCase):
@@ -363,6 +363,8 @@ class ReleaseChannelSetting(unittest.TestCase):
         app = Mock(room=None, controls_busy=False, game_status='idle', closing=False)
         app.label = lambda *args, **kwargs: Desktop.label(app, *args, **kwargs)
         app.button = lambda *args, **kwargs: Desktop.button(app, *args, **kwargs)
+        app.install_release_channel = Desktop.install_release_channel.__get__(app)
+        app.installed_release_versions = Desktop.installed_release_versions.__get__(app)
         app.start_release_switch = Mock(return_value=True)
         return Desktop, app
 

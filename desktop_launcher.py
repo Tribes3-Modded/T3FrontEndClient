@@ -1134,8 +1134,7 @@ class Desktop:
         name = f'{parsed[0]} {parsed[1]}' if parsed else 'the newest stable release'
 
         def install(report):
-            from release_installs import switch_release
-            return switch_release(ROOT, needed, progress=report)
+            return self.install_server_release(needed, report)
 
         def failed():
             self.release_offered = None
@@ -1176,13 +1175,12 @@ class Desktop:
             self.schedule_ui(500, show)
 
         def switched(result):
-            from release_installs import launch_install
             folder, error = result
             if error is None:
                 self.show_release_progress(f'Starting {name}…')
                 self.root.update_idletasks()
                 try:
-                    launch_install(folder, reconnect_server=reconnect_server)
+                    self.launch_switched_release(folder, reconnect_server)
                 except Exception as exc:
                     error = exc
             if error is not None:
@@ -1197,6 +1195,14 @@ class Desktop:
         self.show_release_progress(f'Preparing {name}…')
         self.schedule_ui(500, show)
         return True
+
+    def install_server_release(self, needed, report):
+        from release_installs import switch_release
+        return switch_release(ROOT, needed, progress=report)
+
+    def launch_switched_release(self, folder, reconnect_server):
+        from release_installs import launch_install
+        launch_install(folder, reconnect_server=reconnect_server)
 
     def run_async(self, work, success, *, background=False):
         if self.closing:
@@ -1406,7 +1412,7 @@ class Desktop:
                 if self.release_needed == needed:
                     self.offer_release_switch(mismatch)
 
-            self.root.after(200, offer_current_release)
+            self.schedule_ui(200, offer_current_release)
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
@@ -2701,6 +2707,14 @@ class Desktop:
             anchor='w', pady=(12, 0))
         window.bind('<Escape>', lambda _event: window.destroy())
 
+    def installed_release_versions(self):
+        from release_channel import versions_text
+        return versions_text(ROOT)
+
+    def install_release_channel(self, channel, report):
+        from release_channel import switch
+        return switch(ROOT, channel, progress=report)
+
     def add_release_channel_setting(self, window):
         """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
         import release_channel as rc
@@ -2716,7 +2730,7 @@ class Desktop:
             return
         self.label(window, f'Now: {rc.label(current)} · {starter_version()} · {rc.server_role(current)} servers',
                    11, color=ACCENT).pack(anchor='w', pady=(4, 0))
-        installed = self.label(window, rc.versions_text(ROOT), 10, color=MUTED)
+        installed = self.label(window, self.installed_release_versions(), 10, color=MUTED)
         installed.configure(wraplength=420, justify='left')
         installed.pack(anchor='w', pady=(2, 6))
         choice = tk.StringVar(window, value=current)
@@ -2754,7 +2768,7 @@ class Desktop:
                 return
 
             def install(report):
-                return rc.switch(ROOT, wanted, progress=report)
+                return self.install_release_channel(wanted, report)
 
             if self.start_release_switch(f'the newest {name} release', install):
                 window.destroy()
