@@ -681,14 +681,14 @@ local function factory(env)
                 local tier=splash_tier(profile,speed,direction)
                 local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
                     or surface.water and stock_water.sounds[tier] or nil
+                local kind=surface.water and 'water' or surface.liquid_type or 'water'
                 local candidates
                 if descriptor and descriptor.resolve_sound then
-                    local kind=surface.water and 'water' or surface.liquid_type or 'water'
                     local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
                     candidates=descriptor.resolve_sound(event,armor and event..'.'..armor)
                 end
                 -- A verified Ascend environment pack can leave water splashes intentionally silent.
-                local pack_only=surface.water and descriptor and descriptor.sound_set=='TA'
+                local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
                 local sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
                                                fallback_sound,armor,candidates,pack_only)
                 local size=math.min(1.55,0.66+speed/4600)

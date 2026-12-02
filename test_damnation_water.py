@@ -152,8 +152,19 @@ class DamnationWaterContactTests(unittest.TestCase):
         ''', sound_set, binding)
 
     def test_community_water_uses_stock_sound_and_effect_without_a_descriptor(self):
+        self.check_detected_water_splashes(None, None)
+
+    def test_detected_water_respects_selected_ta_silence_and_valid_overrides(self):
+        for binding in (None, 'missing', 'override'):
+            with self.subTest(binding=binding):
+                self.check_detected_water_splashes('TA', binding)
+
+    def check_detected_water_splashes(self, sound_set, binding):
         self.lua.execute('''
+            local sound_set,binding=...
             local factory=assert(loadfile(liquid_runtime))()
+            local override='/Game/Community/Water/Audio/Splash.Splash'
+            local missing='/Game/Community/Water/Audio/Missing.Missing'
             local water='/Game/Community/Stonehenge/Wildlands2026/Materials/M_Lake.M_Lake'
             local acid='/Game/Community/HighOctane/Toxic2026/Materials/M_Acid.M_Acid'
             local rain='/Game/Community/RaindanceT2/Edition2026/Water/'
@@ -209,11 +220,22 @@ class DamnationWaterContactTests(unittest.TestCase):
                 if path=='/Script/Valhalla.ValCharacter' then return character_class end
             end
             function LoadAsset(path)
-                local expected=path:find('/Game/Audio/',1,true) and sound_class or fx_class
+                if path==missing then return nil end
+                local is_sound=path==override or path:find('/Game/Audio/',1,true)
+                local expected=is_sound and sound_class or fx_class
                 return {path=path,IsA=function(_,class)return class==expected end}
             end
             function ExecuteInGameThreadWithDelay(ms,cb)assert(ms==50);update=cb end
-            local tick=factory({valid=function(v)return v~=nil end,report=function(e)events[#events+1]=e end})
+            local descriptors
+            if sound_set then
+                descriptors={{world='/Game/Maps/Community/Map.Test',sound_set=sound_set,
+                    resolve_sound=function()
+                        local path=binding=='override' and override or binding=='missing' and missing
+                        if path then return {{asset=path,volume=1,pitch=1}} end
+                    end}}
+            end
+            local tick=factory({valid=function(v)return v~=nil end,report=function(e)events[#events+1]=e end,
+                                descriptors=descriptors})
             tick(gs,pc)
             assert(events[1]=='WATER_SPLASH_READY|surfaces=2|splash_pool=0')
             local function sample(at,height)
@@ -226,19 +248,26 @@ class DamnationWaterContactTests(unittest.TestCase):
             sample(1010,150);sample(1010,90)
             assert(#sounds==0 and #effects==0)
             sample(1010,150)
+            local audible=not sound_set or binding=='override'
+            local function check_splash(number,tier,retail)
+                assert(#effects==number and effects[number]:find('NS_Sprint_Footstep_WaterSplash_A',1,true))
+                assert(#sounds==(audible and number or 0),'detected water used unexpected fallback audio')
+                if audible then
+                    assert(sounds[number]:find(sound_set and override or retail,1,true))
+                end
+                assert(events[#events]=='WATER_SPLASH|tier='..tier..'|fx=true|audio='..tostring(audible))
+            end
             sample(50,150);sample(50,102)
-            assert(#sounds==1 and sounds[1]:find('Land_Water_02.Land_Water_02',1,true))
-            assert(#effects==1 and effects[1]:find('NS_Sprint_Footstep_WaterSplash_A',1,true))
-            assert(events[2]=='WATER_SPLASH|tier=medium|fx=true|audio=true')
+            check_splash(1,'medium','Land_Water_02.Land_Water_02')
             for _=1,5 do sample(900,150) end
             sample(900,102)
-            assert(#sounds==1 and #effects==1)
+            assert(#effects==1)
             sample(900,92)
-            assert(events[3]=='WATER_SPLASH|tier=easy|fx=true|audio=true')
+            check_splash(2,'easy','Land_Water_01.Land_Water_01')
             for _=1,5 do sample(900,92) end
             sample(900,150)
-            assert(events[4]=='WATER_SPLASH|tier=exit|fx=true|audio=true')
-        ''')
+            check_splash(3,'exit','Land_Water_01.Land_Water_01')
+        ''', sound_set, binding)
 
     def test_t2_timing_uses_the_selected_pack_without_hard_coded_waves(self):
         self.lua.execute('''
