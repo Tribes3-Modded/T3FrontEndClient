@@ -1374,10 +1374,20 @@ class Desktop:
         # Offer the connected server's release once its capabilities arrive (#181).
         from code_sets import describe, needed_code_set, running_release, server_release
         running, announced = running_release(ROOT), server_release(caps)
-        needed = self.release_needed = needed_code_set(running, announced)
+        needed = needed_code_set(running, announced)
         mismatch = describe(running, announced)
+        if needed is not None:
+            # #154: a server moves this install only within the player's chosen channel (Stable or Beta).
+            import release_channel
+            if not release_channel.follows(ROOT, needed):
+                other = release_channel.label(release_channel.release_channel_of(needed) or 'stable')
+                mismatch = (f'This server is on {other}; this Starter is on '
+                            f'{release_channel.label(release_channel.chosen(ROOT))}. '
+                            'Change the release channel in Settings to play here.')
+                needed = None
+        self.release_needed = needed
         self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
-        if mismatch:
+        if mismatch and needed is not None:
             def offer_current_release():
                 if self.release_needed == needed:
                     self.offer_release_switch(mismatch)
@@ -2691,7 +2701,10 @@ class Desktop:
             tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
             return
         self.label(window, f'Now: {rc.label(current)} · {starter_version()} · {rc.server_role(current)} servers',
-                   11, color=ACCENT).pack(anchor='w', pady=(4, 6))
+                   11, color=ACCENT).pack(anchor='w', pady=(4, 0))
+        installed = self.label(window, rc.versions_text(ROOT), 10, color=MUTED)
+        installed.configure(wraplength=420, justify='left')
+        installed.pack(anchor='w', pady=(2, 6))
         choice = tk.StringVar(window, value=current)
         description = tk.StringVar(window)
         status = tk.StringVar(window)
@@ -2720,9 +2733,10 @@ class Desktop:
             name = rc.label(wanted)
             if not messagebox.askyesno(
                     'Release channel',
-                    f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter downloads only the files of the '
-                    f'newest {name} release it does not have yet, then restarts in it. Your maps, settings and '
-                    'player key are shared between Stable and Beta.', parent=window):
+                    f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter restarts in the newest {name} '
+                    'release. The first time, it downloads only the files it does not have yet; after that both '
+                    'releases stay installed, and switching downloads only a newer release. Your maps, settings '
+                    'and player key are shared between Stable and Beta.', parent=window):
                 return
 
             def install(report):

@@ -6,11 +6,14 @@ A channel decides three things together:
   ``index/production.json``.
 * **Beta** (``test``): test servers, test pre-releases tagged ``test-v…``, content index ``index/test.json``.
 
-The running release (its ``RELEASE.json``) is the channel. Switching installs only the missing files of the
-newest release of the other channel beside this one (release_installs) and restarts into it, and the base
-Starter keeps starting that release, so the choice survives restarts. Maps, settings and the player key are
-shared, as they are for every side-by-side release. A build without RELEASE.json (a source checkout) has no
-channel and cannot switch.
+The player's choice is kept in the install's ``release-selection.json`` (``channel`` beside ``tag``), apart
+from the release that runs. Beta is opt-in: a Stable install never downloads anything from the test channel.
+The first switch to Beta installs only the files of the newest test release that the shared store lacks;
+after that both releases stay installed and switching between them is instant, downloading only when that
+channel has a newer release. Server announcements move an install only within the chosen channel: a stable
+server never moves a Beta install, and a test server never moves a Stable one (``follows``). Maps, settings
+and the player key are shared. A build without RELEASE.json (a source checkout) has no channel and cannot
+switch.
 
 The client never reads a content index itself: it lists maps from the server it joins, and that server
 syncs from its own channel's index (T3BackEndServer content_index.py). Listing only the channel's servers is
@@ -113,34 +116,108 @@ def github_listing():
 
 
 def needed_release(channel, *, listing=github_listing):
-    """What release_installs.switch_release needs for a channel: STABLE (GitHub's newest stable release)
-    or the newest test tag."""
+    """The newest release tag of a channel on GitHub, for release_installs.switch_release.
+
+    Stable falls back to STABLE (GitHub's newest stable release) when the listing names none."""
     from release_installs import STABLE
-    if checked(channel) == 'stable':
-        return STABLE
-    tag = newest_tag(channel, listing())
+    tag = newest_tag(checked(channel), listing())
     if tag is None:
+        if channel == 'stable':
+            return STABLE
         raise ValueError('There is no Beta release to switch to yet.')
     return tag
 
 
-def switch(root, channel, *, listing=github_listing, switch_release=None, progress=None):
-    """Install (only what is missing) and select the newest release of a channel; the folder to start.
+def chosen(root):
+    """The channel the player chose, else the running release's channel; None for an unreleased build."""
+    running = current(root)
+    if running is None:
+        return None
+    from release_installs import selected_channel
+    try:
+        return selected_channel(root) or running
+    except Exception:  # noqa: BLE001 - a damaged install still has the running channel
+        return running
 
-    When that release is the base install itself (for example a Beta kit's base after a trip to Stable), the
-    selection is cleared and the base is started, so nothing is installed twice.
-    """
+
+def release_channel_of(needed):
+    """The channel of what release_installs.switch_release is asked for (STABLE or a tag)."""
+    from release_installs import STABLE
+    if needed == STABLE:
+        return 'stable'
+    parsed = parse_tag(needed)
+    return parsed[0] if parsed else None
+
+
+def follows(root, needed):
+    """True when a server's release may move this install: only within the player's chosen channel."""
+    channel = chosen(root)
+    return channel is None or release_channel_of(needed) == channel
+
+
+def installed_releases(root):
+    """{channel: (tag, folder)}: the newest installed release of each channel, the base install included."""
+    from release_installs import base_folder, installed
+    found = {}
+    try:
+        candidates = dict(installed(root))
+        base = base_folder(root)
+        release = read_release_file((base / RELEASE_FILE).read_bytes())
+        candidates.setdefault(release['client'], base)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    for tag, folder in candidates.items():
+        parsed = parse_tag(tag)
+        if parsed is None:
+            continue
+        channel, version = parsed
+        if channel not in found or version_key(version) > version_key(parse_tag(found[channel][0])[1]):
+            found[channel] = (tag, folder)
+    return found
+
+
+def versions_text(root):
+    """Both channels for Settings, for example 'Stable v2026.12.02.002 (current) / Beta not installed'."""
+    have, mine = installed_releases(root), current(root)
+    parts = []
+    for channel in CHANNELS:
+        tag = have.get(channel, (None,))[0]
+        text = f'{label(channel)} {tag}' if tag else f'{label(channel)} not installed'
+        parts.append(text + (' (current)' if channel == mine else ''))
+    return ' / '.join(parts)
+
+
+def _use(root, tag, folder, channel):
     from release_installs import base_folder, select
+    select(root, None if Path(folder).resolve() == base_folder(root) else tag, channel=channel)
+    return folder
+
+
+def switch(root, channel, *, listing=github_listing, switch_release=None, progress=None):
+    """Choose a channel and return the folder of its newest release to start.
+
+    Installs only what is missing, and only when GitHub has a newer release of that channel than the one
+    already installed; with that release installed, or GitHub out of reach, the installed one is used at once.
+    The choice is saved only once the release is ready.
+    """
     if switch_release is None:
         from release_installs import switch_release
-    needed = needed_release(channel, listing=listing)
-    if parse_tag(needed) is not None:
-        base = base_folder(root)
-        try:
-            base_release = read_release_file((base / RELEASE_FILE).read_bytes())
-        except (OSError, ValueError):
-            base_release = None
-        if base_release is not None and base_release['client'] == needed:
-            select(root, None)
-            return base
-    return switch_release(root, needed, progress=progress)
+    checked(channel)
+    local = installed_releases(root).get(channel)
+    try:
+        needed = needed_release(channel, listing=listing)
+    except (OSError, ValueError):
+        if local is None:
+            raise
+        return _use(root, *local, channel)
+    if local is not None and needed == local[0]:
+        return _use(root, *local, channel)  # already installed: instant, nothing downloaded
+    try:
+        folder = switch_release(root, needed, progress=progress)
+    except Exception:
+        if local is None:
+            raise
+        return _use(root, *local, channel)
+    from release_installs import select, selected
+    select(root, selected(root), channel=channel)
+    return folder

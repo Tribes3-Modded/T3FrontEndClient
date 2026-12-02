@@ -8,7 +8,7 @@ from pathlib import Path
 import release_channel as rc
 import release_installs as ri
 import server_group
-from release_contract import RELEASE_FILE, release_file
+from release_contract import RELEASE_FILE, parse_tag, release_file
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'experimental' / 'direct-hosting' / 'src'))
@@ -117,57 +117,164 @@ class NewestRelease(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rc.newest_tag('test', raw)
 
-    def test_stable_uses_githubs_latest_release_without_a_listing(self):
-        def no_listing():
-            raise AssertionError('Stable must not need the release listing.')
-        self.assertEqual(rc.needed_release('stable', listing=no_listing), ri.STABLE)
+    def test_each_channel_needs_its_own_newest_tag(self):
+        self.assertEqual(rc.needed_release('stable', listing=lambda: self.RELEASES), 'v2026.12.02.002')
         self.assertEqual(rc.needed_release('test', listing=lambda: self.RELEASES), 'test-v2026.12.02.001')
+        self.assertEqual(rc.needed_release('stable', listing=lambda: listing()), ri.STABLE)
         with self.assertRaises(ValueError):
             rc.needed_release('test', listing=lambda: listing())
 
 
+STABLE_TAG, BETA_TAG, NEWER_BETA = 'v2026.12.02.002', 'test-v2026.12.02.001', 'test-v2026.12.03.001'
+
+
 class Switching(unittest.TestCase):
+    """Beta is opt-in; once installed both stay, switching is instant, and servers stay in the chosen channel."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.base = Path(self.temp.name) / 'Client Files'
+        self.top = Path(self.temp.name)
+        self.base = self.top / 'Client Files'
         self.base.mkdir()
         (self.base / 'clan_wars_windows.pyw').write_text('', encoding='utf-8')
+        (self.base / RELEASE_FILE).write_bytes(release_file('stable', STABLE_TAG[1:]))
         self.calls = []
 
     def tearDown(self):
         self.temp.cleanup()
 
+    def add_release(self, tag):
+        channel, version = parse_tag(tag)
+        folder = self.top / 'releases' / tag
+        folder.mkdir(parents=True)
+        (folder / RELEASE_FILE).write_bytes(release_file(channel, version))
+        return folder
+
     def switch_release(self, root, needed, *, progress=None):
         self.calls.append(needed)
-        return Path(self.temp.name) / 'releases' / str(needed)
+        folder = self.add_release(needed)
+        ri.select(root, needed)
+        return folder
 
-    def test_beta_installs_the_newest_test_release(self):
-        (self.base / RELEASE_FILE).write_bytes(release_file('stable', '2026.12.02.002'))
-        folder = rc.switch(self.base, 'test', listing=lambda: NewestRelease.RELEASES,
-                           switch_release=self.switch_release)
-        self.assertEqual(self.calls, ['test-v2026.12.02.001'])
-        self.assertEqual(folder.name, 'test-v2026.12.02.001')
+    def switch(self, channel, releases=None):
+        source = (lambda: releases) if releases is not None else self.offline
+        return rc.switch(self.base, channel, listing=source, switch_release=self.switch_release)
 
-    def test_stable_asks_for_the_newest_stable(self):
-        (self.base / RELEASE_FILE).write_bytes(release_file('test', '2026.12.02.001'))
-        rc.switch(self.base, 'stable', listing=None, switch_release=self.switch_release)
-        self.assertEqual(self.calls, [ri.STABLE])
+    @staticmethod
+    def offline():
+        raise OSError('GitHub is unreachable.')
 
-    def test_back_to_a_base_install_that_already_is_that_release(self):
-        (self.base / RELEASE_FILE).write_bytes(release_file('test', '2026.12.02.001'))
-        ri.select(self.base, 'v2026.12.02.002')
-        folder = rc.switch(self.base, 'test', listing=lambda: NewestRelease.RELEASES,
-                           switch_release=self.switch_release)
+    def test_a_stable_install_has_no_beta_until_the_player_opts_in(self):
+        self.assertEqual(rc.versions_text(self.base), f'Stable {STABLE_TAG} (current) / Beta not installed')
+        folder = self.switch('stable', NewestRelease.RELEASES)
         self.assertEqual(folder, self.base.resolve())
-        self.assertEqual(self.calls, [])
-        self.assertIsNone(ri.selected(self.base))
+        self.assertEqual(self.calls, [])  # nothing from the test channel is downloaded
+        self.assertEqual(ri.selected_channel(self.base), 'stable')
 
-    def test_no_beta_release_changes_nothing(self):
-        ri.select(self.base, 'v2026.12.02.002')
-        with self.assertRaises(ValueError):
-            rc.switch(self.base, 'test', listing=lambda: listing(), switch_release=self.switch_release)
+    def test_first_beta_choice_installs_the_newest_test_release_and_remembers_it(self):
+        folder = self.switch('test', NewestRelease.RELEASES)
+        self.assertEqual(self.calls, [BETA_TAG])
+        self.assertEqual(folder.name, BETA_TAG)
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, 'test'))
+        self.assertEqual(ri.chosen_install(self.base), folder)
+        self.assertEqual(rc.versions_text(self.base), f'Stable {STABLE_TAG} (current) / Beta {BETA_TAG}')
+
+    def test_switching_between_installed_releases_downloads_nothing(self):
+        self.add_release(BETA_TAG)
+        self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
+        self.assertEqual(self.switch('stable', NewestRelease.RELEASES), self.base.resolve())
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))
+        self.assertEqual(self.switch('test', NewestRelease.RELEASES).name, BETA_TAG)
         self.assertEqual(self.calls, [])
-        self.assertEqual(ri.selected(self.base), 'v2026.12.02.002')
+
+    def test_installed_release_is_used_when_github_is_out_of_reach(self):
+        self.add_release(BETA_TAG)
+        self.assertEqual(self.switch('test').name, BETA_TAG)
+        self.assertEqual(self.switch('stable'), self.base.resolve())
+        self.assertEqual(self.calls, [])
+
+    def test_no_beta_and_no_github_changes_nothing(self):
+        ri.select(self.base, None, channel='stable')
+        for releases in (None, listing((STABLE_TAG, False, False))):
+            with self.assertRaises((OSError, ValueError)):
+                self.switch('test', releases)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))
+
+    def test_a_channel_updates_only_when_it_has_a_newer_release(self):
+        self.add_release(BETA_TAG)
+        newer = listing((STABLE_TAG, False, False), (BETA_TAG, True, False), (NEWER_BETA, True, False))
+        self.assertEqual(self.switch('test', newer).name, NEWER_BETA)
+        self.assertEqual(self.calls, [NEWER_BETA])
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+
+    def test_a_failed_download_falls_back_to_the_installed_release(self):
+        self.add_release(BETA_TAG)
+        newer = listing((NEWER_BETA, True, False))
+
+        def broken(*_args, **_kwargs):
+            raise ri.InstallError('Store unavailable.')
+        folder = rc.switch(self.base, 'test', listing=lambda: newer, switch_release=broken)
+        self.assertEqual(folder.name, BETA_TAG)
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+
+    def test_servers_move_an_install_only_within_the_chosen_channel(self):
+        beta = self.add_release(BETA_TAG)
+        ri.select(self.base, BETA_TAG, channel='test')
+        self.assertEqual(rc.chosen(beta), 'test')
+        self.assertFalse(rc.follows(beta, ri.STABLE))  # a stable server never flips Beta
+        self.assertFalse(rc.follows(beta, STABLE_TAG))
+        self.assertTrue(rc.follows(beta, NEWER_BETA))
+        ri.select(self.base, None, channel='stable')
+        self.assertFalse(rc.follows(self.base, NEWER_BETA))  # a test server never flips Stable
+        self.assertTrue(rc.follows(self.base, ri.STABLE))
+
+    def test_without_a_saved_choice_the_running_release_is_the_channel(self):
+        beta = self.add_release(BETA_TAG)
+        self.assertEqual(rc.chosen(beta), 'test')
+        self.assertEqual(rc.chosen(self.base), 'stable')
+        self.assertIsNone(rc.chosen(self.top))  # an unreleased build follows any server
+        self.assertTrue(rc.follows(self.top, NEWER_BETA))
+
+    def test_picking_a_release_keeps_the_chosen_channel(self):
+        ri.select(self.base, BETA_TAG, channel='test')
+        ri.select(self.base, NEWER_BETA)  # a server offer within the channel
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (NEWER_BETA, 'test'))
+        ri.select(self.base, None)
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+        self.assertIsNone(json.loads((self.top / ri.SELECTION).read_text(encoding='utf-8'))['tag'])
+        ri.select(self.base, None, channel=None)
+        self.assertFalse((self.top / ri.SELECTION).exists())
+        with self.assertRaises(ri.InstallError):
+            ri.select(self.base, None, channel='nightly')
+
+    def test_a_selection_from_an_older_starter_still_reads(self):
+        (self.top / ri.SELECTION).write_text(json.dumps({'format': 1, 'tag': BETA_TAG}), encoding='utf-8')
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, None))
+
+
+class ServerOffers(unittest.TestCase):
+    """A connected server's release is offered only within the chosen channel (#154)."""
+
+    def offer(self, chosen, announced):
+        from unittest.mock import Mock, patch
+        from desktop_launcher import Desktop
+        running = {'channel': 'test', 'version': '2026.12.02.001', 'client': BETA_TAG}
+        app = Mock(map_sync=None, room=None, current_panel='lobbies')
+        with patch('code_sets.running_release', return_value=running),                 patch('release_channel.chosen', return_value=chosen):
+            Desktop.set_capabilities(app, {'release': announced})
+        return app
+
+    def test_a_stable_server_never_flips_a_beta_starter(self):
+        app = self.offer('test', {'channel': 'stable', 'version': '2026.12.02.002', 'client': STABLE_TAG})
+        self.assertIsNone(app.release_needed)
+        app.root.after.assert_not_called()
+        self.assertIn('This server is on Stable; this Starter is on Beta.', app.status.set.call_args.args[0])
+
+    def test_a_newer_beta_server_is_still_offered_to_a_beta_starter(self):
+        app = self.offer('test', {'channel': 'test', 'version': '2026.12.03.001', 'client': NEWER_BETA})
+        self.assertEqual(app.release_needed, NEWER_BETA)
+        app.root.after.assert_called_once()
 
 
 class ReleaseChannelSetting(unittest.TestCase):
