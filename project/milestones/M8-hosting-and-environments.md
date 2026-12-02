@@ -18,6 +18,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 
 ## Issues
 
+- [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
 - [ ] #220 Linux Starter packaging in the repo, so any release can build it (host + client) - Panda; paired with T3BackEndServer#320
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
@@ -72,3 +73,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: #220 opened and assigned to Panda: the Phoenix Rising Linux Starter builder and its inputs go into this repo so any release can build it (paired with T3BackEndServer#320). Needed to test the #218 Proton fix on test-v2026.12.02.008.
 - 2026-12-02: #154: Stable/Beta Settings now finds the newest intact install in the chosen channel when the newest local copy is damaged and GitHub or repair is unavailable. A stale release listing keeps the newer intact local copy. Published Dev .005 and .007 reproduced the fallback failure. On test 4e5dad9, 591 Windows Starter cases ran with 17 skips, 47 Direct Hosting cases and 51 Ubuntu headless release cases passed, and 19 paired contracts were verified. A Windows player switch and restart on the updated Dev build are pending.
 - 2026-12-02: #220: Build the versioned Linux .run from the verified Windows ZIP and pinned Linux Python/Tk runtime. Native startup uses the selected release environment and Linux player profile. Cross-version installs still require a Linux download. The Dev .008 installer verified on Ubuntu. Real Steam/Proton gameplay remains pending.
+- 2026-12-02: #228 filed (high): the stable game slot is keyed by the release folder, so every release or channel switch makes a new game-install slot and exe path (22 slots on DeadManWalking's PC); regression of #6 since the versioned releases. Paired with backend #327.
