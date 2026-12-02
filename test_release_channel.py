@@ -26,7 +26,7 @@ def listing(*releases):
 class ChannelChoice(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name) / 'Client Files'
+        self.root = Path(self.temp.name).resolve() / 'Client Files'
         self.root.mkdir()
 
     def tearDown(self):
@@ -133,7 +133,7 @@ class Switching(unittest.TestCase):
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.top = Path(self.temp.name)
+        self.top = Path(self.temp.name).resolve()  # CI temp folders can be 8.3 short names
         self.base = self.top / 'Client Files'
         self.base.mkdir()
         (self.base / 'clan_wars_windows.pyw').write_text('', encoding='utf-8')
