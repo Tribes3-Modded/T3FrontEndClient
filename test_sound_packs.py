@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -149,8 +150,9 @@ class SyncTest(unittest.TestCase):
 
     def sync(self, sound_set='T2', **kwargs):
         options = dict(opener=self.store.open, emit=self.lines.append, workers=2)
+        cache = kwargs.pop('cache', self.cache)
         options.update(kwargs)
-        return SoundPackSync(STORE, self.cache, **options).sync(sound_set)
+        return SoundPackSync(STORE, cache, **options).sync(sound_set)
 
     def test_installs_verified_packs_once_per_version(self):
         self.assertEqual(self.sync(), {'T2-ENV': VERSION, 'T2-MUS': VERSION})
@@ -225,10 +227,55 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(versions, {'T2-MUS': VERSION})
         self.assertTrue(all('/T2/ENV/' not in row['path'] for row, _ in rows))
 
-    def test_receipts_are_per_channel(self):
+    def test_each_channel_stages_only_what_its_own_index_selected(self):
         self.sync()
         production = SoundPackCache(self.workspace, 'production')
         self.assertEqual(stage_rows(production), ([], {}))
+
+    def test_stable_reuses_a_manifest_verified_on_test(self):
+        self.sync()
+        self.store.requests.clear()
+        production = SoundPackCache(self.workspace, 'production')
+        self.assertEqual(self.sync(cache=production), {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+        self.assertEqual(self.store.requests, ['index/production.json'])  # no manifest, no files
+        self.assertEqual([line.split('|')[0] for line in self.lines[-2:]], ['SOUND_PACK_REUSED'] * 2)
+        self.assertEqual(stage_rows(production)[1], {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+
+    def test_a_different_version_on_each_channel_stays_separate(self):
+        self.sync()
+        production = SoundPackCache(self.workspace, 'production')
+        self.sync(cache=production)
+        beta = '2026.12.02.001'
+        self.store.pack('T2-ENV', beta, channels=('test',), extra=b'-beta')
+        self.store.requests.clear()
+        self.assertEqual(self.sync()['T2-ENV'], beta)
+        self.assertEqual(len(self.store.file_requests()), 1)
+        self.assertEqual(self.sync(cache=production)['T2-ENV'], VERSION)
+        self.assertEqual(stage_rows(self.cache)[1]['T2-ENV'], beta)
+        self.assertEqual(stage_rows(production)[1]['T2-ENV'], VERSION)
+        beta_rows = {row['sha256'] for row, _ in stage_rows(self.cache)[0]}
+        stable_rows = {row['sha256'] for row, _ in stage_rows(production)[0]}
+        self.assertNotEqual(beta_rows, stable_rows)
+
+    def test_per_channel_receipts_from_older_starters_still_count(self):
+        self.sync()
+        shutil.rmtree(self.cache.root / 'verified')  # what a Starter before manifest-keyed receipts left
+        self.assertEqual(stage_rows(self.cache)[1], {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+        self.assertEqual(len(list((self.cache.root / 'verified').glob('*.json'))), 2)  # migrated on first read
+        shutil.rmtree(self.cache.root / 'verified')
+        self.store.requests.clear()
+        self.sync()
+        self.sync(cache=SoundPackCache(self.workspace, 'production'))
+        self.assertEqual(self.store.file_requests(), [])
+        self.assertFalse(any(key.startswith('soundpacks/') for key in self.store.requests))
+
+    def test_a_receipt_never_vouches_for_a_changed_manifest(self):
+        self.sync()
+        item = self.cache.selection('T2-ENV')
+        manifest = self.cache._manifest_path(item['manifestSha256'])
+        manifest.write_bytes(manifest.read_bytes() + b' ')
+        self.assertIsNone(self.cache.installed('T2-ENV'))
+        self.assertEqual(stage_rows(SoundPackCache(self.workspace, 'production'))[1], {})
 
 
 class MapSyncFallbackTest(unittest.TestCase):
