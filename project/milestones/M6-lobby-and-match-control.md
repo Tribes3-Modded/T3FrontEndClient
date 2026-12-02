@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-11-30
+- Updated: 2026-12-01
 - Target: not set
 - Repos: client, backend
 
@@ -15,6 +15,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
 
 - [ ] #156 Restore the Armor tab across Starter servers
 
@@ -43,3 +45,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-11-30: PR #176 compares the remembered library folder by file identity in the picker test. The Windows Actions runner reported the same folder under short and long path spellings.
 - 2026-11-30: On issue-16-weapon-picker, added Windows Direct Starter skin selection and verified companion pack staging under the owned match launch. The Windows suite and a loopback Katabatic qualification passed. Independent review, signed Starter delivery, and community-match validation remain pending.
 - 2026-11-30: PR #176 verifies the expanded ten-finish companion library and retains compatibility with the first eight-finish edition. Both real packs staged and cleaned up. Local Windows match testing passed and signed release remains pending.
+- 2026-11-30: Reconciled PR #177 with the current test branch. Windows Direct and Ubuntu Starter retain the weapon picker wiring and coordinator armor previews. GameServer01 verification remains pending.
+- 2026-12-01: Frontend #186 shows the wait-for-all rule in the dedicated Lobby mutators window with server capability and leader gating. The window preserves saved rule sets and groups the existing controls. Native multiplayer verification remains pending.

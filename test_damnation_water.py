@@ -301,6 +301,44 @@ class DamnationWaterContactTests(unittest.TestCase):
         assert(last.sound=='legacy' and last.volume==0.5 and last.pitch==1)
         ''')
 
+    def test_cooked_splash_registers_only_its_loose_community_asset(self):
+        root = Path(__file__).parent / 'lua'
+        client = (root / 'client.lua').read_text(encoding='utf-8')
+        register = client[client.index('local function load_community_asset'):
+                          client.index('local function scope()')]
+        liquid = (root / 'damnation_water.lua').read_text(encoding='utf-8')
+        loader = liquid[liquid.index('local function asset_loader'):liquid.index('local function spatial_audio')]
+        self.lua.execute(register+loader+r'''
+        local path='/Game/Community/SoundPacks/T2/ENV/Splash.Splash'
+        local missing='/Game/Community/SoundPacks/T2/ENV/Missing.Missing'
+        local retail='/Game/Audio/Water.Water'
+        local kind='/Script/Engine.SoundBase'
+        local class={}
+        local sound={IsA=function(_,expected) return expected==class end}
+        local scans,misses={},{}
+        function valid(o) return type(o)=='table' end
+        function signature() end
+        function StaticFindObject(name) if name==kind then return class end end
+        function LoadAsset(name)
+            if name==path and #scans>0 then return sound end
+            return nil,false
+        end
+        function loaded()
+            return {GetAssetRegistry=function()
+                return {ScanFilesSynchronous=function(_,files,force)
+                    assert(#files==1 and force==false)
+                    scans[#scans+1]=files[1]
+                end}
+            end}
+        end
+        local load=asset_loader(valid,function(line) misses[#misses+1]=line end,load_community_asset)
+        assert(load(path,kind)==sound and load(path,kind)==sound)
+        assert(#scans==1 and scans[1]=='/Game/Community/SoundPacks/T2/ENV/Splash.uasset')
+        assert(load(missing,kind)==nil and load(missing,kind)==nil)
+        assert(#scans==2 and scans[2]=='/Game/Community/SoundPacks/T2/ENV/Missing.uasset')
+        assert(load(retail,kind)==nil and #scans==2 and #misses==2)
+        ''')
+
     def test_lava_has_no_implicit_water_or_t2_cues_and_keeps_authored_sounds(self):
         self.lua.execute('''
             local _,_,surface,profiles,_,pick=assert(loadfile(liquid_runtime))()

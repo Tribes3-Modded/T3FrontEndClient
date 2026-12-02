@@ -18,8 +18,12 @@ Client changes reach players only through reviewed, explained commits and verifi
 ## Issues
 
 - [ ] #121 Starter r95 regression: features from unmerged branches missing (skins, Phoenix artwork, map queue, lobby codes, Steam lookup, retail import, armor viewer)
+- [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
 
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M0.
 - 2026-11-29: Re-applied client workflow and hook setup lost in the Nov 25 rollback on dev/aoakeley (PR #138): milestone/commit-explanation structure, LF hook scripts, and branch-only commit checks. Logged so the M0 tracker check passes; no runtime code change.
+- 2026-11-29: Tracking only, no change: dev/aoakeley's earlier M0 commits reached main and test in #138's squash merge (499d26a), so their original hashes still show on the branch. Recorded so the milestone check passes for PR #155.
+- 2026-11-29: Flow rules from T3BackEndServer#177 adopted (dev/aoakeley): AGENTS.md replaces 'Main is protected' and topic-branch deletion with 'Shared branches are protected' (dev -> test -> production -> main), 'Releases' and 'Branches are never deleted', text identical in all four repos; merge with merge commits, not squash; deploy-game-server skill and pointers updated. Rule tests pass.
+- 2026-11-29: Added #159 (Phoenix Rising icon set for the Starter, host and Map Tool builds; ships with the full Starter release #151). Tracking only.

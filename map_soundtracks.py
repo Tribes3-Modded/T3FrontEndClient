@@ -1,13 +1,12 @@
-"""Play optional map soundtracks through the Windows media player."""
-from base64 import b64encode
+"""Play optional map soundtracks through the native Windows media API."""
 from contextlib import contextmanager
 import ctypes
 from hashlib import sha256
-import json
 import os
 from pathlib import Path
-import subprocess
+import re
 import threading
+import time
 
 
 # Content addresses from the verified signed r94 Direct release. Audio is stored outside Git.
@@ -157,7 +156,6 @@ def fetch_track(fetch, chunks, expected):
 
 def download_tracks(root, run, workspace, routes, pending, stop):
     from starter_update import DIRECT_CHANNEL, atomic_write, fetcher, inside
-    import time
 
     try:
         cache = inside(workspace, 'soundtrack-cache')
@@ -196,9 +194,125 @@ def download_tracks(root, run, workspace, routes, pending, stop):
             retry[name] = time.monotonic() + 15
 
 
+class _SoundtrackDevice:
+    def __init__(self):
+        winmm = ctypes.WinDLL('winmm')
+        self.send = winmm.mciSendStringW
+        self.send.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p)
+        self.send.restype = ctypes.c_uint32
+        self.alias = f'phoenix_soundtrack_{id(self):x}'
+        self.opened = False
+
+    def command(self, command):
+        result = ctypes.create_unicode_buffer(128)
+        error = self.send(command, result, len(result), None)
+        if error:
+            raise OSError(f'Windows media command failed ({error}).')
+        return result.value
+
+    def open(self, path):
+        self.command(f'open "{path}" type mpegvideo alias {self.alias}')
+        self.opened = True
+
+    def close(self):
+        if self.opened:
+            self.command(f'close {self.alias}')
+            self.opened = False
+
+    def volume(self, gain):
+        self.command(f'setaudio {self.alias} volume to {gain}')
+
+    def play(self):
+        self.command(f'play {self.alias}')
+
+    def pause(self):
+        self.command(f'pause {self.alias}')
+
+    def finished(self):
+        return self.command(f'status {self.alias} mode') == 'stopped'
+
+
+def _soundtrack_request(path, now, routes):
+    try:
+        with path.open('r', encoding='ascii') as stream:
+            data = stream.read(64)
+            observed = os.fstat(stream.fileno()).st_mtime
+    except (OSError, ValueError):
+        return '', 0, False
+    match = re.fullmatch(r'([A-Za-z][A-Za-z0-9_]{0,39}) ([0-9]{1,4}) ([01])', data)
+    if match is not None and 0 <= now - int(observed) <= 4:
+        route, gain, playing = match.groups()
+        if route in routes and int(gain) <= 1000:
+            return route, int(gain), playing == '1'
+    return '', 0, False
+
+
+def _play_soundtracks(run, routes, stop, device):
+    request = run / 'map-soundtrack-request'
+    ready = run / 'map-soundtrack-ready'
+    current, index, ready_at = '', 0, None
+    playing, failed, volume = False, False, None
+
+    def clear_ready():
+        try:
+            ready.unlink(missing_ok=True)
+        except OSError:
+            pass  # Lua also expires the last readiness heartbeat.
+
+    try:
+        while not stop.is_set():
+            now = int(time.time())
+            target, gain, should_play = _soundtrack_request(request, now, routes)
+            try:
+                if target != current:
+                    device.close()
+                    clear_ready()
+                    current, index, ready_at = target, 0, None
+                    playing, failed, volume = False, False, None
+                if current and not failed:
+                    tracks = routes[current]
+                    if playing and device.finished():
+                        device.close()
+                        index = (index + 1) % len(tracks)
+                        playing, volume = False, None
+                    if not device.opened and tracks[index].is_file():
+                        device.open(tracks[index])
+                    if device.opened:
+                        if gain != volume:
+                            device.volume(gain)
+                            volume = gain
+                        if should_play != playing:
+                            (device.play if should_play else device.pause)()
+                            playing = should_play
+                        if now != ready_at:
+                            try:
+                                ready.write_text(f'{current} {now}', encoding='ascii')
+                                ready_at = now
+                            except OSError:
+                                pass  # Retry on the next poll.
+                    else:
+                        clear_ready()
+                        ready_at = None
+            except OSError:
+                failed = True
+                clear_ready()
+                current = target
+                try:
+                    device.close()
+                except OSError:
+                    pass
+            stop.wait(0.125)
+    finally:
+        clear_ready()
+        try:
+            device.close()
+        except OSError:
+            pass
+
+
 @contextmanager
 def soundtrack_player(root, run, package, *, enabled, workspace=None):
-    """Return available soundtrack routes while an owned media helper is available."""
+    """Return available routes while the match owns a native playback worker."""
     if not enabled or sys_platform_unsupported():
         yield ()
         return
@@ -216,137 +330,32 @@ def soundtrack_player(root, run, package, *, enabled, workspace=None):
     remote = {track: run / 'map-soundtrack-tracks' / track
               for tracks in routes.values() for track in tracks if track not in local}
     paths = local | remote
-    available = {name: [str(paths[track]) for track in tracks] for name, tracks in routes.items()}
     if remote:
         (run / 'map-soundtrack-tracks').mkdir()
-    config = run / 'map-soundtrack.json'
-    config.write_text(json.dumps(available), encoding='ascii')
-    quote = lambda value: "'" + str(value).replace("'", "''") + "'"
-    command = '$session=' + quote(run) + '\n$parentId=' + str(os.getpid()) + '\n' + _PLAYER
-    executable = (Path(os.environ.get('SystemRoot', r'C:\Windows'))
-                  / 'System32/WindowsPowerShell/v1.0/powershell.exe')
     try:
-        process = subprocess.Popen(
-            [str(executable), '-NoLogo', '-NoProfile', '-NonInteractive', '-Sta',
-             '-EncodedCommand', b64encode(command.encode('utf-16-le')).decode('ascii')],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-    except OSError:
+        device = _SoundtrackDevice()
+    except (OSError, AttributeError):
         yield ()
         return
     stop = threading.Event()
+    player = threading.Thread(target=_play_soundtracks, daemon=True,
+                              args=(run, {name: [paths[track] for track in tracks]
+                                          for name, tracks in routes.items()}, stop, device))
     downloader = None
     if remote:
         downloader = threading.Thread(target=download_tracks, daemon=True,
                                       args=(root, run, workspace, routes, remote, stop))
-        downloader.start()
+    player.start()
     try:
-        yield tuple(available)
+        if downloader is not None:
+            downloader.start()
+        yield tuple(routes)
     finally:
         stop.set()
-        try:
-            (run / 'map-soundtrack-stop').touch()
-            process.wait(timeout=2)
-        except (OSError, subprocess.TimeoutExpired):
-            process.kill()
-            process.wait(timeout=2)
-        if downloader is not None:
+        player.join(timeout=2)
+        if downloader is not None and downloader.ident is not None:
             downloader.join(timeout=1)
 
 
 def sys_platform_unsupported():
     return os.name != 'nt' or hasattr(ctypes.WinDLL('ntdll'), 'wine_get_version')
-
-
-_PLAYER = r"""
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName PresentationCore
-$config = Get-Content -LiteralPath (Join-Path $session 'map-soundtrack.json') -Raw | ConvertFrom-Json
-$request = Join-Path $session 'map-soundtrack-request'
-$ready = Join-Path $session 'map-soundtrack-ready'
-$stop = Join-Path $session 'map-soundtrack-stop'
-$parent = Get-Process -Id $parentId
-$dispatcher = [Windows.Threading.Dispatcher]::CurrentDispatcher
-$player = New-Object Windows.Media.MediaPlayer
-$player.Volume = 0
-$current = ''
-$index = 0
-$readyAt = 0
-$openedAt = 0
-$failed = $false
-$playing = $false
-$opened = $false
-try {
-    while (!$parent.HasExited -and ![IO.File]::Exists($stop)) {
-        $dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::Background)
-        $target = ''
-        $gain = 0
-        $shouldPlay = $false
-        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        try {
-            if ($now - ([DateTimeOffset][IO.File]::GetLastWriteTimeUtc($request)).ToUnixTimeSeconds() -le 4) {
-                $data = [IO.File]::ReadAllText($request)
-                if ($data -match '^([A-Za-z][A-Za-z0-9_]{0,39}) ([0-9]{1,4}) ([01])$') {
-                    $entry = $config.PSObject.Properties[$Matches[1]]
-                    if ($entry -and [int]$Matches[2] -le 1000) {
-                        $target = $entry.Name
-                        $tracks = @($entry.Value)
-                        $gain = [int]$Matches[2]
-                        $shouldPlay = $Matches[3] -eq '1'
-                    }
-                }
-            }
-        } catch [IO.IOException] {
-            Start-Sleep -Milliseconds 125
-            continue
-        }
-        if ($target -ne $current) {
-            $player.Close()
-            $playing = $false
-            $failed = $false
-            $readyAt = 0
-            $current = $target
-            $index = 0
-            $opened = $false
-            [IO.File]::Delete($ready)
-        }
-        if ($current -and !$opened -and [IO.File]::Exists($tracks[$index])) {
-            $player.Open([uri]$tracks[$index])
-            $openedAt = $now
-            $opened = $true
-        }
-        if ($current -and $opened -and !$failed) {
-            if ($player.HasAudio -and $player.NaturalDuration.HasTimeSpan) {
-                if ($now -ne $readyAt) {
-                    try {
-                        [IO.File]::WriteAllText($ready, "$current $now")
-                        $readyAt = $now
-                    } catch [IO.IOException] {}
-                }
-                $player.Volume = $gain / 1000.0
-                if ($shouldPlay -and !$playing) {
-                    $player.Play()
-                    $playing = $true
-                } elseif (!$shouldPlay -and $playing) {
-                    $player.Pause()
-                    $playing = $false
-                }
-                if ($playing -and $player.Position -ge $player.NaturalDuration.TimeSpan) {
-                    $index = ($index + 1) % $tracks.Count
-                    $player.Close()
-                    $playing = $false
-                    $opened = $false
-                }
-            } elseif ($now - $openedAt -ge 4) {
-                $failed = $true
-                [IO.File]::Delete($ready)
-            }
-        }
-        Start-Sleep -Milliseconds 125
-    }
-} finally {
-    $player.Close()
-    [IO.File]::Delete($ready)
-}
-"""

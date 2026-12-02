@@ -31,7 +31,7 @@ from community_transport import (
 )
 from community_maps import BY_ID, options, read_options, LEGACY_MAPS
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from map_sync_contract import CATALOG_VERSION, SESSION_VERSION, valid_sha
+from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
 
 def normalize_lobby_code(value):
@@ -282,6 +282,17 @@ class PhoenixBackdrop:
 
 
 def starter_version(package=ROOT):
+    # A versioned release names itself by its release (T3BackEndServer#190): test releases are the dev
+    # pre-releases on GitHub, so players see which environment this Starter belongs to.
+    try:
+        from code_sets import running_release
+        release = running_release(package)
+    except ImportError:
+        release = None
+    if release is not None:  # short enough for the sidebar (#170): about 29 characters show
+        if release['channel'] == 'test':
+            return f'Dev build {release["version"]}'
+        return f'Release {release["version"]}'
     try:
         manifest = json.loads((package / 'package-manifest.json').read_bytes())
         if isinstance(manifest, dict):
@@ -401,6 +412,8 @@ class Desktop:
         self.code = tk.StringVar()
         self.map_name = tk.StringVar(value='Stonehenge')
         self.status = tk.StringVar(value='Checking community service…')
+        self.release_progress = tk.Label(root, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
+                                         anchor='w', justify='left', wraplength=760, padx=20, pady=8)
         self.room_heading = tk.StringVar(value='Not in a lobby')
         self.phase = tk.StringVar(value='Create a lobby or enter a code.')
         self.preparation = tk.StringVar(value='')
@@ -409,6 +422,7 @@ class Desktop:
         self.allow_spectators = tk.BooleanVar(value=True)
         self.flag_indicators = tk.BooleanVar(value=False)
         self.fall_damage = tk.BooleanVar(value=False)
+        self.wait_for_all_players = tk.BooleanVar(value=False)
         self.allow_bots = tk.BooleanVar(value=False)
         self.bot_count = tk.StringVar(value='2')
         self.retail_capture_point = tk.BooleanVar(value=True)
@@ -454,7 +468,10 @@ class Desktop:
             from server_access import show_setup
             self.access_button = self.button(side, 'Set up server access', lambda: show_setup(self, server_access), False)
             self.access_button.pack(fill='x', padx=18, pady=(20, 0))
-        self.label(side, starter_version(), 10, color=MUTED, bg='#0d1927').pack(side='bottom', anchor='w', padx=26, pady=24)
+        version_label = self.label(side, starter_version(), 10, color=MUTED, bg='#0d1927')
+        version_label.configure(padx=0, borderwidth=0, highlightthickness=0, justify='left')
+        version_label.pack(side='bottom', fill='x', padx=18, pady=24)
+        version_label.bind('<Configure>', lambda event: version_label.configure(wraplength=event.width))
         tk.Label(side,textvariable=self.preparation,bg='#0d1927',fg=MUTED,font=('Segoe UI',10),
                  anchor='w',justify='left',wraplength=175).pack(side='bottom',anchor='w',padx=26,pady=(0,12))
         if self.map_sync is not None:
@@ -477,8 +494,6 @@ class Desktop:
         self.backdrop.canvas(self.hero, self.hero_scene)
         self.lobby_layout = None
         self.entry_open = True
-        self.advanced_open = False
-        self.stacked_lobby_fields = None
         self.room_action_layout = None
         self.room_action_spacer = None
         self.play_strip = tk.Frame(main, bg=PANEL, padx=10, pady=5)
@@ -536,8 +551,8 @@ class Desktop:
         self.match_fields = fields = tk.Frame(card, bg=PANEL)
         fields.pack(fill='x', pady=(0, 5))
         fields.columnconfigure(0, weight=2)
-        fields.columnconfigure((1, 2), weight=1)
-        self.map_field = maprow = tk.Frame(fields, bg=PANEL)
+        fields.columnconfigure(1, weight=1)
+        maprow = tk.Frame(fields, bg=PANEL)
         maprow.grid(row=0, column=0, sticky='ew', padx=(0, 10))
         self.label(maprow, 'MAP', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.map_options=sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
@@ -547,18 +562,10 @@ class Desktop:
         self.rule_heading = tk.Frame(card, bg=PANEL)
         self.rule_heading.pack(fill='x', pady=(0, 5))
         self.rule_heading.columnconfigure(1, weight=1)
-        self.advanced_button = self.button(self.rule_heading, 'Advanced rules ▸',
-                                           self.toggle_advanced_rules, False)
-        self.advanced_button.configure(pady=3)
-        self.advanced_button.grid(row=0, column=0, sticky='w')
-        self.advanced_button.grid_remove()
-        self.rules_row = tk.Frame(card, bg=PANEL)
-        self.rules_row.columnconfigure((0, 1, 2), weight=1)
-        self.spectator_toggle=tk.Checkbutton(self.rules_row,text='Allow spectators',variable=self.allow_spectators,
-            command=self.toggle_spectators,bg=PANEL,fg=TEXT,selectcolor='#20374a',activebackground=PANEL,
-            activeforeground=TEXT,font=('Segoe UI',9))
-        self.spectator_toggle.grid(row=1, column=0, sticky='w')
-        self.spectator_toggle.grid_remove()
+        self.mutators_button = self.button(self.rule_heading, 'Lobby mutators…', self.open_mutators, False)
+        self.mutators_button.configure(pady=3)
+        self.mutators_button.grid(row=0, column=0, sticky='w')
+        self.mutators_button.grid_remove()
         self.side_row = tk.Frame(fields, bg=PANEL)
         self.side_row.grid(row=0, column=1, sticky='ew', padx=(0, 10))
         self.label(self.side_row, 'PHOENIX STARTING SIDE', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
@@ -573,73 +580,7 @@ class Desktop:
         self.side_summary.grid(row=0, column=1, sticky='e')
         roster_frame = self.roster_frame = tk.Frame(card,bg=PANEL)
         roster_frame.pack(fill='both', expand=True, pady=(4, 0))
-        check_style = dict(bg=PANEL,fg=TEXT,selectcolor='#20374a',activebackground=PANEL,
-                           activeforeground=TEXT,font=('Segoe UI',9))
-        self.flag_toggle = tk.Checkbutton(self.rules_row,text='Flag indicators',variable=self.flag_indicators,
-            command=lambda:self.call_action('rules',flagIndicators=self.flag_indicators.get()),**check_style)
-        self.flag_toggle.grid(row=0, column=0, sticky='w')
-        self.fall_toggle = tk.Checkbutton(self.rules_row, text='Fall damage', variable=self.fall_damage,
-            command=lambda: self.call_action('rules', fallDamage=self.fall_damage.get()), **check_style)
-        self.fall_toggle.grid(row=0, column=1, sticky='w')
-        self.fall_toggle.grid_remove()
-        bots = tk.Frame(self.rules_row, bg=PANEL)
-        bots.grid(row=0, column=2, sticky='w')
-        self.bot_toggle = tk.Checkbutton(bots,text='Allow bots',variable=self.allow_bots,
-            command=self.change_bots,**check_style)
-        self.bot_toggle.pack(side='left')
-        self.bot_spinner = ttk.Spinbox(bots,from_=1,to=MAX_LOBBY_BOTS,textvariable=self.bot_count,
-                                       width=3,state='disabled',command=self.change_bots)
-        self.bot_spinner.pack(side='left',padx=(2,10))
-        self.capture_toggle = tk.Checkbutton(self.rules_row,text='Retail capture point',variable=self.retail_capture_point,
-            command=lambda:self.call_action('rules',retailCapturePoint=self.retail_capture_point.get()),**check_style)
-        self.capture_toggle.grid(row=1, column=1, columnspan=2, sticky='w')
-        self.room_locked = tk.BooleanVar(value=False)
-        self.room_lock_toggle = tk.Checkbutton(self.rules_row, text='Lock lobby after start', variable=self.room_locked,
-            command=lambda: self.call_action('rules', locked=self.room_locked.get()), **check_style)
-        self.room_lock_toggle.grid(row=2, column=0, columnspan=3, sticky='w')
-        self.room_lock_toggle.grid_remove()
-        self.weather_row = tk.Frame(self.rules_row, bg=PANEL)
-        self.weather_row.grid(row=3, column=0, columnspan=3, sticky='w')
-        self.label(self.weather_row, 'Weather', 9, bg=PANEL).pack(side='left', padx=(4, 6))
-        self.weather_choice = ttk.Combobox(self.weather_row, width=16, state='disabled')
-        self.weather_choice.pack(side='left')
-        self.weather_choice.bind('<<ComboboxSelected>>', self.change_weather)
-        self.rule_presets = ttk.Menubutton(self.weather_row, text='Rule sets')
-        menu = tk.Menu(self.rule_presets, tearoff=False)
-        menu.add_command(label='Save rule set…', command=self.save_rule_preset)
-        menu.add_command(label='Load rule set…', command=self.load_rule_preset)
-        self.rule_presets.configure(menu=menu)
-        self.rule_presets.pack(side='left', padx=(8, 0))
-        self.weather_row.grid_remove()
-        # Boundary mutators (#97): a mode choice plus a dialog with every setting.
-        self.boundary_row = tk.Frame(self.rules_row, bg=PANEL)
-        self.boundary_row.grid(row=4, column=0, columnspan=3, sticky='w', pady=(2, 0))
-        self.label(self.boundary_row, 'Boundary', 9, bg=PANEL).pack(side='left', padx=(4, 6))
-        self.boundary_choice = ttk.Combobox(self.boundary_row, width=34, state='disabled')
-        self.boundary_choice.pack(side='left')
-        self.boundary_choice.bind('<<ComboboxSelected>>', self.change_boundary)
-        self.boundary_settings = ttk.Button(self.boundary_row, text='Boundary settings…',
-                                            command=self.open_boundary_settings, state='disabled')
-        self.boundary_settings.pack(side='left', padx=(8, 0))
-        self.boundary_text = tk.StringVar(value='')
-        tk.Label(self.boundary_row, textvariable=self.boundary_text, bg=PANEL, fg=MUTED,
-                 font=('Segoe UI', 8)).pack(side='left', padx=(8, 0))
-        self.boundary_row.grid_remove()
-        self.limits_row = tk.Frame(fields, bg=PANEL)
-        self.limits_row.grid(row=0, column=2, sticky='ew')
-        self.limits_row.columnconfigure((0, 1), weight=1, uniform='limits')
-        self.label(self.limits_row, 'SCORE LIMIT (CAPS)', 9, color=ACCENT, bg=PANEL).grid(row=0, column=0, sticky='w', pady=(0, 3))
-        self.score_limit = ttk.Combobox(self.limits_row,
-            values=('Map default', 'Unlimited', *(str(value) for value in range(1, MAX_SCORE_LIMIT + 1))),
-            width=9, state='disabled')
-        self.score_limit.grid(row=1, column=0, sticky='ew', padx=(0, 10))
-        self.label(self.limits_row, 'TIME LIMIT (MIN)', 9, color=ACCENT, bg=PANEL).grid(row=0, column=1, sticky='w', pady=(0, 3))
-        self.match_minutes = ttk.Combobox(self.limits_row,
-            values=('Map default', *(str(value) for value in range(1, MAX_MATCH_MINUTES + 1))),
-            width=9, state='disabled')
-        self.match_minutes.grid(row=1, column=1, sticky='ew')
-        for control in (self.score_limit, self.match_minutes):
-            control.bind('<<ComboboxSelected>>', self.change_match_limits)
+        self.build_mutators_window()
         self.rosters = {}
         self.roster_labels = {}
         self.roster_players = {}
@@ -781,6 +722,124 @@ class Desktop:
         self.refresh_handle=root.after(2000,self.refresh)
         self.live_refresh_handle=root.after(3000,self.live_tick)
 
+    def build_mutators_window(self):
+        window = self.mutators_window = tk.Toplevel(self.root, bg=BG, padx=22, pady=18)
+        window.withdraw()
+        window.title('Lobby mutators')
+        window.transient(self.root)
+        window.resizable(False, False)
+        window.protocol('WM_DELETE_WINDOW', self.close_mutators)
+        window.bind('<Escape>', lambda _event: self.close_mutators())
+
+        header = tk.Frame(window, bg=BG)
+        header.pack(fill='x', pady=(0, 14))
+        self.label(header, 'Lobby mutators', 23, True).pack(side='left')
+        self.rule_presets = ttk.Menubutton(header, text='Rule sets', style='Skin.TMenubutton')
+        menu = tk.Menu(self.rule_presets, tearoff=False)
+        menu.add_command(label='Save rule set…', command=self.save_rule_preset)
+        menu.add_command(label='Load rule set…', command=self.load_rule_preset)
+        self.rule_presets.configure(menu=menu)
+        self.rule_presets.pack(side='right', anchor='n', pady=(4, 0))
+
+        cards = tk.Frame(window, bg=BG)
+        cards.pack(fill='x')
+        cards.columnconfigure((0, 1), weight=1, uniform='mutators')
+
+        def section(title, row, column):
+            card = tk.Frame(cards, bg=PANEL, padx=14, pady=12)
+            card.grid(row=row, column=column, sticky='nsew', padx=(0, 5) if column == 0 else (5, 0),
+                      pady=(0, 10))
+            card.columnconfigure(0, weight=1)
+            self.label(card, title, 13, True, color=ACCENT, bg=PANEL).grid(row=0, column=0, sticky='w', pady=(0, 8))
+            return card
+
+        def checkbox(parent, row, text, variable, command):
+            widget = tk.Checkbutton(parent, text=text, variable=variable, command=command,
+                                    bg=PANEL, fg=TEXT, disabledforeground=MUTED, selectcolor='#20374a',
+                                    activebackground=PANEL, activeforeground=TEXT, highlightbackground=PANEL,
+                                    highlightcolor=ACCENT, font=('Segoe UI', 10))
+            widget.grid(row=row, column=0, sticky='w', pady=1)
+            return widget
+
+        access = section('Lobby access', 0, 0)
+        self.spectator_toggle = checkbox(access, 1, 'Allow spectators', self.allow_spectators, self.toggle_spectators)
+        self.room_locked = tk.BooleanVar(value=False)
+        self.room_lock_toggle = checkbox(access, 2, 'Lock lobby after start', self.room_locked,
+                                        lambda: self.call_action('rules', locked=self.room_locked.get()))
+
+        match = section('Match start and limits', 0, 1)
+        self.wait_for_all_toggle = checkbox(match, 1, 'Wait for all players to load', self.wait_for_all_players,
+                                           lambda: self.call_action('rules', waitForAllPlayers=self.wait_for_all_players.get()))
+        self.limits_row = tk.Frame(match, bg=PANEL)
+        self.limits_row.grid(row=2, column=0, sticky='ew', pady=(4, 0))
+        self.limits_row.columnconfigure((0, 1), weight=1, uniform='limits')
+        self.label(self.limits_row, 'Score limit (caps)', 9, bg=PANEL).grid(row=0, column=0, sticky='w', pady=(0, 3))
+        self.score_limit = ttk.Combobox(self.limits_row,
+            values=('Map default', 'Unlimited', *(str(value) for value in range(1, MAX_SCORE_LIMIT + 1))),
+            width=11, state='disabled')
+        self.score_limit.grid(row=1, column=0, sticky='ew', padx=(0, 8))
+        self.label(self.limits_row, 'Time limit (min)', 9, bg=PANEL).grid(row=0, column=1, sticky='w', pady=(0, 3))
+        self.match_minutes = ttk.Combobox(self.limits_row,
+            values=('Map default', *(str(value) for value in range(1, MAX_MATCH_MINUTES + 1))),
+            width=11, state='disabled')
+        self.match_minutes.grid(row=1, column=1, sticky='ew')
+        for control in (self.score_limit, self.match_minutes):
+            control.bind('<<ComboboxSelected>>', self.change_match_limits)
+
+        gameplay = section('Gameplay', 1, 0)
+        self.flag_toggle = checkbox(gameplay, 1, 'Flag indicators', self.flag_indicators,
+                                    lambda: self.call_action('rules', flagIndicators=self.flag_indicators.get()))
+        self.fall_toggle = checkbox(gameplay, 2, 'Fall damage', self.fall_damage,
+                                    lambda: self.call_action('rules', fallDamage=self.fall_damage.get()))
+        self.capture_toggle = checkbox(gameplay, 3, 'Retail capture point', self.retail_capture_point,
+                                       lambda: self.call_action('rules', retailCapturePoint=self.retail_capture_point.get()))
+        bots = tk.Frame(gameplay, bg=PANEL)
+        bots.grid(row=4, column=0, sticky='w', pady=(2, 0))
+        self.bot_toggle = checkbox(bots, 0, 'Allow bots', self.allow_bots, self.change_bots)
+        self.bot_spinner = ttk.Spinbox(bots, from_=1, to=MAX_LOBBY_BOTS, textvariable=self.bot_count,
+                                       width=3, state='disabled', command=self.change_bots,
+                                       style='Mutators.TSpinbox')
+        self.bot_spinner.grid(row=0, column=1, padx=(6, 0))
+
+        environment = section('Map and environment', 1, 1)
+        self.weather_row = tk.Frame(environment, bg=PANEL)
+        self.weather_row.grid(row=1, column=0, sticky='ew')
+        self.label(self.weather_row, 'Weather', 9, bg=PANEL).pack(anchor='w', pady=(0, 3))
+        self.weather_choice = ttk.Combobox(self.weather_row, width=19, state='disabled')
+        self.weather_choice.pack(fill='x')
+        self.weather_choice.bind('<<ComboboxSelected>>', self.change_weather)
+
+        self.boundary_row = tk.Frame(environment, bg=PANEL)
+        self.boundary_row.grid(row=2, column=0, sticky='ew', pady=(8, 0))
+        self.label(self.boundary_row, 'Boundary mode', 9, bg=PANEL).pack(anchor='w', pady=(0, 3))
+        self.boundary_choice = ttk.Combobox(self.boundary_row, width=25, state='disabled')
+        self.boundary_choice.pack(fill='x')
+        self.boundary_choice.bind('<<ComboboxSelected>>', self.change_boundary)
+        self.boundary_settings = ttk.Button(self.boundary_row, text='Boundary settings…',
+                                            command=self.open_boundary_settings, state='disabled',
+                                            style='Mutators.TButton')
+        self.boundary_settings.pack(anchor='w', pady=(6, 0))
+        self.boundary_text = tk.StringVar(value='')
+        tk.Label(self.boundary_row, textvariable=self.boundary_text, bg=PANEL, fg=MUTED, justify='left',
+                 anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
+
+        self.mutator_sections = (
+            (access, (self.spectator_toggle, self.room_lock_toggle)),
+            (match, (self.wait_for_all_toggle, self.limits_row)),
+            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots)),
+            (environment, (self.weather_row, self.boundary_row)),
+        )
+        footer = tk.Frame(window, bg=BG)
+        footer.pack(fill='x', pady=(4, 0))
+        self.mutator_hint = tk.StringVar(value='')
+        self.mutator_feedback = tk.StringVar(value='')
+        notices = tk.Frame(footer, bg=BG)
+        notices.pack(side='left', fill='x', expand=True)
+        for variable in (self.mutator_hint, self.mutator_feedback):
+            tk.Label(notices, textvariable=variable, bg=BG, fg=MUTED, justify='left',
+                     wraplength=420, anchor='w', font=('Segoe UI', 9)).pack(fill='x')
+        self.button(footer, 'Close', self.close_mutators).pack(side='right', padx=(12, 0))
+
     def skin_color(self, color):
         return SKIN_COLORS[self.skin].get(color, color)
 
@@ -809,6 +868,14 @@ class Desktop:
                         bordercolor=field, arrowcolor=color(ACCENT), padding=(10, 5),
                         font=('Segoe UI', 9, 'bold'))
         style.map('Skin.TMenubutton', background=[('active', field)], bordercolor=[('focus', color(ACCENT))])
+        style.configure('Mutators.TButton', background=field, foreground=TEXT, padding=(10, 5),
+                        bordercolor=field, font=('Segoe UI', 9, 'bold'))
+        style.map('Mutators.TButton', background=[('active', selected)], foreground=[('disabled', MUTED)],
+                  bordercolor=[('focus', color(ACCENT))])
+        style.configure('Mutators.TSpinbox', fieldbackground=field, background=field, foreground=TEXT,
+                        arrowcolor=color(ACCENT), padding=(4, 2))
+        style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
+                  foreground=[('disabled', MUTED)])
 
     def recolor_widget(self, widget, colors):
         keys = widget.keys()
@@ -872,7 +939,7 @@ class Desktop:
             self.room_status.pack(side='bottom', before=self.room_actions, fill='x', pady=(5, 0))
             self.room_card.pack(fill='both', expand=True, pady=(8, 0))
         else:
-            self.advanced_open = False
+            self.close_mutators()
             self.room_card.pack_forget()
             self.room_actions.pack_forget()
             self.room_status.pack(side='bottom', fill='x', pady=(5, 0))
@@ -887,46 +954,58 @@ class Desktop:
         else:
             self.entry_panel.pack_forget()
 
-    def toggle_advanced_rules(self):
-        self.advanced_open = not self.advanced_open
-        self.show_advanced_rules()
+    def open_mutators(self):
+        if not self.lobby_layout or not self.mutators_button.winfo_manager():
+            return
+        window = self.mutators_window
+        if window.state() == 'withdrawn':
+            self.mutator_feedback.set('')
+            window.update_idletasks()
+            width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+            x = max(0, self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2)
+            y = max(0, self.root.winfo_rooty() + (self.root.winfo_height() - height) // 2)
+            window.geometry(f'+{x}+{y}')
+            window.deiconify()
+        window.lift()
+        window.focus_set()
 
-    def show_advanced_rules(self):
-        available = self.lobby_layout and any(self.caps.get(key) is True for key in
-            ('matchRulesEnabled', 'spectateEnabled', LOBBY_LOCK_RULES_ENABLED))
-        if available:
-            self.advanced_button.grid()
+    def close_mutators(self):
+        if self.mutators_window.state() == 'withdrawn':
+            return
+        for child in self.mutators_window.winfo_children():
+            if isinstance(child, tk.Toplevel):
+                child.destroy()
+        self.mutators_window.withdraw()
+
+    def sync_mutators_window(self, editable):
+        available = False
+        for section, controls in self.mutator_sections:
+            if any(control.winfo_manager() for control in controls):
+                section.grid()
+                available = True
+            else:
+                section.grid_remove()
+        if self.lobby_layout and available:
+            self.mutators_button.grid()
         else:
-            self.advanced_button.grid_remove()
-        self.advanced_button.configure(text='Advanced rules ' + ('▾' if self.advanced_open else '▸'))
-        if available and self.advanced_open:
-            self.rules_row.pack(fill='x', before=self.roster_frame, pady=(0, 5))
+            self.mutators_button.grid_remove()
+            self.close_mutators()
+        if editable:
+            notice = 'Changes apply immediately.'
+        elif self.controls_busy:
+            notice = 'Waiting for the server…'
         else:
-            self.rules_row.pack_forget()
+            notice = 'The lobby leader can change mutators during setup.'
+        self.mutator_hint.set(notice)
 
     def layout_play(self, event):
         width = event.width
         compact_sidebar = width + self.sidebar.winfo_width() < 1150
         self.resize_lobby_sidebar(compact_sidebar)
-        field_width = sum(field.winfo_reqwidth() for field in (self.map_field, self.side_row, self.limits_row))
-        stacked = width < field_width + 52
-        if stacked != self.stacked_lobby_fields:
-            self.stacked_lobby_fields = stacked
-            self.map_field.grid_configure(row=0, column=0, columnspan=2 if stacked else 1)
-            self.reflow_optional_field(self.side_row, row=0, column=2 if stacked else 1)
-            self.reflow_optional_field(self.limits_row, row=1 if stacked else 0, column=0 if stacked else 2,
-                                       columnspan=3 if stacked else 1, pady=(5, 0) if stacked else 0)
         for button, label in self.team_action_labels.items():
             button.configure(text=label if width >= 700 else ('Join team' if label.startswith('Join') else 'Move here'))
         self.room_status.configure(wraplength=max(width - 8, 1))
         self.layout_room_actions(width)
-
-    @staticmethod
-    def reflow_optional_field(field, **position):
-        visible = bool(field.winfo_manager())
-        field.grid_configure(**position)
-        if not visible:
-            field.grid_remove()
 
     def layout_room_actions(self, width=None):
         if width is None:
@@ -997,6 +1076,97 @@ class Desktop:
     @property
     def controls_busy(self):
         return (self.busy and not self.background_busy) or self.queued_action is not None
+
+    def offer_desktop_shortcut(self):
+        """Ask once per install to put a Phoenix Rising shortcut with the v3 icon on the desktop (#166)."""
+        try:
+            import starter_shortcut as shortcut
+        except ImportError:
+            return  # a package from before releases
+        profile = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter'
+        try:
+            desktop = shortcut.desktop_folder()
+            if self.closing or not shortcut.should_offer(ROOT, profile, desktop):
+                return
+            answer = messagebox.askyesno('Phoenix Rising', 'Create a Phoenix Rising shortcut on your desktop?',
+                                         parent=self.root)
+            shortcut.remember(ROOT, profile, answer)
+            if answer:
+                shortcut.create(ROOT, desktop)
+        except Exception as exc:  # never in the way of playing
+            print('Desktop shortcut skipped:', exc)
+
+    def show_release_progress(self, message):
+        self.release_progress.configure(text=message)
+        if not self.release_progress.winfo_manager():
+            self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
+
+    def offer_release_switch(self, mismatch):
+        """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
+        needed = getattr(self, 'release_needed', None)
+        if not needed or self.closing or getattr(self, 'release_offered', None) == needed:
+            return
+        self.release_offered = needed
+        if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
+                                   'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+            return
+        if self.closing or self.release_needed != needed:
+            return
+
+        from release_installs import STABLE
+        from release_contract import parse_tag
+        parsed = parse_tag(needed) if needed != STABLE else None
+        name = f'{parsed[0]} {parsed[1]}' if parsed else 'the newest stable release'
+        # #172: the download runs on a worker thread; it only records progress here, and this window reads it.
+        state = {'done': 0, 'total': None, 'finished': False}
+
+        def report(done, total):
+            state.update(done=done, total=total)
+
+        def work():
+            from release_installs import switch_release
+            try:
+                return switch_release(ROOT, needed, progress=report), None
+            except Exception as exc:
+                return None, exc
+            finally:
+                state['finished'] = True
+
+        def show():
+            if self.closing or state['finished']:
+                return
+            total = state['total']
+            if total is None:
+                message = f'Checking which files you already have for {name}…'
+            elif total == 0:
+                message = f'All files for {name} are already here. Preparing it…'
+            else:
+                message = f'Downloading {name}: {state["done"]} of {total} files…'
+            self.show_release_progress(message)
+            self.root.after(500, show)
+
+        def switched(result):
+            from release_installs import launch_install
+            folder, error = result
+            if error is None:
+                self.show_release_progress(f'Starting {name}…')
+                self.root.update_idletasks()
+                try:
+                    launch_install(folder)
+                except Exception as exc:
+                    error = exc
+            if error is not None:
+                self.release_offered = None
+                self.show_release_progress(f'Could not switch to {name}. {error}')
+                return
+            self.close()
+
+        if self.run_async(work, switched):
+            self.show_release_progress(f'Preparing {name}…')
+            self.root.after(500, show)
+        else:
+            self.release_offered = None
+            self.show_release_progress('Starter is busy. Reconnect to retry the release switch.')
 
     def run_async(self, work, success, *, background=False):
         if self.closing:
@@ -1111,11 +1281,16 @@ class Desktop:
                     if isinstance(error, CommunityError) and error.code in ('lobby_missing', 'session_invalid'):
                         self.render(None)
                     self.status.set(message)
+                    if self.mutators_window.state() != 'withdrawn':
+                        self.mutator_feedback.set(message)
                     if self.current_panel=='live':self.live_status.set(str(error))
                     if (isinstance(error,CommunityError) and error.code in ('spectator_session_invalid','spectator_unavailable')
                             and self.watch_id is not None):
                         self.stop_watching()
-                else: success(value)
+                else:
+                    success(value)
+                    if self.closing:
+                        return
         except queue.Empty:
             pass
         if self.queued_action is not None and not self.busy:
@@ -1172,14 +1347,26 @@ class Desktop:
         self.caps = caps
         self.capabilities_loaded = True
         if self.map_sync is not None:
-            self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'))
+            self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
+                                content_store=caps.get(CONTENT_STORE_CAPABILITY))
             if self.map_sync.session_enabled and self.maps_panel is not None:
                 if self.map_index_rows is None and caps.get('maps'):
                     self.render_map_rows([
                         dict(row, state='Checking…', removable=False) for row in caps['maps']
                     ])
                 self.refresh_maps()
-        self.status.set('Community service connected.')
+        # Offer the connected server's release once its capabilities arrive (#181).
+        from code_sets import describe, needed_code_set, running_release, server_release
+        running, announced = running_release(ROOT), server_release(caps)
+        needed = self.release_needed = needed_code_set(running, announced)
+        mismatch = describe(running, announced)
+        self.status.set('Community service connected.' + (' ' + mismatch if mismatch else ''))
+        if mismatch:
+            def offer_current_release():
+                if self.release_needed == needed:
+                    self.offer_release_switch(mismatch)
+
+            self.root.after(200, offer_current_release)
         self.render(self.room)
         self.render_live_controls()
         if self.room is None and caps.get('lobbyResumeEnabled') is True:
@@ -1328,6 +1515,7 @@ class Desktop:
                 != (current.get('code'), current.get('map'), current.get('phase'))):
             self.clear_match_messages()
         if previous.get('code') != current.get('code'):
+            self.close_mutators()
             self.status.set('')
             self.preparation.set('')
             if self.map_sync is not None:
@@ -1366,12 +1554,10 @@ class Desktop:
         if not setup or not leader or self.pending_map is not None and self.pending_map[0] != room['code']:
             self.pending_map = None
         self.allow_spectators.set(room.get('allowSpectators',True) if in_room else True)
-        if self.caps.get('spectateEnabled') is True:
+        if in_room and self.caps.get('spectateEnabled') is True:
             self.spectator_toggle.grid()
-            self.spectator_toggle.configure(state='normal' if setup and leader else 'disabled')
         else:
             self.spectator_toggle.grid_remove()
-        self.show_advanced_rules()
         for widget in (self.name_entry, self.code_entry, self.paste_code_button, self.create_button,
                        self.lobby_create_button, self.join_button):
             widget.configure(state='disabled' if in_room or self.controls_busy else 'normal')
@@ -1427,7 +1613,9 @@ class Desktop:
                 self.pending_map = None
             self.map_name.set(labels[self.pending_map[1] if self.pending_map else room['map']])
         editable = setup and leader and not self.controls_busy and self.pending_map is None
+        self.spectator_toggle.configure(state='normal' if editable else 'disabled')
         self.render_match_rules(room, editable)
+        self.sync_mutators_window(editable)
         self.render_rosters(room)
         self.render_sides(room, editable)
         for widget in (self.blue_button,self.red_button): widget.configure(state='normal' if setup and not self.controls_busy else 'disabled')
@@ -1569,6 +1757,8 @@ class Desktop:
         if operation == 'start' and self.pending_map is not None:
             self.status.set('Wait for the selected map to be confirmed.')
             return
+        if operation in ('rules', 'spectators'):
+            self.mutator_feedback.set('')
         def work():
             return self.lobby.action(operation,**data)
         messages = {
@@ -1770,13 +1960,19 @@ class Desktop:
             if self.room is not None and self.room['code'] == code:
                 self.call_action('rules', boundary=override)
 
-        BoundaryDialog(self.root, room.get('boundaryDefault'), room.get('boundary'), apply)
+        BoundaryDialog(self.mutators_window, room.get('boundaryDefault'), room.get('boundary'), apply)
+
+    def show_rule_set_status(self, message):
+        self.mutator_feedback.set(message)
+        self.status.set(message)
 
     def save_rule_preset(self):
         room = self.room
         if room is None or self.rule_presets.instate(['disabled']):
             return
-        preset = {'version': 1, 'weather': room.get('weather')}
+        preset = {'version': 1}
+        if type(room.get('weatherDefault')) is bool:
+            preset['weather'] = room.get('weather')
         if 'boundaryDefault' in room:
             preset['boundary'] = room.get('boundary')
         if self.caps.get('matchRulesEnabled') is True:
@@ -1790,27 +1986,32 @@ class Desktop:
             preset['rules'] = rules
         if self.caps.get('matchLimitsEnabled') is True:
             preset['matchLimits'] = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
-        file = filedialog.asksaveasfilename(parent=self.root, title='Save lobby rule set',
+        if type(room.get('waitForAllPlayers')) is bool:
+            preset['waitForAllPlayers'] = room['waitForAllPlayers']
+        file = filedialog.asksaveasfilename(parent=self.mutators_window, title='Save lobby rule set',
                                            defaultextension='.json', filetypes=[('Lobby rule set', '*.json')])
         if file:
             try:
                 save_json(Path(file), validated_match_rule_preset(preset))
-                self.status.set('Rule set saved. Share the JSON file to let others load it.')
+                self.show_rule_set_status('Rule set saved.')
             except (OSError, ValueError) as exc:
-                self.status.set(f'Could not save rule set. {exc}')
+                self.show_rule_set_status(f'Could not save rule set. {exc}')
 
     def load_rule_preset(self):
         room = self.room
         if room is None or self.rule_presets.instate(['disabled']):
             return
-        file = filedialog.askopenfilename(parent=self.root, title='Load lobby rule set',
+        file = filedialog.askopenfilename(parent=self.mutators_window, title='Load lobby rule set',
                                           filetypes=[('Lobby rule set', '*.json')])
         if file and self.room is not None and self.room['code'] == room['code']:
             try:
                 with Path(file).open('rb') as stream:
                     preset = decode_match_rule_preset(stream.read(MAX_RULE_PRESET_BYTES + 1))
             except (OSError, ValueError) as exc:
-                self.status.set(f'Could not load rule set. {exc}')
+                self.show_rule_set_status(f'Could not load rule set. {exc}')
+                return
+            if 'waitForAllPlayers' in preset and self.caps.get('waitForAllPlayersEnabled') is not True:
+                self.show_rule_set_status('This server does not support the wait-for-all-players rule in this rule set.')
                 return
             self.call_action('rules', preset=preset)
 
@@ -1823,7 +2024,6 @@ class Desktop:
             self.weather_choice.configure(values=(default_label, 'On', 'Off'),
                                           state='readonly' if editable else 'disabled')
             self.weather_choice.set(default_label if override is None else 'On' if override else 'Off')
-            self.rule_presets.configure(state='normal' if editable else 'disabled')
         else:
             self.weather_row.grid_remove()
         if room and 'boundaryDefault' in room:  # The server supports boundary mutators (#115).
@@ -1833,7 +2033,7 @@ class Desktop:
             self.boundary_choice.set(mode_selection(default, override))
             self.boundary_settings.configure(state='normal' if editable else 'disabled')
             settings = {**(default or {}), **(override or {})}
-            self.boundary_text.set(('Changed: ' if override else '') + boundary_summary(settings or None))
+            self.boundary_text.set(('Changed: ' if override else '') + boundary_summary(settings) if settings else '')
         else:
             self.boundary_row.grid_remove()
         locked = room.get('locked') if room else None
@@ -1843,8 +2043,24 @@ class Desktop:
             self.room_lock_toggle.configure(state='normal' if editable else 'disabled')
         else:
             self.room_lock_toggle.grid_remove()
-        if self.caps.get('matchRulesEnabled') is not True:
-            self.limits_row.grid_remove()
+        wait_for_all = room.get('waitForAllPlayers') if room else None
+        if self.caps.get('waitForAllPlayersEnabled') is True and type(wait_for_all) is bool:
+            self.wait_for_all_players.set(wait_for_all)
+            self.wait_for_all_toggle.grid()
+            self.wait_for_all_toggle.configure(state='normal' if editable else 'disabled')
+        else:
+            self.wait_for_all_toggle.grid_remove()
+        match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
+        supports_presets = room is not None and (match_rules or type(wait_for_all) is bool
+                                                or self.caps.get('matchLimitsEnabled') is True
+                                                or 'boundaryDefault' in room or type(default) is bool)
+        self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')
+        if supports_presets and not self.rule_presets.winfo_manager():
+            self.rule_presets.pack(side='right', anchor='n', pady=(4, 0))
+        elif not supports_presets:
+            self.rule_presets.pack_forget()
+        self.render_match_limits(room, editable)
+        if not match_rules:
             self.flag_toggle.grid_remove()
             self.fall_toggle.grid_remove()
             self.bot_toggle.master.grid_remove()
@@ -1872,7 +2088,6 @@ class Desktop:
             control.configure(state='normal' if editable else 'disabled')
         self.bot_spinner.configure(state='readonly' if editable and count else 'disabled')
         self.capture_toggle.configure(state='normal' if editable and definition and definition.native else 'disabled')
-        self.render_match_limits(room, editable)
 
     def render_match_limits(self, room, editable):
         if room is None or self.caps.get('matchLimitsEnabled') is not True:
@@ -1900,6 +2115,8 @@ class Desktop:
 
     def show_panel(self,name):
         if self.closing:return
+        if name != 'lobbies':
+            self.close_mutators()
         self.current_panel=name
         self.lobby_panel.pack_forget();self.live_panel.pack_forget()
         if self.maps_panel is not None:

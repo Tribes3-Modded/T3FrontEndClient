@@ -27,3 +27,9 @@ Later releases should record the exact source commits used to build their packag
 `tools/build_player_release.py` takes an externally retained base archive and its exact SHA256, a fresh verified server catalog, the paired backend checkout, and a fresh output directory outside the source checkout. It retains cooked content, map-fingerprint runtime and bundled binary bytes from the verified base. Canonical client source overlays and updated instructions are inventoried; `SOURCE-INFO.json` records their hashes and exact source commits. Both selected checkouts must be clean and committed before building, and remain unchanged during the build.
 
 Run the complete archive verifier above afterward. A published client release does not deploy the server. Keep unresolved multiplayer/loadout and cold-preparation limitations explicit in playtest release notes.
+
+## Versioned releases
+
+Since T3BackEndServer#190 the Starter is released with the host as one version across all five repositories (`YYYY.MM.DD.NNN`; test releases `test-v…`, stable `v…`), built by `tools/publish_release.py` in T3BackEndServer. Each release's notes list its merged pull requests and source commits.
+
+- `test-v2026.12.02.001` (Dec 2, 2026): built from this repository at `0f65e77`; run on the test servers GameServer01, nrt1 and pao1, then promoted to `production` for the stable release `v2026.12.02.001`.
