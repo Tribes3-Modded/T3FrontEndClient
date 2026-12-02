@@ -378,6 +378,7 @@ class DirectClient(CommunityClient):
         self.proximity_status = proximity_prompt(self.proximity_key)
         self.public_supported = self.public_only = False
         self.armor_supported = False
+        self.weapon_finishes_supported = False
         self.pug_supported = False
         self.pug_discord_supported = False
         self.public_transport_state = None
@@ -388,12 +389,26 @@ class DirectClient(CommunityClient):
         self.public_supported = caps.get('publicCTF') is True
         self.public_only = self.public_supported and caps.get('publicOnly') is True
         self.armor_supported = caps.get('armorSuits') == 1
+        self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
         return caps
 
     def armor_suits(self, **data):
         return self._request('armor-suits', data, use_lobby_token=False)
+
+    def weapon_finishes(self, match_id, *, watch_id=None, update=False, finish=None):
+        if watch_id is not None:
+            with self.lock:
+                token = self._watch_tokens.get(watch_id)
+            if token is None:
+                raise CommunityError('No observer session is available.', 'spectator_session_invalid')
+            return self._request('spectator-weapon-finishes', {'watchId': watch_id},
+                                 spectator_token=token, use_lobby_token=False)
+        data = {'matchId': match_id}
+        if update:
+            data['finish'] = finish
+        return self._request('weapon-finishes', data, use_lobby_token=False)
 
     def pug(self, action, **data):
         response = self._request('pug-' + action, data, use_lobby_token=False)
