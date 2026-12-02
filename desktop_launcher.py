@@ -2159,6 +2159,7 @@ class Desktop:
         self.map_queue_errors = []
         self.map_index_rows = None
         self.map_index_busy = False
+        self.lobby_map_catalog_busy = False
         self.map_state_busy = False
         self.map_state_version = None
         footer = tk.Frame(panel, bg=PANEL, padx=12, pady=8)
@@ -2176,7 +2177,9 @@ class Desktop:
         self.map_selection_notice = tk.StringVar()
         self.map_queue_notice = tk.StringVar()
         self.maps_notice = tk.StringVar()
-        for index, notice in enumerate((self.map_selection_notice, self.map_queue_notice, self.maps_notice), 1):
+        self.lobby_map_catalog_notice = tk.StringVar()
+        for index, notice in enumerate((self.map_selection_notice, self.map_queue_notice, self.maps_notice,
+                                        self.lobby_map_catalog_notice), 1):
             status = tk.Frame(footer, bg=PANEL)
             status.grid(row=index, column=0, sticky='ew', pady=(6, 0))
             if notice is self.map_queue_notice:
@@ -2258,7 +2261,8 @@ class Desktop:
         enabled = self.map_sync.session_enabled
         idle_game = self.game_status in ('idle', 'stopped', 'finished', 'failed')
         removable = (len(rows) == 1 and rows[0]['removable'] and rows[0]['id'] not in queued)
-        self.map_refresh.configure(state='normal' if enabled and not self.map_index_busy else 'disabled')
+        refresh_busy = self.map_index_busy or self.lobby_map_catalog_busy
+        self.map_refresh.configure(state='normal' if enabled and not refresh_busy else 'disabled')
         self.map_download.configure(state='normal' if enabled and new else 'disabled')
         self.map_remove.configure(state='normal' if enabled and removable and idle_game
                                   and not self.controls_busy else 'disabled')
@@ -2325,6 +2329,24 @@ class Desktop:
 
         threading.Thread(target=worker, name='maps-catalog', daemon=True).start()
 
+    def refresh_lobby_map_catalog(self):
+        if (self.caps.get('mapFileSync') != CATALOG_VERSION or 'maps' not in self.caps
+                or self.lobby_map_catalog_busy):
+            return
+        self.lobby_map_catalog_busy = True
+
+        def loaded(caps, error):
+            self.lobby_map_catalog_busy = False
+            maps = caps.get('maps') if not error and caps.get('mapFileSync') == CATALOG_VERSION else None
+            self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
+            self.render_map_controls()
+            if maps is not None and maps != self.caps['maps']:
+                self.caps = dict(self.caps, maps=maps)
+                if self.room is None:
+                    self.render(None)
+
+        self.fetch_map_rows(self.lobby.capabilities, loaded)
+
     def refresh_maps(self):
         if not self.capabilities_loaded or self.map_index_busy:
             return
@@ -2332,6 +2354,7 @@ class Desktop:
             self.maps_notice.set('Per-map downloads are unavailable on this server.')
             self.render_map_controls()
             return
+        self.refresh_lobby_map_catalog()
         self.map_index_busy = True
         if not self.map_rows:
             self.maps_notice.set('Checking map catalog…')

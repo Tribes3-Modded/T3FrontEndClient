@@ -23,6 +23,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
+- [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
 
 ## Progress log
 
@@ -39,3 +40,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-01: #152 resolves verified ENV and MUS descriptors separately, preserves map overrides and combined libraries, and looks up authored playlist IDs while retaining the Windows soundtrack route. Store delivery and an in-match check remain pending.
 - 2026-12-01: Frontend #86 reuses exact-package Unreal registration for loose liquid cues and map ambience. The existing match music path and missing-asset fallback passed Lua fixtures. Sound-pack delivery and native playback remain pending.
 - 2026-12-01: T3BackEndServer#171 follow-up. The Starter makes a final request after the last busy wait. With a two-second Retry-After, this lands at the existing 60-second host request-window boundary. Local host/Starter TLS verification passed. A clean large-map download on the test server remains pending.
+- 2026-12-01: Client #192 on dev/t24085 refreshes the connected host map catalog alongside the Maps download index. The regression fixture reproduces the stale picker and covers host recovery and selection preservation. GameServer01 Starter verification remains pending.
