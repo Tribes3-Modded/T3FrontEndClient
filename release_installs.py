@@ -56,15 +56,15 @@ def certificate_failure_message(error):
     """Explain an HTTPS certificate failure without changing certificate validation."""
     while error is not None:
         if isinstance(error, ssl.SSLCertVerificationError):
+            trust_help = ('Run Windows Update to refresh trusted root certificates and reopen Starter. '
+                          'If the error persists, ask support to check ISRG Root X1 and any HTTPS inspection.')
             # OpenSSL: certificate not yet valid (9) or expired (10).
             if getattr(error, 'verify_code', None) in (9, 10):
                 return ('The HTTPS certificate could not be verified for the current date. '
                         'In Windows Settings, open Time & language > Date & time. Turn on Set time '
                         'automatically, check the time zone, select Sync now, and reopen Starter. '
-                        'If the date and time are correct, ask your network administrator to check '
-                        'the certificate and any HTTPS inspection.')
-            return ('Starter could not verify an HTTPS certificate. Check for Windows updates '
-                    'and ask your network administrator to check the certificate and any HTTPS inspection.')
+                        + trust_help)
+            return 'Starter could not verify an HTTPS certificate. ' + trust_help
         error = error.reason if isinstance(error, URLError) else getattr(error, '__cause__', None)
     return None
 

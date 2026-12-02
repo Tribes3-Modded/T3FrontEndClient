@@ -27,13 +27,14 @@ class ReleaseHTTPS(unittest.TestCase):
                     with self.assertRaisesRegex(ri.InstallError, 'Sync now') as raised:
                         ri.store_fetch(STORE, 16)
                 self.assertIs(raised.exception.__cause__, failure)
+                self.assertIn('ISRG Root X1', str(raised.exception))
                 fetch.assert_called_once()
 
     def test_other_certificate_errors_and_timeouts_keep_distinct_diagnostics(self):
         cert_error = ssl.SSLCertVerificationError('untrusted issuer')
         cert_error.verify_code = 20
         with patch('urllib.request.OpenerDirector.open', side_effect=URLError(cert_error)):
-            with self.assertRaisesRegex(ri.InstallError, 'HTTPS inspection'):
+            with self.assertRaisesRegex(ri.InstallError, 'ISRG Root X1'):
                 ri.github_record(ri.STABLE)
         failure = URLError(TimeoutError())
         with patch('urllib.request.OpenerDirector.open', side_effect=failure):

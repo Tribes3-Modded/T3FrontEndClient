@@ -88,6 +88,26 @@ bridge earlier would move players to a Starter that cannot join yet.
 from current source would replace the bridged `direct_client.py`. Renew the same index when it expires
 (a signed index is valid for 90 days) instead of building a new revision.
 
+## Windows HTTPS certificate errors
+
+If Starter reports an expired certificate during an update or sign-in, check
+**Settings → Time & language → Date & time**, select **Sync now**, and run
+Windows Update to refresh the trusted roots. Close Starter completely and
+reopen it.
+
+For one affected player, trusting Let's Encrypt's **ISRG Root X1** restored
+sign-in. If support confirms this root is missing and Windows Update does
+not restore it, use the [official ISRG Root X1 download](https://letsencrypt.org/certs/isrgrootx1.der).
+Before importing it, run `Get-FileHash .\isrgrootx1.der -Algorithm SHA256`
+from the download folder. The hash should be
+`96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6`.
+On a personal Windows PC, use **Install Certificate → Local Machine →
+Trusted Root Certification Authorities**, then close and reopen Starter.
+On a managed PC, ask the administrator to restore the trusted root.
+
+If the error persists, share the certificate error lines from
+`%LOCALAPPDATA%\Tribes3DirectStarter\launcher.log` with support.
+
 ## Ubuntu Direct Starter updates
 
 Build the Windows Direct index first. Build the Linux update from the same
