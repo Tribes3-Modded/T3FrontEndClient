@@ -6,8 +6,11 @@ from the content store the server advertises (``contentStore``), reading its own
 
 Packs belong to a source game, not to a map. A map that asks for ``sound_set="T2"`` makes the Starter fetch the
 released ``T2-ENV`` and ``T2-MUS`` packs once per version; every other T2 map then reuses them. The files are
-stored by SHA-256 under ``<workspace>/sound-packs/files`` and each installed pack has a receipt in
-``<workspace>/sound-packs/<channel>/<id>.json`` naming its verified release manifest. Staging copies the cooked
+stored by SHA-256 under ``<workspace>/sound-packs/files``. A release manifest that passed verification gets a receipt
+keyed by its own SHA-256, ``<workspace>/sound-packs/verified/<manifestSha256>.json``: there is one content store, so
+a pack verified for Beta is the same pack Stable would use, and neither downloads it again. Each channel's index
+still chooses the version; ``<workspace>/sound-packs/<channel>/<id>.json`` records that choice. (Starters before
+this change kept only that per-channel file, written after verification; it still counts as a receipt.) Staging copies the cooked
 files into the session's ``Topaz/Content`` and ``pack.json`` beside the session as ``sound-packs/<id>/pack.json``,
 where the sound catalog finds it.
 
@@ -172,14 +175,15 @@ def default_opener():
 
 
 class SoundPackCache:
-    """Verified sound pack files and per-channel receipts inside the Starter's game workspace."""
+    """Verified sound pack files, receipts keyed by manifest SHA-256 and each channel's selection."""
 
     def __init__(self, workspace, channel):
         if channel not in INDEX_CHANNELS.values():
             raise SoundPackError(f'Unknown content channel {channel!r}.')
         self.root = Path(workspace) / 'sound-packs'
         self.channel = channel
-        for path in (self.root, self.root / 'files', self.root / 'manifests', self.root / channel):
+        for path in (self.root, self.root / 'files', self.root / 'manifests', self.root / 'verified',
+                     *(self.root / name for name in INDEX_CHANNELS.values())):
             if path.is_symlink() or path.is_junction():
                 raise SoundPackError('The sound pack cache must be a private workspace directory.')
 
@@ -191,8 +195,60 @@ class SoundPackCache:
     def _manifest_path(self, sha):
         return self.root / 'manifests' / (sha + '.json')
 
-    def _receipt_path(self, pack_id):
-        return self.root / self.channel / (pack_id + '.json')
+    def _verified_path(self, sha):
+        if not SHA.fullmatch(sha):
+            raise SoundPackError('Invalid manifest hash.')
+        return self.root / 'verified' / (sha + '.json')
+
+    def _selection_path(self, pack_id, channel=None):
+        return self.root / (channel or self.channel) / (pack_id + '.json')
+
+    @staticmethod
+    def _record(path, pack_id):
+        """A {id, version, manifestSha256} record for this pack, or None."""
+        try:
+            raw = path.read_bytes()
+            record = json.loads(raw) if len(raw) <= 4096 else None
+        except (OSError, ValueError, RecursionError):
+            return None
+        if (not isinstance(record, dict) or set(record) != {'id', 'version', 'manifestSha256'}
+                or record['id'] != pack_id or not isinstance(record['manifestSha256'], str)
+                or not SHA.fullmatch(record['manifestSha256']) or not isinstance(record['version'], str)
+                or not VERSION.fullmatch(record['version'])):
+            return None
+        return record
+
+    def selection(self, pack_id):
+        """The manifest this channel last selected for the pack, or None."""
+        return self._record(self._selection_path(pack_id), pack_id)
+
+    def verified(self, pack_id, sha):
+        """(receipt, rows) of a verified release manifest, whichever channel verified it, else None."""
+        record = self._record(self._verified_path(sha), pack_id)
+        if record is not None and record['manifestSha256'] != sha:
+            record = None
+        if record is None:
+            # Starters before receipts were keyed by manifest (Dec 2) wrote one per channel, after the same
+            # verification. Honour it and move it to the shared receipt, with no new download.
+            for channel in INDEX_CHANNELS.values():
+                legacy = self._record(self._selection_path(pack_id, channel), pack_id)
+                if legacy is not None and legacy['manifestSha256'] == sha:
+                    record = legacy
+                    try:
+                        self._write_record(self._verified_path(sha), legacy)
+                    except OSError:
+                        pass
+                    break
+        if record is None:
+            return None
+        try:
+            manifest_raw = self._manifest_path(sha).read_bytes()
+            if len(manifest_raw) > MAX_MANIFEST or hashlib.sha256(manifest_raw).hexdigest() != sha:
+                return None
+            item = {'id': pack_id, 'version': record['version']}
+            return record, manifest_rows(json.loads(manifest_raw), item)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return None
 
     @staticmethod
     def _matches(path, row, *, full=True):
@@ -206,24 +262,16 @@ class SoundPackCache:
             return False
 
     def receipt(self, pack_id):
-        """The receipt's (item, rows) when its manifest is still the verified one, else None."""
-        try:
-            raw = self._receipt_path(pack_id).read_bytes()
-            receipt = json.loads(raw) if len(raw) <= 4096 else None
-            if (not isinstance(receipt, dict) or set(receipt) != {'id', 'version', 'manifestSha256'}
-                    or receipt['id'] != pack_id or not SHA.fullmatch(str(receipt['manifestSha256']))):
-                return None
-            manifest_raw = self._manifest_path(receipt['manifestSha256']).read_bytes()
-            if len(manifest_raw) > MAX_MANIFEST or hashlib.sha256(manifest_raw).hexdigest() != receipt['manifestSha256']:
-                return None
-            item = {'id': pack_id, 'version': receipt['version']}
-            return receipt, manifest_rows(json.loads(manifest_raw), item)
-        except (OSError, ValueError, TypeError, KeyError, RecursionError):
-            return None
+        """(receipt, rows) of the verified manifest this channel selected, else None."""
+        selected = self.selection(pack_id)
+        return None if selected is None else self.verified(pack_id, selected['manifestSha256'])
 
-    def installed(self, pack_id, *, full=False):
-        """The rows of one complete installed pack, each with its cached file, or None."""
-        found = self.receipt(pack_id)
+    def installed(self, pack_id, *, full=False, manifest_sha=None):
+        """The rows of one complete installed pack, each with its cached file, or None.
+
+        Without ``manifest_sha`` it is the channel's selected version; with it, that exact verified manifest.
+        """
+        found = self.receipt(pack_id) if manifest_sha is None else self.verified(pack_id, manifest_sha)
         if found is None:
             return None
         receipt, rows = found
@@ -247,10 +295,19 @@ class SoundPackCache:
     def store_manifest(self, sha, raw):
         _atomic_write(self._manifest_path(sha), raw)
 
-    def store_receipt(self, item):
+    @staticmethod
+    def _write_record(path, item):
         raw = json.dumps({'id': item['id'], 'version': item['version'], 'manifestSha256': item['manifestSha256']},
                          sort_keys=True).encode('utf-8')
-        _atomic_write(self._receipt_path(item['id']), raw)
+        _atomic_write(path, raw)
+
+    def store_receipt(self, item):
+        """Mark a release manifest verified (for every channel) and select it for this one."""
+        self._write_record(self._verified_path(item['manifestSha256']), item)
+        self.select(item)
+
+    def select(self, item):
+        self._write_record(self._selection_path(item['id']), item)
 
 
 def _sha256_file(path):
@@ -378,8 +435,13 @@ class SoundPackSync:
         items = select_items(index, channel, sound_set, client_version=self.client_version)
         installed = {}
         for item in items:
-            current = self.cache.installed(item['id'], full=True)
-            if current is not None and current[0]['manifestSha256'] == item['manifestSha256']:
+            # The exact manifest this index wants, verified by any channel, is reused as it is.
+            current = self.cache.installed(item['id'], full=True, manifest_sha=item['manifestSha256'])
+            if current is not None:
+                selected = self.cache.selection(item['id'])
+                if selected is None or selected['manifestSha256'] != item['manifestSha256']:
+                    self.cache.select(item)
+                    self.emit(f'SOUND_PACK_REUSED|id={item["id"]}|version={item["version"]}|channel={channel}')
                 installed[item['id']] = item['version']
                 continue
             raw, manifest = self._document(item['manifest'], MAX_MANIFEST, item['manifestSha256'])
