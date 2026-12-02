@@ -24,6 +24,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
 - [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
+- [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 
 ## Progress log
 
