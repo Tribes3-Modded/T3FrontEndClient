@@ -213,6 +213,38 @@ class Switching(unittest.TestCase):
         self.assertEqual(self.switch('stable'), self.base.resolve())
         self.assertEqual(self.calls, [])
 
+    def test_damaged_newest_offline_uses_the_newest_intact_same_channel_release(self):
+        self.add_release('test-v2026.11.30.012')
+        previous = self.add_release(BETA_TAG)
+        newest = self.add_release(NEWER_BETA)
+        (newest / 'package-manifest.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(self.switch('test'), previous)
+        self.assertEqual(ri.chosen_install(self.base), previous)
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+        self.assertEqual(self.calls, [])
+
+    def test_failed_repair_uses_an_older_intact_install(self):
+        previous = self.add_release(BETA_TAG)
+        newest = self.add_release(NEWER_BETA)
+        (newest / 'package-manifest.json').write_text('{}', encoding='utf-8')
+        available = listing((NEWER_BETA, True, False))
+
+        def failed_repair(root, needed, *, progress=None):
+            self.calls.append(needed)
+            raise ri.InstallError('Store unavailable.')
+
+        folder = rc.switch(self.base, 'test', listing=lambda: available, switch_release=failed_repair)
+        self.assertEqual(folder, previous)
+        self.assertEqual(ri.chosen_install(self.base), previous)
+        self.assertEqual(self.calls, [NEWER_BETA])
+
+    def test_a_usable_newer_install_survives_an_older_release_listing(self):
+        newer = self.add_release(NEWER_BETA)
+        self.add_release(BETA_TAG)
+        self.assertEqual(self.switch('test', listing((BETA_TAG, True, False))), newer)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(ri.chosen_install(self.base), newer)
+
     def test_no_beta_and_no_github_changes_nothing(self):
         ri.select(self.base, None, channel='stable')
         for releases in (None, listing((STABLE_TAG, False, False))):
