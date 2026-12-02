@@ -629,7 +629,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
         if persona:
             app.name.set(persona)
         else:
-            window.after(2500, fill_steam_name)
+            app.schedule_ui(2500, fill_steam_name)
 
     fill_steam_name()
     window.title('Clan Wars • Ubuntu Starter Preview')
@@ -710,7 +710,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
         if browser:
             app.show_panel('live')
 
-    window.after_idle(app.offer_retail_import, storage, check_retail_import, import_first_launch_settings)
+    app.schedule_ui(None, app.offer_retail_import, storage, check_retail_import, import_first_launch_settings)
     if on_ready is not None:
         window.update_idletasks()
         on_ready()

@@ -123,6 +123,39 @@ class ClientPreparationTest(unittest.TestCase):
      profile.return_value.__enter__.return_value.directory.side_effect = lambda run: run / 'profile'
      client_entry.main()
     self.assertEqual(len(launched), 1)
+ @unittest.skipUnless(sys.platform == 'win32', 'Uses Win32 volume probes')
+ def test_proton_non_root_volume_falls_back_to_verified_copy(self):
+  from unittest.mock import Mock
+  import bulk_asset_cache as bulk
+
+  def drive_path(_, volume, __):
+   volume.value = self.workspace.anchor
+   return True
+
+  source = self.source/'Topaz/Content/Paks/original.pak'
+  for probe in ('GetVolumePathNameW', 'GetVolumeInformationW'):
+   with self.subTest(probe=probe):
+    kernel = SimpleNamespace(GetVolumePathNameW=Mock(side_effect=drive_path),
+                             GetDriveTypeW=Mock(return_value=3),
+                             GetVolumeInformationW=Mock(return_value=False))
+    if probe == 'GetVolumePathNameW':
+     kernel.GetVolumePathNameW.side_effect = None
+     kernel.GetVolumePathNameW.return_value = False
+    target = self.workspace/probe/'session/original.pak'
+    with patch.object(bulk.ctypes, 'WinDLL', return_value=kernel):
+     with patch.object(bulk.ctypes, 'get_last_error', return_value=144):
+      cache = BulkStageCache(self.workspace/probe/'cache', emit=lambda _: None)
+      self.assertFalse(cache.enabled)
+      self.assertEqual(cache.stage(source, target, expected_sha256=digest(source),
+                                   expected_bytes=source.stat().st_size), 'copy')
+      self.assertEqual(target.read_bytes(), source.read_bytes())
+      self.assertFalse(target.samefile(source))
+      self.assertFalse(cache.root.exists())
+     with patch.object(bulk.ctypes, 'get_last_error', return_value=5):
+      with self.assertRaises(OSError) as error:
+       bulk.local_filesystem(self.workspace)
+      self.assertEqual(error.exception.winerror, 5)
+
  def test_private_copy_is_exclusive_and_never_a_hardlink(self):
   source=self.source/EXECUTABLE;target=self.root/'private.exe'
   client_preparation._copy_private(source,target)

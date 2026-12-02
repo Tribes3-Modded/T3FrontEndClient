@@ -1294,7 +1294,7 @@ class ArmorPanel:
 
         threading.Thread(target=run, daemon=True).start()
         if len(self.requests) == 1:
-            self.desktop.root.after(80, self.tick)
+            self.desktop.schedule_ui(80, self.tick)
 
     def section_changed(self, _event):
         if self.panel.winfo_ismapped():
@@ -1429,7 +1429,7 @@ class ArmorPanel:
                 if self.catalog:
                     self.refresh_save()
         if self.requests:
-            self.desktop.root.after(80, self.tick)
+            self.desktop.schedule_ui(80, self.tick)
 
 
 class DirectGame(CommunityGame):
@@ -1568,7 +1568,7 @@ class PublicCTFPanel:
             desktop.lobbies_nav.pack_forget()
             desktop.live_nav.pack_forget()
         desktop.show_panel('public')
-        self.root.after(150, self.tick)
+        self.desktop.schedule_ui(150, self.tick)
 
     def submit(self, action, work):
         if action in self.pending:
@@ -1771,7 +1771,7 @@ class PublicCTFPanel:
         if now >= self.poll_at and (public or ui.current_panel == 'public'):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
-        self.root.after(150, self.tick)
+        self.desktop.schedule_ui(150, self.tick)
 
 RANKED_TOTALS = (
     ('kills', 'Kills', 51, ('kills', 'kill')),
@@ -1903,7 +1903,7 @@ class RankedPugPanel:
         self.detail.pack(side='left', fill='both', expand=True)
         detail_scroll.pack(side='right', fill='y')
         self.render()
-        desktop.root.after(150, self.tick)
+        desktop.schedule_ui(150, self.tick)
 
     def submit(self, kind, work):
         if kind in self.pending:
@@ -2143,7 +2143,7 @@ class RankedPugPanel:
                                     or self.state.get('queued') or self.state.get('room')):
             self.poll_at = now + 2
             self.poll()
-        self.ui.root.after(150, self.tick)
+        self.ui.schedule_ui(150, self.tick)
 
 class LauncherTips:
     """Present optional host messages without blocking the launcher event loop."""
@@ -2287,7 +2287,7 @@ class LauncherTips:
             self.render_key = key
             self.populate(self.admin, admin)
             self.populate(self.body, tips)
-        self.desktop.root.after(600, self.tick)
+        self.desktop.schedule_ui(600, self.tick)
 
 
 class OfflineLobby(CommunityClient):
@@ -2845,7 +2845,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                 desktop.close()
                 self.status.set('The local host stopped. The local match was closed.')
                 return
-            self.root.after(500, self.watch_local_host, server, desktop)
+            self.schedule_ui(500, self.watch_local_host, server, desktop)
         pug_panel = None
         local_host = None
         local_desktop = None
@@ -2997,7 +2997,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
                 desktop.close()
                 self.status.set('The local host stopped. The local match was closed.')
                 return
-            self.root.after(500, self.watch_local_host, server, desktop)
+            self.schedule_ui(500, self.watch_local_host, server, desktop)
 
         def show_panel(self, name):
             if self.closing:
@@ -3157,10 +3157,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None):
         if on_ready is not None:
             window.update_idletasks()
             on_ready()
-        window.after_idle(gui.show_connection_info_once)
+        gui.schedule_ui(None, gui.show_connection_info_once)
         if os.name == 'nt':
-            window.after_idle(gui.offer_windows_retail_import, workspace)
-        window.after(1500, gui.offer_desktop_shortcut)
+            gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
+        gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         window.mainloop()
         if next_server is not None:
             gui.close_worker.join()
