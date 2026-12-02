@@ -2612,12 +2612,14 @@ return function(env)
   local canvas=widget.RadarSensors
   if not valid(canvas) then return false end
   local before=canvas:GetChildrenCount();assert(type(before)=='number' and before>=0 and before<=64,'radar_client_native_radar_canvas_capacity')
+  if env.retail and before~=0 then return true end
   local perTeam=env.descriptor.radars_per_team or 1
   local expected=2*perTeam
   local teams={0,0}
   local friendly
   local ps=state.pc.PlayerState
   local localTeam=valid(ps) and ps.r_TeamId
+  if env.retail and localTeam~=1 and localTeam~=2 then return false end
   for _,actor in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
    if valid(actor) and same(actor:GetWorld(),state.world) then
     assert(actor:GetClass():GetFullName()=='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C','radar_client_original_radar_class_required')
@@ -2630,7 +2632,7 @@ return function(env)
   local complete=teams[1]==perTeam and teams[2]==perTeam
   -- The original widget has one detection center. Match its range to the
   -- friendly sensor only where there is exactly one center for that team.
-  if perTeam==1 then sync_detection_range(widget,record,complete and friendly or nil) end
+  if not env.retail and perTeam==1 then sync_detection_range(widget,record,complete and friendly or nil) end
   if not complete then return false end
   -- Native initialization can run while only some replicated sensors exist.
   -- Rebuild that partial sensor layer once, after every team ID has arrived.
@@ -2648,6 +2650,7 @@ return function(env)
   if before==0 then
    -- Invoke the exact original zero-parameter Blueprint only on its empty
    -- native canvas; it owns creation, binding, friendliness and positions.
+   if env.retail then verify_blueprints() end
    widget:BindRadarSensors()
    local after=canvas:GetChildrenCount()
    if after~=expected then return false end
@@ -2663,6 +2666,26 @@ return function(env)
  local service={}
  function service.tick(pc,gs)
   own_world(pc,gs)
+  if env.retail and env.descriptor.hide_minimap~=true then
+   if env.descriptor.radars_per_team==0 then return true end
+   if not state then
+    signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
+    state={pc=pc,gs=gs,world=pc:GetWorld(),widgets={}}
+   end
+   for _,widget in ipairs(FindAllOf('UI_Game_Map_C') or {}) do
+    if valid(widget) and same(widget:GetWorld(),state.world) and same(widget:GetOwningPlayer(),pc)
+     and finite(widget.MapScale) and widget.MapScale>0
+     and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
+     local key,name=widget:GetAddress(),widget:GetFullName()
+     local record=state.widgets[key]
+     if not record or not same(widget,record.widget) or record.name~=name then
+      record={widget=widget,name=name};state.widgets[key]=record
+     end
+     if not record.radar_canvas_ready then record.radar_canvas_ready=bind_native_radars(widget,record) end
+    end
+   end
+   return true
+  end
   if env.descriptor.hide_minimap==true then
    if not state then
     signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
@@ -2891,18 +2914,20 @@ return function(env)
    if power then power.retire();power=nil end
    if service then service.retire('remote_world_changed');retired[#retired+1]=service end
    service=nil;turrets=nil;identity=key
-   local selected
+   local selected,retail
    for _,descriptor in pairs(descriptors) do
-    if community_radar_group(descriptor) and name:find(descriptor.world,1,true) then
+    local stock=descriptor.native==true and type(descriptor.package)=='string'
+     and descriptor.package:find('/Game/Maps/Active/',1,true)==1
+    if (stock or community_radar_group(descriptor)) and name:find(descriptor.world,1,true) then
      assert(not selected,'radar_runtime_ambiguous_actual_remote_map')
-     selected=descriptor
+     selected,retail=descriptor,stock
     end
    end
    if not selected then return true end
    local e={};for k,v in pairs(env) do e[k]=v end
    e.world_prefix=selected.world;e.client_context_guard=guard;e.descriptor=selected;e.world_settings_guard=nativeSettings
-   e.capture_bounds=captureBounds
-   power=releaseRadarPowerFactory(e)
+   e.capture_bounds=captureBounds;e.retail=retail
+   if not retail then power=releaseRadarPowerFactory(e) end
    service=assert(env.helper_factory)(e)
    turrets=draft_turret_recovery(selected,pc,world)
   end
