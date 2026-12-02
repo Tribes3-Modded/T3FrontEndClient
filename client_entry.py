@@ -509,7 +509,11 @@ local function apply_weather(id,path)
  local adapter, metadata=assert(loadfile(path,'t',env))()
  if type(adapter)=='function' and type(metadata)=='table' then adapter=metadata end
  if type(adapter)~='table' then return end
+ -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
+ -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
+ local draft
  if id:match('^DraftT2%d%d%d$') and type(adapter.editor_layout)=='table' then
+  if adapter.format==1 and adapter.map_id==id then draft=adapter end
   adapter=adapter.editor_layout
  end
  local authored,layout=adapter.descriptor
@@ -526,6 +530,11 @@ local function apply_weather(id,path)
   authored=adapter
   layout=authored.layout
  else return end
+ if draft then
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music'}) do
+   if authored[key]==nil then authored[key]=draft[key] end
+  end
+ end
  local radars
  if type(layout)=='table' then radars=layout.radars_per_team end
  assert(radars==nil or (type(radars)=='number' and radars%1==0 and radars>=0 and radars<=10),'radar_catalog_count_required')
