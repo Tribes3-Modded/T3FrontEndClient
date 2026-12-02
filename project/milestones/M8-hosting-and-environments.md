@@ -23,6 +23,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
 - [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
 - [ ] #170 Starter version label too long for the sidebar: the end is cut off
+- [ ] #172 Release switch downloads every file and shows no progress
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
 - [ ] #181 Starter offers a newer release on every start even when no server of its channel runs it
 
@@ -57,3 +58,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-01: For #181, dev/t24085 passes the selected server identity across a release restart. The new Starter tries that server first within its channel. The multi-server regression and isolated picker checks passed. Published release and player verification remain pending.
 - 2026-12-01: Client #173 packages the map catalog and matching verifier together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
 - 2026-12-01: Client #173 packages the map catalog, matching verifier and boundary validation together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
+- 2026-12-01: Client #172: verify cached release objects and restore damaged installs before reuse. Healthy installed releases remain usable offline. A broken selected release falls back to the base Starter and can be repaired on the next switch. A packaged Dev restart and player check are pending.

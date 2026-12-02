@@ -51,6 +51,12 @@ def starter(tag, code=b'print("hello")'):
             'lua/client.lua': b'-- client'}
 
 
+def with_package_inventory(files):
+    rows = [{'path': name, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+            for name, data in files.items()]
+    return {**files, 'package-manifest.json': json.dumps({'files': rows}).encode()}
+
+
 class ReleaseInstalls(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -111,7 +117,8 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual(list(ri.installed(self.base)), [])
 
     def test_the_base_starter_chooses_and_a_release_never_redirects(self):
-        self.store.publish('test-v2026.11.30.001', starter('test-v2026.11.30.001'))
+        tag = 'test-v2026.11.30.001'
+        self.store.publish(tag, with_package_inventory(starter(tag)))
         folder = self.install('test-v2026.11.30.001')
         self.assertIsNone(ri.chosen_install(self.base))
         ri.select(self.base, 'test-v2026.11.30.001')
@@ -169,9 +176,80 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertEqual(len(downloaded), 2)  # RELEASE.json and the damaged client.lua
         self.assertEqual((folder / 'lua/client.lua').read_bytes(), b'-- client')
 
+    def test_damaged_cached_object_is_downloaded_before_switching(self):
+        first, newer = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        self.store.publish(first, starter(first))
+        self.install(first)
+        expected = starter(newer)['lua/client.lua']
+        pin = hashlib.sha256(expected).hexdigest()
+        (self.top / 'objects' / pin).write_bytes(b' ' * len(expected))
+        self.store.fetched.clear()
+        self.store.publish(newer, starter(newer))
+        progress = []
+        folder = self.install(newer, progress=lambda done, total: progress.append((done, total)))
+        self.assertEqual((folder / 'lua/client.lua').read_bytes(), expected)
+        self.assertIn(f'{STORE}/files/{pin}', self.store.fetched)
+        self.assertEqual(progress, [(0, None), (0, 2), (1, 2), (2, 2)])
+
+    def test_damaged_cached_object_is_repaired_from_the_verified_base(self):
+        first, newer = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        self.base_install(starter(first))
+        expected = starter(newer)['lua/client.lua']
+        pin = hashlib.sha256(expected).hexdigest()
+        objects = self.top / 'objects'
+        objects.mkdir()
+        (objects / pin).write_bytes(b'short')
+        self.store.publish(newer, starter(newer))
+        folder = self.install(newer)
+        self.assertEqual((folder / 'lua/client.lua').read_bytes(), expected)
+        self.assertEqual((objects / pin).read_bytes(), expected)
+        self.assertNotIn(f'{STORE}/files/{pin}', self.store.fetched)
+        self.assertEqual(len([url for url in self.store.fetched if '/files/' in url]), 1)
+
+    def test_switch_to_an_installed_release_repairs_its_damaged_file(self):
+        tag = 'test-v2026.11.30.006'
+        payload = starter(tag)
+        self.store.publish(tag, payload)
+        output = self.switch(tag)
+        damaged = output / 'lua/client.lua'
+        damaged.write_bytes(b'x' * len(payload['lua/client.lua']))
+        unmanaged = output / 'player-settings.json'
+        unmanaged.write_bytes(b'settings')
+        self.store.fetched.clear()
+        self.assertEqual(self.switch(tag), output)
+        self.assertEqual(damaged.read_bytes(), payload['lua/client.lua'])
+        self.assertEqual(unmanaged.read_bytes(), b'settings')
+        expected = hashlib.sha256(payload['lua/client.lua']).hexdigest()
+        self.assertEqual([url for url in self.store.fetched if '/files/' in url],
+                         [f'{STORE}/files/{expected}'])
+
+    def test_failed_installed_release_repair_leaves_the_selected_release(self):
+        first, second = 'test-v2026.11.30.005', 'test-v2026.11.30.006'
+        payload = starter(second, code=b'second release')
+        self.store.publish(first, starter(first))
+        self.store.publish(second, payload)
+        output = self.install(second)
+        self.switch(first)
+        corrupt = b'x' * len(payload['community_starter.pyw'])
+        (output / 'community_starter.pyw').write_bytes(corrupt)
+        key = hashlib.sha256(payload['community_starter.pyw']).hexdigest()
+        self.store.objects[f'{STORE}/files/{key}'] = corrupt
+        with self.assertRaisesRegex(ri.InstallError, 'hash check'):
+            self.switch(second)
+        self.assertEqual(ri.selected(self.base), first)
+        self.assertEqual((output / 'community_starter.pyw').read_bytes(), corrupt)
+
+    def test_healthy_installed_release_can_be_reused_offline(self):
+        tag = 'test-v2026.11.30.006'
+        self.store.publish(tag, with_package_inventory(starter(tag)))
+        output = self.install(tag)
+        self.store.records.clear()
+        self.store.objects.clear()
+        self.assertEqual(self.switch(tag), output)
+
     def test_the_direct_starter_entry_is_preferred_and_started(self):
         files = dict(starter('test-v2026.11.30.002'), **{'clan_wars_windows.pyw': b'direct'})
-        self.store.publish('test-v2026.11.30.002', files)
+        self.store.publish('test-v2026.11.30.002', with_package_inventory(files))
         folder = self.install('test-v2026.11.30.002')
         self.assertEqual(ri.entry_script(folder), folder / 'clan_wars_windows.pyw')
         ri.select(self.base, 'test-v2026.11.30.002')
@@ -185,6 +263,21 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('nothing chosen')))
         ri.select(self.base, 'test-v2026.11.30.009')  # selected but never installed
         self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('not installed')))
+
+    def test_start_chosen_falls_back_until_the_damaged_install_is_repaired(self):
+        tag = 'test-v2026.11.30.006'
+        files = with_package_inventory(starter(tag))
+        self.store.publish(tag, files)
+        output = self.switch(tag)
+        entry = output / 'community_starter.pyw'
+        entry.write_bytes(b'x' * len(files[entry.name]))
+        self.assertFalse(ri.start_chosen(self.base, popen=lambda *a, **k: self.fail('damaged release launched')))
+        self.assertEqual(ri.selected(self.base), tag)
+
+        self.assertEqual(self.switch(tag), output)
+        calls = []
+        self.assertTrue(ri.start_chosen(self.base, popen=lambda args, **kw: calls.append(args[-1])))
+        self.assertEqual(calls, [str(entry)])
 
     def test_release_built_starters_skip_the_older_signed_feed(self):
         self.assertFalse(ri.built_as_release(self.base))
