@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from client_entry import apply_weapon_loadout
-from player_profile import load_weapon_loadout, staged_weapon_skin, validated_weapon_loadout
+from player_profile import (load_weapon_loadout, staged_weapon_skin, validated_weapon_loadout,
+                            weapon_library_directories)
 
 
 class WeaponLoadoutTest(unittest.TestCase):
@@ -25,6 +26,30 @@ class WeaponLoadoutTest(unittest.TestCase):
                     validated_weapon_loadout(invalid)
             path.write_bytes(b'{'*1025)
             self.assertEqual(load_weapon_loadout(path), {})
+
+    def test_versioned_release_can_use_base_starter_library(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            state = home/'state'
+            state.mkdir()
+            saved = home/'selected-library'
+            (state/'weapon-library.json').write_text(
+                json.dumps({'directory': str(saved)}), encoding='utf-8')
+            base = home/'Client Files'
+            base.mkdir()
+            launcher = base/'clan_wars_windows.pyw'
+            launcher.touch()
+            release = home/'releases'/'test-v2026.12.01.004'
+            release.mkdir(parents=True)
+
+            preferred = [saved, state/'weapon-library', release/'weapon-library']
+            self.assertEqual(weapon_library_directories(state, release/'weapon-library'),
+                             [*preferred, base/'weapon-library'])
+            self.assertEqual(weapon_library_directories(state, base/'weapon-library'),
+                             [*preferred[:2], base/'weapon-library'])
+
+            launcher.unlink()
+            self.assertEqual(weapon_library_directories(state, release/'weapon-library'), preferred)
 
     def test_skin_is_bound_only_to_the_native_light_spinfusor(self):
         source = (Path(__file__).resolve().parent/'lua/client.lua').read_text(encoding='utf8')
