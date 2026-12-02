@@ -33,3 +33,14 @@ Run the complete archive verifier above afterward. A published client release do
 Since T3BackEndServer#190 the Starter is released with the host as one version across all five repositories (`YYYY.MM.DD.NNN`; test releases `test-v…`, stable `v…`), built by `tools/publish_release.py` in T3BackEndServer. Each release's notes list its merged pull requests and source commits.
 
 - `test-v2026.12.02.001` (Dec 2, 2026): built from this repository at `0f65e77`; run on the test servers GameServer01, nrt1 and pao1, then promoted to `production` for the stable release `v2026.12.02.001`.
+
+### Stable and Beta
+
+Players choose the channel in Starter **Settings → Release channel** (#154). Stable is the default.
+
+| Channel | Servers listed and joined | Client release | Content index the servers read |
+|---|---|---|---|
+| Stable | production (atl1, nrt1, pao1 today) | newest `v…` release | `index/production.json` |
+| Beta | test (GameServer01 today) | newest `test-v…` pre-release | `index/test.json` |
+
+The running release is the channel. Switching installs only the files of the other channel's newest release that the install does not already have (`release_channel.switch` over `release_installs.switch_release`), then restarts into it. The base Starter keeps starting that release until the player switches back. Maps, settings and the player key are shared. The server picker shows the channel, for example "Beta: test servers". The client never reads a content index itself: it gets its maps from the server it joins, and each server reads its own channel's index. A Starter built from source has no `RELEASE.json`, so it has no channel and cannot switch. The optional local server list for developers (#195) is a separate setting.

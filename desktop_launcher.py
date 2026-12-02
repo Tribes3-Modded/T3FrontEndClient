@@ -1118,6 +1118,22 @@ class Desktop:
         from release_contract import parse_tag
         parsed = parse_tag(needed) if needed != STABLE else None
         name = f'{parsed[0]} {parsed[1]}' if parsed else 'the newest stable release'
+
+        def install(report):
+            from release_installs import switch_release
+            return switch_release(ROOT, needed, progress=report)
+
+        def failed():
+            self.release_offered = None
+
+        if not self.start_release_switch(name, install, reconnect_server=self.release_server_id, failed=failed):
+            self.release_offered = None
+            self.show_release_progress('Starter is busy. Reconnect to retry the release switch.')
+
+    def start_release_switch(self, name, install, *, reconnect_server=None, failed=None):
+        """Install a release on a worker thread with progress at the bottom, then restart into it (#190, #154).
+
+        ``install(report)`` returns the folder to start. False when Starter is busy and nothing started."""
         # #172: the download runs on a worker thread; it only records progress here, and this window reads it.
         state = {'done': 0, 'total': None, 'finished': False}
 
@@ -1125,9 +1141,8 @@ class Desktop:
             state.update(done=done, total=total)
 
         def work():
-            from release_installs import switch_release
             try:
-                return switch_release(ROOT, needed, progress=report), None
+                return install(report), None
             except Exception as exc:
                 return None, exc
             finally:
@@ -1153,21 +1168,21 @@ class Desktop:
                 self.show_release_progress(f'Starting {name}…')
                 self.root.update_idletasks()
                 try:
-                    launch_install(folder, reconnect_server=self.release_server_id)
+                    launch_install(folder, reconnect_server=reconnect_server)
                 except Exception as exc:
                     error = exc
             if error is not None:
-                self.release_offered = None
+                if failed is not None:
+                    failed()
                 self.show_release_progress(f'Could not switch to {name}. {error}')
                 return
             self.close()
 
-        if self.run_async(work, switched):
-            self.show_release_progress(f'Preparing {name}…')
-            self.root.after(500, show)
-        else:
-            self.release_offered = None
-            self.show_release_progress('Starter is busy. Reconnect to retry the release switch.')
+        if not self.run_async(work, switched):
+            return False
+        self.show_release_progress(f'Preparing {name}…')
+        self.root.after(500, show)
+        return True
 
     def run_async(self, work, success, *, background=False):
         if self.closing:
@@ -2605,6 +2620,7 @@ class Desktop:
         window.title('Settings')
         window.transient(self.root)
         window.resizable(False, False)
+        self.add_release_channel_setting(window)
         if self.steam_name_loader:
             self.label(window, 'Warrior Name', 16, True).pack(anchor='w')
             self.label(window, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
@@ -2660,6 +2676,74 @@ class Desktop:
         self.button(window, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_release_channel_setting(self, window):
+        """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
+        import release_channel as rc
+
+        current = rc.current(ROOT)
+        self.label(window, 'Release channel', 16, True).pack(anchor='w')
+        if current is None:
+            note = self.label(window, 'This is an unreleased build, so it has no release channel. Install a '
+                              'Phoenix Rising release to choose Stable or Beta.', 10, color=MUTED)
+            note.configure(wraplength=420, justify='left')
+            note.pack(anchor='w', pady=(4, 0))
+            tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
+            return
+        self.label(window, f'Now: {rc.label(current)} · {starter_version()} · {rc.server_role(current)} servers',
+                   11, color=ACCENT).pack(anchor='w', pady=(4, 6))
+        choice = tk.StringVar(window, value=current)
+        description = tk.StringVar(window)
+        status = tk.StringVar(window)
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor='w')
+        switch_button = self.button(window, '', lambda: switch(), False)
+
+        def update(*_):
+            wanted = choice.get()
+            description.set(rc.DESCRIPTIONS[wanted])
+            if wanted == current:
+                switch_button.pack_forget()
+                status.set('')
+            else:
+                switch_button.configure(text=f'Switch to {rc.label(wanted)} and restart')
+                switch_button.pack(anchor='w', pady=(8, 0), before=notice)
+
+        def switch():
+            wanted = choice.get()
+            if wanted == current or self.closing:
+                return
+            if (self.room is not None or self.controls_busy
+                    or self.game_status not in ('idle', 'stopped', 'finished', 'failed')):
+                status.set('Leave your lobby, close TRIBES 3 and wait for Starter to finish before switching.')
+                return
+            name = rc.label(wanted)
+            if not messagebox.askyesno(
+                    'Release channel',
+                    f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter downloads only the files of the '
+                    f'newest {name} release it does not have yet, then restarts in it. Your maps, settings and '
+                    'player key are shared between Stable and Beta.', parent=window):
+                return
+
+            def install(report):
+                return rc.switch(ROOT, wanted, progress=report)
+
+            if self.start_release_switch(f'the newest {name} release', install):
+                window.destroy()
+            else:
+                status.set('Starter is busy. Try again in a moment.')
+
+        for channel in ('stable', 'test'):
+            tk.Radiobutton(row, text=rc.label(channel), value=channel, variable=choice, command=update,
+                           bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG, activeforeground=TEXT,
+                           font=('Segoe UI', 11)).pack(side='left', padx=(0, 18))
+        tk.Label(window, textvariable=description, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                 justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
+        notice = tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+                          justify='left', wraplength=420, anchor='w')
+        notice.pack(fill='x', pady=(4, 0))
+        update()
+        tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 
     def add_flag_marker_size_setting(self, window):
         from player_profile import ProfileError, load_flag_marker_size, save_flag_marker_size

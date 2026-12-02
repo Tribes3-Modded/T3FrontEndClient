@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-01
+- Updated: 2026-12-02
 - Target: not set
 - Repos: client, backend
 
@@ -21,6 +21,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
+- [ ] #154 Client setting to switch between Stable and Beta (production or test servers, releases and content index)
 - [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
 - [ ] #170 Starter version label too long for the sidebar: the end is cut off
 - [ ] #179 Old Starter bridge update: move r105/r106 installs to the newest stable release
@@ -57,3 +58,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-01: For #181, dev/t24085 passes the selected server identity across a release restart. The new Starter tries that server first within its channel. The multi-server regression and isolated picker checks passed. Published release and player verification remain pending.
 - 2026-12-01: Client #173 packages the map catalog and matching verifier together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
 - 2026-12-01: Client #173 packages the map catalog, matching verifier and boundary validation together. The retail-only Starter can verify its runtime inventory without a cooked content folder. Optional sound packs leave fingerprints unchanged, and unrelated unlisted files still fail verification.
+- 2026-12-02: Stable/Beta switch (#154, dev/aoakeley): release_channel.py maps Stable to production servers, v releases and index/production.json and Beta to test servers, test-v pre-releases and index/test.json. Settings shows the current channel and switches by installing only the missing files of that channel's newest release with release_installs.switch_release, then restarting into it; the server picker shows the channel (for example 'Beta: test servers'). The module ships in desktop and release builds. 534 client tests and 46 Direct Hosting tests pass, and the peer source check passes against backend test. Not yet checked on a real install, and joining GameServer01 on Beta and atl1 on Stable is still to be verified.
