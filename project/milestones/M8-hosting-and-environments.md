@@ -19,7 +19,6 @@ Players can host and join locally, Starter updates stay verified, and developmen
 ## Issues
 
 - [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
-- [ ] #220 Linux Starter packaging in the repo, so any release can build it (host + client) - Panda; paired with T3BackEndServer#320
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
