@@ -353,7 +353,7 @@ def _stage_executable(source, target, original_sha, patches, stable):
 
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
-          objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False):
+          objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=()):
  """Stage the verified inventory while the caller owns any stable slot."""
  root=Path(root).resolve(strict=True);source=Path(source).resolve(strict=True);workspace=Path(workspace).resolve(strict=True)
  if workspace==source or source in workspace.parents:raise ValueError('Client workspace must be outside the original game.')
@@ -432,6 +432,26 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
     map_objectives.append(item)
     continue
    jobs.append((src,game/'Topaz/Content'/_relative(name[len('content/'):]),item['sha256'],item['bytes'],None))
+ # Downloaded sound packs (T3BackEndServer#117): cooked files beside the game content, each pack.json beside
+ # the session for the sound catalog. A pack never displaces a packaged or map file.
+ staged_packs=[]
+ taken={os.path.normcase(str(job[1])) for job in jobs}
+ for item,cached in sound_packs:
+  name=item['path']
+  src=_member(workspace,Path(cached).resolve(strict=True).relative_to(workspace).as_posix())
+  if name.startswith('content/Community/SoundPacks/'):
+   dst=game/'Topaz/Content'/_relative(name[len('content/'):])
+   if os.path.normcase(str(dst)) in taken:continue
+   taken.add(os.path.normcase(str(dst)))
+   jobs.append((src,dst,item['sha256'],item['bytes'],None))
+  elif re.fullmatch(r'sound-packs/[A-Z0-9]{2}-(?:ENV|MUS)/pack\.json',name):
+   target=run/_relative(name)
+   target.parent.mkdir(parents=True,exist_ok=True)
+   _copy_private(src,target)
+   if target.stat().st_size!=item['bytes'] or digest(target)!=item['sha256']:
+    raise ValueError('Prepared sound pack descriptor differs: '+name)
+   staged_packs.append(dict(item))
+  else:raise ValueError('Unexpected sound pack file: '+name)
  exe=game/EXECUTABLE
  required=[exe,*[job[1] for job in jobs],*[job[1] for job in runtimes]]
  wanted={os.path.normcase(str(path)) for path in required}
@@ -478,6 +498,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  if custom_maps:record['custom_maps']=custom_maps
  if objectives_downloaded:record['map_objectives']=map_objectives
  if minimap is not None:record['map_minimap']=minimap
+ if staged_packs:record['sound_packs']=staged_packs
  if stable:
   record['stable_game']=str(game)
   record['generation']=uuid.uuid4().hex

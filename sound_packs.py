@@ -1,0 +1,420 @@
+"""Download the released sound packs a map asks for from the content store (T3BackEndServer#117).
+
+Hosts keep only each pack's pack.json and never serve packs (T3BackEndServer#230). A Starter fetches them itself
+from the content store the server advertises (``contentStore``), reading its own channel's index:
+``index/production.json`` for Stable and ``index/test.json`` for Beta (release_channel.py).
+
+Packs belong to a source game, not to a map. A map that asks for ``sound_set="T2"`` makes the Starter fetch the
+released ``T2-ENV`` and ``T2-MUS`` packs once per version; every other T2 map then reuses them. The files are
+stored by SHA-256 under ``<workspace>/sound-packs/files`` and each installed pack has a receipt in
+``<workspace>/sound-packs/<channel>/<id>.json`` naming its verified release manifest. Staging copies the cooked
+files into the session's ``Topaz/Content`` and ``pack.json`` beside the session as ``sound-packs/<id>/pack.json``,
+where the sound catalog finds it.
+
+Nothing here may block a join: any missing, unreleased or failed pack leaves the map on retail T3 sounds.
+"""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+SOURCE_SETS = ('T1', 'T2', 'TV', 'TA')
+PACK_TYPES = ('ENV', 'MUS')
+INDEX_CHANNELS = {'stable': 'production', 'test': 'test'}
+AGENT = 'T3-Community-Starter/sound-packs'  # r2.dev refuses Python's default User-Agent
+TIMEOUT = 15
+BUSY_STATUSES = (429, 503)
+BUSY_RETRIES = 4
+WORKERS = 8
+SYNC_SECONDS = 180  # a slow store stops here; what arrived stays cached for the next join
+MAX_INDEX = 4 * 1024 * 1024
+MAX_MANIFEST = 16 * 1024 * 1024
+MAX_FILES = 20000
+MAX_FILE = 256 * 1024 * 1024
+MAX_PACK_BYTES = 2 * 1024 ** 3
+MAX_PACK_JSON = 32 * 1024 * 1024
+CHUNK = 128 * 1024
+SHA = re.compile(r'[0-9a-f]{64}')
+VERSION = re.compile(r'\d{4}\.\d{2}\.\d{2}\.\d{3}')
+COOKED = ('.umap', '.uasset', '.uexp', '.ubulk', '.uptnl')
+PART = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
+RESERVED = re.compile(r'CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]', re.I)
+ITEM_FIELDS = {'kind', 'id', 'version', 'manifest', 'manifestSha256', 'released', 'minHostVersion', 'minClientVersion'}
+MANIFEST_FIELDS = {'format', 'kind', 'id', 'version', 'source_sha', 'created', 'total_bytes', 'files'}
+# objectives.lua names the set as sound_set="T2" or ["sound_set"]="T2" (Map Tool drafts).
+REQUESTED = re.compile(r'''(?:\[\s*["']sound_set["']\s*\]|\bsound_set)\s*=\s*["']([A-Z0-9]{2})["']''')
+
+
+class SoundPackError(ValueError):
+    pass
+
+
+def index_channel(root):
+    """The content index channel for this Starter: production for Stable (and unreleased builds), test for Beta."""
+    from release_channel import current
+    return INDEX_CHANNELS.get(current(root) or 'stable', 'production')
+
+
+def requested_set(raw):
+    """The source sound set a map's objectives ask for, or None (retail T3 sounds)."""
+    text = raw.decode('utf-8', 'replace') if isinstance(raw, (bytes, bytearray)) else str(raw)
+    found = {match for match in REQUESTED.findall(text)}
+    if len(found) == 1 and (name := found.pop()) in SOURCE_SETS:
+        return name
+    return None
+
+
+def pack_ids(sound_set):
+    return [f'{sound_set}-{kind}' for kind in PACK_TYPES]
+
+
+def _version_key(value):
+    if not isinstance(value, str) or not VERSION.fullmatch(value):
+        raise SoundPackError(f'Invalid version {value!r}.')
+    return tuple(int(part) for part in value.split('.'))
+
+
+def _safe_path(path):
+    if not isinstance(path, str) or not 0 < len(path) <= 240 or '\\' in path:
+        return False
+    parts = path.split('/')
+    return all(PART.fullmatch(part) and part not in ('.', '..') and not RESERVED.fullmatch(part.split('.')[0])
+               for part in parts)
+
+
+def select_items(index, channel, sound_set, *, client_version=None):
+    """The released ENV/MUS pack items for one source set in this channel's index."""
+    if sound_set not in SOURCE_SETS:
+        raise SoundPackError(f'Unknown source sound set {sound_set!r}.')
+    if (not isinstance(index, dict) or set(index) != {'format', 'channel', 'updated', 'items'}
+            or index['format'] != 1 or index['channel'] != channel or not isinstance(index['items'], list)):
+        raise SoundPackError('Invalid content index.')
+    wanted = set(pack_ids(sound_set))
+    selected = {}
+    for item in index['items']:
+        if not isinstance(item, dict) or item.get('kind') != 'soundpack' or item.get('id') not in wanted:
+            continue  # other kinds are the hosts' business
+        if (set(item) != ITEM_FIELDS or type(item['released']) is not bool
+                or not isinstance(item['manifestSha256'], str) or not SHA.fullmatch(item['manifestSha256'])
+                or not _safe_path(item['manifest'])
+                or not item['manifest'].endswith(f'soundpacks/{item["id"]}/{item["version"]}.json')):
+            raise SoundPackError(f'Invalid sound pack index item {item.get("id")!r}.')
+        _version_key(item['version'])
+        if item['id'] in selected:
+            raise SoundPackError(f'Duplicate sound pack index item {item["id"]}.')
+        if not item['released']:
+            continue
+        gate = item['minClientVersion']
+        if gate is not None and (client_version is None or _version_key(client_version) < _version_key(gate)):
+            continue
+        selected[item['id']] = item
+    return [selected[name] for name in pack_ids(sound_set) if name in selected]
+
+
+def manifest_rows(manifest, item):
+    """pack.json and the cooked files of one verified release manifest, keyed by path."""
+    pack_id = item['id']
+    sound_set, pack_type = pack_id.split('-', 1)
+    prefix = f'content/Community/SoundPacks/{sound_set}/{pack_type}/'
+    if (not isinstance(manifest, dict) or set(manifest) != MANIFEST_FIELDS or manifest['format'] != 1
+            or (manifest['kind'], manifest['id'], manifest['version']) != ('soundpack', pack_id, item['version'])
+            or not isinstance(manifest['files'], list) or not 0 < len(manifest['files']) <= MAX_FILES
+            or type(manifest['total_bytes']) is not int):
+        raise SoundPackError(f'{pack_id}: invalid release manifest.')
+    rows, seen, total = {}, set(), 0
+    for row in manifest['files']:
+        if (not isinstance(row, dict) or set(row) != {'path', 'bytes', 'sha256'} or not _safe_path(row['path'])
+                or type(row['bytes']) is not int or not 0 <= row['bytes'] <= MAX_FILE
+                or not isinstance(row['sha256'], str) or not SHA.fullmatch(row['sha256'])
+                or row['path'].casefold() in seen):
+            raise SoundPackError(f'{pack_id}: invalid release manifest file entry.')
+        path = row['path']
+        if path != 'pack.json' and not (path.startswith(prefix) and path.endswith(COOKED)):
+            raise SoundPackError(f'{pack_id}: {path} is not part of this sound pack.')
+        if path == 'pack.json' and not 0 < row['bytes'] <= MAX_PACK_JSON:
+            raise SoundPackError(f'{pack_id}: pack.json has an invalid size.')
+        seen.add(path.casefold())
+        total += row['bytes']
+        rows[path] = row
+    if total != manifest['total_bytes'] or total > MAX_PACK_BYTES:
+        raise SoundPackError(f'{pack_id}: release manifest total does not match its files.')
+    if 'pack.json' not in rows or len(rows) < 2:
+        raise SoundPackError(f'{pack_id}: a sound pack needs pack.json and cooked files.')
+    return rows
+
+
+def _check_pack_json(raw, pack_id):
+    sound_set, pack_type = pack_id.split('-', 1)
+    try:
+        document = json.loads(raw)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise SoundPackError(f'{pack_id}: pack.json is not valid JSON.') from exc
+    if (not isinstance(document, dict) or document.get('kind') != 'pack' or document.get('set') != sound_set
+            or document.get('pack') != pack_id or document.get('pack_type') != pack_type):
+        raise SoundPackError(f'{pack_id}: pack.json names a different pack.')
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def default_opener():
+    return urllib.request.build_opener(_NoRedirect).open
+
+
+class SoundPackCache:
+    """Verified sound pack files and per-channel receipts inside the Starter's game workspace."""
+
+    def __init__(self, workspace, channel):
+        if channel not in INDEX_CHANNELS.values():
+            raise SoundPackError(f'Unknown content channel {channel!r}.')
+        self.root = Path(workspace) / 'sound-packs'
+        self.channel = channel
+        for path in (self.root, self.root / 'files', self.root / 'manifests', self.root / channel):
+            if path.is_symlink() or path.is_junction():
+                raise SoundPackError('The sound pack cache must be a private workspace directory.')
+
+    def file(self, sha):
+        if not SHA.fullmatch(sha):
+            raise SoundPackError('Invalid file hash.')
+        return self.root / 'files' / (sha + '.asset')
+
+    def _manifest_path(self, sha):
+        return self.root / 'manifests' / (sha + '.json')
+
+    def _receipt_path(self, pack_id):
+        return self.root / self.channel / (pack_id + '.json')
+
+    @staticmethod
+    def _matches(path, row, *, full=True):
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != row['bytes']:
+                return False
+            if not full:
+                return True
+            return _sha256_file(path) == row['sha256']
+        except OSError:
+            return False
+
+    def receipt(self, pack_id):
+        """The receipt's (item, rows) when its manifest is still the verified one, else None."""
+        try:
+            raw = self._receipt_path(pack_id).read_bytes()
+            receipt = json.loads(raw) if len(raw) <= 4096 else None
+            if (not isinstance(receipt, dict) or set(receipt) != {'id', 'version', 'manifestSha256'}
+                    or receipt['id'] != pack_id or not SHA.fullmatch(str(receipt['manifestSha256']))):
+                return None
+            manifest_raw = self._manifest_path(receipt['manifestSha256']).read_bytes()
+            if len(manifest_raw) > MAX_MANIFEST or hashlib.sha256(manifest_raw).hexdigest() != receipt['manifestSha256']:
+                return None
+            item = {'id': pack_id, 'version': receipt['version']}
+            return receipt, manifest_rows(json.loads(manifest_raw), item)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return None
+
+    def installed(self, pack_id, *, full=False):
+        """The rows of one complete installed pack, each with its cached file, or None."""
+        found = self.receipt(pack_id)
+        if found is None:
+            return None
+        receipt, rows = found
+        result = []
+        for path, row in rows.items():
+            source = self.file(row['sha256'])
+            if not self._matches(source, row, full=full):
+                return None
+            result.append((row, source))
+        return receipt, result
+
+    def staged_rows(self, sound_sets=SOURCE_SETS):
+        """Every complete installed pack of these sets: {pack id: (version, [(row, cached file)])}."""
+        packs = {}
+        for sound_set in sound_sets:
+            for pack_id in pack_ids(sound_set):
+                if found := self.installed(pack_id, full=True):
+                    packs[pack_id] = (found[0]['version'], found[1])
+        return packs
+
+    def store_manifest(self, sha, raw):
+        _atomic_write(self._manifest_path(sha), raw)
+
+    def store_receipt(self, item):
+        raw = json.dumps({'id': item['id'], 'version': item['version'], 'manifestSha256': item['manifestSha256']},
+                         sort_keys=True).encode('utf-8')
+        _atomic_write(self._receipt_path(item['id']), raw)
+
+
+def _sha256_file(path):
+    checksum = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        while chunk := stream.read(1024 * 1024):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def _atomic_write(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    try:
+        with temporary.open('xb') as stream:
+            stream.write(raw)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _retry_after(value):
+    try:
+        return min(10, max(1, int(str(value).strip())))
+    except (TypeError, ValueError):
+        return None
+
+
+class SoundPackSync:
+    """Fetch one source set's released packs from the content store, once per version."""
+
+    def __init__(self, store, cache, *, opener=None, cancelled=None, client_version=None,
+                 workers=WORKERS, budget=SYNC_SECONDS, clock=time.monotonic, disk_reserve=None, emit=print):
+        base, prefix = store
+        self.base = f'{base}/{prefix.strip("/") + "/" if prefix else ""}'
+        self.cache = cache
+        self.open = opener or default_opener()
+        self.cancelled = cancelled or threading.Event()
+        self.client_version = client_version
+        self.workers = workers
+        self.deadline = None
+        self.budget = budget
+        self.clock = clock
+        self.disk_reserve = disk_reserve
+        self.emit = emit
+
+    def _check(self):
+        if self.cancelled.is_set():
+            raise SoundPackError('Sound pack download cancelled.')
+        if self.deadline is not None and self.clock() > self.deadline:
+            raise SoundPackError('Sound pack download ran out of time; it continues on the next join.')
+
+    def _get(self, key, limit):
+        request = urllib.request.Request(self.base + key, headers={'User-Agent': AGENT})
+        for attempt in range(BUSY_RETRIES + 1):
+            self._check()
+            try:
+                response = self.open(request, timeout=TIMEOUT)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code not in BUSY_STATUSES or attempt == BUSY_RETRIES:
+                    raise SoundPackError(f'The content store answered {error.code} for {key}.') from error
+                delay = _retry_after(error.headers.get('Retry-After') if error.headers else None)
+                self.cancelled.wait(delay if delay is not None else attempt + 1)
+        with response:
+            if response.status != 200:
+                raise SoundPackError(f'The content store returned an unexpected answer for {key}.')
+            raw = response.read(limit + 1)
+            if len(raw) > limit:
+                raise SoundPackError(f'{key} exceeds its size limit.')
+            return raw
+
+    def _document(self, key, limit, sha=None):
+        raw = self._get(key, limit)
+        if sha is not None and hashlib.sha256(raw).hexdigest() != sha:
+            raise SoundPackError(f'{key} failed SHA-256 verification.')
+        try:
+            return raw, json.loads(raw)
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise SoundPackError(f'{key} is not valid JSON.') from exc
+
+    def _download(self, row):
+        output = self.cache.file(row['sha256'])
+        if self.cache._matches(output, row):
+            return False
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = output.with_name(output.name + '.' + uuid.uuid4().hex + '.tmp')
+        checksum = hashlib.sha256()
+        try:
+            request = urllib.request.Request(self.base + f'files/{row["sha256"]}', headers={'User-Agent': AGENT})
+            response = None
+            for attempt in range(BUSY_RETRIES + 1):
+                self._check()
+                try:
+                    response = self.open(request, timeout=TIMEOUT)
+                    break
+                except urllib.error.HTTPError as error:
+                    if error.code not in BUSY_STATUSES or attempt == BUSY_RETRIES:
+                        raise SoundPackError(f'The content store answered {error.code} for a pack file.') from error
+                    delay = _retry_after(error.headers.get('Retry-After') if error.headers else None)
+                    self.cancelled.wait(delay if delay is not None else attempt + 1)
+            with response, temporary.open('xb') as stream:
+                if response.status != 200 or response.length not in (None, row['bytes']):
+                    raise SoundPackError('The content store returned an unexpected pack file.')
+                remaining = row['bytes']
+                while chunk := response.read(min(CHUNK, remaining + 1)):
+                    self._check()
+                    remaining -= len(chunk)
+                    if remaining < 0:
+                        raise SoundPackError('A pack file exceeded its declared size.')
+                    stream.write(chunk)
+                    checksum.update(chunk)
+            if remaining or checksum.hexdigest() != row['sha256']:
+                raise SoundPackError('A pack file failed SHA-256 verification.')
+            os.replace(temporary, output)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return True
+
+    def sync(self, sound_set):
+        """Install this set's released packs; returns {pack id: version} of the packs now installed."""
+        self.deadline = self.clock() + self.budget
+        channel = self.cache.channel
+        _, index = self._document(f'index/{channel}.json', MAX_INDEX)
+        items = select_items(index, channel, sound_set, client_version=self.client_version)
+        installed = {}
+        for item in items:
+            current = self.cache.installed(item['id'], full=True)
+            if current is not None and current[0]['manifestSha256'] == item['manifestSha256']:
+                installed[item['id']] = item['version']
+                continue
+            raw, manifest = self._document(item['manifest'], MAX_MANIFEST, item['manifestSha256'])
+            rows = manifest_rows(manifest, item)
+            unique = {row['sha256']: row for row in rows.values()}
+            missing = [row for row in unique.values() if not self.cache._matches(self.cache.file(row['sha256']), row)]
+            if self.disk_reserve is not None and missing:
+                free = shutil.disk_usage(self.cache.root.parent).free
+                if free < self.disk_reserve + sum(row['bytes'] for row in missing):
+                    raise SoundPackError('Not enough free space on the game workspace drive for sound packs.')
+            with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='sound-pack') as pool:
+                fetched = sum(pool.map(self._download, missing))
+            self._check()
+            with self.cache.file(rows['pack.json']['sha256']).open('rb') as stream:
+                _check_pack_json(stream.read(MAX_PACK_JSON + 1), item['id'])
+            self.cache.store_manifest(item['manifestSha256'], raw)
+            self.cache.store_receipt(item)
+            installed[item['id']] = item['version']
+            self.emit(f'SOUND_PACK_INSTALLED|id={item["id"]}|version={item["version"]}|channel={channel}'
+                      f'|downloaded={fetched}|files={len(unique)}')
+        return installed
+
+
+def stage_rows(cache, sound_sets=SOURCE_SETS, *, bundled=()):
+    """Rows for client preparation: cooked files under content/ and each pack.json as sound-packs/<id>/pack.json.
+
+    A pack the client package already bundles (``bundled`` holds its paths) keeps the bundled copy.
+    """
+    result, versions = [], {}
+    for pack_id, (version, rows) in cache.staged_rows(sound_sets).items():
+        descriptor = f'sound-packs/{pack_id}/pack.json'
+        if descriptor in bundled:
+            continue
+        for row, source in rows:
+            name = descriptor if row['path'] == 'pack.json' else row['path']
+            result.append(({'path': name, 'bytes': row['bytes'], 'sha256': row['sha256']}, source))
+        versions[pack_id] = version
+    return result, versions

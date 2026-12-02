@@ -55,6 +55,23 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual((game/'Topaz/Content/Maps/map.uasset').read_bytes(),b'cooked-map')
   self.assertEqual((game/EXECUTABLE.parent/'ue4ss/runtime.dll').read_bytes(),b'runtime')
   self.assertFalse((run/'profile').exists());self.assertFalse(record['native_started']);self.assertFalse(record['profile_created'])
+ def test_downloaded_sound_packs_are_staged_and_recorded(self):
+  from sound_packs import SoundPackCache
+  cache=SoundPackCache(self.workspace,'test')
+  rows=[]
+  for name,raw in (('pack.json',b'{"pack":"T2-ENV"}'),('content/Community/SoundPacks/T2/ENV/SW_a.uasset',b'cooked-sound'),
+                   ('content/Maps/map.uasset',b'cooked-map')):
+   row={'path':name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+   path=cache.file(row['sha256']);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+   rows.append((dict(row,path='sound-packs/T2-ENV/pack.json') if name=='pack.json' else row,path))
+  # Only pack files under content/Community/SoundPacks/ and pack.json descriptors are accepted.
+  descriptor=self.prepare(sound_packs=rows[:2])
+  record=self.claim(descriptor);run=Path(record['run'])
+  self.assertEqual((run/'game/Topaz/Content/Community/SoundPacks/T2/ENV/SW_a.uasset').read_bytes(),b'cooked-sound')
+  self.assertEqual((run/'sound-packs/T2-ENV/pack.json').read_bytes(),b'{"pack":"T2-ENV"}')
+  self.assertEqual(record['sound_packs'],[rows[0][0]])
+  with self.assertRaisesRegex(ValueError,'Unexpected sound pack file'):
+   self.prepare(sound_packs=[rows[2]])
  def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
