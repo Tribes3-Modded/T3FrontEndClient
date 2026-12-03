@@ -6,11 +6,13 @@ from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
+import time
 from threading import Thread
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from map_sync import MapSync, load_overlay, overlay
+from client_preparation import _try_lock
+from map_sync import INCOMPLETE_DOWNLOAD_GRACE_NS, MapSync, load_overlay, overlay
 from map_sync_contract import (MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED,
                                encode, map_catalog, sha256_bytes)
@@ -282,6 +284,93 @@ class MapSyncTest(unittest.TestCase):
             for item in files[first['id']]:
                 self.assertFalse(self.sync.session_path(item['sha256'] + '.asset').exists())
             self.assertTrue(self.sync.session_path(shared[0]['sha256'] + '.asset').is_file())
+
+    def cache_store_revision(self, name, payload, manifest_key, *, from_store=True):
+        # The session transport is mocked, but the download, ledger, receipt,
+        # and installed assets all go through the real Starter paths.
+        files = [row(f'content/Community/{name}/{key}.uasset', raw) for key, raw in payload.items()]
+        bundled = self.bundled['files']
+        catalog = map_catalog(dict(self.bundled, community_maps=[name], map_runtime={name: []},
+                                   files=[bundled[0], *bundled[1:3], *files]))
+        remote = {'format': 3, 'maps': catalog, 'community_maps': [name], 'shared_content': {},
+                  'map_definitions': {}, 'files': [*bundled[1:3], *files], 'runtime': [], 'objectives': []}
+        by_sha = {item['sha256']: raw for item, raw in zip(files, payload.values())}
+        self.sync.start(2, session_version=3, content_store=self.STORE if from_store else None)
+        self.sync.store_open = lambda req, timeout: self.StoreResponse(by_sha[req.full_url.rsplit('/', 1)[1]])
+        host_payloads = iter(payload.values())
+        # Create only responses that are actually consumed by host fallback.
+        def host_response():
+            return self.file_connection(200, body=gzip.compress(next(host_payloads)))
+
+        with (patch.object(self.sync, '_session_document', return_value=remote),
+              patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=host_response)):
+            revision = self.sync.sync_map(name, catalog[name], manifest_key)
+        paths = {key: self.sync.session_path(item['sha256'] + '.asset') for key, item in zip(payload, files)}
+        return revision, paths
+
+    def test_cleanup_retires_only_old_store_bytes_with_a_verified_replacement(self):
+        name = 'Stonehenge'
+        old, old_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
+        _, current_files = self.cache_store_revision(name, {'current': b'new revision', 'shared': b'common'}, 'b'*64)
+        local = self.sync.session_path(hashlib.sha256(b'local author file').hexdigest() + '.asset')
+        local.write_bytes(b'local author file')
+        disk = [dict(id=name, manifestHash='a'*64), dict(id=name, manifestHash='b'*64)]
+        with patch.object(self.sync, 'map_index', return_value=disk[:1]):
+            self.sync.cleanup_cached_maps()
+        self.assertTrue(old_files['old'].is_file())
+        with patch.object(self.sync, 'map_index', return_value=disk[1:]):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(old_files['old'].exists())
+        self.assertEqual(current_files['shared'].read_bytes(), b'common')
+        self.assertEqual(current_files['current'].read_bytes(), b'new revision')
+        self.assertEqual(local.read_bytes(), b'local author file')
+        self.assertTrue(self.sync.session_path(old + '.json').exists())
+        restored, restored_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
+        self.assertEqual(restored, old)
+        self.assertEqual(restored_files['old'].read_bytes(), b'old revision')
+
+    def test_pressure_eviction_preserves_recent_match_local_and_replaced_files(self):
+        _, oldest = self.cache_store_revision('Stonehenge', {'old': b'old download', 'replaced': b'original'}, 'a'*64)
+        _, local = self.cache_store_revision('Stonehenge', {'local': b'local test map'}, 'b'*64, from_store=False)
+        _, latest = self.cache_store_revision('Stonehenge', {'current': b'most recent'}, 'c'*64)
+        replacement = oldest['replaced'].with_suffix('.new')
+        replacement.write_bytes(b'author file placed here')
+        replacement.replace(oldest['replaced'])
+        abandoned_data = b'interrupted store download'
+        abandoned_row = row(ASSET, abandoned_data)
+        abandoned = self.sync.session_path(abandoned_row['sha256'] + '.asset')
+        self.sync.store_open = lambda req, timeout: self.StoreResponse(abandoned_data)
+        self.sync._download(abandoned_row, abandoned)
+        with (patch.object(self.sync, 'map_index', return_value=[]),
+              patch('map_sync.MAP_CACHE_LIMIT', 0),
+              patch('map_sync.time.time_ns', return_value=time.time_ns() + INCOMPLETE_DOWNLOAD_GRACE_NS + 10**9)):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(abandoned.exists())
+        self.assertFalse(oldest['old'].exists())
+        self.assertEqual(oldest['replaced'].read_bytes(), b'author file placed here')
+        self.assertEqual(local['local'].read_bytes(), b'local test map')
+        self.assertEqual(latest['current'].read_bytes(), b'most recent')
+
+    def test_cleanup_waits_for_native_slot_and_keeps_files_with_unknown_manifest(self):
+        name = 'Stonehenge'
+        _, old_files = self.cache_store_revision(name, {'old': b'unused once safe', 'shared': b'local dependency'}, 'a'*64)
+        self.cache_store_revision(name, {'updated': b'updated map'}, 'b'*64)
+        # An unowned revision references one of the old assets.
+        reference = row(ASSET, b'local dependency')
+        doc = encode({'format': 3, 'maps': {'DraftT2001': 'c'*64}, 'files': [reference], 'objectives': []})
+        self.sync.session_path(sha256_bytes(doc) + '.json').write_bytes(doc)
+        slot = self.root / ('game-install-' + 'd'*24)
+        slot.mkdir()
+        with patch.object(self.sync, 'map_index', return_value=[dict(id=name, manifestHash='b'*64)]):
+            handle = _try_lock(slot / 'game.lock')
+            self.assertIsNotNone(handle)
+            with handle:
+                self.sync.cleanup_cached_maps()
+                self.assertTrue(old_files['old'].is_file())
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(old_files['old'].exists())
+        self.assertEqual(old_files['shared'].read_bytes(), b'local dependency')
 
     def test_session_objectives_use_the_cache_even_when_the_bundled_copy_matches(self):
         name = 'Stonehenge'

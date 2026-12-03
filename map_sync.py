@@ -1,14 +1,17 @@
 """Fetch and stage immutable cooked-map revisions without changing the client ZIP's files."""
 import gzip
-from contextlib import closing, contextmanager
+from collections import Counter
+from contextlib import ExitStack, closing, contextmanager
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -16,6 +19,7 @@ import zlib
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from bulk_asset_cache import DISK_RESERVE_BYTES
+from client_preparation import _try_lock
 from community_transport import CommunityError, PinnedHTTPSConnection
 from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE, MANIFEST_ROUTE, MAX_MANIFEST, SHA, VERSION,
                                MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, OBJECTIVES_HEADER,
@@ -27,6 +31,11 @@ from verified_file_cache import MAX_MERGED_HOST_FILES, digest
 
 
 NOT_MODIFIED = object()
+MAP_CACHE_LIMIT = 16 * 1024**3
+MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
+INCOMPLETE_DOWNLOAD_GRACE_NS = 24 * 60 * 60 * 10**9
+CACHE_CLEANUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
+CLEANUP_FAILURES = CACHE_CLEANUP_ERRORS + (CommunityError,)
 
 
 def bounded_read(stream):
@@ -42,6 +51,38 @@ def cache_path(workspace, name, *, session=False):
     if path.resolve() != path or path.is_symlink() or root.is_symlink() or root.is_junction():
         raise ValueError('Map download cache must be a private workspace directory.')
     return path
+
+
+def cached_asset_identity(info):
+    # Require the same file that the store download installed, even if the
+    # player later places another file at that hash-addressed destination.
+    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
+
+
+def session_manifest_assets(root):
+    revisions = {}
+    for path in root.glob('*.json'):
+        if not valid_sha(path.stem):
+            continue
+        if path.resolve() != path or not path.is_file():
+            raise ValueError('Unsafe map cache manifest.')
+        with path.open('rb') as stream:
+            raw = bounded_read(stream)
+        if sha256_bytes(raw) != path.stem:
+            raise ValueError('A cached map manifest changed.')
+        doc = json.loads(raw)
+        map_id, = doc['maps']
+        if doc['format'] != SESSION_VERSION or not valid_id(map_id):
+            raise ValueError('Invalid session map manifest.')
+        assets = {row['sha256'] for row in doc['files'] + doc['objectives']}
+        if 'minimap' in doc:
+            image = minimap_payload(map_id, doc['minimap'])['image']
+            if image is not None:
+                assets.add(image['sha256'])
+        if not all(valid_sha(sha) for sha in assets):
+            raise ValueError('Invalid cached map asset.')
+        revisions[path.stem] = map_id, assets
+    return revisions
 
 
 def overlay(package, remote):
@@ -203,6 +244,7 @@ class MapSync:
         self.prefetch_lock = threading.Lock()
         self.prefetch_target = None
         self.prefetch_thread = None
+        self.cleanup_requested = threading.Event()
         self.store = None
         self.store_misses = 0
         self.store_lock = threading.Lock()
@@ -219,6 +261,178 @@ class MapSync:
             self.store_misses = 0
             # Sound packs come only from the store (T3BackEndServer#117); map misses never turn this off.
             self.pack_store = self.store
+        if self.session_enabled:
+            self.cleanup_requested.set()
+
+    @contextmanager
+    def _store_ledger(self, *, create=False):
+        path = self.session_path('store-downloads.sqlite3')
+        if not create and not path.is_file():
+            yield None
+            return
+        with closing(sqlite3.connect(path)) as db, db:
+            if create:
+                db.execute('CREATE TABLE IF NOT EXISTS assets (sha TEXT PRIMARY KEY, identity TEXT NOT NULL)')
+                db.execute('''CREATE TABLE IF NOT EXISTS revisions (
+                    revision TEXT PRIMARY KEY, map_id TEXT NOT NULL, manifest_hash TEXT NOT NULL,
+                    accessed INTEGER NOT NULL, retired INTEGER NOT NULL DEFAULT 0)''')
+            yield db
+
+    @contextmanager
+    def _workspace_cache_lock(self, *, blocking=True):
+        try:
+            path = self.session_path('store-downloads.lock')
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as exc:
+            raise CommunityError('Could not open the map cache workspace.') from exc
+        while True:
+            self._check_cancelled()
+            try:
+                handle = _try_lock(path)
+            except OSError as exc:
+                raise CommunityError('Could not lock the map cache workspace.') from exc
+            if handle is not None:
+                with handle:
+                    yield True
+                return
+            if not blocking:
+                yield False
+                return
+            self.cancelled.wait(0.1)
+
+    def _record_store_asset(self, output, sha):
+        try:
+            with self._store_ledger(create=True) as db:
+                db.execute('INSERT OR REPLACE INTO assets VALUES (?, ?)',
+                           (sha, cached_asset_identity(output.stat())))
+            self.cleanup_requested.set()
+        except CACHE_CLEANUP_ERRORS:
+            # A successful verified download works even if ownership tracking fails.
+            pass
+
+    def _touch_store_revision(self, revision, map_id, manifest_hash, assets):
+        if not assets:
+            return
+        try:
+            with self._store_ledger() as db:
+                if db is None:
+                    return
+                known = dict(db.execute('SELECT sha, identity FROM assets'))
+                if all(known.get(sha) == cached_asset_identity(self.session_path(sha + '.asset').stat())
+                       for sha in assets):
+                    db.execute('INSERT OR REPLACE INTO revisions VALUES (?, ?, ?, ?, 0)',
+                               (revision, map_id, manifest_hash, time.time_ns()))
+        except CACHE_CLEANUP_ERRORS:
+            pass
+
+    def cleanup_cached_maps(self):
+        """Retire verified store assets while the Starter and native slots are idle."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.cleanup_requested.clear()
+            if not self.session_path('store-downloads.sqlite3').is_file():
+                return
+            try:
+                index = {row['id']: row['manifestHash'] for row in self.map_index()}
+            except CLEANUP_FAILURES:
+                index = {}
+            with self._workspace_cache_lock(blocking=False) as acquired, ExitStack() as leases:
+                if not acquired:
+                    return
+                for slot in self.workspace.glob('game-install-*'):
+                    lock = slot / 'game.lock'
+                    if lock.resolve() != lock or not lock.is_file():
+                        # A slot without a recognizable lock may still be in preparation.
+                        return
+                    handle = _try_lock(lock)
+                    if handle is None:
+                        return
+                    leases.enter_context(handle)
+                self._prune_store_cache(index)
+        except CLEANUP_FAILURES:
+            # Broken provenance or an unreadable manifest cannot authorize deletion.
+            pass
+        finally:
+            self.lock.release()
+
+    def _prune_store_cache(self, index):
+        with self._store_ledger() as db:
+            known = {}
+            for sha, identity in db.execute('SELECT sha, identity FROM assets'):
+                if not valid_sha(sha):
+                    continue
+                path = self.session_path(sha + '.asset')
+                try:
+                    info = path.stat()
+                except FileNotFoundError:
+                    info = None
+                if info is not None and identity == cached_asset_identity(info):
+                    known[sha] = (path, info)
+                else:
+                    db.execute('DELETE FROM assets WHERE sha = ?', (sha,))
+            if not known:
+                return
+            manifests = session_manifest_assets(self.session_path('store-downloads.sqlite3').parent)
+            retired = {revision for revision, in db.execute('SELECT revision FROM revisions WHERE retired = 1')}
+            history = [record for record in db.execute(
+                'SELECT revision, map_id, manifest_hash, accessed FROM revisions WHERE retired = 0 ORDER BY accessed')
+                if record[0] in manifests and manifests[record[0]][0] == record[1]]
+            kept = manifests.keys() - retired
+            last_access = {revision: used for revision, _, _, used in history}
+            latest = max(kept, default=None, key=lambda key: max(
+                self.session_path(key + '.json').stat().st_mtime_ns, last_access.get(key, 0)))
+            references = Counter(sha for key in kept for sha in manifests[key][1])
+            size = sum(info.st_size for _, info in known.values())
+
+            changed = False
+
+            def remove(candidates):
+                nonlocal size, changed
+                all_removed = True
+                for sha in candidates & known.keys():
+                    self._check_cancelled()
+                    path, info = known[sha]
+                    try:
+                        # If it was replaced after this scan, discard only the ledger record.
+                        if cached_asset_identity(path.stat()) == cached_asset_identity(info):
+                            path.unlink()
+                            changed = True
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        all_removed = False
+                        continue
+                    size -= info.st_size
+                    del known[sha]
+                    db.execute('DELETE FROM assets WHERE sha = ?', (sha,))
+                return all_removed
+
+            cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
+            remove({sha for sha, (_, info) in known.items()
+                    if not references[sha] and info.st_mtime_ns < cutoff})
+            obsolete = set()
+            evictable = []
+            for revision, map_id, old_hash, _ in history:
+                if revision == latest:
+                    continue
+                evictable.append(revision)
+                receipt = self._receipt(map_id)
+                if (receipt and index.get(map_id) and receipt['revision'] in kept and receipt['revision'] != revision
+                        and receipt['manifestHash'] == index.get(map_id) and old_hash != receipt['manifestHash']):
+                    obsolete.add(revision)
+            for revision in sorted(evictable, key=lambda key: key not in obsolete):
+                self._check_cancelled()
+                if (revision not in obsolete and size <= MAP_CACHE_LIMIT
+                        and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET):
+                    break
+                assets = manifests[revision][1]
+                if remove({sha for sha in assets if references[sha] == 1}):
+                    references.subtract(assets)
+                    # Preserve small verified manifests and receipts for re-download.
+                    db.execute('UPDATE revisions SET retired = 1 WHERE revision = ?', (revision,))
+            if changed:
+                self.local_version += 1
 
     def _store_download(self, row, output, check):
         """Fetch one file from the content store; False (and the host is used) on any miss."""
@@ -245,7 +459,9 @@ class MapSync:
                 if response.status != 200 or (response.length is not None and response.length != row['bytes']):
                     raise ValueError('The content store returned an unexpected file.')
                 # The same size and SHA-256 check as a host download: the store cannot change the file.
-                self._write_asset(response, output, row['sha256'], row['bytes'], check=check)
+                installed = self._write_asset(response, output, row['sha256'], row['bytes'], check=check)
+                if installed and output.parent == self.workspace / 'session-map-downloads':
+                    self._record_store_asset(output, row['sha256'])
         except CommunityError:
             raise  # cancelled: stop, don't fall back
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
@@ -353,9 +569,11 @@ class MapSync:
                     os.rename(temporary, output)
                 else:
                     os.link(temporary, output)
+                return True
             except FileExistsError:
                 if output.stat().st_size != length or digest(output) != sha:
                     os.replace(temporary, output)
+                return False
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -476,7 +694,7 @@ class MapSync:
     def sync_map(self, map_id, fingerprint, manifest_hash=None, *, obsolete=None, notice_target=None):
         if not valid_id(map_id) or not valid_sha(fingerprint):
             raise CommunityError('The server did not provide a valid map version.')
-        with self.lock:
+        with self.lock, self._workspace_cache_lock():
             try:
                 self.notice_target = notice_target
                 self.notice_active = True
@@ -509,10 +727,13 @@ class MapSync:
                         raise ValueError('The combined map manifest exceeds its size limit.')
                 revision = sha256_bytes(raw)
                 image = json.loads(raw).get('minimap', {}).get('image')
-                self._cache_revision(rows, sources, revision, raw, session=True, obsolete=obsolete,
-                                     optional_path=image['path'] if image is not None else None)
+                assets = self._cache_revision(rows, sources, revision, raw, session=True, obsolete=obsolete,
+                                              optional_path=image['path'] if image is not None else None)
                 self._store(self.session_path(f'map-{map_id}.json'),
                             encode({'revision': revision, 'manifestHash': manifest_hash}))
+                self._touch_store_revision(revision, map_id, manifest_hash, assets)
+                if receipt is None or receipt['revision'] != revision or receipt['manifestHash'] != manifest_hash:
+                    self.cleanup_requested.set()
                 self.local_version += 1
                 self.sync_sound_packs(map_id, rows, sources)
                 self.status = 'Map ready.'
@@ -627,7 +848,7 @@ class MapSync:
     def remove_map(self, map_id):
         if not valid_id(map_id):
             raise ValueError('Invalid map identity.')
-        with self.lock:
+        with self.lock, self._workspace_cache_lock():
             root = self.session_path(f'map-{map_id}.json').parent
             removed = set()
             retained = set()
@@ -755,6 +976,7 @@ class MapSync:
                     self.progress = (number, total)
         check()
         self._store(manifest_path, raw)
+        return needed.keys()
 
     @staticmethod
     def _store(path, raw):
