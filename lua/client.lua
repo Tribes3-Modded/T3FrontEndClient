@@ -4219,6 +4219,18 @@ end)()
 local starterWeaponSkinChoice = nil -- Starter weapon skin
 local starterChampionSkinChoices = nil -- Starter champion weapon skins
 
+local function configure_enemy_ping(pc,pawn,world)
+    if not valid(pawn) or pawn.bInitialized~=true or not same_object(pc.Pawn,pawn)
+        or not same_object(pawn.Controller,pc) or not same_object(pawn:GetWorld(),world) then return end
+    local player=pawn.PlayerState
+    if not valid(player) or player.r_bDead~=false then return end
+    local component=pawn.PingComponent
+    if not valid(component) or not same_object(component:GetOuter(),pawn)
+        or component:GetClass():GetFullName()~='Class /Script/Valhalla.ValPingComponent' then return end
+    -- Widen the stock enemy search only. Native selection, visibility, range and ping admission still apply.
+    if component.EnemyCheckRadius==150 then component.EnemyCheckRadius=260 end
+end
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -4268,6 +4280,7 @@ local function client_tick(sys)
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
     if same_object(world,gs:GetWorld()) then
+        if pawnReady then configure_enemy_ping(pc,pc.Pawn,world) end
         if starterChampionSkinChoices then championWeaponSkin.watch(pc,starterChampionSkinChoices) end
         if starterWeaponSkinChoice then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     end
