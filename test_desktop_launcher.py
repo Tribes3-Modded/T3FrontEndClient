@@ -67,7 +67,11 @@ class DesktopTest(unittest.TestCase):
             root.geometry('1430x900+24000+24000')
             try:
                 root.deiconify()
-                root.update()
+                deadline = time.monotonic() + 5
+                while app.busy and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                self.assertFalse(app.busy, 'The initial connection must complete before testing match refresh.')
                 app.set_live_server('Atlanta (US East)')
                 app.caps.update(spectateEnabled=True, privateLobbyAdmission=True)
                 app.capabilities_loaded = True
