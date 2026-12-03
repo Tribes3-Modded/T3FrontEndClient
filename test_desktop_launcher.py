@@ -6,6 +6,7 @@ import time
 import gc
 import sys
 from threading import Event
+from types import SimpleNamespace
 import tkinter as tk
 import tkinter.font as tkfont
 import unittest
@@ -96,7 +97,10 @@ class DesktopTest(unittest.TestCase):
                                  ('One', 'Two'))
                 self.assertTrue(app.lobby_create_button.winfo_ismapped())
                 self.assertTrue(app.join_button.winfo_ismapped())
-                self.assertGreater(app.entry_panel.winfo_rootx(), app.play_matches.winfo_rootx())
+                for viewport, expected in (('11i', (1, 1)), ('7i', (2, 0))):
+                    app.layout_dashboard(SimpleNamespace(width=root.winfo_pixels(viewport)))
+                    position = app.entry_panel.grid_info()
+                    self.assertEqual((position['row'], position['column']), expected)
                 self.assertNotIn('Server Browser', [str(widget.cget('text')) for widget in app.sidebar.winfo_children()
                                                     if isinstance(widget, tk.Button)])
                 app.set_live_ping(None)
