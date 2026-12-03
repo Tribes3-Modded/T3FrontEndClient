@@ -137,7 +137,11 @@ def fetcher(*, channel=CHANNEL, ssl_context=None, root=None):
     else:
         base_url = UPDATE_CHANNELS[channel][0]
         redirect = GitHubRedirect()
-    opener = build_opener(redirect, HTTPSHandler(context=ssl_context))
+    try:
+        from starter_tls import StarterHTTPSHandler
+    except ModuleNotFoundError:  # Older signed client trees cannot add managed files.
+        StarterHTTPSHandler = HTTPSHandler
+    opener = build_opener(redirect, StarterHTTPSHandler(context=ssl_context))
     deadline = time.monotonic() + (180 if channel == LINUX_CHANNEL else 20)
 
     def fetch(name, bound):

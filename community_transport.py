@@ -208,6 +208,27 @@ class CommunityConnectionError(CommunityError):
     """The connection failed; a submitted operation may already have applied."""
 
 
+def starter_https_handler(context=None):
+    try:
+        from starter_tls import StarterHTTPSHandler
+    except ModuleNotFoundError as exc:
+        if exc.name != 'starter_tls':
+            raise
+        from urllib.request import HTTPSHandler as StarterHTTPSHandler
+    return StarterHTTPSHandler(context=context)
+
+
+def _default_starter_context():
+    # The shared transport also runs in hosts and old packages without the Starter trust bundle.
+    try:
+        from starter_tls import default_context
+    except ModuleNotFoundError as exc:
+        if exc.name != 'starter_tls':
+            raise
+        return ssl.create_default_context()
+    return default_context()
+
+
 class PinnedHTTPSConnection(http.client.HTTPSConnection):
     """Connect to the configured IP while validating TLS against its DNS name."""
     def __init__(self, hostname, port, address, *, context, timeout=10, source_address=None):
@@ -215,9 +236,19 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.pinned_address = address
 
     def connect(self):
+        try:
+            self._connect_with_context(self._context)
+        except ssl.SSLCertVerificationError:
+            factory = getattr(self._context, 'starter_public_fallback', None)
+            fallback = factory() if factory is not None else None
+            if fallback is None:
+                raise
+            self._connect_with_context(fallback)
+
+    def _connect_with_context(self, context):
         sock = socket.create_connection((self.pinned_address, self.port), self.timeout, self.source_address)
         try:
-            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+            self.sock = context.wrap_socket(sock, server_hostname=self.host)
         except Exception:
             sock.close()
             raise
@@ -260,7 +291,7 @@ class CommunityClient:
         self.origin = 'https://' + self.authority
         self.policy = policy
         self.test_source = test_source
-        self.context = ssl_context if ssl_context is not None else ssl.create_default_context()
+        self.context = ssl_context if ssl_context is not None else _default_starter_context()
         if self.context.verify_mode != ssl.CERT_REQUIRED or not self.context.check_hostname:
             raise ValueError('TLS certificate and hostname validation are required.')
         self.code = None

@@ -34,6 +34,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #220 Linux Starter packaging and verified in-app release updates
 - [ ] #199 Show the connected server only once in the Server Browser
 - [ ] #226 Show GameServer01 only once in a single-server Beta group
+- [ ] #198 Windows Starter public-root fallback on certificate verification failure
 
 ## Progress log
 
@@ -83,3 +84,6 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.
 - 2026-12-02: The published Beta .011 Tk picker reproduced #226 with two GameServer01 entries. The #199 picker fix gave the connected endpoint one row, held selection when its directory ID changed, and kept the existing channel list when a versioned Starter could not refresh. A packaged Beta player check remains needed.
 - 2026-12-02: The #228 follow-up keeps the legacy game lock held through staged executable, ready receipt, and lobby cleanup. A Windows interleaving fixture showed an older launcher could take the lock and lose its executable during the original cleanup. Retired payloads leave the small lock file in place to coordinate older launchers.
+- 2026-12-02: Client #198 adds a Windows HTTPS fallback using reviewed Certifi roots on a fresh handshake. The Windows trust store remains the first attempt. Local HTTPS tests cover an expired root, one delivered POST, working platform trust and hostname rejection. Unsigned bridge rebuilt locally from the earlier signed launcher; signed publication and player verification pending.
+- 2026-12-02: Refreshed client #198 on test fe0293a for dev/t24085. Release downloads use the Windows-first fallback while preserving certificate guidance after a final failure. The sound-pack installer uses the same HTTPS opener as map downloads. Local TLS, installer, sound-pack and full source tests passed. The Windows Dev package and affected-player check remain pending.
+- 2026-12-02: Refreshed #198 against current test. The Linux updater and its HTTPS helper ship together even when building from an older verified Windows ZIP. The Windows bridge and certificate recovery still need a signed-build player check.

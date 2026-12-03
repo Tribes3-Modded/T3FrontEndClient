@@ -65,6 +65,9 @@ RELEASE_FILES = {
     'release_channel.py': 'release_channel.py',  # the Stable/Beta switch (#154)
     'sound_packs.py': 'sound_packs.py',  # the sound pack downloader (T3BackEndServer#117)
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
+    'starter_tls.py': 'starter_tls.py',
+    'third_party/certifi/ca-bundle.crt': 'third_party/certifi/ca-bundle.crt',
+    'third_party/certifi/LICENSE': 'third_party/certifi/LICENSE',
     'server_group.py': 'server_group.py',
     # Keep the catalog, map definitions and verifier at the same revision at either import path.
     'map_catalog.py': 'map_catalog.py',

@@ -56,7 +56,7 @@ class LinuxStarterReleaseTest(unittest.TestCase):
     def test_linux_updater_ships_with_its_matching_shared_modules(self):
         installer = self.build(self.root / 'linux')
         with ZipFile(installer) as archive:
-            for name in ('desktop_launcher.py', 'release_channel.py', 'release_installs.py'):
+            for name in ('desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py'):
                 with self.subTest(name=name):
                     self.assertEqual(archive.read(name), source_payload(ROOT, name))
 
