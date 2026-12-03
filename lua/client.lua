@@ -2096,7 +2096,7 @@ return function(env)
   end
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
-   row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
+   row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace,row.entered=nil,nil,nil,nil,nil,nil,nil
    detach(row);return true
   end
   if not same(row.pawn,pawn)then
@@ -2105,6 +2105,9 @@ return function(env)
   end
   local warning
   if zone and valid(zone.cue) and same(zone.cue:GetWorld(),row.world)then
+   -- Like Tribes 2, warn only after leaving: a life that starts outside (a spawn bunker beyond the
+   -- source mission area) stays quiet until the player has been inside once, on foot or mounted.
+   if not row.entered and contains(zone,point(pawn)) then row.entered=true end
    local sampled=warning_actor(zone,row.world,pawn)
    if not same(row.warning_actor,sampled) then
     row.warning_actor,row.last,row.hold=sampled,nil,nil
@@ -2119,7 +2122,8 @@ return function(env)
      report('MISSION_BOUNDARY_WARNING|crossed=true')
     end
     row.last,row.inside=at,inside
-    if not inside or row.hold and now()<row.hold then warning=out_of_bounds end
+    if inside then row.entered=true end
+    if row.entered and (not inside or row.hold and now()<row.hold) then warning=out_of_bounds end
    end
   end
   if row.grace then warning=flag_grace end

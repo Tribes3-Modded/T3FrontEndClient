@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-01
+- Updated: 2026-12-03
 - Target: not set
 - Repos: client, backend
 
@@ -48,3 +48,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-11-30: Reconciled PR #177 with the current test branch. Windows Direct and Ubuntu Starter retain the weapon picker wiring and coordinator armor previews. GameServer01 verification remains pending.
 - 2026-12-01: Frontend #186 shows the wait-for-all rule in the dedicated Lobby mutators window with server capability and leader gating. The window preserves saved rule sets and groups the existing controls. Native multiplayer verification remains pending.
 - 2026-12-01: For backend #16, keep the base Starter's local weapon library available after switching to a side-by-side release. The shared lookup preserves selected-library priority for both previews and Windows match launches.
+- 2026-12-03: Boundary warning now matches Tribes 2: a life that starts outside the play area (Confusco's spawn bunkers sit beyond the source MissionArea) stays quiet until the player has been inside once; leaving then warns as before. Runtime tests updated on dev/aoakeley; not yet verified in game.
