@@ -340,6 +340,17 @@ def match_phase_text(room):
     return text
 
 
+def owned_lobby_match(room):
+    if room is None or room['phase'] == 'quarantined':
+        return None
+    match = room.get('match')
+    player_id = room['playerId']
+    if (isinstance(match, dict) and match.get('id')
+            and any(player['id'] == player_id and player['leader'] for player in room['players'])):
+        return room['code'], player_id, match['id']
+    return None
+
+
 def match_result_for(state):
     try:
         return validated_match_result((state or {}).get('lastResult'))
@@ -370,6 +381,7 @@ class Desktop:
         self.lobby_map_target = None
         self.game = None
         self.room = None
+        self.stop_setup_match = None
         self.result_window = None
         self.pending_map = None
         self.map_inflight = None
@@ -1572,6 +1584,8 @@ class Desktop:
                 self.ignore_departed_game_notices = True
             self.reset_copy_feedback()
         self.room = room
+        if self.stop_setup_match is not None and owned_lobby_match(room) != self.stop_setup_match:
+            self.stop_setup_match = None
         if previous.get('code') and room is None and self.current_panel != 'lobbies':
             self.show_panel('lobbies')
         if self.map_sync is not None and self.caps.get('mapSessionSync') == SESSION_VERSION:
@@ -1673,7 +1687,8 @@ class Desktop:
                     and not match_finished and not self.controls_busy
                     and self.pending_map is None and self.caps.get('gameClientReady'))
         self.game_button.configure(state='normal' if can_join else 'disabled')
-        can_stop = leader and phase in ('starting', 'ready') and (not restarting or restart.get('replacementMatchId'))
+        can_stop = (leader and phase in ('starting', 'ready') and not self.controls_busy
+                    and self.stop_setup_match is None and (not restarting or restart.get('replacementMatchId')))
         self.stop_button.configure(state='normal' if can_stop else 'disabled')
         self.reset_button.configure(state='normal' if leader and not restarting and phase in ('stopped','ended','failed') else 'disabled')
         self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
@@ -1797,6 +1812,13 @@ class Desktop:
             return
         self.run_async(lambda: operation(name), finished)
 
+    def advance_stop_setup(self):
+        # Reset only the acknowledged stop's lobby and match after a terminal
+        # state is read. The server still enforces its cleanup and leader checks.
+        if (self.stop_setup_match is not None and not self.busy and self.queued_action is None
+                and self.reset_button.cget('state') == 'normal'):
+            self.call_action('reset')
+
     def call_action(self,operation,**data):
         if operation == 'leave':
             return self.exit_lobby()
@@ -1805,7 +1827,11 @@ class Desktop:
             return
         if operation in ('rules', 'spectators'):
             self.mutator_feedback.set('')
+        stop_target = owned_lobby_match(self.room) if operation == 'stop' else None
+
         def work():
+            if stop_target is not None and owned_lobby_match(self.room) != stop_target:
+                raise CommunityError('The selected match changed. Check the lobby before stopping it.')
             return self.lobby.action(operation,**data)
         messages = {
             'start': 'Starting match…', 'stop': 'Stopping match…',
@@ -1816,10 +1842,15 @@ class Desktop:
             return
 
         def completed(room):
+            if operation == 'stop':
+                self.stop_setup_match = stop_target
             self.render(room)
             self.status.set(match_phase_text(room))
+            self.advance_stop_setup()
 
         if self.run_async(work, completed):
+            if operation == 'reset':
+                self.stop_setup_match = None
             self.clear_match_messages()
             self.status.set(messages[operation])
 
@@ -3094,6 +3125,7 @@ class Desktop:
             def update(room):
                 if self.room is not None and self.room['code'] == code:
                     self.render(room)
+                    self.advance_stop_setup()
 
             self.run_async(lambda: self.lobby.action('state'), update, background=True)
         if not self.closing: self.refresh_handle=self.root.after(2000,self.refresh)

@@ -49,6 +49,101 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
   self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Snowblind','Rollercoaster'])
   self.assertEqual(self.app.room['map'],'Rollercoaster');self.assertEqual(self.app.map_name.get(),BY_ID['Rollercoaster'].label)
+ def match_control_fixture(self, *, stop_error=None, reset_error=None):
+  match = {'id': 'a' * 32}
+  self.lobby.room.update(phase='ready', match=match)
+  self.app.render(copy.deepcopy(self.lobby.room))
+  original = self.lobby.action
+
+  def action(operation, **data):
+   if operation == 'stop':
+    self.lobby.calls.append((operation, data))
+    if stop_error:
+     raise stop_error
+    self.lobby.room['phase'] = 'stopping'
+    return copy.deepcopy(self.lobby.room)
+   if operation == 'reset':
+    self.lobby.calls.append((operation, data))
+    if reset_error:
+     raise reset_error
+    if self.lobby.room['phase'] not in ('stopped', 'ended', 'failed'):
+     raise CommunityError('The previous match has not finished cleanup.')
+    self.lobby.room.update(phase='setup', match=None)
+    return copy.deepcopy(self.lobby.room)
+   return copy.deepcopy(original(operation, **data))
+
+  self.lobby.action = action
+
+ def refresh_lobby_now(self):
+  self.root.after_cancel(self.app.refresh_handle)
+  self.app.refresh()
+  self.wait(lambda: not self.app.busy and self.app.queued_action is None)
+
+ def test_stop_match_waits_for_cleanup_then_opens_new_setup_once(self):
+  self.match_control_fixture()
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.refresh_lobby_now()
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+  self.assertEqual(str(self.app.leave_button['state']), 'normal')
+
+  self.lobby.room['phase'] = 'stopped'
+  self.refresh_lobby_now()
+  self.assertEqual(self.app.room['phase'], 'setup')
+  self.assertEqual(self.app.room['code'], self.lobby.room['code'])
+  self.refresh_lobby_now()
+  actions = [op for op, _ in self.lobby.calls if op in ('stop', 'reset')]
+  self.assertEqual(actions, ['stop', 'reset'])
+
+ def test_stop_setup_waits_until_restart_releases_new_setup(self):
+  self.match_control_fixture()
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.lobby.room.update(phase='stopped', restart={'stage': 'draining', 'reason': 'Test restart'})
+  self.refresh_lobby_now()
+  self.assertEqual(str(self.app.reset_button['state']), 'disabled')
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+
+  del self.lobby.room['restart']
+  self.refresh_lobby_now()
+  self.assertEqual(self.app.room['phase'], 'setup')
+  self.assertEqual(self.lobby.calls.count(('reset', {})), 1)
+
+ def test_failed_stop_never_opens_new_setup_automatically(self):
+  self.match_control_fixture(stop_error=CommunityConnectionError('Stop was not confirmed.'))
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(self.app.status.get(), 'Stop was not confirmed.')
+  self.lobby.room['phase'] = 'stopped'
+  self.refresh_lobby_now()
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+  self.assertEqual(str(self.app.reset_button['state']), 'normal')
+
+  self.app.reset_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'setup')
+  self.assertEqual(self.lobby.calls.count(('reset', {})), 1)
+
+ def test_stop_setup_ignores_a_replacement_match(self):
+  self.match_control_fixture()
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.lobby.room.update(phase='stopped', match={'id': 'b' * 32})
+  self.refresh_lobby_now()
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+  self.assertEqual(self.app.room['match']['id'], 'b' * 32)
+
+ def test_setup_rejection_leaves_the_manual_action_available(self):
+  self.match_control_fixture(reset_error=CommunityError('The previous match has not finished cleanup.'))
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.lobby.room['phase'] = 'failed'
+  self.refresh_lobby_now()
+  self.assertEqual(self.app.room['phase'], 'failed')
+  self.assertEqual(self.app.status.get(), 'The previous match has not finished cleanup.')
+  self.assertEqual(str(self.app.reset_button['state']), 'normal')
+  self.refresh_lobby_now()
+  self.assertEqual(self.lobby.calls.count(('reset', {})), 1)
+
  def test_finished_lobby_can_be_left_without_new_setup(self):
   self.app.render(dict(self.lobby.room,phase='stopped'))
   self.assertEqual(str(self.app.leave_button['state']),'normal')
