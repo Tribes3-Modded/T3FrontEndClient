@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-02
+- Updated: 2026-12-03
 - Target: not set
 - Repos: client, backend
 
@@ -19,6 +19,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 ## Issues
 
 - [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
+- [ ] #236 Starter leaves old game slots behind; it must clean up slots it no longer uses
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
@@ -87,3 +88,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: Client #198 adds a Windows HTTPS fallback using reviewed Certifi roots on a fresh handshake. The Windows trust store remains the first attempt. Local HTTPS tests cover an expired root, one delivered POST, working platform trust and hostname rejection. Unsigned bridge rebuilt locally from the earlier signed launcher; signed publication and player verification pending.
 - 2026-12-02: Refreshed client #198 on test fe0293a for dev/t24085. Release downloads use the Windows-first fallback while preserving certificate guidance after a final failure. The sound-pack installer uses the same HTTPS opener as map downloads. Local TLS, installer, sound-pack and full source tests passed. The Windows Dev package and affected-player check remain pending.
 - 2026-12-02: Refreshed #198 against current test. The Linux updater and its HTTPS helper ship together even when building from an older verified Windows ZIP. The Windows bridge and certificate recovery still need a signed-build player check.
+- 2026-12-03: #236 filed (medium): 22 orphan game-install slots plus 49 bug-test kit copies on DeadManWalking's PC (five pages in the NVIDIA app), removed by hand Dec 3. retire_legacy_slots misses slots from removed releases and those with a stale native.json; #228 is not on production yet.
