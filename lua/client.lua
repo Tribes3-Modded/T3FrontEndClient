@@ -747,11 +747,109 @@ local carriedFlagBorder=(function()
     end
 end)()
 
+local scoreTarget=(function()
+    local labels={}
+
+    local function find_panel(bar)
+        local panel,kind
+        local child=bar.FriendlyObjectives
+        for _=1,12 do
+            if not valid(child) then break end
+            local class=child:GetClass():GetFullName()
+            if class=='Class /Script/UMG.CanvasPanel' or class=='Class /Script/UMG.Overlay' then
+                panel,kind=child,class
+            end
+            child=child:GetParent()
+        end
+        return panel,kind
+    end
+
+    local function add_label(bar,panel,kind)
+        local class=StaticFindObject('/Script/UMG.TextBlock')
+        if not valid(class) then return end
+        local label=StaticConstructObject(class,bar)
+        if not valid(label) then return end
+        local ok,why=pcall(function()
+            label:SetVisibility(3) -- HitTestInvisible
+            label:SetColorAndOpacity({SpecifiedColor={R=1,G=1,B=1,A=1},ColorUseRule=0})
+            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+            label:SetShadowOffset({X=1,Y=1})
+            if kind=='Class /Script/UMG.CanvasPanel' then
+                local slot=panel:AddChildToCanvas(label)
+                assert(valid(slot),'ctf_score_target_canvas_slot')
+                local anchor={X=0.5,Y=1}
+                slot:SetAnchors({Minimum=anchor,Maximum=anchor})
+                slot:SetAlignment({X=0.5,Y=0})
+                slot:SetAutoSize(true)
+                slot:SetPosition({X=0,Y=3})
+                slot:SetZOrder(10)
+            else
+                local slot=panel:AddChildToOverlay(label)
+                assert(valid(slot),'ctf_score_target_overlay_slot')
+                slot:SetHorizontalAlignment(2) -- Centre
+                slot:SetVerticalAlignment(3) -- Bottom
+                label:SetRenderTranslation({X=0,Y=16})
+            end
+        end)
+        if not ok then
+            label:RemoveFromParent()
+            error(why,0)
+        end
+        return label
+    end
+
+    local function remove(key)
+        local row=labels[key]
+        if row and valid(row.label) then row.label:RemoveFromParent() end
+        labels[key]=nil
+    end
+
+    return function(bars,limit)
+        local text
+        if limit==-1 then
+            text='No score limit'
+        elseif type(limit)=='number' and limit>0 and limit%1==0 then
+            text=string.format('Target: %d',limit)
+        end
+        local seen={}
+        if text then
+            for _,bar in ipairs(bars) do
+                if valid(bar) and bar:IsVisible() then
+                    local key=bar:GetAddress()
+                    local panel,kind=find_panel(bar)
+                    local row=labels[key]
+                    if row and (not valid(row.label) or not same_object(row.label:GetParent(),panel)) then
+                        remove(key)
+                        row=nil
+                    end
+                    if not row and valid(panel) then
+                        local label=add_label(bar,panel,kind)
+                        if valid(label) then
+                            row={label=label}
+                            labels[key]=row
+                        end
+                    end
+                    if row then
+                        seen[key]=true
+                        if row.text~=text then
+                            row.label:SetText(FText(text))
+                            row.text=text
+                        end
+                    end
+                end
+            end
+        end
+        for key in pairs(labels) do
+            if not seen[key] then remove(key) end
+        end
+    end
+end)()
+
 local function refresh_ctf_score_bar(pc,ps,gs)
     local team=ps.r_TeamId
-    if team~=1 and team~=2 then carriedFlagBorder({});return end
+    if team~=1 and team~=2 then carriedFlagBorder({});scoreTarget({});return end
     local world=pc:GetWorld()
-    if not same_object(world,gs:GetWorld()) then return end
+    if not same_object(world,gs:GetWorld()) then scoreTarget({});return end
     if not same_object(scoreBarWorld,world) or not same_object(scoreBarController,pc)
         or not same_object(scoreBarState,gs) then
         scoreBarWorld,scoreBarController,scoreBarState=world,pc,gs
@@ -783,6 +881,9 @@ local function refresh_ctf_score_bar(pc,ps,gs)
     scoreBarScanDelay=scoreBarScanDelay-1
     reconcile_score_bar('carried_flag_border',function()
         carriedFlagBorder(scoreBars,team,world)
+    end)
+    reconcile_score_bar('score_target',function()
+        scoreTarget(scoreBars,gs.r_ScoreToWin)
     end)
     local scores,malformed={},false
     local read=reconcile_score_bar('replication',function()
