@@ -131,6 +131,36 @@ def pack_event_sound(graph):
         return {'choices': choices}
 
 
+# The first released T2-ENV pack has two exit waves with a quiet lead-in (#332).
+# Pin both the compressed samples and their decoder metadata so a recook with
+# the same package name does not inherit an offset measured on different audio.
+T2_EXIT_START_TIMES = {
+    'SW_general_water_exit': (
+        '3e35c72e3fa7792997c37b5086a314faa8654dea8eb1ee3a2316d39638fc17a4',
+        '7a396bb6fcc27c6eef88fb494e3765dbe663bb0fef88195419f948abf2fa4b56',
+        0.060,
+    ),
+    'SW_general_water_exit2': (
+        '67ac886b4b2fa9561275314d1ec7324aefa80c6f977157d69d8234d93ed2fffa',
+        'a2784bbd70e7cbfdb7ac6d61613221ba4912c6ddea4999bf9b02e8ba9381d92c',
+        0.020,
+    ),
+}
+
+
+def apply_t2_exit_start_times(bindings, files):
+    prefix = 'Community/SoundPacks/T2/ENV/Armor'
+    for name, (bulk_hash, export_hash, start_time) in T2_EXIT_START_TIMES.items():
+        stem = f'{prefix}/{name}'
+        if (files.get(f'content/{stem}.ubulk', {}).get('sha256') != bulk_hash
+                or files.get(f'content/{stem}.uexp', {}).get('sha256') != export_hash):
+            continue
+        asset = f'/Game/{stem}.{name}'
+        for event, binding in bindings.items():
+            if (event == 'liquid.water.exit' or event.startswith('liquid.water.exit.')) and binding.get('asset') == asset:
+                binding['start_time'] = start_time
+
+
 def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None):
     from hashlib import sha256
 
@@ -191,6 +221,7 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
     if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
+        apply_t2_exit_start_times(bindings, files)
         # The first T2-ENV release lists these loops in its wave inventory without canonical bindings.
         waves = document.get('waves')
         if isinstance(waves, list):
@@ -467,7 +498,8 @@ local function pack_candidates(layers, event, variation)
  local function add(asset, spec)
   if asset and not seen[asset] then
    candidates[#candidates+1]={asset=asset,volume=spec.volume or 1,pitch=spec.pitch or 1,
-    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation}
+    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation,
+    start_time=spec.start_time}
    seen[asset]=true
   end
  end

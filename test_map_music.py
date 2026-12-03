@@ -8,7 +8,7 @@ from unittest.mock import Mock, call
 
 from lupa.lua54 import LuaRuntime
 
-from client_entry import write_map_definitions
+from client_entry import T2_EXIT_START_TIMES, write_map_definitions
 from community_maps import MapDefinition
 from map_soundtracks import REMOTE_TRACKS, _play_soundtracks, fetch_track
 from tools.build_starter_update import soundtrack_entry
@@ -226,6 +226,42 @@ class MapMusicTests(unittest.TestCase):
         path = write_map_definitions(self.root, rerun, {MAP.id: MAP}, MAP, {'files': files}, sound_packs=downloaded)
         result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
         self.assertIsNone(result.sound_set)  # a changed descriptor falls back to retail T3
+
+    def test_released_t2_exit_offsets_follow_only_the_measured_waves(self):
+        prefix = '/Game/Community/SoundPacks/T2/ENV/Armor/'
+        medium, light = prefix + 'SW_general_water_exit', prefix + 'SW_general_water_exit2'
+        entry = prefix + 'SW_general_water_smallsplash'
+        exit_event = 'liquid.water.exit'
+        entry_event = 'liquid.water.enter.easy'
+        descriptor = DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')
+        package = {'files': [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]}
+        pack = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                'bindings': {exit_event + '.medium': {'asset': medium},
+                             exit_event + '.light': {'asset': light},
+                             entry_event: {'asset': entry}}}
+        raw, name = json.dumps(pack).encode(), 'sound-packs/T2-ENV/pack.json'
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                run = self.run / str(changed)
+                (run / name).parent.mkdir(parents=True)
+                (run / name).write_bytes(raw)
+                downloaded = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]
+                for wave, (bulk_hash, export_hash, _) in T2_EXIT_START_TIMES.items():
+                    stem = prefix.replace('/Game/', 'content/') + wave
+                    for ext, digest in (('ubulk', bulk_hash), ('uexp', export_hash)):
+                        if changed and wave == 'SW_general_water_exit' and ext == 'uexp':
+                            digest = '0' * 64
+                        downloaded.append({'path': f'{stem}.{ext}', 'bytes': 1, 'sha256': digest})
+                path = write_map_definitions(self.root, run, {MAP.id: MAP}, MAP, package, sound_packs=downloaded)
+                result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+                medium_cue = result.resolve_sound(exit_event, exit_event + '.medium')[1]
+                light_cue = result.resolve_sound(exit_event, exit_event + '.light')[1]
+                entry_cue = result.resolve_sound(entry_event)[1]
+                self.assertEqual(medium_cue.asset, medium + '.SW_general_water_exit')
+                self.assertEqual(light_cue.asset, light + '.SW_general_water_exit2')
+                self.assertEqual(medium_cue.start_time, None if changed else 0.060)
+                self.assertEqual(light_cue.start_time, 0.020)
+                self.assertIsNone(entry_cue.start_time)
 
     def test_split_packs_resolve_separately_and_cannot_fill_another_pack_type(self):
         splash = 'liquid.water.enter.easy'

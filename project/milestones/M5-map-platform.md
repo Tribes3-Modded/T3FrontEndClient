@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-02
+- Updated: 2026-12-03
 - Target: not set
 - Repos: client, backend
 
@@ -52,3 +52,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-02: For T3BackEndServer#137, prefer installed libraries with more finishes on a sharing-capable host, fall back across hash-verified local copies, and publish only the finish present in the mounted pack. A compatible older pack still shows its available finishes. Private companion distribution stays separate. Connected peer verification remains a player check.
 - 2026-12-02: Client #192: refresh host map choices after a successful download queue, including when an older catalog request is still in flight. The Windows Dev .005 picker and current test 2481d6e reproduced the stale result. The current Tk Starter and paired backend, connected over private loopback TLS, verified a downloaded map appeared in the creation picker after a stale reply and in an open setup lobby after the next host state poll. A store-only map stayed out of the picker. GameServer01 player verification is pending.
 - 2026-12-02: For Starter #89, keep a failed local map scan eligible for retry on the same verified index. The Maps panel retries after five seconds, or immediately on Refresh. The Windows Tk regression fixture and private loopback TLS replay confirmed that a temporary permission error recovers using the same verified index without restarting or losing row selection. The Windows suite ran 615 tests with 18 skips, 50 Direct Hosting and 50 Ubuntu map-sync and launch-worker tests passed, and all 19 paired source contracts passed. GameServer01 player verification is pending.
+- 2026-12-03: Backend #332 on dev/t24085: Starter skips the measured quiet lead-in of the two released T2 water-exit waves, gated on the verified cooked audio and metadata digests. Armor and speed selection are preserved. Verified with the released pack, source and Lua tests, and native spawned audio in isolated Katabatic. The decoded onset is about 5 ms after the configured start. Visual-to-audio timing in a networked match remains a player check.
