@@ -1385,6 +1385,10 @@ class Desktop:
                     self.last_preparation_error = error
             except Exception as exc: self.status.set(str(exc))
         self.maybe_auto_join()
+        if (self.map_sync is not None and self.map_sync.cleanup_requested.is_set()
+                and not self.map_sync.lock.locked() and not self.busy and not self.room and self.watch_id is None
+                and self.game_status in ('idle', 'stopped', 'finished', 'failed')):
+            self.run_async(self.map_sync.cleanup_cached_maps, lambda _: None, background=True)
         self.render_live_controls()
         if self.current_panel == 'maps':
             self.refresh_map_states()
