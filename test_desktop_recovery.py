@@ -242,7 +242,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   release.set();self.wait(lambda:not self.app.busy and self.app.queued_action is None)
   self.assertEqual([data for op,data in self.lobby.calls if op=='team'],[{'team':'blue'}])
  def test_live_match_poll_keeps_refresh_button_enabled(self):
-  self.app.caps['spectateEnabled']=True;self.app.current_panel='live';self.app.render_live_controls()
+  self.app.caps['spectateEnabled']=True;self.app.set_entry_open(True);self.app.render_live_controls()
   entered,release=threading.Event(),threading.Event()
   def matches():entered.set();release.wait(3);return[]
   self.lobby.live_matches=matches;self.addCleanup(release.set)
@@ -265,7 +265,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.lobby.room['players'][1]['team'] = 'red'
   self.app.room = copy.deepcopy(self.lobby.room)
   self.app.caps['spectateEnabled'] = True
-  self.app.current_panel = 'live'
+  self.app.set_entry_open(True)
   self.app.render_live_matches(matches)
 
   def select_and_refresh(match_id):
@@ -298,7 +298,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   transport._request = Mock(side_effect=lambda route, **_kwargs: replies[route])
 
   self.lobby.live_matches = transport.live_matches
-  self.app.current_panel = 'live'
+  self.app.set_entry_open(True)
   self.app.caps['spectateEnabled'] = True
   self.app.refresh_live_matches()
   self.wait(lambda: not self.app.busy)

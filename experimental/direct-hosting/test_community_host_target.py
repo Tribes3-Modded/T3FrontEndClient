@@ -213,14 +213,17 @@ class CommunityHostTargetTests(unittest.TestCase):
             target.return_value.capabilities.assert_called_once()
         picker.on_switch.assert_called_once_with(selected, ('a'*64, 'Atlanta'))
 
-    def test_windows_reopens_the_browser_with_the_selected_connection(self):
+    def test_windows_keeps_window_state_when_switching_server(self):
         primary = self.client.connection
         selection = (dict(primary,hostname='atl.example.com'),('a'*64,'Atlanta'))
         ready = Mock()
         with patch('direct_client.show_direct_starter',side_effect=[(primary,selection),None]) as show:
             main(Path('package'),on_ready=ready)
         self.assertEqual(show.call_count,2)
-        show.assert_called_with(Path('package'),primary=primary,selected=selection,on_ready=None)
+        initial, replacement = show.call_args_list
+        state = initial.kwargs['window_state']
+        self.assertIs(replacement.kwargs['window_state'], state)
+        show.assert_called_with(Path('package'), primary=primary, selected=selection, on_ready=None, window_state=state)
 
     def test_private_match_uses_assigned_worker_instead_of_coordinator(self):
         with patch('direct_client.UdpClient') as udp:
