@@ -52,6 +52,83 @@ class DesktopTest(unittest.TestCase):
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
+    def test_play_shows_live_match_server_ping_and_roster_next_to_lobby_form(self):
+        with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
+            root = tk.Tk()
+            root.withdraw()
+            lobby = FakeLobby()
+            match_id = '9'*32
+            match = dict(id=match_id, map='Stonehenge', label='Stonehenge',
+                         playerCount=2, playerCapacity=24, spectatorCount=1, spectatorCapacity=25,
+                         canSpectate=True, canJoin=True,
+                         roster=[dict(name='One', team='blue'), dict(name='Two', team='red')])
+            lobby.live_matches = Mock(return_value=[match])
+            app = Desktop(root, lobby, lambda _: FakeGame(), name_settings_dir=profile)
+            root.geometry('1430x900+24000+24000')
+            try:
+                root.deiconify()
+                root.update()
+                app.set_live_server('Atlanta (US East)')
+                app.caps.update(spectateEnabled=True, privateLobbyAdmission=True)
+                app.capabilities_loaded = True
+
+                def immediate(work, success, **_kwargs):
+                    success(work())
+                    return True
+
+                with (patch.object(app, 'run_async', side_effect=immediate),
+                      patch('desktop_launcher.time.perf_counter', side_effect=[1.00, 1.034])):
+                    app.refresh_live_matches()
+
+                app.live_list.selection_set(match_id)
+                app.live_selection = match_id
+                app.select_live_match(None)
+                root.update_idletasks()
+                lobby.live_matches.assert_called_once()
+                self.assertEqual(app.live_list.set(match_id, 'server'), 'Atlanta (US East)')
+                self.assertEqual(app.live_list.set(match_id, 'ping'), '34 ms')
+                self.assertEqual(app.server_connection_text.get(), 'Connected · 34 ms lobby ping')
+                self.assertEqual(app.live_roster_table.item(app.live_roster_table.get_children()[0], 'values'),
+                                 ('One', 'Two'))
+                self.assertTrue(app.lobby_create_button.winfo_ismapped())
+                self.assertTrue(app.join_button.winfo_ismapped())
+                self.assertGreater(app.entry_panel.winfo_rootx(), app.play_matches.winfo_rootx())
+                self.assertNotIn('Server Browser', [str(widget.cget('text')) for widget in app.sidebar.winfo_children()
+                                                    if isinstance(widget, tk.Button)])
+                app.set_live_ping(None)
+                self.assertEqual(app.live_list.set(match_id, 'ping'), '—')
+            finally:
+                app.close()
+                app.close_worker.join(timeout=1)
+
+    def test_regional_handoff_reuses_visible_tk_window_and_preserves_player_input(self):
+        with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
+            root = tk.Tk()
+            root.withdraw()
+            first = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            root.geometry('1200x740+24000+24000')
+            root.deiconify()
+            root.update()
+            handle = root.winfo_id()
+            size = root.geometry()
+            first.name.set('Player One')
+            first.code.set('ABC234')
+            first.close(keep_window=True)
+            first.close_worker.join(timeout=1)
+            self.assertTrue(root.winfo_viewable())
+            second = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            try:
+                root.update()
+                self.assertEqual(root.winfo_id(), handle)
+                self.assertEqual(root.geometry(), size)
+                self.assertTrue(root.winfo_viewable())
+                self.assertFalse(first.lobby_panel.winfo_exists())
+                self.assertEqual(second.name.get(), 'Player One')
+                self.assertEqual(second.code.get(), 'ABC234')
+            finally:
+                second.close()
+                second.close_worker.join(timeout=1)
+
     def test_replacing_window_cancels_owned_timers_and_keeps_new_window_responsive(self):
         calls = []
         with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
@@ -137,7 +214,7 @@ class DesktopTest(unittest.TestCase):
                     wait(lambda: shown('1 of 3 files'), 'Release progress is hidden in Server Browser.')
                     finish.set()
                     wait(lambda: shown('Store unavailable.'), 'Release error is hidden in Server Browser.')
-                self.assertEqual(app.current_panel, 'live')
+                self.assertEqual(app.current_panel, 'lobbies')
                 self.assertFalse(app.closing)
 
                 def launch(_folder, *, reconnect_server):
@@ -382,7 +459,7 @@ class DesktopTest(unittest.TestCase):
                               and not app.lobby_map_catalog_busy and added['id'] in app.map_rows))
                 selection = offered[1]['label']
                 app.create_map_name.set(selection)
-                self.assertNotIn(added['label'], app.create_map['values'])
+                self.assertNotIn(added['label'], app.entry_map['values'])
 
                 offered.append(added)
                 lobby.capabilities.side_effect = CommunityError('Host unavailable for refresh.')
@@ -402,7 +479,7 @@ class DesktopTest(unittest.TestCase):
                 wait(lambda: sync.sync_map.called and app.map_active is None)
                 sync.sync_map.assert_called_once()
                 app.show_panel('lobbies')
-                for picker in (app.create_map, app.entry_map, app.map_combo):
+                for picker in (app.entry_map, app.map_combo):
                     self.assertIn(added['label'], picker['values'])
                     self.assertNotIn(store_only['label'], picker['values'])
                 self.assertEqual(app.create_map_name.get(), selection)
@@ -474,7 +551,7 @@ class DesktopTest(unittest.TestCase):
                 release_reply.set()
                 wait(lambda: not app.lobby_map_catalog_busy and added['label'] in app.entry_map['values'])
                 self.assertEqual(lobby.capabilities.call_count, baseline_calls + 2)
-                for picker in (app.create_map, app.entry_map, app.map_combo):
+                for picker in (app.entry_map, app.map_combo):
                     self.assertIn(added['label'], picker['values'])
                     self.assertNotIn(store_only['label'], picker['values'])
             finally:
@@ -1118,7 +1195,7 @@ class DesktopTest(unittest.TestCase):
         try:
             wait(lambda:not app.busy and app.name.get()=='Initial Steam')
             self.assertEqual(str(app.name_entry['state']),'readonly')
-            app.create_button.invoke()
+            app.lobby_create_button.invoke()
             wait(lambda:not app.busy and app.room is not None)
             self.assertIn(('create','Current Steam'),lobby.calls)
             app.render(None);app.code.set('abc234');app.join_button.invoke()
@@ -1206,6 +1283,8 @@ class DesktopTest(unittest.TestCase):
             app.entry_toggle.invoke()
             root.update()
             self.assertTrue(app.name_entry.winfo_ismapped())
+            app.entry_toggle.invoke()
+            root.update()
             self.assertTrue(app.leave_button.winfo_ismapped())
             app.render(None)
             root.update()
@@ -1228,13 +1307,13 @@ class DesktopTest(unittest.TestCase):
             self.fail('Desktop operation did not complete')
         try:
             wait(lambda:not app.busy)
-            app.name.set('One');app.create_button.invoke()
+            app.name.set('One');app.lobby_create_button.invoke()
             wait(lambda:not app.busy and app.room is not None)
             def expired(*args,**kwargs): raise CommunityError('Lobby expired',code='lobby_missing')
             lobby.action=expired
             app.call_action('state')
             wait(lambda:not app.busy and app.room is None)
-            self.assertEqual(str(app.create_button['state']),'normal')
+            self.assertEqual(str(app.lobby_create_button['state']),'normal')
             self.assertEqual(app.status.get(),'Lobby expired')
         finally:
             app.close()
@@ -1253,7 +1332,7 @@ class DesktopTest(unittest.TestCase):
         try:
             wait(lambda:not app.busy)
             app.name.set('One')
-            app.create_button.invoke()
+            app.lobby_create_button.invoke()
             wait(lambda:not app.busy and app.room is not None)
             self.assertEqual(lobby.calls[0],('create','One'))
             app.red_button.invoke()

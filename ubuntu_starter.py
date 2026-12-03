@@ -390,7 +390,8 @@ def dispatch(command):
             claimed.unlink(missing_ok=True)
 
 
-def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None, browser=False):
+def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None, browser=False,
+                 window_state=None):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     from desktop_launcher import BG, MUTED, TEXT, Desktop, starter_version
@@ -468,10 +469,10 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             else:
                 notice.pack_forget()
 
-        def close(self):
+        def close(self, *, keep_window=False):
             if self.tool_tips is not None:
                 self.tool_tips.closed.set()
-            super().close()
+            super().close(keep_window=keep_window)
 
         def show_panel(self, name):
             if self.closing:
@@ -491,7 +492,6 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             if panel is not None:
                 self.current_panel = name
                 self.lobby_panel.pack_forget()
-                self.live_panel.pack_forget()
                 if self.maps_panel is not None:
                     self.maps_panel.pack_forget()
                 panel.panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
@@ -643,10 +643,14 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             field.selection_range(0, 'end')
         ttk.Button(setup, text='Copy Launch Option', command=copy).pack(pady=12)
 
-    try:
-        window = tk.Tk()
-    except tk.TclError as exc:
-        raise ValueError('Open Clan Wars from your Ubuntu desktop session.') from exc
+    window_state = {} if window_state is None else window_state
+    window = window_state.get('window')
+    if window is None:
+        try:
+            window = tk.Tk()
+        except tk.TclError as exc:
+            raise ValueError('Open Clan Wars from your Ubuntu desktop session.') from exc
+        window_state['window'] = window
     steam = shutil.which('steam')
     home = Path.home()
     common = steam_snap_common(steam, home)
@@ -744,8 +748,9 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
         def switch(connection, server):
             nonlocal next_server
             next_server = connection, server
-            app.close()
-        direct_client.RegionalServerPicker(app, coordinator, selected, switch, profile=state)
+            window_state['capabilities'] = picker.switch_capabilities
+            app.close(keep_window=True)
+        picker = direct_client.RegionalServerPicker(app, coordinator, selected, switch, profile=state)
         if browser:
             app.show_panel('live')
 
@@ -799,20 +804,22 @@ def main(args=None, *, owned_state=None, on_ready=None):
                 if lobby is coordinator:
                     lobby = direct_client.DirectClient(primary)
             needs_probe = not versioned and selected is None
+            window_state = {}
             while True:
                 try:
                     if needs_probe:
                         lobby.capabilities()
                     next_server = show_starter(lobby,state,on_ready,coordinator=coordinator,
-                                               selected=selected,browser=browser)
+                                               selected=selected,browser=browser,window_state=window_state)
                 finally:
                     if lobby is not coordinator:
                         lobby.close()
                 if next_server is None:
                     break
                 connection, selected = next_server
-                lobby = direct_client.DirectClient(connection)
-                needs_probe = True
+                lobby = direct_client.DirectClient(connection, ssl_context=coordinator.context)
+                lobby.apply_direct_capabilities(window_state.pop('capabilities'))
+                needs_probe = False
                 on_ready, browser = None, True
         finally:
             coordinator.close()
