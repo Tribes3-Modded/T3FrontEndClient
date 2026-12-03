@@ -32,6 +32,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #214 Linux Starter can fail to launch a match with WinError 144
 - [ ] #215 Linux server switch leaves Tk callbacks from the old window
 - [ ] #220 Linux Starter packaging and verified in-app release updates
+- [ ] #199 Show the connected server only once in the Server Browser
+- [ ] #226 Show GameServer01 only once in a single-server Beta group
 
 ## Progress log
 
@@ -79,3 +81,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: #220 Linux updater follow-up. Use a separate GitHub-pinned Linux client record and the existing hash-addressed installer. Keep one Steam entry point and support switching between verified Stable and Beta installations. The Ubuntu release fixture verified a switch in both directions. Live publication and a Steam/Proton match still need verification.
 - 2026-12-02: On dev/t24085, the packaged Ubuntu update fixture switched from Stable .010 to Beta .011, returned to Stable offline, kept one Steam launch option, and repaired a missing file after rejecting a corrupt download. Bundle the shared updater modules at the same revision so the staged release can start.
 - 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.
+- 2026-12-02: The published Beta .011 Tk picker reproduced #226 with two GameServer01 entries. The #199 picker fix gave the connected endpoint one row, held selection when its directory ID changed, and kept the existing channel list when a versioned Starter could not refresh. A packaged Beta player check remains needed.
