@@ -416,7 +416,8 @@ def _get(url, limit, *, github):
         def redirect_request(self, *args, **kwargs):
             raise InstallError('Unexpected content store redirect.')
 
-    opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect())
+    from starter_tls import StarterHTTPSHandler
+    opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect(), StarterHTTPSHandler())
     try:
         with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
             data = response.read(limit + 1)

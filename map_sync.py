@@ -168,7 +168,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def store_opener():
-    return urllib.request.build_opener(_NoRedirect).open
+    from community_transport import starter_https_handler
+    return urllib.request.build_opener(_NoRedirect, starter_https_handler()).open
 
 
 def retry_after(value):
@@ -546,7 +547,8 @@ class MapSync:
                 return None
             self.status = f'Checking {sound_set} sound packs…'
             cache = SoundPackCache(self.workspace, index_channel(self.package))
-            sync = SoundPackSync(store, cache, opener=self.pack_opener, cancelled=self.cancelled,
+            sync = SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
+                                 cancelled=self.cancelled,
                                  disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
             return sync.sync(sound_set)
         except Exception as exc:  # noqa: BLE001 - a pack failure only means retail T3 sounds

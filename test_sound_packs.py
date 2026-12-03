@@ -315,6 +315,13 @@ class MapSyncFallbackTest(unittest.TestCase):
         self.assertIn('SOUND_PACK_INSTALLED|id=T2-ENV', output)
         self.assertIsNotNone(SoundPackCache(self.workspace, 'test').installed('T2-ENV', full=True))
 
+    def test_sound_packs_inherit_the_map_store_opener(self):
+        self.sync.store_open = self.store.open
+        self.sync.pack_opener = None
+        with patch('sound_packs.default_opener', side_effect=AssertionError('Expected the map store opener')):
+            result, _ = self.run_sync()
+        self.assertEqual(result, {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+
     def test_store_failures_never_fail_the_map(self):
         def down(request, timeout=None):
             raise urllib.error.URLError('offline')

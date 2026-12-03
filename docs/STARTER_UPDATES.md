@@ -222,3 +222,22 @@ current starting loadout keeps one custom weapon finish. Removing the ZIP's
 extracted folder or selecting the stock weapon restores the stock finish.
 
 Champion finishes are shown in the winner’s own first-person view.
+
+## Windows HTTPS trust bundle
+
+Windows Starter uses Windows trust first. A certificate verification failure during a
+handshake can try the bundled public roots once on a new connection. Both attempts
+verify the server name and the complete certificate chain. Local hosts supplied
+with an explicit TLS context keep that context. Linux continues to use system trust.
+
+The Windows release and signed bridge build from the same reviewed snapshot in
+`third_party/certifi/`. Before cutting a release, check the current [Certifi release
+on PyPI](https://pypi.org/project/certifi/) and review any trust changes in a PR.
+Copy `certifi/cacert.pem` and the accompanying license from the verified wheel,
+then record its version and SHA-256. The snapshot in this revision is
+`certifi-2026.11.20-py3-none-any.whl`, SHA-256
+`7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f`.
+
+If an older Starter fails TLS before it can download the signed bridge, use a
+browser to download the verified Windows installer for the release that includes
+this fix. Launch that installer to receive the bundled roots.

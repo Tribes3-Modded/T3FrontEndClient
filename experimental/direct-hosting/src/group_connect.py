@@ -28,7 +28,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _download(url, limit):
-    opener = urllib.request.build_opener(_NoRedirect())
+    from starter_tls import StarterHTTPSHandler
+    opener = urllib.request.build_opener(_NoRedirect(), StarterHTTPSHandler())
     with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=8) as response:
         raw = response.read(limit + 1)
     if len(raw) > limit:

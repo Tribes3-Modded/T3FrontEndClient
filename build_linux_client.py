@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 WINDOWS_ROOT = 'TRIBES3-Community-Starter/'
 PLATFORM = 'linux-x86_64-through-steam-proton'
 SOURCE_FILES = (
-    'community_starter.pyw', 'starter_update.py', 'linux_bootstrap.pyw',
+    'community_starter.pyw', 'starter_update.py', 'starter_tls.py', 'linux_bootstrap.pyw',
     'linux_launcher.py', 'Start Community Starter.sh', 'README-Linux.txt',
 )
 WINDOWS_ONLY = {'Start Community Starter.bat', 'Start Community Starter.vbs', 'README-FIRST.txt'}

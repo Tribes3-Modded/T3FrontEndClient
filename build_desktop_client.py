@@ -157,6 +157,10 @@ def main():
                  # Version awareness and the server group (T3BackEndServer#190, #205):
                  'release_contract.py','code_sets.py','release_installs.py','release_channel.py','sound_packs.py','player_identity.py','server_group.py'):
         shutil.copyfile(ROOT/name,OUTPUT/name)
+    for name in ('starter_tls.py', 'third_party/certifi/ca-bundle.crt', 'third_party/certifi/LICENSE'):
+        target = OUTPUT / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, target)
     (OUTPUT/'servers').mkdir(exist_ok=True)
     shutil.copyfile(ROOT/'servers'/'server-group.json', OUTPUT/'servers'/'server-group.json')
     for name in ('community_maps.py', 'compare_map_packages.py'):
