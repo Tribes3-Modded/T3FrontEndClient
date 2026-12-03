@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-02
+- Updated: 2026-12-03
 - Target: not set
 - Repos: client, backend
 
@@ -19,6 +19,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 ## Issues
 
 - [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
+- [ ] #236 Starter leaves old game slots behind; it must clean up slots it no longer uses
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
@@ -79,3 +80,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: #220 Linux updater follow-up. Use a separate GitHub-pinned Linux client record and the existing hash-addressed installer. Keep one Steam entry point and support switching between verified Stable and Beta installations. The Ubuntu release fixture verified a switch in both directions. Live publication and a Steam/Proton match still need verification.
 - 2026-12-02: On dev/t24085, the packaged Ubuntu update fixture switched from Stable .010 to Beta .011, returned to Stable offline, kept one Steam launch option, and repaired a missing file after rejecting a corrupt download. Bundle the shared updater modules at the same revision so the staged release can start.
 - 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.
+- 2026-12-03: #236 filed (medium): 22 orphan game-install slots plus 49 bug-test kit copies on DeadManWalking's PC (five pages in the NVIDIA app), removed by hand Dec 3. retire_legacy_slots misses slots from removed releases and those with a stale native.json; #228 is not on production yet.
