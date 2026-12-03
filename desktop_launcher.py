@@ -2236,8 +2236,10 @@ class Desktop:
         self.map_index_rows = None
         self.map_index_busy = False
         self.lobby_map_catalog_busy = False
+        self.lobby_map_catalog_pending = False
         self.map_state_busy = False
         self.map_state_version = None
+        self.map_state_retry = None
         footer = tk.Frame(panel, bg=PANEL, padx=12, pady=8)
         footer.pack(fill='x')
         footer.grid_columnconfigure(0, weight=1)
@@ -2406,20 +2408,25 @@ class Desktop:
         threading.Thread(target=worker, name='maps-catalog', daemon=True).start()
 
     def refresh_lobby_map_catalog(self):
-        if (self.caps.get('mapFileSync') != CATALOG_VERSION or 'maps' not in self.caps
-                or self.lobby_map_catalog_busy):
+        if self.closing or self.caps.get('mapFileSync') != CATALOG_VERSION or 'maps' not in self.caps:
+            return
+        if self.lobby_map_catalog_busy:
+            self.lobby_map_catalog_pending = True
             return
         self.lobby_map_catalog_busy = True
 
-        def loaded(caps, error):
+        def loaded(caps, _error):
             self.lobby_map_catalog_busy = False
-            maps = caps.get('maps') if not error and caps.get('mapFileSync') == CATALOG_VERSION else None
+            maps = caps.get('maps') if caps is not None and caps.get('mapFileSync') == CATALOG_VERSION else None
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
             if maps is not None and maps != self.caps['maps']:
                 self.caps = dict(self.caps, maps=maps)
                 if self.room is None:
                     self.render(None)
+            if self.lobby_map_catalog_pending:
+                self.lobby_map_catalog_pending = False
+                self.refresh_lobby_map_catalog()
 
         self.fetch_map_rows(self.lobby.capabilities, loaded)
 
@@ -2430,6 +2437,7 @@ class Desktop:
             self.maps_notice.set('Per-map downloads are unavailable on this server.')
             self.render_map_controls()
             return
+        self.map_state_retry = None
         self.refresh_lobby_map_catalog()
         self.map_index_busy = True
         if not self.map_rows:
@@ -2461,10 +2469,15 @@ class Desktop:
         version = self.map_sync.local_version
         if index is None or self.map_state_busy or self.map_state_version == version:
             return
+        retry = self.map_state_retry
+        if retry is not None and retry[0] is index and retry[1] == version and time.monotonic() < retry[2]:
+            return
         self.map_state_busy = True
         checked = 0
         progress = f'Checking local map files ({checked}/{len(index)})…'
-        if index and not self.maps_notice.get():
+        error_prefix = 'Could not check downloaded maps. '
+        notice = self.maps_notice.get()
+        if index and (not notice or notice.startswith(error_prefix)):
             self.maps_notice.set(progress)
 
         def current():
@@ -2495,11 +2508,14 @@ class Desktop:
             if not current():
                 self.refresh_map_states()
                 return
-            self.map_state_version = version
             if error is not None:
+                # Polling can recover from a transient error without retrying every frame.
+                self.map_state_retry = (index, version, time.monotonic() + 5)
                 if not self.maps_notice.get():
-                    self.maps_notice.set('Could not check downloaded maps. ' + error)
+                    self.maps_notice.set(error_prefix + error)
                 return
+            self.map_state_retry = None
+            self.map_state_version = version
             self.render_map_rows(rows)
 
         self.fetch_map_rows(lambda: self.map_sync.local_maps(index, on_row=report_row), loaded)
@@ -2555,6 +2571,8 @@ class Desktop:
                     ])
             self.map_state_version = None
             self.refresh_map_states()
+            if not self.map_queue and self.map_queue_done > self.map_queue_cancelled + len(self.map_queue_errors):
+                self.refresh_lobby_map_catalog()
             self.download_next_map()
             self.render_map_controls()
 

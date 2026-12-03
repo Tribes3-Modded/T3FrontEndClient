@@ -289,6 +289,61 @@ class DesktopTest(unittest.TestCase):
             app.close_worker.join(2)
 
 
+    def test_maps_retries_a_failed_local_scan_with_the_same_verified_catalog(self):
+        row = {'id': 'Stonehenge', 'label': 'Stonehenge', 'gameTag': 'Community', 'bytes': 1,
+               'contentHash': 'a'*64, 'manifestHash': 'b'*64}
+        for retry in ('refresh', 'automatic'):
+            with self.subTest(retry=retry), TemporaryDirectory() as profile:
+                sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+                index = [row]
+                sync.refresh_map_index.return_value = index
+                sync.local_maps.side_effect = [
+                    PermissionError('Local files are busy'),
+                    [dict(row, state='Not downloaded', removable=False)],
+                ]
+                lobby = FakeLobby()
+                lobby.capabilities = lambda: {'mapFileSync': 2, 'mapSessionSync': 3,
+                                              'matchStartEnabled': True}
+                root = tk.Tk()
+                root.withdraw()
+                clock = [0]
+
+                def wait(predicate):
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        root.update()
+                        if predicate():
+                            return
+                        time.sleep(.01)
+                    self.fail('The local map scan did not settle.')
+
+                with patch('desktop_launcher.time', Mock(wraps=time, monotonic=lambda: clock[0])):
+                    app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync, name_settings_dir=profile)
+                    try:
+                        wait(lambda: app.capabilities_loaded)
+                        app.show_panel('maps')
+                        wait(lambda: 'Local files are busy' in app.maps_notice.get())
+                        self.assertFalse(app.map_state_busy)
+                        self.assertEqual(app.maps_table.set('Stonehenge', 'status'), 'Checking…')
+                        app.maps_table.selection_set('Stonehenge')
+                        root.update()
+                        self.assertEqual(str(app.map_download.cget('state')), 'normal')
+                        app.refresh_map_states()
+                        self.assertEqual(sync.local_maps.call_count, 1)
+                        if retry == 'refresh':
+                            app.map_refresh.invoke()
+                        else:
+                            clock[0] = 30
+                            app.refresh_map_states()
+                        wait(lambda: app.maps_table.set('Stonehenge', 'status') == 'Not downloaded')
+                        self.assertIs(app.map_index_rows, index)
+                        self.assertEqual(sync.local_maps.call_count, 2)
+                        self.assertEqual(app.maps_table.selection(), ('Stonehenge',))
+                        self.assertEqual(app.maps_notice.get(), '')
+                    finally:
+                        app.close()
+                        app.close_worker.join(2)
+
     def test_maps_refresh_updates_the_connected_host_picker_without_restarting(self):
         root = tk.Tk()
         root.withdraw()
@@ -352,6 +407,78 @@ class DesktopTest(unittest.TestCase):
                     self.assertNotIn(store_only['label'], picker['values'])
                 self.assertEqual(app.create_map_name.get(), selection)
             finally:
+                app.close()
+                app.close_worker.join(2)
+
+    def test_map_download_refreshes_lobby_after_an_older_catalog_reply(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        offered = options(('Stonehenge',))
+        added = {'id': 'DraftT2028', 'label': 'Katabatic T2 v002'}
+        store_only = {'id': 'StoreOnly', 'label': 'Store-only map'}
+        versions = {'gameTag': 'T2', 'bytes': 1, 'contentHash': 'a'*64, 'manifestHash': 'b'*64}
+        rows = [dict(row, **versions) for row in (added, store_only)]
+        request_started, release_reply = Event(), Event()
+        hold_next_request = False
+
+        def capabilities():
+            nonlocal hold_next_request
+            catalog = list(offered)
+            if hold_next_request:
+                hold_next_request = False
+                request_started.set()
+                if not release_reply.wait(5):
+                    raise OSError('Test catalog reply was not released.')
+            return {'mapFileSync': 2, 'mapSessionSync': 3, 'maps': catalog,
+                    'matchStartEnabled': True, 'gameClientReady': True}
+
+        def download(map_id, *_args, **_kwargs):
+            if map_id == added['id']:
+                offered.append(added)
+
+        lobby.capabilities = Mock(side_effect=capabilities)
+        sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+        sync.refresh_map_index.return_value = rows
+        sync.local_maps.side_effect = lambda index, **_: [
+            dict(row, state='Not downloaded', removable=False) for row in index
+        ]
+        sync.sync_map.side_effect = download
+
+        def wait(predicate):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                root.update()
+                if predicate():
+                    return
+                time.sleep(.01)
+            self.fail('Map picker did not settle.')
+
+        with TemporaryDirectory() as profile:
+            app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync, name_settings_dir=profile)
+            try:
+                wait(lambda: app.capabilities_loaded)
+                app.show_panel('maps')
+                wait(lambda: not app.map_index_busy and not app.lobby_map_catalog_busy and bool(app.map_rows))
+                baseline_calls = lobby.capabilities.call_count
+                hold_next_request = True
+                app.map_refresh.invoke()
+                wait(request_started.is_set)
+
+                app.maps_table.selection_set(added['id'])
+                root.update()
+                app.map_download.invoke()
+                wait(lambda: sync.sync_map.called and app.map_active is None)
+                self.assertNotIn(added['label'], app.entry_map['values'])
+
+                release_reply.set()
+                wait(lambda: not app.lobby_map_catalog_busy and added['label'] in app.entry_map['values'])
+                self.assertEqual(lobby.capabilities.call_count, baseline_calls + 2)
+                for picker in (app.create_map, app.entry_map, app.map_combo):
+                    self.assertIn(added['label'], picker['values'])
+                    self.assertNotIn(store_only['label'], picker['values'])
+            finally:
+                release_reply.set()
                 app.close()
                 app.close_worker.join(2)
 
