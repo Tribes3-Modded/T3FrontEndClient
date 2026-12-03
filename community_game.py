@@ -339,8 +339,15 @@ class CommunityGame:
                     raise CommunityError('The ranked match changed while preparing the game.')
                 target = verified
                 self.match_id = target['matchId']
-            elif target_loader() != target:
-                raise CommunityError('The match changed while verifying your map. Please try again.')
+            else:
+                # Only the match itself must be unchanged. A direct host's endpoint is this client's local UDP
+                # proxy for the current admission grant, which a long map preparation can outlive; join through
+                # the fresh one (Quagmire and Arx on GameServer01, Dec 3).
+                verified = target_loader()
+                if ({key: value for key, value in verified.items() if key != 'endpoint'}
+                        != {key: value for key, value in target.items() if key != 'endpoint'}):
+                    raise CommunityError('The match changed while verifying your map. Please try again.')
+                target = verified
             endpoint = target['endpoint']
             ident = uuid.uuid4().hex
             argv = [str(self.package / 'python/python.exe'), '-B', '-u', str(self.package / 'client.py'),

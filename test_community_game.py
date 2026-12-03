@@ -15,11 +15,12 @@ class FakeLobby:
     def __init__(self):
         self.calls = 0
         self.endpoint = '100.80.168.96:18818'
+        self.match_id = 'fixture'
     def match_target(self):
         self.calls += 1
         if self.endpoint is None:
             raise CommunityError('The match is not ready yet.')
-        return {'endpoint':self.endpoint,'map':'Stonehenge','contentHash':'a'*64,'matchId':'fixture'}
+        return {'endpoint':self.endpoint,'map':'Stonehenge','contentHash':'a'*64,'matchId':self.match_id}
 
 
 class CommunityGameTest(unittest.TestCase):
@@ -265,12 +266,33 @@ class CommunityGameTest(unittest.TestCase):
 
     def test_changed_match_during_map_verification_never_starts_game(self):
         def load(_):
-            self.lobby.endpoint='100.80.168.96:18819'
+            self.lobby.match_id='replacement'
             return {'Stonehenge':'a'*64}
         self.game.catalog_loader=load
         with self.assertRaises(CommunityError): self.game.start()
         self.assertEqual(self.game.snapshot()['status'],'failed')
         self.assertIsNone(self.game.thread)
+
+    def test_a_new_endpoint_for_the_same_match_joins_through_it(self):
+        # A direct host's endpoint is a local proxy for the current UDP grant; a long map preparation can
+        # outlive it (GameServer01, Dec 3). The same match joins through the fresh endpoint.
+        event = threading.Event()
+        captured = {}
+        def load(_):
+            self.lobby.endpoint='100.80.168.96:18819'
+            return {'Stonehenge':'a'*64}
+        def run(argv, cwd, env, artifacts, budget, cancellation_path):
+            captured['argv'] = argv
+            event.wait(5)
+            return {'status':'cancelled_by_owner_request','job_active_processes_at_parent_exit':0}
+        self.game.catalog_loader=load
+        self.game.owner.run_owned_job = run
+        self.assertEqual(self.game.start(), 'starting')
+        self.game.stop()
+        event.set()
+        self.assertEqual(self.game.wait(5)['status'], 'stopped')
+        self.assertIn('100.80.168.96:18819', captured['argv'])
+        self.assertNotIn('100.80.168.96:18818', captured['argv'])
 
     def test_verification_does_not_block_snapshots_and_stop_prevents_launch(self):
         entered, release = threading.Event(), threading.Event()
