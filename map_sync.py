@@ -197,7 +197,11 @@ HOST_BUSY_RETRIES = 30
 # host until the next server connection.
 STORE_MISSES = 3
 STORE_BUSY_RETRIES = 4  # 429/503 from the store are waited out, not counted as misses
-STORE_TIMEOUT = 15
+# A slow store is not a down store (T3FrontEndClient#244): a timeout or dropped connection is
+# retried and the file resumes where it stopped. Only this many tries in a row that receive
+# nothing count as a miss; any progress starts the count again.
+STORE_STALL_RETRIES = 6
+STORE_TIMEOUT = 30
 STORE_AGENT = 'T3-Community-Starter/map-store'
 
 
@@ -206,6 +210,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def store_interrupted(error):
+    """True when a store request was slow or cut off (retry it), not refused or missing (a miss)."""
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, BaseException) and store_interrupted(error.reason)
+    return isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                              http.client.IncompleteRead, http.client.RemoteDisconnected))
 
 
 def store_opener():
@@ -442,26 +456,66 @@ class MapSync:
             return False
         base, prefix = store
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
+        sha, length = row['sha256'], row['bytes']
+        partial = output.with_name(output.name + '.' + uuid.uuid4().hex + '.part')
         try:
-            request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
-            for attempt in range(STORE_BUSY_RETRIES + 1):
-                try:
-                    response = self.store_open(request, timeout=STORE_TIMEOUT)
-                    break
-                except urllib.error.HTTPError as error:
-                    # A busy store (r2.dev rate-limits) is not a miss: wait and try again.
-                    if error.code not in BUSY_STATUSES or attempt == STORE_BUSY_RETRIES:
-                        raise
-                    delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
-                    self.cancelled.wait(delay if delay is not None else attempt + 1)
+            checksum, received, busy, stalls = hashlib.sha256(), 0, 0, 0
+            with partial.open('xb') as stream:
+                while True:
                     check()
-            with response:
-                if response.status != 200 or (response.length is not None and response.length != row['bytes']):
-                    raise ValueError('The content store returned an unexpected file.')
-                # The same size and SHA-256 check as a host download: the store cannot change the file.
-                installed = self._write_asset(response, output, row['sha256'], row['bytes'], check=check)
-                if installed and output.parent == self.workspace / 'session-map-downloads':
-                    self._record_store_asset(output, row['sha256'])
+                    headers = {'User-Agent': STORE_AGENT}
+                    if received:
+                        headers['Range'] = f'bytes={received}-'
+                    before = received
+                    try:
+                        with self.store_open(urllib.request.Request(url, headers=headers),
+                                             timeout=STORE_TIMEOUT) as response:
+                            if received and response.status == 206:
+                                found = getattr(response, 'headers', None)
+                                found = found.get('Content-Range') if found is not None else None
+                                if found != f'bytes {received}-{length - 1}/{length}':
+                                    raise ValueError('The content store resumed the wrong part of a file.')
+                            elif response.status == 200:
+                                if response.length is not None and response.length != length:
+                                    raise ValueError('The content store returned an unexpected file.')
+                                if received:  # the store sent the whole file again: start over
+                                    stream.seek(0)
+                                    stream.truncate()
+                                    checksum, received, before = hashlib.sha256(), 0, 0
+                            else:
+                                raise ValueError('The content store returned an unexpected file.')
+                            while chunk := response.read(min(CHUNK, length - received + 1)):
+                                check()
+                                received += len(chunk)
+                                if received > length:
+                                    raise ValueError('Map download exceeded its declared size.')
+                                stream.write(chunk)
+                                checksum.update(chunk)
+                        if received == length:
+                            break
+                        raise http.client.IncompleteRead(b'', length - received)
+                    except urllib.error.HTTPError as error:
+                        # A busy store (r2.dev rate-limits) is not a miss: wait and try again.
+                        if error.code not in BUSY_STATUSES or busy == STORE_BUSY_RETRIES:
+                            raise
+                        delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
+                        busy += 1
+                        self.cancelled.wait(delay if delay is not None else busy)
+                    except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+                        if not store_interrupted(error):
+                            raise
+                        # Slow or cut off: keep what arrived and resume. Only tries that bring
+                        # nothing at all count towards giving up on the store.
+                        stalls = 0 if received > before else stalls + 1
+                        if stalls > STORE_STALL_RETRIES:
+                            raise
+                        self.cancelled.wait(min(6, stalls) + (uuid.uuid4().int % 1000) / 1000)
+            # The same size and SHA-256 check as a host download: the store cannot change the file.
+            if checksum.hexdigest() != sha:
+                raise ValueError('Map download failed SHA-256 verification.')
+            installed = self._install_asset(partial, output, sha, length)
+            if installed and output.parent == self.workspace / 'session-map-downloads':
+                self._record_store_asset(output, sha)
         except CommunityError:
             raise  # cancelled: stop, don't fall back
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
@@ -471,6 +525,8 @@ class MapSync:
                     if self.store_misses >= STORE_MISSES:
                         self.store = None
             return False
+        finally:
+            partial.unlink(missing_ok=True)
         with self.store_lock:
             self.store_misses = 0
         return True
@@ -564,18 +620,23 @@ class MapSync:
                     checksum.update(chunk)
             if remaining or checksum.hexdigest() != sha:
                 raise ValueError('Map download failed SHA-256 verification.')
-            try:
-                if os.name == 'nt':
-                    os.rename(temporary, output)
-                else:
-                    os.link(temporary, output)
-                return True
-            except FileExistsError:
-                if output.stat().st_size != length or digest(output) != sha:
-                    os.replace(temporary, output)
-                return False
+            return self._install_asset(temporary, output, sha, length)
         finally:
             temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _install_asset(temporary, output, sha, length):
+        """Move a verified download into place; False when an intact copy was already there."""
+        try:
+            if os.name == 'nt':
+                os.rename(temporary, output)
+            else:
+                os.link(temporary, output)
+            return True
+        except FileExistsError:
+            if output.stat().st_size != length or digest(output) != sha:
+                os.replace(temporary, output)
+            return False
 
     def _import_archive_asset(self, archive, row, output, *, check=None):
         try:
