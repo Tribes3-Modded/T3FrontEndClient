@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
 from community_transport import CommunityError
@@ -82,6 +82,91 @@ class CommunityHostTargetTests(unittest.TestCase):
             directory.side_effect = CommunityError('Directory failed')
             self.assertEqual(preferred_regional_lobby(coordinator), (coordinator, None))
 
+    def test_versioned_picker_lists_the_connected_server_once(self):
+        picker = RegionalServerPicker.__new__(RegionalServerPicker)
+        picker.coordinator = self.client
+        picker.selected = ('atlanta', 'Atlanta (US East)')
+        picker.menu = MagicMock()
+        picker.menu.current.return_value = -1
+        picker.choices = []
+        endpoint = self.client.connection
+        rows = {
+            'atlanta': ('Atlanta', 'US East', endpoint, True),
+            'palo-alto': ('Palo Alto', 'US West', dict(endpoint, hostname='palo.example.com'), True),
+            'tokyo': ('Tokyo', 'Japan', dict(endpoint, hostname='tokyo.example.com'), True),
+        }
+        with patch('direct_client.ROOT') as root:
+            (root / 'RELEASE.json').is_file.return_value = True
+            picker.render({'atlanta': rows['atlanta']})
+            self.assertEqual(picker.choices, [('atlanta', 'Atlanta (US East)', endpoint)])
+            picker.render(rows)
+        self.assertEqual([choice[0] for choice in picker.choices], ['atlanta', 'palo-alto', 'tokyo'])
+        self.assertEqual([choice[1] for choice in picker.choices],
+                         ['Atlanta (US East)', 'Palo Alto (US West)', 'Tokyo (Japan)'])
+        picker.menu.current.assert_called_with(0)
+
+        picker.selected = ('tokyo-old-id', 'Tokyo (Japan)')
+        picker.menu.current.return_value = -1
+        picker.desktop = SimpleNamespace(closing=False, room=None, watch_id=None, game_status='idle', busy=False,
+                                         lobby=SimpleNamespace(hostname='tokyo.example.com', port=endpoint['https_port']))
+        with patch('direct_client.ROOT') as root:
+            (root / 'RELEASE.json').is_file.return_value = True
+            picker.render(rows)
+        self.assertEqual([choice[0] for choice in picker.choices], ['atlanta', 'palo-alto', 'tokyo'])
+        self.assertEqual(picker.connected_id, 'tokyo')
+        picker.menu.current.assert_called_with(2)
+        picker.menu.current.return_value = 2
+        with patch('direct_client.DirectClient') as connect:
+            picker.connect()
+        connect.assert_not_called()
+        picker.menu.current.return_value = 0
+        picker.desktop.run_async = lambda work, done: (done(work()), True)[1]
+        picker.status = Mock()
+        picker.on_switch = Mock()
+        with patch('direct_client.DirectClient') as connect:
+            picker.connect()
+        connect.assert_called_once_with(self.client.connection, ssl_context=self.client.context)
+        picker.on_switch.assert_called_once_with(self.client.connection, ('atlanta', 'Atlanta (US East)'))
+
+    def test_legacy_picker_keeps_the_coordinator_entry(self):
+        picker = RegionalServerPicker.__new__(RegionalServerPicker)
+        picker.coordinator = self.client
+        picker.selected = ('atlanta', 'Atlanta (US East)')
+        picker.menu = MagicMock()
+        picker.menu.current.return_value = -1
+        picker.choices = []
+        endpoint = dict(self.client.connection, hostname='atl.example.com')
+        with patch('direct_client.ROOT') as root:
+            (root / 'RELEASE.json').is_file.return_value = False
+            picker.render({'atlanta': ('Atlanta', 'US East', endpoint, True)})
+        self.assertEqual(picker.choices, [(None, 'Default server', None), (*picker.selected, endpoint)])
+        picker.menu.current.assert_called_with(1)
+
+    def test_offline_versioned_picker_keeps_its_channel_list(self):
+        for release in ({'channel': 'test'}, {'channel': 'stable'}, None):
+            with self.subTest(release=release):
+                picker = RegionalServerPicker.__new__(RegionalServerPicker)
+                picker.coordinator = self.client
+                picker.profile = Path('fixture-profile')
+                picker.loading, picker.render, picker.status = False, Mock(), Mock()
+                picker.desktop = SimpleNamespace(closing=False, access_messages=Mock())
+                rows = {'legacy': ('Legacy', 'US East', self.client.connection, True)}
+                with patch('code_sets.running_release', return_value=release), \
+                        patch('group_connect.load_group', side_effect=OSError('Server list offline')), \
+                        patch('direct_client.regional_servers', return_value=rows) as directory, \
+                        patch('direct_client.threading.Thread') as worker:
+                    picker.refresh()
+                    worker.call_args.kwargs['target']()
+                    picker.desktop.access_messages.put.call_args.args[0]()
+                if release is None:
+                    directory.assert_called_once_with(self.client)
+                    picker.render.assert_called_once_with(rows)
+                else:
+                    directory.assert_not_called()
+                    picker.render.assert_not_called()
+                picker.status.configure.assert_called_once_with(text='Server list offline')
+                self.assertFalse(picker.loading)
+
     def test_picker_keeps_connection_on_error_or_when_a_lobby_is_open(self):
         picker = RegionalServerPicker.__new__(RegionalServerPicker)
         picker.desktop = SimpleNamespace(closing=False,room=None,watch_id=None,game_status='idle',busy=False)
@@ -89,9 +174,10 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.coordinator = self.client
         picker.profile = Path("fixture-profile")
         picker.selected = None
-        endpoint = {'hostname': 'atl.example.com'}
+        endpoint = {'hostname': 'atl.example.com', 'https_port': 18443}
         seed = b's' * 32
         picker.choices = [(None, 'Primary', None), ('a'*64, 'Atlanta', endpoint)]
+        picker.connected_id = None
         picker.menu = Mock()
         picker.menu.current.return_value = 1
         picker.status = Mock()

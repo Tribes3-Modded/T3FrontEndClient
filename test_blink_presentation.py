@@ -81,19 +81,19 @@ class BlinkPresentationTests(unittest.TestCase):
 
     def test_rendered_motion_before_host_cue_still_replays_once(self):
         self.check('''predict();frame();local departure=pawn.origin;pawn.origin=destination
-        assert(#effects==0 and #camera==0)
+        assert(#effects==1 and effects[1][1]==start and effects[1][2].X==departure.X and #camera==0)
         assert(cue(pawn.AbilitySystemComponent,ending,destination)=='None')
-        frame();assert(#effects==0)
-        assert(cue(pawn.AbilitySystemComponent,start,departure)==start)
-        frame();assert(#effects==1 and #camera==1)''')
+        frame();assert(#effects==1)
+        assert(cue(pawn.AbilitySystemComponent,start,departure)=='None')
+        frame();assert(#effects==2 and effects[2][1]==ending and #camera==1)''')
 
     def test_refused_or_expired_cast_never_plays_arrival(self):
         self.check('''predict();outgoing(ending);assert(camera_alpha()==1)
         frame();time=time+3;frame()
-        assert(#effects==0 and #camera==0 and camera_alpha()==nil)
+        assert(#effects==1 and effects[1][1]==start and #camera==0 and camera_alpha()==nil)
         predict();assert(cue(pawn.AbilitySystemComponent,start,pawn.origin)==start)
         assert(cue(pawn.AbilitySystemComponent,ending,pawn.origin)=='None')
-        frame();assert(#effects==0 and #camera==0)''')
+        frame();assert(#effects==1 and #camera==0)''')
 
     def test_clipped_cast_uses_hosts_actual_end(self):
         self.check('''predict();frame()
@@ -101,16 +101,16 @@ class BlinkPresentationTests(unittest.TestCase):
         cue(pawn.AbilitySystemComponent,start,pawn.origin)
         cue(pawn.AbilitySystemComponent,ending,clipped)
         pawn.origin=clipped;frame()
-        assert(#effects==1 and effects[1][2].X==1150 and camera[1][2].X==1150)''')
+        assert(#effects==2 and effects[2][2].X==1150 and camera[1][2].X==1150)''')
 
     def test_ski_momentum_is_not_a_blink_and_does_not_hide_the_visual_landing(self):
         self.check('''pawn.velocity={X=6000,Y=3600,Z=-2600};predict();frame()
         cue(pawn.AbilitySystemComponent,start,pawn.origin)
         cue(pawn.AbilitySystemComponent,ending,destination)
         for i=1,12 do pawn.origin={X=1+96*i,Y=2+58*i,Z=3-42*i};frame() end
-        assert(#effects==0 and #camera==0)
+        assert(#effects==1 and effects[1][1]==start and #camera==0)
         pawn.origin={X=3700,Y=760,Z=-600};frame()
-        assert(#effects==1 and effects[1][2].X==3700 and camera[1][2].Y==760)''')
+        assert(#effects==2 and effects[2][2].X==3700 and camera[1][2].Y==760)''')
 
     def test_other_player_and_other_cues_keep_their_presentation(self):
         self.check('''predict()

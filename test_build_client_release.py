@@ -167,6 +167,11 @@ else:
         for name in ('release_installs.py', 'release_channel.py', 'sound_packs.py', 'group_connect.py', 'servers/server-group.json',
                      'branding/icons/phoenix_rising_client_v3.ico'):
             self.assertTrue((tree / name).is_file(), name)
+        manifest = json.loads((tree / 'package-manifest.json').read_bytes())
+        rows = {row['path']: row for row in manifest['files']}
+        for name in ('starter_tls.py', 'third_party/certifi/ca-bundle.crt', 'third_party/certifi/LICENSE'):
+            self.assertEqual((tree / name).read_bytes(), (bcr.ROOT / name).read_bytes())
+            self.assertEqual(rows[name]['sha256'], bcr.sha256((bcr.ROOT / name).read_bytes()))
 
     def test_only_files_the_pipelines_replace_come_from_source(self):
         self.build()

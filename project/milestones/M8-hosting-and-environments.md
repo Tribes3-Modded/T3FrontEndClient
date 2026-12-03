@@ -33,6 +33,9 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #214 Linux Starter can fail to launch a match with WinError 144
 - [ ] #215 Linux server switch leaves Tk callbacks from the old window
 - [ ] #220 Linux Starter packaging and verified in-app release updates
+- [ ] #199 Show the connected server only once in the Server Browser
+- [ ] #226 Show GameServer01 only once in a single-server Beta group
+- [ ] #198 Windows Starter public-root fallback on certificate verification failure
 
 ## Progress log
 
@@ -80,4 +83,9 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: #220 Linux updater follow-up. Use a separate GitHub-pinned Linux client record and the existing hash-addressed installer. Keep one Steam entry point and support switching between verified Stable and Beta installations. The Ubuntu release fixture verified a switch in both directions. Live publication and a Steam/Proton match still need verification.
 - 2026-12-02: On dev/t24085, the packaged Ubuntu update fixture switched from Stable .010 to Beta .011, returned to Stable offline, kept one Steam launch option, and repaired a missing file after rejecting a corrupt download. Bundle the shared updater modules at the same revision so the staged release can start.
 - 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.
+- 2026-12-02: The published Beta .011 Tk picker reproduced #226 with two GameServer01 entries. The #199 picker fix gave the connected endpoint one row, held selection when its directory ID changed, and kept the existing channel list when a versioned Starter could not refresh. A packaged Beta player check remains needed.
+- 2026-12-02: The #228 follow-up keeps the legacy game lock held through staged executable, ready receipt, and lobby cleanup. A Windows interleaving fixture showed an older launcher could take the lock and lose its executable during the original cleanup. Retired payloads leave the small lock file in place to coordinate older launchers.
+- 2026-12-02: Client #198 adds a Windows HTTPS fallback using reviewed Certifi roots on a fresh handshake. The Windows trust store remains the first attempt. Local HTTPS tests cover an expired root, one delivered POST, working platform trust and hostname rejection. Unsigned bridge rebuilt locally from the earlier signed launcher; signed publication and player verification pending.
+- 2026-12-02: Refreshed client #198 on test fe0293a for dev/t24085. Release downloads use the Windows-first fallback while preserving certificate guidance after a final failure. The sound-pack installer uses the same HTTPS opener as map downloads. Local TLS, installer, sound-pack and full source tests passed. The Windows Dev package and affected-player check remain pending.
+- 2026-12-02: Refreshed #198 against current test. The Linux updater and its HTTPS helper ship together even when building from an older verified Windows ZIP. The Windows bridge and certificate recovery still need a signed-build player check.
 - 2026-12-03: #236 filed (medium): 22 orphan game-install slots plus 49 bug-test kit copies on DeadManWalking's PC (five pages in the NVIDIA app), removed by hand Dec 3. retire_legacy_slots misses slots from removed releases and those with a stale native.json; #228 is not on production yet.

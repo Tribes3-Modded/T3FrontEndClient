@@ -2551,19 +2551,31 @@ class RegionalServerPicker:
     def render(self, rows):
         index = self.menu.current()
         choice = self.choices[index][0] if index >= 0 else None
-        current = self.selected[0] if self.selected else None
-        primary = 'Default server'
+        versioned = (ROOT/'RELEASE.json').is_file()
+        primary = (None, 'Default server', None)
         endpoints = []
         for ident, (name, region, endpoint, enrolled) in rows.items():
             label = f'{name} ({region})'
             if (endpoint['hostname'].lower(), endpoint['https_port']) == (self.coordinator.hostname, self.coordinator.port):
-                primary = label
+                primary = (ident, label, endpoint) if versioned else (None, label, None)
             elif enrolled:
                 endpoints.append((ident, label, endpoint))
-        choices = [(None, primary, None)] + sorted(endpoints, key=lambda item: (item[1].casefold(), item[0]))
-        if self.selected and not any(ident == self.selected[0] for ident, _, _ in choices):
-            choices.append((*self.selected, None))
-        self.choices = choices
+        choices = sorted(endpoints, key=lambda item: (item[1].casefold(), item[0]))
+        if not versioned or primary[0] is not None or self.selected is None:
+            choices.insert(0, primary)
+        current = self.selected[0] if self.selected else choices[0][0]
+        if self.selected and not any(ident == current for ident, _, _ in choices):
+            listed_id = None
+            if versioned:
+                lobby = self.desktop.lobby
+                listed_id = next((ident for ident, _, endpoint in choices if endpoint and
+                                  (endpoint['hostname'].lower(), endpoint['https_port']) ==
+                                  (lobby.hostname, lobby.port)), None)
+            if listed_id is None:
+                choices.append((*self.selected, None))
+            else:
+                current = listed_id
+        self.choices, self.connected_id = choices, current
         labels = [label for _, label, _ in choices]
         self.menu['values'] = [f'{label} · {endpoint["hostname"]}:{endpoint["https_port"]}'
                                if endpoint and labels.count(label) > 1 else label
@@ -2578,6 +2590,7 @@ class RegionalServerPicker:
         def worker():
             # T3BackEndServer#205: the server group list first; the coordinator only adds what it still lists.
             rows, notice = {}, ''
+            release = None
             try:
                 import group_connect
                 from code_sets import running_release
@@ -2587,7 +2600,7 @@ class RegionalServerPicker:
                     servers = group_connect.channel_servers(servers, release['channel'])
                 rows.update(group_connect.server_rows(servers))
             except (OSError, ValueError) as exc:
-                release, notice = None, str(exc)
+                notice = str(exc)
             try:
                 if release is None:  # the coordinator's listing has no environments: older builds only
                     for ident, row in regional_servers(self.coordinator).items():
@@ -2619,7 +2632,7 @@ class RegionalServerPicker:
         if index < 0:
             return
         ident, label, endpoint = self.choices[index]
-        if ident == (self.selected[0] if self.selected else None):
+        if ident == self.connected_id:
             return
         if not self.available():
             self.status.configure(text='Leave your lobby, game, or ranked queue before switching servers.')
@@ -2633,7 +2646,8 @@ class RegionalServerPicker:
 
         def work():
             try:
-                if ident is None:
+                if ident is None or (endpoint['hostname'].lower(), endpoint['https_port']) == (
+                        self.coordinator.hostname, self.coordinator.port):
                     connection = self.coordinator.connection
                 else:
                     # Player key login (#205); a coordinator ticket only for a server not yet updated.

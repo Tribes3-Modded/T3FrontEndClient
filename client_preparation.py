@@ -318,33 +318,38 @@ def _try_lock(path):
 
 
 def retire_legacy_slots(root, workspace, *, keep):
-    """Remove this install's per-release game slots from before #228: only a slot whose lock is free and that
-    records no game still running (native.json) goes, with its lobby folder. Returns the slots removed."""
+    """Remove the payload of idle per-release slots from before #228."""
+    workspace = Path(workspace).resolve(strict=True)
+    keep = Path(keep).resolve()
     removed = []
     for key in sorted(_legacy_installation_keys(root)):
-        slot = Path(workspace) / ('game-install-' + key)
+        slot = workspace / ('game-install-' + key)
         if slot == keep or not slot.is_dir() or slot.is_symlink() or slot.is_junction():
             continue
-        lock = slot / 'game.lock'
-        handle = _try_lock(lock) if lock.is_file() else None
-        if lock.is_file() and handle is None:
-            continue  # in use by another Starter
+        game, ready = slot / 'game', slot / 'ready.json'
+        lobby = workspace / ('lobby-install-' + key)
+        if not any(os.path.lexists(path) for path in (game, ready, lobby)):
+            continue
         try:
-            if os.path.lexists(slot / 'native.json'):
-                continue  # a game Job without confirmed cleanup still owns it
-            if handle is not None:
-                handle.close()
-                handle = None
-            shutil.rmtree(slot)
-            lobby = Path(workspace) / ('lobby-install-' + key)
-            if lobby.is_dir() and not lobby.is_symlink() and not lobby.is_junction():
-                shutil.rmtree(lobby, ignore_errors=True)
-            removed.append(slot.name)
-        except OSError:
-            continue  # best effort: a later launch tries again
-        finally:
-            if handle is not None:
-                handle.close()
+            lock = slot / 'game.lock'
+            if os.path.lexists(lock):
+                _member(slot, lock.name)
+            handle = _try_lock(lock)
+            if handle is None:
+                continue
+            with handle:
+                if os.path.lexists(slot / 'native.json'):
+                    continue  # A game Job without confirmed cleanup still owns it.
+                # Keep the lock file so an older Starter always contends for the same lock.
+                if os.path.lexists(game):
+                    shutil.rmtree(_member(slot, game.name))
+                if os.path.lexists(ready):
+                    _member(slot, ready.name).unlink()
+                if os.path.lexists(lobby):
+                    shutil.rmtree(_member(workspace, lobby.name))
+                removed.append(slot.name)
+        except (OSError, ValueError):
+            continue  # Best effort. A later launch retries.
     return removed
 
 
