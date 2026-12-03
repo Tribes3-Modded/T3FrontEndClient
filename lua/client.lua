@@ -1721,6 +1721,22 @@ local bind_blink_movement=(function()
    if executed and name==endCue and cast.predictionFrame and not replaying then cast.skipFlash=true end
   end
 
+  local function local_departure(cast)
+   if current()~=cast or cast.departurePlayed then return end
+   replaying=cast
+   local ok,reason=pcall(function()
+    local params={Location=cast.origin,GameplayEffectLevel=1,AbilityLevel=1}
+    cast.asc:NetMulticast_InvokeGameplayCueExecuted_WithParams({TagName=FName(startCue)},{Current=0},params)
+   end)
+   replaying=nil
+   if ok then
+    cast.departurePlayed=true
+    report('BLINK_LOCAL_DEPARTURE|source=input')
+   else
+    report('BLINK_LOCAL_DEPARTURE_ERROR|'..tostring(reason):sub(1,400))
+   end
+  end
+
   local function pulse(cast)
    if current()~=cast or cast.finished then return end
    local pawn=cast.pawn
@@ -1760,6 +1776,7 @@ local bind_blink_movement=(function()
    if name==startCue then
     if cast.departure then hide_cue(tag);return end
     cast.departure=point(params:get().Location)
+    if cast.departurePlayed then hide_cue(tag) else cast.departurePlayed=true end
    elseif name==endCue then
     hide_cue(tag)
     if cast.landing then return end
@@ -1815,10 +1832,14 @@ local bind_blink_movement=(function()
     local length=math.max(1,distance(target,origin))
     local axis={X=(target.X-origin.X)/length,Y=(target.Y-origin.Y)/length,Z=(target.Z-origin.Z)/length}
     local cast={pawn=pawn,asc=pawn.AbilitySystemComponent,ability=instance,
+     origin=point(origin),
      expires=os.clock()+2.5,predictionFrame=true,axis=axis,warp=0,progress=along(origin,axis),
      speed=along(pawn:GetVelocity(),axis),sampleTime=gameplay:GetTimeSeconds(pawn)}
     active=cast
-    ExecuteInGameThreadWithDelay(1,function()cast.predictionFrame,cast.skipFlash=false,false end)
+    ExecuteInGameThreadWithDelay(1,function()
+     cast.predictionFrame,cast.skipFlash=false,false
+     local_departure(cast)
+    end)
     ExecuteInGameThreadWithDelay(1,function()pulse(cast)end)
    end,
    clear=function()active=nil end,
