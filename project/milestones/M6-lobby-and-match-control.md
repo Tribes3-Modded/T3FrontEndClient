@@ -17,6 +17,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
+- [ ] #201 Open New setup after the lobby leader stops a match
 
 - [ ] #156 Restore the Armor tab across Starter servers
 
@@ -52,3 +53,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-03: Boundary warning now matches Tribes 2: a life that starts outside the play area (Confusco's spawn bunkers sit beyond the source MissionArea) stays quiet until the player has been inside once; leaving then warns as before. Runtime tests updated on dev/aoakeley; not yet verified in game.
 - 2026-12-03: Joining a direct-host match no longer fails with 'The match changed while verifying your map' after a long map preparation: the client re-checks the match identity and joins through the fresh local UDP proxy endpoint (Quagmire, Arx Novena and retail Drydock on GameServer01). Unit tests on dev/aoakeley; not yet verified in game.
 - 2026-12-03: For Starter #231 on dev/t24085, test 0150da8 reproduced a blank Live Matches list when the signed-in client had an older map catalog. One catalog refresh now reconciles a renamed or newly advertised map while retaining strict roster and map validation. Tk and the paired real TLS regression passed. Windows ran 616 tests with 18 skips and 50 Direct Hosting tests. Verify an occupied GameServer01 browser after release.
+- 2026-12-03: #201 on dev/t24085: Stop match now uses the existing New setup action after a confirmed stop of the same match, using normal lobby refresh. Verified the desktop actions and the current backend LobbyController with a simulated allocator. Windows and Ubuntu checks cover the shared launcher. A networked GameServer01 player check remains open.
+- 2026-12-03: Follow-up to #97 after PR #237 reached test at 0150da8. New characters no longer inherit the prior life boundary state, and filtered mounted warnings measure the controlled vehicle. Both cases reproduced against the merged Lua and passed with the correction. A native Confusco playtest remains pending.

@@ -2467,12 +2467,12 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None, pr
 
     reconnect_server = os.environ.pop(RECONNECT_SERVER_ENV, None)
     local = profile if profile is not None else starter_profile()
-    servers = group_connect.load_group(root if root is not None else local, local)
     release = running_release(root) if root is not None else None
+    channel = release['channel'] if release else 'stable'
+    servers = group_connect.load_group(root if root is not None else local, local, channel=channel)
     failure = None
     only_certificate_failures = True
-    for server in group_connect.login_order(servers, release['channel'] if release else 'stable',
-                                           reconnect_server=reconnect_server):
+    for server in group_connect.login_order(servers, channel, reconnect_server=reconnect_server):
         try:
             connection = group_connect.connect_listed(group_connect.endpoint(server),
                                                       group_connect.player_seed(local), ssl_context=ssl_context)
@@ -2595,9 +2595,10 @@ class RegionalServerPicker:
                 import group_connect
                 from code_sets import running_release
                 release = running_release(ROOT)
-                servers = group_connect.load_group(ROOT, self.profile)
+                channel = release['channel'] if release else 'stable'
+                servers = group_connect.load_group(ROOT, self.profile, channel=channel)
                 if release is not None:  # a versioned release lists only its own environment's servers
-                    servers = group_connect.channel_servers(servers, release['channel'])
+                    servers = group_connect.channel_servers(servers, channel)
                 rows.update(group_connect.server_rows(servers))
             except (OSError, ValueError) as exc:
                 notice = str(exc)

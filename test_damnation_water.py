@@ -440,8 +440,8 @@ class DamnationWaterContactTests(unittest.TestCase):
         LuaRuntime().execute(selector+code+r'''
         local last
         local gameplay={}
-        function gameplay:SpawnSoundAtLocation(_,sound,_,_,volume,pitch)
-            last={sound=sound,volume=volume,pitch=pitch}
+        function gameplay:SpawnSoundAtLocation(_,sound,_,_,volume,pitch,start_time)
+            last={sound=sound,volume=volume,pitch=pitch,start_time=start_time}
             return last
         end
         local valid=function(actor) return type(actor)=='table' end
@@ -457,6 +457,15 @@ class DamnationWaterContactTests(unittest.TestCase):
         assert(last.sound=='pack' and last.volume==0.3 and last.pitch==1.3)
         assert(play(gameplay,{},pc,profile,'easy',location,{},'legacy','light',{{asset='missing'}}))
         assert(last.sound=='legacy' and last.volume==0.5 and last.pitch==1)
+        profile.gain.exit=profile.gain.easy
+        local candidates={{asset='missing',start_time=.020},
+                          {asset='pack',volume=.6,pitch=1.3,start_time=.060}}
+        assert(play(gameplay,{},pc,profile,'exit',location,{},'legacy','medium',candidates))
+        assert(last.sound=='pack' and last.volume==.3 and last.pitch==1.3 and last.start_time==.060)
+        assert(play(gameplay,{},pc,profile,'easy',location,{},'legacy','medium',candidates))
+        assert(last.sound=='pack' and last.start_time==0)
+        assert(play(gameplay,{},pc,profile,'exit',location,{},'legacy','medium',{{asset='missing',start_time=.060}}))
+        assert(last.sound=='legacy' and last.start_time==0)
         ''')
 
     def test_cooked_splash_registers_only_its_loose_community_asset(self):

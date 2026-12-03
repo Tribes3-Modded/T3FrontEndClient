@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-11-29
+- Updated: 2026-12-03
 - Target: not set
 - Repos: client, backend
 
@@ -22,6 +22,9 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #44 Flag indicators are too large: reduce to about 1/4 size and reposition to not block site line
 
 - [ ] #139 Per-player in-world flag marker size in Starter Settings
+- [ ] #202 HUD: Flag icon jitters while following the carrier
+- [ ] #206 HUD: Clamp flag does not keep the icon on the left or right edge
+- [ ] #203 Show the current score target on the CTF HUD
 
 ## Progress log
 
@@ -29,3 +32,5 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-11-28: Reapply the verified native score-bar flag reconciliation for missing widgets, carrier names and dropped status. The focused archived HUD tests passed.
 - 2026-11-29: Port the flag-marker 1/4 scale and carrier-lift values from a780b7b onto main on branch fix/44-flag-marker-size. Source tests updated; in-match visual check still needed.
 - 2026-11-29: Issue #139 adds a per-player 25%, 50%, 75% or 100% in-world flag marker setting based on PR #140. Starter profile persistence, Windows and Ubuntu join propagation, scaled carrier clearance and edge padding passed source and regression checks. Native gameplay verification is pending.
+- 2026-12-02: Client #202 and #206: smooth carried flag tracking and honor the native Clamp Flag setting. Small aim changes around the vertical center keep the previous side until the target clearly changes direction. The published Dev projection reproduced both reports. The candidate applies on Starter test 2481d6e with the Blink fix present. In isolated Katabatic, the native HUD widget held both side anchors with Clamp Flag enabled and kept the stock anchor when disabled. A replay using native projection and fixed world targets reduced anchor movement from 21.94 to 5.94 px and capped fast-motion lag at 8 logical pixels. The Starter suite ran 617 tests with 18 skips, 50 Direct Hosting tests passed and 19 shared contracts passed. A rendered Dev Starter match with a moving remote carrier, camera turns and a settings toggle is pending.
+- 2026-12-03: #203 on dev/t24085: the in-match CTF bar shows the replicated score target and updates the existing label when the target changes. The full Starter suite and shared contracts passed. An isolated native Katabatic match verified targets 7 and 11, Unlimited, and unchanged team score text. Networked player verification remains open.

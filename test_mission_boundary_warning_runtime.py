@@ -220,7 +220,7 @@ class MissionBoundaryWarningTest(unittest.TestCase):
 
          cue.tags.T3MissionWarningWarnVehicle=nil
          cue.tags.T3MissionWarningWarnFoot=true
-         change_controller('Foot PC')
+         local footPC=change_controller('Foot PC')
          at(0,0,0);at(0,0,11)
          assert(current and plays==7)
          pawn.mount=vehicle
@@ -230,11 +230,31 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          at(0,0,11)
          assert(current and plays==7)
 
+         -- The alive snapshots can skip the death state while possession changes to a new character.
+         local replacement=object('Respawned player',world)
+         replacement.IsA,replacement.GetAttachParentActor=pawn.IsA,pawn.GetAttachParentActor
+         footPC.Pawn,pawn=replacement,replacement
+         at(0,0,11)
+         assert(not current and plays==7)
+         at(0,0,0);at(0,0,11)
+         assert(current and plays==8)
+
+         -- The rider can be inside a boundary while the controlled vehicle is outside it.
+         cue.tags.T3MissionWarningWarnFoot=nil
          cue.tags.T3MissionWarningWarnVehicle=true
+         pawn.mount=vehicle
+         change_controller('Mounted outside')
+         at(0,0,0)
+         assert(not current and plays==8)
+         vehicle.point.Z=0;at(0,0,0)
+         vehicle.point.Z=11;at(0,0,0)
+         assert(current and plays==9)
+
+         cue.tags.T3MissionWarningWarnFoot=true
          local flagPC=change_controller('Flag PC')
          assert(reports[#reports]:find('invalid_boundary_warning_audience',1,true))
          notice(flagPC,'T3FlagBoundaryDrop')
          at(0,0,11)
-         assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==7)
+         assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==9)
         end
         """)(factory)
