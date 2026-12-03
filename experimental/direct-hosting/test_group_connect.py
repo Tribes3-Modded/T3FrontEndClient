@@ -42,6 +42,55 @@ class LoadGroup(unittest.TestCase):
             raise OSError('store down')
         self.assertEqual([s['id'] for s in gc.load_group(self.root, self.cache, fetch=down)], ['atl1', 'gameserver01'])
 
+    def test_release_channels_use_different_refresh_addresses_and_caches(self):
+        production = json.loads(GROUP_RAW)
+        test = json.loads(GROUP_RAW)
+        test['servers'][1]['name'] = 'Development Host'
+        test['servers'][1]['id'] = 'dev-host'
+        test_url = production['refresh'].rsplit('/', 1)[0] + '/server-group-test.json'
+        fetch = Mock(side_effect=lambda url, _: json.dumps(
+            {production['refresh']: production, test_url: test}[url]).encode())
+
+        dev = gc.load_group(self.root, self.cache, channel='test', fetch=fetch)
+        stable = gc.load_group(self.root, self.cache, channel='stable', fetch=fetch)
+        self.assertEqual([server['id'] for server in gc.channel_servers(dev, 'test')], ['dev-host'])
+        self.assertEqual(stable, production['servers'])
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], [test_url, production['refresh']])
+
+        fetch.side_effect = OSError('store down')
+        self.assertEqual(gc.load_group(self.root, self.cache, channel='test', fetch=fetch), dev)
+        self.assertEqual(gc.load_group(self.root, self.cache, channel='stable', fetch=fetch), stable)
+
+    def test_test_refresh_uses_embedded_list_on_first_start_with_stable_cache(self):
+        old = json.loads(GROUP_RAW)
+        old['servers'][1]['name'] = 'Stale production cache'
+        self.cache.mkdir()
+        (self.cache / gc.CACHE).write_text(json.dumps(old), encoding='utf-8')
+        fetch = Mock(side_effect=OSError('test mirror not published yet'))
+        servers = gc.load_group(self.root, self.cache, channel='test', fetch=fetch)
+        self.assertEqual(servers, json.loads(GROUP_RAW)['servers'])
+        self.assertTrue(fetch.call_args.args[0].endswith('/server-group-test.json'))
+
+    def test_server_browser_refresh_uses_the_running_release_channel(self):
+        import direct_client
+
+        picker = Mock(loading=False, profile=self.cache)
+        picker.desktop.closing = False
+        servers = json.loads(GROUP_RAW)['servers']
+
+        def immediate_thread(*, target, daemon):
+            return Mock(start=target)
+
+        with (patch('code_sets.running_release', return_value={'channel': 'test'}),
+              patch.object(gc, 'load_group', return_value=servers) as load,
+              patch.object(direct_client.threading, 'Thread', side_effect=immediate_thread),
+              patch.object(direct_client, 'regional_servers') as coordinator):
+            direct_client.RegionalServerPicker.refresh(picker)
+            picker.desktop.access_messages.put.call_args.args[0]()
+        load.assert_called_once_with(direct_client.ROOT, self.cache, channel='test')
+        coordinator.assert_not_called()
+        self.assertEqual(list(picker.render.call_args.args[0]), [servers[1]['server_id']])
+
     def test_a_bad_or_foreign_refresh_is_ignored(self):
         for raw in (b'not json', json.dumps(dict(json.loads(GROUP_RAW), group='someone-else')).encode()):
             with self.subTest(raw=raw[:12]):
@@ -99,11 +148,12 @@ class LoadGroup(unittest.TestCase):
             return Mock(capabilities=Mock(return_value={'release': release}))
 
         with (patch.dict(os.environ, {RECONNECT_SERVER_ENV: inherited}),
-              patch('group_connect.load_group', return_value=[atlanta, gameserver, tokyo]),
+              patch('group_connect.load_group', return_value=[atlanta, gameserver, tokyo]) as load,
               patch('group_connect.player_seed', return_value=b'key'),
               patch('group_connect.connect_listed', side_effect=lambda endpoint, *args, **kw: endpoint),
               patch('direct_client.DirectClient', side_effect=fake_client)):
             lobby, selected = preferred_group_lobby(self.root)
+            self.assertEqual(load.call_args.kwargs['channel'], 'test')
             self.assertEqual(selected[0], tokyo['server_id'])
             self.assertIsNone(needed_code_set(running, server_release(lobby.capabilities())))
             self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
