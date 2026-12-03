@@ -50,8 +50,8 @@ class FlagMarkerProjectionTest(unittest.TestCase):
         end = SOURCE.index('-- Use the original overlay widgets', start)
         return LuaRuntime().execute(FIXTURE + SOURCE[start:end] + """
             local project=flag_marker_projection(valid)
-            function f.project(x,y,z,lift)
-                return project(f.entry,f.pc,{X=x,Y=y,Z=z or 0},lift)
+            function f.project(x,y,z,lift,sampleTime)
+                return project(f.entry,f.pc,{X=x,Y=y,Z=z or 0},lift,sampleTime)
             end
             return f
         """)
@@ -76,6 +76,47 @@ class FlagMarkerProjectionTest(unittest.TestCase):
         fixture.entry.widget.Slot = fixture.newSlot()
         self.assert_on_screen(fixture, 400, 250)
 
+    def test_carrier_filter_reduces_jitter_and_bounds_tracking_error(self):
+        fixture = self.fixture()
+        positions = []
+        for frame, x in enumerate((960, 966, 954, 966, 954, 966, 954)):
+            self.assertTrue(fixture.project(x, 540, 0, 8, frame / 60))
+            positions.append(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X)
+        self.assertEqual(positions[0], 960)
+        self.assertLess(max(positions[1:]) - min(positions[1:]), 4)
+
+        self.assertTrue(fixture.project(1380, 540, 0, 8, 7 / 60))
+        marker_x = fixture.entry.widget.Slot.anchor.X * fixture.viewport.X
+        self.assertAlmostEqual(1380 - marker_x, 8 * fixture.dpi)
+        for frame in range(8, 38):
+            fixture.project(1380, 540, 0, 8, frame / 60)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X,
+                               1380, places=2)
+
+    def test_carrier_filter_resets_at_viewport_and_tracking_transitions(self):
+        fixture = self.fixture()
+        fixture.project(800, 540, 0, 8, 1.0)
+        fixture.project(5000, 540, 0, 8, 1.02)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X,
+                               fixture.viewport.X - (10 + 8) * fixture.dpi)
+        fixture.project(1190, 540, 0, 8, 1.04)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X, 1190)
+
+        fixture.project(1110, 540, 0, 8)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X, 1110)
+        fixture.project(1180, 540, 0, 8, 1.06)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X, 1180)
+        fixture.project(1240, 540, 0, 8, 2.0)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X, 1240)
+
+        fixture.viewport.X, fixture.viewport.Y = 960, 540
+        fixture.dpi = 0.75
+        fixture.project(610, 300, 0, 8, 2.02)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X, 610)
+        fixture.entry.widget.Slot = fixture.newSlot()
+        fixture.project(640, 300, 0, 8, 2.04)
+        self.assertAlmostEqual(fixture.entry.widget.Slot.anchor.X * fixture.viewport.X, 640)
+
     def test_offscreen_and_behind_camera_targets_stay_inside_viewport(self):
         fixture = self.fixture()
         for front, target in ((True, (5000, 540)), (False, (-40, 800))):
@@ -84,6 +125,62 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             anchor = fixture.entry.widget.Slot.anchor
             self.assertAlmostEqual(anchor.X * 1920, 1920 - (10+8)*1.5)
             self.assertAlmostEqual(anchor.Y * 1080, 540)
+
+    def test_clamp_setting_pins_vertical_offscreen_targets_to_the_sides(self):
+        fixture = self.fixture()
+        margin_x, margin_y = (10 + 8) * fixture.dpi, (7.5 + 8) * fixture.dpi
+        for front, target, expected in (
+                (True, (1100, -600), (1920 - margin_x, margin_y)),
+                (True, (820, 1600), (margin_x, 1080 - margin_y)),
+                (False, (-40, 1, 800), (1920 - margin_x, margin_y)),
+                (False, (-40, -1, -800), (margin_x, 1080 - margin_y))):
+            with self.subTest(front=front, target=target):
+                fixture = self.fixture()
+                widget = fixture.entry.widget
+                fixture.front = front
+                widget.CachedCanBeClamped = True
+                self.assertTrue(fixture.project(*target))
+                point = widget.Slot.anchor
+                self.assertAlmostEqual(point.X * 1920, expected[0])
+                self.assertAlmostEqual(point.Y * 1080, expected[1])
+
+        fixture = self.fixture()
+        widget = fixture.entry.widget
+        widget.CachedCanBeClamped = False
+        self.assertTrue(fixture.project(1100, -600))
+        point = widget.Slot.anchor
+        self.assertGreater(point.X * 1920, 960)
+        self.assertLess(point.X * 1920, 1920 - margin_x)
+        self.assertAlmostEqual(point.Y * 1080, margin_y)
+
+        widget.CachedCanBeClamped = True
+        self.assert_on_screen(fixture, 1100, 400)
+
+    def test_side_clamp_holds_its_edge_through_small_direction_changes(self):
+        fixture = self.fixture()
+        widget = fixture.entry.widget
+        widget.CachedCanBeClamped = True
+        margin = (10 + 8) * fixture.dpi
+
+        for x in (820, 959, 961, 958, 963):
+            self.assertTrue(fixture.project(x, -600))
+            self.assertAlmostEqual(widget.Slot.anchor.X * 1920, margin)
+
+        self.assertTrue(fixture.project(1020, -600))
+        self.assertAlmostEqual(widget.Slot.anchor.X * 1920, 1920 - margin)
+        self.assertTrue(fixture.project(959, -600))
+        self.assertAlmostEqual(widget.Slot.anchor.X * 1920, 1920 - margin)
+
+        self.assert_on_screen(fixture, 960, 400)
+        self.assertTrue(fixture.project(959, -600))
+        self.assertAlmostEqual(widget.Slot.anchor.X * 1920, margin)
+
+        fixture.front = False
+        for target_y in (-1, 1, -2, 2):
+            self.assertTrue(fixture.project(-40, target_y, 800))
+            self.assertAlmostEqual(widget.Slot.anchor.X * 1920, margin)
+        self.assertTrue(fixture.project(-40, 100, 800))
+        self.assertAlmostEqual(widget.Slot.anchor.X * 1920, 1920 - margin)
 
     def test_projected_edge_padding_grows_with_marker_size(self):
         fixture = self.fixture()
@@ -129,6 +226,7 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             end
             local pc,ps,gs,pawn=actor(0),actor(0),actor(0),actor(0)
             ps.r_TeamId=1
+            function gs:GetServerWorldTimeSeconds() return 1 end
             pc.PlayerState,pc.Pawn=ps,pawn
             function pc:IsLocalPlayerController() return true end
             function pc:HasAuthority() return false end
@@ -216,7 +314,8 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             local function FText(value) return value end
             local nextPulse
             local function ExecuteInGameThreadWithDelay(_,fn) nextPulse=fn end
-            local function flag_marker_projection() return function(entry,_,target,lift)
+            local function flag_marker_projection() return function(entry,_,target,lift,carrierTime)
+                entry.widget.carrierTime=carrierTime
                 entry.widget.projectedX=target.X
                 entry.widget.projectedY=target.Y
                 entry.widget.projectedZ=target.Z
@@ -246,7 +345,7 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             flags[2].holderInfo={bReturned=false}
             nextPulse()
             assert(parent.visibility==4 and enemy.shown and enemy.projectedX==1500)
-            assert(enemy.projectedY==15 and enemy.projectedZ==120 and enemy.lift==8)
+            assert(enemy.projectedY==15 and enemy.projectedZ==120 and enemy.lift==8 and enemy.carrierTime==nil)
             local carrier=actor(1300)
             carrier.Mesh={K2_GetComponentLocation=function()return {X=carrier.x,Y=-35,Z=100}end}
             carrier.CapsuleComponent={
@@ -259,7 +358,7 @@ class FlagMarkerProjectionTest(unittest.TestCase):
             flags[2].x=900
             nextPulse()
             assert(enemy.shown and enemy.projectedX==1300 and enemy.projectedY==5)
-            assert(enemy.projectedZ==332 and enemy.lift==32*chosenScale)
+            assert(enemy.projectedZ==332 and enemy.lift==32*chosenScale and enemy.carrierTime==1)
             carrier.x=1400
             flags[2].x=13000
             nextPulse()

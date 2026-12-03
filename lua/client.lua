@@ -1369,7 +1369,7 @@ local function flag_marker_projection(valid)
  local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
  assert(valid(layout),'flag_marker_projection_library_required')
 
- return function(entry,pc,target,lift)
+ return function(entry,pc,target,lift,carrierTime)
   local widget=entry.widget
   local slot,parent=widget.Slot,widget:GetParent()
   if not valid(slot) or not valid(parent) then return end
@@ -1396,20 +1396,52 @@ local function flag_marker_projection(valid)
    if math.abs(x)+math.abs(y)<0.0001 then y=1 end
   end
   local offscreen=not front or math.abs(x)>cx or math.abs(y)>cy
+  -- Native OnSettingsChanged caches the player's ClampFlagOverlays preference.
+  local sideClamped=offscreen and widget.CachedCanBeClamped==true
+  if not sideClamped then entry.clampSide=nil end
   if offscreen or lift then
    local desired=widget:GetDesiredSize()
    local halfWidth,halfHeight=desired.X*entry.scale/2,desired.Y*entry.scale/2
    local edgeX,edgeY=cx-(halfWidth+8)*dpi,cy-(halfHeight+8)*dpi
    if edgeX<=0 or edgeY<=0 then return end
    if offscreen then
-    local scale=math.min(edgeX/math.max(math.abs(x),0.0001),edgeY/math.max(math.abs(y),0.0001))
-    x,y=x*scale,y*scale
+    local sideScale=edgeX/math.max(math.abs(x),0.0001)
+    if sideClamped then
+     -- Resolve near-vertical rays to the previous side so tiny aim changes cannot flip the icon.
+     if not entry.clampSide or math.abs(x)*edgeY>math.abs(y)*8*dpi then
+      entry.clampSide=x<0 and -1 or 1
+     end
+     x,y=entry.clampSide*edgeX,math.max(-edgeY,math.min(edgeY,y*sideScale))
+    else
+     local scale=math.min(sideScale,edgeY/math.max(math.abs(y),0.0001))
+     x,y=x*scale,y*scale
+    end
    else
     y=math.max(-edgeY,math.min(edgeY,y-(lift+halfHeight)*dpi))
    end
   end
   local anchor={X=(cx+x)/viewport.X,Y=(cy+y)/viewport.Y}
   if anchor.X~=anchor.X or anchor.Y~=anchor.Y or math.abs(anchor.X)==math.huge or math.abs(anchor.Y)==math.huge then return end
+  if carrierTime and not offscreen then
+   local previous=entry.carrierProjection
+   if previous and previous.width==viewport.X and previous.height==viewport.Y and previous.dpi==dpi
+       and same_object(entry.layoutSlot,slot) then
+    local elapsed=carrierTime-previous.time
+    if elapsed>=0 and elapsed<=0.15 then
+     -- Filter short position changes and cap the lag during fast motion or camera turns.
+     local weight=math.exp(-elapsed/0.06)
+     local dx,dy=(previous.x-x)*weight,(previous.y-y)*weight
+     local limit=8*dpi
+     local lag=math.sqrt(dx*dx+dy*dy)
+     if lag>limit then dx,dy=dx*limit/lag,dy*limit/lag end
+     x,y=x+dx,y+dy
+     anchor.X,anchor.Y=(cx+x)/viewport.X,(cy+y)/viewport.Y
+    end
+   end
+   entry.carrierProjection={x=x,y=y,time=carrierTime,width=viewport.X,height=viewport.Y,dpi=dpi}
+  else
+   entry.carrierProjection=nil
+  end
   if not same_object(entry.layoutSlot,slot) then
    slot:SetAutoSize(true)
    slot:SetAlignment({X=0.5,Y=0.5})
@@ -1520,6 +1552,7 @@ local function enabled_flag_markers(env)
      w:OnFlagHeldChanged(flag,holderInfo,holderInfo)
      w.Content:SetRenderTranslation({X=0,Y=0})
      e.holderAddress=holderAddress
+     e.carrierProjection,e.clampSide=nil,nil
     end
     if e.returned~=returned then
      if returned and e.returned==nil then
@@ -1568,7 +1601,7 @@ local function enabled_flag_markers(env)
       anchor=returned and e.homeAnchor or loose_flag_anchor(flag,b)
       lift=8
      end
-     projected=project(e,s.pc,anchor,lift)==true
+     projected=project(e,s.pc,anchor,lift,holder and s.gs:GetServerWorldTimeSeconds())==true
      if w.TimerIsActive and w.ResetDuration>0 then
       local material=w.TimerFill:GetDynamicMaterial()
       if valid(material) then
@@ -1577,6 +1610,7 @@ local function enabled_flag_markers(env)
       end
      end
     end
+    if not projected then e.carrierProjection,e.clampSide=nil,nil end
     w:ShowOverlay(visible)
     w:SetVisibility(visible and 4 or 1)
     if projected and not e.projected then
