@@ -561,7 +561,7 @@ class CommunityClient:
                         or not isinstance(item['id'], str)
                         or any(key in item and not valid_sha(item[key]) for key in ('contentHash', 'manifestHash'))
                         or re.fullmatch('[0-9a-f]{32}',item['id'])is None or item['id']in seen
-                        or self.map_label(item['map']) is None or item['label']!=self.map_label(item['map'])
+                        or not valid_id(item['map']) or not valid_label(item['label'])
                         or type(item['canSpectate'])is not bool
                         or any(type(item[k])is not int or item[k]<0 for k in
                                ('playerCount','playerCapacity','spectatorCount','spectatorCapacity'))
@@ -598,7 +598,17 @@ class CommunityClient:
                         item['matchLimits'] = validated_match_limits(limits[item['id']])
                     except ValueError as exc:
                         raise CommunityError(str(exc)) from exc
-            # _request's existing64KiB wire bound limits the whole projection.
+            # A host can change its catalog between the handshake and the live match list.
+            # Refresh only after validating the response shape, counts and roster fields.
+            def catalog_matches():
+                return all(self.map_label(item['map']) == item['label'] for item in result)
+
+            if not catalog_matches():
+                if self.server_maps is not None:
+                    self.capabilities()
+                if not catalog_matches():
+                    raise CommunityError('Invalid live match list.')
+            # _request's existing 64 KiB wire bound limits the whole projection.
             return result
 
     def _watch_response(self,value,*,expected_watch_id=None):

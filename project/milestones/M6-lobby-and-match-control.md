@@ -31,6 +31,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #119 Lobby browser: players in game not showing in match roster
 - [ ] #120 Lobby browser: player who left a lobby cannot spectate it
 - [ ] #129 Starter preparation stays blocked after a permission error during cleanup
+- [ ] #231 Lobby Browser players list does not show players who are in the lobby
 
 ## Progress log
 
@@ -50,3 +51,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-01: For backend #16, keep the base Starter's local weapon library available after switching to a side-by-side release. The shared lookup preserves selected-library priority for both previews and Windows match launches.
 - 2026-12-03: Boundary warning now matches Tribes 2: a life that starts outside the play area (Confusco's spawn bunkers sit beyond the source MissionArea) stays quiet until the player has been inside once; leaving then warns as before. Runtime tests updated on dev/aoakeley; not yet verified in game.
 - 2026-12-03: Joining a direct-host match no longer fails with 'The match changed while verifying your map' after a long map preparation: the client re-checks the match identity and joins through the fresh local UDP proxy endpoint (Quagmire, Arx Novena and retail Drydock on GameServer01). Unit tests on dev/aoakeley; not yet verified in game.
+- 2026-12-03: For Starter #231 on dev/t24085, test 0150da8 reproduced a blank Live Matches list when the signed-in client had an older map catalog. One catalog refresh now reconciles a renamed or newly advertised map while retaining strict roster and map validation. Tk and the paired real TLS regression passed. Windows ran 616 tests with 18 skips and 50 Direct Hosting tests. Verify an occupied GameServer01 browser after release.
