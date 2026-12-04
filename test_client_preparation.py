@@ -386,6 +386,51 @@ class ClientPreparationTest(unittest.TestCase):
    with self.stable():self.fail('A running wrapper cannot release the slot')
   path.write_text(json.dumps(dict(receipt,status='cancelled_by_owner_request',job_active_processes_after_cleanup=0)))
   with self.stable() as next_stage:self.assertFalse(next_stage.native.exists())
+ def test_reservation_left_by_an_earlier_release_of_this_install_is_released_by_its_job(self):
+  # #263, #261: the player stopped a game on one release, then the Starter updated. Every release of an
+  # install shares the slot (#228), so the earlier release's finished Job must release it.
+  def reserve(stable, owner, attempt, **receipt_fields):
+   path = self.workspace/'direct-desktop-control'/attempt/'owner/execution.json'
+   path.parent.mkdir(parents=True, exist_ok=True)
+   wrapper = [str(owner/'python/python.exe'), '-B', '-u', str(owner/'client.py'), '--workspace', str(self.workspace)]
+   receipt = {'argv': wrapper, 'cwd': str(owner), 'pid': 4242, 'status': 'cancelled_by_owner_request',
+              'assigned_suspended': True, 'job_active_processes_at_parent_exit': 0, **receipt_fields}
+   path.write_text(json.dumps(receipt))
+   stable.native.write_text(json.dumps({'run': str(stable.lobby), 'argv': [str(stable.game/EXECUTABLE)],
+                                        'desktop': {'path': str(path), 'pid': 4242, 'argv': wrapper}}))
+  earlier = self.root/'releases'/'test-v2026.12.04.005'  # a sibling of this package: the same install
+  other_install = self.root/'elsewhere'/'releases'/'v2026.12.04.003'
+  cases = (
+   ('earlier release, Job finished and empty', earlier, {}, True),
+   ('earlier release, game still running', earlier, {'status': 'running'}, False),
+   ('earlier release, processes still in the Job', earlier, {'job_active_processes_at_parent_exit': 1}, False),
+   ('a different install', other_install, {}, False),
+  )
+  for number, (label, owner, fields, released) in enumerate(cases):
+   with self.subTest(label):
+    with self.stable() as stable:
+     reserve(stable, owner, f'{number:032x}', **fields)
+    if released:
+     with self.stable() as next_stage:
+      self.assertFalse(next_stage.native.exists())
+    else:
+     with self.assertRaisesRegex(ValueError, 'no confirmed cleanup'):
+      with self.stable(): self.fail(label + ' authorized writes')
+     stable.native.unlink()
+
+ def test_launch_still_binds_the_desktop_job_to_this_release(self):
+  path = self.workspace/'direct-desktop-control'/('b'*32)/'owner/execution.json'
+  path.parent.mkdir(parents=True)
+  earlier = self.root/'releases'/'test-v2026.12.04.005'
+  wrapper = [str(earlier/'python/python.exe'), '-B', '-u', str(earlier/'client.py'), '--workspace', str(self.workspace)]
+  path.write_text(json.dumps({'argv': wrapper, 'cwd': str(earlier), 'pid': os.getpid(), 'status': 'running',
+                              'assigned_suspended': True}))
+  from unittest.mock import patch
+  with self.stable() as stable, patch('client_preparation._retain_recovery_job', return_value=False):
+   record = self.claim(self.prepare(stable=stable), stable=stable)
+   with self.assertRaisesRegex(ValueError, 'Unexpected desktop Job binding'):
+    stable.starting(Path(record['run']), [str(stable.game/EXECUTABLE)], path)
+
  @unittest.skipUnless(os.name == 'nt', 'Windows Job objects')
  def test_named_desktop_job_recovers_a_missing_cleanup_receipt(self):
   import uuid

@@ -214,27 +214,47 @@ def _desktop_job_name(workspace, path):
         raise ValueError('Unexpected desktop Job location.')
     return desktop_game_job_name(attempt.name)
 
-def _desktop_argv_matches(workspace, package, argv):
-    return (len(argv) >= 4 and Path(argv[0]) == package/'python/python.exe'
-            and Path(argv[3]) == package/'client.py' and '--workspace' in argv[:-1]
+def _same_install(package, other):
+    """Whether `other` is a code set of the same install as `package`: its base ``Client Files`` or any
+    ``releases/<tag>``. Since #228 they all share one game slot, so any of them may have reserved it."""
+    def base(path):
+        path = Path(path)
+        return path.parent.parent if path.parent.name.casefold() == RELEASES_FOLDER else path.parent
+    return os.path.normcase(str(base(other))) == os.path.normcase(str(base(package)))
+
+
+def _desktop_argv_matches(workspace, package, argv, *, any_release=False):
+    if len(argv) < 4:
+        return False
+    # The wrapper is <code set>/python/python.exe running <code set>/client.py for this workspace.
+    owner = Path(argv[0]).parent.parent if any_release else package
+    if any_release and (Path(argv[0]).name.casefold() != 'python.exe' or not _same_install(package, owner)):
+        return False
+    return (Path(argv[0]) == owner/'python/python.exe'
+            and Path(argv[3]) == owner/'client.py' and '--workspace' in argv[:-1]
             and Path(argv[argv.index('--workspace')+1]) == workspace)
 
 
-def _desktop_job(workspace, package, path):
+def _desktop_job(workspace, package, path, *, any_release=False):
     _desktop_job_name(workspace, path)
     receipt = _read_json(path, 65536)
-    if (Path(receipt['cwd']) != package or not _desktop_argv_matches(workspace, package, receipt['argv'])
+    owner = Path(receipt['cwd'])
+    if ((owner != package if not any_release else not _same_install(package, owner))
+            or not _desktop_argv_matches(workspace, owner if any_release else package, receipt['argv'])
             or receipt.get('assigned_suspended') is not True):
         raise ValueError('Unexpected desktop Job binding.')
     return receipt
 
-def _desktop_job_empty(workspace, package, desktop):
-    if desktop is None or not _desktop_argv_matches(workspace, package, desktop['argv']):
+def _desktop_job_empty(workspace, package, desktop, *, any_release=False):
+    # #263, #261: in the shared slot (#228), a reservation left by an earlier release of this install (the
+    # player stopped the game, then the Starter updated) is cleared by that release's own Job evidence
+    # (any_release). A per-release legacy slot only accepts its own release's Job.
+    if desktop is None or not _desktop_argv_matches(workspace, package, desktop['argv'], any_release=any_release):
         return False
     path = Path(desktop['path'])
     name = _desktop_job_name(workspace, path)
     try:
-        receipt = _desktop_job(workspace, package, path)
+        receipt = _desktop_job(workspace, package, path, any_release=any_release)
         if receipt['pid'] == desktop['pid'] and receipt['argv'] == desktop['argv'] and _terminal_job_empty(receipt):
             return True
     except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -273,7 +293,8 @@ class StableGame:
             if os.path.lexists(run):
                 staged_session(self.workspace, run, package=self.package)
                 inner_done = _native_job_empty(run, self.game, pending['argv'])
-            if inner_done or _desktop_job_empty(self.workspace, self.package, pending.get('desktop')):
+            if inner_done or _desktop_job_empty(self.workspace, self.package, pending.get('desktop'),
+                                                any_release=True):
                 self.native.unlink()
                 return
         except (OSError, ValueError, KeyError, TypeError, IndexError):
