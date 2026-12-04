@@ -663,7 +663,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
         warrior_name = ''
     map_sync = MapSync(lobby, ROOT, workspace)
     app = UbuntuDesktop(window, lobby, lambda current:GameHandoff(current,state), map_sync=map_sync,
-                        release_server_id=selected[0] if selected else None)
+                        release_server_id=selected[0] if selected else None,
+                        window_settings_dir=state)  # #248: the private Linux Starter data folder
 
     def fill_steam_name():
         if app.closing or app.name.get().strip():
