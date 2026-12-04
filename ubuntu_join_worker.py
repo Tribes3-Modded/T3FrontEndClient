@@ -70,6 +70,7 @@ def status(directory, phase, *, error=None, progress=None, watch_released=False)
 def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, context):
     from direct_client import DirectClient, DirectGame
     from map_sync import MapSync
+    from player_profile import DEFAULT_FLAG_MARKER_SIZE
 
     request_path = directory/'claimed.json'
     info = request_path.stat()
@@ -85,7 +86,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
     role = request['role']
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
-    flag_marker_size = request.get('flag_marker_size', 1)
+    flag_marker_size = request.get('flag_marker_size', DEFAULT_FLAG_MARKER_SIZE)
     if type(flag_marker_size) is not int or not 1 <= flag_marker_size <= 4:
         raise ValueError('Invalid flag marker size in Clan Wars handoff.')
     public = role == 'public'

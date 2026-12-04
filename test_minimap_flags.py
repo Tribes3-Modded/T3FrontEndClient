@@ -162,8 +162,8 @@ class MinimapFlagsTest(unittest.TestCase):
     def run_lua(self, checks):
         source = SOURCE.read_text(encoding='utf-8')
         start = source.index('local function flag_hud_holder')
-        end = source.index('local function flag_marker_projection', start)
-        self.assertIn('ctfFlagHud.minimap(pc,world,markers,now', source[end:])
+        end = source.index('local function enabled_flag_markers', start)
+        self.assertIn('ctfFlagHud.minimap(pc,world,markers,now,flags~=nil)', source[end:])
         wrapper = '''
 local function minimapFlagHud(pc,world,now)
     local flags,markers=ctfFlagHud.prepare(pc,world)

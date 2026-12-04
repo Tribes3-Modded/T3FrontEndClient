@@ -97,7 +97,7 @@ class ClientPreparationTest(unittest.TestCase):
      payload = artifact.parent / 'projectile-inheritance.txt'
      script = Path(argv[0]).parent / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
      code = script.read_text(encoding='utf-8')
-     self.assertIn(f'local markerScale={(handoff_size or saved_size or 1) / 4}\n', code)
+     self.assertIn(f'local markerScale={(handoff_size or saved_size or 4) / 4}\n', code)
      self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:
       self.assertEqual(payload.read_bytes(), b'T3PROJECTILE1\nthumper|30|70\n')

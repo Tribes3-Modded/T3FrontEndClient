@@ -37,6 +37,7 @@ RETAIL_INPUT_SECTION = '/Script/Valhalla.ValPlayerInput'
 RETAIL_INPUT_KEYS = {'customactionkeymappings', 'savedsettingsconfig'}
 RETAIL_PROMPT_FILE = 'retail-import-prompt.json'
 FLAG_MARKER_SIZE_FILE = 'flag-marker-size.json'
+DEFAULT_FLAG_MARKER_SIZE = 4
 
 # The signed builder embeds the remaining Starter skin artwork here.
 STARTER_SKIN_ART = {}
@@ -453,8 +454,8 @@ def load_flag_marker_size():
     try:
         size = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
     except (OSError, ValueError):
-        return 1
-    return size if type(size) is int and 1 <= size <= 4 else 1
+        return DEFAULT_FLAG_MARKER_SIZE
+    return size if type(size) is int and 1 <= size <= 4 else DEFAULT_FLAG_MARKER_SIZE
 
 
 def save_flag_marker_size(size):

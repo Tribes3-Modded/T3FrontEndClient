@@ -809,8 +809,8 @@ class DesktopTest(unittest.TestCase):
                     app.show_settings()
                     panel = app.settings_window
                     slider = next(widget for widget in panel.winfo_children() if isinstance(widget, tk.Scale))
-                    self.assertEqual((slider.get(), float(slider.cget('to'))), (1, 4))
-                    for step in (2, 3, 4):
+                    self.assertEqual((slider.get(), float(slider.cget('to'))), (4, 4))
+                    for step in (1, 2, 3):
                         slider.set(step)
                         root.update()
                         self.assertEqual(load_flag_marker_size(), step)
@@ -818,9 +818,9 @@ class DesktopTest(unittest.TestCase):
                     app.show_settings()
                     reopened = next(widget for widget in app.settings_window.winfo_children()
                                     if isinstance(widget, tk.Scale))
-                    self.assertEqual(reopened.get(), 4)
+                    self.assertEqual(reopened.get(), 3)
                 with patch('player_profile.user_profile_root', return_value=second):
-                    self.assertEqual(load_flag_marker_size(), 1)
+                    self.assertEqual(load_flag_marker_size(), 4)
         finally:
             app.close()
             app.close_worker.join(2)
