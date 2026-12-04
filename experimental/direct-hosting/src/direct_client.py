@@ -2718,7 +2718,7 @@ CONNECT_REASONS = {
     'network': ('Your PC could not reach the network.',
                 'Check that you are connected to the internet.'),
     'certificate': ('The server\'s security certificate could not be verified.',
-                    'This is usually a wrong PC clock or out-of-date Windows root certificates.'),
+                    'This is usually a wrong PC clock or out-of-date root certificates.'),
     'secure': ('A secure (HTTPS) connection could not be set up.',
                'Security software or a network filter may be interfering with the connection.'),
     'rejected': ('The server did not accept your player key.',
@@ -2794,7 +2794,11 @@ class ConnectReport:
         from release_installs import certificate_failure_message
         reason = connect_failure_reason(error)
         if reason == 'certificate' and self.certificate_help is None:
-            self.certificate_help = certificate_failure_message(error)
+            import sys
+            # The #196 guidance names Windows settings; Linux gets the plain clock and certificate steps.
+            self.certificate_help = (certificate_failure_message(error) if sys.platform == 'win32' else
+                                     'Check that the system clock and time zone are right (timedatectl), update '
+                                     'the ca-certificates package, and reopen Starter.')
         self.attempts.append((str(server.get('name') or server.get('id') or 'Server'), str(server.get('region') or ''),
                               str(server.get('hostname') or ''), server.get('https_port'), reason,
                               self._detail(error)))
@@ -2905,11 +2909,12 @@ def reveal_path(path, *, folder=False):
         subprocess.Popen(['xdg-open', str(path.parent if folder else path)])
 
 
-def ask_after_connect_failure(parent, report, *, local_available, retry, log_path, starter=''):
+def ask_after_connect_failure(parent, report, *, local_available, retry, log_path, starter='', invitation=True):
     """Show the branded "Can't reach the server" window until the player picks something.
 
     Returns ('connected', (lobby, preferred)) after a successful Retry, or ('invitation', None), ('offline', None)
-    or ('quit', None). `retry(report)` runs on a worker thread and returns (lobby, preferred) or raises."""
+    or ('quit', None). `retry(report)` runs on a worker thread and returns (lobby, preferred) or raises. The
+    invitation link is left out where the Starter has no invitation route (the versioned Linux Starter)."""
     import tkinter as tk
     try:
         from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT, art_photo, set_phoenix_icon
@@ -3059,8 +3064,9 @@ def ask_after_connect_failure(parent, report, *, local_available, retry, log_pat
     links.pack(fill='x', pady=(12, 0))
     link(links, 'Open log', open_log)
     link(links, 'Open log folder', lambda: open_log(folder=True))
-    invitation = link(links, 'I have an invitation file from my host…', lambda: finish(('invitation', None)))
-    extra_buttons.append(invitation)
+    if invitation:
+        extra_buttons.append(link(links, 'I have an invitation file from my host…',
+                                  lambda: finish(('invitation', None))))
     window.protocol('WM_DELETE_WINDOW', lambda: finish(('quit', None)))
     show(report)
     window.update_idletasks()
@@ -3082,10 +3088,10 @@ def choose_invitation_file(parent):
                                       filetypes=[('Player invitation', '*.json')])
 
 
-def recover_from_connect_failure(parent, report, *, root, profile, saved, local_available):
+def recover_from_connect_failure(parent, report, *, root, profile, saved, local_available, voice=True):
     """Write the log, then loop on the branded window until the player connects, opens a valid invitation,
     plays offline or quits. Returns ('connected', (lobby, preferred)), ('invitation', connection), ('offline',
-    None) or ('quit', None)."""
+    None) or ('quit', None). With `saved` None (the Linux Starter) there is no invitation link."""
     from tkinter import messagebox
     try:
         from desktop_launcher import starter_version
@@ -3097,14 +3103,15 @@ def recover_from_connect_failure(parent, report, *, root, profile, saved, local_
     except OSError as exc:
         print('Could not write the connection log:', exc)
         log_path = pathlib.Path(profile) / CONNECT_LOG_FOLDER
-    proximity = pathlib.Path(profile) / 'proximity-voice.json'
+    # The Windows Starter keeps its push-to-talk key beside the profile; Linux keeps voice settings elsewhere.
+    proximity = pathlib.Path(profile) / 'proximity-voice.json' if voice else None
 
     def retry(fresh):
         return preferred_group_lobby(root, proximity_settings=proximity, profile=profile, report=fresh)
 
     while True:
         choice, value = ask_after_connect_failure(parent, report, local_available=local_available, retry=retry,
-                                                  log_path=log_path, starter=starter)
+                                                  log_path=log_path, starter=starter, invitation=saved is not None)
         if choice != 'invitation':
             return choice, value
         filename = choose_invitation_file(parent)

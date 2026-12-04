@@ -206,8 +206,8 @@ class LoadGroup(unittest.TestCase):
                 report = ask.call_args.args[1]
                 self.assertEqual(report.reason, reason)
                 self.assertEqual([attempt[0] for attempt in report.attempts], ['Atlanta', 'Second production server'])
-                if reason == 'certificate':
-                    self.assertIn('Sync now', '\n'.join(report.advice()))  # the #196 guidance, kept
+                if reason == 'certificate':  # the #196 guidance comes first
+                    self.assertEqual(report.advice()[0], report.certificate_help)
                 log = Path(ask.call_args.kwargs['log_path'])
                 self.assertEqual(log.parent, self.cache / 'Tribes3DirectStarter' / 'logs')
                 text = log.read_text(encoding='utf-8')
@@ -318,11 +318,27 @@ class ConnectFailureReport(unittest.TestCase):
         self.assertEqual(len(kept), CONNECT_LOG_KEEP)
         self.assertEqual(kept[-1], paths[-1])
 
+    def test_certificate_steps_follow_the_platform(self):
+        from direct_client import ConnectReport
+        error = ssl.SSLCertVerificationError('certificate has expired')
+        error.verify_code = 10
+        for platform, expected in (('win32', 'Sync now'), ('linux', 'ca-certificates')):
+            with self.subTest(platform=platform), patch('sys.platform', platform):
+                report = ConnectReport()
+                report.add({'name': 'Atlanta'}, error)
+                self.assertIn(expected, report.advice()[0])
+
     def test_retry_waits_longer_each_time(self):
         from direct_client import connect_retry_delay
         self.assertEqual([connect_retry_delay(n) for n in range(1, 8)], [3, 6, 12, 24, 30, 30, 30])
 
     def test_window_builds_with_the_phoenix_artwork(self):
+        for invitation in (True, False):
+            with self.subTest(invitation=invitation):
+                texts = self.build_window(invitation=invitation)
+                self.assertEqual(any('invitation file' in text for text in texts), invitation)
+
+    def build_window(self, *, invitation):
         import tkinter as tk
         from direct_client import ConnectReport, ask_after_connect_failure
         try:
@@ -335,17 +351,23 @@ class ConnectFailureReport(unittest.TestCase):
             report = ConnectReport()
             report.add({'name': 'Atlanta', 'region': 'US East'}, TimeoutError())
 
+            def texts(widget):
+                own = [str(widget.cget('text'))] if 'text' in widget.keys() else []
+                return own + [text for child in widget.winfo_children() for text in texts(child)]
+
             def close():
                 window = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][0]
                 seen['images'] = len(window._phoenix_images)
+                seen['texts'] = texts(window)
                 window.destroy()
             root.after(300, close)
             choice = ask_after_connect_failure(root, report, local_available=True, retry=Mock(),
-                                               log_path=self.profile / 'connect.log')
+                                               log_path=self.profile / 'connect.log', invitation=invitation)
         finally:
             root.destroy()
         self.assertEqual(choice, ('quit', None))
         self.assertEqual(seen['images'], 2)  # the window icon and the emblem
+        return seen['texts']
 
 
 class FakeServer:

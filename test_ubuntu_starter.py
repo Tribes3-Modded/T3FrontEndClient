@@ -373,5 +373,80 @@ class UbuntuHandoffTest(unittest.TestCase):
         self.assertEqual(steam_persona('/snap/bin/steam', home), 'Pilot "One" {CTF}')
 
 
+def linux_starter_module():
+    """ubuntu_starter, importable on the Windows CI runner too (its terminal modules are only used later)."""
+    import types
+    stubs = {name: types.ModuleType(name) for name in ('pty', 'termios', 'fcntl') if name not in sys.modules}
+    with patch.dict(sys.modules, stubs):
+        sys.modules.pop('ubuntu_starter', None)
+        import ubuntu_starter
+    return ubuntu_starter
+
+
+class UbuntuUnreachableServerTest(unittest.TestCase):
+    """#249: the Linux Starter explains an unreachable server in the branded window, not only on stderr."""
+
+    def setUp(self):
+        self.starter = linux_starter_module()
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        self.state = Path(self.home.name)
+
+    def direct(self, error):
+        class CommunityError(Exception):
+            pass
+
+        def walk(root, *, profile, report):
+            raise error
+        return SimpleNamespace(ConnectReport=Mock(return_value=SimpleNamespace(channel=None)),
+                               CommunityError=CommunityError, preferred_group_lobby=Mock(side_effect=walk))
+
+    def run_main(self, direct, args=(), recovered=None):
+        on_ready = Mock()
+        with (patch.dict(sys.modules, direct_client=direct),
+              patch('code_sets.running_release', return_value={'channel': 'stable', 'version': '2026.12.04.001'}),
+              patch.object(self.starter, 'recover_unreachable', return_value=recovered) as recover,
+              patch.object(self.starter, 'show_starter', return_value=None) as show,
+              patch.object(self.starter.os, 'umask', create=True)):
+            code = self.starter.main(list(args), owned_state=self.state, on_ready=on_ready)
+        return code, recover, show, on_ready
+
+    def test_failed_sign_in_shows_the_window_and_quit_exits_cleanly(self):
+        direct = self.direct(TimeoutError('timed out'))
+        code, recover, show, on_ready = self.run_main(direct)
+        self.assertEqual(code, 0)
+        recover.assert_called_once_with(direct.ConnectReport.return_value, self.state)
+        self.assertIs(direct.preferred_group_lobby.call_args.kwargs['report'], direct.ConnectReport.return_value)
+        show.assert_not_called()
+        on_ready.assert_called_once()  # the verified update stays
+
+    def test_retry_that_connects_opens_the_starter(self):
+        lobby = Mock()
+        code, recover, show, _ready = self.run_main(self.direct(TimeoutError()), recovered=(lobby, ('id', 'Atlanta')))
+        self.assertEqual(code, 0)
+        self.assertIs(show.call_args.args[0], lobby)
+        self.assertEqual(show.call_args.kwargs['selected'], ('id', 'Atlanta'))
+        lobby.close.assert_called()
+
+    def test_check_lobby_keeps_the_console_error(self):
+        with self.assertRaises(TimeoutError):
+            self.run_main(self.direct(TimeoutError('timed out')), args=['--check-lobby'])
+
+    def test_window_has_no_invitation_or_offline_and_no_display_falls_back_to_the_console(self):
+        import tkinter
+        report = SimpleNamespace(headline=lambda: "Can't reach the server", summary=lambda: 'Starter tried Atlanta.')
+        recover = Mock(return_value=('quit', None))
+        with (patch('tkinter.Tk') as tk_root,
+              patch.dict(sys.modules, direct_client=SimpleNamespace(recover_from_connect_failure=recover))):
+            self.assertIsNone(self.starter.recover_unreachable(report, self.state))
+        kwargs = recover.call_args.kwargs
+        self.assertEqual((kwargs['saved'], kwargs['local_available'], kwargs['voice']), (None, False, False))
+        tk_root.return_value.destroy.assert_called_once()
+        with (patch('tkinter.Tk', side_effect=tkinter.TclError('no display')),
+              patch.dict(sys.modules, direct_client=SimpleNamespace(recover_from_connect_failure=recover))):
+            with self.assertRaisesRegex(RuntimeError, "Can't reach the server. Starter tried Atlanta."):
+                self.starter.recover_unreachable(report, self.state)
+
+
 if __name__ == '__main__':
     unittest.main()

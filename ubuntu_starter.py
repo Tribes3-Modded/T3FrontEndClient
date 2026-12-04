@@ -764,6 +764,25 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     return next_server
 
 
+def recover_unreachable(report, state):
+    """Explain a failed sign-in in the branded window (#249) and return (lobby, selected) after a successful
+    Retry, or None when the player quits. Without a display, the console error is all there is."""
+    import tkinter as tk
+    import direct_client
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        raise RuntimeError(f'{report.headline()}. {report.summary()}') from exc
+    root.withdraw()
+    try:
+        # Versioned Linux packages have no invitation route and no Local Play.
+        choice, value = direct_client.recover_from_connect_failure(
+            root, report, root=ROOT, profile=state, saved=None, local_available=False, voice=False)
+    finally:
+        root.destroy()
+    return value if choice == 'connected' else None
+
+
 def main(args=None, *, owned_state=None, on_ready=None):
     os.umask(0o077)
     args = list(sys.argv[1:] if args is None else args)
@@ -784,9 +803,24 @@ def main(args=None, *, owned_state=None, on_ready=None):
         versioned = running_release(ROOT) is not None
         selected, browser = None, False
         if versioned:
-            coordinator, selected = direct_client.preferred_group_lobby(ROOT, profile=state)
+            report = direct_client.ConnectReport()
+            try:
+                coordinator, selected = direct_client.preferred_group_lobby(ROOT, profile=state, report=report)
+            except (direct_client.CommunityError, OSError, ValueError) as exc:
+                if parsed.check_lobby:
+                    raise
+                print(f'Phoenix Rising Starter: server sign-in failed: {exc}', file=sys.stderr)
+                coordinator = None
             if coordinator is None:
-                raise ValueError('No server is listed for this Linux Starter release channel.')
+                if parsed.check_lobby:
+                    raise ValueError('No server is listed for this Linux Starter release channel.')
+                # #249: the same "Can't reach the server" window as Windows, instead of a console error.
+                recovered = recover_unreachable(report, state)
+                if recovered is None:
+                    if on_ready is not None:
+                        on_ready()  # an unreachable server does not invalidate a verified update
+                    return 0
+                coordinator, selected = recovered
             lobby = coordinator
         else:
             primary = direct_client.group_connection(ROOT, state)
