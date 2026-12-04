@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-03
+- Updated: 2026-12-04
 - Target: not set
 - Repos: client, backend
 
@@ -36,6 +36,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #199 Show the connected server only once in the Server Browser
 - [ ] #226 Show GameServer01 only once in a single-server Beta group
 - [ ] #198 Windows Starter public-root fallback on certificate verification failure
+- [ ] #249 Starter asks to open a file when the server doesn't answer
 
 ## Progress log
 
@@ -94,3 +95,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-03: Paired with T3BackEndServer#23. Updated the shared Direct UDP module to preserve its grant during a temporary device-registry read error while denying new admissions and packet forwarding until registry access recovers. The paired Windows lock and UDP fixtures passed. The Starter candidate was refreshed after #237 merged into test at 0150da8. A delivered build and a real join after long preparation are pending.
 - 2026-12-03: For backend #268, Dev Starter login and browser refresh use the test list and their own offline cache. Stable and older Starters keep the existing production URL and cache. The Windows suite and Direct tests passed, and the cross-repo fixture verified both channels sharing one profile. Live test list readback remains pending.
 - 2026-12-03: Frontend #215 on dev/t24085: Windows and Ubuntu regional selection reuse the same Tk window, keep the form draft, and tear down the old server session and callbacks before building the next view. Live regional switch verification is pending.
+- 2026-12-04: On dev/aoakeley for #249: a failed Windows sign-in to every listed server now shows a branded "Can't reach the server" window (plain reason such as timeout, refused, certificate or no server list; servers tried; Retry with 3-30 s backoff; Play offline when Local Play is available; Open log / log folder) instead of the invitation picker, which opens only from its "I have an invitation file" link. Each attempt writes a scrubbed log under the Starter profile's logs folder. Unit tests and a local render pass; player check on a real outage, the Linux Starter treatment and release rollout are pending.

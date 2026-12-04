@@ -162,41 +162,190 @@ class LoadGroup(unittest.TestCase):
             self.assertEqual(selected[0], gameserver['server_id'])
             self.assertEqual(needed_code_set(running, server_release(lobby.capabilities())), other['client'])
 
-    def test_failed_certificate_signins_show_guidance_without_invitation_picker(self):
-        from direct_client import CommunityConnectionError, show_direct_starter
+    def failed_start(self, failures, *, choices=(('quit', None),), local_available=False, invitation='',
+                     offline=None):
+        from direct_client import show_direct_starter
+        atlanta = json.loads(GROUP_RAW)['servers'][0]
+        servers = [atlanta, dict(atlanta, id='atl2', name='Second production server', region='US Central')]
+        on_ready = Mock()
+        with (patch.dict(os.environ, {'LOCALAPPDATA': str(self.cache)}),
+              patch('group_connect.load_group', return_value=servers),
+              patch('group_connect.player_seed', return_value=b'key'),
+              patch('group_connect.connect_listed', side_effect=failures) as sign_in,
+              patch('startup_paths.installation_options', return_value=(self.root, self.cache)),
+              patch('client_support.discover_game', return_value=self.root),
+              patch('direct_client.LocalHostSession', return_value=Mock(available=local_available)),
+              patch('direct_client.OfflineLobby', side_effect=offline) as offline_lobby,
+              patch('direct_client.ask_after_connect_failure', side_effect=list(choices)) as ask,
+              patch('tkinter.Tk'),
+              patch('tkinter.messagebox.showerror') as show_error,
+              patch('tkinter.filedialog.askopenfilename', return_value=invitation) as ask_for_invite):
+            self.assertIsNone(show_direct_starter(self.root, on_ready=on_ready))
+        self.assertEqual(sign_in.call_count, 2)
+        on_ready.assert_called_once()
+        return ask, ask_for_invite, show_error, offline_lobby
 
+    def test_failed_signins_explain_the_problem_instead_of_opening_the_invitation_picker(self):
+        from direct_client import CommunityConnectionError
+
+        def wrapped(cause):
+            failure = CommunityConnectionError('Could not securely contact the community lobby.')
+            failure.__cause__ = cause
+            return failure
         cert_error = ssl.SSLCertVerificationError('certificate has expired')
         cert_error.verify_code = 10
-        tls_failure = CommunityConnectionError('Could not securely contact the community lobby.')
-        tls_failure.__cause__ = cert_error
-        atlanta = json.loads(GROUP_RAW)['servers'][0]
-        servers = [atlanta, dict(atlanta, id='atl2', name='Second production server')]
-        for failures, certificate_only in (
-            ([tls_failure, tls_failure], True),
-            ([tls_failure, TimeoutError('network timeout')], False),
+        for failures, reason in (
+            ([wrapped(cert_error), wrapped(cert_error)], 'certificate'),
+            ([wrapped(cert_error), wrapped(TimeoutError('timed out connecting to 64.177.62.21'))], 'timeout'),
+            ([wrapped(ConnectionRefusedError()), wrapped(ConnectionRefusedError())], 'refused'),
         ):
-            with self.subTest(certificate_only=certificate_only):
-                on_ready = Mock()
-                with (patch.dict(os.environ, {'LOCALAPPDATA': str(self.cache)}),
-                      patch('group_connect.load_group', return_value=servers),
-                      patch('group_connect.player_seed', return_value=b'key'),
-                      patch('group_connect.connect_listed', side_effect=failures) as sign_in,
-                      patch('startup_paths.installation_options', return_value=(self.root, self.cache)),
-                      patch('client_support.discover_game', return_value=self.root),
-                      patch('direct_client.LocalHostSession', return_value=Mock(available=False)),
-                      patch('tkinter.Tk'),
-                      patch('tkinter.messagebox.showerror') as show_error,
-                      patch('tkinter.filedialog.askopenfilename', return_value='') as ask_for_invite):
-                    self.assertIsNone(show_direct_starter(self.root, on_ready=on_ready))
-                self.assertEqual(sign_in.call_count, 2)
-                on_ready.assert_called_once()
-                if certificate_only:
-                    ask_for_invite.assert_not_called()
-                    show_error.assert_called_once()
-                    self.assertIn('Sync now', show_error.call_args.args[1])
-                else:
-                    ask_for_invite.assert_called_once()
-                    show_error.assert_not_called()
+            with self.subTest(reason=reason):
+                ask, ask_for_invite, show_error, _offline = self.failed_start(failures)
+                ask_for_invite.assert_not_called()  # #249: never opened on its own
+                show_error.assert_not_called()
+                report = ask.call_args.args[1]
+                self.assertEqual(report.reason, reason)
+                self.assertEqual([attempt[0] for attempt in report.attempts], ['Atlanta', 'Second production server'])
+                if reason == 'certificate':
+                    self.assertIn('Sync now', '\n'.join(report.advice()))  # the #196 guidance, kept
+                log = Path(ask.call_args.kwargs['log_path'])
+                self.assertEqual(log.parent, self.cache / 'Tribes3DirectStarter' / 'logs')
+                text = log.read_text(encoding='utf-8')
+                self.assertIn('Atlanta (US East)', text)
+                self.assertIn(f'Reason: {reason}', text)
+                self.assertNotIn('64.177.62.21', text)
+
+    def test_the_invitation_picker_opens_only_when_the_player_asks_and_cancel_goes_back(self):
+        timeout = TimeoutError('timed out')
+        ask, ask_for_invite, _show_error, _offline = self.failed_start(
+            [timeout, timeout], choices=[('invitation', None), ('quit', None)])
+        ask_for_invite.assert_called_once()
+        self.assertEqual(ask.call_count, 2)  # a canceled picker returns to the explanation, not a dead end
+
+    def test_quit_with_local_play_available_exits_and_play_offline_uses_local_play(self):
+        timeout = TimeoutError('timed out')
+        ask, _invite, _error, offline = self.failed_start([timeout, timeout], local_available=True)
+        self.assertTrue(ask.call_args.kwargs['local_available'])
+        offline.assert_not_called()  # Quit means quit, even when Local Play could start
+        with self.assertRaises(SystemExit):  # Play offline goes on to the Starter window with Local Play
+            self.failed_start([timeout, timeout], choices=[('offline', None)], local_available=True,
+                              offline=SystemExit)
+
+    def test_retry_signs_in_again_with_a_fresh_report(self):
+        from direct_client import ConnectReport, recover_from_connect_failure
+        lobby = Mock()
+
+        def ask(parent, report, *, retry, **kwargs):
+            return 'connected', retry(ConnectReport())
+        with (patch('direct_client.preferred_group_lobby', return_value=(lobby, ('id', 'Atlanta (US East)'))) as login,
+              patch('direct_client.ask_after_connect_failure', side_effect=ask)):
+            outcome = recover_from_connect_failure(None, ConnectReport(), root=self.root, profile=self.cache,
+                                                   saved=self.cache / 'connection.json', local_available=False)
+        self.assertEqual(outcome, ('connected', (lobby, ('id', 'Atlanta (US East)'))))
+        self.assertEqual(login.call_args.kwargs['profile'], self.cache)
+        self.assertIsInstance(login.call_args.kwargs['report'], ConnectReport)
+
+
+class ConnectFailureReport(unittest.TestCase):
+    """The plain-language explanation and log shown when the Starter cannot reach a server (#249)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.profile = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_reasons_look_through_the_lobby_error_to_its_cause(self):
+        import socket
+        from direct_client import CommunityConnectionError, CommunityError, connect_failure_reason
+
+        def wrapped(cause):
+            failure = CommunityConnectionError('Could not securely contact the community lobby.')
+            failure.__cause__ = cause
+            return failure
+        cases = {
+            'timeout': wrapped(socket.timeout('timed out')),
+            'refused': wrapped(ConnectionRefusedError(10061, 'refused')),
+            'dropped': wrapped(ConnectionResetError()),
+            'dns': wrapped(socket.gaierror(11001, 'getaddrinfo failed')),
+            'certificate': wrapped(ssl.SSLCertVerificationError('unable to get local issuer certificate')),
+            'secure': wrapped(ssl.SSLError('wrong version number')),
+            'network': wrapped(OSError(10051, 'network is unreachable')),
+            'rejected': CommunityError('The server did not accept this player.'),
+            'server_error': CommunityError('Lobby request failed.'),
+            'no_list': OSError('The server list is unavailable. Check your connection and try again.'),
+            'unknown': wrapped(OSError('something else')),
+        }
+        for reason, error in cases.items():
+            with self.subTest(reason=reason):
+                self.assertEqual(connect_failure_reason(error), reason)
+
+    def test_summary_names_the_servers_tried_and_the_most_common_reason(self):
+        from direct_client import ConnectReport
+        report = ConnectReport()
+        self.assertEqual((report.reason, report.headline()), ('no_servers', "Can't find a server"))
+        for name in ('Atlanta', 'Palo Alto'):
+            report.add({'name': name, 'region': 'US', 'hostname': 'example.test', 'https_port': 1}, TimeoutError())
+        report.add({'name': 'Tokyo'}, ConnectionRefusedError())
+        self.assertEqual((report.reason, report.headline()), ('timeout', "Can't reach the server"))
+        self.assertIn('all 3 servers for this release (Atlanta, Palo Alto and Tokyo)', report.summary())
+        self.assertTrue(any('Play offline' in step for step in report.advice(local_available=True)))
+        self.assertFalse(any('Play offline' in step for step in report.advice(local_available=False)))
+        self.assertTrue(any('Open log' in step for step in report.advice()))
+
+    def test_log_keeps_addresses_tokens_and_the_user_folder_out(self):
+        from direct_client import ConnectReport, scrub_log_text
+        token = 'Q' * 43
+        home = str(Path.home())
+        text = scrub_log_text(f'to 10.1.2.3 and fe80:0:0:0:1:2:3:4 with {token} at {home}')
+        for secret in ('10.1.2.3', 'fe80', token, home):
+            self.assertNotIn(secret, text)
+        report = ConnectReport('test')
+        report.add({'name': 'GameServer01', 'hostname': 'host.example', 'https_port': 443, 'address': '192.0.2.7',
+                    'server_id': 'f' * 64}, TimeoutError(f'access_token={token} from 192.0.2.7'))
+        log = report.write(self.profile, starter='Dev build 2026.12.04.001').read_text(encoding='utf-8')
+        self.assertIn('Release channel: test', log)
+        self.assertIn('GameServer01, host.example:443', log)
+        for secret in ('192.0.2.7', token, 'f' * 64):
+            self.assertNotIn(secret, log)
+
+    def test_old_logs_are_pruned_to_the_newest_few(self):
+        from direct_client import CONNECT_LOG_KEEP, ConnectReport
+        report = ConnectReport()
+        paths = [report.write(self.profile) for _ in range(CONNECT_LOG_KEEP + 3)]
+        kept = sorted((self.profile / 'logs').glob('connect-*.log'))
+        self.assertEqual(len(kept), CONNECT_LOG_KEEP)
+        self.assertEqual(kept[-1], paths[-1])
+
+    def test_retry_waits_longer_each_time(self):
+        from direct_client import connect_retry_delay
+        self.assertEqual([connect_retry_delay(n) for n in range(1, 8)], [3, 6, 12, 24, 30, 30, 30])
+
+    def test_window_builds_with_the_phoenix_artwork(self):
+        import tkinter as tk
+        from direct_client import ConnectReport, ask_after_connect_failure
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest('no display')
+        root.withdraw()
+        seen = {}
+        try:
+            report = ConnectReport()
+            report.add({'name': 'Atlanta', 'region': 'US East'}, TimeoutError())
+
+            def close():
+                window = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][0]
+                seen['images'] = len(window._phoenix_images)
+                window.destroy()
+            root.after(300, close)
+            choice = ask_after_connect_failure(root, report, local_available=True, retry=Mock(),
+                                               log_path=self.profile / 'connect.log')
+        finally:
+            root.destroy()
+        self.assertEqual(choice, ('quit', None))
+        self.assertEqual(seen['images'], 2)  # the window icon and the emblem
 
 
 class FakeServer:

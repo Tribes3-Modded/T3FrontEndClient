@@ -2458,10 +2458,10 @@ class GroupCertificateError(CommunityConnectionError):
     """Every server attempted for this Starter rejected certificate verification."""
 
 
-def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None, profile=None):
+def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None, profile=None, report=None):
     """Join a group server by player key: no invitation, no coordinator (#205). A Starter logs in only to its
     own channel's servers (a test release to the test servers, a stable one to production), trying the next
-    of that channel when one is down."""
+    of that channel when one is down. A ConnectReport passed as `report` records every attempt (#249)."""
     import group_connect
     from code_sets import running_release
     from release_installs import RECONNECT_SERVER_ENV, certificate_failure_message
@@ -2470,7 +2470,14 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None, pr
     local = profile if profile is not None else starter_profile()
     release = running_release(root) if root is not None else None
     channel = release['channel'] if release else 'stable'
-    servers = group_connect.load_group(root if root is not None else local, local, channel=channel)
+    if report is not None:
+        report.channel = channel
+    try:
+        servers = group_connect.load_group(root if root is not None else local, local, channel=channel)
+    except (OSError, ValueError) as exc:
+        if report is not None:
+            report.list_failed(exc)
+        raise
     failure = None
     only_certificate_failures = True
     for server in group_connect.login_order(servers, channel, reconnect_server=reconnect_server):
@@ -2485,6 +2492,8 @@ def preferred_group_lobby(root, *, ssl_context=None, proximity_settings=None, pr
                 raise
         except (CommunityError, OSError, ValueError) as exc:
             print(f'Player key login to {server.get("name")} failed: {exc}')
+            if report is not None:
+                report.add(server, exc)
             failure = exc
             only_certificate_failures = only_certificate_failures and certificate_failure_message(exc) is not None
             continue
@@ -2688,6 +2697,428 @@ class RegionalServerPicker:
             self.show_notice('Wait for the current operation to finish.')
 
 
+# --- Can't reach the server (#249) -------------------------------------------------------------------------
+# When player-key sign-in to every listed server fails, the Starter explains why in its own branded window,
+# writes a log the player can attach to a bug report, and offers Retry (with backoff) and Play offline. The
+# invitation file picker opens only from that window's "I have an invitation file" button.
+
+CONNECT_LOG_FOLDER = 'logs'
+CONNECT_LOG_KEEP = 20
+CONNECT_RETRY_DELAYS = (3, 6, 12, 24, 30)  # seconds before each Retry; the last repeats
+CONNECT_REASONS = {
+    # reason: (what happened, in a few words; what it usually means)
+    'timeout': ('The server did not answer in time.',
+                'It may be down or restarting, or a firewall or VPN may be blocking the connection.'),
+    'refused': ('The server refused the connection.',
+                'The server program is probably not running right now, or it is restarting.'),
+    'dropped': ('The connection was dropped.',
+                'The server or your network closed the connection part way through.'),
+    'dns': ('The server name could not be found.',
+            'Your PC may be offline, or your internet provider\'s name lookup (DNS) is not answering.'),
+    'network': ('Your PC could not reach the network.',
+                'Check that you are connected to the internet.'),
+    'certificate': ('The server\'s security certificate could not be verified.',
+                    'This is usually a wrong PC clock or out-of-date Windows root certificates.'),
+    'secure': ('A secure (HTTPS) connection could not be set up.',
+               'Security software or a network filter may be interfering with the connection.'),
+    'rejected': ('The server did not accept your player key.',
+                 'The server may be closed to new players right now.'),
+    'server_error': ('The server answered with an error.',
+                     'The server is running but had a problem. It is usually fixed by trying again later.'),
+    'no_list': ('The server list could not be downloaded.',
+                'Starter needs the list once to know which servers to try.'),
+    'no_servers': ('No server is listed for this Starter.',
+                   'There is no server for this release channel at the moment.'),
+    'unknown': ('Starter could not sign in.', 'The log has the details.'),
+}
+_IPV4 = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+_IPV6 = re.compile(r'\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b')
+_TOKENISH = re.compile(r'[A-Za-z0-9_\-+/=]{32,}')
+
+
+def scrub_log_text(text):
+    """Keep IP addresses, keys, tokens and the Windows user name out of a log players post publicly."""
+    text = _TOKENISH.sub('[redacted]', _IPV6.sub('[address]', _IPV4.sub('[address]', str(text))))
+    home = str(pathlib.Path.home())
+    if len(home) > 3:
+        text = text.replace(home, '~')
+    return text
+
+
+def connect_failure_reason(error):
+    """One of CONNECT_REASONS for a sign-in failure, looking through the exception's causes."""
+    import errno
+    from urllib.error import URLError
+    unreachable = {errno.ENETUNREACH, errno.EHOSTUNREACH, 10051, 10065}  # and WSAENETUNREACH, WSAEHOSTUNREACH
+    seen, current = set(), error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLCertVerificationError):
+            return 'certificate'
+        if isinstance(current, (socket.timeout, TimeoutError)):
+            return 'timeout'
+        if isinstance(current, ConnectionRefusedError):
+            return 'refused'
+        if isinstance(current, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                                http.client.RemoteDisconnected, http.client.IncompleteRead)):
+            return 'dropped'
+        if isinstance(current, socket.gaierror):
+            return 'dns'
+        if isinstance(current, ssl.SSLError):
+            return 'secure'
+        if isinstance(current, OSError) and getattr(current, 'errno', None) in unreachable:
+            return 'network'
+        current = current.reason if isinstance(current, URLError) else (
+            current.__cause__ or current.__context__)
+    message = str(error)
+    if 'server list is unavailable' in message:
+        return 'no_list'
+    if 'did not accept this player' in message:
+        return 'rejected'
+    if isinstance(error, CommunityError) and not isinstance(error, CommunityConnectionError):
+        return 'server_error'
+    return 'unknown'
+
+
+class ConnectReport:
+    """What one sign-in walk tried and how each attempt failed; read by the window and written to the log."""
+
+    def __init__(self, channel='stable'):
+        self.channel = channel
+        self.started = time.strftime('%Y-%m-%d %H:%M:%S %z')
+        self.attempts = []  # (name, region, hostname, https_port, reason, detail)
+        self.list_error = None
+        self.certificate_help = None
+
+    def add(self, server, error):
+        from release_installs import certificate_failure_message
+        reason = connect_failure_reason(error)
+        if reason == 'certificate' and self.certificate_help is None:
+            self.certificate_help = certificate_failure_message(error)
+        self.attempts.append((str(server.get('name') or server.get('id') or 'Server'), str(server.get('region') or ''),
+                              str(server.get('hostname') or ''), server.get('https_port'), reason,
+                              self._detail(error)))
+
+    def list_failed(self, error):
+        self.list_error = (connect_failure_reason(error) if 'server list' not in str(error) else 'no_list',
+                           self._detail(error))
+
+    @staticmethod
+    def _detail(error):
+        chain, seen, current = [], set(), error
+        while current is not None and id(current) not in seen and len(chain) < 5:
+            seen.add(id(current))
+            chain.append(f'{type(current).__name__}: {current}')
+            current = current.__cause__ or current.__context__
+        return scrub_log_text(' <- '.join(chain))[:600]
+
+    @property
+    def reason(self):
+        if not self.attempts:
+            return 'no_list' if self.list_error else 'no_servers'
+        reasons = [attempt[4] for attempt in self.attempts]
+        if all(reason == 'certificate' for reason in reasons):
+            return 'certificate'
+        known = [reason for reason in reasons if reason not in ('certificate', 'unknown')] or reasons
+        return max(dict.fromkeys(known), key=known.count)  # the most common; ties go to the first tried
+
+    def headline(self):
+        if self.reason in ('no_list', 'no_servers'):
+            return 'Can\'t find a server'
+        return 'Can\'t reach the server'
+
+    def summary(self):
+        what, why = CONNECT_REASONS[self.reason]
+        if not self.attempts:
+            return f'{what} {why}'
+        names = [attempt[0] for attempt in self.attempts]
+        tried = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+        count = 'the only server' if len(names) == 1 else f'all {len(names)} servers'
+        return f'Starter tried {count} for this release ({tried}), and none let you in. {what} {why}'
+
+    def advice(self, *, local_available=False):
+        reason = self.reason
+        steps = ['Select Retry. Starter waits a little longer before each try.']
+        if reason == 'certificate':
+            steps.insert(0, self.certificate_help or CONNECT_REASONS['certificate'][1])
+        elif reason in ('dns', 'network', 'no_list', 'timeout', 'secure'):
+            steps.append('Check your internet connection, and pause any VPN or firewall that might block Starter.')
+        if reason in ('timeout', 'refused', 'server_error', 'rejected', 'no_servers', 'dropped'):
+            steps.append('The server may be down for a moment. Check the community Discord for server news.')
+        if local_available:
+            steps.append('Select Play offline to use Local Play on this PC while the servers are away.')
+        steps.append('Reporting a bug? Attach the log (Open log) so we can see what happened.')
+        return steps
+
+    def log_text(self, *, starter=''):
+        import platform
+        lines = ['Phoenix Rising Starter: connection log (#249)',
+                 f'Time: {self.started}', f'Starter: {starter or "unknown"}', f'Release channel: {self.channel}',
+                 f'System: {platform.system()} {platform.release()} ({platform.machine()}), '
+                 f'Python {platform.python_version()}',
+                 f'Result: {self.headline()} ({self.reason})', '']
+        if self.list_error:
+            lines += [f'Server list refresh failed ({self.list_error[0]}): {self.list_error[1]}', '']
+        if not self.attempts:
+            lines.append('No server was tried.')
+        for number, (name, region, hostname, port, reason, detail) in enumerate(self.attempts, 1):
+            place = f' ({region})' if region else ''
+            target = f'{hostname}:{port}' if hostname else 'unknown address'
+            lines += [f'{number}. {name}{place}, {target}', f'   Reason: {reason}: {CONNECT_REASONS[reason][0]}',
+                      f'   Detail: {detail}']
+        return scrub_log_text('\n'.join(lines)) + '\n'
+
+    def write(self, profile=None, *, starter=''):
+        """Write the log under the Starter profile's logs folder, keeping the newest few; returns its path."""
+        folder = pathlib.Path(profile if profile is not None else starter_profile()) / CONNECT_LOG_FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        # Number after the newest log of this second, so a pruned name is never reused out of order.
+        taken = [int(p.stem.rsplit('-', 1)[1]) for p in folder.glob(f'connect-{stamp}-*.log')
+                 if p.stem.rsplit('-', 1)[1].isdigit()]
+        path = folder / f'connect-{stamp}-{max(taken, default=0) + 1:02d}.log'
+        path.write_text(self.log_text(starter=starter), encoding='utf-8')
+        for old in sorted(folder.glob('connect-*.log'))[:-CONNECT_LOG_KEEP]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return path
+
+
+def connect_retry_delay(retries):
+    """Seconds to wait before Retry number `retries` (1 for the first)."""
+    return CONNECT_RETRY_DELAYS[min(max(retries, 1), len(CONNECT_RETRY_DELAYS)) - 1]
+
+
+def reveal_path(path, *, folder=False):
+    """Open the log, or its folder with the log selected, in the system's own viewer."""
+    import subprocess
+    import sys
+    path = pathlib.Path(path)
+    if sys.platform == 'win32':
+        if folder:
+            subprocess.Popen(['explorer', '/select,', str(path)])
+        else:
+            os.startfile(str(path))  # noqa: S606 - the player's own log file
+    else:
+        subprocess.Popen(['xdg-open', str(path.parent if folder else path)])
+
+
+def ask_after_connect_failure(parent, report, *, local_available, retry, log_path, starter=''):
+    """Show the branded "Can't reach the server" window until the player picks something.
+
+    Returns ('connected', (lobby, preferred)) after a successful Retry, or ('invitation', None), ('offline', None)
+    or ('quit', None). `retry(report)` runs on a worker thread and returns (lobby, preferred) or raises."""
+    import tkinter as tk
+    try:
+        from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT, art_photo, set_phoenix_icon
+    except ImportError:  # a trimmed package: plain colours, no artwork
+        BG, PANEL, TEXT, MUTED, ACCENT = '#0a111b', '#132335', '#eff7ff', '#9fb3c6', '#4be4c1'
+        art_photo = set_phoenix_icon = None
+    state = {'choice': None, 'report': report, 'log': log_path, 'retries': 0, 'worker': None, 'result': None}
+    window = tk.Toplevel(parent)
+    window.title('Phoenix Rising Starter')
+    window.configure(bg=BG, padx=24, pady=20)
+    window.resizable(False, False)
+    images = []
+    if art_photo is not None:
+        try:
+            icon = art_photo(window, 'phoenix-icon.png')
+            images.append(icon)
+            set_phoenix_icon(window, icon)
+            emblem = art_photo(window, 'phoenix-emblem.png')
+            factor = max(1, emblem.width() // 120)
+            emblem = emblem.subsample(factor, factor) if factor > 1 else emblem
+            images.append(emblem)
+        except (OSError, tk.TclError):
+            emblem = None
+    else:
+        emblem = None
+    window._phoenix_images = images  # keep the artwork alive while the window is open
+    head = tk.Frame(window, bg=BG)
+    head.pack(fill='x')
+    if emblem is not None:
+        tk.Label(head, image=emblem, bg=BG).pack(side='left', padx=(0, 16))
+    titles = tk.Frame(head, bg=BG)
+    titles.pack(side='left', fill='x', expand=True)
+    tk.Label(titles, text='PHOENIX RISING', bg=BG, fg=ACCENT, font=('Segoe UI Semibold', 10)).pack(anchor='w')
+    headline = tk.Label(titles, bg=BG, fg=TEXT, font=('Segoe UI Semibold', 18))
+    headline.pack(anchor='w')
+    summary = tk.Label(titles, bg=BG, fg=TEXT, font=('Segoe UI', 10), justify='left', wraplength=440)
+    summary.pack(anchor='w', pady=(4, 0))
+    body = tk.Frame(window, bg=PANEL, padx=14, pady=10)
+    body.pack(fill='x', pady=(14, 0))
+    tried = tk.Label(body, bg=PANEL, fg=MUTED, font=('Segoe UI', 9), justify='left', wraplength=560)
+    tried.pack(anchor='w')
+    tk.Label(body, text='What you can do', bg=PANEL, fg=TEXT,
+             font=('Segoe UI Semibold', 10)).pack(anchor='w', pady=(8, 2))
+    steps = tk.Label(body, bg=PANEL, fg=TEXT, font=('Segoe UI', 10), justify='left', wraplength=560)
+    steps.pack(anchor='w')
+    status = tk.Label(window, text='', bg=BG, fg=ACCENT, font=('Segoe UI', 10))
+    status.pack(anchor='w', pady=(10, 0))
+    buttons = tk.Frame(window, bg=BG)
+    buttons.pack(fill='x', pady=(8, 0))
+
+    def button(frame, text, command, *, primary=False):
+        widget = tk.Button(frame, text=text, command=command, relief='flat', bd=0, padx=14, pady=6,
+                           font=('Segoe UI Semibold' if primary else 'Segoe UI', 10), cursor='hand2',
+                           bg=ACCENT if primary else '#20374a', fg=BG if primary else TEXT,
+                           activebackground='#6ff0d4' if primary else '#31566c',
+                           activeforeground=BG if primary else TEXT)
+        widget.pack(side='left', padx=(0, 8))
+        return widget
+
+    def link(frame, text, command):
+        widget = tk.Label(frame, text=text, bg=BG, fg=MUTED, font=('Segoe UI', 9, 'underline'), cursor='hand2')
+        widget.bind('<Button-1>', lambda _event: command())
+        widget.pack(side='left', padx=(0, 14))
+        return widget
+
+    def show(current):
+        headline.configure(text=current.headline())
+        summary.configure(text=current.summary())
+        rows = [f'•  {name}{f" ({region})" if region else ""}: {CONNECT_REASONS[reason][0]}'
+                for name, region, _host, _port, reason, _detail in current.attempts]
+        tried.configure(text='Servers tried\n' + '\n'.join(rows) if rows else 'No server could be tried.')
+        steps.configure(text='\n'.join(f'{n}.  {step}' for n, step in
+                                       enumerate(current.advice(local_available=local_available), 1)))
+
+    def finish(choice):
+        if state['worker'] is not None:
+            return  # a retry is running; it finishes first
+        state['choice'] = choice
+        window.destroy()
+
+    def open_log(folder=False):
+        try:
+            reveal_path(state['log'], folder=folder)
+        except OSError as exc:
+            status.configure(text=f'Could not open the log: {exc}. It is at {state["log"]}')
+
+    def set_busy(busy):
+        for widget in (retry_button, *extra_buttons):
+            widget.configure(state='disabled' if busy else 'normal')
+
+    def countdown(remaining):
+        if not window.winfo_exists():
+            return
+        if remaining > 0:
+            status.configure(text=f'Trying again in {remaining} s…')
+            window.after(1000, countdown, remaining - 1)
+            return
+        status.configure(text='Connecting to the servers…')
+        fresh = ConnectReport(current_report().channel)
+
+        def work():
+            try:
+                state['result'] = ('connected', retry(fresh))
+            except Exception as exc:  # noqa: BLE001 - every failure is shown in the window
+                state['result'] = ('failed', exc)
+        state['report'] = fresh
+        state['worker'] = threading.Thread(target=work, name='starter-retry', daemon=True)
+        state['worker'].start()
+        window.after(150, poll)
+
+    def current_report():
+        return state['report']
+
+    def poll():
+        worker = state['worker']
+        if worker is not None and worker.is_alive():
+            window.after(150, poll)
+            return
+        state['worker'] = None
+        outcome, value = state['result']
+        if outcome == 'connected' and value[0] is not None:
+            state['choice'] = ('connected', value)
+            window.destroy()
+            return
+        report_now = current_report()
+        if outcome == 'failed' and not report_now.attempts and report_now.list_error is None:
+            report_now.list_failed(value)
+        try:
+            state['log'] = report_now.write(starter=starter)
+        except OSError:
+            pass
+        show(report_now)
+        status.configure(text=f'Still can\'t connect (try {state["retries"] + 1}). The log is updated.')
+        set_busy(False)
+
+    def start_retry():
+        state['retries'] += 1
+        set_busy(True)
+        countdown(connect_retry_delay(state['retries']))
+
+    retry_button = button(buttons, 'Retry', start_retry, primary=True)
+    extra_buttons = []
+    if local_available:
+        extra_buttons.append(button(buttons, 'Play offline', lambda: finish(('offline', None))))
+    extra_buttons.append(button(buttons, 'Quit', lambda: finish(('quit', None))))
+    links = tk.Frame(window, bg=BG)
+    links.pack(fill='x', pady=(12, 0))
+    link(links, 'Open log', open_log)
+    link(links, 'Open log folder', lambda: open_log(folder=True))
+    invitation = link(links, 'I have an invitation file from my host…', lambda: finish(('invitation', None)))
+    extra_buttons.append(invitation)
+    window.protocol('WM_DELETE_WINDOW', lambda: finish(('quit', None)))
+    show(report)
+    window.update_idletasks()
+    width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+    left = max(0, (window.winfo_screenwidth() - width) // 2)
+    top = max(0, (window.winfo_screenheight() - height) // 3)
+    window.geometry(f'+{left}+{top}')
+    window.lift()
+    window.focus_force()
+    retry_button.focus_set()
+    window.wait_window()
+    return state['choice'] or ('quit', None)
+
+
+def choose_invitation_file(parent):
+    """The legacy invitation picker, opened only when the player asked for it (#249)."""
+    from tkinter import filedialog
+    return filedialog.askopenfilename(parent=parent, title='Open the player invitation your host sent you',
+                                      filetypes=[('Player invitation', '*.json')])
+
+
+def recover_from_connect_failure(parent, report, *, root, profile, saved, local_available):
+    """Write the log, then loop on the branded window until the player connects, opens a valid invitation,
+    plays offline or quits. Returns ('connected', (lobby, preferred)), ('invitation', connection), ('offline',
+    None) or ('quit', None)."""
+    from tkinter import messagebox
+    try:
+        from desktop_launcher import starter_version
+        starter = starter_version(root)
+    except Exception:  # noqa: BLE001 - the label is only for the log
+        starter = ''
+    try:
+        log_path = report.write(profile, starter=starter)
+    except OSError as exc:
+        print('Could not write the connection log:', exc)
+        log_path = pathlib.Path(profile) / CONNECT_LOG_FOLDER
+    proximity = pathlib.Path(profile) / 'proximity-voice.json'
+
+    def retry(fresh):
+        return preferred_group_lobby(root, proximity_settings=proximity, profile=profile, report=fresh)
+
+    while True:
+        choice, value = ask_after_connect_failure(parent, report, local_available=local_available, retry=retry,
+                                                  log_path=log_path, starter=starter)
+        if choice != 'invitation':
+            return choice, value
+        filename = choose_invitation_file(parent)
+        if not filename:
+            continue  # canceled: back to the explanation, never a dead end
+        try:
+            connection = validate_connection(read_json(filename, 16384))
+        except (OSError, ValueError) as exc:
+            messagebox.showerror('Player invitation', f'That file is not a player invitation.\n\n{exc}', parent=parent)
+            continue
+        write_json(saved, connection)
+        return 'invitation', connection
+
+
 def main(root=ROOT, *, on_ready=None):
     primary = selected = None
     window_state = {}
@@ -2702,7 +3133,7 @@ def main(root=ROOT, *, on_ready=None):
 
 def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, window_state=None):
     import tkinter as tk
-    from tkinter import filedialog,messagebox
+    from tkinter import messagebox
     from desktop_launcher import Desktop
     from startup_paths import installation_options
     from client_support import discover_game
@@ -2719,7 +3150,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         chooser.withdraw()
     lobby=None
     local_available=False
-    group_certificate_error = None
+    quit_requested = False
+    attempted = None
     open_browser = primary is not None
     use_default = not open_browser and (root/GROUP_FILE).exists()
     try:
@@ -2732,14 +3164,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if primary is None and selected is None:
             # T3BackEndServer#205: join the server group by player key first. GameServer01, the invitation
             # file and the coordinator are only the fallback, so the network works while GameServer01 is down.
+            attempted = ConnectReport()
             try:
-                group_lobby, preferred = preferred_group_lobby(root, proximity_settings=local/'proximity-voice.json')
-            except GroupCertificateError as exc:
-                print('Server group certificate verification failed:', exc)
-                group_certificate_error = str(exc)
-                group_lobby = None
-            except (CommunityError, OSError, ValueError) as exc:
-                print('Server group login unavailable; using the invitation instead:', exc)
+                group_lobby, preferred = preferred_group_lobby(root, proximity_settings=local/'proximity-voice.json',
+                                                               report=attempted)
+            except (CommunityError, OSError, ValueError) as exc:  # GroupCertificateError included (#196)
+                print('Server group login failed:', exc)
                 group_lobby = None
             if group_lobby is not None:
                 primary = group_lobby.connection
@@ -2749,15 +3179,23 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if primary is None:
             if (root/GROUP_FILE).exists():
                 primary = group_connection(root,local)
-            else:
-                if not saved.exists():
-                    if group_certificate_error:
-                        messagebox.showerror('Secure server sign-in', group_certificate_error, parent=chooser)
-                    elif not local_available:
-                        filename=filedialog.askopenfilename(title='Choose the player invitation JSON sent by your host',filetypes=[('Player invitation','*.json')])
-                        if filename:
-                            write_json(saved,validate_connection(read_json(filename,16384)))
-                primary = validate_connection(read_json(saved,16384)) if saved.exists() else None
+            elif saved.exists():
+                primary = validate_connection(read_json(saved,16384))
+            elif selected is None and (attempted.attempts or attempted.list_error or not local_available):
+                # #249: explain the failure in the Starter's own window. The invitation picker opens only
+                # when the player asks for it there.
+                outcome = recover_from_connect_failure(
+                    chooser, attempted, root=root, profile=local, saved=saved, local_available=local_available)
+                if outcome[0] == 'connected':
+                    group_lobby, preferred = outcome[1]
+                    primary = group_lobby.connection
+                    selected = (primary, preferred)
+                    use_default = False
+                    group_lobby.close()
+                elif outcome[0] == 'invitation':
+                    primary = outcome[1]
+                elif outcome[0] == 'quit':
+                    quit_requested = True
         connection = primary if selected is None else selected[0]
         if connection is not None:
             proximity = local/'proximity-voice.json'
@@ -2793,7 +3231,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     finally:
         if chooser is not window:
             chooser.destroy()
-    if lobby is None and local_available:
+    if lobby is None and local_available and not quit_requested:
         lobby = OfflineLobby()
     if lobby is None:
         # A canceled invitation or unreachable host does not invalidate the update.
