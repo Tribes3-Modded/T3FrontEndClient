@@ -64,6 +64,8 @@ private:
     UPROPERTY() TObjectPtr<UTextBlock> StatusText;
     UPROPERTY() TObjectPtr<UButton> PlayActionButton;
     UPROPERTY() TObjectPtr<UButton> HostActionButton;
+    UPROPERTY() TObjectPtr<UButton> GameServerButton;
+    UPROPERTY() TObjectPtr<UTextBlock> GameServerStatus;
     UPROPERTY() TObjectPtr<UButton> JoinActionButton;
     UFUNCTION() void ShowHomeClicked();
     UFUNCTION() void OpenClientSource();
@@ -87,6 +89,7 @@ private:
     UFUNCTION() void ShowPlayClicked();
     UFUNCTION() void HandleHostClicked();
     UFUNCTION() void HandleJoinClicked();
+    UFUNCTION() void OpenGameServerStarter();
     void OpenMatch(bool bListen);
     void RefreshArmorSelection();
     bool bArmorWeapons = false;

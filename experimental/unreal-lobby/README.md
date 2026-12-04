@@ -14,3 +14,9 @@ Use the isolated UE 5.8 Phoenix preview derived from PlayableFidelity-04. Keep a
 4. Drop `--check` and pass `--engine <UE-5.8-root> --backend <T3BackEndServer-checkout>` to open the preview under the shared native resource gate. Add `--gallery` to capture all six submenus and both Armor tabs without starting a match.
 
 The runner prints the saved evidence path under the isolated project's `Saved/PhoenixRuns`. Open Play in the lobby to review the server toolbar, live-match table, roster, and lobby forms in their Starter positions. The Unreal view displays the offline state for those community controls.
+
+## Test with GameServer01
+
+Download and verify the Windows Dev Starter ZIP for the test release. Extract it to a separate folder. Run the preview with `--test-starter <path-to-extracted-Client-Files>` alongside `--project`, `--engine`, and `--backend`. The runner checks the test channel, the packaged GameServer01 entry, and the local Starter runtime before opening the preview.
+
+Open **Play** and choose **Connect in Dev Starter**. The Unreal preview closes before the extracted Starter opens and uses its normal test-channel login with GameServer01 preferred. Create or join your match in Starter. It handles device sign-in, the host's release check, map preparation and retail gameplay. Relaunch the preview to return to the Unreal menu.
