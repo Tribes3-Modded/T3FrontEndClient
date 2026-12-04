@@ -508,6 +508,10 @@ class CommunityClient:
         pattern=r'[0-9a-f]{32}' if spectator else r'[A-Za-z0-9_-]{1,64}'
         if not isinstance(match_id,str) or not re.fullmatch(pattern,match_id):
             raise CommunityError('The server did not provide a valid match identity.')
+        if self.map_label(name) is None and self.server_maps is not None and isinstance(name,str):
+            # The host added this map after this Starter read its catalog (atl1, Dec 4): read it again
+            # once, as the live match list does, instead of failing every retry until a restart.
+            self.capabilities()
         if self.map_label(name) is None or not isinstance(fingerprint,str) or not re.fullmatch(r'[0-9a-f]{64}',fingerprint):
             raise CommunityError('The server did not provide a valid map version.')
         if spectator and match.get('role')!='spectator':
