@@ -1126,6 +1126,7 @@ local ctfFlagHud=(function()
     local mapClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Map.UI_Game_Map_C'
     local mapMarkerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Flag.UI_Game_Minimap_Flag_C'
     local mapIconClass='WidgetBlueprintGeneratedClass '..directory..'WBP_Game_MinimapFlagIcon.WBP_Game_MinimapFlagIcon_C'
+    local mapPlayerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Player.UI_Game_Minimap_Player_C'
     local worldIdentity,controllerIdentity
     local retry={}
     local mapWidgets={}
@@ -1421,7 +1422,31 @@ local ctfFlagHud=(function()
         reconcile_score_bar('player_chevrons',function() refresh_overlays(roster,pc) end)
     end
 
-    function runtime.minimap(pc,world,flags,now)
+    local function refresh_carrier_badges(widget,carriers)
+        local players=widget.Players
+        if not valid(players) then return end
+        for index=0,players:GetChildrenCount()-1 do
+            local marker=players:GetChildAt(index)
+            if class_is(marker,mapPlayerClass) then
+                local player,badge=marker.CachedPlayerState,marker.FlagHolder
+                if valid(player) and valid(badge) then
+                    local held=same_object(carriers[player:GetAddress()],player)
+                    local opacity=held and 1 or 0
+                    -- Seed the retail badge even when the player widget was built after the pickup event.
+                    if badge:GetRenderOpacity()~=opacity then marker:OnFlagStatusChanged(held) end
+                end
+            end
+        end
+    end
+
+    function runtime.minimap(pc,world,flags,now,complete)
+        local carriers={}
+        if complete then
+            for _,row in pairs(flags) do
+                local player=valid(row.holder) and row.holder.PlayerState or nil
+                if valid(player) then carriers[player:GetAddress()]=player end
+            end
+        end
         for _,widget in ipairs(mapWidgets) do
             if valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2
                 and type(widget.MapScale)=='number' and widget.MapScale>0 then
@@ -1445,19 +1470,16 @@ local ctfFlagHud=(function()
                         local icon=marker.WBP_Game_MinimapFlagIcon
                         if class_is(icon,mapIconClass) and same_object(icon.CachedActor,row.flag) then
                             local loose=not valid(row.holder)
-                            if not matches(icon,row) or (loose and
-                                (not icon.ShouldUpdateLocation or not icon:IsVisible())) then
+                            if not matches(icon,row) or icon.ShouldUpdateLocation~=loose
+                                or icon:IsVisible()~=loose then
                                 icon:OnFlagHeldChanged(row.flag,row.info,row.info)
-                            end
-                            if not loose then
-                                -- UpdateFlags projects the attached flag actor through the native radar.
-                                if not icon.ShouldUpdateLocation then icon.ShouldUpdateLocation=true end
-                                if not icon:IsVisible() then icon:SetVisibility(4) end
                             end
                         end
                     end
                     widget:UpdateFlags()
                 end
+                -- Keep the native player's visibility, team filtering and map position.
+                if complete then refresh_carrier_badges(widget,carriers) end
             end
             ::next_widget::
         end
@@ -4315,7 +4337,7 @@ local function client_tick(sys)
         local flags,markers
         reconcile_score_bar('flags',function() flags,markers=ctfFlagHud.prepare(pc,world) end)
         if markers then
-            reconcile_score_bar('minimap_flags',function() ctfFlagHud.minimap(pc,world,markers,now) end)
+            reconcile_score_bar('minimap_flags',function() ctfFlagHud.minimap(pc,world,markers,now,flags~=nil) end)
         end
         reconcile_score_bar('players',function() ctfFlagHud.players(pc,world,gs,team) end)
         for _,widget in ipairs(scoreBars) do
