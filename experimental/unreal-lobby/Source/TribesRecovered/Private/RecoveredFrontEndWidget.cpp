@@ -20,7 +20,11 @@
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
 #include "GameFramework/GameUserSettings.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Components/TextBlock.h"
@@ -575,10 +579,21 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     UHorizontalBox* ServerRow = Tree.ConstructWidget<UHorizontalBox>();
     ServerControls->AddChildToVerticalBox(ServerRow);
     AddInline(ServerRow, PlayLabel(Tree, TEXT("Server"), 15.f, true));
-    AddInline(ServerRow, StarterCombo(Tree, TEXT("No community server connected")), true);
-    AddInline(ServerRow, StarterAction(Tree, TEXT("Connect")));
+    FString HandoffPath;
+    const bool bGameServerPlaytest = FParse::Value(FCommandLine::Get(), TEXT("PhoenixStarterHandoff="), HandoffPath);
+    AddInline(ServerRow, StarterCombo(Tree, bGameServerPlaytest ?
+        TEXT("GameServer01 (test)") : TEXT("No community server connected")), true);
+    GameServerButton = StarterAction(Tree, bGameServerPlaytest ? TEXT("Connect in Dev Starter") : TEXT("Connect"),
+        bGameServerPlaytest, bGameServerPlaytest);
+    GameServerButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenGameServerStarter);
+    AddInline(ServerRow, GameServerButton);
     AddInline(ServerRow, StarterAction(Tree, TEXT("Refresh servers")));
-    AddNote(ServerControls, TEXT("Connect through Starter to use community matches, lobby codes, and Ranked PUG."));
+    GameServerStatus = PlayLabel(Tree, bGameServerPlaytest ?
+        TEXT("Opens Dev Starter for GameServer01 matches and closes this preview.") :
+        TEXT("Connect through Starter to use community matches, lobby codes, and Ranked PUG."), 14.f);
+    GameServerStatus->SetAutoWrapText(true);
+    GameServerStatus->SetColorAndOpacity(PlayMuted);
+    ServerControls->AddChildToVerticalBox(GameServerStatus)->SetPadding(FMargin(0.f, 5.f, 0.f, 3.f));
 
     UHorizontalBox* Columns = Tree.ConstructWidget<UHorizontalBox>();
     Layout->AddChildToVerticalBox(Columns);
@@ -1031,6 +1046,11 @@ bool URecoveredFrontEndWidget::DispatchStartupActionForTest(const FString& Actio
     {
         ActionButton = PlayActionButton;
     }
+    else if (Action == TEXT("gameserver-starter"))
+    {
+        ShowPlayClicked();
+        if (GameServerButton && GameServerButton->GetIsEnabled()) ActionButton = GameServerButton;
+    }
     else if (Action == TEXT("weapons-menu"))
     {
         if (ActivePage != 1) ShowPage(1);
@@ -1092,6 +1112,19 @@ void URecoveredFrontEndWidget::CycleBuildClicked()
 {
     if (URecoveredGameInstance* Settings = GetSettings(this)) Settings->SetActiveBuildIndex((Settings->GetActiveBuildIndex() + 1) % 3);
     RefreshPage();
+}
+
+void URecoveredFrontEndWidget::OpenGameServerStarter()
+{
+    FString HandoffPath;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("PhoenixStarterHandoff="), HandoffPath) ||
+        !FFileHelper::SaveStringToFile(TEXT("gameserver01\n"), *HandoffPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    {
+        if (GameServerStatus) GameServerStatus->SetText(FText::FromString(TEXT("Could not open Dev Starter. Reopen the playtest launcher and try again.")));
+        return;
+    }
+    UE_LOG(LogTemp, Display, TEXT("PHOENIX_GAMESERVER01_HANDOFF requested"));
+    FPlatformMisc::RequestExit(false);
 }
 
 void URecoveredFrontEndWidget::HandlePlayClicked() { OpenMatch(false); }
