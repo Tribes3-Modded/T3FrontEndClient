@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-03
+- Updated: 2026-12-04
 - Target: not set
 - Repos: client, backend
 
@@ -34,3 +34,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-11-29: Issue #139 adds a per-player 25%, 50%, 75% or 100% in-world flag marker setting based on PR #140. Starter profile persistence, Windows and Ubuntu join propagation, scaled carrier clearance and edge padding passed source and regression checks. Native gameplay verification is pending.
 - 2026-12-02: Client #202 and #206: smooth carried flag tracking and honor the native Clamp Flag setting. Small aim changes around the vertical center keep the previous side until the target clearly changes direction. The published Dev projection reproduced both reports. The candidate applies on Starter test 2481d6e with the Blink fix present. In isolated Katabatic, the native HUD widget held both side anchors with Clamp Flag enabled and kept the stock anchor when disabled. A replay using native projection and fixed world targets reduced anchor movement from 21.94 to 5.94 px and capped fast-motion lag at 8 logical pixels. The Starter suite ran 617 tests with 18 skips, 50 Direct Hosting tests passed and 19 shared contracts passed. A rendered Dev Starter match with a moving remote carrier, camera turns and a settings toggle is pending.
 - 2026-12-03: #203 on dev/t24085: the in-match CTF bar shows the replicated score target and updates the existing label when the target changes. The full Starter suite and shared contracts passed. An isolated native Katabatic match verified targets 7 and 11, Unlimited, and unchanged team score text. Networked player verification remains open.
+- 2026-12-04: Issues #202 and #206: restore native floating flag objective and stand widgets for carry, drop, return, label, distance fade and Clamp Flag. Retry the stock binders when the match actors arrive late. New profiles use retail sizing and existing size preferences still apply. REA decoded the original cooked widget and its parent. Rendered multiplayer verification is pending.

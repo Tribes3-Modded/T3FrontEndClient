@@ -901,7 +901,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
         if args.show_flag_indicators:
-            default_size = 'local markerScale=0.25\n'
+            default_size = 'local markerScale=1.0\n'
             size = (args.flag_marker_size or load_flag_marker_size()) / 4
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
         if args.no_boundary_warning:
