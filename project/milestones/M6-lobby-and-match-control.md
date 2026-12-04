@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-03
+- Updated: 2026-12-04
 - Target: not set
 - Repos: client, backend
 
@@ -15,6 +15,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #252 Review the native Phoenix Rising lobby preview on test
 
 - [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
 - [ ] #201 Open New setup after the lobby leader stops a match
@@ -58,3 +60,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-03: Unified Play and Live Matches on dev/t24085. Play shows the connected host and measured lobby response time on every remote match row and preserves join, roster, spectate and local host behavior. Published Dev verification is pending.
 - 2026-12-03: PR #242: wait for the initial Starter capability request in the Play refresh regression fixture before asserting the match row and ping. Repeated Windows Tk runs passed.
 - 2026-12-03: PR #242: exercise both stacked and side-by-side Play layouts with explicit Tk viewport dimensions so the regression fixture works with the CI display scaling.
+- 2026-12-04: Refs #252: preserve the Unreal lobby UI and authored Play art as an experimental preview on dev/t24085. The reviewed source and art match the local UE 5.8 project; the owned native runner captured all seven views and returned to Play. Starter packaging and live feeds are out of scope.
