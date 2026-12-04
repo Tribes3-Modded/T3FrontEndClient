@@ -30,6 +30,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Components/WrapBox.h"
 #include "Engine/World.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/SlateFontInfo.h"
@@ -144,7 +145,7 @@ UButton* AddButton(UWidgetTree* Tree, UVerticalBox* Box, const FText& Text, bool
     return Button;
 }
 
-UEditableTextBox* AddHostAddress(UWidgetTree* Tree, UVerticalBox* Box)
+UEditableTextBox* MakeHostAddress(UWidgetTree* Tree)
 {
     UEditableTextBox* Address = Tree->ConstructWidget<UEditableTextBox>();
     Address->SetHintText(FText::FromString(TEXT("Local host address")));
@@ -159,7 +160,6 @@ UEditableTextBox* AddHostAddress(UWidgetTree* Tree, UVerticalBox* Box)
         .SetFocusedForegroundColor(MenuIvory);
     Address->SetWidgetStyle(Input);
     Address->SetForegroundColor(MenuIvory);
-    Box->AddChildToVerticalBox(Address)->SetPadding(FMargin(0.f, 9.f, 0.f, 5.f));
     return Address;
 }
 
@@ -243,8 +243,8 @@ struct FPlayColumn
     float Width;
 };
 
-UWidget* PlayEmptyTable(UWidgetTree& Tree, TConstArrayView<FPlayColumn> Columns, float BodyHeight,
-    const TCHAR* EmptyText = nullptr)
+UWidget* PlayEmptyTable(UWidgetTree& Tree, TConstArrayView<FPlayColumn> Columns,
+    const TCHAR* EmptyText = nullptr, float MinimumBodyHeight = 48.f)
 {
     UBorder* Frame = PlaySurface(Tree, TableSurface, FMargin(1.f));
     UVerticalBox* Table = Tree.ConstructWidget<UVerticalBox>();
@@ -267,14 +267,16 @@ UWidget* PlayEmptyTable(UWidgetTree& Tree, TConstArrayView<FPlayColumn> Columns,
         Cell->SetPadding(FMargin(3.f, 0.f));
     }
     USizeBox* Body = Tree.ConstructWidget<USizeBox>();
-    Body->SetHeightOverride(BodyHeight);
+    Body->SetMinDesiredHeight(MinimumBodyHeight);
     if (EmptyText)
     {
         UTextBlock* Status = PlayLabel(Tree, EmptyText, 15.f);
         Status->SetColorAndOpacity(PlayMuted);
+        Status->SetAutoWrapText(true);
+        Status->SetJustification(ETextJustify::Center);
         Body->SetContent(Status);
         USizeBoxSlot* Content = CastChecked<USizeBoxSlot>(Status->Slot);
-        Content->SetHorizontalAlignment(HAlign_Center);
+        Content->SetPadding(FMargin(10.f, 8.f));
         Content->SetVerticalAlignment(VAlign_Center);
     }
     Table->AddChildToVerticalBox(Body);
@@ -550,13 +552,6 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     {
         Box->AddChildToVerticalBox(PlayLabel(Tree, Text, Size, true))->SetPadding(FMargin(0.f, 0.f, 0.f, 7.f));
     };
-    auto AddNote = [&](UVerticalBox* Box, const TCHAR* Text)
-    {
-        UTextBlock* Label = PlayLabel(Tree, Text, 14.f);
-        Label->SetAutoWrapText(true);
-        Label->SetColorAndOpacity(PlayMuted);
-        Box->AddChildToVerticalBox(Label)->SetPadding(FMargin(0.f, 5.f, 0.f, 3.f));
-    };
     auto AddInline = [&](UHorizontalBox* Row, UWidget* Widget, bool bFill = false)
     {
         UHorizontalBoxSlot* Cell = Row->AddChildToHorizontalBox(Widget);
@@ -605,6 +600,7 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
         Size.Value = Weight;
         Column->SetSize(Size);
         Column->SetPadding(FMargin(0.f, 0.f, RightPadding, 0.f));
+        Column->SetVerticalAlignment(VAlign_Top);
         UVerticalBox* Content = Tree.ConstructWidget<UVerticalBox>();
         Card->SetContent(Content);
         return Content;
@@ -617,19 +613,18 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     AddInline(MatchHeader, StarterAction(Tree, TEXT("Refresh matches")));
     const FPlayColumn MatchColumns[] = {{TEXT("Match"), 1.f}, {TEXT("Map"), 1.35f}, {TEXT("Server"), 1.18f},
         {TEXT("Ping"), .67f}, {TEXT("Players"), .78f}, {TEXT("Spectators"), .95f}, {TEXT("Score / time"), 1.20f}};
-    Matches->AddChildToVerticalBox(PlayEmptyTable(Tree, MatchColumns, 110.f));
+    Matches->AddChildToVerticalBox(PlayEmptyTable(Tree, MatchColumns,
+        TEXT("Live matches are available after connecting to a community server."), 68.f));
     UHorizontalBox* MatchActions = Tree.ConstructWidget<UHorizontalBox>();
     Matches->AddChildToVerticalBox(MatchActions)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
     AddInline(MatchActions, StarterCombo(Tree, TEXT("Auto Balance")));
     AddInline(MatchActions, StarterAction(Tree, TEXT("Join match"), true));
     AddInline(MatchActions, StarterAction(Tree, TEXT("Spectate")));
     AddInline(MatchActions, StarterAction(Tree, TEXT("Stop watching")));
-    AddNote(Matches, TEXT("Live matches are available after connecting to a community server."));
     AddRule(&Tree, Matches, FMargin(0.f, 8.f, 0.f, 8.f));
     AddHeading(Matches, TEXT("Match roster"), 22.f);
-    AddNote(Matches, TEXT("Select a match to see its assigned players."));
     const FPlayColumn RosterColumns[] = {{TEXT("Children of The Phoenix"), 1.f}, {TEXT("Diamond Sword"), 1.f}};
-    Matches->AddChildToVerticalBox(PlayEmptyTable(Tree, RosterColumns, 84.f));
+    Matches->AddChildToVerticalBox(PlayEmptyTable(Tree, RosterColumns, TEXT("Select a match to see its assigned players.")));
 
     UVerticalBox* Setup = AddColumn(1.f, 0.f);
     AddHeading(Setup, TEXT("Player name"), 15.f);
@@ -674,8 +669,20 @@ void URecoveredFrontEndWidget::ShowPage(int32 Page)
     const bool bDialog = ActivePage == 2 || ActivePage == 6;
     MenuSlot->SetAnchors(bHome ? FAnchors(.036f, .057f, .291f, .865f)
         : FAnchors(.018f, .057f, .174f, .865f));
-    SectionSlot->SetAnchors(bDialog ? FAnchors(.285f, .06f, .735f, .89f)
-        : FAnchors(.185f, .043f, .974f, .88f));
+    FAnchors SectionBounds(.185f, .043f, .974f, .88f);
+    if (bDialog)
+    {
+        SectionBounds = FAnchors(.285f, .06f, .735f, .89f);
+    }
+    else if (ActivePage == 1)
+    {
+        SectionBounds.Maximum.X = .41f;
+    }
+    else if (ActivePage == 4 || ActivePage == 5)
+    {
+        SectionBounds.Maximum.X = .85f;
+    }
+    SectionSlot->SetAnchors(SectionBounds);
     SectionDashboard->SetVisibility(!bHome && !bPlay ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     PlayDashboard->SetVisibility(bPlay ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     SectionDashboard->ScrollToStart();
@@ -768,7 +775,7 @@ void URecoveredFrontEndWidget::RefreshPage()
     case 1:
     {
         UBorder* ControlsSurface = PlaySurface(Tree, PlayPanelColor.CopyWithNewOpacity(.86f),
-            FMargin(17.f, 12.f, 17.f, 6.f));
+            FMargin(17.f, 12.f, 17.f, 9.f));
         PageContent->AddChildToVerticalBox(ControlsSurface);
         Body = Tree.ConstructWidget<UVerticalBox>();
         ControlsSurface->SetContent(Body);
@@ -794,39 +801,30 @@ void URecoveredFrontEndWidget::RefreshPage()
         Item(Pickers, Class);
         if (bArmorWeapons)
         {
-            Item(Pickers, StarterCombo(Tree, TEXT("Starting weapon")));
-            Item(Pickers, StarterCombo(Tree, TEXT("View")));
-            Item(Pickers, StarterCombo(Tree, TEXT("Variant / skin")));
+            Item(Pickers, StarterCombo(Tree, TEXT("Starting weapon")), true);
+            UHorizontalBox* SkinPickers = Row();
+            Item(SkinPickers, StarterCombo(Tree, TEXT("View")), true);
+            Item(SkinPickers, StarterCombo(Tree, TEXT("Variant / skin")), true);
         }
         else
         {
-            Item(Pickers, StarterCombo(Tree, TEXT("Saved suit")));
+            Item(Pickers, StarterCombo(Tree, TEXT("Saved suit")), true);
         }
 
-        Body = PageContent;
-        USizeBox* Preview = Tree.ConstructWidget<USizeBox>();
-        Preview->SetHeightOverride(318.f);
-        UBorder* PreviewBorder = PlaySurface(Tree, TableSurface.CopyWithNewOpacity(.12f), FMargin(13.f));
-        PreviewBorder->SetVerticalAlignment(VAlign_Bottom);
-        ArmorSelectionValue = PlayLabel(Tree, TEXT(""), 18.f, true);
-        AddTextShadow(*ArmorSelectionValue);
-        PreviewBorder->SetContent(ArmorSelectionValue);
-        Preview->SetContent(PreviewBorder);
-        Body->AddChildToVerticalBox(Preview)->SetPadding(FMargin(0.f, 4.f, 0.f, 6.f));
+        ArmorSelectionValue = Text(TEXT(""), true);
         RefreshArmorSelection();
-        UBorder* Footer = PlaySurface(Tree, PlayPanelColor.CopyWithNewOpacity(.90f),
-            FMargin(17.f, 8.f, 17.f, 5.f));
-        PageContent->AddChildToVerticalBox(Footer);
-        Body = Tree.ConstructWidget<UVerticalBox>();
-        Footer->SetContent(Body);
+        Rule();
         UHorizontalBox* Controls = Row();
         if (bArmorWeapons)
         {
             Item(Controls, StarterCombo(Tree, TEXT("Equip slot")));
             Item(Controls, StarterAction(Tree, TEXT("Save skin"), true));
-            Item(Controls, StarterAction(Tree, TEXT("Set starting weapon")));
-            Item(Controls, StarterAction(Tree, TEXT("Clear choices")));
-            Item(Row(), StarterAction(Tree, TEXT("Open weapon library…")));
+            UWrapBox* WeaponActions = Tree.ConstructWidget<UWrapBox>();
+            WeaponActions->SetInnerSlotPadding(FVector2D(9.f, 6.f));
+            Body->AddChildToVerticalBox(WeaponActions)->SetPadding(FMargin(0.f, 0.f, 0.f, 7.f));
+            WeaponActions->AddChildToWrapBox(StarterAction(Tree, TEXT("Set starting weapon")));
+            WeaponActions->AddChildToWrapBox(StarterAction(Tree, TEXT("Clear choices")));
+            WeaponActions->AddChildToWrapBox(StarterAction(Tree, TEXT("Open weapon library…")));
         }
         else
         {
@@ -870,10 +868,10 @@ void URecoveredFrontEndWidget::RefreshPage()
         const FPlayColumn Rankings[] = {{TEXT("Rank"), .65f}, {TEXT("Player"), 1.6f}, {TEXT("\u03bc"), .55f},
             {TEXT("W\u2013L\u2013D"), .95f}, {TEXT("Kills"), .65f}, {TEXT("Deaths"), .75f}, {TEXT("Assists"), .75f},
             {TEXT("Captures"), .95f}, {TEXT("Returns"), .85f}, {TEXT("Grabs"), .70f}, {TEXT("Flag time"), .90f}};
-        Body->AddChildToVerticalBox(PlayEmptyTable(Tree, Rankings, 170.f, TEXT("Ranked results unavailable")));
+        Body->AddChildToVerticalBox(PlayEmptyTable(Tree, Rankings, TEXT("Ranked results unavailable"), 64.f));
         Offline();
         const FPlayColumn Career[] = {{TEXT("Statistic"), 2.f}, {TEXT("Career total"), 1.f}};
-        Body->AddChildToVerticalBox(PlayEmptyTable(Tree, Career, 135.f));
+        Body->AddChildToVerticalBox(PlayEmptyTable(Tree, Career, TEXT("Career totals unavailable")));
         break;
     }
     case 4:
@@ -881,7 +879,7 @@ void URecoveredFrontEndWidget::RefreshPage()
         Header(TEXT("Maps"));
         const FPlayColumn Columns[] = {{TEXT("Map"), 2.2f}, {TEXT("Game"), .85f}, {TEXT("Size"), .75f},
             {TEXT("Version"), .9f}, {TEXT("Local status"), 1.5f}};
-        Body->AddChildToVerticalBox(PlayEmptyTable(Tree, Columns, 270.f, TEXT("Map catalog unavailable")));
+        Body->AddChildToVerticalBox(PlayEmptyTable(Tree, Columns, TEXT("Map catalog unavailable"), 64.f));
         UHorizontalBox* Actions = Row();
         Item(Actions, StarterAction(Tree, TEXT("Download selected"), true));
         Item(Actions, StarterAction(Tree, TEXT("Remove download")));
@@ -897,8 +895,8 @@ void URecoveredFrontEndWidget::RefreshPage()
         UHorizontalBox* Teams = Row();
         const FPlayColumn TeamA[] = {{TEXT("Team A"), 1.f}};
         const FPlayColumn TeamB[] = {{TEXT("Team B"), 1.f}};
-        Item(Teams, PlayEmptyTable(Tree, TeamA, 117.f), true);
-        Item(Teams, PlayEmptyTable(Tree, TeamB, 117.f), true);
+        Item(Teams, PlayEmptyTable(Tree, TeamA), true);
+        Item(Teams, PlayEmptyTable(Tree, TeamB), true);
         UHorizontalBox* Actions = Row();
         Item(Actions, StarterAction(Tree, TEXT("Auto Balance"), true));
         Item(Actions, StarterAction(Tree, TEXT("Join A")));
@@ -914,10 +912,12 @@ void URecoveredFrontEndWidget::RefreshPage()
         HostActionButton = StarterAction(Tree, TEXT("Host local CTF"), false, true);
         HostActionButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::HandleHostClicked);
         Item(LocalActions, HostActionButton);
-        JoinAddress = AddHostAddress(&Tree, Body);
+        UHorizontalBox* Join = Row();
+        JoinAddress = MakeHostAddress(&Tree);
+        Item(Join, JoinAddress, true);
         JoinActionButton = StarterAction(Tree, TEXT("Join local host"), false, true);
         JoinActionButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::HandleJoinClicked);
-        Item(Row(), JoinActionButton);
+        Item(Join, JoinActionButton);
         break;
     }
     case 6:
@@ -940,19 +940,24 @@ void URecoveredFrontEndWidget::RefreshPage()
         UHorizontalBox* Game = Row();
         Item(Game, StarterAction(Tree, TEXT("Import settings from retail"), true));
         Item(Game, StarterAction(Tree, TEXT("Projectile inheritance")));
-        Text(TEXT("Flag marker size"), true);
-        Item(Row(), StarterCombo(Tree, TEXT("Managed in Starter")));
+        UHorizontalBox* FlagMarker = Row();
+        Item(FlagMarker, PlayLabel(Tree, TEXT("Flag marker size"), 17.f, true));
+        Item(FlagMarker, StarterCombo(Tree, TEXT("Managed in Starter")));
         Rule();
         Text(TEXT("Proximity voice"), true);
         UHorizontalBox* Voice = Row();
         Item(Voice, StarterAction(Tree, TEXT("Enable proximity voice")));
         Item(Voice, StarterAction(Tree, TEXT("Change binding")));
         Text(TEXT("Display mode"), true);
-        PageValue = Text(*DisplayModeText(GetDisplayMode()).ToString());
-        UHorizontalBox* Footer = Row();
+        UHorizontalBox* Display = Row();
+        PageValue = PlayLabel(Tree, *DisplayModeText(GetDisplayMode()).ToString(), 15.f);
+        PageValue->SetColorAndOpacity(PlayMuted);
+        Item(Display, PageValue);
         UButton* Fullscreen = StarterAction(Tree, TEXT("Toggle fullscreen"), true, true);
         Fullscreen->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ToggleFullscreenClicked);
-        Item(Footer, Fullscreen);
+        Item(Display, Fullscreen);
+        Rule();
+        UHorizontalBox* Footer = Row();
         UButton* About = StarterAction(Tree, TEXT("About this launcher"), false, true);
         About->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ShowAboutClicked);
         Item(Footer, About);
