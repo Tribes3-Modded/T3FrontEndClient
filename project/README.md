@@ -15,4 +15,4 @@ Milestone IDs are **shared with T3BackEndServer**, so a milestone such as M6 (lo
 | [M8](milestones/M8-hosting-and-environments.md) | Self-hosting, local play and environments (client side) |
 | [M9](milestones/M9-bot-training.md) | Bots and training tools |
 
-Use `python tools/project_milestones.py list` for status and counts, and `python tools/project_milestones.py audit` to compare with GitHub.
+Use `python tools/project_milestones.py list` for status and counts, `python tools/project_milestones.py audit` to compare with GitHub, and `python tools/project_milestones.py sync-github` after every change to a milestone file so the [GitHub milestones](https://github.com/Tribes3-Modded/T3FrontEndClient/milestones) match.
