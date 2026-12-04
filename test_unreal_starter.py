@@ -36,6 +36,8 @@ class UnrealStarter(unittest.TestCase):
     def run_menu(self, command, cwd, env, artifact):
         self.assertEqual(command[0], str(self.root / MENU_EXECUTABLE))
         self.assertEqual(cwd, self.root / 'Menu')
+        self.assertIn('-fullscreen', command)
+        self.assertFalse(any(arg.startswith(('-windowed', '-ResX=', '-ResY=')) for arg in command))
         self.assertIn(f'-PhoenixStarterHandoff={artifact / "starter-handoff.txt"}', command)
         artifact.mkdir()
         if self.signal is not None:

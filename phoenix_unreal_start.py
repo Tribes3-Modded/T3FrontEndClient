@@ -47,7 +47,7 @@ def close_starter_after_menu(root, *, run=run_menu):
         handoff = artifact / 'starter-handoff.txt'
         command = [
             str(executable), f'{LOBBY}?game={MODE}', '-PhoenixFrontEnd', '-NoSplash', '-NoSound',
-            '-windowed', '-ResX=1440', '-ResY=810', '-dx11', '-NoVSync',
+            '-fullscreen', '-dx11', '-NoVSync',
             f'-ABSLOG={artifact / "Unreal.log"}', f'-PhoenixStarterHandoff={handoff}', '-stdout',
         ]
         result = run(command, root / 'Menu', dict(os.environ), artifact)
