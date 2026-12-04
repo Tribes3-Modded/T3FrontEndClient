@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import community_maps  # noqa: E402
 from release_contract import CHANNELS, RELEASE_FILE, release_file, release_tag, version_key  # noqa: E402
-from release_installs import INSTALL_CHANNEL, INSTALL_RECORD  # noqa: E402
+from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
+from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
 from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
 
@@ -53,7 +55,10 @@ ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Windows.zip', 'test': 'Phoenix-Risi
 LAUNCHER = 'Phoenix Rising.exe'
 STORE_ID = 'windows-starter'
 FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
-EXCLUDED = ('content/', '.starter-update/', '__pycache__/')
+EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/')
+MENU_ONLY = {'phoenix_unreal_start.py', 'native_resource_gate.py'}
+MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
+MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
 SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
 ICONS = ('client', 'server', 'editor', 'folder')
 # Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
@@ -128,9 +133,39 @@ def read_base(path, expected_sha):
                 client[name[len(CLIENT):]] = bundle.read(member)
             else:
                 top[name] = bundle.read(member)
-    if OPENER not in top or 'package-manifest.json' not in client or 'python/pythonw.exe' not in client:
-        raise ReleaseError(f'The base must be a Windows Direct Starter: {OPENER} and Client Files/ with Python.')
+    if not {OPENER, RELEASE_OPENER}.intersection(top) or not {'package-manifest.json', 'python/pythonw.exe'} <= client.keys():
+        raise ReleaseError('The base must be a Windows Direct Starter with a launch BAT and Client Files/ with Python.')
     return top, client
+
+
+def file_sha256(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def read_unreal_menu(path, expected_sha):
+    """Take only the cooked menu from a pinned Windows playtest ZIP, never its launcher or profiles."""
+    if file_sha256(path) != expected_sha:
+        raise ReleaseError('The Unreal playtest ZIP does not match its pinned SHA-256.')
+    files, seen = {}, set()
+    with zipfile.ZipFile(path) as package:
+        for member in package.infolist():
+            if member.is_dir() or not member.filename.casefold().startswith('menu/'):
+                continue
+            name = safe(member.filename)
+            part = PurePosixPath(name)
+            mode = stat.S_IFMT(member.external_attr >> 16)
+            if (part.parts[0] != 'Menu' or part.suffix.lower() not in MENU_SUFFIXES
+                    or not safe_path(name) or mode not in (0, stat.S_IFREG) or not 0 < member.file_size <= MAX_FILE
+                    or any(p.casefold() in {'saved', 'logs', 'crypto.json',
+                                           'client-settings.json', 'connection.json', 'player-identity.json'}
+                           for p in part.parts[1:]) or name.casefold() in seen):
+                raise ReleaseError(f'Unexpected Unreal menu member: {name}')
+            seen.add(name.casefold())
+            files[name] = package.read(member)
+    if not MENU_FILES <= files.keys():
+        raise ReleaseError('The playtest ZIP is missing the Windows menu executable or cooked PAK.')
+    return files
 
 
 def retail_maps_only(manifest):
@@ -177,11 +212,12 @@ def server_group_list(repo, sha, channel, *, branch_check=True):
     return raw
 
 
-def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group):
+def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group, *, unreal_menu=None):
     """{Client Files path: bytes} for the release, and a report of where each file came from."""
     tag = release_tag(channel, version)
     files = {name: raw for name, raw in base_client.items()
-             if not name.startswith(EXCLUDED) and PurePosixPath(name).name not in SECRETS
+             if not name.casefold().startswith(EXCLUDED) and name.casefold() not in MENU_ONLY
+             and PurePosixPath(name).name not in SECRETS
              and not any(part.startswith('.') for part in PurePosixPath(name).parts)}
     report = {'dropped': len(base_client) - len(files), 'added': sum(name not in files for name in RELEASE_FILES)}
     for name in sorted(UPDATE_CHANNELS[DIRECT_CHANNEL][1]):
@@ -191,6 +227,15 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
         files[name] = (ROOT / source).read_bytes()
     group_raw, group_sha = server_group
     files[SERVER_GROUP] = group_raw
+    menu_sha = None
+    if unreal_menu is not None:
+        if channel != 'test':
+            raise ReleaseError('The Unreal front end is enabled for Windows test releases only.')
+        archive, menu_sha = unreal_menu
+        files.update(read_unreal_menu(archive, menu_sha))
+        files['phoenix_unreal_start.py'] = (ROOT / 'phoenix_unreal_start.py').read_bytes()
+        files['native_resource_gate.py'] = (ROOT / 'native_resource_gate.py').read_bytes()
+        files['owned_native_session.py'] = (ROOT / 'owned_native_session.py').read_bytes()
     for name, raw in files.items():
         if name.endswith(('.py', '.pyw')):
             compile(raw, name, 'exec')
@@ -198,6 +243,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
     files['SOURCE-INFO.json'] = (json.dumps({'format': 2, 'release': tag, 'source_commits': {'frontend': source_sha},
                                              'server_group': {'repository': SERVER_GROUP_REPOSITORY, 'commit': group_sha},
                                              'base_archive_sha256': base_sha,
+                                             **({'unreal_menu_archive_sha256': menu_sha} if menu_sha else {}),
                                              'frozen_inputs': 'python/, runtime/ and licenses/ from the base'},
                                             indent=2) + '\n').encode()
     manifest = json.loads(base_client['package-manifest.json'])
@@ -240,7 +286,8 @@ def write_zip(path, members):
             bundle.writestr(info, members[name])
 
 
-def build(base, base_sha, channel, version, source_sha, store, output, server_group, *, now=None, launcher=None):
+def build(base, base_sha, channel, version, source_sha, store, output, server_group, *, now=None, launcher=None,
+          unreal_menu=None):
     """server_group: (list bytes, T3ServerGroup commit) from server_group_list.
     launcher: a function returning the icon launcher EXE (compile_launcher), or None to ship without it.
     An unsigned new EXE trips antivirus on players' PCs, so releases leave it out until it can be signed."""
@@ -251,7 +298,7 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     top, client = read_base(base, base_sha)
-    files, report = compose(top, client, channel, version, source_sha, base_sha, server_group)
+    files, report = compose(top, client, channel, version, source_sha, base_sha, server_group, unreal_menu=unreal_menu)
     tree = output / 'client'
     for name, raw in files.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +321,7 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
         members[LAUNCHER] = exe
     archive = output / ARCHIVE[channel]  # root: only the opener; everything else in Client Files/
     write_zip(archive, members)
-    sums = ''.join(f'{sha256((output / name).read_bytes())}  {name}\n'
+    sums = ''.join(f'{file_sha256(output / name)}  {name}\n'
                    for name in (archive.name, INSTALL_RECORD, 'client-manifest.json'))
     # Bytes with \n endings: text mode on Windows writes \r\n, which Linux sha256sum -c can't read
     # (T3BackEndServer#216).
@@ -297,10 +344,20 @@ def main(argv=None):
     parser.add_argument('--server-group-sha', required=True, help='the T3ServerGroup commit to take the list from')
     parser.add_argument('--launcher-exe', action='store_true',
                         help='also compile the icon launcher EXE (unsigned: antivirus may flag it)')
+    parser.add_argument('--unreal-menu-archive', type=Path,
+                        default=os.environ.get('PHOENIX_STARTER_UNREAL_ARCHIVE'),
+                        help='approved Windows Unreal playtest ZIP for the test release')
+    parser.add_argument('--unreal-menu-sha256', default=os.environ.get('PHOENIX_STARTER_UNREAL_SHA256'),
+                        help='SHA-256 of that exact playtest ZIP')
     args = parser.parse_args(argv)
+    if bool(args.unreal_menu_archive) != bool(args.unreal_menu_sha256):
+        parser.error('Supply both the Unreal playtest ZIP and its SHA-256.')
+    if args.unreal_menu_archive and args.channel != 'test':
+        parser.error('The Unreal playtest ZIP can only be included in a Windows test release.')
+    unreal_menu = (args.unreal_menu_archive, args.unreal_menu_sha256.lower()) if args.unreal_menu_archive else None
     group = (server_group_list(args.server_group_repo, args.server_group_sha, args.channel), args.server_group_sha)
     report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
-                   group, launcher=compile_launcher if args.launcher_exe else None)
+                   group, launcher=compile_launcher if args.launcher_exe else None, unreal_menu=unreal_menu)
     print(json.dumps(report, indent=1))
 
 

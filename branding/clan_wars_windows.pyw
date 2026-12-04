@@ -18,6 +18,10 @@ try:
         sys.stdout = sys.stderr = stream
         try:
             def launch(on_ready):
+                if (root / 'phoenix_unreal_start.py').is_file():
+                    from phoenix_unreal_start import close_starter_after_menu
+                    if close_starter_after_menu(root):
+                        return
                 from clan_wars import launch as start
                 start(root, on_ready=on_ready)
             try:  # T3BackEndServer#190: versioned releases side by side
