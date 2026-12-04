@@ -30,6 +30,9 @@ SHA = re.compile('[0-9a-f]{64}')
 COOKED_PATH = re.compile(
     r'content/(?:Maps/)?Community/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:umap|uasset|uexp|ubulk|uptnl)')
 RESERVED = re.compile(r'CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]', re.I)
+# A map's source game as the Starter shows it: T1, T2, T3, TA, TV, Community or any later short tag. Any tag of
+# letters and numbers is accepted, so a new game never makes older Starters reject the whole map list.
+GAME_TAG = re.compile(r'[A-Za-z0-9]{1,12}')
 
 
 def encode(value):
@@ -169,7 +172,8 @@ def session_index(value):
         if (not isinstance(row, dict) or not fields <= row.keys() <= fields | {'hasMinimap'}
                 or 'hasMinimap' in row and not isinstance(row['hasMinimap'], bool)
                 or not valid_id(row['id']) or row['id'].casefold() in result
-                or not valid_label(row['label']) or row['gameTag'] not in ('T1', 'T2', 'T3', 'Community')
+                or not valid_label(row['label'])
+                or not isinstance(row['gameTag'], str) or not GAME_TAG.fullmatch(row['gameTag'])
                 or type(row['bytes']) is not int or not 0 <= row['bytes'] <= MAX_TOTAL + 256 * 1024 + MINIMAP_MAX_IMAGE
                 or type(row['fileCount']) is not int or not 0 <= row['fileCount'] <= MAX_PACKAGE_FILES + 2
                 or not valid_sha(row['contentHash']) or not valid_sha(row['manifestHash'])
