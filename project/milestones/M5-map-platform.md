@@ -22,7 +22,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
-- [ ] #152 Resolve Environmental and Music packs independently with retail fallback
+- [x] #152 Resolve Environmental and Music packs independently with retail fallback
 - [ ] #184 Retire stale Starter map-cache downloads while preserving local files and active sessions
 - [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
 - [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
@@ -60,3 +60,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-03: #244 on dev/aoakeley: a slow or cut-off store download is retried and resumes with a Range request; only a refused/missing store or 7 empty tries in a row count as a miss. Unit tests pass; not yet tested with many clients or shipped in a Starter.
 - 2026-12-03: Starter join re-reads the server map catalog once when a match uses a map added after the Starter connected (atl1, Dec 4: 'did not provide a valid map version' until restart). community_transport.py mirrored to the backend with the shared contract hash. Client and backend suites pass; not yet released.
 - 2026-12-04: dev/aoakeley: the map list accepts any short game tag (TA, TV and later games), so a new tag from a host no longer makes the Starter reject every map. Must release before the host sends TA/TV. Unit and paired source checks pass; not yet seen in a Starter.
+- 2026-12-04: #152 verified in game: Quagmire T2 v004 (DraftT2047) on GameServer01 plays the T2 splashes from the store-downloaded T2-ENV pack (#210, #211; test only, reaches Stable with the next promotion). #86 stays open until armor and exit differences are confirmed.
