@@ -2,7 +2,7 @@
 
 This experimental source overlay contains the in-engine Phoenix lobby UI, the native screenshot routes, and the authored Blender Play art. It preserves Starter's Play, Maps, About, Public CTF, Stats, Armor, and Settings layout. The live Rollercoaster backdrop, armor lineup, and weapon finishes come from the separately provisioned preview project.
 
-Starter handles community server selection, matchmaking, lobby codes, ranked data, map downloads, and account settings. This preview supports local CTF and visualization. The Starter builders and update feeds do not consume this directory.
+Starter handles community server selection, matchmaking, lobby codes, ranked data, map downloads, and account settings. This preview supports local CTF and visualization. The Windows test release can include the separately cooked menu using the packaging flow below.
 
 ## Run an existing preview locally
 
@@ -20,3 +20,9 @@ The runner prints the saved evidence path under the isolated project's `Saved/Ph
 Download and verify the Windows Dev Starter ZIP for the test release. Extract it to a separate folder. Run the preview with `--test-starter <path-to-extracted-Client-Files>` alongside `--project`, `--engine`, and `--backend`. The runner checks the test channel, the packaged GameServer01 entry, and the local Starter runtime before opening the preview.
 
 Open **Play** and choose **Connect in Dev Starter**. The Unreal preview closes before the extracted Starter opens and uses its normal test-channel login with GameServer01 preferred. Create or join your match in Starter. It handles device sign-in, the host's release check, map preparation and retail gameplay. Relaunch the preview to return to the Unreal menu.
+
+## Package as the Windows Dev Starter opening screen
+
+Build the versioned Windows test release with a verified portable playtest ZIP and its SHA-256. Pass `--unreal-menu-archive <zip> --unreal-menu-sha256 <sha256>` to `tools/build_client_release.py`. For the paired release orchestrator, set `PHOENIX_STARTER_UNREAL_ARCHIVE` and `PHOENIX_STARTER_UNREAL_SHA256` in the test build environment. The builder copies the cooked `Menu/` tree and records its archive hash in release provenance. The versioned release supplies its own Dev Starter files and server list.
+
+In that release, **Start Phoenix Rising.bat** and the usual Starter shortcut open Unreal first. **Play → Connect in Dev Starter** opens the desktop lobby for GameServer01 once the Unreal process exits. Closing Unreal closes the launcher. Use `Start Phoenix Rising.bat --classic` for direct desktop access. A failed Unreal start also opens the desktop lobby. Versioned reconnects go straight to the desktop lobby.

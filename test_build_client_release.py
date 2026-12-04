@@ -212,6 +212,44 @@ else:
         self.assertTrue((self.top / 'stable' / 'Phoenix-Rising-Starter-Windows.zip').is_file())
         self.assertEqual(stable['tag'], 'v2026.12.01.001')
 
+    def test_test_release_uses_the_pinned_cooked_menu_in_the_ordinary_zip(self):
+        menu = self.top / 'playtest.zip'
+        with zipfile.ZipFile(menu, 'w') as archive:
+            for name in bcr.MENU_FILES:
+                archive.writestr(name, b'cooked payload')
+            archive.writestr('Dev Starter/Client Files/clan_wars_windows.pyw', b'stale starter')
+            archive.writestr('support/launch_playtest.py', b'not part of the menu')
+        digest = bcr.file_sha256(menu)
+        self.build(unreal_menu=(menu, digest))
+        out = self.top / 'out'
+        rows = {row['path']: row for row in json.loads((out / 'client-manifest.json').read_bytes())['files']}
+        with zipfile.ZipFile(out / bcr.ARCHIVE['test']) as archive:
+            names = set(archive.namelist())
+            self.assertIn(b'PHOENIX_STARTER_CLASSIC=1', archive.read('Start Phoenix Rising.bat'))
+            launch_files = {'phoenix_unreal_start.py', 'owned_native_session.py', 'native_resource_gate.py'}
+            for name in bcr.MENU_FILES | launch_files:
+                self.assertEqual(rows[name]['sha256'], bcr.sha256(archive.read('Client Files/' + name)))
+            self.assertNotIn('Client Files/support/launch_playtest.py', names)
+            self.assertIn(b'close_starter_after_menu', archive.read('Client Files/clan_wars_windows.pyw'))
+        info = json.loads((out / 'client/SOURCE-INFO.json').read_bytes())
+        self.assertEqual(info['unreal_menu_archive_sha256'], digest)
+        with self.assertRaises(bcr.ReleaseError):
+            self.build(output='bad-menu-hash', unreal_menu=(menu, '0' * 64))
+        with self.assertRaises(bcr.ReleaseError):
+            bcr.build(self.base, self.sha, 'stable', '2026.12.04.007', 'a' * 40, 'https://store.example',
+                      self.top / 'bad-stable', self.group, unreal_menu=(menu, digest))
+
+    def test_versioned_base_can_drop_an_older_menu(self):
+        original = base_zip({'Menu/retired.dll': b'old', 'phoenix_unreal_start.py': b'old'})
+        with zipfile.ZipFile(io.BytesIO(original)) as old, zipfile.ZipFile(self.base, 'w') as new:
+            for name in old.namelist():
+                new.writestr(bcr.RELEASE_OPENER if name == bcr.OPENER else name, old.read(name))
+        self.sha = bcr.file_sha256(self.base)
+        self.build()
+        with zipfile.ZipFile(self.top / 'out' / bcr.ARCHIVE['test']) as archive:
+            self.assertNotIn('Client Files/Menu/retired.dll', archive.namelist())
+            self.assertNotIn('Client Files/phoenix_unreal_start.py', archive.namelist())
+
     def test_record_and_manifest_install_with_the_release_installer(self):
         self.build()
         out = self.top / 'out'
