@@ -213,6 +213,38 @@ class Switching(unittest.TestCase):
         self.assertEqual(self.switch('stable'), self.base.resolve())
         self.assertEqual(self.calls, [])
 
+    def test_damaged_newest_offline_uses_the_newest_intact_same_channel_release(self):
+        self.add_release('test-v2026.11.30.012')
+        previous = self.add_release(BETA_TAG)
+        newest = self.add_release(NEWER_BETA)
+        (newest / 'package-manifest.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(self.switch('test'), previous)
+        self.assertEqual(ri.chosen_install(self.base), previous)
+        self.assertEqual(ri.selected_channel(self.base), 'test')
+        self.assertEqual(self.calls, [])
+
+    def test_failed_repair_uses_an_older_intact_install(self):
+        previous = self.add_release(BETA_TAG)
+        newest = self.add_release(NEWER_BETA)
+        (newest / 'package-manifest.json').write_text('{}', encoding='utf-8')
+        available = listing((NEWER_BETA, True, False))
+
+        def failed_repair(root, needed, *, progress=None):
+            self.calls.append(needed)
+            raise ri.InstallError('Store unavailable.')
+
+        folder = rc.switch(self.base, 'test', listing=lambda: available, switch_release=failed_repair)
+        self.assertEqual(folder, previous)
+        self.assertEqual(ri.chosen_install(self.base), previous)
+        self.assertEqual(self.calls, [NEWER_BETA])
+
+    def test_a_usable_newer_install_survives_an_older_release_listing(self):
+        newer = self.add_release(NEWER_BETA)
+        self.add_release(BETA_TAG)
+        self.assertEqual(self.switch('test', listing((BETA_TAG, True, False))), newer)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(ri.chosen_install(self.base), newer)
+
     def test_no_beta_and_no_github_changes_nothing(self):
         ri.select(self.base, None, channel='stable')
         for releases in (None, listing((STABLE_TAG, False, False))):
@@ -288,13 +320,13 @@ class ServerOffers(unittest.TestCase):
     def test_a_stable_server_never_flips_a_beta_starter(self):
         app = self.offer('test', {'channel': 'stable', 'version': '2026.12.02.002', 'client': STABLE_TAG})
         self.assertIsNone(app.release_needed)
-        app.root.after.assert_not_called()
+        app.schedule_ui.assert_not_called()
         self.assertIn('This server is on Stable; this Starter is on Beta.', app.status.set.call_args.args[0])
 
     def test_a_newer_beta_server_is_still_offered_to_a_beta_starter(self):
         app = self.offer('test', {'channel': 'test', 'version': '2026.12.03.001', 'client': NEWER_BETA})
         self.assertEqual(app.release_needed, NEWER_BETA)
-        app.root.after.assert_called_once()
+        app.schedule_ui.assert_called_once()
 
 
 class ReleaseChannelSetting(unittest.TestCase):
@@ -331,6 +363,8 @@ class ReleaseChannelSetting(unittest.TestCase):
         app = Mock(room=None, controls_busy=False, game_status='idle', closing=False)
         app.label = lambda *args, **kwargs: Desktop.label(app, *args, **kwargs)
         app.button = lambda *args, **kwargs: Desktop.button(app, *args, **kwargs)
+        app.install_release_channel = Desktop.install_release_channel.__get__(app)
+        app.installed_release_versions = Desktop.installed_release_versions.__get__(app)
         app.start_release_switch = Mock(return_value=True)
         return Desktop, app
 

@@ -109,6 +109,10 @@ def validate_group(data, *, local_test=False):
     validate_endpoint(data,local_test=local_test)
     return data
 
+class InviteRegistryUnavailable(ValueError):
+    """A temporary failure to read the device registry."""
+
+
 class InviteStore:
     def __init__(self,path):
         self.path=pathlib.Path(path);self.lock=threading.RLock();self.last_read=0;self.records=[]
@@ -170,11 +174,19 @@ class InviteStore:
             write_json(self.path,{'format':1,'players':updated})
             self.reload(force=True)
 
-    def active(self,identity):
+    def admission_status(self, identity):
+        """Return None during a transient read outage. None never authorizes access."""
         try:
-            self.reload()
-            with self.lock:return self.by_id.get(identity,{}).get('enabled',False)
-        except Exception:return False
+            with self.lock:
+                self.reload()
+                return self.by_id.get(identity, {}).get('enabled', False)
+        except (PermissionError, BlockingIOError, InterruptedError):
+            return None
+        except Exception:
+            return False
+
+    def active(self, identity):
+        return self.admission_status(identity) is True
 
     def authenticate(self,token):
         if not isinstance(token,str) or not 32<=len(token)<=128:raise ValueError('An invitation is required.')
@@ -186,7 +198,11 @@ class InviteStore:
 
     def peer(self,identity):
         from tailnet_identity import Peer
-        if not self.active(identity):raise ValueError('Invitation is revoked.')
+        status = self.admission_status(identity)
+        if status is None:
+            raise InviteRegistryUnavailable('The invitation registry is temporarily unavailable.')
+        if not status:
+            raise ValueError('Invitation is revoked.')
         return Peer(self.address(identity),'direct-device-'+str(identity),identity)
 
     def resolve(self,address):
@@ -296,7 +312,11 @@ class UdpServer:
     def prune(self):
         with self.lock:
             for identity,r in list(self.grants.items()):
-                if r['deadline']<=self.clock() or not self.permitted(r['match'],r['peer']):
+                expired = r['deadline'] <= self.clock()
+                # An unreadable registry blocks forwarding and new grants. Keep the
+                # socket until the next check distinguishes an outage from revocation.
+                decision = False if expired else self.permitted(r['match'], r['peer'])
+                if decision is not None and not decision:
                     r['socket'].close();del self.grants[identity];self.identities.pop((r['match'],r['peer']),None)
 
     def run(self):

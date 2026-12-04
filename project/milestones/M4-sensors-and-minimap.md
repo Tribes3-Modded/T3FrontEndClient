@@ -19,6 +19,7 @@ The client radar and minimap show what the host's sensors and power state allow.
 - [ ] #34 Minimap flag icons at home, while carried, and after a drop
 - [ ] #52 Duplicate minimap flags and stale player chevron colors during a match
 - [ ] #63 Team radar goes offline on the client while a backup sensor still works
+- [ ] #205 Give enemy pings aim tolerance while respecting cover
 
 ## Progress log
 
@@ -33,3 +34,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-11-29: Tracking only, no change: earlier M4 commits on dev/aoakeley reached test through squash merges (#155, #158); merging PR #161 with a merge commit makes them part of test's history so this stops recurring.
 - 2026-12-01: Tribes3-Modded/Tribes3MapTool#57: retry the native turret minimap binding on an empty converted T2 layer after the declared turrets on both teams replicate. The fixture reproduced missing icons when actors or team IDs arrived late. Retail and already-populated layers retain their original handling. A rendered match still needs to confirm icons and team colors.
 - 2026-12-01: Refreshed Tribes3-Modded/T3BackEndServer#244 against Starter test 0f65e77 after the converted-map turret fix merged. The stock Katabatic radar fixture reproduced an empty sensor layer before the fix. The native binder now runs once after the visible map and both sensor teams are ready, preserving stock range, power and populated layers. Forty focused tests, the 507-test Starter suite with 17 skips and 19 shared contracts passed. Rendered retail Katabatic verification is pending.
+- 2026-12-02: Issue #205 widens the stock enemy-ping radius for the active local pawn from 150 to 260 cm. In the isolated Katabatic match the native targeting path missed a visible target at a 210 cm offset at stock radius, tagged that offset with the wider radius, and selected the closer-to-crosshair enemy from two visible targets. Range and visibility settings are unchanged. After the Katabatic match countdown and collision registration, stock and widened center trials emitted a location ping with the collider in place and did not tag the enemy. The widened edge emitted no enemy tag behind cover in two replays and tagged the same opponent when clear. On Starter test 2481d6e, source checks passed across 19 shared contracts and 614 tests ran with 18 skips. GameServer01 Dev Starter multiplayer verification is pending.

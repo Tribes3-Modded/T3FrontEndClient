@@ -393,8 +393,9 @@ local function spatial_audio(valid,report,load)
         end
         local volume=gain*range_gain*(1+volume_jitter*(2*math.random()-1))
         local pitch=math.max(0.1,math.min(4,base_pitch*(1+pitch_jitter*(2*math.random()-1))))
+        local start_time=tier=='exit' and spec and spec.start_time or 0
         local ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,context,sound,location,rotation,
-                                 volume,pitch,0,attenuation,concurrency,true)
+                                 volume,pitch,start_time,attenuation,concurrency,true)
         if not ok then report('LIQUID_AUDIO_ERROR|'..tostring(component)) end
         return ok and valid(component)
     end

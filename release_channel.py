@@ -133,6 +133,8 @@ def chosen(root):
     running = current(root)
     if running is None:
         return None
+    if (Path(root) / 'linux-support.json').is_file():
+        return running  # Linux's selected release determines its active channel.
     from release_installs import selected_channel
     try:
         return selected_channel(root) or running
@@ -155,18 +157,23 @@ def follows(root, needed):
     return channel is None or release_channel_of(needed) == channel
 
 
-def installed_releases(root):
-    """{channel: (tag, folder)}: the newest installed release of each channel, the base install included."""
+def _installed_candidates(root):
     from release_installs import base_folder, installed
-    found = {}
+    candidates = []
     try:
-        candidates = dict(installed(root))
+        candidates.extend(installed(root).items())
         base = base_folder(root)
         release = read_release_file((base / RELEASE_FILE).read_bytes())
-        candidates.setdefault(release['client'], base)
+        candidates.append((release['client'], base))
     except (OSError, ValueError, RuntimeError):
         pass
-    for tag, folder in candidates.items():
+    return candidates
+
+
+def installed_releases(root):
+    """{channel: (tag, folder)}: the newest installed release of each channel, the base install included."""
+    found = {}
+    for tag, folder in _installed_candidates(root):
         parsed = parse_tag(tag)
         if parsed is None:
             continue
@@ -204,27 +211,29 @@ def _use(root, tag, folder, channel):
 def switch(root, channel, *, listing=github_listing, switch_release=None, progress=None):
     """Choose a channel and return the folder of its newest release to start.
 
-    Installs only what is missing, and only when GitHub has a newer release of that channel than the one
-    already installed; with that release installed, or GitHub out of reach, the installed one is used at once.
-    The choice is saved only once the release is ready.
+    Install or repair the published release when it is newer than the usable local copy. If the listing
+    or download fails, use the newest intact installed release in the chosen channel. Save the choice
+    once a release is ready.
     """
     if switch_release is None:
         from release_installs import switch_release
     checked(channel)
-    local = installed_releases(root).get(channel)
-    usable = local is not None and _ready(root, *local)
+    candidates = [candidate for candidate in _installed_candidates(root) if parse_tag(candidate[0])[0] == channel]
+    candidates.sort(key=lambda candidate: version_key(parse_tag(candidate[0])[1]), reverse=True)
+    local = next((candidate for candidate in candidates if _ready(root, *candidate)), None)
     try:
         needed = needed_release(channel, listing=listing)
     except (OSError, ValueError):
-        if not usable:
+        if local is None:
             raise
         return _use(root, *local, channel)
-    if usable and needed == local[0]:
-        return _use(root, *local, channel)  # already installed: instant, nothing downloaded
+    published = parse_tag(needed)
+    if local is not None and published and version_key(parse_tag(local[0])[1]) >= version_key(published[1]):
+        return _use(root, *local, channel)
     try:
         folder = switch_release(root, needed, progress=progress)  # also repairs a damaged install
     except Exception:
-        if not usable:
+        if local is None:
             raise
         return _use(root, *local, channel)
     from release_installs import select, selected

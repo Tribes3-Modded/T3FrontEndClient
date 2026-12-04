@@ -168,6 +168,19 @@ def bridged_direct_client(previous, root):
         if source.resolve(strict=True) != source:
             raise ValueError('Linked source is not permitted: ' + name)
         sources[name] = source.read_text(encoding='utf-8')
+        if name == 'starter_tls':
+            roots = root / 'third_party' / 'certifi' / 'ca-bundle.crt'
+            if roots.resolve(strict=True) != roots:
+                raise ValueError('Linked trust bundle is not permitted.')
+            marker = 'EMBEDDED_ROOTS = None'
+            if sources[name].count(marker) != 1:
+                raise ValueError('Missing canonical Starter trust bundle slot.')
+            license_path = roots.with_name('LICENSE')
+            if license_path.resolve(strict=True) != license_path:
+                raise ValueError('Linked CA license is not permitted.')
+            license_notice = '\n'.join('# ' + line for line in license_path.read_text(encoding='ascii').splitlines())
+            sources[name] = sources[name].replace(marker, 'EMBEDDED_ROOTS = ' + repr(roots.read_text(encoding='ascii')), 1)
+            sources[name] = license_notice + '\n' + sources[name]
         compile(sources[name], name + '.py', 'exec')
     embedded = {name: sources[name] for name in EMBEDDED_ORDER}
     block = b'\n'.join((
@@ -252,7 +265,7 @@ def main():
         paths.update(previous['files'])
         revision = previous['revision'] + 1
     match_runtime_dependencies = {'client.py', 'community_game.py', 'community_transport.py',
-                                  'desktop_launcher.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua'}
+                                  'desktop_launcher.py', 'map_sync.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua'}
     if args.channel in (DIRECT_CHANNEL, LINUX_CHANNEL):
         match_runtime_dependencies.add('direct_client.py')
     if linux:

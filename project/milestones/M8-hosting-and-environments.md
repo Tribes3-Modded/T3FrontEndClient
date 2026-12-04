@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-02
+- Updated: 2026-12-03
 - Target: not set
 - Repos: client, backend
 
@@ -18,6 +18,8 @@ Players can host and join locally, Starter updates stay verified, and developmen
 
 ## Issues
 
+- [ ] #228 Starter makes a new game copy for every release and channel switch (regression of #6)
+- [ ] #236 Starter leaves old game slots behind; it must clean up slots it no longer uses
 - [ ] #78 Local play: start a local host from Starter and join it from the server list
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
@@ -30,6 +32,10 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #196 Starter opens invitation picker after HTTPS certificate failures
 - [ ] #214 Linux Starter can fail to launch a match with WinError 144
 - [ ] #215 Linux server switch leaves Tk callbacks from the old window
+- [ ] #220 Linux Starter packaging and verified in-app release updates
+- [ ] #199 Show the connected server only once in the Server Browser
+- [ ] #226 Show GameServer01 only once in a single-server Beta group
+- [ ] #198 Windows Starter public-root fallback on certificate verification failure
 
 ## Progress log
 
@@ -68,3 +74,23 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-02: Stable/Beta switch (#154, dev/aoakeley): release_channel.py maps Stable to production servers, v releases and index/production.json and Beta to test servers, test-v pre-releases and index/test.json. Settings shows the current channel and switches by installing only the missing files of that channel's newest release with release_installs.switch_release, then restarting into it; the server picker shows the channel (for example 'Beta: test servers'). The module ships in desktop and release builds. 534 client tests and 46 Direct Hosting tests pass, and the peer source check passes against backend test. Not yet checked on a real install, and joining GameServer01 on Beta and atl1 on Stable is still to be verified.
 - 2026-12-02: Stable/Beta switch follow-up (#154, PR #208), after DeadManWalking's install was moved back to stable by a server announcement: the chosen channel is now saved as channel beside tag in release-selection.json, and a server's release is offered only within that channel. Beta is opt-in. Once installed, both releases stay and switching is instant, downloading only a newer release of that channel or using the installed one when GitHub is unreachable. Settings shows both versions. Client and Direct Hosting tests and the peer check pass; a live switch is not yet verified.
 - 2026-12-02: Restore the Proton error-144 volume fallback and cancel owned Tk timers before replacing a Starter window (#214, #215). The Stable Linux installer reproduced both code paths in local fixtures. With the patch overlaid, its bundled native Tk left no stale callbacks and its Windows Python copied verified data for both error-144 probes. The current test-based Starter suite ran 588 tests with 17 skips; all 47 Direct Hosting tests and 19 contracts passed. A real Steam join and regional switch on the affected PC are pending.
+- 2026-12-02: #220 opened and assigned to Panda: the Phoenix Rising Linux Starter builder and its inputs go into this repo so any release can build it (paired with T3BackEndServer#320). Needed to test the #218 Proton fix on test-v2026.12.02.008.
+- 2026-12-02: #154: Stable/Beta Settings now finds the newest intact install in the chosen channel when the newest local copy is damaged and GitHub or repair is unavailable. A stale release listing keeps the newer intact local copy. Published Dev .005 and .007 reproduced the fallback failure. On test 4e5dad9, 591 Windows Starter cases ran with 17 skips, 47 Direct Hosting cases and 51 Ubuntu headless release cases passed, and 19 paired contracts were verified. A Windows player switch and restart on the updated Dev build are pending.
+- 2026-12-02: #220: Build the versioned Linux .run from the verified Windows ZIP and pinned Linux Python/Tk runtime. Native startup uses the selected release environment and Linux player profile. Cross-version installs still require a Linux download. The Dev .008 installer verified on Ubuntu. Real Steam/Proton gameplay remains pending.
+- 2026-12-02: #228 filed (high): the stable game slot is keyed by the release folder, so every release or channel switch makes a new game-install slot and exe path (22 slots on DeadManWalking's PC); regression of #6 since the versioned releases. Paired with backend #327.
+- 2026-12-02: #228 fix on dev/aoakeley: the Starter's stable game slot is keyed by install folder + channel (from RELEASE.json) instead of the release folder, so updates and Stable/Beta switches reuse one exe path per channel; each launch retires this install's old per-release game-install slots when their lock is free and no game Job is pending. Unit tests pass (599); not yet checked on a real install.
+- 2026-12-02: #220 Linux update follow-up. Emit a content-store client inventory from the same verified payload as the Linux installer. This gives T3BackEndServer#320 separate Linux release inventory bytes to pin when publishing the Linux update feed.
+- 2026-12-02: #220 Linux updater follow-up. Use a separate GitHub-pinned Linux client record and the existing hash-addressed installer. Keep one Steam entry point and support switching between verified Stable and Beta installations. The Ubuntu release fixture verified a switch in both directions. Live publication and a Steam/Proton match still need verification.
+- 2026-12-02: On dev/t24085, the packaged Ubuntu update fixture switched from Stable .010 to Beta .011, returned to Stable offline, kept one Steam launch option, and repaired a missing file after rejecting a corrupt download. Bundle the shared updater modules at the same revision so the staged release can start.
+- 2026-12-02: Use a resolved Linux release fixture path when testing on Windows runners, where the temp directory can use an 8.3 alias. This changes test setup only.
+- 2026-12-02: The published Beta .011 Tk picker reproduced #226 with two GameServer01 entries. The #199 picker fix gave the connected endpoint one row, held selection when its directory ID changed, and kept the existing channel list when a versioned Starter could not refresh. A packaged Beta player check remains needed.
+- 2026-12-02: The #228 follow-up keeps the legacy game lock held through staged executable, ready receipt, and lobby cleanup. A Windows interleaving fixture showed an older launcher could take the lock and lose its executable during the original cleanup. Retired payloads leave the small lock file in place to coordinate older launchers.
+- 2026-12-02: Client #198 adds a Windows HTTPS fallback using reviewed Certifi roots on a fresh handshake. The Windows trust store remains the first attempt. Local HTTPS tests cover an expired root, one delivered POST, working platform trust and hostname rejection. Unsigned bridge rebuilt locally from the earlier signed launcher; signed publication and player verification pending.
+- 2026-12-02: Refreshed client #198 on test fe0293a for dev/t24085. Release downloads use the Windows-first fallback while preserving certificate guidance after a final failure. The sound-pack installer uses the same HTTPS opener as map downloads. Local TLS, installer, sound-pack and full source tests passed. The Windows Dev package and affected-player check remain pending.
+- 2026-12-02: Refreshed #198 against current test. The Linux updater and its HTTPS helper ship together even when building from an older verified Windows ZIP. The Windows bridge and certificate recovery still need a signed-build player check.
+- 2026-12-03: #236 filed (medium): 22 orphan game-install slots plus 49 bug-test kit copies on DeadManWalking's PC (five pages in the NVIDIA app), removed by hand Dec 3. retire_legacy_slots misses slots from removed releases and those with a stale native.json; #228 is not on production yet.
+- 2026-12-03: Starter #236 and the #228 follow-up, refreshed on test 0150da8 for dev/t24085: recover old slots after a release directory is gone using local preparation or generated adapter evidence. Keep the old game lock and require matching terminal Job evidence before retiring a stale reservation. A disposable install upgraded from published Beta 2026.12.02.011 to the local candidate, retired a slot with a real terminal Windows fixture Job, preserved the source game and unrelated files, and reused the new slot. Windows Starter ran 618 tests with 18 skipped, Direct Hosting passed 50, Ubuntu ran 69 with three skipped, and 19 paired source contracts passed. Published Beta player verification remains pending.
+- 2026-12-03: Starter #236 on test 0150da8 for dev/t24085: retain verified ownership until legacy cleanup finishes so a sharing violation cannot strand the last game executable after its original receipt is removed. The regression reproduced on the prior candidate, and an isolated Windows file-sharing probe returned WinError 32 before cleanup completed on retry. Windows ran 619 Starter tests with 18 skipped; all 50 Direct Hosting tests passed; Ubuntu ran 76 focused tests with three skipped; 19 paired contracts passed. Packaged Beta verification remains open.
+- 2026-12-03: Paired with T3BackEndServer#23. Updated the shared Direct UDP module to preserve its grant during a temporary device-registry read error while denying new admissions and packet forwarding until registry access recovers. The paired Windows lock and UDP fixtures passed. The Starter candidate was refreshed after #237 merged into test at 0150da8. A delivered build and a real join after long preparation are pending.
+- 2026-12-03: For backend #268, Dev Starter login and browser refresh use the test list and their own offline cache. Stable and older Starters keep the existing production URL and cache. The Windows suite and Direct tests passed, and the cross-repo fixture verified both channels sharing one profile. Live test list readback remains pending.
+- 2026-12-03: Frontend #215 on dev/t24085: Windows and Ubuntu regional selection reuse the same Tk window, keep the form draft, and tear down the old server session and callbacks before building the next view. Live regional switch verification is pending.

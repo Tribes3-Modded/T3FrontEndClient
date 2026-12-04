@@ -21,6 +21,40 @@ if sys.platform == 'linux':
     from ubuntu_startup import StarterBusy, exclusive
 
 
+@unittest.skipUnless(sys.platform == 'linux', 'Uses the Linux Starter lock')
+class UbuntuStartupReleaseTests(unittest.TestCase):
+    def test_channel_restart_releases_the_starter_lock_before_exec(self):
+        import ubuntu_startup
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary) / 'base'
+            state = Path(temporary) / 'state'
+            selected = base / '.phoenix-linux-releases' / 'releases' / 'test-v2026.12.02.009'
+            base.mkdir()
+            state.mkdir()
+            (base / 'linux-support.json').touch()
+            (base / 'linux_release.py').touch()
+
+            def native(_args, *, owned_state):
+                self.assertEqual(owned_state, state)
+                with self.assertRaises(StarterBusy), exclusive(state / 'starter.lock'):
+                    self.fail('The running Starter should own the lock.')
+                return 0
+
+            def restart(folder, arguments):
+                with exclusive(state / 'starter.lock'):
+                    self.assertEqual((folder, arguments), (selected, []))
+
+            with (patch.object(sys, 'path', sys.path.copy()),
+                  patch.object(ubuntu_startup, 'ROOT', base),
+                  patch.object(ubuntu_startup, 'private_area', return_value=state),
+                  patch.object(ubuntu_startup, 'launch_release', side_effect=restart) as launch,
+                  patch('linux_release.active_folder', side_effect=(base, selected)),
+                  patch('ubuntu_starter.main', side_effect=native)):
+                self.assertEqual(ubuntu_startup.main([]), 0)
+            launch.assert_called_once()
+
+
 class UbuntuJoinWorkerTest(unittest.TestCase):
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
              public=False, team=None, flag_marker_size=None):

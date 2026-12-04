@@ -6,11 +6,13 @@ from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
+import time
 from threading import Thread
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from map_sync import MapSync, load_overlay, overlay
+from client_preparation import _try_lock
+from map_sync import INCOMPLETE_DOWNLOAD_GRACE_NS, MapSync, load_overlay, overlay
 from map_sync_contract import (MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED,
                                encode, map_catalog, sha256_bytes)
@@ -128,6 +130,102 @@ class MapSyncTest(unittest.TestCase):
             self.sync._download(row(ASSET, data), self.root / 'busy.asset')
         self.assertEqual((self.root / 'busy.asset').read_bytes(), data)
         self.assertEqual((self.sync.store_misses, wait.call_count), (0, 2))
+
+    class CutOffResponse(StoreResponse):
+        """Sends `keep` bytes, then the connection times out mid-file."""
+        def __init__(self, data, keep):
+            super().__init__(data)
+            self.keep = keep
+
+        def read(self, size=-1):
+            if self.tell() >= self.keep:
+                raise TimeoutError('The read operation timed out')
+            return super().read(min(size, self.keep - self.tell()) if size >= 0 else self.keep - self.tell())
+
+    class PartResponse(StoreResponse):
+        def __init__(self, data, start, total):
+            super().__init__(data[start:], status=206)
+            self.headers = {'Content-Range': f'bytes {start}-{total - 1}/{total}'}
+
+    def test_a_slow_store_is_retried_not_counted_as_a_miss(self):
+        # T3FrontEndClient#244: a timed-out request is the store being slow, not down.
+        import urllib.error
+        data = b'slow store file'
+        answers = [TimeoutError('timed out'), urllib.error.URLError(TimeoutError('timed out')), 'ok']
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def slow_then_ok(request, timeout):
+            answer = answers.pop(0)
+            if answer != 'ok':
+                raise answer
+            return self.StoreResponse(data)
+
+        self.sync.store_open = slow_then_ok
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              patch.object(self.sync.cancelled, 'wait')):
+            self.sync._download(row(ASSET, data), self.root / 'slow.asset')
+        self.assertEqual((self.root / 'slow.asset').read_bytes(), data)
+        self.assertEqual(self.sync.store_misses, 0)
+        self.assertEqual(list(self.root.glob('*.part')), [])
+
+    def test_a_cut_off_store_file_resumes_where_it_stopped(self):
+        data = bytes(range(256)) * 300  # several chunks
+        keep = len(data) // 3
+        ranges = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def cut_then_resume(request, timeout):
+            ranges.append(request.get_header('Range'))
+            if len(ranges) == 1:
+                return self.CutOffResponse(data, keep)
+            start = int(ranges[-1].split('=')[1].rstrip('-'))
+            return self.PartResponse(data, start, len(data))
+
+        self.sync.store_open = cut_then_resume
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              patch.object(self.sync.cancelled, 'wait')):
+            self.sync._download(row(ASSET, data), self.root / 'resumed.asset')
+        self.assertEqual((self.root / 'resumed.asset').read_bytes(), data)
+        self.assertEqual(ranges[0], None)
+        self.assertEqual(ranges[1], f'bytes={keep}-')
+        self.assertEqual(self.sync.store_misses, 0)
+
+    def test_an_unreachable_store_falls_back_to_the_host_at_once(self):
+        import urllib.error
+        data = b'host copy'
+        calls = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def refused(request, timeout):
+            calls.append(1)
+            raise urllib.error.URLError(ConnectionRefusedError('refused'))
+
+        self.sync.store_open = refused
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))]),
+              patch.object(self.sync.cancelled, 'wait') as wait):
+            self.sync._download(row(ASSET, data), self.root / 'refused.asset')
+        self.assertEqual((self.root / 'refused.asset').read_bytes(), data)
+        self.assertEqual((len(calls), wait.call_count, self.sync.store_misses), (1, 0, 1))
+
+    def test_a_store_that_never_answers_becomes_a_miss(self):
+        import map_sync
+        data = b'host copy after stalls'
+        calls = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def stalled(request, timeout):
+            calls.append(1)
+            raise TimeoutError('timed out')
+
+        self.sync.store_open = stalled
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))]),
+              patch.object(self.sync.cancelled, 'wait')):
+            self.sync._download(row(ASSET, data), self.root / 'stalled.asset')
+        self.assertEqual((self.root / 'stalled.asset').read_bytes(), data)
+        self.assertEqual((len(calls), self.sync.store_misses), (map_sync.STORE_STALL_RETRIES + 1, 1))
+        self.assertEqual(list(self.root.glob('*.part')), [])
 
     def test_three_store_misses_switch_the_store_off(self):
         import urllib.error
@@ -282,6 +380,93 @@ class MapSyncTest(unittest.TestCase):
             for item in files[first['id']]:
                 self.assertFalse(self.sync.session_path(item['sha256'] + '.asset').exists())
             self.assertTrue(self.sync.session_path(shared[0]['sha256'] + '.asset').is_file())
+
+    def cache_store_revision(self, name, payload, manifest_key, *, from_store=True):
+        # The session transport is mocked, but the download, ledger, receipt,
+        # and installed assets all go through the real Starter paths.
+        files = [row(f'content/Community/{name}/{key}.uasset', raw) for key, raw in payload.items()]
+        bundled = self.bundled['files']
+        catalog = map_catalog(dict(self.bundled, community_maps=[name], map_runtime={name: []},
+                                   files=[bundled[0], *bundled[1:3], *files]))
+        remote = {'format': 3, 'maps': catalog, 'community_maps': [name], 'shared_content': {},
+                  'map_definitions': {}, 'files': [*bundled[1:3], *files], 'runtime': [], 'objectives': []}
+        by_sha = {item['sha256']: raw for item, raw in zip(files, payload.values())}
+        self.sync.start(2, session_version=3, content_store=self.STORE if from_store else None)
+        self.sync.store_open = lambda req, timeout: self.StoreResponse(by_sha[req.full_url.rsplit('/', 1)[1]])
+        host_payloads = iter(payload.values())
+        # Create only responses that are actually consumed by host fallback.
+        def host_response():
+            return self.file_connection(200, body=gzip.compress(next(host_payloads)))
+
+        with (patch.object(self.sync, '_session_document', return_value=remote),
+              patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=host_response)):
+            revision = self.sync.sync_map(name, catalog[name], manifest_key)
+        paths = {key: self.sync.session_path(item['sha256'] + '.asset') for key, item in zip(payload, files)}
+        return revision, paths
+
+    def test_cleanup_retires_only_old_store_bytes_with_a_verified_replacement(self):
+        name = 'Stonehenge'
+        old, old_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
+        _, current_files = self.cache_store_revision(name, {'current': b'new revision', 'shared': b'common'}, 'b'*64)
+        local = self.sync.session_path(hashlib.sha256(b'local author file').hexdigest() + '.asset')
+        local.write_bytes(b'local author file')
+        disk = [dict(id=name, manifestHash='a'*64), dict(id=name, manifestHash='b'*64)]
+        with patch.object(self.sync, 'map_index', return_value=disk[:1]):
+            self.sync.cleanup_cached_maps()
+        self.assertTrue(old_files['old'].is_file())
+        with patch.object(self.sync, 'map_index', return_value=disk[1:]):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(old_files['old'].exists())
+        self.assertEqual(current_files['shared'].read_bytes(), b'common')
+        self.assertEqual(current_files['current'].read_bytes(), b'new revision')
+        self.assertEqual(local.read_bytes(), b'local author file')
+        self.assertTrue(self.sync.session_path(old + '.json').exists())
+        restored, restored_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
+        self.assertEqual(restored, old)
+        self.assertEqual(restored_files['old'].read_bytes(), b'old revision')
+
+    def test_pressure_eviction_preserves_recent_match_local_and_replaced_files(self):
+        _, oldest = self.cache_store_revision('Stonehenge', {'old': b'old download', 'replaced': b'original'}, 'a'*64)
+        _, local = self.cache_store_revision('Stonehenge', {'local': b'local test map'}, 'b'*64, from_store=False)
+        _, latest = self.cache_store_revision('Stonehenge', {'current': b'most recent'}, 'c'*64)
+        replacement = oldest['replaced'].with_suffix('.new')
+        replacement.write_bytes(b'author file placed here')
+        replacement.replace(oldest['replaced'])
+        abandoned_data = b'interrupted store download'
+        abandoned_row = row(ASSET, abandoned_data)
+        abandoned = self.sync.session_path(abandoned_row['sha256'] + '.asset')
+        self.sync.store_open = lambda req, timeout: self.StoreResponse(abandoned_data)
+        self.sync._download(abandoned_row, abandoned)
+        with (patch.object(self.sync, 'map_index', return_value=[]),
+              patch('map_sync.MAP_CACHE_LIMIT', 0),
+              patch('map_sync.time.time_ns', return_value=time.time_ns() + INCOMPLETE_DOWNLOAD_GRACE_NS + 10**9)):
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(abandoned.exists())
+        self.assertFalse(oldest['old'].exists())
+        self.assertEqual(oldest['replaced'].read_bytes(), b'author file placed here')
+        self.assertEqual(local['local'].read_bytes(), b'local test map')
+        self.assertEqual(latest['current'].read_bytes(), b'most recent')
+
+    def test_cleanup_waits_for_native_slot_and_keeps_files_with_unknown_manifest(self):
+        name = 'Stonehenge'
+        _, old_files = self.cache_store_revision(name, {'old': b'unused once safe', 'shared': b'local dependency'}, 'a'*64)
+        self.cache_store_revision(name, {'updated': b'updated map'}, 'b'*64)
+        # An unowned revision references one of the old assets.
+        reference = row(ASSET, b'local dependency')
+        doc = encode({'format': 3, 'maps': {'DraftT2001': 'c'*64}, 'files': [reference], 'objectives': []})
+        self.sync.session_path(sha256_bytes(doc) + '.json').write_bytes(doc)
+        slot = self.root / ('game-install-' + 'd'*24)
+        slot.mkdir()
+        with patch.object(self.sync, 'map_index', return_value=[dict(id=name, manifestHash='b'*64)]):
+            handle = _try_lock(slot / 'game.lock')
+            self.assertIsNotNone(handle)
+            with handle:
+                self.sync.cleanup_cached_maps()
+                self.assertTrue(old_files['old'].is_file())
+            self.sync.cleanup_cached_maps()
+        self.assertFalse(old_files['old'].exists())
+        self.assertEqual(old_files['shared'].read_bytes(), b'local dependency')
 
     def test_session_objectives_use_the_cache_even_when_the_bundled_copy_matches(self):
         name = 'Stonehenge'

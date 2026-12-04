@@ -12,6 +12,7 @@ import pathlib
 import secrets
 import urllib.request
 from contextlib import closing
+from urllib.parse import urljoin
 
 import player_identity
 import server_group
@@ -19,6 +20,7 @@ import server_group
 DEFAULT_SERVER = 'atl1'  # the production server the Starter joins when the player has not picked one
 FALLBACK_REFRESH = 'https://pub-f5d447e676c24ecbaec39503979ceabe.r2.dev/servers/server-group.json'
 CACHE = 'server-group.json'
+TEST_CACHE = 'server-group-test.json'
 AGENT = 'T3-Community-Starter/server-group'  # r2.dev refuses Python's default User-Agent
 
 
@@ -28,7 +30,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _download(url, limit):
-    opener = urllib.request.build_opener(_NoRedirect())
+    from starter_tls import StarterHTTPSHandler
+    opener = urllib.request.build_opener(_NoRedirect(), StarterHTTPSHandler())
     with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=8) as response:
         raw = response.read(limit + 1)
     if len(raw) > limit:
@@ -36,9 +39,10 @@ def _download(url, limit):
     return raw
 
 
-def load_group(root, cache_folder, *, fetch=_download):
+def load_group(root, cache_folder, *, channel='stable', fetch=_download):
     """The group's servers: refreshed from Cloudflare when possible, else the last good or built-in copy."""
-    cache = pathlib.Path(cache_folder) / CACHE
+    test_channel = channel == 'test'
+    cache = pathlib.Path(cache_folder) / (TEST_CACHE if test_channel else CACHE)
     known = None
     for path in (cache, pathlib.Path(root) / server_group.PATH):
         try:
@@ -47,6 +51,8 @@ def load_group(root, cache_folder, *, fetch=_download):
         except (OSError, ValueError):
             continue
     url = known['refresh'] if known is not None else FALLBACK_REFRESH
+    if test_channel:
+        url = urljoin(url, TEST_CACHE)
     try:
         raw = fetch(url, server_group.MAX_BYTES)
         fresh = server_group.load(raw)

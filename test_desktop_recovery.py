@@ -4,6 +4,7 @@ from unittest.mock import Mock
 from desktop_launcher import Desktop
 from community_maps import BY_ID
 from community_transport import CommunityClient, CommunityError, CommunityConnectionError
+from map_sync_contract import CATALOG_VERSION
 from test_desktop_launcher import FakeLobby,FakeGame
 
 class DesktopRecoveryTests(unittest.TestCase):
@@ -48,6 +49,101 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
   self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Snowblind','Rollercoaster'])
   self.assertEqual(self.app.room['map'],'Rollercoaster');self.assertEqual(self.app.map_name.get(),BY_ID['Rollercoaster'].label)
+ def match_control_fixture(self, *, stop_error=None, reset_error=None):
+  match = {'id': 'a' * 32}
+  self.lobby.room.update(phase='ready', match=match)
+  self.app.render(copy.deepcopy(self.lobby.room))
+  original = self.lobby.action
+
+  def action(operation, **data):
+   if operation == 'stop':
+    self.lobby.calls.append((operation, data))
+    if stop_error:
+     raise stop_error
+    self.lobby.room['phase'] = 'stopping'
+    return copy.deepcopy(self.lobby.room)
+   if operation == 'reset':
+    self.lobby.calls.append((operation, data))
+    if reset_error:
+     raise reset_error
+    if self.lobby.room['phase'] not in ('stopped', 'ended', 'failed'):
+     raise CommunityError('The previous match has not finished cleanup.')
+    self.lobby.room.update(phase='setup', match=None)
+    return copy.deepcopy(self.lobby.room)
+   return copy.deepcopy(original(operation, **data))
+
+  self.lobby.action = action
+
+ def refresh_lobby_now(self):
+  self.root.after_cancel(self.app.refresh_handle)
+  self.app.refresh()
+  self.wait(lambda: not self.app.busy and self.app.queued_action is None)
+
+ def test_stop_match_waits_for_cleanup_then_opens_new_setup_once(self):
+  self.match_control_fixture()
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.refresh_lobby_now()
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+  self.assertEqual(str(self.app.leave_button['state']), 'normal')
+
+  self.lobby.room['phase'] = 'stopped'
+  self.refresh_lobby_now()
+  self.assertEqual(self.app.room['phase'], 'setup')
+  self.assertEqual(self.app.room['code'], self.lobby.room['code'])
+  self.refresh_lobby_now()
+  actions = [op for op, _ in self.lobby.calls if op in ('stop', 'reset')]
+  self.assertEqual(actions, ['stop', 'reset'])
+
+ def test_stop_setup_waits_until_restart_releases_new_setup(self):
+  self.match_control_fixture()
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.lobby.room.update(phase='stopped', restart={'stage': 'draining', 'reason': 'Test restart'})
+  self.refresh_lobby_now()
+  self.assertEqual(str(self.app.reset_button['state']), 'disabled')
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+
+  del self.lobby.room['restart']
+  self.refresh_lobby_now()
+  self.assertEqual(self.app.room['phase'], 'setup')
+  self.assertEqual(self.lobby.calls.count(('reset', {})), 1)
+
+ def test_failed_stop_never_opens_new_setup_automatically(self):
+  self.match_control_fixture(stop_error=CommunityConnectionError('Stop was not confirmed.'))
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(self.app.status.get(), 'Stop was not confirmed.')
+  self.lobby.room['phase'] = 'stopped'
+  self.refresh_lobby_now()
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+  self.assertEqual(str(self.app.reset_button['state']), 'normal')
+
+  self.app.reset_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'setup')
+  self.assertEqual(self.lobby.calls.count(('reset', {})), 1)
+
+ def test_stop_setup_ignores_a_replacement_match(self):
+  self.match_control_fixture()
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.lobby.room.update(phase='stopped', match={'id': 'b' * 32})
+  self.refresh_lobby_now()
+  self.assertNotIn(('reset', {}), self.lobby.calls)
+  self.assertEqual(self.app.room['match']['id'], 'b' * 32)
+
+ def test_setup_rejection_leaves_the_manual_action_available(self):
+  self.match_control_fixture(reset_error=CommunityError('The previous match has not finished cleanup.'))
+  self.app.stop_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room['phase'] == 'stopping')
+  self.lobby.room['phase'] = 'failed'
+  self.refresh_lobby_now()
+  self.assertEqual(self.app.room['phase'], 'failed')
+  self.assertEqual(self.app.status.get(), 'The previous match has not finished cleanup.')
+  self.assertEqual(str(self.app.reset_button['state']), 'normal')
+  self.refresh_lobby_now()
+  self.assertEqual(self.lobby.calls.count(('reset', {})), 1)
+
  def test_finished_lobby_can_be_left_without_new_setup(self):
   self.app.render(dict(self.lobby.room,phase='stopped'))
   self.assertEqual(str(self.app.leave_button['state']),'normal')
@@ -146,7 +242,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   release.set();self.wait(lambda:not self.app.busy and self.app.queued_action is None)
   self.assertEqual([data for op,data in self.lobby.calls if op=='team'],[{'team':'blue'}])
  def test_live_match_poll_keeps_refresh_button_enabled(self):
-  self.app.caps['spectateEnabled']=True;self.app.current_panel='live';self.app.render_live_controls()
+  self.app.caps['spectateEnabled']=True;self.app.set_entry_open(True);self.app.render_live_controls()
   entered,release=threading.Event(),threading.Event()
   def matches():entered.set();release.wait(3);return[]
   self.lobby.live_matches=matches;self.addCleanup(release.set)
@@ -169,7 +265,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.lobby.room['players'][1]['team'] = 'red'
   self.app.room = copy.deepcopy(self.lobby.room)
   self.app.caps['spectateEnabled'] = True
-  self.app.current_panel = 'live'
+  self.app.set_entry_open(True)
   self.app.render_live_matches(matches)
 
   def select_and_refresh(match_id):
@@ -186,5 +282,45 @@ class DesktopRecoveryTests(unittest.TestCase):
   select_and_refresh(other_id)
   self.assertEqual(table.get_children(),())
   self.assertEqual(self.app.live_list.set(other_id,'players'),'4 / 24')
+
+
+ def test_live_rosters_refresh_when_the_server_catalog_changes_while_browsing(self):
+  old, new = 'a' * 32, 'b' * 32
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.server_maps = {'Stonehenge': 'Stonehenge'}
+  maps = [{'id': 'Stonehenge', 'label': 'Stonehenge Renamed'}, {'id': 'DraftT2028', 'label': 'New Arena'}]
+  matches = [dict(id=identity, map=option['id'], label=option['label'], playerCount=1, playerCapacity=24,
+                  spectatorCount=0, spectatorCapacity=25, canSpectate=True)
+             for identity, option in zip((old, new), maps)]
+  roster = {old: [{'name': 'Blue Pilot', 'team': 'blue'}], new: [{'name': 'Red Pilot', 'team': 'red'}]}
+  replies = {'matches': {'matches': matches, 'matchRosters': roster},
+             'capabilities': {'mapFileSync': CATALOG_VERSION, 'maps': maps}}
+  transport._request = Mock(side_effect=lambda route, **_kwargs: replies[route])
+
+  self.lobby.live_matches = transport.live_matches
+  self.app.set_entry_open(True)
+  self.app.caps['spectateEnabled'] = True
+  self.app.refresh_live_matches()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(set(self.app.live_targets), {old, new})
+  self.assertEqual([call.args[0] for call in transport._request.call_args_list], ['matches', 'capabilities'])
+  for identity, expected in ((old, ('Blue Pilot', '')), (new, ('', 'Red Pilot'))):
+   self.app.live_list.selection_set(identity)
+   self.app.render_live_roster()
+   table = self.app.live_roster_table
+   self.assertEqual([table.item(row, 'values') for row in table.get_children()], [expected])
+
+ def test_live_matches_still_reject_unadvertised_maps_after_one_catalog_refresh(self):
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.server_maps = {'Stonehenge': 'Stonehenge'}
+  replies = {'matches': {'matches': [dict(id='a' * 32, map='DraftT2028', label='New Arena', playerCount=0,
+                                         playerCapacity=24, spectatorCount=0, spectatorCapacity=25,
+                                         canSpectate=True)]},
+             'capabilities': {'mapFileSync': CATALOG_VERSION,
+                              'maps': [{'id': 'Stonehenge', 'label': 'Stonehenge'}]}}
+  transport._request = Mock(side_effect=lambda route, **_kwargs: replies[route])
+  with self.assertRaisesRegex(CommunityError, 'Invalid live match list'):
+   transport.live_matches()
+  self.assertEqual([call.args[0] for call in transport._request.call_args_list], ['matches', 'capabilities'])
 
 if __name__=='__main__':unittest.main()

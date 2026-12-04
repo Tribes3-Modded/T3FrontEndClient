@@ -82,8 +82,84 @@ def _read_json(path, limit=MAX_DESCRIPTOR_BYTES):
     return json.loads(raw)
 
 
+RELEASES_FOLDER = 'releases'  # release_installs.RELEASES: <install>/releases/<tag>/ beside the base Client Files
+
+
+def _install_identity(package):
+    """(install folder, channel) for a Starter code set: the base ``Client Files`` and every
+    ``releases/<tag>`` of one install, on one channel, share a single game slot (#228)."""
+    from release_channel import current
+    package = Path(package)
+    base = package.parent.parent if package.parent.name.casefold() == RELEASES_FOLDER else package.parent
+    return base, current(package) or 'unreleased'
+
+
 def _installation_key(package):
+    # One slot per install and channel, so updates and Stable/Beta switches reuse one exe path. Keying by the
+    # release folder made a new game copy for every release (#228, a regression of #6).
+    base, channel = _install_identity(package)
+    return hashlib.sha256((os.path.normcase(str(base)) + '|' + channel).encode('utf-8')).hexdigest()[:24]
+
+
+def _legacy_key(package):
     return hashlib.sha256(os.path.normcase(str(package)).encode('utf-8')).hexdigest()[:24]
+
+
+def _legacy_installations(package):
+    """Keys the per-release-folder scheme gave this install's code sets before #228."""
+    base, _ = _install_identity(package)
+    folders = [base / 'Client Files']
+    try:
+        folders += [path for path in (base / RELEASES_FOLDER).iterdir() if path.is_dir()]
+    except OSError:
+        pass
+    return {_legacy_key(path): path for path in folders}
+
+
+def _matches_legacy_package(base, package, key):
+    same_install = (package == base / 'Client Files'
+                    or package.parent == base / RELEASES_FOLDER and package.name != '..')
+    return same_install and _legacy_key(package) == key
+
+
+def _legacy_package(base, key, workspace, lobby, game, cleanup):
+    # A previous cleanup can have removed the original ownership evidence.
+    try:
+        receipt = _read_json(cleanup, 65536)
+        package = Path(receipt['package'])
+        if Path(receipt['workspace']) == workspace and _matches_legacy_package(base, package, key):
+            return package
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+        pass
+
+    # The old preparer recorded the full code-set path. It can identify a slot
+    # even after the corresponding releases/<tag> directory has been deleted.
+    try:
+        prepared = _read_json(lobby / 'prepared.json')
+        package = Path(prepared['root'])
+        if (prepared['contract'] == CONTRACT and prepared['workspace'] == str(workspace)
+                and prepared['run'] == str(lobby) and prepared['stable_game'] == str(game)
+                and _matches_legacy_package(base, package, key)):
+            return package
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+        pass
+
+    # After joining, private staging also contains the generated Lua adapter.
+    # Read its fixed fields as data when the corresponding lobby was removed.
+    try:
+        adapter = _member(game, (REL / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua').as_posix())
+        with adapter.open(encoding='utf-8') as stream:
+            lua = stream.read(1024 * 1024 + 1)
+        if len(lua) > 1024 * 1024:
+            return None
+        output = re.search(r'^local OUTPUT=(".*")$', lua, re.MULTILINE)
+        marker = re.search(r'assert\(loadfile\((".*?/lua/flag_markers\.lua")\)\)\(\)', lua)
+        if output is None or marker is None or Path(json.loads(output[1])) != lobby / 'events.txt':
+            return None
+        package = Path(json.loads(marker[1])).parent.parent
+        return package if _matches_legacy_package(base, package, key) else None
+    except (OSError, RuntimeError, ValueError, TypeError):
+        return None
 
 
 def stable_lobby_path(workspace, package):
@@ -130,6 +206,44 @@ def _recovery_job_is_gone(name):
     return False
 
 
+def _desktop_job_name(workspace, path):
+    attempt = path.parent.parent
+    control = attempt.parent
+    if (path.name != 'execution.json' or path.parent.name != 'owner'
+            or control.parent != workspace or control.name not in ('desktop-control','direct-desktop-control')):
+        raise ValueError('Unexpected desktop Job location.')
+    return desktop_game_job_name(attempt.name)
+
+def _desktop_argv_matches(workspace, package, argv):
+    return (len(argv) >= 4 and Path(argv[0]) == package/'python/python.exe'
+            and Path(argv[3]) == package/'client.py' and '--workspace' in argv[:-1]
+            and Path(argv[argv.index('--workspace')+1]) == workspace)
+
+
+def _desktop_job(workspace, package, path):
+    _desktop_job_name(workspace, path)
+    receipt = _read_json(path, 65536)
+    if (Path(receipt['cwd']) != package or not _desktop_argv_matches(workspace, package, receipt['argv'])
+            or receipt.get('assigned_suspended') is not True):
+        raise ValueError('Unexpected desktop Job binding.')
+    return receipt
+
+def _desktop_job_empty(workspace, package, desktop):
+    if desktop is None or not _desktop_argv_matches(workspace, package, desktop['argv']):
+        return False
+    path = Path(desktop['path'])
+    name = _desktop_job_name(workspace, path)
+    try:
+        receipt = _desktop_job(workspace, package, path)
+        if receipt['pid'] == desktop['pid'] and receipt['argv'] == desktop['argv'] and _terminal_job_empty(receipt):
+            return True
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    if os.name == 'nt' and desktop.get('job_name') == name:
+        return _recovery_job_is_gone(name)
+    return False
+
+
 class StableGame:
     """A game tree whose lock is held through native Job cleanup."""
 
@@ -158,54 +272,13 @@ class StableGame:
             inner_done = False
             if os.path.lexists(run):
                 staged_session(self.workspace, run, package=self.package)
-                inner_done = self._native_job_empty(run, pending['argv'])
-            if inner_done or self._desktop_job_empty(pending.get('desktop')):
+                inner_done = _native_job_empty(run, self.game, pending['argv'])
+            if inner_done or _desktop_job_empty(self.workspace, self.package, pending.get('desktop')):
                 self.native.unlink()
                 return
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             pass
         raise ValueError('The previous game Job has no confirmed cleanup. The stable game files are still reserved.')
-
-    def _native_job_empty(self, run, argv):
-        try:
-            receipt = _read_json(run/'execution/execution.json', 65536)
-            return receipt['argv'] == argv and Path(receipt['cwd']) == self.game and _terminal_job_empty(receipt)
-        except (OSError, ValueError, KeyError, TypeError):
-            return False
-
-    def _desktop_job_name(self, path):
-        attempt = path.parent.parent
-        control = attempt.parent
-        if (path.name != 'execution.json' or path.parent.name != 'owner'
-                or control.parent != self.workspace or control.name not in ('desktop-control','direct-desktop-control')):
-            raise ValueError('Unexpected desktop Job location.')
-        return desktop_game_job_name(attempt.name)
-
-    def _desktop_job(self, path):
-        self._desktop_job_name(path)
-        receipt = _read_json(path,65536)
-        argv = receipt['argv']
-        if (Path(receipt['cwd']) != self.package or Path(argv[0]) != self.package/'python/python.exe'
-                or Path(argv[3]) != self.package/'client.py' or '--workspace' not in argv
-                or Path(argv[argv.index('--workspace')+1]) != self.workspace
-                or receipt.get('assigned_suspended') is not True):
-            raise ValueError('Unexpected desktop Job binding.')
-        return receipt
-
-    def _desktop_job_empty(self, desktop):
-        if desktop is None:
-            return False
-        path = Path(desktop['path'])
-        name = self._desktop_job_name(path)
-        try:
-            receipt = self._desktop_job(path)
-            if receipt['pid'] == desktop['pid'] and receipt['argv'] == desktop['argv'] and _terminal_job_empty(receipt):
-                return True
-        except (OSError, ValueError, KeyError, TypeError, IndexError):
-            pass
-        if os.name == 'nt' and desktop.get('job_name') == name:
-            return _recovery_job_is_gone(name)
-        return False
 
     def starting(self, run, argv, desktop_job=None):
         staged_session(self.workspace, run, package=self.package)
@@ -213,11 +286,11 @@ class StableGame:
             raise ValueError('Native game path differs from the reserved installation.')
         pending = {'run': str(run), 'argv': argv}
         if desktop_job is not None:
-            receipt = self._desktop_job(Path(desktop_job))
+            receipt = _desktop_job(self.workspace, self.package, Path(desktop_job))
             if receipt['pid'] != os.getpid() or receipt['status'] != 'running':
                 raise ValueError('The desktop Job does not own this client process.')
             pending['desktop'] = {'path':str(desktop_job), 'pid':receipt['pid'], 'argv':receipt['argv']}
-            name = self._desktop_job_name(Path(desktop_job))
+            name = _desktop_job_name(self.workspace, Path(desktop_job))
             if os.name == 'nt' and _retain_recovery_job(name):
                 pending['desktop']['job_name'] = name
         _replace_file(self.native, lambda temporary: _write(temporary, pending))
@@ -226,6 +299,14 @@ class StableGame:
 def _terminal_job_empty(receipt):
     return (receipt.get('assigned_suspended') is True and empty_client_job(receipt)
             and receipt['status'] in ('terminal','cancelled_by_owner_request','deadline_terminated','supervisor_error'))
+
+
+def _native_job_empty(run, game, argv):
+    try:
+        receipt = _read_json(run/'execution/execution.json', 65536)
+        return receipt['argv'] == argv and Path(receipt['cwd']) == game and _terminal_job_empty(receipt)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def stable_session_executable(root, run, execution):
@@ -267,7 +348,105 @@ def lock_stable_game(root, source, workspace):
             raise ValueError('This Starter installation is already preparing or running the game.') from exc
         stable.check_idle()
         _plain_directory(stable.game)
+        retire_legacy_slots(root, workspace, keep=stable.slot)
         yield stable
+
+
+def _try_lock(path):
+    """An exclusive non-blocking lock on path's first byte, or None when someone holds it."""
+    handle = path.open('a+b')
+    try:
+        if path.stat().st_size == 0:
+            handle.write(b'\0')
+            handle.flush()
+        handle.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except OSError:
+        handle.close()
+        return None
+
+
+def retire_legacy_slots(root, workspace, *, keep):
+    """Remove the payload of idle per-release slots from before #228."""
+    workspace = Path(workspace).resolve(strict=True)
+    keep = Path(keep).resolve()
+    base, _ = _install_identity(root)
+    known = _legacy_installations(root)
+    slots = set()
+    try:
+        entries = list(workspace.iterdir())
+    except OSError:
+        return []
+    for path in entries:
+        name = re.fullmatch(r'(?:game|lobby)-install-([a-f0-9]{24})', path.name)
+        if name is not None:
+            slots.add(name[1])
+    removed = []
+    for key in sorted(slots):
+        slot = workspace / ('game-install-' + key)
+        if slot == keep or slot.is_symlink() or slot.is_junction():
+            continue
+        game, ready = slot / 'game', slot / 'ready.json'
+        lobby = workspace / ('lobby-install-' + key)
+        cleanup = slot / 'legacy-cleanup.json'
+        if not any(os.path.lexists(path) for path in (game, ready, lobby, cleanup)):
+            continue
+        if key not in known and _legacy_package(base, key, workspace, lobby, game, cleanup) is None:
+            continue
+        try:
+            # A remaining lobby without its payload still uses the same lock path.
+            _plain_directory(slot)
+            lock = slot / 'game.lock'
+            if os.path.lexists(lock):
+                _member(slot, lock.name)
+            handle = _try_lock(lock)
+            if handle is None:
+                continue
+            with handle:
+                package = known.get(key) or _legacy_package(base, key, workspace, lobby, game, cleanup)
+                if package is None:
+                    continue
+                game_tree = _member(slot, game.name) if os.path.lexists(game) else None
+                lobby_tree = _member(workspace, lobby.name) if os.path.lexists(lobby) else None
+                ready_record = _member(slot, ready.name) if os.path.lexists(ready) else None
+                if os.path.lexists(cleanup):
+                    _member(slot, cleanup.name)
+                marker = slot / 'native.json'
+                has_marker = os.path.lexists(marker)
+                if has_marker:
+                    # Crash recovery can leave the marker behind after the Job finishes.
+                    pending = _read_json(marker, 65536)
+                    argv = pending['argv']
+                    if (pending['run'] != str(lobby) or not isinstance(argv, list) or not argv
+                            or argv[0] != str(game/EXECUTABLE)):
+                        continue
+                    if not (_native_job_empty(lobby, game, argv)
+                            or _desktop_job_empty(workspace, package, pending.get('desktop'))):
+                        continue
+                # Keep ownership evidence until every part of the cleanup succeeds.
+                _replace_file(cleanup, lambda temporary: _write(temporary, {
+                    'package': str(package), 'workspace': str(workspace),
+                }))
+                if has_marker:
+                    marker.unlink()
+                # Keep the lock file so an older Starter always contends for the same lock.
+                if game_tree is not None:
+                    shutil.rmtree(game_tree)
+                if ready_record is not None:
+                    ready_record.unlink()
+                if lobby_tree is not None:
+                    shutil.rmtree(lobby_tree)
+                cleanup.unlink()
+                removed.append(slot.name)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
+            continue  # Best effort. A later launch retries.
+    return removed
 
 
 def _game_files(game):

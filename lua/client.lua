@@ -747,11 +747,109 @@ local carriedFlagBorder=(function()
     end
 end)()
 
+local scoreTarget=(function()
+    local labels={}
+
+    local function find_panel(bar)
+        local panel,kind
+        local child=bar.FriendlyObjectives
+        for _=1,12 do
+            if not valid(child) then break end
+            local class=child:GetClass():GetFullName()
+            if class=='Class /Script/UMG.CanvasPanel' or class=='Class /Script/UMG.Overlay' then
+                panel,kind=child,class
+            end
+            child=child:GetParent()
+        end
+        return panel,kind
+    end
+
+    local function add_label(bar,panel,kind)
+        local class=StaticFindObject('/Script/UMG.TextBlock')
+        if not valid(class) then return end
+        local label=StaticConstructObject(class,bar)
+        if not valid(label) then return end
+        local ok,why=pcall(function()
+            label:SetVisibility(3) -- HitTestInvisible
+            label:SetColorAndOpacity({SpecifiedColor={R=1,G=1,B=1,A=1},ColorUseRule=0})
+            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+            label:SetShadowOffset({X=1,Y=1})
+            if kind=='Class /Script/UMG.CanvasPanel' then
+                local slot=panel:AddChildToCanvas(label)
+                assert(valid(slot),'ctf_score_target_canvas_slot')
+                local anchor={X=0.5,Y=1}
+                slot:SetAnchors({Minimum=anchor,Maximum=anchor})
+                slot:SetAlignment({X=0.5,Y=0})
+                slot:SetAutoSize(true)
+                slot:SetPosition({X=0,Y=3})
+                slot:SetZOrder(10)
+            else
+                local slot=panel:AddChildToOverlay(label)
+                assert(valid(slot),'ctf_score_target_overlay_slot')
+                slot:SetHorizontalAlignment(2) -- Centre
+                slot:SetVerticalAlignment(3) -- Bottom
+                label:SetRenderTranslation({X=0,Y=16})
+            end
+        end)
+        if not ok then
+            label:RemoveFromParent()
+            error(why,0)
+        end
+        return label
+    end
+
+    local function remove(key)
+        local row=labels[key]
+        if row and valid(row.label) then row.label:RemoveFromParent() end
+        labels[key]=nil
+    end
+
+    return function(bars,limit)
+        local text
+        if limit==-1 then
+            text='No score limit'
+        elseif type(limit)=='number' and limit>0 and limit%1==0 then
+            text=string.format('Target: %d',limit)
+        end
+        local seen={}
+        if text then
+            for _,bar in ipairs(bars) do
+                if valid(bar) and bar:IsVisible() then
+                    local key=bar:GetAddress()
+                    local panel,kind=find_panel(bar)
+                    local row=labels[key]
+                    if row and (not valid(row.label) or not same_object(row.label:GetParent(),panel)) then
+                        remove(key)
+                        row=nil
+                    end
+                    if not row and valid(panel) then
+                        local label=add_label(bar,panel,kind)
+                        if valid(label) then
+                            row={label=label}
+                            labels[key]=row
+                        end
+                    end
+                    if row then
+                        seen[key]=true
+                        if row.text~=text then
+                            row.label:SetText(FText(text))
+                            row.text=text
+                        end
+                    end
+                end
+            end
+        end
+        for key in pairs(labels) do
+            if not seen[key] then remove(key) end
+        end
+    end
+end)()
+
 local function refresh_ctf_score_bar(pc,ps,gs)
     local team=ps.r_TeamId
-    if team~=1 and team~=2 then carriedFlagBorder({});return end
+    if team~=1 and team~=2 then carriedFlagBorder({});scoreTarget({});return end
     local world=pc:GetWorld()
-    if not same_object(world,gs:GetWorld()) then return end
+    if not same_object(world,gs:GetWorld()) then scoreTarget({});return end
     if not same_object(scoreBarWorld,world) or not same_object(scoreBarController,pc)
         or not same_object(scoreBarState,gs) then
         scoreBarWorld,scoreBarController,scoreBarState=world,pc,gs
@@ -783,6 +881,9 @@ local function refresh_ctf_score_bar(pc,ps,gs)
     scoreBarScanDelay=scoreBarScanDelay-1
     reconcile_score_bar('carried_flag_border',function()
         carriedFlagBorder(scoreBars,team,world)
+    end)
+    reconcile_score_bar('score_target',function()
+        scoreTarget(scoreBars,gs.r_ScoreToWin)
     end)
     local scores,malformed={},false
     local read=reconcile_score_bar('replication',function()
@@ -1369,7 +1470,7 @@ local function flag_marker_projection(valid)
  local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
  assert(valid(layout),'flag_marker_projection_library_required')
 
- return function(entry,pc,target,lift)
+ return function(entry,pc,target,lift,carrierTime)
   local widget=entry.widget
   local slot,parent=widget.Slot,widget:GetParent()
   if not valid(slot) or not valid(parent) then return end
@@ -1396,20 +1497,52 @@ local function flag_marker_projection(valid)
    if math.abs(x)+math.abs(y)<0.0001 then y=1 end
   end
   local offscreen=not front or math.abs(x)>cx or math.abs(y)>cy
+  -- Native OnSettingsChanged caches the player's ClampFlagOverlays preference.
+  local sideClamped=offscreen and widget.CachedCanBeClamped==true
+  if not sideClamped then entry.clampSide=nil end
   if offscreen or lift then
    local desired=widget:GetDesiredSize()
    local halfWidth,halfHeight=desired.X*entry.scale/2,desired.Y*entry.scale/2
    local edgeX,edgeY=cx-(halfWidth+8)*dpi,cy-(halfHeight+8)*dpi
    if edgeX<=0 or edgeY<=0 then return end
    if offscreen then
-    local scale=math.min(edgeX/math.max(math.abs(x),0.0001),edgeY/math.max(math.abs(y),0.0001))
-    x,y=x*scale,y*scale
+    local sideScale=edgeX/math.max(math.abs(x),0.0001)
+    if sideClamped then
+     -- Resolve near-vertical rays to the previous side so tiny aim changes cannot flip the icon.
+     if not entry.clampSide or math.abs(x)*edgeY>math.abs(y)*8*dpi then
+      entry.clampSide=x<0 and -1 or 1
+     end
+     x,y=entry.clampSide*edgeX,math.max(-edgeY,math.min(edgeY,y*sideScale))
+    else
+     local scale=math.min(sideScale,edgeY/math.max(math.abs(y),0.0001))
+     x,y=x*scale,y*scale
+    end
    else
     y=math.max(-edgeY,math.min(edgeY,y-(lift+halfHeight)*dpi))
    end
   end
   local anchor={X=(cx+x)/viewport.X,Y=(cy+y)/viewport.Y}
   if anchor.X~=anchor.X or anchor.Y~=anchor.Y or math.abs(anchor.X)==math.huge or math.abs(anchor.Y)==math.huge then return end
+  if carrierTime and not offscreen then
+   local previous=entry.carrierProjection
+   if previous and previous.width==viewport.X and previous.height==viewport.Y and previous.dpi==dpi
+       and same_object(entry.layoutSlot,slot) then
+    local elapsed=carrierTime-previous.time
+    if elapsed>=0 and elapsed<=0.15 then
+     -- Filter short position changes and cap the lag during fast motion or camera turns.
+     local weight=math.exp(-elapsed/0.06)
+     local dx,dy=(previous.x-x)*weight,(previous.y-y)*weight
+     local limit=8*dpi
+     local lag=math.sqrt(dx*dx+dy*dy)
+     if lag>limit then dx,dy=dx*limit/lag,dy*limit/lag end
+     x,y=x+dx,y+dy
+     anchor.X,anchor.Y=(cx+x)/viewport.X,(cy+y)/viewport.Y
+    end
+   end
+   entry.carrierProjection={x=x,y=y,time=carrierTime,width=viewport.X,height=viewport.Y,dpi=dpi}
+  else
+   entry.carrierProjection=nil
+  end
   if not same_object(entry.layoutSlot,slot) then
    slot:SetAutoSize(true)
    slot:SetAlignment({X=0.5,Y=0.5})
@@ -1520,6 +1653,7 @@ local function enabled_flag_markers(env)
      w:OnFlagHeldChanged(flag,holderInfo,holderInfo)
      w.Content:SetRenderTranslation({X=0,Y=0})
      e.holderAddress=holderAddress
+     e.carrierProjection,e.clampSide=nil,nil
     end
     if e.returned~=returned then
      if returned and e.returned==nil then
@@ -1568,7 +1702,7 @@ local function enabled_flag_markers(env)
       anchor=returned and e.homeAnchor or loose_flag_anchor(flag,b)
       lift=8
      end
-     projected=project(e,s.pc,anchor,lift)==true
+     projected=project(e,s.pc,anchor,lift,holder and s.gs:GetServerWorldTimeSeconds())==true
      if w.TimerIsActive and w.ResetDuration>0 then
       local material=w.TimerFill:GetDynamicMaterial()
       if valid(material) then
@@ -1577,6 +1711,7 @@ local function enabled_flag_markers(env)
       end
      end
     end
+    if not projected then e.carrierProjection,e.clampSide=nil,nil end
     w:ShowOverlay(visible)
     w:SetVisibility(visible and 4 or 1)
     if projected and not e.projected then
@@ -1721,6 +1856,22 @@ local bind_blink_movement=(function()
    if executed and name==endCue and cast.predictionFrame and not replaying then cast.skipFlash=true end
   end
 
+  local function local_departure(cast)
+   if current()~=cast or cast.departurePlayed then return end
+   replaying=cast
+   local ok,reason=pcall(function()
+    local params={Location=cast.origin,GameplayEffectLevel=1,AbilityLevel=1}
+    cast.asc:NetMulticast_InvokeGameplayCueExecuted_WithParams({TagName=FName(startCue)},{Current=0},params)
+   end)
+   replaying=nil
+   if ok then
+    cast.departurePlayed=true
+    report('BLINK_LOCAL_DEPARTURE|source=input')
+   else
+    report('BLINK_LOCAL_DEPARTURE_ERROR|'..tostring(reason):sub(1,400))
+   end
+  end
+
   local function pulse(cast)
    if current()~=cast or cast.finished then return end
    local pawn=cast.pawn
@@ -1760,6 +1911,7 @@ local bind_blink_movement=(function()
    if name==startCue then
     if cast.departure then hide_cue(tag);return end
     cast.departure=point(params:get().Location)
+    if cast.departurePlayed then hide_cue(tag) else cast.departurePlayed=true end
    elseif name==endCue then
     hide_cue(tag)
     if cast.landing then return end
@@ -1815,10 +1967,14 @@ local bind_blink_movement=(function()
     local length=math.max(1,distance(target,origin))
     local axis={X=(target.X-origin.X)/length,Y=(target.Y-origin.Y)/length,Z=(target.Z-origin.Z)/length}
     local cast={pawn=pawn,asc=pawn.AbilitySystemComponent,ability=instance,
+     origin=point(origin),
      expires=os.clock()+2.5,predictionFrame=true,axis=axis,warp=0,progress=along(origin,axis),
      speed=along(pawn:GetVelocity(),axis),sampleTime=gameplay:GetTimeSeconds(pawn)}
     active=cast
-    ExecuteInGameThreadWithDelay(1,function()cast.predictionFrame,cast.skipFlash=false,false end)
+    ExecuteInGameThreadWithDelay(1,function()
+     cast.predictionFrame,cast.skipFlash=false,false
+     local_departure(cast)
+    end)
     ExecuteInGameThreadWithDelay(1,function()pulse(cast)end)
    end,
    clear=function()active=nil end,
@@ -1991,7 +2147,7 @@ return function(env)
   assert(valid(component) and same(component:GetOwner(),cue) and valid(component.Sound),
          'boundary_warning_cue_required')
   local size=numbered(cue,'Count',3)
-  local zone={vertices={},cue=cue,audio=component}
+  local zone={vertices={},cue=cue,audio=component,character=StaticFindObject('/Script/Valhalla.ValCharacter')}
   local filtered=tagged(cue,'FilteredCue')
   local foot,vehicle=tagged(cue,'WarnFoot'),tagged(cue,'WarnVehicle')
   assert(filtered~=tagged(cue,'Cue') and (filtered and foot~=vehicle or not filtered and not foot and not vehicle),
@@ -2000,7 +2156,6 @@ return function(env)
    signature('/Script/Engine.Actor:GetAttachParentActor',{{'ReturnValue','ObjectProperty',0}})
    signature('/Script/Engine.PrimitiveComponent:GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
    zone.audience=foot and 'foot' or 'vehicle'
-   zone.character=StaticFindObject('/Script/Valhalla.ValCharacter')
    zone.pawn=StaticFindObject('/Script/Engine.Pawn')
    zone.primitive=StaticFindObject('/Script/Engine.PrimitiveComponent')
    zone.wheeled=StaticFindObject('/Script/ChaosVehicles.WheeledVehiclePawn')
@@ -2032,14 +2187,14 @@ return function(env)
   local root=actor.RootComponent
   return valid(root) and root:IsA(zone.primitive) and same(root:GetOwner(),actor) and root:GetCollisionObjectType()==6
  end
- local function warning_actor(zone,world,pawn)
+ local function boundary_actor(zone,world,pawn)
   if not zone.audience then return pawn end
   if pawn:IsA(zone.character) then
    local parent=pawn:GetAttachParentActor()
-   if is_vehicle(zone,world,parent) then
-    if zone.audience=='vehicle' then return parent end
-   elseif zone.audience=='foot' then return pawn end
-  elseif zone.audience=='vehicle' and is_vehicle(zone,world,pawn) then return pawn end
+   if is_vehicle(zone,world,parent) then return parent,'vehicle' end
+   return pawn,'foot'
+  end
+  if is_vehicle(zone,world,pawn) then return pawn,'vehicle' end
  end
  local function detach(row)
   if row and row.label and valid(row.label)then row.label:RemoveFromParent()end
@@ -2097,6 +2252,7 @@ return function(env)
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
+   if ps.r_bDead==true then row.character,row.entered=nil,nil end
    detach(row);return true
   end
   if not same(row.pawn,pawn)then
@@ -2105,13 +2261,22 @@ return function(env)
   end
   local warning
   if zone and valid(zone.cue) and same(zone.cue:GetWorld(),row.world)then
-   local sampled=warning_actor(zone,row.world,pawn)
+   -- Like Tribes 2, warn only after leaving: a life that starts outside (a spawn bunker beyond the
+   -- source mission area) stays quiet until the player has been inside once, on foot or mounted.
+   if valid(zone.character) and pawn:IsA(zone.character) and not same(row.character,pawn) then
+    if row.character then row.notice,row.grace=nil,nil end
+    row.character,row.entered=pawn,nil
+   end
+   local actor,audience=boundary_actor(zone,row.world,pawn)
+   local at=actor and point(actor)
+   local inside=at and contains(zone,at)
+   if inside then row.entered=true end
+   local sampled=actor
+   if zone.audience and zone.audience~=audience then sampled=nil end
    if not same(row.warning_actor,sampled) then
     row.warning_actor,row.last,row.hold=sampled,nil,nil
    end
    if sampled then
-    local at=point(sampled)
-    local inside=contains(zone,at)
     if row.last and row.inside and (not inside or crossed_notch(zone,row.last,at))then
      if inside then row.hold=now()+3 end
      assert(valid(zone.audio) and same(zone.audio:GetOwner(),zone.cue),'boundary_warning_cue_changed')
@@ -2119,7 +2284,7 @@ return function(env)
      report('MISSION_BOUNDARY_WARNING|crossed=true')
     end
     row.last,row.inside=at,inside
-    if not inside or row.hold and now()<row.hold then warning=out_of_bounds end
+    if row.entered and (not inside or row.hold and now()<row.hold) then warning=out_of_bounds end
    end
   end
   if row.grace then warning=flag_grace end
@@ -3913,7 +4078,7 @@ local championWeaponSkin = (function()
             state.gun:SetVisibility(showGun~=false and state.originalVisibility,false)
             state.gun.VisibilityBasedAnimTickOption=state.originalTick
         end
-        state.overlay, state.gun, state.hidden = nil, nil, nil
+        state.overlay, state.gun, state.hidden, state.skin = nil, nil, nil, nil
     end
 
     local function apply(state, pawn, gun, skin)
@@ -3969,15 +4134,22 @@ local championWeaponSkin = (function()
         report('CHAMPION_WEAPON_APPLIED|skin='..skin..'|weapon='..weapons[skin])
     end
 
-    local function watch(pc, skin)
-        if watchState and same_object(watchState.controller,pc) then return end
+    local function watch(pc, choices)
+        local world=pc:GetWorld()
+        if not valid(world) then return end
+        if watchState and same_object(watchState.controller,pc) and same_object(watchState.world,world) then return end
         if watchState then restore(watchState) end
-        local state={controller=pc,world=pc:GetWorld()}
-        if not valid(state.world) then return end
+        local state={controller=pc,world=world}
         watchState=state
-        local weapon=weapons[skin]
-        local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
-        local stock='SkeletalMesh '..prefix..'.SK_'..weapon..'_1p'
+        local byMesh={}
+        for _,skin in ipairs(choices) do
+            local weapon=weapons[skin]
+            if weapon then
+                local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
+                byMesh['SkeletalMesh '..prefix..'.SK_'..weapon..'_1p']=skin
+            end
+        end
+        local rejected={}
         local function refresh()
             assert(IsInGameThread()==true,'game_thread_required')
             if not valid(pc) or not same_object(pc:GetWorld(),state.world) then
@@ -3988,13 +4160,21 @@ local championWeaponSkin = (function()
             local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
             local mesh=valid(gun) and gun.SkeletalMesh or nil
             local firstPerson=not pc:IsThirdPerson()
-            if not valid(mesh) or mesh:GetFullName()~=stock or not firstPerson or gun.bHiddenInGame==true then
+            local skin=valid(mesh) and byMesh[mesh:GetFullName()] or nil
+            if not skin or rejected[skin] or not firstPerson or gun.bHiddenInGame==true then
                 restore(state,firstPerson)
             else
-                if not same_object(gun,state.gun) or not valid(state.overlay) then
+                if state.skin~=skin or not same_object(gun,state.gun) or not valid(state.overlay) then
                     restore(state)
                     if not gun:IsVisible() then return true end
-                    apply(state,pawn,gun,skin)
+                    local ok,why=pcall(apply,state,pawn,gun,skin)
+                    if not ok then
+                        restore(state)
+                        rejected[skin]=true
+                        report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
+                        return true
+                    end
+                    state.skin=skin
                 end
                 local display=gun:GetMaterial(1)
                 if valid(display) and not same_object(state.overlay:GetMaterial(state.display),display) then
@@ -4038,10 +4218,23 @@ local championWeaponSkin = (function()
         end
         nextFrame()
     end
-    return {recognizes=function(skin) return weapons[skin]~=nil end,watch=watch}
+    return {watch=watch}
 end)()
 
 local starterWeaponSkinChoice = nil -- Starter weapon skin
+local starterChampionSkinChoices = nil -- Starter champion weapon skins
+
+local function configure_enemy_ping(pc,pawn,world)
+    if not valid(pawn) or pawn.bInitialized~=true or not same_object(pc.Pawn,pawn)
+        or not same_object(pawn.Controller,pc) or not same_object(pawn:GetWorld(),world) then return end
+    local player=pawn.PlayerState
+    if not valid(player) or player.r_bDead~=false then return end
+    local component=pawn.PingComponent
+    if not valid(component) or not same_object(component:GetOuter(),pawn)
+        or component:GetClass():GetFullName()~='Class /Script/Valhalla.ValPingComponent' then return end
+    -- Widen the stock enemy search only. Native selection, visibility, range and ping admission still apply.
+    if component.EnemyCheckRadius==150 then component.EnemyCheckRadius=260 end
+end
 
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
@@ -4060,8 +4253,7 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
-        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice and
-           not championWeaponSkin.recognizes(starterWeaponSkinChoice) then
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then
             starterWeaponSkin.prepare(starterWeaponSkinChoice)
         end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
@@ -4092,12 +4284,10 @@ local function client_tick(sys)
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
-    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then
-        if championWeaponSkin.recognizes(starterWeaponSkinChoice) then
-            championWeaponSkin.watch(pc,starterWeaponSkinChoice)
-        else
-            starterWeaponSkin.watch(pc,starterWeaponSkinChoice)
-        end
+    if same_object(world,gs:GetWorld()) then
+        if pawnReady then configure_enemy_ping(pc,pc.Pawn,world) end
+        if starterChampionSkinChoices then championWeaponSkin.watch(pc,starterChampionSkinChoices) end
+        if starterWeaponSkinChoice then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then

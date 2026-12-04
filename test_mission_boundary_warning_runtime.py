@@ -129,11 +129,15 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          ps.r_bDead=true;at(-5,8,14)
          assert(plays==3 and removed==3)
          ps.r_bDead=false;at(-5,8,14)
-         assert(plays==3 and created==4) -- Outside on a new life is not a crossing.
+         assert(plays==3 and created==3 and current==nil) -- A life that starts outside stays quiet.
+         at(-5,8,14)
+         assert(created==3 and current==nil)
+         at(-5,8,2);at(-5,8,14) -- Once inside, leaving warns as usual.
+         assert(plays==4 and created==4 and current:find('OUT OF BOUNDS',1,true))
          pc.GetWorld=function()return foreign end
          at(-5,8,14)
          assert(removed==4 and not timer)
-         assert(#reports==4 and reports[1]=='MISSION_BOUNDARY_WARNING_READY')
+         assert(#reports==5 and reports[1]=='MISSION_BOUNDARY_WARNING_READY')
 
          local flagMin=object('Flag limit',world,{T3MissionFlagMin=true})
          FindAllOf=function(kind)
@@ -152,7 +156,7 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          notice(pc,'T3FlagBoundaryDrop')
          notice(nextPC,'UnrelatedMessage')
          at(0,0,0)
-         assert(not current and plays==3)
+         assert(not current and plays==4)
          notice(nextPC,'T3FlagBoundaryDrop')
          at(0,0,0)
          assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY')
@@ -161,7 +165,7 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          assert(current:find('FLAG RETURNED HOME',1,true)==1)
          stamp=19
          at(0,0,0)
-         assert(not current and plays==3)
+         assert(not current and plays==4)
          notice(pc,'T3FlagBoundaryGrace')
          at(0,0,0)
          assert(not current)
@@ -170,7 +174,7 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          assert(current and current:find('FLAG RETURN TIMER ACTIVE',1,true))
          notice(nextPC,'T3FlagBoundaryGraceCleared')
          at(0,0,0)
-         assert(not current and plays==3)
+         assert(not current and plays==4)
 
          local vehicle, spectator=object('Vehicle',world),object('Spectator',world)
          vehicle.IsA=function(_,cls)return cls==pawnClass end
@@ -194,43 +198,63 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          end
          local vehiclePC=change_controller('Vehicle PC')
          at(0,0,0);at(0,0,11)
-         assert(not current and plays==3)
+         assert(not current and plays==4)
          pawn.mount=vehicle
          vehicle.point={X=0,Y=0,Z=0}
          at(0,0,11)
-         assert(not current and plays==3) -- Uses the vehicle position rather than the attached pawn.
-         vehicle.point.Z=11;at(0,0,0)
-         assert(current and plays==4)
-         pawn.mount=nil
-         at(0,0,11)
-         assert(not current and plays==4)
-         vehiclePC.Pawn=vehicle
-         at(0,0,0)
-         assert(current and plays==4) -- Possessing an already-outside vehicle is not a crossing.
-         vehicle.point.Z=0;at(0,0,0)
+         assert(not current and plays==4) -- Uses the vehicle position rather than the attached pawn.
          vehicle.point.Z=11;at(0,0,0)
          assert(current and plays==5)
+         pawn.mount=nil
+         at(0,0,11)
+         assert(not current and plays==5)
+         vehiclePC.Pawn=vehicle
+         at(0,0,0)
+         assert(current and plays==5) -- Possessing an already-outside vehicle is not a crossing.
+         vehicle.point.Z=0;at(0,0,0)
+         vehicle.point.Z=11;at(0,0,0)
+         assert(current and plays==6)
          vehiclePC.Pawn=spectator
          at(0,0,0)
-         assert(not current and plays==5)
+         assert(not current and plays==6)
 
          cue.tags.T3MissionWarningWarnVehicle=nil
          cue.tags.T3MissionWarningWarnFoot=true
-         change_controller('Foot PC')
+         local footPC=change_controller('Foot PC')
          at(0,0,0);at(0,0,11)
-         assert(current and plays==6)
+         assert(current and plays==7)
          pawn.mount=vehicle
          at(0,0,11)
-         assert(not current and plays==6)
+         assert(not current and plays==7)
          pawn.mount=nil
          at(0,0,11)
-         assert(current and plays==6)
+         assert(current and plays==7)
 
+         -- The alive snapshots can skip the death state while possession changes to a new character.
+         local replacement=object('Respawned player',world)
+         replacement.IsA,replacement.GetAttachParentActor=pawn.IsA,pawn.GetAttachParentActor
+         footPC.Pawn,pawn=replacement,replacement
+         at(0,0,11)
+         assert(not current and plays==7)
+         at(0,0,0);at(0,0,11)
+         assert(current and plays==8)
+
+         -- The rider can be inside a boundary while the controlled vehicle is outside it.
+         cue.tags.T3MissionWarningWarnFoot=nil
          cue.tags.T3MissionWarningWarnVehicle=true
+         pawn.mount=vehicle
+         change_controller('Mounted outside')
+         at(0,0,0)
+         assert(not current and plays==8)
+         vehicle.point.Z=0;at(0,0,0)
+         vehicle.point.Z=11;at(0,0,0)
+         assert(current and plays==9)
+
+         cue.tags.T3MissionWarningWarnFoot=true
          local flagPC=change_controller('Flag PC')
          assert(reports[#reports]:find('invalid_boundary_warning_audience',1,true))
          notice(flagPC,'T3FlagBoundaryDrop')
          at(0,0,11)
-         assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==6)
+         assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==9)
         end
         """)(factory)

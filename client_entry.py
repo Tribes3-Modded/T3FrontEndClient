@@ -131,6 +131,36 @@ def pack_event_sound(graph):
         return {'choices': choices}
 
 
+# The first released T2-ENV pack has two exit waves with a quiet lead-in (#332).
+# Pin both the compressed samples and their decoder metadata so a recook with
+# the same package name does not inherit an offset measured on different audio.
+T2_EXIT_START_TIMES = {
+    'SW_general_water_exit': (
+        '3e35c72e3fa7792997c37b5086a314faa8654dea8eb1ee3a2316d39638fc17a4',
+        '7a396bb6fcc27c6eef88fb494e3765dbe663bb0fef88195419f948abf2fa4b56',
+        0.060,
+    ),
+    'SW_general_water_exit2': (
+        '67ac886b4b2fa9561275314d1ec7324aefa80c6f977157d69d8234d93ed2fffa',
+        'a2784bbd70e7cbfdb7ac6d61613221ba4912c6ddea4999bf9b02e8ba9381d92c',
+        0.020,
+    ),
+}
+
+
+def apply_t2_exit_start_times(bindings, files):
+    prefix = 'Community/SoundPacks/T2/ENV/Armor'
+    for name, (bulk_hash, export_hash, start_time) in T2_EXIT_START_TIMES.items():
+        stem = f'{prefix}/{name}'
+        if (files.get(f'content/{stem}.ubulk', {}).get('sha256') != bulk_hash
+                or files.get(f'content/{stem}.uexp', {}).get('sha256') != export_hash):
+            continue
+        asset = f'/Game/{stem}.{name}'
+        for event, binding in bindings.items():
+            if (event == 'liquid.water.exit' or event.startswith('liquid.water.exit.')) and binding.get('asset') == asset:
+                binding['start_time'] = start_time
+
+
 def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None):
     from hashlib import sha256
 
@@ -191,6 +221,7 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
     if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
+        apply_t2_exit_start_times(bindings, files)
         # The first T2-ENV release lists these loops in its wave inventory without canonical bindings.
         waves = document.get('waves')
         if isinstance(waves, list):
@@ -259,18 +290,23 @@ def pack_lua(value):
 
 
 def apply_weapon_loadout(template, choice):
-    from player_profile import validated_weapon_loadout
-    marker = 'local choice = nil -- Starter weapon loadout'
-    if template.count(marker) != 1:
-        raise ValueError('This build cannot apply the Starter weapon loadout.')
+    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, validated_weapon_loadout, weapon_skin_choices
+
     choice = validated_weapon_loadout(choice)
-    skin = choice.pop('skin', None)
-    if skin:
-        skin_marker = 'local starterWeaponSkinChoice = nil -- Starter weapon skin'
-        if template.count(skin_marker) != 1:
-            raise ValueError('This build cannot apply the Starter weapon skin.')
-        template = template.replace(skin_marker, 'local starterWeaponSkinChoice = ' + pack_lua(skin))
-    return template.replace(marker, 'local choice = ' + pack_lua(choice))
+    skins = weapon_skin_choices(choice)
+    champions = [skin for skin in skins.values() if skin in CHAMPION_WEAPON_SKINS]
+    bindings = (
+        ('choice', 'weapon loadout', {key: choice[key] for key in ('loadout', 'slots')} if 'slots' in choice else None),
+        ('starterWeaponSkinChoice', 'weapon skin', shared_light_finish(choice)),
+        ('starterChampionSkinChoices', 'champion weapon skins', champions),
+    )
+    for name, label, value in bindings:
+        if value:
+            marker = f'local {name} = nil -- Starter {label}'
+            if template.count(marker) != 1:
+                raise ValueError(f'This build cannot apply the Starter {label}.')
+            template = template.replace(marker, f'local {name} = ' + pack_lua(value))
+    return template
 
 
 def installed_sound_packs(workspace, package):
@@ -462,7 +498,8 @@ local function pack_candidates(layers, event, variation)
  local function add(asset, spec)
   if asset and not seen[asset] then
    candidates[#candidates+1]={asset=asset,volume=spec.volume or 1,pitch=spec.pitch or 1,
-    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation}
+    volume_jitter=spec.volume_jitter,pitch_jitter=spec.pitch_jitter,attenuation=spec.attenuation,
+    start_time=spec.start_time}
    seen[asset]=true
   end
  end
@@ -635,10 +672,10 @@ def main():
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    from player_profile import CHAMPION_WEAPON_SKINS
-    skin = (args.weapon_loadout or {}).get('skin')
-    champion = skin in CHAMPION_WEAPON_SKINS
-    has_legacy_skin = bool(skin) and not champion
+    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, weapon_skin_choices
+    loadout = args.weapon_loadout or {}
+    champion = any(skin in CHAMPION_WEAPON_SKINS for skin in weapon_skin_choices(loadout).values())
+    has_legacy_skin = shared_light_finish(loadout) is not None
     if champion != (args.champion_weapon_library is not None):
         raise ValueError('A champion finish requires a selected champion weapon library.')
     args.weapon_finishes = None
@@ -705,20 +742,24 @@ def main():
 
 
 def apply_match_weapon_choices(template, args, game, resources):
-    from player_profile import CHAMPION_WEAPON_SKINS, available_weapon_skins, staged_weapon_skin
+    from player_profile import (CHAMPION_WEAPON_SKINS, available_weapon_skins, shared_light_finish,
+                                staged_weapon_skin, weapon_skin_choices, with_weapon_skins)
 
-    loadout = dict(getattr(args, 'weapon_loadout', None) or {})
+    loadout = getattr(args, 'weapon_loadout', None) or {}
     shared_finishes = getattr(args, 'weapon_finishes', None)
-    skin = loadout.get('skin')
-    champion = skin in CHAMPION_WEAPON_SKINS
-    if champion:
+    skins = weapon_skin_choices(loadout)
+    champions = {item: skin for item, skin in skins.items() if skin in CHAMPION_WEAPON_SKINS}
+    if champions:
         try:
-            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game, skin))
+            resources.enter_context(staged_weapon_skin(args.champion_weapon_library, game,
+                                                       next(iter(champions.values()))))
         except (OSError, ValueError) as exc:
-            loadout.pop('skin')
-            print(f'Champion skin unavailable. Using the stock finish. {exc}', flush=True)
+            for item in champions:
+                skins.pop(item)
+            print(f'Champion skin pack unavailable. Using stock finishes for its weapons. {exc}', flush=True)
+    skin = shared_light_finish(loadout)
     installed = set()
-    if (skin is not None and not champion) or shared_finishes is not None:
+    if skin or shared_finishes is not None:
         for library in args.weapon_library:
             try:
                 mounted = resources.enter_context(staged_weapon_skin(library, game))
@@ -727,16 +768,17 @@ def apply_match_weapon_choices(template, args, game, resources):
                 continue
             installed = available_weapon_skins(mounted)
             break
-    if skin is not None and not champion and skin not in installed:
-        loadout.pop('skin')
+    if skin and skin not in installed:
+        skins.pop('1')
         print('Selected weapon skin unavailable. Using the stock finish.', flush=True)
+    loadout = with_weapon_skins(loadout, skins)
     if shared_finishes is not None:
         marker = 'local sharedFinishes = nil -- Starter shared weapon finishes'
         status = b'stock'
         if installed and template.count(marker) == 1:
             config = {'path': shared_finishes.as_posix(), 'allowed': dict.fromkeys(sorted(installed), True)}
             template = template.replace(marker, 'local sharedFinishes = ' + pack_lua(config))
-            applied = loadout.get('skin')
+            applied = shared_light_finish(loadout)
             status = f'verified:{applied}'.encode('ascii') if applied in installed else b'verified'
         try:
             signal = shared_finishes.with_suffix('.status.tmp')
