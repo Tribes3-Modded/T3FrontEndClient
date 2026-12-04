@@ -39,7 +39,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #249 Starter asks to open a file when the server doesn't answer
 - [ ] #263 Join game blocked: "previous game Job has no confirmed cleanup" after a Starter update
 - [ ] #261 Spectate blocked by the same stale game reservation (same fix as #263)
-- [x] #248 Remember Starter window size and position between sessions (#142 is a duplicate)
+- [ ] #248 Remember Starter window size and position between sessions (#142 is a duplicate)
 
 ## Progress log
 
@@ -103,3 +103,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-04: On dev/aoakeley for #248 (duplicate #142): the main Starter window saves its last normal size, position and maximized state to starter-window.json in the per-user Starter settings folder (the private data folder on Linux) when it closes, and restores them on the next launch. The first launch keeps 1030x800 then maximize. A saved position on no connected monitor opens 1030x800 centered on the primary screen, and a partly visible window is pulled fully on screen. Unit tests and a live three-monitor check on Windows pass; not yet run on Linux or by a player.
 - 2026-12-04: #248 verified by DeadManWalking in game on test-v2026.12.04.010: the Starter reopens at its saved window size. Stays open until it ships in a stable release.
 - 2026-12-04: On dev/aoakeley for #263 and #261: a game reservation left by an earlier release of the same install (player stopped the game, then the Starter updated) blocked every Join game and Spectate with "no confirmed cleanup", because check_idle only trusted the desktop Job receipt from the current release folder although the slot is shared since #228. It now accepts the finished-Job evidence from any release of the same install; running or non-empty Jobs and other installs still block. Unit tests pass and the fixed check accepts the real stale reservation on the reporter's PC (read-only); not yet retested in game.
+- 2026-12-04: #248 unticked until the Linux Starter is checked and it ships in a stable release; the in-game check on test-v2026.12.04.010 above still stands.
