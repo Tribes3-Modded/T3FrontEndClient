@@ -131,6 +131,102 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual((self.root / 'busy.asset').read_bytes(), data)
         self.assertEqual((self.sync.store_misses, wait.call_count), (0, 2))
 
+    class CutOffResponse(StoreResponse):
+        """Sends `keep` bytes, then the connection times out mid-file."""
+        def __init__(self, data, keep):
+            super().__init__(data)
+            self.keep = keep
+
+        def read(self, size=-1):
+            if self.tell() >= self.keep:
+                raise TimeoutError('The read operation timed out')
+            return super().read(min(size, self.keep - self.tell()) if size >= 0 else self.keep - self.tell())
+
+    class PartResponse(StoreResponse):
+        def __init__(self, data, start, total):
+            super().__init__(data[start:], status=206)
+            self.headers = {'Content-Range': f'bytes {start}-{total - 1}/{total}'}
+
+    def test_a_slow_store_is_retried_not_counted_as_a_miss(self):
+        # T3FrontEndClient#244: a timed-out request is the store being slow, not down.
+        import urllib.error
+        data = b'slow store file'
+        answers = [TimeoutError('timed out'), urllib.error.URLError(TimeoutError('timed out')), 'ok']
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def slow_then_ok(request, timeout):
+            answer = answers.pop(0)
+            if answer != 'ok':
+                raise answer
+            return self.StoreResponse(data)
+
+        self.sync.store_open = slow_then_ok
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              patch.object(self.sync.cancelled, 'wait')):
+            self.sync._download(row(ASSET, data), self.root / 'slow.asset')
+        self.assertEqual((self.root / 'slow.asset').read_bytes(), data)
+        self.assertEqual(self.sync.store_misses, 0)
+        self.assertEqual(list(self.root.glob('*.part')), [])
+
+    def test_a_cut_off_store_file_resumes_where_it_stopped(self):
+        data = bytes(range(256)) * 300  # several chunks
+        keep = len(data) // 3
+        ranges = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def cut_then_resume(request, timeout):
+            ranges.append(request.get_header('Range'))
+            if len(ranges) == 1:
+                return self.CutOffResponse(data, keep)
+            start = int(ranges[-1].split('=')[1].rstrip('-'))
+            return self.PartResponse(data, start, len(data))
+
+        self.sync.store_open = cut_then_resume
+        with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
+              patch.object(self.sync.cancelled, 'wait')):
+            self.sync._download(row(ASSET, data), self.root / 'resumed.asset')
+        self.assertEqual((self.root / 'resumed.asset').read_bytes(), data)
+        self.assertEqual(ranges[0], None)
+        self.assertEqual(ranges[1], f'bytes={keep}-')
+        self.assertEqual(self.sync.store_misses, 0)
+
+    def test_an_unreachable_store_falls_back_to_the_host_at_once(self):
+        import urllib.error
+        data = b'host copy'
+        calls = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def refused(request, timeout):
+            calls.append(1)
+            raise urllib.error.URLError(ConnectionRefusedError('refused'))
+
+        self.sync.store_open = refused
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))]),
+              patch.object(self.sync.cancelled, 'wait') as wait):
+            self.sync._download(row(ASSET, data), self.root / 'refused.asset')
+        self.assertEqual((self.root / 'refused.asset').read_bytes(), data)
+        self.assertEqual((len(calls), wait.call_count, self.sync.store_misses), (1, 0, 1))
+
+    def test_a_store_that_never_answers_becomes_a_miss(self):
+        import map_sync
+        data = b'host copy after stalls'
+        calls = []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+
+        def stalled(request, timeout):
+            calls.append(1)
+            raise TimeoutError('timed out')
+
+        self.sync.store_open = stalled
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))]),
+              patch.object(self.sync.cancelled, 'wait')):
+            self.sync._download(row(ASSET, data), self.root / 'stalled.asset')
+        self.assertEqual((self.root / 'stalled.asset').read_bytes(), data)
+        self.assertEqual((len(calls), self.sync.store_misses), (map_sync.STORE_STALL_RETRIES + 1, 1))
+        self.assertEqual(list(self.root.glob('*.part')), [])
+
     def test_three_store_misses_switch_the_store_off(self):
         import urllib.error
         self.sync.start(2, session_version=3, content_store=self.STORE)

@@ -25,6 +25,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
 - [ ] #184 Retire stale Starter map-cache downloads while preserving local files and active sessions
 - [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
+- [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 
 ## Progress log
@@ -55,3 +56,5 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-02: For Starter #89, keep a failed local map scan eligible for retry on the same verified index. The Maps panel retries after five seconds, or immediately on Refresh. The Windows Tk regression fixture and private loopback TLS replay confirmed that a temporary permission error recovers using the same verified index without restarting or losing row selection. The Windows suite ran 615 tests with 18 skips, 50 Direct Hosting and 50 Ubuntu map-sync and launch-worker tests passed, and all 19 paired source contracts passed. GameServer01 player verification is pending.
 - 2026-12-03: Backend #332 on dev/t24085: Starter skips the measured quiet lead-in of the two released T2 water-exit waves, gated on the verified cooked audio and metadata digests. Armor and speed selection are preserved. Verified with the released pack, source and Lua tests, and native spawned audio in isolated Katabatic. The decoded onset is about 5 ms after the configured start. Visual-to-audio timing in a networked match remains a player check.
 - 2026-12-03: Starter #184 on dev/t24085 tracks verified store-owned map files and reclaims superseded or oldest managed downloads while idle. Windows and Linux cache fixtures cover replacement, custom and shared files, low disk space, and native slot protection. Published Starter verification remains pending.
+- 2026-12-03: Opened #244: slow store downloads must retry instead of switching to the host; not started.
+- 2026-12-03: #244 on dev/aoakeley: a slow or cut-off store download is retried and resumes with a Range request; only a refused/missing store or 7 empty tries in a row count as a miss. Unit tests pass; not yet tested with many clients or shipped in a Starter.
