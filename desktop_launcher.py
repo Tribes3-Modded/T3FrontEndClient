@@ -153,6 +153,162 @@ def maximize_window(root):
         root.attributes('-zoomed', True)
 
 
+# The Starter window remembers its size, position and maximized state between sessions (#248, #142).
+WINDOW_SETTINGS_FILE = 'starter-window.json'
+DEFAULT_WINDOW_SIZE = (1030, 800)
+MINIMUM_WINDOW_SIZE = (850, 570)
+_GEOMETRY = re.compile(r'^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$')  # Tk reports x and y as +N or +-N
+
+
+def parse_geometry(text):
+    """(width, height, x, y) from a Tk geometry string such as '1030x800+12+-4', or None."""
+    match = _GEOMETRY.match(str(text).strip())
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def parse_window_settings(value):
+    """The saved window as {'width', 'height', 'x', 'y', 'maximized'}, or None when it is missing or invalid."""
+    if not isinstance(value, dict) or value.get('format') != 1:
+        return None
+    numbers = [value.get(key) for key in ('width', 'height', 'x', 'y')]
+    if any(type(number) is not int for number in numbers) or type(value.get('maximized')) is not bool:
+        return None
+    width, height, x, y = numbers
+    if not (1 <= width <= 32000 and 1 <= height <= 32000 and abs(x) <= 64000 and abs(y) <= 64000):
+        return None
+    return {'width': width, 'height': height, 'x': x, 'y': y, 'maximized': value['maximized']}
+
+
+def window_placement(saved, screens, *, default=DEFAULT_WINDOW_SIZE, minimum=MINIMUM_WINDOW_SIZE):
+    """Where to open the Starter: (width, height, x, y), or None to keep the first-launch default.
+
+    `screens` lists each monitor's usable area as ((x, y, width, height), is_primary). A window on no screen
+    opens at the default size centered on the primary screen; one partly off its screen is moved fully on."""
+    if saved is None or not screens:
+        return None
+    width, height = max(saved['width'], minimum[0]), max(saved['height'], minimum[1])
+    x, y = saved['x'], saved['y']
+
+    def overlap(area):
+        sx, sy, sw, sh = area
+        return max(0, min(x + width, sx + sw) - max(x, sx)) * max(0, min(y + height, sy + sh) - max(y, sy))
+    area, _primary = max(screens, key=lambda screen: overlap(screen[0]))
+    if overlap(area) == 0:
+        area = next((screen for screen, primary in screens if primary), screens[0][0])
+        width, height = default
+        x, y = area[0] + (area[2] - width) // 2, area[1] + (area[3] - height) // 2
+    sx, sy, sw, sh = area
+    # Fit the screen, but never below the declared minimum; then pull the window fully onto it.
+    width, height = max(min(width, sw), minimum[0]), max(min(height, sh), minimum[1])
+    x = max(sx, min(x, sx + sw - width))
+    y = max(sy, min(y, sy + sh - height))
+    return width, height, x, y
+
+
+def read_window_settings(path):
+    try:
+        return parse_window_settings(json.loads(Path(path).read_text(encoding='utf-8')))
+    except (OSError, ValueError):
+        return None
+
+
+def write_window_settings(path, geometry, maximized):
+    """Save the last normal (not maximized) geometry and whether the window was maximized."""
+    if geometry is None:
+        return
+    width, height, x, y = geometry
+    value = {'format': 1, 'width': width, 'height': height, 'x': x, 'y': y, 'maximized': bool(maximized)}
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        save_json(Path(path), value)
+    except OSError as exc:
+        logging.getLogger(__name__).info('Could not save the Starter window position: %s', exc)
+
+
+def window_maximized(root):
+    try:
+        if root.tk.call('tk', 'windowingsystem') == 'x11':
+            return bool(root.attributes('-zoomed'))
+        return root.state() == 'zoomed'
+    except tk.TclError:
+        return False
+
+
+def monitor_work_areas(root):
+    """Each monitor's usable area (without the taskbar) as ((x, y, width, height), is_primary)."""
+    if sys.platform == 'win32':
+        try:
+            import ctypes as C
+            from ctypes import wintypes as W
+
+            class MonitorInfo(C.Structure):
+                _fields_ = [('cbSize', W.DWORD), ('rcMonitor', W.RECT), ('rcWork', W.RECT), ('dwFlags', W.DWORD)]
+            user32 = C.windll.user32
+            user32.GetMonitorInfoW.argtypes = [W.HMONITOR, C.POINTER(MonitorInfo)]
+            areas = []
+
+            def found(monitor, _dc, _rect, _data):
+                info = MonitorInfo()
+                info.cbSize = C.sizeof(MonitorInfo)
+                if user32.GetMonitorInfoW(monitor, C.byref(info)):
+                    work = info.rcWork
+                    areas.append(((work.left, work.top, work.right - work.left, work.bottom - work.top),
+                                  bool(info.dwFlags & 1)))  # MONITORINFOF_PRIMARY
+                return True
+            callback = C.WINFUNCTYPE(W.BOOL, W.HMONITOR, W.HDC, C.POINTER(W.RECT), W.LPARAM)(found)
+            user32.EnumDisplayMonitors(None, None, callback, 0)
+            if areas:
+                return areas
+        except (AttributeError, OSError):
+            pass
+    # Tk reports one screen; on X11 it spans every monitor of the display.
+    return [((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()), True)]
+
+
+def place_starter_window(root, settings_path):
+    """Open where the player left the Starter last time, or at the first-launch default."""
+    root.minsize(*MINIMUM_WINDOW_SIZE)
+    saved = read_window_settings(settings_path)
+    placement = window_placement(saved, monitor_work_areas(root)) if saved is not None else None
+    if placement is None:
+        root.geometry('{}x{}'.format(*DEFAULT_WINDOW_SIZE))
+        root._starter_normal_geometry = None
+        maximize_window(root)
+    else:
+        root.geometry('{}x{}+{}+{}'.format(*placement))
+        root._starter_normal_geometry = placement
+        if saved['maximized']:
+            maximize_window(root)  # un-maximizing returns to the saved normal size and place
+
+
+def track_starter_window(root):
+    """Keep the last normal (not maximized) geometry, so a maximized window is saved with the size it
+    restores to. Re-attached for each Desktop: before Python 3.13, unbind(sequence, funcid) elsewhere (the
+    backdrop's close) removed every <Configure> binding on the root."""
+    binding = getattr(root, '_starter_geometry_binding', None)
+    if binding is not None and binding in root.bind('<Configure>'):
+        return
+
+    def remember(event):
+        if event.widget is root and root.state() == 'normal' and not window_maximized(root):
+            geometry = parse_geometry(root.geometry())
+            if geometry is not None and geometry[0] > 1 and geometry[1] > 1:
+                root._starter_normal_geometry = geometry
+    root._starter_geometry_binding = root.bind('<Configure>', remember, add='+')
+
+
+def save_starter_window(root, settings_path):
+    if getattr(root, '_starter_window_initialized', False):
+        maximized = window_maximized(root)
+        if not maximized and root.state() == 'normal':
+            current = parse_geometry(root.geometry())
+            if current is not None and current[0] > 1 and current[1] > 1:
+                root._starter_normal_geometry = current
+        write_window_settings(settings_path, getattr(root, '_starter_normal_geometry', None), maximized)
+
+
 class PhoenixBackdrop:
     """Paint matching portions of one cover-scaled image into Tk's opaque frames."""
     def __init__(self, root):
@@ -371,7 +527,7 @@ def match_result_for(state):
 
 class Desktop:
     def __init__(self, root, lobby, game_factory, *, steam_name_loader=None, server_access=None, map_sync=None,
-                 name_settings_dir=None, release_server_id=None):
+                 name_settings_dir=None, release_server_id=None, window_settings_dir=None):
         draft = getattr(root, '_starter_play_draft', None)
         if draft is not None:
             for widget in root.winfo_children():
@@ -385,6 +541,8 @@ class Desktop:
         self.skin = 'phoenix'
         self.warrior_name_path = name_settings / 'warrior-name.json'
         self.steam_name_path = name_settings / 'steam-persona.json'
+        self.window_settings_path = (Path(window_settings_dir) if window_settings_dir is not None
+                                     else name_settings) / WINDOW_SETTINGS_FILE
         self.warrior_name = read_local_name(self.warrior_name_path) if steam_name_loader else ''
         self.steam_name = read_local_name(self.steam_name_path) if steam_name_loader else ''
         self.steam_messages = queue.Queue()
@@ -434,10 +592,10 @@ class Desktop:
         # Previously distributed BAT wrappers set a legacy title after Desktop returns.
         self.brand_title_handle = root.after_idle(root.title, APP_TITLE)
         if not getattr(root, '_starter_window_initialized', False):
-            root.geometry('1030x800')
-            root.minsize(850, 570)
-            maximize_window(root)
+            # In-process reuse of this root (a release switch) keeps the live window where it is.
+            place_starter_window(root, self.window_settings_path)
             root._starter_window_initialized = True
+        track_starter_window(root)
         root.configure(bg=BG)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.skin_style = ttk.Style(root)
@@ -3391,6 +3549,7 @@ class Desktop:
                     pass
         self.close_worker = threading.Thread(target=release,daemon=False)
         self.close_worker.start()
+        save_starter_window(self.root, self.window_settings_path)
         if keep_window:
             self.root._starter_play_draft = {'name': self.name.get(), 'code': self.code.get(),
                                              'map': self.create_map_name.get(), 'locked': self.lock_lobby.get()}

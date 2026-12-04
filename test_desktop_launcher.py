@@ -50,6 +50,14 @@ class FakeGame:
 
 
 class DesktopTest(unittest.TestCase):
+    def setUp(self):
+        # A Desktop built without a settings folder must not write the developer's own saved window (#248).
+        profile = TemporaryDirectory()
+        self.addCleanup(profile.cleanup)
+        local = patch('desktop_launcher.local_directory', return_value=Path(profile.name))
+        local.start()
+        self.addCleanup(local.stop)
+
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
@@ -1358,6 +1366,128 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
         self.assertTrue(game.stopped)
+
+
+class StarterWindowPlacementTest(unittest.TestCase):
+    """The Starter window comes back where the player left it, and always on a screen (#248, #142)."""
+    PRIMARY = ((0, 0, 1920, 1040), True)  # a 1080p screen without its taskbar
+
+    def tearDown(self):
+        gc.collect()  # Tcl variables retain thread affinity after root.destroy().
+
+    def saved(self, x, y, width=1100, height=700, maximized=False):
+        return {'width': width, 'height': height, 'x': x, 'y': y, 'maximized': maximized}
+
+    def test_geometry_strings_from_tk(self):
+        from desktop_launcher import parse_geometry
+        self.assertEqual(parse_geometry('1030x800+12+40'), (1030, 800, 12, 40))
+        self.assertEqual(parse_geometry('1030x800+-1910+-8'), (1030, 800, -1910, -8))  # a monitor on the left
+        for text in ('1030x800', '1030x800-10-20', 'wide', '', '1x1+0'):
+            self.assertIsNone(parse_geometry(text), text)
+
+    def test_saved_settings_are_validated(self):
+        from desktop_launcher import parse_window_settings
+        good = dict(format=1, width=1100, height=700, x=-1900, y=20, maximized=True)
+        self.assertEqual(parse_window_settings(good), self.saved(-1900, 20, maximized=True))
+        for bad in (None, [], dict(good, format=2), dict(good, width='1100'), dict(good, height=True),
+                    dict(good, maximized=1), dict(good, width=0), dict(good, x=99999), {'format': 1}):
+            self.assertIsNone(parse_window_settings(bad), bad)
+
+    def test_first_launch_keeps_the_default(self):
+        from desktop_launcher import window_placement
+        self.assertIsNone(window_placement(None, [self.PRIMARY]))
+
+    def test_window_on_screen_comes_back_unchanged(self):
+        from desktop_launcher import window_placement
+        self.assertEqual(window_placement(self.saved(200, 100), [self.PRIMARY]), (1100, 700, 200, 100))
+
+    def test_partly_visible_window_is_moved_fully_on_screen(self):
+        from desktop_launcher import window_placement
+        self.assertEqual(window_placement(self.saved(1500, 900), [self.PRIMARY]), (1100, 700, 820, 340))
+        self.assertEqual(window_placement(self.saved(-300, -50), [self.PRIMARY]), (1100, 700, 0, 0))
+
+    def test_window_on_an_unplugged_monitor_opens_centered_on_the_primary_screen(self):
+        from desktop_launcher import window_placement
+        second = ((1920, 0, 2560, 1400), False)
+        on_second = self.saved(2400, 200, width=1600, height=1000)
+        self.assertEqual(window_placement(on_second, [self.PRIMARY, second]), (1600, 1000, 2400, 200))
+        self.assertEqual(window_placement(on_second, [self.PRIMARY]), (1030, 800, 445, 120))
+        # The primary screen need not be listed first, and may sit right of a monitor at negative x.
+        left = ((-1920, 0, 1920, 1040), False)
+        self.assertEqual(window_placement(on_second, [left, ((0, 0, 1280, 984), True)]), (1030, 800, 125, 92))
+
+    def test_size_fits_the_screen_but_not_below_the_minimum(self):
+        from desktop_launcher import window_placement
+        self.assertEqual(window_placement(self.saved(0, 0, width=3000, height=2000), [self.PRIMARY]),
+                         (1920, 1040, 0, 0))
+        self.assertEqual(window_placement(self.saved(10, 10, width=400, height=300), [self.PRIMARY]),
+                         (850, 570, 10, 10))
+        small = ((0, 0, 800, 560), True)  # smaller than the declared minimum: keep the minimum, top left
+        self.assertEqual(window_placement(self.saved(10, 10), [small]), (850, 570, 0, 0))
+
+    def test_settings_file_round_trip_and_corrupt_file(self):
+        from desktop_launcher import read_window_settings, write_window_settings
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'nested' / 'starter-window.json'
+            self.assertIsNone(read_window_settings(path))
+            write_window_settings(path, (1100, 700, -1900, 20), True)
+            self.assertEqual(read_window_settings(path), self.saved(-1900, 20, maximized=True))
+            write_window_settings(path, None, False)  # nothing known yet: keep the last file
+            self.assertEqual(read_window_settings(path)['x'], -1900)
+            path.write_text('{not json', encoding='utf-8')
+            self.assertIsNone(read_window_settings(path))
+
+    def test_close_saves_the_normal_geometry_even_when_maximized(self):
+        from desktop_launcher import read_window_settings, save_starter_window
+        root = Mock(_starter_window_initialized=True, _starter_normal_geometry=(1100, 700, 40, 50))
+        root.tk.call.return_value = 'win32'
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'starter-window.json'
+            root.state.return_value = 'zoomed'
+            save_starter_window(root, path)
+            self.assertEqual(read_window_settings(path), self.saved(40, 50, maximized=True))
+            root.state.return_value = 'normal'
+            root.geometry.return_value = '900x600+5+6'
+            save_starter_window(root, path)
+            self.assertEqual(read_window_settings(path), self.saved(5, 6, width=900, height=600))
+
+    def test_desktop_restores_the_saved_window_and_saves_it_on_close(self):
+        from desktop_launcher import WINDOW_SETTINGS_FILE, read_window_settings, write_window_settings
+        for maximized in (False, True):
+            with (self.subTest(maximized=maximized), TemporaryDirectory() as profile,
+                  patch('desktop_launcher.monitor_work_areas', return_value=[self.PRIMARY]),
+                  patch('desktop_launcher.maximize_window') as maximize):
+                path = Path(profile) / WINDOW_SETTINGS_FILE
+                write_window_settings(path, (1100, 700, 40, 50), maximized)
+                root = tk.Tk()
+                root.withdraw()
+                requested = patch.object(root, 'geometry', wraps=root.geometry).start()
+                app = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+                requested.assert_called_once_with('1100x700+40+50')  # a withdrawn window reports 1x1
+                self.assertEqual(root.minsize(), (850, 570))
+                self.assertEqual(maximize.called, maximized)
+                app.close(keep_window=True)
+                again = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+                self.assertEqual(maximize.call_count, int(maximized))  # an in-process reuse does not move it
+                self.assertEqual([c for c in requested.call_args_list if c.args], [unittest.mock.call('1100x700+40+50')])
+                again.close()
+                patch.stopall()
+                self.assertEqual(read_window_settings(path), self.saved(40, 50))
+                app.close_worker.join(5)
+                again.close_worker.join(5)
+
+    def test_desktop_first_launch_keeps_the_default_size_then_maximizes(self):
+        with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window') as maximize:
+            root = tk.Tk()
+            root.withdraw()
+            with patch.object(root, 'geometry', wraps=root.geometry) as requested:
+                app = Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile)
+            try:
+                requested.assert_called_once_with('1030x800')
+                maximize.assert_called_once_with(root)
+            finally:
+                app.close()
+                app.close_worker.join(5)
 
 
 if __name__ == '__main__':
