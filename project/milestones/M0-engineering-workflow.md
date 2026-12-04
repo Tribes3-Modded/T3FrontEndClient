@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-11-29
+- Updated: 2026-12-04
 - Target: not set
 - Repos: client, backend
 
@@ -27,3 +27,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-11-29: Tracking only, no change: dev/aoakeley's earlier M0 commits reached main and test in #138's squash merge (499d26a), so their original hashes still show on the branch. Recorded so the milestone check passes for PR #155.
 - 2026-11-29: Flow rules from T3BackEndServer#177 adopted (dev/aoakeley): AGENTS.md replaces 'Main is protected' and topic-branch deletion with 'Shared branches are protected' (dev -> test -> production -> main), 'Releases' and 'Branches are never deleted', text identical in all four repos; merge with merge commits, not squash; deploy-game-server skill and pointers updated. Rule tests pass.
 - 2026-11-29: Added #159 (Phoenix Rising icon set for the Starter, host and Map Tool builds; ships with the full Starter release #151). Tracking only.
+- 2026-12-04: On dev/aoakeley: tools/project_milestones.py gains sync-github (ported from the backend), so the client's milestones now show on GitHub. Ran it: 8 GitHub milestones (M0-M9) created and 72 listed issues assigned; a second dry run changes nothing. No Project board by default (--project names one). AGENTS.md rule 6 and project/README.md say to run it after every milestone change. audit still lists 24 older differences between the files and GitHub.
