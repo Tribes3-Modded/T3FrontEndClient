@@ -89,6 +89,7 @@ RELEASE_FILES = {
     'direct_update_contract.py': 'direct_update_contract.py', 'starter_update.py': 'starter_update.py',
     'starter_update_signing.py': 'starter_update_signing.py',
     'runtime-fixes/projectile_inheritance.lua': 'runtime-fixes/projectile_inheritance.lua',
+    'runtime-fixes/lift_zones.lua': 'runtime-fixes/lift_zones.lua',  # TA conduits (T3BackEndServer#376)
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},
 }
