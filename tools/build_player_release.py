@@ -16,9 +16,9 @@ SOURCE_MEMBERS={name:name for name in (
  'lib/owned_native_session.py','lib/dynamic_destination.py',
  'lua/client.lua','lua/spectator_client.lua','lua/spectator_materials.lua')}
 SOURCE_MEMBERS['client.py']='client_entry.py'
-NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','starter_update.py','starter_update_signing.py',
+NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','store_transfer.py','starter_update.py','starter_update_signing.py',
                     'runtime-fixes/projectile_inheritance.lua'}
-NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','starter_update.py','starter_update_signing.py','map_soundtracks.py',
+NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','store_transfer.py','starter_update.py','starter_update_signing.py','map_soundtracks.py',
                     'starter_tls.py','third_party/certifi/ca-bundle.crt','third_party/certifi/LICENSE'}
 SOURCE_MEMBERS.update({name:name for name in NEW_SOURCE_MEMBERS})
 

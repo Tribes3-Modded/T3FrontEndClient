@@ -28,6 +28,10 @@ from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE
                                minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
 from community_maps import BY_ID, declared_definitions, valid_id
 from verified_file_cache import MAX_MERGED_HOST_FILES, digest
+try:
+    import store_transfer
+except ImportError:  # A Starter self-update can't deliver new files to older Starters: keep plain downloads.
+    store_transfer = None
 
 
 NOT_MODIFIED = object()
@@ -203,6 +207,9 @@ STORE_BUSY_RETRIES = 4  # 429/503 from the store are waited out, not counted as 
 STORE_STALL_RETRIES = 6
 STORE_TIMEOUT = 30
 STORE_AGENT = 'T3-Community-Starter/map-store'
+# Large files are asked for as a compressed copy first (files/<sha256>.gz, T3BackEndServer#279). Older
+# releases have none, so after this many misses with no hit the Starter stops asking until it reconnects.
+COMPRESSED_GIVE_UP = 8
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -261,6 +268,7 @@ class MapSync:
         self.cleanup_requested = threading.Event()
         self.store = None
         self.store_misses = 0
+        self.compressed = [0, 0]  # hits, misses
         self.store_lock = threading.Lock()
         self.store_open = store_opener()
         self.pack_store = None
@@ -273,6 +281,7 @@ class MapSync:
         with self.store_lock:
             self.store = content_store_address(content_store) if self.available else None
             self.store_misses = 0
+            self.compressed = [0, 0]
             # Sound packs come only from the store (T3BackEndServer#117); map misses never turn this off.
             self.pack_store = self.store
         if self.session_enabled:
@@ -454,6 +463,10 @@ class MapSync:
             store = self.store
         if store is None:
             return False
+        if self._wants_compressed(row) and self._store_download_compressed(store, row, output, check):
+            with self.store_lock:
+                self.store_misses = 0
+            return True
         base, prefix = store
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
         sha, length = row['sha256'], row['bytes']
@@ -571,6 +584,63 @@ class MapSync:
                 if attempt == 2:
                     raise CommunityError('The map catalog download was interrupted. Try again shortly.') from exc
                 self.cancelled.wait(attempt + 1)
+
+    def _wants_compressed(self, row):
+        if store_transfer is None or not store_transfer.wanted(row['bytes']):
+            return False
+        with self.store_lock:
+            hits, misses = self.compressed
+        return hits > 0 or misses < COMPRESSED_GIVE_UP
+
+    def _store_download_compressed(self, store, row, output, check):
+        """Fetch files/<sha256>.gz and unpack it; False on any miss, and the plain file is tried next.
+
+        The copy is held in a part file (at most store_transfer.max_compressed bytes), then unpacked through
+        the same capped, SHA-256-checked write as a host download, so a bad copy can't install anything.
+        """
+        base, prefix = store
+        url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}{store_transfer.SUFFIX}'
+        sha, length = row['sha256'], row['bytes']
+        limit = store_transfer.max_compressed(length)
+        partial = output.with_name(output.name + '.' + uuid.uuid4().hex + '.gz.part')
+        try:
+            with partial.open('xb') as stream:
+                for busy in range(STORE_BUSY_RETRIES + 1):
+                    check()
+                    try:
+                        request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
+                        with self.store_open(request, timeout=STORE_TIMEOUT) as response:
+                            if response.status != 200 or (response.length is not None and response.length > limit):
+                                raise ValueError('The content store returned an unexpected compressed copy.')
+                            received = 0
+                            while chunk := response.read(min(CHUNK, limit - received + 1)):
+                                check()
+                                received += len(chunk)
+                                if received > limit:
+                                    raise ValueError('A compressed copy exceeded its size limit.')
+                                stream.write(chunk)
+                        break
+                    except urllib.error.HTTPError as error:
+                        if error.code not in BUSY_STATUSES or busy == STORE_BUSY_RETRIES:
+                            raise
+                        delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
+                        self.cancelled.wait(delay if delay is not None else busy + 1)
+            with partial.open('rb') as packed, store_transfer.unpacked(packed) as plain:
+                installed = self._write_asset(plain, output, sha, length, check=check)
+            if installed and output.parent == self.workspace / 'session-map-downloads':
+                self._record_store_asset(output, sha)
+        except CommunityError:
+            raise  # cancelled: stop, don't fall back
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, EOFError, zlib.error):
+            with self.store_lock:
+                if self.store == store:
+                    self.compressed[1] += 1
+            return False
+        finally:
+            partial.unlink(missing_ok=True)
+        with self.store_lock:
+            self.compressed[0] += 1
+        return True
 
     def _download(self, row, output, *, check=None):
         check = check or self._check_cancelled
