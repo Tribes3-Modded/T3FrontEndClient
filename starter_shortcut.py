@@ -4,13 +4,22 @@ A .bat file cannot carry an icon and an unsigned launcher EXE trips antivirus, s
 Windows shortcut (.lnk) made by Windows' own shortcut service. It starts the base Starter's own Python on its
 entry script, so no console window flashes, and the base Starter then starts whichever release is selected.
 The answer is remembered in the player's Starter profile, so the offer appears once per install.
+
+One install gets two shortcuts: "Phoenix Rising" passes ``--channel stable`` and "Phoenix Rising (Test)" passes
+``--channel test``, so each starts its own channel's servers and release for that launch only
+(release_channel.shortcut_folder); the Stable/Beta choice in Settings is not changed. Both point at
+the base Starter, which every release keeps, so a later update never breaks them. A base Starter from before
+the channel argument gets the single shortcut without an argument, as before.
 """
 import json
 import os
 import subprocess
 from pathlib import Path
 
-NAME = 'Phoenix Rising.lnk'
+SHORTCUTS = {'stable': 'Phoenix Rising.lnk', 'test': 'Phoenix Rising (Test).lnk'}
+NAME = SHORTCUTS['stable']
+DESCRIPTIONS = {'stable': 'Phoenix Rising (TRIBES 3 community edition): production servers',
+                'test': 'Phoenix Rising (TRIBES 3 community edition): test servers'}
 ICON = Path('branding') / 'icons' / 'phoenix_rising_client_v3.ico'
 ENTRY = 'clan_wars_windows.pyw'
 ANSWERS = 'desktop-shortcut.json'
@@ -20,7 +29,7 @@ ANSWERS = 'desktop-shortcut.json'
 SCRIPT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:T3_LINK); "
           "$s.TargetPath = $env:T3_TARGET; $s.Arguments = $env:T3_ARGUMENTS; "
           "$s.WorkingDirectory = $env:T3_FOLDER; $s.IconLocation = $env:T3_ICON + ',0'; "
-          "$s.Description = 'Phoenix Rising (TRIBES 3 community edition)'; $s.Save()")
+          "$s.Description = $env:T3_DESCRIPTION; $s.Save()")
 
 
 def desktop_folder():
@@ -43,33 +52,78 @@ def _answers(profile):
         return {}
 
 
+def supports_channels(base):
+    """True when this base Starter's entry understands --channel (the shortcuts point at the base)."""
+    try:
+        return b'channel_argument' in (Path(base) / ENTRY).read_bytes()
+    except OSError:
+        return False
+
+
+def _base_with_channels(root):
+    """The base install when its entry understands --channel, else None (an older or missing base)."""
+    from release_installs import InstallError, base_folder
+    try:
+        base = base_folder(root)
+    except (InstallError, OSError):
+        return None
+    return base if supports_channels(base) else None
+
+
+def _key(root):
+    """The answer key: the base install, plus '|channels' for the Stable and Test pair."""
+    base = _base_with_channels(root)
+    return str(base).lower() + '|channels' if base is not None else str(Path(root).resolve()).lower()
+
+
 def should_offer(root, profile, desktop):
-    """Offer only from a base Starter installed from a release, once per install, when no shortcut is there."""
+    """Offer once per install, from a Starter installed from a release, when a shortcut is missing.
+
+    With a base Starter that understands --channel the offer is the Stable and Test pair, made from the base or
+    any of its releases. An older base gets the single shortcut, offered only from the base itself."""
     from release_installs import built_as_release, is_release_copy
     root = Path(root).resolve()
-    if os.name != 'nt' or is_release_copy(root) or not built_as_release(root):
+    if os.name != 'nt' or not built_as_release(root):
         return False
-    if (Path(desktop) / NAME).exists():
+    if _base_with_channels(root) is not None:
+        names = SHORTCUTS.values()
+    elif is_release_copy(root):
         return False
-    return str(root).lower() not in _answers(profile)
+    else:
+        names = (NAME,)
+    if all((Path(desktop) / name).exists() for name in names):
+        return False
+    return _key(root) not in _answers(profile)
 
 
 def remember(root, profile, answer):
     answers = _answers(profile)
-    answers[str(Path(root).resolve()).lower()] = bool(answer)
+    answers[_key(Path(root).resolve())] = bool(answer)
     Path(profile).mkdir(parents=True, exist_ok=True)
     (Path(profile) / ANSWERS).write_text(json.dumps(answers, indent=1), encoding='utf-8')
 
 
-def shortcut_fields(root, desktop):
-    """What the shortcut holds: this install's own Python on its entry script, with the v3 icon."""
-    root = Path(root).resolve()
-    return {'T3_LINK': str(Path(desktop) / NAME), 'T3_TARGET': str(root / 'python' / 'pythonw.exe'),
-            'T3_ARGUMENTS': f'-B "{root / ENTRY}"', 'T3_FOLDER': str(root), 'T3_ICON': str(root / ICON)}
+def channels(root):
+    """The shortcuts to make: ('stable', 'test'), or (None,) for one plain shortcut on an older base."""
+    return tuple(SHORTCUTS) if _base_with_channels(root) is not None else (None,)
 
 
-def create(root, desktop, *, run=subprocess.run):
-    fields = shortcut_fields(root, desktop)
+def shortcut_fields(root, desktop, channel=None):
+    """What a shortcut holds: the base install's own Python on its entry script, with the v3 icon."""
+    base = _base_with_channels(root) if channel else None
+    base = base if base is not None else Path(root).resolve()
+    arguments = f'-B "{base / ENTRY}"' + (f' --channel {channel}' if channel else '')
+    return {'T3_LINK': str(Path(desktop) / SHORTCUTS.get(channel, NAME)),
+            'T3_TARGET': str(base / 'python' / 'pythonw.exe'), 'T3_ARGUMENTS': arguments,
+            'T3_FOLDER': str(base), 'T3_ICON': str(base / ICON),
+            'T3_DESCRIPTION': DESCRIPTIONS.get(channel, 'Phoenix Rising (TRIBES 3 community edition)')}
+
+
+def create(root, desktop, *, channel=None, run=subprocess.run):
+    """Make (or replace) one shortcut; ``channel`` is 'stable', 'test' or None for no argument."""
+    if channel is not None and channel not in SHORTCUTS:
+        raise ValueError('Invalid release channel.')
+    fields = shortcut_fields(root, desktop, channel)
     if not Path(fields['T3_TARGET']).is_file() or not Path(fields['T3_ICON']).is_file():
         raise OSError('This Starter is missing its Python or icon; reinstall it from the release ZIP.')
     result = run(['powershell', '-NoProfile', '-NonInteractive', '-Command', SCRIPT],
@@ -78,3 +132,8 @@ def create(root, desktop, *, run=subprocess.run):
     if result.returncode != 0 or not Path(fields['T3_LINK']).is_file():
         raise OSError('Windows did not create the shortcut: ' + (result.stderr or '').strip()[:300])
     return Path(fields['T3_LINK'])
+
+
+def create_all(root, desktop, *, run=subprocess.run):
+    """The Stable and Test shortcuts (an earlier plain "Phoenix Rising" shortcut gains --channel stable)."""
+    return [create(root, desktop, channel=channel, run=run) for channel in channels(root)]

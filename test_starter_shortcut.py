@@ -1,4 +1,6 @@
-"""The desktop shortcut offer: once per release-built install, a Windows .lnk with the v3 icon (#166)."""
+"""The desktop shortcut offer: once per release-built install, Windows .lnk files with the v3 icon (#166).
+
+A base Starter that understands --channel gets two: Stable and Test (#154)."""
 import os
 import tempfile
 import unittest
@@ -62,6 +64,67 @@ class StarterShortcut(unittest.TestCase):
     def test_a_failed_shortcut_is_reported(self):
         with self.assertRaises(OSError):
             sc.create(self.root, self.desktop, run=lambda *a, **k: mock.Mock(returncode=1, stderr='denied'))
+
+
+class StableAndTestShortcuts(StarterShortcut):
+    """One install, two shortcuts: "Phoenix Rising" on Stable and "Phoenix Rising (Test)" on Beta."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / sc.ENTRY).write_text('from release_channel import channel_argument, prefer\n', encoding='utf-8')
+
+    def run_powershell(self, calls):
+        def run(args, env, **kw):
+            calls.append(env)
+            Path(env['T3_LINK']).write_bytes(b'lnk')
+            return mock.Mock(returncode=0, stderr='')
+        return run
+
+    def test_both_shortcuts_start_the_base_install_on_their_own_channel(self):
+        calls = []
+        links = sc.create_all(self.root, self.desktop, run=self.run_powershell(calls))
+        self.assertEqual(links, [self.desktop / 'Phoenix Rising.lnk', self.desktop / 'Phoenix Rising (Test).lnk'])
+        entry = self.root / 'clan_wars_windows.pyw'
+        self.assertEqual([env['T3_ARGUMENTS'] for env in calls],
+                         [f'-B "{entry}" --channel stable', f'-B "{entry}" --channel test'])
+        self.assertEqual({env['T3_TARGET'] for env in calls}, {str(self.root / 'python' / 'pythonw.exe')})
+        self.assertEqual({env['T3_ICON'] for env in calls}, {str(self.root / sc.ICON)})
+        self.assertIn('test servers', calls[1]['T3_DESCRIPTION'])
+
+    def test_a_release_makes_shortcuts_that_point_at_the_base_install(self):
+        copy = self.root.parent / 'releases' / 'test-v2026.12.04.011'
+        copy.mkdir(parents=True)
+        (copy / 'RELEASE.json').write_bytes(release_file('test', '2026.12.04.011'))
+        (copy / sc.ENTRY).write_text('', encoding='utf-8')
+        calls = []
+        sc.create_all(copy, self.desktop, run=self.run_powershell(calls))
+        self.assertTrue(all(env['T3_FOLDER'] == str(self.root) for env in calls))
+
+    @mock.patch.object(sc.os, 'name', 'nt')
+    def test_offered_while_either_shortcut_is_missing_and_once_per_install(self):
+        (self.desktop / sc.NAME).write_bytes(b'lnk')  # the single shortcut from before
+        self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
+        (self.desktop / sc.SHORTCUTS['test']).write_bytes(b'lnk')
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+        (self.desktop / sc.SHORTCUTS['test']).unlink()
+        sc.remember(self.root, self.profile, False)
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+
+    @mock.patch.object(sc.os, 'name', 'nt')
+    def test_an_earlier_no_to_the_single_shortcut_still_gets_the_pair_offered_once(self):
+        (self.root / sc.ENTRY).write_text('', encoding='utf-8')  # an older base: one shortcut
+        sc.remember(self.root, self.profile, False)
+        self.assertEqual(sc.channels(self.root), (None,))
+        (self.root / sc.ENTRY).write_text('channel_argument', encoding='utf-8')
+        self.assertEqual(sc.channels(self.root), ('stable', 'test'))
+        self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
+
+    def test_not_offered_for_older_packages_release_copies_or_an_existing_shortcut(self):
+        pass  # replaced above: a base that understands --channel is offered from its releases too
+
+    def test_an_invalid_channel_is_refused(self):
+        with self.assertRaises(ValueError):
+            sc.create(self.root, self.desktop, channel='beta', run=self.run_powershell([]))
 
 
 if __name__ == '__main__':

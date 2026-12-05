@@ -45,6 +45,31 @@ def launch_release(folder, args):
     os.execv('/bin/sh', ['/bin/sh', str(folder / ENTRY), mode, *arguments])
 
 
+def shortcut_channel(args):
+    """The Stable and Test menu entries start with ``--channel stable|test``, for this launch only.
+
+    Returns (the other arguments, the release folder to start or None). Only a leading channel argument is
+    read, and it never stops the Starter. A player's own launch also adds both menu entries once."""
+    import linux_release
+    rest, folder = args, None
+    if args and (args[0] == '--channel' or args[0].startswith('--channel=')):
+        from release_channel import channel_argument
+        count = 2 if args[0] == '--channel' else 1
+        rest = args[count:]
+        try:
+            channel, _ = channel_argument(args[:count])
+            folder = linux_release.shortcut_folder(ROOT, channel)
+            print(f'Shortcut channel {channel}: starting {folder or "the saved release"}', file=sys.stderr)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print('Starting without the shortcut channel:', exc, file=sys.stderr)
+    if not rest:
+        try:
+            linux_release.write_menu_entries(ROOT)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print('Linux menu entries skipped:', exc, file=sys.stderr)
+    return rest, folder
+
+
 def main(args=None):
     os.umask(0o077)
     args = sys.argv[1:] if args is None else list(args)
@@ -52,7 +77,11 @@ def main(args=None):
     versioned = (ROOT/'linux-support.json').is_file() and (ROOT/'linux_release.py').is_file()
     if versioned:
         from linux_release import active_folder, base_folder
-        active = active_folder(ROOT)
+        shortcut = None
+        if ROOT == base_folder(ROOT):
+            args, shortcut = shortcut_channel(args)
+        saved = active_folder(ROOT)
+        active = shortcut or saved
         if ROOT == base_folder(ROOT) and active != ROOT:
             launch_release(active, args)
     if args:
@@ -67,7 +96,7 @@ def main(args=None):
         with exclusive(state/'starter.lock'):
             result = launch_native([], owned_state=state)
         selected = active_folder(ROOT)
-        if result == 0 and selected != active and selected != ROOT:
+        if result == 0 and selected != saved and selected != ROOT:  # switched in Settings
             launch_release(selected, [])
         return result
 

@@ -17,6 +17,20 @@ try:
     with log.open('a', encoding='utf-8', buffering=1) as stream:
         sys.stdout = sys.stderr = stream
         try:
+            def shortcut_folder(root):
+                """The Stable and Test shortcuts pass --channel stable|test, for this launch only
+                (release_channel.shortcut_folder): the release folder to start, or None as usual."""
+                try:
+                    from release_channel import channel_argument, shortcut_folder
+                    channel, _ = channel_argument(sys.argv[1:])
+                    folder = None if channel is None else shortcut_folder(root, channel)
+                    if channel is not None:
+                        print(f'Shortcut channel {channel}: starting {folder or "the saved release"}')
+                    return folder
+                except Exception as exc:  # noqa: BLE001 - a bad argument never stops the Starter
+                    print(f'Starting without the shortcut channel: {exc}')
+                    return None
+
             def launch(on_ready):
                 if (root / 'phoenix_unreal_start.py').is_file():
                     from phoenix_unreal_start import close_starter_after_menu
@@ -29,7 +43,13 @@ try:
             except ImportError:  # a package from before versioned releases
                 run_startup(root, launch, channel=DIRECT_CHANNEL)
             else:
-                if not start_chosen(root):
+                folder = shortcut_folder(root)
+                if folder is not None and folder != root:
+                    from release_installs import launch_install
+                    launch_install(folder)
+                elif folder is not None:
+                    launch(None)  # this base install is that channel's newest release
+                elif not start_chosen(root):
                     if built_as_release(root):
                         launch(None)
                     else:

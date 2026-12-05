@@ -1292,11 +1292,15 @@ class Desktop:
             desktop = shortcut.desktop_folder()
             if self.closing or not shortcut.should_offer(ROOT, profile, desktop):
                 return
-            answer = messagebox.askyesno('Phoenix Rising', 'Create a Phoenix Rising shortcut on your desktop?',
-                                         parent=self.root)
+            pair = shortcut.channels(ROOT) != (None,)
+            question = ('Create two Phoenix Rising shortcuts on your desktop?\n\n"Phoenix Rising" starts on '
+                        'Stable (production servers). "Phoenix Rising (Test)" starts on Beta (test servers). '
+                        'Both use this installation and leave your Stable/Beta choice in Settings as it is.'
+                        if pair else 'Create a Phoenix Rising shortcut on your desktop?')
+            answer = messagebox.askyesno('Phoenix Rising', question, parent=self.root)
             shortcut.remember(ROOT, profile, answer)
             if answer:
-                shortcut.create(ROOT, desktop)
+                shortcut.create_all(ROOT, desktop)
         except Exception as exc:  # never in the way of playing
             print('Desktop shortcut skipped:', exc)
 
@@ -2942,6 +2946,38 @@ class Desktop:
     def install_release_channel(self, channel, report):
         from release_channel import switch
         return switch(ROOT, channel, progress=report)
+
+    def follow_launch_channel(self):
+        """Log which channel this launch is on, and install a shortcut's channel that is not here yet.
+
+        A Stable or Test shortcut picks the channel for this launch only (release_channel.shortcut_folder), so
+        support can ask "what happens with the Test shortcut?" and read the answer in launcher.log. A channel
+        with no release here is installed with progress and started, without changing the saved choice."""
+        try:
+            import release_channel as rc
+            shortcut = rc.launch_channel()
+            channel = rc.chosen(ROOT)
+            how = f'{rc.label(shortcut)} shortcut, this launch only' if shortcut else 'saved choice'
+            if channel is not None:
+                print(f'Starter channel: {rc.label(channel)} ({rc.server_role(channel)} servers, {how}); '
+                      f'{starter_version()}')
+            missing = rc.launch_request(ROOT)
+        except Exception as exc:  # noqa: BLE001 - never in the way of playing
+            print('Shortcut channel skipped:', exc)
+            return
+        if missing is None or self.closing:
+            return
+        name = rc.label(missing)
+
+        def install(report):
+            return self.install_shortcut_channel(missing, report)
+
+        if not self.start_release_switch(f'the newest {name} release', install):
+            self.show_release_progress(f'Starter is busy. Use Settings to switch to {name}.')
+
+    def install_shortcut_channel(self, channel, report):
+        from release_channel import switch
+        return switch(ROOT, channel, progress=report, save=False)
 
     def add_release_channel_setting(self, window):
         """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
