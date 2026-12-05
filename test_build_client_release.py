@@ -1,4 +1,5 @@
 """The versioned Starter build: no community maps or credentials, installable by the release installer."""
+from contextlib import redirect_stderr
 import hashlib
 import io
 import json
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -65,6 +67,22 @@ class BuildClientRelease(unittest.TestCase):
     def build(self, output='out', **options):
         return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                          self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
+
+    def test_windows_dev_command_rejects_missing_fullscreen_menu(self):
+        output = self.top / 'out'
+        args = [
+            '--base', str(self.base), '--base-sha256', self.sha,
+            '--channel', 'test', '--version', '2026.11.30.001', '--source-sha', 'a' * 40,
+            '--store', 'https://store.example', '--output', str(output),
+            '--server-group-repo', str(self.group_repo), '--server-group-sha', self.group_sha,
+        ]
+        error = io.StringIO()
+        with patch.dict(bcr.os.environ, {}, clear=True), redirect_stderr(error):
+            with self.assertRaises(SystemExit) as failure:
+                bcr.main(args)
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn('A Windows Dev release requires the fullscreen Unreal menu ZIP', error.getvalue())
+        self.assertFalse(output.exists())
 
     def test_server_list_comes_from_the_pinned_server_group_commit(self):
         self.build()
