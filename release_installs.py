@@ -453,7 +453,12 @@ def record_tag(raw):
 
 
 def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetch, progress=None):
-    """Install (only what is missing) and select the release a server needs; return the folder to start."""
+    """Install (only what is missing) and select the release a server needs; return the folder to start.
+
+    During a shortcut's launch-only channel nothing is selected: the folder starts directly, and a launch
+    without the shortcut still opens the saved release."""
+    from release_channel import launch_channel
+    keep = launch_channel() is not None
     base = base_folder(root)
     if needed == STABLE:
         raw = fetch_record(STABLE)
@@ -464,13 +469,15 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
         except (OSError, ValueError):
             pass
         if base_release is not None and base_release['client'] == tag:
-            select(root, None)  # the base install already is the newest stable
+            if not keep:
+                select(root, None)  # the base install already is the newest stable
             return base
         fetch_record = lambda wanted: raw  # noqa: E731 - reuse the record just checked
     else:
         tag = needed
     folder = install(root, tag, fetch_record=fetch_record, fetch=fetch, progress=progress)
-    select(root, tag)
+    if not keep:
+        select(root, tag)
     return folder
 
 

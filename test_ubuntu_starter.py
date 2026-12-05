@@ -448,5 +448,37 @@ class UbuntuUnreachableServerTest(unittest.TestCase):
                 self.starter.recover_unreachable(report, self.state)
 
 
+class UbuntuShortcutChannelTest(unittest.TestCase):
+    """The Linux menu entries pass --channel stable|test to the base install (#154)."""
+
+    def startup(self):
+        import types
+        stubs = {name: types.ModuleType(name) for name in ('fcntl',) if name not in sys.modules}
+        with patch.dict(sys.modules, stubs):
+            sys.modules.pop('ubuntu_startup', None)
+            import ubuntu_startup
+        return ubuntu_startup
+
+    def test_a_leading_channel_picks_this_launchs_release_and_is_removed(self):
+        startup = self.startup()
+        with (patch('linux_release.shortcut_folder', return_value=Path('beta')) as pick,
+              patch('linux_release.write_menu_entries') as menu, patch('sys.stderr')):
+            self.assertEqual(startup.shortcut_channel(['--channel', 'test']), ([], Path('beta')))
+            pick.assert_called_once_with(startup.ROOT, 'test')
+            menu.assert_called_once_with(startup.ROOT)
+            self.assertEqual(startup.shortcut_channel(['--channel=stable']), ([], Path('beta')))
+            self.assertEqual(pick.call_args.args, (startup.ROOT, 'stable'))
+
+    def test_other_arguments_are_left_alone_and_a_bad_channel_never_stops_the_starter(self):
+        startup = self.startup()
+        with (patch('linux_release.shortcut_folder') as pick, patch('linux_release.write_menu_entries') as menu):
+            self.assertEqual(startup.shortcut_channel(['--dispatch', '--channel', 'test']),
+                             (['--dispatch', '--channel', 'test'], None))
+            menu.assert_not_called()  # a dispatch is not a player's launch
+            with patch('sys.stderr'):
+                self.assertEqual(startup.shortcut_channel(['--channel', 'beta']), ([], None))
+            pick.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

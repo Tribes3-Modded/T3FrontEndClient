@@ -1,11 +1,13 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 import unittest
 
 import linux_release as linux
+from release_channel import LAUNCH_ENV
 from release_contract import parse_tag, release_file
 from release_installs import InstallError
 
@@ -83,6 +85,48 @@ class LinuxReleaseTests(unittest.TestCase):
         self.assertEqual(restored, self.base)
         linux.select(folder, restored)
         self.assertEqual(linux.active_folder(folder), self.base)
+
+    def test_menu_entry_channel_starts_an_installed_release_for_this_launch_only(self):
+        folder = self.install(self.beta)
+        self.addCleanup(os.environ.pop, LAUNCH_ENV, None)
+        self.assertEqual(linux.shortcut_folder(self.base, 'test'), folder)
+        self.assertEqual(os.environ[LAUNCH_ENV], 'test')
+        self.assertEqual(linux.active_folder(self.base), self.base)  # the saved release is unchanged
+        linux.select(self.base, folder)
+        self.assertEqual(linux.shortcut_folder(self.base, 'stable'), self.base)
+        self.assertEqual(linux.active_folder(self.base), folder)
+
+    def test_menu_entry_channel_not_installed_starts_the_saved_release(self):
+        self.addCleanup(os.environ.pop, LAUNCH_ENV, None)
+        os.environ.pop(LAUNCH_ENV, None)
+        self.assertIsNone(linux.shortcut_folder(self.base, 'test'))
+        self.assertNotIn(LAUNCH_ENV, os.environ)
+
+    def test_two_menu_entries_are_added_once_and_a_deleted_one_stays_deleted(self):
+        (self.base / linux.LAUNCHER).write_text('#!/bin/sh\n', encoding='utf-8')
+        applications = self.base.parent / 'applications'
+        written = linux.write_menu_entries(self.base, applications)
+        self.assertEqual(sorted(path.name for path in written), ['phoenix-rising-test.desktop', 'phoenix-rising.desktop'])
+        test = (applications / 'phoenix-rising-test.desktop').read_text(encoding='utf-8')
+        self.assertIn('Name=Phoenix Rising (Test)\n', test)
+        launcher = str(self.base / linux.LAUNCHER).replace('\\', '\\\\\\\\')
+        self.assertIn(f'Exec=/bin/sh "{launcher}" --channel test\n', test)
+        stable = (applications / 'phoenix-rising.desktop').read_text(encoding='utf-8')
+        self.assertIn('--channel stable\n', stable)
+        (applications / 'phoenix-rising-test.desktop').unlink()
+        self.assertEqual(linux.write_menu_entries(self.base, applications), [])
+        self.assertFalse((applications / 'phoenix-rising-test.desktop').exists())
+
+    def test_menu_entries_quote_awkward_install_paths(self):
+        self.assertEqual(linux._exec_argument('/home/p q/a$b"c`d%e'), r'"/home/p q/a\\$b\\"c\\`d%%e"')
+        self.assertEqual(linux._exec_argument('/x\\y'), r'"/x\\\\y"')
+        for bad in ('', '/a\nb'):
+            with self.assertRaises(ValueError):
+                linux._exec_argument(bad)
+
+    def test_no_menu_entries_for_an_unversioned_install(self):
+        (self.base / 'linux-support.json').unlink()
+        self.assertEqual(linux.write_menu_entries(self.base, self.base.parent / 'applications'), [])
 
     def test_invalid_platform_or_failed_object_preserves_selection(self):
         with self.assertRaisesRegex(InstallError, 'another release'):

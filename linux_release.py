@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from release_channel import checked, github_listing, newest_tag
+from release_channel import LAUNCH_ENV, checked, github_listing, newest_tag
 from release_contract import RELEASE_FILE, asset_url, parse_tag, read_release_file, version_key
 from release_installs import (
     InstallError, MAX_RECORD, OBJECTS, RELEASES, RESERVE_BYTES, _get, _installed_release_is_intact,
@@ -22,6 +22,11 @@ PLATFORM = 'linux-x86_64-native-starter-steam-proton'
 NATIVE_FILES = (ENTRY, 'ubuntu_startup.py', 'ubuntu_starter.py', 'linux_release.py',
                 'Linux Python.tar.gz', 'Linux Python.sha256')
 INSTALL_FILES = (*NATIVE_FILES, SUPPORT, 'package-manifest.json')
+LAUNCHER = 'Start Phoenix Rising Linux.sh'  # the installer's entry, in the base install
+ICON = Path('branding') / 'icons' / 'phoenix_rising_client_v3.ico'
+MENU_ENTRIES = {'stable': ('phoenix-rising.desktop', 'Phoenix Rising', 'production servers'),
+                'test': ('phoenix-rising-test.desktop', 'Phoenix Rising (Test)', 'test servers')}
+MENU_MARKER = 'menu-entries.json'
 
 
 def base_folder(root):
@@ -192,3 +197,72 @@ def switch_channel(root, channel, *, listing=github_listing, install=stage, prog
         if local_folder is None:
             raise
         return local_folder
+
+
+def shortcut_folder(root, channel):
+    """A menu entry's ``--channel``, for this launch only: that channel's newest intact release, or None.
+
+    Nothing is selected, so a launch without the argument starts the saved release as before. The channel is
+    passed on in ``LAUNCH_ENV`` so the Starter can log it. None when the channel has no release here yet:
+    the saved release starts, and Settings installs the other channel."""
+    checked(channel)
+    base = base_folder(root)
+    if installed_tag(base) is None:
+        return None  # not a versioned install: nothing to choose
+    _, folder = _newest_local(base, store(base), channel)
+    if folder is not None:
+        os.environ[LAUNCH_ENV] = channel
+    return folder
+
+
+def _exec_argument(text):
+    """Quote one argument for a desktop entry's Exec key (freedesktop Desktop Entry spec)."""
+    if not text or any(ch in text for ch in '\n\r\t'):
+        raise ValueError('The install path cannot be used in a desktop entry.')
+    quoted = '"' + ''.join('\\' + ch if ch in '"`$\\' else ch for ch in text) + '"'
+    return quoted.replace('\\', '\\\\').replace('%', '%%')  # then escaped again as a string value
+
+
+def menu_entries(root):
+    """{file name: text} for the two application menu entries, both pointing at this base install."""
+    base = base_folder(root)
+    launcher = _exec_argument(str(base / LAUNCHER))
+    icon = base / ICON
+    entries = {}
+    for channel, (name, title, servers) in MENU_ENTRIES.items():
+        lines = ['[Desktop Entry]', 'Type=Application', 'Version=1.0', f'Name={title}',
+                 f'Comment=TRIBES 3 community edition: {servers}',
+                 f'Exec=/bin/sh {launcher} --channel {channel}', 'Terminal=false', 'Categories=Game;']
+        if icon.is_file() and not any(ch in str(icon) for ch in '\n\r'):
+            lines.insert(5, f'Icon={icon}')
+        entries[name] = '\n'.join(lines) + '\n'
+    return entries
+
+
+def write_menu_entries(root, applications=None):
+    """Add "Phoenix Rising" and "Phoenix Rising (Test)" to the desktop's application menu, once per install.
+
+    Only missing entries are written, and the install remembers that it did this, so an entry the player
+    deleted stays deleted. Returns the files written."""
+    base = base_folder(root)
+    if installed_tag(base) is None or not (base / LAUNCHER).is_file():
+        return []
+    top = store(base)
+    if (top / MENU_MARKER).exists():
+        return []
+    if applications is None:
+        data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+        applications = data / 'applications'
+    applications = Path(applications)
+    applications.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, text in menu_entries(base).items():
+        path = applications / name
+        if not path.exists() and not path.is_symlink():
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), 'w', encoding='utf-8') as stream:
+                stream.write(text)
+            written.append(path)
+    top.mkdir(mode=0o700, exist_ok=True)
+    record = {'format': 1, 'written': [path.name for path in written]}
+    (top / MENU_MARKER).write_text(json.dumps(record) + '\n', encoding='utf-8')
+    return written

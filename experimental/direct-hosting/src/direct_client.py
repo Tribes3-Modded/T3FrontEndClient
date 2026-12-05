@@ -3561,6 +3561,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         gui.schedule_ui(None, gui.show_connection_info_once)
         if os.name == 'nt':
             gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
+        gui.schedule_ui(None, gui.follow_launch_channel)
         gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         window.mainloop()
         if next_server is not None:
