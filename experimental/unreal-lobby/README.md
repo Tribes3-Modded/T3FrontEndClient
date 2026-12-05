@@ -23,7 +23,7 @@ Check that Play keeps its dimensions when switching views and that each navigati
 
 ## Package as the Windows Dev Starter opening screen
 
-Build the versioned Windows test release with a verified portable playtest ZIP and its SHA-256. Pass `--unreal-menu-archive <zip> --unreal-menu-sha256 <sha256>` to `tools/build_client_release.py`. For the paired release orchestrator, set `PHOENIX_STARTER_UNREAL_ARCHIVE` and `PHOENIX_STARTER_UNREAL_SHA256` in the test build environment. The builder copies the cooked `Menu/` tree and records its archive hash in release provenance. The versioned release supplies its own Dev Starter files and server list.
+Build the versioned Windows test release with a verified portable playtest ZIP and its SHA-256. Pass `--unreal-menu-archive <zip> --unreal-menu-sha256 <sha256>` to `tools/build_client_release.py`. For the paired release orchestrator, set `PHOENIX_STARTER_UNREAL_ARCHIVE` and `PHOENIX_STARTER_UNREAL_SHA256` in the test build environment. The Windows Dev build requires both inputs. The builder copies the cooked `Menu/` tree, records its archive hash in release provenance, and supplies the current Dev Starter files and server list.
 
 The archive must include a menu that supports the in-window panels. The launcher reports a startup error if the cooked menu and Starter disagree. Use `Start Phoenix Rising.bat --classic` when you explicitly need the standalone desktop window.
 

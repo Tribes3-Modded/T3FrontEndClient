@@ -354,6 +354,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if bool(args.unreal_menu_archive) != bool(args.unreal_menu_sha256):
         parser.error('Supply both the Unreal playtest ZIP and its SHA-256.')
+    if args.channel == 'test' and not args.unreal_menu_archive:
+        parser.error('A Windows Dev release requires the fullscreen Unreal menu ZIP and its SHA-256. '
+                     'Set PHOENIX_STARTER_UNREAL_ARCHIVE and PHOENIX_STARTER_UNREAL_SHA256 '
+                     'or pass --unreal-menu-archive and --unreal-menu-sha256.')
     if args.unreal_menu_archive and args.channel != 'test':
         parser.error('The Unreal playtest ZIP can only be included in a Windows test release.')
     unreal_menu = (args.unreal_menu_archive, args.unreal_menu_sha256.lower()) if args.unreal_menu_archive else None
