@@ -4065,6 +4065,87 @@ local function configure_enemy_ping(pc,pawn,world)
     if component.EnemyCheckRadius==150 then component.EnemyCheckRadius=260 end
 end
 
+-- Restore the ski pose on the owning player's third-person mesh (Starter r45).
+local thirdPersonSki=(function()
+    local animationClass='AnimBlueprintGeneratedClass /Game/Animations/ABP_CharPlayer.ABP_CharPlayer_C'
+    local controlled
+    local running,disabled=false,false
+
+    local function release()
+        local state=controlled
+        controlled=nil
+        if not state or not valid(state.animation) then return end
+        if state.wroteSki then state.animation.CharProxy.bIsSkiing=false end
+        if state.restoreParallel then state.animation.bUseMultiThreadedAnimationUpdate=true end
+    end
+
+    local function update(pc,world)
+        if not valid(pc) or not same_object(pc:GetWorld(),world)
+            or pc:HasAuthority() or not pc:IsLocalPlayerController() or not pc:IsThirdPerson() then
+            release()
+            return false
+        end
+        local pawn=pc.Pawn
+        if not valid(pawn) or not same_object(pawn.Controller,pc)
+            or not same_object(pawn:GetWorld(),world) or not pawn.bInitialized or not pawn:IsAlive() then
+            release()
+            return false
+        end
+        local movement=pawn.CharacterMovement
+        if not valid(movement) or movement:IsSkiing()~=true then
+            release()
+            return true
+        end
+        local mesh=pawn.Mesh
+        local animation=valid(mesh) and mesh:GetAnimInstance() or nil
+        if controlled and not same_object(controlled.animation,animation) then release() end
+        if not valid(animation) or animation:GetClass():GetFullName()~=animationClass then
+            release()
+            return true
+        end
+
+        local proxy=animation.CharProxy
+        if not controlled then
+            local parallel=animation.bUseMultiThreadedAnimationUpdate
+            if type(parallel)~='boolean' or proxy.bIsSkiing~=false then return true end
+            controlled={animation=animation,restoreParallel=parallel}
+            if parallel then
+                -- Give an in-flight native animation update time to finish before writing the proxy.
+                animation.bUseMultiThreadedAnimationUpdate=false
+                return true
+            end
+        end
+        if proxy.bIsSkiing==false then
+            proxy.bIsSkiing=true
+            controlled.wroteSki=true
+        end
+        return true
+    end
+
+    local function poll(pc,world)
+        local ok,keepRunning=pcall(function()
+            scope()
+            if not update(pc,world) then return false end
+            local handle=ExecuteInGameThreadWithDelay(25,function() poll(pc,world) end)
+            assert(type(handle)=='number','third_person_ski_timer_unavailable')
+            return true
+        end)
+        if ok and keepRunning then return end
+        running=false
+        if not ok then
+            disabled=true
+            pcall(release)
+            report('THIRD_PERSON_SKI_ERROR|'..tostring(keepRunning):sub(1,300))
+        end
+    end
+
+    return function(pc,world)
+        if disabled or running or not pc:IsThirdPerson() then return end
+        running=true
+        poll(pc,world)
+    end
+end)()
+
 local function client_tick(sys)
     if joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -4114,7 +4195,10 @@ local function client_tick(sys)
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
     if same_object(world,gs:GetWorld()) then
-        if pawnReady then configure_enemy_ping(pc,pc.Pawn,world) end
+        if pawnReady then
+            thirdPersonSki(pc,world)
+            configure_enemy_ping(pc,pc.Pawn,world)
+        end
         if starterChampionSkinChoices then championWeaponSkin.watch(pc,starterChampionSkinChoices) end
         if starterWeaponSkinChoice then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     end
