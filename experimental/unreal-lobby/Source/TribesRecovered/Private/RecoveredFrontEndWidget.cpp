@@ -35,6 +35,7 @@
 #include "Engine/Texture2D.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Brushes/SlateNoResource.h"
+#include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/SWindow.h"
@@ -42,6 +43,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
 #include "ShaderCodeLibrary.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonSerializer.h"
 
 namespace
 {
@@ -50,9 +53,13 @@ const TCHAR* MatchMode = TEXT("/Script/TribesRecovered.RecoveredCTFBotGameMode")
 const TCHAR* ArmorNames[] = {TEXT("LIGHT ARMOR"), TEXT("MEDIUM ARMOR"), TEXT("HEAVY ARMOR")};
 const TCHAR* ArmorClassLabels[] = {TEXT("Light"), TEXT("Medium"), TEXT("Heavy")};
 constexpr int32 PlayPage = 7;
+const TCHAR* StarterSections[] = {
+    nullptr, TEXT("armor"), TEXT("about"), TEXT("stats"), TEXT("maps"), TEXT("public"), TEXT("settings"),
+};
 
 const FLinearColor MenuIvory(1.f, .91f, .81f);
 const FLinearColor MenuHighlight(1.f, .68f, .45f);
+const FLinearColor CommsGold(1.f, .68f, .29f);
 const FLinearColor PlayPanelColor = FLinearColor::FromSRGBColor(FColor(31, 27, 30, 236));
 const FLinearColor PlayFieldColor = FLinearColor::FromSRGBColor(FColor(53, 44, 46));
 const FLinearColor PlayLineColor = FLinearColor::FromSRGBColor(FColor(129, 100, 90, 159));
@@ -358,14 +365,38 @@ UButton* URecoveredFrontEndWidget::AddMenuButton(UVerticalBox* Box, const FText&
         PlayIgnition->SetRenderOpacity(0.f);
         FillCanvas(*Face->AddChildToCanvas(PlayIgnition));
     }
-    Box->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, bPrimary ? 9.f : 7.f));
-    MenuButtons.Add({Button, Label});
+    const float RailY = bPrimary ? .86f : .89f;
+    auto AddTrace = [&](float Left, float Right, float Height, const FLinearColor& Tint)
+    {
+        UImage* Image = WidgetTree->ConstructWidget<UImage>();
+        Image->SetBrush(FSlateColorBrush(FLinearColor::White));
+        Image->SetColorAndOpacity(Tint);
+        UCanvasPanelSlot* Slot = Face->AddChildToCanvas(Image);
+        Slot->SetAnchors(FAnchors(Left, RailY, Right, RailY));
+        Slot->SetOffsets(FMargin(0.f, 0.f, 0.f, Height));
+        return Image;
+    };
+    UImage* Rail = AddTrace(.045f, .94f, 1.4f, CommsGold.CopyWithNewOpacity(.17f));
+    UImage* Pulse = AddTrace(.045f, .165f, 2.5f, CommsGold.CopyWithNewOpacity(0.f));
+    Box->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, bPrimary ? 9.f : 5.f));
+    MenuButtons.Add({Button, Label, Rail, Pulse});
     return Button;
 }
 
 void URecoveredFrontEndWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
     Super::NativeTick(Geometry, DeltaSeconds);
+    if (!StarterPanelPath.IsEmpty() && (PanelStatusDelay -= DeltaSeconds) <= 0.f)
+    {
+        PanelStatusDelay = .5f;
+        FString Status;
+        if (PanelStatus && FFileHelper::LoadFileToString(Status, *FPaths::Combine(FPaths::GetPath(StarterPanelPath),
+            TEXT("panel-status.txt"))))
+        {
+            PanelStatus->SetText(FText::FromString(Status));
+        }
+        if (ActivePage == PlayPage) RefreshFieldComms();
+    }
     for (FMenuButtonMotion& Motion : MenuButtons)
     {
         UButton* Button = Motion.Button.Get();
@@ -373,10 +404,27 @@ void URecoveredFrontEndWidget::NativeTick(const FGeometry& Geometry, float Delta
         if (!Button || !Label) continue;
         const bool bHovered = Button->IsHovered();
         const bool bFocused = Button->HasKeyboardFocus();
+        const bool bPressed = Button->IsPressed();
         const bool bHighlighted = bHovered || bFocused;
+        const bool bSelected = (ActivePage == PlayPage && Button == PlayActionButton) ||
+            (ActivePage > 0 && PageNavigation.IsValidIndex(ActivePage) && Button == PageNavigation[ActivePage]);
+        if ((bHighlighted && !Motion.bFocused) || (bPressed && !Motion.bPressed)) Motion.Elapsed = 0.f;
+        Motion.bFocused = bHighlighted;
+        Motion.bPressed = bPressed;
         Motion.Highlight = FMath::FInterpTo(Motion.Highlight, bHighlighted ? 1.f : 0.f, DeltaSeconds, 12.f);
-        Label->SetColorAndOpacity(FMath::Lerp(MenuIvory, MenuHighlight, Motion.Highlight));
-        Label->SetRenderTranslation(FVector2D(Motion.Highlight * 3.f, 0.f));
+        Label->SetColorAndOpacity(FMath::Lerp(MenuIvory, CommsGold, bSelected ? .58f : Motion.Highlight * .65f));
+        if (UImage* Rail = Motion.Rail.Get())
+        {
+            Rail->SetColorAndOpacity(CommsGold.CopyWithNewOpacity(bSelected ? .63f : .16f + Motion.Highlight * .35f));
+        }
+        if (UImage* Pulse = Motion.Pulse.Get())
+        {
+            const float Sweep = FMath::Clamp(Motion.Elapsed / .36f, 0.f, 1.f);
+            const float Width = Button->GetCachedGeometry().GetLocalSize().X;
+            Pulse->SetRenderTranslation(FVector2D(Width * .77f * Sweep, 0.f));
+            Pulse->SetColorAndOpacity(CommsGold.CopyWithNewOpacity((1.f - Sweep) * .95f));
+        }
+        Motion.Elapsed += DeltaSeconds;
 
         if (Button == PlayActionButton)
         {
@@ -418,6 +466,8 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     SetIsFocusable(true);
     UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
     WidgetTree->RootWidget = Canvas;
+    FParse::Value(FCommandLine::Get(), TEXT("PhoenixStarterHandoff="), StarterHandoffPath);
+    FParse::Value(FCommandLine::Get(), TEXT("PhoenixStarterPanels="), StarterPanelPath);
 
     IgnitionAtlas = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Phoenix/Theme/PhoenixPlayIgnition.PhoenixPlayIgnition"));
 
@@ -430,6 +480,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     Menu->SetBrush(FSlateNoResource());
     Menu->SetPadding(FMargin(0.f));
     MenuSlot = Canvas->AddChildToCanvas(Menu);
+    MenuSlot->SetAnchors(FAnchors(.035f, .044f, .211f, .89f));
     MenuSlot->SetOffsets(FMargin(0.f));
     MenuSlot->SetZOrder(10);
 
@@ -472,11 +523,12 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     PageNavigation[5]->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ShowPublicClicked);
     PageNavigation[3] = AddMenuButton(HomeLinks, FText::FromString(TEXT("Stats")));
     PageNavigation[3]->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ShowAchievementsClicked);
-    AddRule(WidgetTree, HomeLinks, FMargin(16.f, 2.f, 16.f, 7.f));
     PageNavigation[1] = AddMenuButton(HomeLinks, FText::FromString(TEXT("Armor")));
     PageNavigation[1]->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ShowLoadoutsClicked);
     PageNavigation[6] = AddMenuButton(HomeLinks, FText::FromString(TEXT("Settings")));
     PageNavigation[6]->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ShowSettingsClicked);
+    ExitButton = AddMenuButton(HomeLinks, FText::FromString(TEXT("Exit")));
+    ExitButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::ExitLauncher);
 
     SectionDashboard = WidgetTree->ConstructWidget<UScrollBox>();
     SectionDashboard->SetAlwaysShowScrollbar(false);
@@ -486,6 +538,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     PageContent = WidgetTree->ConstructWidget<UVerticalBox>();
     SectionDashboard->AddChild(PageContent);
     BuildPlayDashboard(*Canvas);
+    BuildFieldComms(*Canvas);
     const bool bRollercoaster = GetWorld() && GetWorld()->GetMapName().EndsWith(TEXT("Arena_Rollercoaster_2026_P"));
     StatusText = WidgetTree->ConstructWidget<UTextBlock>();
     StatusText->SetText(FText::FromString(bRollercoaster ? TEXT("ROLLERCOASTER (2026)") : TEXT("Local Unreal preview")));
@@ -507,6 +560,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     {
         const float X = static_cast<float>(PhoenixArmorScreenX[Class]);
         UVerticalBox* Labels = WidgetTree->ConstructWidget<UVerticalBox>();
+        LineupLabels.Add(Labels);
         Labels->SetVisibility(ESlateVisibility::HitTestInvisible);
         UCanvasPanelSlot* CaptionSlot = Canvas->AddChildToCanvas(Labels);
         CaptionSlot->SetAnchors(FAnchors(X - .076f, .886f, X + .076f, .99f));
@@ -539,6 +593,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
 void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
 {
     UWidgetTree& Tree = *WidgetTree;
+    const bool bStarterAvailable = !StarterHandoffPath.IsEmpty();
     PlayDashboard = Tree.ConstructWidget<UScrollBox>();
     PlayDashboard->SetAlwaysShowScrollbar(false);
     UCanvasPanelSlot* DashboardSlot = Canvas.AddChildToCanvas(PlayDashboard);
@@ -565,7 +620,9 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     UTextBlock* Title = PlayLabel(Tree, TEXT("Play"), 35.f, true);
     AddTextShadow(*Title);
     AddInline(Header, Title, true);
-    AddInline(Header, StarterAction(Tree, TEXT("Ranked PUG 7v7")));
+    RankedStarterButton = StarterAction(Tree, TEXT("Ranked PUG 7v7"), false, bStarterAvailable);
+    RankedStarterButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenRankedStarter);
+    AddInline(Header, RankedStarterButton);
 
     UBorder* ServerBar = PlaySurface(Tree, PlayPanelColor, FMargin(12.f, 9.f));
     Layout->AddChildToVerticalBox(ServerBar)->SetPadding(FMargin(0.f, 0.f, 0.f, 9.f));
@@ -574,17 +631,15 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     UHorizontalBox* ServerRow = Tree.ConstructWidget<UHorizontalBox>();
     ServerControls->AddChildToVerticalBox(ServerRow);
     AddInline(ServerRow, PlayLabel(Tree, TEXT("Server"), 15.f, true));
-    FString HandoffPath;
-    const bool bGameServerPlaytest = FParse::Value(FCommandLine::Get(), TEXT("PhoenixStarterHandoff="), HandoffPath);
-    AddInline(ServerRow, StarterCombo(Tree, bGameServerPlaytest ?
+    AddInline(ServerRow, StarterCombo(Tree, bStarterAvailable ?
         TEXT("GameServer01 (test)") : TEXT("No community server connected")), true);
-    GameServerButton = StarterAction(Tree, bGameServerPlaytest ? TEXT("Connect in Dev Starter") : TEXT("Connect"),
-        bGameServerPlaytest, bGameServerPlaytest);
+    GameServerButton = StarterAction(Tree, bStarterAvailable ? TEXT("Open Play in Starter") : TEXT("Connect"),
+        bStarterAvailable, bStarterAvailable);
     GameServerButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenGameServerStarter);
     AddInline(ServerRow, GameServerButton);
     AddInline(ServerRow, StarterAction(Tree, TEXT("Refresh servers")));
-    GameServerStatus = PlayLabel(Tree, bGameServerPlaytest ?
-        TEXT("Opens Dev Starter for GameServer01 matches and closes this preview.") :
+    GameServerStatus = PlayLabel(Tree, bStarterAvailable ?
+        TEXT("Opens the live lobby and match controls in Windows Dev Starter.") :
         TEXT("Connect through Starter to use community matches, lobby codes, and Ranked PUG."), 14.f);
     GameServerStatus->SetAutoWrapText(true);
     GameServerStatus->SetColorAndOpacity(PlayMuted);
@@ -613,8 +668,9 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     AddInline(MatchHeader, StarterAction(Tree, TEXT("Refresh matches")));
     const FPlayColumn MatchColumns[] = {{TEXT("Match"), 1.f}, {TEXT("Map"), 1.35f}, {TEXT("Server"), 1.18f},
         {TEXT("Ping"), .67f}, {TEXT("Players"), .78f}, {TEXT("Spectators"), .95f}, {TEXT("Score / time"), 1.20f}};
-    Matches->AddChildToVerticalBox(PlayEmptyTable(Tree, MatchColumns,
-        TEXT("Live matches are available after connecting to a community server."), 68.f));
+    Matches->AddChildToVerticalBox(PlayEmptyTable(Tree, MatchColumns, bStarterAvailable ?
+        TEXT("Open Play in Starter to see live matches.") :
+        TEXT("Live matches are available in Dev Starter."), 68.f));
     UHorizontalBox* MatchActions = Tree.ConstructWidget<UHorizontalBox>();
     Matches->AddChildToVerticalBox(MatchActions)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
     AddInline(MatchActions, StarterCombo(Tree, TEXT("Auto Balance")));
@@ -648,9 +704,112 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     Setup->AddChildToVerticalBox(StarterAction(Tree, TEXT("Join lobby")));
 }
 
+void URecoveredFrontEndWidget::BuildFieldComms(UCanvasPanel& Canvas)
+{
+    UWidgetTree& Tree = *WidgetTree;
+    UBorder* Header = PlaySurface(Tree, FLinearColor(.035f, .039f, .052f, .62f), FMargin(16.f, 5.f));
+    UCanvasPanelSlot* HeaderSlot = Canvas.AddChildToCanvas(Header);
+    HeaderSlot->SetAnchors(FAnchors(.235f, .025f, .900f, .130f));
+    HeaderSlot->SetOffsets(FMargin(0.f));
+    HeaderSlot->SetZOrder(10);
+    Header->SetVisibility(ESlateVisibility::Collapsed);
+    CommsHeader = Header;
+
+    UVerticalBox* Lines = Tree.ConstructWidget<UVerticalBox>();
+    Header->SetContent(Lines);
+    auto MakeAction = [&](const TCHAR* Title)
+    {
+        UButton* Button = StarterAction(Tree, Title, false, true);
+        FButtonStyle Style = Button->GetStyle();
+        const FLinearColor Ink(.035f, .029f, .024f, .43f);
+        Style.SetNormal(FSlateRoundedBoxBrush(Ink, 2.f, CommsGold.CopyWithNewOpacity(.56f), 1.f))
+            .SetHovered(FSlateRoundedBoxBrush(Ink.CopyWithNewOpacity(.69f), 2.f, CommsGold, 1.5f))
+            .SetPressed(FSlateRoundedBoxBrush(Ink.CopyWithNewOpacity(.84f), 2.f, CommsGold, 1.5f));
+        Button->SetStyle(Style);
+        return Button;
+    };
+    auto AddCell = [&](UHorizontalBox* Row, UWidget* Widget, float Weight)
+    {
+        UHorizontalBoxSlot* Cell = Row->AddChildToHorizontalBox(Widget);
+        FSlateChildSize Size(ESlateSizeRule::Fill);
+        Size.Value = Weight;
+        Cell->SetSize(Size);
+        Cell->SetVerticalAlignment(VAlign_Center);
+        Cell->SetPadding(FMargin(0.f, 2.f, 14.f, 2.f));
+    };
+    UHorizontalBox* Primary = Tree.ConstructWidget<UHorizontalBox>();
+    Lines->AddChildToVerticalBox(Primary);
+    CommsServer = PlayLabel(Tree, TEXT("Connecting to community server…"), 21.f, true);
+    CommsServer->SetAutoWrapText(true);
+    AddTextShadow(*CommsServer);
+    AddCell(Primary, CommsServer, 1.15f);
+    UButton* OpenMatches = MakeAction(TEXT("Live matches"));
+    OpenMatches->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenLiveMatches);
+    AddCell(Primary, OpenMatches, 1.f);
+    AddRule(&Tree, Lines, FMargin(0.f, 4.f));
+    UHorizontalBox* Secondary = Tree.ConstructWidget<UHorizontalBox>();
+    Lines->AddChildToVerticalBox(Secondary);
+    CommsMatch = PlayLabel(Tree, TEXT("Checking matches…"), 19.f, true);
+    CommsMatch->SetAutoWrapText(true);
+    AddTextShadow(*CommsMatch);
+    AddCell(Secondary, CommsMatch, 1.15f);
+    CommsRoster = PlayLabel(Tree, TEXT("Match roster"), 17.f);
+    CommsRoster->SetAutoWrapText(true);
+    AddTextShadow(*CommsRoster);
+    AddCell(Secondary, CommsRoster, 1.f);
+
+    UVerticalBox* Actions = Tree.ConstructWidget<UVerticalBox>();
+    UCanvasPanelSlot* ActionSlot = Canvas.AddChildToCanvas(Actions);
+    ActionSlot->SetAnchors(FAnchors(.236f, .691f, .391f, .872f));
+    ActionSlot->SetOffsets(FMargin(0.f));
+    ActionSlot->SetZOrder(10);
+    Actions->SetVisibility(ESlateVisibility::Collapsed);
+    CommsActions = Actions;
+    UButton* Create = MakeAction(TEXT("Create lobby"));
+    Create->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenCreateLobby);
+    UButton* Join = MakeAction(TEXT("Join by code"));
+    Join->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenJoinCode);
+    UButton* Ranked = MakeAction(TEXT("Ranked PUG 7v7"));
+    Ranked->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenRankedStarter);
+    for (UButton* Action : {Create, Join, Ranked})
+    {
+        Actions->AddChildToVerticalBox(Action)->SetPadding(FMargin(0.f, 0.f, 0.f, 7.f));
+    }
+}
+
+void URecoveredFrontEndWidget::RefreshFieldComms()
+{
+    const FString Path = FPaths::GetPath(StarterPanelPath) / TEXT("comms.json");
+    FString Source;
+    if (IFileManager::Get().FileSize(*Path) > 8192 || !FFileHelper::LoadFileToString(Source, *Path)) return;
+    TSharedPtr<FJsonObject> Fields;
+    if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Source), Fields) || !Fields) return;
+    auto Update = [&](UTextBlock& Label, const TCHAR* Key)
+    {
+        FString Value;
+        if (Fields->TryGetStringField(Key, Value))
+        {
+            Label.SetText(FText::FromString(Value.Left(96)));
+        }
+    };
+    Update(*CommsServer, TEXT("server"));
+    Update(*CommsMatch, TEXT("match"));
+    Update(*CommsRoster, TEXT("roster"));
+}
+
 void URecoveredFrontEndWidget::NativeConstruct()
 {
     Super::NativeConstruct();
+    if (!StarterPanelPath.IsEmpty())
+    {
+        if (GEngine && GEngine->GetGameUserSettings())
+        {
+            UGameUserSettings* Settings = GEngine->GetGameUserSettings();
+            Settings->SetFullscreenMode(EWindowMode::WindowedFullscreen);
+            Settings->ApplyResolutionSettings(false);
+        }
+        PublishPanelPage();
+    }
     if (APlayerController* PC = GetOwningPlayer())
     {
         PC->bShowMouseCursor = true;
@@ -667,16 +826,16 @@ void URecoveredFrontEndWidget::ShowPage(int32 Page)
     const bool bHome = ActivePage == 0;
     const bool bPlay = ActivePage == PlayPage;
     const bool bDialog = ActivePage == 2 || ActivePage == 6;
-    MenuSlot->SetAnchors(bHome ? FAnchors(.036f, .057f, .291f, .865f)
-        : FAnchors(.018f, .057f, .174f, .865f));
-    FAnchors SectionBounds(.185f, .043f, .974f, .88f);
+    const bool bEmbedded = !StarterPanelPath.IsEmpty();
+    FAnchors SectionBounds(bEmbedded ? .226f : .185f, .043f, .974f, .88f);
     if (bDialog)
     {
         SectionBounds = FAnchors(.285f, .06f, .735f, .89f);
     }
     else if (ActivePage == 1)
     {
-        SectionBounds.Maximum.X = .41f;
+        SectionBounds = bEmbedded ? FAnchors(.222f, .070f, .484f, .71f)
+            : FAnchors(.185f, .043f, .41f, .88f);
     }
     else if (ActivePage == 4 || ActivePage == 5)
     {
@@ -684,14 +843,25 @@ void URecoveredFrontEndWidget::ShowPage(int32 Page)
     }
     SectionSlot->SetAnchors(SectionBounds);
     SectionDashboard->SetVisibility(!bHome && !bPlay ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-    PlayDashboard->SetVisibility(bPlay ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    PlayDashboard->SetVisibility(bPlay && !bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    CommsHeader->SetVisibility(bPlay && bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    CommsActions->SetVisibility(bPlay && bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     SectionDashboard->ScrollToStart();
     RefreshPage();
+    if (bEmbedded) PublishPanelPage();
 
     const int32 FocusPage = bHome ? PreviousPage : ActivePage;
     if (FocusPage == PlayPage && PlayActionButton) PlayActionButton->SetKeyboardFocus();
     else if (PageNavigation.IsValidIndex(FocusPage) && PageNavigation[FocusPage])
         PageNavigation[FocusPage]->SetKeyboardFocus();
+}
+
+void URecoveredFrontEndWidget::SetInspectionMode(bool bInspecting)
+{
+    for (UVerticalBox* Labels : LineupLabels)
+    {
+        Labels->SetVisibility(bInspecting ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+    }
 }
 
 void URecoveredFrontEndWidget::RefreshShowcaseStatus()
@@ -712,9 +882,19 @@ void URecoveredFrontEndWidget::RefreshPage()
 {
     if (!PageContent || !WidgetTree) return;
     PageContent->ClearChildren();
+    SectionStarterButton = nullptr;
     LocalPlayButton = HostActionButton = JoinActionButton = nullptr;
     JoinAddress = nullptr;
     PageValue = ArmorSelectionValue = nullptr;
+    PanelStatus = nullptr;
+    if (!StarterPanelPath.IsEmpty() && ActivePage != 0 && ActivePage != PlayPage)
+    {
+        PanelStatus = PlayLabel(*WidgetTree, TEXT("Opening community controls…"), 18.f, true);
+        PanelStatus->SetAutoWrapText(true);
+        AddTextShadow(*PanelStatus);
+        PageContent->AddChildToVerticalBox(PanelStatus)->SetPadding(FMargin(16.f, 12.f));
+        return;
+    }
     if (ActivePage == 0 || ActivePage == PlayPage) return;
 
     UWidgetTree& Tree = *WidgetTree;
@@ -737,7 +917,19 @@ void URecoveredFrontEndWidget::RefreshPage()
     {
         UTextBlock* Label = PlayLabel(Tree, Text, Size, true);
         AddTextShadow(*Label);
-        Body->AddChildToVerticalBox(Label)->SetPadding(FMargin(0.f, 0.f, 0.f, Size >= 25.f ? 12.f : 7.f));
+        UHorizontalBox* Heading = Tree.ConstructWidget<UHorizontalBox>();
+        Body->AddChildToVerticalBox(Heading)->SetPadding(FMargin(0.f, 0.f, 0.f, Size >= 25.f ? 12.f : 7.f));
+        UHorizontalBoxSlot* Title = Heading->AddChildToHorizontalBox(Label);
+        Title->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        Title->SetVerticalAlignment(VAlign_Center);
+        if (!StarterHandoffPath.IsEmpty())
+        {
+            SectionStarterButton = StarterAction(Tree, TEXT("Open in Starter"), true, true);
+            SectionStarterButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenSectionStarter);
+            UHorizontalBoxSlot* Action = Heading->AddChildToHorizontalBox(SectionStarterButton);
+            Action->SetPadding(FMargin(9.f, 0.f, 0.f, 0.f));
+            Action->SetVerticalAlignment(VAlign_Center);
+        }
     };
     auto Text = [&](const TCHAR* Value, bool bBold = false)
     {
@@ -905,6 +1097,13 @@ void URecoveredFrontEndWidget::RefreshPage()
         Item(Actions, StarterAction(Tree, TEXT("Match results")));
         Rule();
         Text(TEXT("Local CTF"), true);
+        if (!StarterHandoffPath.IsEmpty())
+        {
+            LocalPlayButton = StarterAction(Tree, TEXT("Open Local Play in Starter"), false, true);
+            LocalPlayButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenGameServerStarter);
+            Item(Row(), LocalPlayButton);
+            break;
+        }
         UHorizontalBox* LocalActions = Row();
         LocalPlayButton = StarterAction(Tree, TEXT("Play local CTF"), true, true);
         LocalPlayButton->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::HandlePlayClicked);
@@ -1056,6 +1255,33 @@ bool URecoveredFrontEndWidget::DispatchStartupActionForTest(const FString& Actio
         ShowPlayClicked();
         if (GameServerButton && GameServerButton->GetIsEnabled()) ActionButton = GameServerButton;
     }
+    else if (Action == TEXT("exit-launcher"))
+    {
+        ActionButton = ExitButton;
+    }
+    else if (Action == TEXT("ranked-starter"))
+    {
+        ShowPlayClicked();
+        ActionButton = RankedStarterButton;
+    }
+    else if (Action == TEXT("weapons-starter"))
+    {
+        ShowPage(1);
+        ShowArmorWeapons();
+        ActionButton = SectionStarterButton;
+    }
+    else if (Action.EndsWith(TEXT("-starter")))
+    {
+        for (int32 Page = 1; Page < UE_ARRAY_COUNT(StarterSections); ++Page)
+        {
+            if (Action == FString(StarterSections[Page]) + TEXT("-starter"))
+            {
+                ShowPage(Page);
+                ActionButton = SectionStarterButton;
+                break;
+            }
+        }
+    }
     else if (Action == TEXT("weapons-menu"))
     {
         if (ActivePage != 1) ShowPage(1);
@@ -1089,7 +1315,7 @@ bool URecoveredFrontEndWidget::DispatchStartupActionForTest(const FString& Actio
         }
     }
 
-    if (!ActionButton || !ActionButton->OnClicked.IsBound()) return false;
+    if (!ActionButton || !ActionButton->GetIsEnabled() || !ActionButton->OnClicked.IsBound()) return false;
     UE_LOG(LogTemp, Display, TEXT("RECOVERED_FRONTEND_AUTOMATION_ROUTE action=%s delegate_broadcast=true"), *Action.ToLower());
     ActionButton->OnClicked.Broadcast();
     return true;
@@ -1121,14 +1347,59 @@ void URecoveredFrontEndWidget::CycleBuildClicked()
 
 void URecoveredFrontEndWidget::OpenGameServerStarter()
 {
-    FString HandoffPath;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("PhoenixStarterHandoff="), HandoffPath) ||
-        !FFileHelper::SaveStringToFile(TEXT("gameserver01\n"), *HandoffPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    RequestStarterPage(TEXT("play"));
+}
+
+void URecoveredFrontEndWidget::PublishPanelPage(const TCHAR* Override)
+{
+    if (StarterPanelPath.IsEmpty()) return;
+    const TCHAR* Page = Override ? Override : ActivePage == 0 ? TEXT("home") : ActivePage == PlayPage
+        ? TEXT("play") : StarterSections[ActivePage];
+    const FString Request = FString(Page) + TEXT("\n");
+    const FString Pending = StarterPanelPath + TEXT(".pending");
+    if (FFileHelper::SaveStringToFile(Request, *Pending, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
-        if (GameServerStatus) GameServerStatus->SetText(FText::FromString(TEXT("Could not open Dev Starter. Reopen the playtest launcher and try again.")));
+        IFileManager::Get().Move(*StarterPanelPath, *Pending);
+    }
+}
+
+void URecoveredFrontEndWidget::OpenRankedStarter()
+{
+    if (StarterPanelPath.IsEmpty()) RequestStarterPage(TEXT("ranked"));
+    else PublishPanelPage(TEXT("ranked"));
+}
+
+void URecoveredFrontEndWidget::OpenLiveMatches() { PublishPanelPage(TEXT("matches")); }
+void URecoveredFrontEndWidget::OpenCreateLobby() { PublishPanelPage(TEXT("create")); }
+void URecoveredFrontEndWidget::OpenJoinCode() { PublishPanelPage(TEXT("code")); }
+
+void URecoveredFrontEndWidget::OpenSectionStarter()
+{
+    if (ActivePage > 0 && ActivePage < UE_ARRAY_COUNT(StarterSections))
+    {
+        RequestStarterPage(ActivePage == 1 && bArmorWeapons ? TEXT("weapons") : StarterSections[ActivePage]);
+    }
+}
+
+void URecoveredFrontEndWidget::RequestStarterPage(const TCHAR* Page)
+{
+    const FString Request = FCString::Strcmp(Page, TEXT("play")) == 0
+        ? FString(TEXT("gameserver01\n")) : FString::Printf(TEXT("gameserver01\n%s\n"), Page);
+    if (StarterHandoffPath.IsEmpty() ||
+        !FFileHelper::SaveStringToFile(Request, *StarterHandoffPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    {
+        const FText Message = FText::FromString(TEXT("Could not open Dev Starter. Relaunch and try again."));
+        if (ActivePage == PlayPage && GameServerStatus) GameServerStatus->SetText(Message);
+        else if (StatusText) StatusText->SetText(Message);
         return;
     }
-    UE_LOG(LogTemp, Display, TEXT("PHOENIX_GAMESERVER01_HANDOFF requested"));
+    UE_LOG(LogTemp, Display, TEXT("PHOENIX_GAMESERVER01_HANDOFF requested page=%s"), Page);
+    FPlatformMisc::RequestExit(false);
+}
+
+void URecoveredFrontEndWidget::ExitLauncher()
+{
+    UE_LOG(LogTemp, Display, TEXT("PHOENIX_LAUNCHER_EXIT requested"));
     FPlatformMisc::RequestExit(false);
 }
 

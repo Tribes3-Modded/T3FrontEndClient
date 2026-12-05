@@ -226,7 +226,8 @@ else:
         with zipfile.ZipFile(out / bcr.ARCHIVE['test']) as archive:
             names = set(archive.namelist())
             self.assertIn(b'PHOENIX_STARTER_CLASSIC=1', archive.read('Start Phoenix Rising.bat'))
-            launch_files = {'phoenix_unreal_start.py', 'owned_native_session.py', 'native_resource_gate.py'}
+            launch_files = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py',
+                            'owned_native_session.py', 'native_resource_gate.py'}
             for name in bcr.MENU_FILES | launch_files:
                 self.assertEqual(rows[name]['sha256'], bcr.sha256(archive.read('Client Files/' + name)))
             self.assertNotIn('Client Files/support/launch_playtest.py', names)
@@ -240,7 +241,8 @@ else:
                       self.top / 'bad-stable', self.group, unreal_menu=(menu, digest))
 
     def test_versioned_base_can_drop_an_older_menu(self):
-        original = base_zip({'Menu/retired.dll': b'old', 'phoenix_unreal_start.py': b'old'})
+        original = base_zip({'Menu/retired.dll': b'old', 'phoenix_unreal_start.py': b'old',
+                             'phoenix_menu_panels.py': b'old'})
         with zipfile.ZipFile(io.BytesIO(original)) as old, zipfile.ZipFile(self.base, 'w') as new:
             for name in old.namelist():
                 new.writestr(bcr.RELEASE_OPENER if name == bcr.OPENER else name, old.read(name))
@@ -249,6 +251,7 @@ else:
         with zipfile.ZipFile(self.top / 'out' / bcr.ARCHIVE['test']) as archive:
             self.assertNotIn('Client Files/Menu/retired.dll', archive.namelist())
             self.assertNotIn('Client Files/phoenix_unreal_start.py', archive.namelist())
+            self.assertNotIn('Client Files/phoenix_menu_panels.py', archive.namelist())
 
     def test_record_and_manifest_install_with_the_release_installer(self):
         self.build()

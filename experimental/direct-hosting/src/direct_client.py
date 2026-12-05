@@ -960,11 +960,13 @@ def load_weapon_library(directory):
 
 
 class WeaponLibraryPanel:
+    native_view = None
     def __init__(self, tk, desktop, parent, directory, state, viewport_factory):
         from tkinter import ttk
         from desktop_launcher import BG, MUTED, PANEL
 
         self.desktop = desktop
+        self.native_view = getattr(desktop, 'embedded', None)
         self.directory = directory
         self.state = state
         self.viewport_factory = viewport_factory
@@ -985,15 +987,17 @@ class WeaponLibraryPanel:
         for column, (label, callback) in enumerate((
                 ('Class', self.choose_class), ('Weapon', self.choose_weapon),
                 ('View', self.choose_view), ('Variant / skin', self.show_model))):
-            desktop.label(row, label, size=10, color=MUTED).grid(row=0, column=column, sticky='w')
+            field_row, field_col = divmod(column, 2) if self.native_view else (0, column)
+            desktop.label(row, label, size=10, color=MUTED).grid(row=field_row * 2, column=field_col, sticky='w')
             field = ttk.Combobox(row, state='disabled', width=(8, 18, 12, 18)[column])
-            field.grid(row=1, column=column, sticky='ew', padx=(0, 8) if column < 3 else 0)
+            field.grid(row=field_row * 2 + 1, column=field_col, sticky='ew', padx=(0, 8), pady=(0, 6))
             field.bind('<<ComboboxSelected>>', callback)
-            row.columnconfigure(column, weight=1)
+            row.columnconfigure(field_col, weight=1)
             fields.append(field)
         self.armor_class, self.weapon, self.view, self.variant = fields
         preview = tk.Frame(self.panel, bg=PANEL, width=460, height=315)
-        preview.pack(fill='x', pady=(12, 4))
+        if not self.native_view:
+            preview.pack(fill='x', pady=(12, 4))
         preview.pack_propagate(False)
         self.model_frame = tk.Frame(preview, bg=PANEL, takefocus=True, cursor='fleur')
         self.notice = tk.Label(preview, bg=PANEL, fg=MUTED, wraplength=400)
@@ -1006,9 +1010,13 @@ class WeaponLibraryPanel:
         self.equip_slot.pack(side='left')
         self.skin_button = desktop.button(equip_controls, 'Save skin', self.save_skin)
         self.skin_button.pack(side='left', padx=(8, 0))
-        self.equip_button = desktop.button(equip_controls, 'Set starting weapon', self.save_equip)
+        equip_row = equip_controls
+        if self.native_view:
+            equip_row = tk.Frame(self.panel, bg=BG)
+            equip_row.pack(fill='x', pady=(3, 0))
+        self.equip_button = desktop.button(equip_row, 'Set starting weapon', self.save_equip)
         self.equip_button.pack(side='left', padx=(8, 0))
-        self.clear_equip_button = desktop.button(equip_controls, 'Clear choices', self.clear_equip, False)
+        self.clear_equip_button = desktop.button(equip_row, 'Clear choices', self.clear_equip, False)
         self.clear_equip_button.pack(side='left', padx=(8, 0))
         self.equip_status = tk.StringVar(master=self.panel)
         tk.Label(self.panel, textvariable=self.equip_status, bg=BG, fg=MUTED, wraplength=435,
@@ -1024,6 +1032,8 @@ class WeaponLibraryPanel:
         return self.state / 'weapon-library.json' if self.state is not None else None
 
     def open(self):
+        if self.native_view:
+            self.native_view.armory_view('weapons')
         catalog, preview_directory = {}, None
         for directory in weapon_library_directories(self.state, self.directory):
             try:
@@ -1241,6 +1251,11 @@ class WeaponLibraryPanel:
 
 
     def show_notice(self, message):
+        if self.native_view:
+            self.status.set(message)
+            self.caption.set('')
+            self.native_view.publish_model('inspect', 'none', '', None)
+            return
         self.model_frame.pack_forget()
         self.notice.configure(text=message)
         self.notice.pack(fill='both', expand=True)
@@ -1248,9 +1263,21 @@ class WeaponLibraryPanel:
 
     def show_model(self, _event=None):
         self.update_equip()
-        views = self.catalog.get(self.weapon_family(), {})
+        family = self.weapon_family()
+        views = self.catalog.get(family, {})
         filename = views.get(self.view.get(), {}).get(self.variant.get())
+        cooked = (self.native_view and family in ('Light Spinfusor', 'Heavy Spinfusor')
+                  and (self.view.get(), self.variant.get()) in (('', ''), ('First person', family)))
         if filename is None:
+            if cooked:
+                try:
+                    self.native_view.publish_model('inspect', 'cooked:' + family, family, None)
+                except OSError:
+                    self.show_notice('The Unreal preview is unavailable.')
+                    return
+                self.caption.set(family)
+                self.status.set('Previewing in Unreal.')
+                return
             if self.model_directory is None:
                 message = 'Open your local weapon library to view 3D models.'
             elif not views:
@@ -1265,6 +1292,12 @@ class WeaponLibraryPanel:
             if path.parent != directory or not path.is_file():
                 raise ValueError('Invalid local weapon model path.')
             model = read_model(path)
+            if self.native_view:
+                self.native_view.publish_model('inspect', 'cooked:' + family if cooked else filename,
+                                               self.variant.get(), model)
+                self.caption.set(self.variant.get())
+                self.status.set('Previewing in Unreal.')
+                return
             self.notice.pack_forget()
             self.model_frame.pack(fill='both', expand=True)
             if self.viewport is None:
@@ -1279,6 +1312,11 @@ class WeaponLibraryPanel:
 
 class ArmorPanel:
     classes = ('Light', 'Medium', 'Heavy')
+    native_view = None
+    legacy_cooked_suits = {
+        ('Light', 'bloodeagle'), ('Medium', 'bloodeagle'),
+        ('Medium', 'diamondsword-diamondsword'), ('Heavy', 'diamondsword-diamondsword'),
+    }
 
     def __init__(self, tk, desktop, lobby, *, model_directory=None, preview_lobby=None,
                  weapon_directory=None, weapon_state=None, weapon_viewport=ArmorViewport):
@@ -1286,6 +1324,10 @@ class ArmorPanel:
         from desktop_launcher import BG, MUTED, PANEL
 
         self.tk, self.desktop, self.lobby = tk, desktop, lobby
+        self.native_view = getattr(desktop, 'embedded', None)
+        self.native_suits = self.legacy_cooked_suits
+        if self.native_view:
+            self.native_suits = self.legacy_cooked_suits | self.native_view.cooked_suits
         self.can_save = lobby.armor_supported
         self.preview_lobby = lobby if self.can_save else (preview_lobby if preview_lobby is not lobby else None)
         self.results = queue.Queue()
@@ -1304,7 +1346,7 @@ class ArmorPanel:
         desktop.label(self.panel, 'Armor', 27, True).pack(anchor='w')
         self.sections = ttk.Notebook(self.panel)
         self.sections.pack(fill='both', expand=True, pady=(8, 0))
-        suits = tk.Frame(self.sections, bg=BG)
+        self.suits_panel = suits = tk.Frame(self.sections, bg=BG)
         self.weapons = WeaponLibraryPanel(tk, desktop, self.sections, weapon_directory, weapon_state, weapon_viewport)
         self.sections.add(suits, text='Suits')
         self.sections.add(self.weapons.panel, text='Weapons')
@@ -1321,7 +1363,8 @@ class ArmorPanel:
         self.suit_box.pack(side='left', padx=(8, 0))
         self.suit_box.bind('<<ComboboxSelected>>', self.select_suit)
         preview = tk.Frame(suits, bg=PANEL, width=460, height=335)
-        preview.pack(anchor='w', pady=(12, 4), fill='x')
+        if not self.native_view:
+            preview.pack(anchor='w', pady=(12, 4), fill='x')
         preview.pack_propagate(False)
         self.model_status = tk.Label(preview, text='Loading available suits…', bg=PANEL, fg=MUTED)
         self.model_status.pack(fill='both', expand=True)
@@ -1373,6 +1416,8 @@ class ArmorPanel:
         if self.sections.select() == str(self.weapons.panel):
             self.weapons.open()
             return
+        if self.native_view:
+            self.native_view.armory_view('armor')
         if not self.catalog:
             self.status.set('Loading available suits…')
             self.submit('load')
@@ -1407,6 +1452,8 @@ class ArmorPanel:
             self.model_status.pack(fill='both', expand=True)
             if loading:
                 self.submit(key)
+            if self.native_view:
+                self.status.set('Loading armor preview…' if loading else 'This suit is unavailable in the local preview.')
         self.refresh_save()
 
     def show_model(self, key):
@@ -1416,6 +1463,11 @@ class ArmorPanel:
         if not re.fullmatch(r'[a-z0-9-]{1,48}', suit):
             return False
         try:
+            if self.native_view and key in self.native_suits:
+                self.publish_armor(key, None)
+                self.displayed_model = key
+                self.status.set('')
+                return True
             model = self.models.get(key)
             if model is None:
                 if self.model_directory is None:
@@ -1424,11 +1476,19 @@ class ArmorPanel:
                 model = read_model(path)
             if model.texture is None:
                 return False
-            self.present_model(model)
+            if self.native_view:
+                self.publish_armor(key, model)
+                self.status.set('')
+            else:
+                self.present_model(model)
         except (ImportError, OSError, ValueError, self.tk.TclError):
             return False
         self.displayed_model = key
         return True
+
+    def publish_armor(self, key, model):
+        weight, suit = key
+        self.native_view.publish_model(weight, suit, self.catalog[weight][suit], model)
 
     def present_model(self, model):
         if self.viewport is None:
@@ -1462,6 +1522,13 @@ class ArmorPanel:
         self.saved = dict(choices)
         self.selected = dict(choices)
         self.status.set('')
+        if self.native_view:
+            for weight, suit in self.selected.items():
+                key = weight, suit
+                if key in self.native_suits:
+                    self.publish_armor(key, None)
+                elif key in ARMOR_MODEL_BLOBS:
+                    self.submit(key)
         self.select_class()
 
     def tick(self):
@@ -1485,9 +1552,11 @@ class ArmorPanel:
                     if len(self.models)>=3:
                         self.models.pop(next(iter(self.models)))
                     self.models[key] = response
+                    if self.native_view and key[1] == self.selected.get(key[0]):
+                        self.publish_armor(key, response)
                     if key==self.current_selection() and not self.show_model(key):
                         self.model_status.configure(text='The 3D viewport could not open.')
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 if isinstance(key,tuple):
                     if key==self.current_selection():
                         self.model_status.configure(text='3D model unavailable. Select the suit again to retry.')
@@ -3126,9 +3195,34 @@ def recover_from_connect_failure(parent, report, *, root, profile, saved, local_
         return 'invitation', connection
 
 
-def main(root=ROOT, *, on_ready=None):
+def open_startup_page(desktop, page):
+    if page == 'about':
+        desktop.show_connection_info()
+    elif page == 'settings':
+        desktop.show_settings()
+    elif page == 'weapons':
+        armor = desktop.armor_panel
+        armor.sections.select(armor.weapons.panel)
+        desktop.show_panel('armor')
+    elif page == 'armor' and getattr(desktop, 'embedded', False):
+        armor = desktop.armor_panel
+        armor.sections.select(armor.suits_panel)
+        desktop.show_panel('armor')
+    elif page in ('public', 'ranked', 'stats'):
+        panel = desktop.public_panel if page == 'public' else desktop.pug_panel
+        if panel is None:
+            desktop.status.set('This community server does not support the requested page.')
+        else:
+            desktop.show_panel('pug' if page == 'ranked' else page)
+    elif page in ('play', 'maps', 'armor'):
+        desktop.show_panel('lobbies' if page == 'play' else page)
+    else:
+        desktop.show_connection_info_once()
+
+
+def main(root=ROOT, *, on_ready=None, embedded=None):
     primary = selected = None
-    window_state = {}
+    window_state = {'embedded': embedded}
     while True:
         switched = show_direct_starter(root, primary=primary, selected=selected, on_ready=on_ready,
                                       window_state=window_state)
@@ -3145,11 +3239,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     from startup_paths import installation_options
     from client_support import discover_game
     from map_sync import MapSync
-    from release_installs import certificate_failure_message
+    from release_installs import STARTER_PAGE_ENV, certificate_failure_message
     from steam_identity import read_steam_name
     local=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()))/'Tribes3DirectStarter'
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     window_state = {} if window_state is None else window_state
+    embedded = window_state.get('embedded')
     window = window_state.get('window')
     chooser = window
     if chooser is None:
@@ -3406,6 +3501,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         def show_panel(self, name):
             if self.closing:
                 return
+            self.hide_inline_panels()
             if hasattr(self, 'tool_tips'):
                 tab = {'lobbies': 'create_lobby', 'live': 'lobby_browser', 'public': 'public_ctf'}.get(name, name)
                 self.tool_tips.event('open_tab', tab)
@@ -3502,6 +3598,13 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if window is None:
             window = tk.Tk()
             window_state['window'] = window
+        if embedded is not None:
+            panels, parent = embedded
+            if panels.stopped.is_set():
+                window.destroy()
+                return
+            if not getattr(window, '_phoenix_embedded', False):
+                panels.embed(window, parent)
         map_sync=MapSync(lobby,root,workspace)
         factory=lambda current:DirectGame(current,root,source,workspace,workspace/'direct-desktop-control',
                                           map_sync=map_sync,weapon_state=local)
@@ -3558,11 +3661,16 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if on_ready is not None:
             window.update_idletasks()
             on_ready()
-        gui.schedule_ui(None, gui.show_connection_info_once)
-        if os.name == 'nt':
-            gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
-        gui.schedule_ui(None, gui.follow_launch_channel)
-        gui.schedule_ui(1500, gui.offer_desktop_shortcut)
+        if embedded is not None:
+            panels.page = None
+            gui.armor_panel.submit('load')
+            panels.start(gui, open_startup_page, parent)
+        else:
+            gui.schedule_ui(None, open_startup_page, gui, os.environ.pop(STARTER_PAGE_ENV, None))
+            if os.name == 'nt':
+                gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
+            gui.schedule_ui(None, gui.follow_launch_channel)
+            gui.schedule_ui(1500, gui.offer_desktop_shortcut)
         window.mainloop()
         if next_server is not None:
             gui.close_worker.join()

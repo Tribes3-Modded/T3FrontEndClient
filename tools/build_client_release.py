@@ -56,7 +56,7 @@ LAUNCHER = 'Phoenix Rising.exe'
 STORE_ID = 'windows-starter'
 FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
 EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/')
-MENU_ONLY = {'phoenix_unreal_start.py', 'native_resource_gate.py'}
+MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py'}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
 SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
@@ -235,6 +235,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
         archive, menu_sha = unreal_menu
         files.update(read_unreal_menu(archive, menu_sha))
         files['phoenix_unreal_start.py'] = (ROOT / 'phoenix_unreal_start.py').read_bytes()
+        files['phoenix_menu_panels.py'] = (ROOT / 'phoenix_menu_panels.py').read_bytes()
         files['native_resource_gate.py'] = (ROOT / 'native_resource_gate.py').read_bytes()
         files['owned_native_session.py'] = (ROOT / 'owned_native_session.py').read_bytes()
     for name, raw in files.items():

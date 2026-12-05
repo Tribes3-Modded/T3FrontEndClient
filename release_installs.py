@@ -484,6 +484,7 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
 # The Direct Starter (clan_wars_windows.pyw) and the older Community Starter (community_starter.pyw).
 ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
 RECONNECT_SERVER_ENV = 'PHOENIX_STARTER_RECONNECT_SERVER'
+STARTER_PAGE_ENV = 'PHOENIX_STARTER_OPEN_PAGE'
 
 
 def entry_script(folder):

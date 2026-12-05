@@ -3,11 +3,15 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from phoenix_menu_panels import (COOKED_ARMOR_INDEX, PAGES, PanelWindow,
+                                 packaged_armor_suits, requested_page)
 from phoenix_unreal_start import (HANDOFF, MENU_EXECUTABLE, MENU_PAK,
-                                  RECONNECT_SERVER_ENV, close_starter_after_menu)
+                                  RECONNECT_SERVER_ENV, close_starter_after_menu, handoff_page)
 from release_contract import release_file
+from release_installs import STARTER_PAGE_ENV
 
 
 class UnrealStarter(unittest.TestCase):
@@ -29,47 +33,106 @@ class UnrealStarter(unittest.TestCase):
         group.write_bytes((Path(__file__).parent / 'servers/server-group.json').read_bytes())
         self.server_id = next(server['server_id'] for server in json.loads(group.read_bytes())['servers']
                               if server['id'] == 'gameserver01')
-        self.signal = None
         self.ready = True
         self.exit_code = 0
 
-    def run_menu(self, command, cwd, env, artifact):
+    def host_menu(self, run, command, root, env, artifact):
         self.assertEqual(command[0], str(self.root / MENU_EXECUTABLE))
-        self.assertEqual(cwd, self.root / 'Menu')
+        self.assertEqual(root, self.root)
+        self.assertEqual(env[RECONNECT_SERVER_ENV], self.server_id)
         self.assertIn('-fullscreen', command)
         self.assertFalse(any(arg.startswith(('-windowed', '-ResX=', '-ResY=')) for arg in command))
-        self.assertIn(f'-PhoenixStarterHandoff={artifact / "starter-handoff.txt"}', command)
+        self.assertIn(f'-PhoenixStarterPanels={artifact / "panel-page.txt"}', command)
+        self.assertFalse(any(arg.startswith('-PhoenixStarterHandoff=') for arg in command))
         artifact.mkdir()
-        if self.signal is not None:
-            (artifact / 'starter-handoff.txt').write_bytes(self.signal)
-        (artifact / 'stdout.log').write_bytes(b'PHOENIX_NATIVE_MENU_READY\n' if self.ready else b'')
+        if self.ready:
+            (artifact / 'panel-page.txt').write_bytes(b'home\n')
         return {'status': 'terminal', 'exit_code': self.exit_code}
 
-    def test_connect_continues_to_the_same_starter_release(self):
-        self.signal = HANDOFF
-        self.assertFalse(close_starter_after_menu(self.root, run=self.run_menu))
-        self.assertEqual(os.environ[RECONNECT_SERVER_ENV], self.server_id)
-        self.assertFalse(close_starter_after_menu(self.root, run=lambda *args: self.fail('reopened on reconnect')))
-
-    def test_closing_the_visible_menu_exits_without_opening_desktop(self):
-        self.assertTrue(close_starter_after_menu(self.root, run=self.run_menu))
-
-    def test_failed_start_or_bad_signal_returns_to_the_desktop(self):
-        self.ready = False
-        self.assertFalse(close_starter_after_menu(self.root, run=self.run_menu))
-        self.exit_code = 1
-        self.signal = HANDOFF
-        self.assertFalse(close_starter_after_menu(self.root, run=self.run_menu))
-        self.exit_code = 0
-        self.signal = b'invalid'
-        self.assertFalse(close_starter_after_menu(self.root, run=self.run_menu))
+    def test_fullscreen_host_connects_to_test_and_closes_with_the_menu(self):
+        self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
         self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
+        self.assertNotIn(STARTER_PAGE_ENV, os.environ)
+
+    def test_reconnect_can_use_the_fullscreen_host(self):
+        with patch.dict(os.environ, {RECONNECT_SERVER_ENV: self.server_id}):
+            self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
+            self.assertEqual(os.environ[RECONNECT_SERVER_ENV], self.server_id)
+
+    def test_incompatible_or_failed_fullscreen_menu_reports_the_failure(self):
+        self.ready = False
+        with self.assertRaisesRegex(OSError, 'does not support in-window'):
+            close_starter_after_menu(self.root, host=self.host_menu)
+        self.exit_code = 1
+        with self.assertRaisesRegex(OSError, 'exited with code 1'):
+            close_starter_after_menu(self.root, host=self.host_menu)
+        self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
+
+    def test_panel_requests_are_allowlisted_single_lines(self):
+        path = self.root / 'panel-page.txt'
+        self.assertIsNone(requested_page(path))
+        for page in PAGES:
+            with self.subTest(page=page):
+                path.write_bytes(page.encode('ascii') + b'\n')
+                self.assertEqual(requested_page(path), page)
+        for payload in (b'unknown\n', b'maps\nsettings\n', b'maps', b'\xff\n', b'maps\n' * 20):
+            with self.subTest(payload=payload):
+                path.write_bytes(payload)
+                self.assertIsNone(requested_page(path))
+
+    def test_cooked_armor_index_loads_class_and_key_from_package(self):
+        index = self.root / COOKED_ARMOR_INDEX
+        self.assertEqual(packaged_armor_suits(self.root), frozenset())
+        index.write_text(json.dumps({
+            'Light': {'bloodtiger': {'parts': ['/Game/Phoenix/Armor/Arms.Arms',
+                                              '/Game/Phoenix/Armor/Chest.Chest'],
+                                    'attachment': '/Game/Phoenix/Armor/Pack.Pack'}},
+            'Medium': {'unsafe': '/Script/TribesRecovered.RecoveredCTFCharacter'},
+            'Heavy': {'default': '/Game/Phoenix/Armor/Heavy/Default.Default'},
+        }), encoding='utf-8')
+        self.assertEqual(packaged_armor_suits(self.root), {('Light', 'bloodtiger'), ('Heavy', 'default')})
+
+    def test_catalog_armors_resolve_shared_parts_and_their_dye(self):
+        index = self.root / COOKED_ARMOR_INDEX
+        part = {kind: f'/Game/Phoenix/Armor/{kind}.{kind}' for kind in ('mesh', 'normal', 'curvature')}
+        recipe = {'parts': ['1', '2'], 'attachment': '3', 'dye': 'red'}
+        index.write_text(json.dumps({
+            'version': 2,
+            'parts': dict.fromkeys(('1', '2', '3'), part),
+            'dyes': {'red': '/Game/Phoenix/Armor/Red.Red'},
+            'suits': {'Light': {'bloodtiger': recipe, 'missing': dict(recipe, dye='absent')},
+                      'Medium': {}, 'Heavy': {}},
+        }), encoding='utf-8')
+        self.assertEqual(packaged_armor_suits(self.root), {('Light', 'bloodtiger')})
+
+    def test_armor_marker_keeps_each_class_and_preserves_preview_data(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.armory = self.root / 'armory'
+        panels.published = {}
+        model = SimpleNamespace(count=3, width=4, height=2,
+                                vertices=bytes(3 * 12 * 4), texture=bytes(range(24)))
+        panels.publish_model('Light', 'bloodeagle', 'Blood Eagle', None)
+        panels.publish_model('Heavy', 'azure', 'Azure', model)
+        first = json.loads((panels.armory / 'Heavy.json').read_bytes())
+        raw = (panels.armory / first['model']).read_bytes()
+        self.assertEqual(raw[-len(model.texture):], model.texture)
+        panels.publish_model('Heavy', 'aether', 'Aether', model)
+        newest = json.loads((panels.armory / 'Heavy.json').read_bytes())
+        self.assertNotEqual(first['model'], newest['model'])
+        self.assertEqual(newest['key'], 'aether')
+        self.assertEqual(json.loads((panels.armory / 'Light.json').read_bytes())['key'], 'bloodeagle')
+
+    def test_standalone_preview_still_understands_a_legacy_handoff(self):
+        self.assertEqual(handoff_page(HANDOFF), 'play')
+        self.assertEqual(handoff_page(HANDOFF + b'maps\n'), 'maps')
+        with self.assertRaises(ValueError):
+            handoff_page(HANDOFF + b'maps\nsettings\n')
 
     def test_classic_option_and_stable_release_skip_the_menu(self):
         with patch.dict(os.environ, {'PHOENIX_STARTER_CLASSIC': '1'}):
-            self.assertFalse(close_starter_after_menu(self.root, run=lambda *args: self.fail('opened classic')))
+            self.assertFalse(close_starter_after_menu(self.root, host=lambda *args: self.fail('opened classic')))
         (self.root / 'RELEASE.json').write_bytes(release_file('stable', '2026.12.04.007'))
-        self.assertFalse(close_starter_after_menu(self.root, run=lambda *args: self.fail('opened stable')))
+        self.assertFalse(close_starter_after_menu(self.root, host=lambda *args: self.fail('opened stable')))
 
 
 if __name__ == '__main__':

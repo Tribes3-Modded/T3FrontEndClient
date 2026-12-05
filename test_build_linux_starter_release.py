@@ -29,6 +29,8 @@ class LinuxStarterReleaseTest(unittest.TestCase):
             'desktop_launcher.py': b'# Older Windows lobby UI',
             'release_channel.py': b'# Older Windows channel detector',
             'release_installs.py': b'# Older Windows installer without install_into',
+            'Menu/TribesRecovered/Binaries/Win64/TribesRecovered.exe': b'Windows fullscreen menu',
+            'Menu/TribesRecovered/Content/Paks/Phoenix-Shared-Armor-01_P.pak': b'Windows cooked armor',
         }
         manifest = {'files': [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)} for name, raw in files.items()]}
         with ZipFile(self.base, 'w') as archive:
@@ -47,6 +49,7 @@ class LinuxStarterReleaseTest(unittest.TestCase):
         self.assertEqual(digest(first), digest(second))
         with ZipFile(first) as archive:
             self.assertNotIn('Start Phoenix Rising.bat', archive.namelist())
+            self.assertFalse(any(name.startswith('Menu/') for name in archive.namelist()))
             self.assertIn(b'--ubuntu-native', archive.read(ENTRY))
             self.assertEqual(archive.read('bulk_asset_cache.py'), b'keep the Windows release gameplay fix')
             support = json.loads(archive.read('linux-support.json'))

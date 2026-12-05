@@ -4,6 +4,7 @@
 #include "PhoenixArmorShowcase.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
@@ -114,6 +115,36 @@ void SelectLobbySun(UWorld& World)
         KeyLight->SetLightColor(FLinearColor(1.0f, .88f, .73f));
     }
 }
+
+void ApplyLobbySurfaces(UWorld& World)
+{
+    UMaterialInterface* Sand = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/Phoenix/Scene/M_LobbySand.M_LobbySand"));
+    UMaterialInterface* Water = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/Phoenix/Scene/M_LobbyWater.M_LobbyWater"));
+    int32 SandSurfaces = 0;
+    int32 WaterSurfaces = 0;
+    for (TActorIterator<AStaticMeshActor> It(&World); It; ++It)
+    {
+        UStaticMeshComponent* Mesh = It->GetStaticMeshComponent();
+        if (!Mesh) continue;
+        for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
+        {
+            const FName Name = GetFNameSafe(Mesh->GetMaterial(Slot));
+            if (Name == TEXT("M_DuneSand") && Sand)
+            {
+                Mesh->SetMaterial(Slot, Sand);
+                ++SandSurfaces;
+            }
+            else if (Name == TEXT("M_OasisWater") && Water)
+            {
+                Mesh->SetMaterial(Slot, Water);
+                ++WaterSurfaces;
+            }
+        }
+    }
+    UE_LOG(LogTemp, Display, TEXT("PHOENIX_LOBBY_SURFACES sand=%d water=%d"), SandSurfaces, WaterSurfaces);
+}
 }
 
 ARecoveredFrontEndGameMode::ARecoveredFrontEndGameMode()
@@ -138,6 +169,7 @@ void ARecoveredFrontEndGameMode::BeginPlay()
     if (MapName.EndsWith(TEXT("Arena_Rollercoaster_2026_P")))
     {
         SelectLobbySun(*GetWorld());
+        ApplyLobbySurfaces(*GetWorld());
     }
     if (MapName.Contains(TEXT("DangerousCrossing_Reconstructed"), ESearchCase::IgnoreCase))
     {
@@ -286,6 +318,7 @@ void ARecoveredFrontEndGameMode::Tick(float DeltaSeconds)
         NextArmorRefresh = Now + 1.0;
         RefreshArmorLineup();
     }
+    if (bMenuAdded) TickWeaponInspection(DeltaSeconds);
 
     FString ScreenshotPath;
     if (bMenuAdded && FParse::Value(FCommandLine::Get(), TEXT("PhoenixSubmenuGallery="), ScreenshotPath))
@@ -386,10 +419,25 @@ void ARecoveredFrontEndGameMode::SpawnArmorLineup(APlayerController& Player,
         if (!Character) continue;
         ShowcaseCharacters[Class] = Character;
         Character->ConfigureMenuShowcase(Class);
+        Character->GetMesh()->SetForcedLOD(1);
+        Character->GetMesh()->bForceMipStreaming = true;
         FVector2D ScreenPosition;
         const bool bProjected = Player.ProjectWorldLocationToScreen(Location, ScreenPosition, true);
         UE_LOG(LogTemp, Display, TEXT("RECOVERED_FRONTEND_SHOWCASE_ADDED class=%d actor_location=%s projected=%s screen_position=%s"),
             Class, *Location.ToCompactString(), bProjected ? TEXT("true") : TEXT("false"), *ScreenPosition.ToString());
+    }
+    const double InspectDepth = 305.;
+    const double InspectWidth = InspectDepth * FMath::Tan(FMath::DegreesToRadians(65.0 * 0.5));
+    const FVector InspectLocation = CameraLocation + CameraRotation.Vector() * InspectDepth
+        + CameraRight * (.39 * InspectWidth);
+    InspectionActor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), InspectLocation,
+        FRotator::ZeroRotator, Spawn);
+    if (InspectionActor)
+    {
+        USceneComponent* Pivot = NewObject<USceneComponent>(InspectionActor);
+        InspectionActor->SetRootComponent(Pivot);
+        Pivot->RegisterComponent();
+        InspectionActor->SetActorLocation(InspectLocation);
     }
     RefreshArmorLineup();
     ActiveMenu->RefreshShowcaseStatus();
@@ -408,7 +456,14 @@ void ARecoveredFrontEndGameMode::RefreshArmorLineup()
         {
             ShowcaseRevisions[Class] = Revision;
             FString Name;
-            if (UProceduralMeshComponent* NewMesh = CreatePhoenixArmorShowcase(*Character, Class, Name))
+            if (ApplyPhoenixCookedArmor(*Character, Class, Name))
+            {
+                if (ShowcaseMeshes[Class]) ShowcaseMeshes[Class]->DestroyComponent();
+                ShowcaseMeshes[Class] = nullptr;
+                ShowcaseNames[Class] = MoveTemp(Name);
+                bChanged = true;
+            }
+            else if (UProceduralMeshComponent* NewMesh = CreatePhoenixArmorShowcase(*Character, Class, Name))
             {
                 if (ShowcaseMeshes[Class]) ShowcaseMeshes[Class]->DestroyComponent();
                 ShowcaseMeshes[Class] = NewMesh;
@@ -443,4 +498,35 @@ void ARecoveredFrontEndGameMode::RefreshArmorLineup()
         bChanged |= bPoseChanged;
     }
     if (bChanged) ActiveMenu->RefreshShowcaseStatus();
+}
+
+void ARecoveredFrontEndGameMode::TickWeaponInspection(float DeltaSeconds)
+{
+    if (!InspectionActor || !ActiveMenu) return;
+    const bool bWeaponTab = ActiveMenu->IsArmoryPage() && IsPhoenixWeaponInspectionActive();
+    if (bWeaponTab)
+    {
+        const FDateTime Revision = GetPhoenixInspectionRevision();
+        if (Revision != InspectionRevision)
+        {
+            if (InspectionMesh) InspectionMesh->DestroyComponent();
+            InspectionMesh = CreatePhoenixInspection(*InspectionActor);
+            InspectionRevision = Revision;
+        }
+        if (InspectionMesh)
+        {
+            InspectionActor->AddActorLocalRotation(FRotator(0.f, DeltaSeconds * 19.f, 0.f));
+        }
+    }
+    const bool bShow = bWeaponTab && IsValid(InspectionMesh);
+    if (bShow != bInspectingWeapon)
+    {
+        bInspectingWeapon = bShow;
+        ActiveMenu->SetInspectionMode(bShow);
+        for (ARecoveredCTFCharacter* Character : ShowcaseCharacters)
+        {
+            if (Character) Character->SetActorHiddenInGame(bShow);
+        }
+    }
+    if (InspectionMesh) InspectionMesh->SetVisibility(bShow);
 }

@@ -13,7 +13,6 @@ CLIENT_REPO = OVERLAY.parents[1]
 LOBBY = "/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P"
 MODE = "/Script/TribesRecovered.RecoveredFrontEndGameMode"
 SERVER = "gameserver01"
-STARTER_SIGNAL = b"gameserver01\n"
 SUBMENUS = ("maps", "about", "public", "stats", "armor", "weapons", "settings")
 REQUIRED_CONTENT = (
     "Content/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P.umap",
@@ -129,10 +128,16 @@ def main():
     with native_resources(timeout_ms=20000):
         result = run_owned_job(command, root, environment, artifact, 180 if args.gallery else None)
     if starter_command and result["status"] == "terminal" and result["exit_code"] == 0 and handoff.is_file():
-        if handoff.read_bytes() != STARTER_SIGNAL:
+        from phoenix_unreal_start import handoff_page
+        from release_installs import RECONNECT_SERVER_ENV, STARTER_PAGE_ENV
+
+        try:
+            with handoff.open("rb") as stream:
+                page = handoff_page(stream.read(64))
+        except (OSError, ValueError):
             parser.exit(2, "The preview sent an invalid GameServer01 handoff.\n")
         # Start after the Unreal Job closes and the native resource gate is released.
-        env = dict(os.environ, PHOENIX_STARTER_RECONNECT_SERVER=server_id)
+        env = {**os.environ, RECONNECT_SERVER_ENV: server_id, STARTER_PAGE_ENV: page}
         print(f"Opening Dev Starter for GameServer01 from {args.test_starter}.", flush=True)
         try:
             subprocess.Popen(starter_command, cwd=args.test_starter, env=env, close_fds=True)

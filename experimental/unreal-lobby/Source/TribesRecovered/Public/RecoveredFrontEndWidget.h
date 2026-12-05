@@ -21,6 +21,8 @@ class TRIBESRECOVERED_API URecoveredFrontEndWidget : public UUserWidget
     GENERATED_BODY()
 public:
     bool DispatchStartupActionForTest(const FString& Action, const FString& Address);
+    bool IsArmoryPage() const { return ActivePage == 1; }
+    void SetInspectionMode(bool bInspecting);
     void RefreshShowcaseStatus();
 protected:
     virtual void NativeOnInitialized() override;
@@ -31,14 +33,26 @@ private:
     {
         TWeakObjectPtr<UButton> Button;
         TWeakObjectPtr<UTextBlock> Label;
+        TWeakObjectPtr<UImage> Rail;
+        TWeakObjectPtr<UImage> Pulse;
         float Highlight = 0.0f;
+        float Elapsed = 1.f;
+        bool bFocused = false;
+        bool bPressed = false;
     };
 
     UButton* AddMenuButton(UVerticalBox* Box, const FText& Text, bool bPrimary = false);
     void BuildWidgetTree();
     void BuildPlayDashboard(UCanvasPanel& Canvas);
+    void BuildFieldComms(UCanvasPanel& Canvas);
+    void RefreshFieldComms();
     void ShowPage(int32 Page);
     void RefreshPage();
+    void RequestStarterPage(const TCHAR* Page);
+    void PublishPanelPage(const TCHAR* Override = nullptr);
+    FString StarterHandoffPath;
+    FString StarterPanelPath;
+    float PanelStatusDelay = 0.f;
     int32 ActivePage = 0;
     TArray<FMenuButtonMotion> MenuButtons;
     bool bPlayHovered = false;
@@ -57,14 +71,24 @@ private:
     UPROPERTY() TArray<TObjectPtr<UButton>> PageNavigation;
     UPROPERTY() TArray<TObjectPtr<UTextBlock>> ShowcaseLabels;
     UPROPERTY() TArray<TObjectPtr<UTextBlock>> WeaponLabels;
+    UPROPERTY() TArray<TObjectPtr<UVerticalBox>> LineupLabels;
     UPROPERTY() TObjectPtr<UVerticalBox> PageContent;
     UPROPERTY() TObjectPtr<UEditableTextBox> JoinAddress;
     UPROPERTY() TObjectPtr<UScrollBox> PlayDashboard;
+    UPROPERTY() TObjectPtr<UWidget> CommsHeader;
+    UPROPERTY() TObjectPtr<UWidget> CommsActions;
+    UPROPERTY() TObjectPtr<UTextBlock> CommsServer;
+    UPROPERTY() TObjectPtr<UTextBlock> CommsMatch;
+    UPROPERTY() TObjectPtr<UTextBlock> CommsRoster;
     UPROPERTY() TObjectPtr<UButton> LocalPlayButton;
     UPROPERTY() TObjectPtr<UTextBlock> StatusText;
+    UPROPERTY() TObjectPtr<UTextBlock> PanelStatus;
     UPROPERTY() TObjectPtr<UButton> PlayActionButton;
+    UPROPERTY() TObjectPtr<UButton> ExitButton;
     UPROPERTY() TObjectPtr<UButton> HostActionButton;
     UPROPERTY() TObjectPtr<UButton> GameServerButton;
+    UPROPERTY() TObjectPtr<UButton> RankedStarterButton;
+    UPROPERTY() TObjectPtr<UButton> SectionStarterButton;
     UPROPERTY() TObjectPtr<UTextBlock> GameServerStatus;
     UPROPERTY() TObjectPtr<UButton> JoinActionButton;
     UFUNCTION() void ShowHomeClicked();
@@ -90,6 +114,12 @@ private:
     UFUNCTION() void HandleHostClicked();
     UFUNCTION() void HandleJoinClicked();
     UFUNCTION() void OpenGameServerStarter();
+    UFUNCTION() void OpenRankedStarter();
+    UFUNCTION() void OpenLiveMatches();
+    UFUNCTION() void OpenCreateLobby();
+    UFUNCTION() void OpenJoinCode();
+    UFUNCTION() void OpenSectionStarter();
+    UFUNCTION() void ExitLauncher();
     void OpenMatch(bool bListen);
     void RefreshArmorSelection();
     bool bArmorWeapons = false;

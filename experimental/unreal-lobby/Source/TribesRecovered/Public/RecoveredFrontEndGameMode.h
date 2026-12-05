@@ -7,6 +7,7 @@ class URecoveredFrontEndWidget;
 class UAudioComponent;
 class ARecoveredCTFCharacter;
 class UProceduralMeshComponent;
+class UPrimitiveComponent;
 
 UCLASS()
 class TRIBESRECOVERED_API ARecoveredFrontEndGameMode : public AGameModeBase
@@ -21,10 +22,13 @@ public:
 private:
     void SpawnArmorLineup(APlayerController& Player, const FVector& CameraLocation, const FRotator& CameraRotation);
     void RefreshArmorLineup();
+    void TickWeaponInspection(float DeltaSeconds);
     UPROPERTY() TObjectPtr<URecoveredFrontEndWidget> ActiveMenu;
     UPROPERTY() TArray<TObjectPtr<ARecoveredCTFCharacter>> ShowcaseCharacters;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ShowcaseMeshes;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ShowcaseWeapons;
+    UPROPERTY() TObjectPtr<AActor> InspectionActor;
+    UPROPERTY() TObjectPtr<UPrimitiveComponent> InspectionMesh;
     UPROPERTY(Transient) TObjectPtr<UAudioComponent> DangerousCrossingAmbience;
     TArray<FString> ShowcaseNames;
     TArray<FDateTime> ShowcaseRevisions;
@@ -34,6 +38,8 @@ private:
     TArray<FVector> LeftGrips;
     TArray<int32> ArmoryPoses;
     double NextArmorRefresh = 0.;
+    FDateTime InspectionRevision = FDateTime::MinValue();
+    bool bInspectingWeapon = false;
     bool bMenuAdded = false;
     bool bStartupActionDispatched = false;
     bool bFrontendScreenshotRequested = false;
