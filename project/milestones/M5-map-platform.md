@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-04
+- Updated: 2026-12-05
 - Target: not set
 - Repos: client, backend
 
@@ -62,3 +62,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-04: dev/aoakeley: the map list accepts any short game tag (TA, TV and later games), so a new tag from a host no longer makes the Starter reject every map. Must release before the host sends TA/TV. Unit and paired source checks pass; not yet seen in a Starter.
 - 2026-12-04: #152 verified in game: Quagmire T2 v004 (DraftT2047) on GameServer01 plays the T2 splashes from the store-downloaded T2-ENV pack (#210, #211; test only, reaches Stable with the next promotion). #86 stays open until armor and exit differences are confirmed.
 - 2026-12-04: T3BackEndServer#376 TA conduits client side (dev/aoakeley, PR into test; host side T3BackEndServer#378 merged): client.lua runs the shared runtime-fixes/lift_zones.lua on the local pawn so predicted jet energy matches the host refund; client_entry.py carries objectives.lua lift_zones onto the map row; module added to release, desktop and Starter update lists. Unit tests only; not run in game; waiting on a Stonehenge TA export with lift zones.
+- 2026-12-05: Starter prefers compressed store copies (T3BackEndServer#279) on dev/aoakeley: map_sync asks for files/<sha>.gz for files of 64 KiB or more, unpacks it with a size cap and the SHA-256 check, and falls back to the plain file; stops asking after 8 misses. Shared store_transfer.py added to the Starter packages and contracts; an older Starter without it keeps plain downloads. Unit tests and check_source --peer pass; not yet tried in game.

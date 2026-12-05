@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from client_preparation import _try_lock
 from map_sync import INCOMPLETE_DOWNLOAD_GRACE_NS, MapSync, load_overlay, overlay
+import map_sync
 from map_sync_contract import (MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED,
                                encode, map_catalog, sha256_bytes)
@@ -175,6 +176,9 @@ class MapSyncTest(unittest.TestCase):
         self.sync.start(2, session_version=3, content_store=self.STORE)
 
         def cut_then_resume(request, timeout):
+            if request.full_url.endswith('.gz'):  # no compressed copy: this test is about plain resume
+                import urllib.error
+                raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
             ranges.append(request.get_header('Range'))
             if len(ranges) == 1:
                 return self.CutOffResponse(data, keep)
@@ -266,6 +270,68 @@ class MapSyncTest(unittest.TestCase):
         with (patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')),
               self.assertRaisesRegex(CommunityError, 'cancelled')):
             self.sync._download(row(ASSET, b'data'), self.root / 'cancel.asset', check=cancelled)
+
+    # T3BackEndServer#279: large files come as a compressed copy (files/<sha>.gz) when the store has one.
+    BIG = b'terrain tile ' * 8000
+
+    def test_a_compressed_copy_is_used_for_a_large_file(self):
+        entry, output, urls = row(ASSET, self.BIG), self.root / 'big.asset', []
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        packed = gzip.compress(self.BIG)
+        self.sync.store_open = lambda request, timeout: urls.append(request.full_url) or self.StoreResponse(packed)
+        with patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')):
+            self.sync._download(entry, output)
+        self.assertEqual(output.read_bytes(), self.BIG)
+        self.assertEqual(urls, [f'https://store.example/_smoke/files/{entry["sha256"]}.gz'])
+        self.assertEqual(self.sync.compressed, [1, 0])
+        self.assertEqual(list(self.root.glob('*.part')), [])
+
+    def test_a_missing_or_bad_copy_falls_back_to_the_plain_store_file(self):
+        import urllib.error
+        entry = row(ASSET, self.BIG)
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        for number, copy in enumerate((None, b'not gzip', gzip.compress(b'other bytes'), gzip.compress(self.BIG + b'x'))):
+            with self.subTest(copy=copy and copy[:10]):
+                urls, output = [], self.root / f'fallback{number}.asset'
+
+                def answer(request, timeout):
+                    urls.append(request.full_url)
+                    if request.full_url.endswith('.gz'):
+                        if copy is None:
+                            raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+                        return self.StoreResponse(copy)
+                    return self.StoreResponse(self.BIG)
+
+                self.sync.store_open = answer
+                with patch.object(self.sync, '_connection', side_effect=AssertionError('host contacted')):
+                    self.sync._download(entry, output)
+                self.assertEqual(output.read_bytes(), self.BIG)
+                self.assertEqual([url.endswith('.gz') for url in urls], [True, False])
+        self.assertEqual(self.sync.store_misses, 0)  # copy misses never switch the store off
+        self.assertEqual(list(self.root.glob('*.part')), [])
+
+    def test_repeated_copy_misses_stop_the_requests_until_reconnecting(self):
+        import urllib.error
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        urls = []
+
+        def plain_only(request, timeout):
+            urls.append(request.full_url)
+            if request.full_url.endswith('.gz'):
+                raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+            return self.StoreResponse(self.BIG)
+
+        self.sync.store_open = plain_only
+        for index in range(map_sync.COMPRESSED_GIVE_UP + 3):
+            self.sync._download(row(ASSET, self.BIG), self.root / f'old{index}.asset')
+        self.assertEqual(sum(url.endswith('.gz') for url in urls), map_sync.COMPRESSED_GIVE_UP)
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        self.assertTrue(self.sync._wants_compressed(row(ASSET, self.BIG)))
+
+    def test_small_files_and_starters_without_the_module_ask_only_for_plain_files(self):
+        self.assertFalse(self.sync._wants_compressed(row(ASSET, b'small')))
+        with patch.object(map_sync, 'store_transfer', None):
+            self.assertFalse(self.sync._wants_compressed(row(ASSET, self.BIG)))
 
     def test_first_download_retries_at_the_end_of_the_hosts_request_window(self):
         payload = b'first map download'
