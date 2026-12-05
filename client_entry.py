@@ -582,7 +582,7 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+ elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (id:match('^DraftT2%d%d%d$') and adapter.layout.turrets_per_team~=nil)))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -591,7 +591,7 @@ local function apply_weather(id,path)
   layout=authored.layout
  else return end
  if draft then
-  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music'}) do
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
  end
@@ -619,6 +619,8 @@ local function apply_weather(id,path)
    print('Map objectives ignored invalid liquids for '..id)
   end
  end
+ -- TA conduits (T3BackEndServer#376): runtime-fixes/lift_zones.lua validates the rows in game.
+ if type(authored.lift_zones)=='table' then row.lift_zones=authored.lift_zones end
  if authored.emergency_lighting~=nil then
   assert(type(authored.emergency_lighting)=='boolean','emergency_lighting_setting_required')
   row.emergency_lighting=authored.emergency_lighting
@@ -899,6 +901,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if not water_runtime.is_file():
                 raise ValueError('The Damnation water runtime is incomplete. Update the community client.')
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
+        if '@@LIFT_ZONES@@' in template:
+            # TA conduits (T3BackEndServer#376). A package without the shared module plays without them.
+            lift_runtime = ROOT / 'runtime-fixes/lift_zones.lua'
+            template = template.replace('@@LIFT_ZONES@@', json.dumps(lift_runtime.as_posix(), ensure_ascii=False)
+                                        if lift_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
         if args.show_flag_indicators:
             default_size = 'local markerScale=1.0\n'

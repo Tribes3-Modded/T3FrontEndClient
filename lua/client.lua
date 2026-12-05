@@ -1608,6 +1608,26 @@ local function update_flag_markers(pc,ps,gs)
  markerService(pc,ps,gs)
 end
 
+-- TA conduits (T3BackEndServer#376): the host refunds jet energy inside a map's lift_zones; the same shared
+-- module refunds the local pawn's predicted energy so the bar does not dip and snap back.
+local observe_lift_zones=(function()
+ local path,service,failed=@@LIFT_ZONES@@,nil,false
+ return function(pc,gs)
+  if path==nil or failed or not valid(pc.Pawn) or not valid(gs) then return end
+  local name,rows=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return end
+  for _,row in pairs(mapDefinitions) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then rows=row.lift_zones;break end
+  end
+  if rows==nil then return end
+  local ok,why=pcall(function()
+   if not service then service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=scope,side='client'}) end
+   service(pc.Pawn,rows)
+  end)
+  if not ok then failed=true;report('LIFT_ZONES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end)()
+
 local bind_blink_movement=(function()
  local blink='BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/Blink/GA_Pack_Blink.GA_Pack_Blink_C'
  local commit='/Script/GameplayAbilities.GameplayAbility:K2_CommitAbility'
@@ -1838,6 +1858,7 @@ end)()
 
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
+ observe_lift_zones(pc,gs)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)

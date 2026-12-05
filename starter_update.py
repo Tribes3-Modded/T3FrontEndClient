@@ -28,6 +28,7 @@ ALLOWED = frozenset({
     'runtime_health.py', 'server_access.py', 'server_access_contract.py', 'startup_paths.py',
     'startup_progress.py', 'startup_timing.py', 'steam_identity.py', 'verified_file_cache.py',
     'lua/client.lua', 'lua/damnation_water.lua', 'lua/spectator_client.lua', 'lua/spectator_materials.lua',
+    'runtime-fixes/lift_zones.lua',
 })
 UPDATE_CHANNELS = {
     CHANNEL: (BASE_URL, ALLOWED),
