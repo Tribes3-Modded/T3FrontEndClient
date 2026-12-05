@@ -93,6 +93,10 @@ SKIN_COLORS = {
     ))),
 }
 SKIN_COLORS['blood-eagle-2'] = SKIN_COLORS['blood-eagle']
+FULLSCREEN_PHOENIX_COLORS = dict(zip(BASE_COLORS, (
+    '#211b19', '#2c2422', '#cebcb1', '#ffaf73', '#241d1b', '#3c302c', '#493733', '#241e1c',
+    '#654c41', '#302724', '#b7a196', '#332925', '#ffd4b3', '#9a4d2b', '#7a3c25',
+)))
 SKIN_COLOR_OPTIONS = ('background', 'foreground', 'activebackground', 'activeforeground',
                       'disabledforeground', 'readonlybackground', 'insertbackground',
                       'selectbackground', 'selectforeground', 'selectcolor', 'highlightbackground',
@@ -311,14 +315,18 @@ def save_starter_window(root, settings_path):
 
 class PhoenixBackdrop:
     """Paint matching portions of one cover-scaled image into Tk's opaque frames."""
-    def __init__(self, root):
+    def __init__(self, root, *, enabled=True):
         self.root = root
+        self.enabled = enabled
         self.layers = {}
         self.regions = {}
         self.rows = []
         self.size = None
         self.pending = None
         self.closed = False
+        self.bindings = {}
+        if not enabled:
+            return
         self.set_skin('phoenix')
         self.attach(root)
         self.bindings = {
@@ -328,6 +336,8 @@ class PhoenixBackdrop:
         }
 
     def set_skin(self, skin):
+        if not self.enabled:
+            return
         image = art_photo(self.root, skin + '-world.png')
         width = image.width()
         rgb = self.root.tk.call(str(image), 'data', '-format', 'ppm').split(b'\n', 3)[3]
@@ -346,16 +356,20 @@ class PhoenixBackdrop:
             self.pending = self.root.after_idle(self.paint)
 
     def attach(self, frame, tint=0):
+        if not self.enabled:
+            return
         image = tk.Label(frame, bd=0, highlightthickness=0, anchor='nw', takefocus=False, bg=BG)
         image.place(x=0, y=0, relwidth=1, relheight=1, bordermode='outside')
         image.lower()
         self.layers[frame] = (image, tint, None)
 
     def logo(self, label, emblem):
-        self.layers[label] = (label, .80, emblem)
+        if self.enabled:
+            self.layers[label] = (label, .80, emblem)
 
     def canvas(self, widget, item):
-        self.layers[widget] = (widget, 0, item)
+        if self.enabled:
+            self.layers[widget] = (widget, 0, item)
 
     def changed(self, event):
         if self.closed:
@@ -526,6 +540,8 @@ def match_result_for(state):
 
 
 class Desktop:
+    embedded = False
+
     def __init__(self, root, lobby, game_factory, *, steam_name_loader=None, server_access=None, map_sync=None,
                  name_settings_dir=None, release_server_id=None, window_settings_dir=None):
         draft = getattr(root, '_starter_play_draft', None)
@@ -534,6 +550,7 @@ class Desktop:
                 widget.destroy()
             del root._starter_play_draft
         self.root, self.lobby, self.game_factory = root, lobby, game_factory
+        self.embedded = getattr(root, '_phoenix_embedded', False)
         self.release_server_id = release_server_id
         self.steam_name_loader = steam_name_loader
         name_settings = Path(name_settings_dir) if name_settings_dir is not None else local_directory()
@@ -591,12 +608,13 @@ class Desktop:
         root.title(APP_TITLE)
         # Previously distributed BAT wrappers set a legacy title after Desktop returns.
         self.brand_title_handle = root.after_idle(root.title, APP_TITLE)
-        if not getattr(root, '_starter_window_initialized', False):
-            # In-process reuse of this root (a release switch) keeps the live window where it is.
-            place_starter_window(root, self.window_settings_path)
-            root._starter_window_initialized = True
-        track_starter_window(root)
-        root.configure(bg=BG)
+        if not self.embedded:
+            if not getattr(root, '_starter_window_initialized', False):
+                # In-process reuse of this root (a release switch) keeps the live window where it is.
+                place_starter_window(root, self.window_settings_path)
+                root._starter_window_initialized = True
+            track_starter_window(root)
+        root.configure(bg=self.skin_color(BG))
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.skin_style = ttk.Style(root)
         self.skin_style.theme_use('clam')
@@ -622,9 +640,10 @@ class Desktop:
         self.live_status = tk.StringVar(value='Checking live matches…')
         side = tk.Frame(root, bg='#0d1927', width=198)
         self.sidebar = side
-        side.pack(side='left', fill='y')
+        if not self.embedded:
+            side.pack(side='left', fill='y')
         side.pack_propagate(False)
-        self.backdrop = PhoenixBackdrop(root)
+        self.backdrop = PhoenixBackdrop(root, enabled=not self.embedded)
         self.backdrop.attach(side, .80)
         self.app_icon = art_photo(root, 'phoenix-icon.png')
         self.brand_icon_handle = root.after_idle(set_phoenix_icon, root, self.app_icon)
@@ -681,6 +700,7 @@ class Desktop:
         self.backdrop.attach(main)
         self.lobby_layout = None
         self.entry_open = True
+        self.play_entry_mode = None
         self.room_action_layout = None
         self.room_action_spacer = None
         self.play_strip = tk.Frame(main, bg=BG, padx=1, pady=4)
@@ -759,6 +779,7 @@ class Desktop:
         self.code_menu.add_command(label='Clear', command=lambda: self.code.set(''))
         self.join_button = self.button(entry, 'Join lobby', self.join, False)
         self.join_button.grid(row=12, column=0, sticky='ew')
+        self.play_entry_fields = [(int(field.grid_info()['row']), field) for field in entry.grid_slaves()]
         self.retail_import_row = None
         self.retail_import_complete = None
         card = self.room_card = tk.Frame(main, bg=PANEL, padx=14, pady=9)
@@ -992,7 +1013,12 @@ class Desktop:
         self.button(footer, 'Close', self.close_mutators).pack(side='right', padx=(12, 0))
 
     def skin_color(self, color):
-        return SKIN_COLORS[self.skin].get(color, color)
+        return self.skin_colors(self.skin).get(color, color)
+
+    def skin_colors(self, skin):
+        if self.embedded and skin == 'phoenix':
+            return FULLSCREEN_PHOENIX_COLORS
+        return SKIN_COLORS[skin]
 
     def configure_skin_styles(self):
         color = self.skin_color
@@ -1040,7 +1066,7 @@ class Desktop:
             widget.configure(**changes)
 
     def skin_widget_mapped(self, event):
-        colors = SKIN_COLORS[self.skin]
+        colors = self.skin_colors(self.skin)
         if colors and isinstance(event.widget, tk.Misc):
             self.recolor_widget(event.widget, colors)
 
@@ -1055,7 +1081,7 @@ class Desktop:
             if persist:
                 self.status.set('This skin could not be loaded.')
             return
-        previous, selected = SKIN_COLORS[self.skin], SKIN_COLORS[skin]
+        previous, selected = self.skin_colors(self.skin), self.skin_colors(skin)
         colors = dict(selected)
         colors.update({value: selected.get(base, base) for base, value in previous.items()})
         self.skin = skin
@@ -1126,11 +1152,36 @@ class Desktop:
         content = self.play_width(available) if self.entry_open else available
         self.play_strip.columnconfigure(0, minsize=max(0, content - self.play_actions.winfo_reqwidth() - 2))
 
-    def layout_dashboard(self, event):
+    def set_play_entry_mode(self, mode):
+        self.play_entry_mode = mode
+        self.layout_dashboard()
+
+    def layout_dashboard(self, event=None):
         # Keep artwork visible on wide screens and stack the sections in narrow windows.
-        width = self.play_width(event.width)
+        available = event.width if event is not None else self.play_canvas.winfo_width()
+        width = self.play_width(available)
         self.play_canvas.itemconfigure(self.play_content, width=width)
-        self.layout_play_header(event.width)
+        self.layout_play_header(available)
+        if self.play_entry_mode in ('matches', 'create', 'code'):
+            self.play_sections.columnconfigure(0, weight=1)
+            self.play_sections.columnconfigure(1, weight=0)
+            if self.play_entry_mode == 'matches':
+                self.server_toolbar.grid()
+                self.entry_panel.grid_remove()
+                self.play_matches.grid(row=1, column=0, sticky='nsew', padx=0)
+                return
+            self.server_toolbar.grid_remove()
+            self.play_matches.grid_remove()
+            for row, field in self.play_entry_fields:
+                if row < 2 or (2 <= row <= 7 if self.play_entry_mode == 'create' else row >= 8):
+                    field.grid()
+                else:
+                    field.grid_remove()
+            self.entry_panel.grid(row=1, column=0, sticky='nsew', pady=0)
+            return
+        self.server_toolbar.grid()
+        for _, field in self.play_entry_fields:
+            field.grid()
         wide = width >= self.root.winfo_pixels('8.9i')
         self.play_sections.columnconfigure(0, weight=2 if wide else 1)
         self.play_sections.columnconfigure(1, weight=1 if wide else 0)
@@ -1307,7 +1358,8 @@ class Desktop:
     def show_release_progress(self, message):
         self.release_progress.configure(text=message)
         if not self.release_progress.winfo_manager():
-            self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
+            placement = {} if self.embedded else {'before': self.sidebar}
+            self.release_progress.pack(side='bottom', fill='x', **placement)
 
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
@@ -1394,6 +1446,9 @@ class Desktop:
         return switch_release(ROOT, needed, progress=report)
 
     def launch_switched_release(self, folder, reconnect_server):
+        if self.embedded:
+            self.embedded.restart_after_exit(folder, reconnect_server)
+            return
         from release_installs import launch_install
         launch_install(folder, reconnect_server=reconnect_server)
 
@@ -2374,6 +2429,7 @@ class Desktop:
     def show_panel(self, name):
         if self.closing:
             return
+        self.hide_inline_panels()
         browse = name == 'live'  # Existing local host and reconnect entry points open Play's browser.
         self.current_panel = 'lobbies' if browse else name
         self.close_mutators()
@@ -2871,17 +2927,66 @@ class Desktop:
 
         self.offer_retail_import(root, lambda: windows_retail_import_offer(root, (workspace,)), apply)
 
-    def show_settings(self):
-        if self.settings_window is not None and self.settings_window.winfo_exists():
-            self.settings_window.lift()
-            return
-        from player_profile import ProfileError, import_retail_settings
+    def hide_inline_panels(self):
+        if self.embedded:
+            for name in ('settings_window', 'connection_window'):
+                panel = getattr(self, name, None)
+                if panel is not None and panel.winfo_exists():
+                    panel._phoenix_panel.pack_forget()
 
+    def build_inline_info_panel(self):
+        shell = tk.Frame(self.root, bg=BG)
+        scroll = ttk.Scrollbar(shell, orient='vertical')
+        canvas = tk.Canvas(shell, bg=BG, borderwidth=0, highlightthickness=0,
+                           yscrollcommand=scroll.set)
+        scroll.configure(command=canvas.yview)
+        scroll.pack(side='right', fill='y')
+        canvas.pack(side='left', fill='both', expand=True)
+        content = tk.Frame(canvas, bg=BG, padx=24, pady=20)
+        item = canvas.create_window(0, 0, window=content, anchor='nw')
+        content.bind('<Configure>', lambda _event: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>', lambda event: canvas.itemconfigure(item, width=event.width))
+        content._phoenix_panel = shell
+
+        def wheel(event):
+            if shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.') and event.delta:
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+
+        self.root.bind('<MouseWheel>', wheel, add='+')
+        return content
+
+    def info_panel(self, name, title):
+        existing = getattr(self, name, None)
+        if self.embedded:
+            self.hide_inline_panels()
+            for panel in self.root.pack_slaves():
+                if panel is not self.release_progress:
+                    panel.pack_forget()
+            window = existing if existing is not None and existing.winfo_exists() else None
+            if window is None:
+                window = self.build_inline_info_panel()
+                setattr(self, name, window)
+            window._phoenix_panel.pack(fill='both', expand=True)
+            return None if window is existing else window
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            existing.focus_set()
+            return None
         window = tk.Toplevel(self.root, bg=BG, padx=24, pady=20)
-        self.settings_window = window
-        window.title('Settings')
+        setattr(self, name, window)
+        window.title(title)
         window.transient(self.root)
         window.resizable(False, False)
+        return window
+
+    def show_settings(self):
+        from player_profile import ProfileError, import_retail_settings
+
+        window = self.info_panel('settings_window', 'Settings')
+        if window is None:
+            return
+        if self.embedded:
+            self.label(window, 'Settings', 23, True).pack(anchor='w', pady=(0, 8))
         self.add_release_channel_setting(window)
         if self.steam_name_loader:
             self.label(window, 'Warrior Name', 16, True).pack(anchor='w')
@@ -2937,7 +3042,8 @@ class Desktop:
         self.add_flag_marker_size_setting(window)
         self.button(window, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
-        window.bind('<Escape>', lambda _event: window.destroy())
+        if not self.embedded:
+            window.bind('<Escape>', lambda _event: window.destroy())
 
     def installed_release_versions(self):
         from release_channel import versions_text
@@ -3485,15 +3591,9 @@ class Desktop:
 
     def show_connection_info(self):
         """Explain the launcher's observable behavior and give players verification links."""
-        if getattr(self, 'connection_window', None) is not None and self.connection_window.winfo_exists():
-            self.connection_window.lift()
-            self.connection_window.focus_set()
+        window = self.info_panel('connection_window', 'About this launcher')
+        if window is None:
             return
-        window = tk.Toplevel(self.root, bg=BG, padx=24, pady=20)
-        self.connection_window = window
-        window.title('About this launcher')
-        window.transient(self.root)
-        window.resizable(False, False)
         self.label(window, 'About this launcher', 19, True).pack(anchor='w')
         host = getattr(self.lobby, 'hostname', '')
         port = getattr(self.lobby, 'port', '')
@@ -3521,9 +3621,10 @@ class Desktop:
         links.pack(fill='x', pady=(16, 0))
         self.button(links, 'Client source', lambda: webbrowser.open(
             'https://github.com/T24085/T3FrontEndClient'), False).pack(side='left')
-        self.button(links, 'Close', window.destroy, False).pack(side='right')
-        window.bind('<Escape>', lambda _event: window.destroy())
-        window.focus_set()
+        if not self.embedded:
+            self.button(links, 'Close', window.destroy, False).pack(side='right')
+            window.bind('<Escape>', lambda _event: window.destroy())
+            window.focus_set()
 
 
     def show_connection_info_once(self):

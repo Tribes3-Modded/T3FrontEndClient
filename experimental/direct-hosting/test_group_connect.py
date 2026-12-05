@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -16,6 +16,50 @@ import player_identity as pi  # noqa: E402
 import server_group as sg  # noqa: E402
 
 GROUP_RAW = (ROOT / sg.PATH).read_bytes()
+
+
+class StartupPage(unittest.TestCase):
+    def test_handoff_opens_each_existing_panel(self):
+        from direct_client import open_startup_page
+
+        for requested, expected in (('play', 'lobbies'), ('maps', 'maps'), ('armor', 'armor'),
+                                    ('public', 'public'), ('ranked', 'pug'), ('stats', 'stats')):
+            with self.subTest(page=requested):
+                desktop = Mock()
+                open_startup_page(desktop, requested)
+                desktop.show_panel.assert_called_once_with(expected)
+                desktop.show_connection_info_once.assert_not_called()
+
+    def test_weapons_selects_the_weapon_tab_before_opening_armor(self):
+        from direct_client import open_startup_page
+
+        desktop = Mock()
+        open_startup_page(desktop, 'weapons')
+        self.assertEqual(desktop.mock_calls, [
+            call.armor_panel.sections.select(desktop.armor_panel.weapons.panel),
+            call.show_panel('armor'),
+        ])
+
+    def test_settings_about_and_default_use_the_existing_entry_points(self):
+        from direct_client import open_startup_page
+
+        desktop = Mock()
+        open_startup_page(desktop, 'settings')
+        open_startup_page(desktop, 'about')
+        open_startup_page(desktop, None)
+        desktop.show_settings.assert_called_once_with()
+        desktop.show_connection_info.assert_called_once_with()
+        desktop.show_connection_info_once.assert_called_once_with()
+
+    def test_server_capabilities_control_ranked_and_public_pages(self):
+        from direct_client import open_startup_page
+
+        for page in ('public', 'ranked', 'stats'):
+            with self.subTest(page=page):
+                desktop = Mock(public_panel=None, pug_panel=None)
+                open_startup_page(desktop, page)
+                desktop.show_panel.assert_not_called()
+                desktop.status.set.assert_called_once()
 
 
 class LoadGroup(unittest.TestCase):

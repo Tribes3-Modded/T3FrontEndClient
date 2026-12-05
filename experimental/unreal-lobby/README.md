@@ -1,8 +1,8 @@
-# Phoenix Rising Unreal lobby preview
+# Phoenix Rising Unreal lobby
 
 This experimental source overlay contains the in-engine Phoenix lobby UI, the native screenshot routes, and the authored Blender Play art. It preserves Starter's Play, Maps, About, Public CTF, Stats, Armor, and Settings layout. The live Rollercoaster backdrop, armor lineup, and weapon finishes come from the separately provisioned preview project.
 
-Starter handles community server selection, matchmaking, lobby codes, ranked data, map downloads, and account settings. This preview supports local CTF and visualization. The Windows test release can include the separately cooked menu using the packaging flow below.
+The packaged Windows menu hosts the live Play, Maps, Public CTF, Ranked, Stats, Armor, Weapons, About, and Settings panels over the borderless fullscreen Unreal scene. Windows treats the panel surface as owned by the Unreal window, with a single launcher entry on the taskbar. The panels use the existing Starter connection, match, content and preference handling. The standalone Unreal preview supports local CTF and visualization.
 
 ## Run an existing preview locally
 
@@ -15,14 +15,24 @@ Use the isolated UE 5.8 Phoenix preview derived from PlayableFidelity-04. Keep a
 
 The runner prints the saved evidence path under the isolated project's `Saved/PhoenixRuns`. Open Play in the lobby to review the server toolbar, live-match table, roster, and lobby forms in their Starter positions. The Unreal view displays the offline state for those community controls.
 
-## Test with GameServer01
+## Test the packaged menu with GameServer01
 
-Download and verify the Windows Dev Starter ZIP for the test release. Extract it to a separate folder. Run the preview with `--test-starter <path-to-extracted-Client-Files>` alongside `--project`, `--engine`, and `--backend`. The runner checks the test channel, the packaged GameServer01 entry, and the local Starter runtime before opening the preview.
+Download and verify a Windows Dev Starter ZIP that includes the cooked Unreal menu from this revision. Extract it to a separate folder and run **Start Phoenix Rising.bat**. **Play** opens the live server and match strip. **Live matches**, **Create lobby**, **Join by code**, and **Ranked PUG 7v7** open their controls in the same window. Click the active navigation button again to return to the lineup. **Exit** closes the launcher.
 
-Open **Play** and choose **Connect in Dev Starter**. The Unreal preview closes before the extracted Starter opens and uses its normal test-channel login with GameServer01 preferred. Create or join your match in Starter. It handles device sign-in, the host's release check, map preparation and retail gameplay. Relaunch the preview to return to the Unreal menu.
+Check that Play keeps its dimensions when switching views and that each navigation button displays the same gold sweep. The Armor tab previews the current choice in the matching class position in the scene. Saving uses the existing community armor settings, which also restore the lineup on launch. The Weapons tab previews a rotating in-world weapon. Known stock assets use the cooked meshes and streaming mips. Variant previews use their signed or locally imported mesh and texture data at its supplied resolution. Match entry launches the retail game through the existing owned gameplay path.
 
 ## Package as the Windows Dev Starter opening screen
 
 Build the versioned Windows test release with a verified portable playtest ZIP and its SHA-256. Pass `--unreal-menu-archive <zip> --unreal-menu-sha256 <sha256>` to `tools/build_client_release.py`. For the paired release orchestrator, set `PHOENIX_STARTER_UNREAL_ARCHIVE` and `PHOENIX_STARTER_UNREAL_SHA256` in the test build environment. The builder copies the cooked `Menu/` tree and records its archive hash in release provenance. The versioned release supplies its own Dev Starter files and server list.
 
-In that release, **Start Phoenix Rising.bat** and the usual Starter shortcut open Unreal in fullscreen. **Play → Connect in Dev Starter** opens the desktop lobby for GameServer01 once the Unreal process exits. Closing Unreal closes the launcher. Use `Start Phoenix Rising.bat --classic` for direct desktop access. A failed Unreal start also opens the desktop lobby. Versioned reconnects go straight to the desktop lobby.
+The archive must include a menu that supports the in-window panels. The launcher reports a startup error if the cooked menu and Starter disagree. Use `Start Phoenix Rising.bat --classic` when you explicitly need the standalone desktop window.
+
+Run `author_scene_materials.py` through the Unreal Python commandlet in the isolated UE 5.8 project to author the two materials under `/Game/Phoenix/Scene`. Cook that directory for Windows SM5. The menu swaps the Rollercoaster dune and oasis meshes to these materials when it opens. The game map assets keep their original materials.
+
+## Cook the armor catalog
+
+Use the current community armor catalog for the class and suit keys. Run `prepare_shared_armor_catalog.py --help` for the inputs and run the script with the retained retail suit recipes, part bindings, and texture sources. It stages one copy of each shared mesh and texture. Run `author_shared_armor.py` through the Unreal Python commandlet in the isolated project with the generated authoring plan. Cook the authored dyes, staged parts, and staged textures for Windows. The recipe references the normal and curvature maps at runtime, so include those packages explicitly in the cook. Each menu PAK must fit the Starter release limit of 512 MiB.
+
+Place `Phoenix-Cooked-Armor.json` beside the menu PAKs under `Menu/TribesRecovered/Content/Paks`. Version 2 defines shared `parts` (mesh, normal, and curvature object paths), shared `dyes` (material instance paths), and `suits` grouped by class and community suit key. Each fixed named suit references its body parts, jetpack, and dye. Game default entries reference the existing stock mesh and material. The menu assembles the body, binds each part's surface textures and the selected dye, and attaches the jetpack to the backpack bone. Custom choices use the player's own combination.
+
+Run `check_cooked_armor.py` with `--catalog`, `--index`, `--unrealpak`, and one `--pak` per menu PAK. Use `--report` to save the results outside Git. The check exits with an error if a fixed entry or an indexed package is missing. Use a native Home preview to verify the three displayed suits, idle animation, and material assignments.
