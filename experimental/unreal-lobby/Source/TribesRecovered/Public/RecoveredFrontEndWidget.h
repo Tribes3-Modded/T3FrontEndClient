@@ -44,8 +44,6 @@ private:
     UButton* AddMenuButton(UVerticalBox* Box, const FText& Text, bool bPrimary = false);
     void BuildWidgetTree();
     void BuildPlayDashboard(UCanvasPanel& Canvas);
-    void BuildFieldComms(UCanvasPanel& Canvas);
-    void RefreshFieldComms();
     void ShowPage(int32 Page);
     void RefreshPage();
     void RequestStarterPage(const TCHAR* Page);
@@ -75,11 +73,6 @@ private:
     UPROPERTY() TObjectPtr<UVerticalBox> PageContent;
     UPROPERTY() TObjectPtr<UEditableTextBox> JoinAddress;
     UPROPERTY() TObjectPtr<UScrollBox> PlayDashboard;
-    UPROPERTY() TObjectPtr<UWidget> CommsHeader;
-    UPROPERTY() TObjectPtr<UWidget> CommsActions;
-    UPROPERTY() TObjectPtr<UTextBlock> CommsServer;
-    UPROPERTY() TObjectPtr<UTextBlock> CommsMatch;
-    UPROPERTY() TObjectPtr<UTextBlock> CommsRoster;
     UPROPERTY() TObjectPtr<UButton> LocalPlayButton;
     UPROPERTY() TObjectPtr<UTextBlock> StatusText;
     UPROPERTY() TObjectPtr<UTextBlock> PanelStatus;
@@ -115,9 +108,6 @@ private:
     UFUNCTION() void HandleJoinClicked();
     UFUNCTION() void OpenGameServerStarter();
     UFUNCTION() void OpenRankedStarter();
-    UFUNCTION() void OpenLiveMatches();
-    UFUNCTION() void OpenCreateLobby();
-    UFUNCTION() void OpenJoinCode();
     UFUNCTION() void OpenSectionStarter();
     UFUNCTION() void ExitLauncher();
     void OpenMatch(bool bListen);
