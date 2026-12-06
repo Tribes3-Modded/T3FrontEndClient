@@ -207,3 +207,15 @@ def matches(query, row, columns):
     if not query:
         return True
     return any(query in text.casefold() for text in (columns['name'], row.get('id', ''), row.get('label', '')))
+
+
+SORT_FIELDS = {'name': 'name', 'game': 'game', 'source': 'source_version', 'version': 'version'}
+
+
+def sort_key(column, row, columns, descending=False):
+    """The Maps table's sort key for one row. Blank source versions and hash-only versions go last either way."""
+    if column == 'size':
+        return row.get('bytes', -1), row.get('id', '')
+    text = columns[SORT_FIELDS[column]] if column in SORT_FIELDS else row.get('state', '')
+    missing = not text or (column == 'version' and not is_store_version(text))
+    return missing != descending, text.casefold(), columns['name'].casefold(), row.get('id', '')

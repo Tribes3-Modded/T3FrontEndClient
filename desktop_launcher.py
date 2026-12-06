@@ -2889,15 +2889,12 @@ class Desktop:
         self.order_maps()
 
     def refresh_map_columns(self):
-        """Redraw the Maps rows when new capabilities may carry a new mapListing (friendly names, versions)."""
         if self.maps_panel is not None and self.map_rows:
             self.render_map_rows(list(self.map_rows.values()))
 
     def map_row_columns(self, row):
-        """Friendly name, game, source version and listing version for a Maps row (falls back on older hosts)."""
         if map_details is None:
-            return {'name': row['label'], 'game': row.get('gameTag', ''), 'source_version': '',
-                    'version': row.get('manifestHash', '')[:8]}
+            return {'name': row['label'], 'game': row.get('gameTag', ''), 'source_version': '', 'version': ''}
         block = self.caps.get('mapListing')
         if block is not self.map_listing_block:
             self.map_listing_block, self.map_listing = block, map_details.listings(self.caps)
@@ -2905,22 +2902,16 @@ class Desktop:
 
     def order_maps(self):
         column, descending = self.map_sort or ('name', False)
-        fields = {'name': 'name', 'game': 'game', 'source': 'source_version', 'version': 'version'}
         query = self.map_search.get()
         def key(identity):
-            row = self.map_rows[identity]
-            if column == 'size':
-                return row.get('bytes', -1), identity
-            text = (self.map_columns[identity][fields[column]] if column in fields else row.get('state', ''))
-            # Blank source versions and hash-only versions (older hosts) go last either way.
-            missing = not text or (column == 'version' and map_details is not None
-                                       and not map_details.is_store_version(text))
-            return missing != descending, text.casefold(), self.map_columns[identity]['name'].casefold(), identity
+            if map_details is None:
+                return self.map_columns[identity]['name'].casefold()
+            return map_details.sort_key(column, self.map_rows[identity], self.map_columns[identity], descending)
         shown = []
         for identity in self.map_rows:
             if not self.maps_table.exists(identity):
                 continue
-            if map_details is None or map_details.matches(query, self.map_rows[identity], self.map_columns[identity]):
+            if not map_details or map_details.matches(query, self.map_rows[identity], self.map_columns[identity]):
                 shown.append(identity)
             else:
                 self.maps_table.selection_remove(identity)
