@@ -74,6 +74,7 @@ RELEASE_FILES = {
     'third_party/certifi/ca-bundle.crt': 'third_party/certifi/ca-bundle.crt',
     'third_party/certifi/LICENSE': 'third_party/certifi/LICENSE',
     'server_group.py': 'server_group.py',
+    'map_info.py': 'map_info.py', 'map_details.py': 'map_details.py',  # map credits (#273)
     # Keep the catalog, map definitions and verifier at the same revision at either import path.
     'map_catalog.py': 'map_catalog.py',
     'community_maps.py': 'community_maps.py',
