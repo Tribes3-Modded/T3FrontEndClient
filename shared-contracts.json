@@ -22,6 +22,7 @@
     "server_group.py": "e5c87cde9d8333d54410385bb037790498921976a249d6a24cc55c3f979a44a6",
     "servers/server-group.json": "ad653965d27aa9f3a3cf8d82d118c744c9e68c143f84d557e669d2f9e9a5e003",
     "runtime-fixes/lift_zones.lua": "c5dbe53b143a485224e017a485e4aa51db3cbac22427a6267fa4b3a8e99d9fad",
-    "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa"
+    "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
+    "map_info.py": "3ec38f399c9907561af56150c848d2675a2dd2d52db41bc49623f8c15054ef82"
   }
 }

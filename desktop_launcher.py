@@ -33,6 +33,10 @@ from community_maps import BY_ID, options, read_options, LEGACY_MAPS
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
+try:
+    import map_details  # map credits and details (#273)
+except ImportError:  # an install from before map credits: maps list and launch as before
+    map_details = None
 
 def normalize_lobby_code(value):
     value = re.sub(r'^lobby\s+code\s*:\s*', '', value.strip(), flags=re.IGNORECASE)
@@ -65,6 +69,20 @@ APP_TITLE = 'Tribes 3 Mod Community Edition: Phoenix Rising'
 NOTICE_MS = 10000
 TEAM_NAMES = {'blue': 'Children of The Phoenix', 'red': 'Diamond Sword'}
 BG, PANEL, TEXT, MUTED, ACCENT = '#0a111b', '#132335', '#eff7ff', '#9fb3c6', '#4be4c1'
+# The approved credits statement (#273); the same text opens CREDITS.md (tools/credits_statement.md).
+CREDITS_STATEMENT = (
+    'Phoenix Rising is a free, non-commercial community project made by players. It is not affiliated with or '
+    'endorsed by Hi-Rez Studios, Dynamix or any other rights holder, and nothing in it is sold.',
+    'The community maps listed below were made by Tribes and Tribes 2 players and shared freely with the '
+    'community, most of them as freeware map packs. We have converted them so they can still be played, and each '
+    "one keeps its original author's credit as the original files give it. Maps from the retail games are "
+    'credited to their studio in the game itself and are not listed here.',
+    'Are you one of these authors? If your credit is wrong or missing, or you would like your map taken out, '
+    'tell us through the map credit form and we will fix it. Maps whose author we could not find are marked '
+    '"Author unknown, contact us to claim credit."',
+)
+CREDITS_URL = 'https://github.com/Tribes3-Modded/T3FrontEndClient/blob/test/CREDITS.md'
+MAP_CREDIT_FORM_URL = 'https://github.com/Tribes3-Modded/T3FrontEndClient/issues/new?template=map-credit.yml'
 SCOREBOARD_COLUMNS = (
     ('name', 'Player', 165),
     ('team', 'Team', 64),
@@ -590,6 +608,7 @@ class Desktop:
         self.connected_server_name = tk.StringVar(value=getattr(lobby, 'hostname', 'Community server'))
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
+        self.map_info_block, self.map_info, self.map_info_docs = None, {}, {}
         self.capabilities_loaded = False
         self.busy = False
         self.background_busy = False
@@ -801,6 +820,12 @@ class Desktop:
         self.map_combo = ttk.Combobox(maprow,textvariable=self.map_name,values=tuple(item['label'] for item in self.map_options), width=15, state='disabled')
         self.map_combo.pack(fill='x')
         self.map_combo.bind('<<ComboboxSelected>>',lambda e:self.choose_map())
+        self.lobby_map_credit = tk.StringVar()
+        credit = tk.Label(maprow, textvariable=self.lobby_map_credit, bg=PANEL, fg=MUTED, font=('Segoe UI', 8),
+                          anchor='w', justify='left', wraplength=240)
+        credit.pack(fill='x', pady=(2, 0))
+        for variable in (self.map_name, self.create_map_name):
+            variable.trace_add('write', lambda *_: self.render_lobby_map_credit())
         self.rule_heading = tk.Frame(card, bg=PANEL)
         self.rule_heading.pack(fill='x', pady=(0, 5))
         self.rule_heading.columnconfigure(1, weight=1)
@@ -1636,6 +1661,7 @@ class Desktop:
 
     def set_capabilities(self, caps):
         self.caps = caps
+        self.render_lobby_map_credit()
         self.capabilities_loaded = True
         if self.map_sync is not None:
             self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
@@ -2467,6 +2493,10 @@ class Desktop:
         self.maps_table.bind('<<TreeviewSelect>>', lambda _event: self.render_map_controls())
         self.maps_table.bind('<Control-a>', self.select_all_maps)
         self.maps_table.bind('<Control-A>', self.select_all_maps)
+        self.map_tip = self.map_tip_row = None
+        self.maps_table.bind('<Motion>', self.show_map_tip)
+        self.maps_table.bind('<Leave>', self.hide_map_tip)
+        self.maps_table.bind('<Double-1>', self.show_map_details)
         self.map_rows = {}
         self.map_queue = deque()
         self.map_active = None
@@ -2490,6 +2520,9 @@ class Desktop:
         self.map_remove.pack(side='left', padx=(0, 8))
         self.map_refresh = self.button(buttons, 'Refresh', self.refresh_maps, False)
         self.map_refresh.pack(side='left')
+        if map_details is not None:
+            self.map_details_button = self.button(buttons, 'Details', self.show_map_details, False)
+            self.map_details_button.pack(side='left', padx=(8, 0))
 
         self.map_selection_notice = tk.StringVar()
         self.map_queue_notice = tk.StringVar()
@@ -2518,6 +2551,102 @@ class Desktop:
 
             notice.trace_add('write', update_status)
             update_status()
+
+    def map_summary(self, map_id):
+        """The host's credit and short description for a map (capabilities mapInfo), or None."""
+        if map_details is None or not isinstance(map_id, str):
+            return None
+        block = self.caps.get('mapInfo')
+        if block is not self.map_info_block:
+            self.map_info_block, self.map_info = block, map_details.summaries(self.caps)
+        return self.map_info.get(map_id.casefold())
+
+    def render_lobby_map_credit(self):
+        if not hasattr(self, 'lobby_map_credit'):
+            return
+        chosen = (self.map_name if getattr(self, 'room', None) is not None else self.create_map_name).get()
+        identity = next((item['id'] for item in self.map_options if item['label'] == chosen), None)
+        entry = self.map_summary(identity)
+        self.lobby_map_credit.set(entry.get('credit', '') if entry else '')
+
+    def show_map_tip(self, event):
+        row = self.maps_table.identify_row(event.y)
+        text = map_details.hover_text(self.map_summary(row)) if map_details is not None and row else ''
+        if row != self.map_tip_row or not text:
+            self.hide_map_tip()
+        if not text:
+            return
+        if self.map_tip is None:
+            self.map_tip_row = row
+            tip = self.map_tip = tk.Toplevel(self.maps_table)
+            tip.wm_overrideredirect(True)
+            tk.Label(tip, text=text, bg=PANEL, fg=TEXT, padx=8, pady=4, justify='left', wraplength=360,
+                     font=('Segoe UI', 9)).pack()
+        self.map_tip.wm_geometry(f'+{event.x_root + 16}+{event.y_root + 12}')
+
+    def hide_map_tip(self, _event=None):
+        if self.map_tip is not None:
+            self.map_tip.destroy()
+        self.map_tip = self.map_tip_row = None
+
+    def show_map_details(self, event=None):
+        """A read-only window with everything published about the selected map (#273)."""
+        identity = self.maps_table.identify_row(event.y) if event is not None else (
+            self.maps_table.focus() or next(iter(self.maps_table.selection()), ''))
+        row = self.map_rows.get(identity)
+        if map_details is None or row is None:
+            return
+        self.hide_map_tip()
+        entry = self.map_summary(row['id'])
+        window = tk.Toplevel(self.root, bg=BG, padx=22, pady=18)
+        window.title(f"{row['label']} details")
+        window.transient(self.root)
+        window.bind('<Escape>', lambda _event: window.destroy())
+        self.label(window, row['label'], 18, True).pack(anchor='w', pady=(0, 10))
+        body = tk.Frame(window, bg=PANEL)
+        body.pack(fill='both', expand=True)
+        text = tk.Text(body, bg=PANEL, fg=TEXT, wrap='word', width=64, height=20, relief='flat', padx=10, pady=8,
+                       font=('Segoe UI', 10), highlightthickness=0)
+        scrollbar = ttk.Scrollbar(body, orient='vertical', command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side='right', fill='y')
+        text.pack(side='left', fill='both', expand=True)
+        text.tag_configure('heading', foreground=ACCENT, font=('Segoe UI', 10, 'bold'))
+
+        def fill(doc=None, note=None):
+            if not window.winfo_exists():
+                return
+            text.configure(state='normal')
+            text.delete('1.0', 'end')
+            for heading, value in map_details.details_sections(row['label'], entry, doc):
+                text.insert('end', heading + '\n', 'heading')
+                text.insert('end', value + '\n\n')
+            if note:
+                text.insert('end', note, 'heading')
+            text.configure(state='disabled')
+
+        key = (row['id'].casefold(), (entry or {}).get('sha256'))
+        if key in self.map_info_docs:
+            fill(self.map_info_docs[key])
+        elif entry and map_details.can_request(self.caps):
+            fill(note='Loading the full map text…')
+            results, lobby = self.access_messages, self.lobby
+
+            def worker():
+                try:
+                    doc = map_details.fetch(lobby, row['id'])
+                except (CommunityError, OSError, ValueError, TypeError, RecursionError):
+                    results.put(lambda: fill(note='The full map text could not be loaded.'))
+                    return
+                def done():
+                    self.map_info_docs[key] = doc
+                    fill(doc)
+                results.put(done)
+
+            threading.Thread(target=worker, name='map-info', daemon=True).start()
+        else:
+            fill()
+        self.button(window, 'Close', window.destroy, False).pack(anchor='e', pady=(12, 0))
 
     def select_all_maps(self, _event=None):
         self.maps_table.selection_set(self.maps_table.get_children())
@@ -2659,8 +2788,9 @@ class Desktop:
             maps = caps.get('maps') if caps is not None and caps.get('mapFileSync') == CATALOG_VERSION else None
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
-            if maps is not None and maps != self.caps['maps']:
-                self.caps = dict(self.caps, maps=maps)
+            if maps is not None and (maps != self.caps['maps'] or caps.get('mapInfo') != self.caps.get('mapInfo')):
+                self.caps = dict(self.caps, maps=maps, mapInfo=caps.get('mapInfo'))
+                self.render_lobby_map_credit()
                 if self.room is None:
                     self.render(None)
             if self.lobby_map_catalog_pending:
@@ -3617,10 +3747,18 @@ class Desktop:
             body = self.label(window, text, 11, color=MUTED)
             body.configure(wraplength=465, justify='left')
             body.pack(anchor='w')
+        self.label(window, 'Credits', 12, True).pack(anchor='w', pady=(12, 2))
+        for text in CREDITS_STATEMENT:
+            body = self.label(window, text.replace('listed below', 'in the map credits'), 11, color=MUTED)
+            body.configure(wraplength=465, justify='left')
+            body.pack(anchor='w', pady=(0, 6))
         links = tk.Frame(window, bg=BG)
         links.pack(fill='x', pady=(16, 0))
         self.button(links, 'Client source', lambda: webbrowser.open(
             'https://github.com/T24085/T3FrontEndClient'), False).pack(side='left')
+        self.button(links, 'Map credits', lambda: webbrowser.open(CREDITS_URL), False).pack(side='left', padx=(8, 0))
+        self.button(links, 'Map credit form', lambda: webbrowser.open(MAP_CREDIT_FORM_URL), False).pack(
+            side='left', padx=(8, 0))
         if not self.embedded:
             self.button(links, 'Close', window.destroy, False).pack(side='right')
             window.bind('<Escape>', lambda _event: window.destroy())

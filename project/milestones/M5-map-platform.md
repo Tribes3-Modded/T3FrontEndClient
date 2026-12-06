@@ -18,6 +18,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 - [ ] #39 Bug (still present): saved sound levels not applied on join; sounds play at max until Settings is opened
 - [ ] #85 Per-map music hook: play the track named in the map's music field
+- [ ] #273 Map list: show map author credit on hover
 - [ ] #86 Splash sounds by armor, speed and exit, plus lava (client side of backend #60)
 - [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
@@ -63,3 +64,6 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-04: #152 verified in game: Quagmire T2 v004 (DraftT2047) on GameServer01 plays the T2 splashes from the store-downloaded T2-ENV pack (#210, #211; test only, reaches Stable with the next promotion). #86 stays open until armor and exit differences are confirmed.
 - 2026-12-04: T3BackEndServer#376 TA conduits client side (dev/aoakeley, PR into test; host side T3BackEndServer#378 merged): client.lua runs the shared runtime-fixes/lift_zones.lua on the local pawn so predicted jet energy matches the host refund; client_entry.py carries objectives.lua lift_zones onto the map row; module added to release, desktop and Starter update lists. Unit tests only; not run in game; waiting on a Stonehenge TA export with lift zones.
 - 2026-12-05: Starter prefers compressed store copies (T3BackEndServer#279) on dev/aoakeley: map_sync asks for files/<sha>.gz for files of 64 KiB or more, unpacks it with a size cap and the SHA-256 check, and falls back to the plain file; stops asking after 8 misses. Shared store_transfer.py added to the Starter packages and contracts; an older Starter without it keeps plain downloads. Unit tests and check_source --peer pass; not yet tried in game.
+- 2026-12-05: Map credits (#273): tools/build_credits.py writes CREDITS.md (667 custom T1/T2 maps, 117 without a named author) and a draft map-credit issue template, on dev/aoakeley; statement wording awaits approval, credit reader waits for the credit.json format.
+- 2026-12-05: Map credits (#273): Starter shows each map's credit on hover in the Maps panel and under the lobby map chooser (capabilities mapInfo), and a Details view with the full map-info.json from the host's map-info request; shared map_info.py added. Unit tests only, on dev/aoakeley; not run against a host serving mapInfo.
+- 2026-12-05: Map credits (#273): approved statement now opens CREDITS.md and the Starter's About page, with links to CREDITS.md and the map-credit issue form; author credits cleaned (edited-by form, no dates or e-mail addresses). Unit tests only, uncommitted on dev/aoakeley.
