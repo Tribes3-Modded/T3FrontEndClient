@@ -128,3 +128,82 @@ def details_sections(label, entry=None, doc=None):
     if doc.get('truncated'):
         sections.append(('Note', 'Some original text was too long and has been shortened.'))
     return sections
+
+
+AUTHOR_KEY = re.compile(r'^[A-Z]{1,3}_(?=.)')
+GAME_SUFFIX = re.compile(r'[\s_-]*\(?(?<![A-Za-z0-9])T[123AV]\)?$')
+VERSION_SUFFIX = re.compile(r'[\s._-]+v?\d{3}$', re.IGNORECASE)
+CAMEL = re.compile(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
+
+
+def plain_name(text):
+    """'DMW_TWLKatabatic_T2' -> 'TWL Katabatic'; 'Arx Novena (TA)' -> 'Arx Novena'. The id when nothing is left."""
+    name = AUTHOR_KEY.sub('', text)
+    for _ in range(2):  # the version and the game tag come in either order
+        name = VERSION_SUFFIX.sub('', GAME_SUFFIX.sub('', name))
+    name = name.replace('_', ' ').strip()
+    if name and ' ' not in name:
+        name = CAMEL.sub(' ', name)
+    return name or text
+
+
+LISTING_CHECKS = {
+    'name': lambda value: _text(value, map_info.TEXT_CAPS['display_name']),
+    'game': lambda value: value in map_info.GAMES,
+    'source_version': lambda value: _text(value, map_info.TEXT_CAPS['source_version']),
+    'version': lambda value: isinstance(value, str) and bool(map_info.STORE_VERSION.fullmatch(value)),
+}
+
+
+def listing_entry(entry):
+    """The valid fields of one mapListing entry ({name, game, source_version, version}, each optional), or None.
+
+    Unknown keys (fields a later host adds) and invalid values are skipped one by one, never the whole entry:
+    the column simply falls back for that map."""
+    if not isinstance(entry, dict):
+        return None
+    result = {key: entry[key] for key, check in LISTING_CHECKS.items() if key in entry and check(entry[key])}
+    return result or None
+
+
+def listings(caps):
+    """{map id casefolded: checked entry} from capabilities mapListing; {} when absent, malformed or a newer shape."""
+    if not isinstance(caps, dict) or caps.get('mapListingVersion') != map_info.LISTING_VERSION:
+        return {}
+    block = caps.get('mapListing')
+    if not isinstance(block, dict):
+        return {}
+    result = {}
+    for ident, entry in block.items():
+        checked = listing_entry(entry)
+        if isinstance(ident, str) and checked is not None:
+            result[ident.casefold()] = checked
+    return result
+
+
+def is_store_version(text):
+    return bool(map_info.STORE_VERSION.fullmatch(text))
+
+
+def map_columns(row, listing=None):
+    """The Maps panel's columns for one map row: {name, game, source_version, version}.
+
+    They come from the host's mapListing entry when it has one. Older hosts and older maps fall back to the row
+    label with the author key, game tag and version stripped, and to the row's game tag. The version is the store
+    listing version (YYYY.MM.DD.NNN) when the host sends it, else the short manifest hash."""
+    entry = listing or {}
+    label = row.get('label') or row.get('id', '')
+    return {
+        'name': entry.get('name') or plain_name(label),
+        'game': entry.get('game') or row.get('gameTag', ''),
+        'source_version': entry.get('source_version', ''),
+        'version': entry.get('version') or row.get('manifestHash', '')[:8],
+    }
+
+
+def matches(query, row, columns):
+    """Search by friendly name, the raw id or the row label, ignoring case."""
+    query = query.strip().casefold()
+    if not query:
+        return True
+    return any(query in text.casefold() for text in (columns['name'], row.get('id', ''), row.get('label', '')))

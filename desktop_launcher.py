@@ -1662,6 +1662,7 @@ class Desktop:
     def set_capabilities(self, caps):
         self.caps = caps
         self.render_lobby_map_credit()
+        self.refresh_map_columns()
         self.capabilities_loaded = True
         if self.map_sync is not None:
             self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
@@ -2475,11 +2476,21 @@ class Desktop:
     def build_maps_panel(self):
         self.maps_panel = panel = tk.Frame(self.root, bg=BG)
         self.label(panel, 'Maps', 27, True).pack(anchor='w')
+        search = tk.Frame(panel, bg=BG)
+        search.pack(fill='x', pady=(14, 0))
+        tk.Label(search, text='Search', bg=BG, fg=MUTED).pack(side='left', padx=(0, 8))
+        self.map_search = tk.StringVar()
+        self.map_search_entry = ttk.Entry(search, textvariable=self.map_search, width=32)
+        self.map_search_entry.pack(side='left')
+        self.map_search.trace_add('write', lambda *_: self.order_maps())
         table = tk.Frame(panel, bg=PANEL, padx=12, pady=12)
-        table.pack(fill='both', expand=True, pady=(14, 12))
-        columns = (('name', 'Map', 165), ('game', 'Game', 62), ('size', 'Size', 72),
-                   ('version', 'Version', 78), ('status', 'Local status', 112))
+        table.pack(fill='both', expand=True, pady=(8, 12))
+        columns = (('name', 'Map', 170), ('game', 'Game', 52), ('source', 'Source version', 104),
+                   ('version', 'Version', 112), ('size', 'Size', 72), ('status', 'Local status', 112))
         self.map_sort = None
+        self.map_columns = {}
+        self.map_columns_block = self.map_listing_block = None
+        self.map_listing = {}
         self.map_headings = {key:title for key,title,_ in columns}
         self.maps_table = ttk.Treeview(table, columns=tuple(self.map_headings),
                                        show='headings', style='Live.Treeview', selectmode='extended')
@@ -2598,11 +2609,12 @@ class Desktop:
             return
         self.hide_map_tip()
         entry = self.map_summary(row['id'])
+        name = self.map_columns.get(identity, {}).get('name') or row['label']
         window = tk.Toplevel(self.root, bg=BG, padx=22, pady=18)
-        window.title(f"{row['label']} details")
+        window.title(f'{name} details')
         window.transient(self.root)
         window.bind('<Escape>', lambda _event: window.destroy())
-        self.label(window, row['label'], 18, True).pack(anchor='w', pady=(0, 10))
+        self.label(window, name, 18, True).pack(anchor='w', pady=(0, 10))
         body = tk.Frame(window, bg=PANEL)
         body.pack(fill='both', expand=True)
         text = tk.Text(body, bg=PANEL, fg=TEXT, wrap='word', width=64, height=20, relief='flat', padx=10, pady=8,
@@ -2618,7 +2630,7 @@ class Desktop:
                 return
             text.configure(state='normal')
             text.delete('1.0', 'end')
-            for heading, value in map_details.details_sections(row['label'], entry, doc):
+            for heading, value in map_details.details_sections(name, entry, doc):
                 text.insert('end', heading + '\n', 'heading')
                 text.insert('end', value + '\n\n')
             if note:
@@ -2657,14 +2669,44 @@ class Desktop:
         self.map_sort = column, not descending if previous == column else False
         self.order_maps()
 
+    def refresh_map_columns(self):
+        """Redraw the Maps rows when new capabilities may carry a new mapListing (friendly names, versions)."""
+        if self.maps_panel is not None and self.map_rows:
+            self.render_map_rows(list(self.map_rows.values()))
+
+    def map_row_columns(self, row):
+        """Friendly name, game, source version and listing version for a Maps row (falls back on older hosts)."""
+        if map_details is None:
+            return {'name': row['label'], 'game': row.get('gameTag', ''), 'source_version': '',
+                    'version': row.get('manifestHash', '')[:8]}
+        block = self.caps.get('mapListing')
+        if block is not self.map_listing_block:
+            self.map_listing_block, self.map_listing = block, map_details.listings(self.caps)
+        return map_details.map_columns(row, self.map_listing.get(row['id'].casefold()))
+
     def order_maps(self):
         column, descending = self.map_sort or ('name', False)
-        fields = {'name':'label', 'game':'gameTag', 'size':'bytes', 'version':'manifestHash', 'status':'state'}
-        field = fields[column]
+        fields = {'name': 'name', 'game': 'game', 'source': 'source_version', 'version': 'version'}
+        query = self.map_search.get()
         def key(identity):
             row = self.map_rows[identity]
-            return row.get(field, -1) if column == 'size' else row.get(field, '').casefold()
-        for index, identity in enumerate(sorted(self.maps_table.get_children(), key=key, reverse=descending)):
+            if column == 'size':
+                return row.get('bytes', -1), identity
+            text = (self.map_columns[identity][fields[column]] if column in fields else row.get('state', ''))
+            # Blank source versions and hash-only versions (older hosts) go last either way.
+            missing = not text or (column == 'version' and map_details is not None
+                                       and not map_details.is_store_version(text))
+            return missing != descending, text.casefold(), self.map_columns[identity]['name'].casefold(), identity
+        shown = []
+        for identity in self.map_rows:
+            if not self.maps_table.exists(identity):
+                continue
+            if map_details is None or map_details.matches(query, self.map_rows[identity], self.map_columns[identity]):
+                shown.append(identity)
+            else:
+                self.maps_table.selection_remove(identity)
+                self.maps_table.detach(identity)
+        for index, identity in enumerate(sorted(shown, key=key, reverse=descending)):
             self.maps_table.move(identity, '', index)
         arrow = ' \u25bc' if descending else ' \u25b2'
         for name, label in self.map_headings.items():
@@ -2739,23 +2781,27 @@ class Desktop:
 
     def render_map_rows(self, rows):
         updated = {row['id']: row for row in rows}
-        if updated == self.map_rows:
+        block = self.caps.get('mapListing')
+        if updated == self.map_rows and block is self.map_columns_block:
             return
+        self.map_columns_block = block
         selected = self.maps_table.selection()
         focus = self.maps_table.focus()
         scroll = self.maps_table.yview()[0]
         # Retain prior row order for stable sorting and preserve selection on live refresh.
         order = list(dict.fromkeys((*self.maps_table.get_children(), *updated)))
-        self.maps_table.delete(*self.maps_table.get_children())
+        self.maps_table.delete(*(identity for identity in self.map_rows if self.maps_table.exists(identity)))
         self.map_rows = updated
+        self.map_columns = {identity: self.map_row_columns(row) for identity, row in updated.items()}
         for identity in order:
             row = updated.get(identity)
             if row is None:
                 continue
             size = f"{row['bytes']/1024**2:,.1f} MiB" if 'bytes' in row else ''
+            columns = self.map_columns[identity]
             self.maps_table.insert('', 'end', iid=identity,
-                                   values=(row['label'], row.get('gameTag', ''), size,
-                                           row.get('manifestHash', '')[:8], row['state']))
+                                   values=(columns['name'], columns['game'], columns['source_version'],
+                                           columns['version'], size, row['state']))
         self.order_maps()
         self.maps_table.selection_set(tuple(identity for identity in selected if identity in updated))
         if focus in updated:

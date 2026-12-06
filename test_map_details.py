@@ -121,5 +121,58 @@ class LauncherSummary(unittest.TestCase):
         self.assertIsNone(Desktop.map_summary(app, 'Confusco'))
 
 
+class Columns(unittest.TestCase):
+    ROW = {'id': 'DMW_TWLKatabatic_T2', 'label': 'DMW_TWLKatabatic_T2', 'gameTag': 'T2', 'manifestHash': 'b' * 64}
+
+    LISTING = {'name': 'Katabatic', 'game': 'T2', 'source_version': 'TWL', 'version': '2026.12.06.003'}
+
+    def test_listing_fields_are_checked_one_by_one(self):
+        caps = {'mapListingVersion': 1, 'mapListing': {
+            'DMW_TWLKatabatic_T2': self.LISTING, 'Original': {'name': 'Original', 'game': 'T3'},
+            'Later': dict(self.LISTING, author_key='DMW'),  # a field added later is ignored, not fatal
+            'Q3': dict(self.LISTING, game='Q3'), 'Date': dict(self.LISTING, version='2026.12.6.3'),
+            'Blank': {}, 'Junk': {'name': '', 'game': 'Q3'}, 'NotDict': 'x'}}
+        result = map_details.listings(caps)
+        partial = {key: value for key, value in self.LISTING.items()}
+        self.assertEqual(result, {
+            'dmw_twlkatabatic_t2': self.LISTING, 'original': {'name': 'Original', 'game': 'T3'},
+            'later': self.LISTING, 'q3': {key: value for key, value in partial.items() if key != 'game'},
+            'date': {key: value for key, value in partial.items() if key != 'version'}})
+
+    def test_a_listing_of_another_shape_or_none_is_ignored(self):
+        for caps in ({'mapListing': {'X': self.LISTING}}, {'mapListingVersion': 2, 'mapListing': {'X': self.LISTING}},
+                     {'mapListingVersion': 1, 'mapListing': []}, {}, None):
+            self.assertEqual(map_details.listings(caps), {})
+
+    def test_the_host_listing_is_accepted(self):
+        import json
+        raw = json.dumps({'format': 1, 'display_name': 'Katabatic', 'source_game': 'T2',
+                          'source_version': 'TWL'}).encode()
+        block = map_info.listing_block({'DMW_TWLKatabatic_T2': map_info.load_entry(raw)},
+                                       versions={'DMW_TWLKatabatic_T2': '2026.12.06.003'})
+        self.assertEqual(map_details.listings({'mapListingVersion': map_info.LISTING_VERSION, 'mapListing': block}),
+                         {'dmw_twlkatabatic_t2': self.LISTING})
+
+    def test_friendly_name_falls_back_to_the_id_without_key_tag_or_version(self):
+        for raw, name in (('DMW_TWLKatabatic_T2', 'TWL Katabatic'), ('DMW_DangerousCrossing_TA_003', 'Dangerous Crossing'),
+                          ('Arx Novena (TA)', 'Arx Novena'), ('DMW_Katabatic_T2_v003', 'Katabatic'),
+                          ('Raindance', 'Raindance'), ('T2', 'T2')):
+            self.assertEqual(map_details.plain_name(raw), name)
+
+    def test_columns_come_from_the_listing_when_the_host_sends_it(self):
+        self.assertEqual(map_details.map_columns(self.ROW, self.LISTING),
+                         {'name': 'Katabatic', 'game': 'T2', 'source_version': 'TWL', 'version': '2026.12.06.003'})
+
+    def test_an_older_host_still_gets_every_column(self):
+        self.assertEqual(map_details.map_columns(self.ROW),
+                         {'name': 'TWL Katabatic', 'game': 'T2', 'source_version': '', 'version': 'b' * 8})
+
+    def test_search_finds_the_friendly_name_and_the_raw_id(self):
+        columns = map_details.map_columns(self.ROW, {'name': 'Katabatic'})
+        for query in ('kata', 'DMW_TWL', '', '  KATABATIC '):
+            self.assertTrue(map_details.matches(query, self.ROW, columns))
+        self.assertFalse(map_details.matches('crossing', self.ROW, columns))
+
+
 if __name__ == '__main__':
     unittest.main()
