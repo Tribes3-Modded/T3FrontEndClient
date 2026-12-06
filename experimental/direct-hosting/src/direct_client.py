@@ -383,6 +383,26 @@ class DirectClient(CommunityClient):
         self.pug_supported = False
         self.pug_discord_supported = False
         self.public_transport_state = None
+        self._lobby_ping_sample = None
+
+    def lobby_ping_ms(self):
+        """Sample the network round trip to the pinned lobby socket."""
+        with self.lock:
+            now = time.monotonic()
+            sample = self._lobby_ping_sample
+            if sample is not None and now - sample[0] < 15:
+                return sample[1]
+
+            source = (self.test_source, 0) if self.test_source else None
+            started = time.perf_counter()
+            try:
+                with socket.create_connection((self.server_address, self.port), timeout=1,
+                                              source_address=source):
+                    ping = max(1, round((time.perf_counter() - started) * 1000))
+            except OSError:
+                ping = None
+            self._lobby_ping_sample = (now, ping)
+            return ping
 
     def capabilities(self):
         caps = super().capabilities()

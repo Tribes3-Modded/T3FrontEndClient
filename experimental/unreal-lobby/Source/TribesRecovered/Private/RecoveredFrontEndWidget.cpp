@@ -535,9 +535,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     PageContent = WidgetTree->ConstructWidget<UVerticalBox>();
     SectionDashboard->AddChild(PageContent);
     BuildPlayDashboard(*Canvas);
-    const bool bRollercoaster = GetWorld() && GetWorld()->GetMapName().EndsWith(TEXT("Arena_Rollercoaster_2026_P"));
     StatusText = WidgetTree->ConstructWidget<UTextBlock>();
-    StatusText->SetText(FText::FromString(bRollercoaster ? TEXT("ROLLERCOASTER (2026)") : TEXT("Local Unreal preview")));
     StatusText->SetColorAndOpacity(Ivory);
     FSlateFontInfo StatusFont = StatusText->GetFont();
     StatusFont.Size = 15;
