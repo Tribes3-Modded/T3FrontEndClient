@@ -135,5 +135,22 @@ class UnrealStarter(unittest.TestCase):
         self.assertFalse(close_starter_after_menu(self.root, host=lambda *args: self.fail('opened stable')))
 
 
+    def test_a_busy_engine_gives_a_plain_message(self):
+        from contextlib import contextmanager
+        import phoenix_unreal_start
+        from native_resource_gate import NativeResourceBusy
+
+        @contextmanager
+        def busy(**_):
+            raise NativeResourceBusy('Another cooperating TRIBES test or cook holds the native resource gate.')
+            yield
+        with patch.object(phoenix_unreal_start, 'native_resources', busy):
+            with self.assertRaises(NativeResourceBusy) as caught:
+                phoenix_unreal_start.run_menu(['menu.exe'], self.root, {}, self.root / 'run')
+        self.assertEqual(str(caught.exception), phoenix_unreal_start.BUSY_MESSAGE)
+        self.assertIn('Map Tool map build', str(caught.exception))
+        self.assertNotIn('gate', str(caught.exception))
+
+
 if __name__ == '__main__':
     unittest.main()

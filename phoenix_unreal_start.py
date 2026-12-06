@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from native_resource_gate import native_resources
+from native_resource_gate import NativeResourceBusy, native_resources
 from phoenix_menu_panels import run_fullscreen_panels
 from release_contract import read_release_file
 from release_installs import RECONNECT_SERVER_ENV, STARTER_PAGE_ENV
@@ -30,11 +30,20 @@ def handoff_page(raw):
     raise ValueError('The Unreal menu sent an invalid handoff.')
 
 
+# Shown when something else on this PC is running Unreal: a Map Tool map build, a test, or another game window.
+BUSY_MESSAGE = ("Phoenix Rising can't start yet: something else on this PC is using Unreal, the engine the game "
+                "runs on. Usually that's a Map Tool map build, or another Phoenix Rising or TRIBES 3 window. Close it "
+                'or let it finish, then start Phoenix Rising again.')
+
+
 def run_menu(command, cwd, environment, artifact):
     from owned_native_session import run_owned_job
 
-    with native_resources(timeout_ms=15000):
-        return run_owned_job(command, cwd, environment, artifact, None)
+    try:
+        with native_resources(timeout_ms=15000):
+            return run_owned_job(command, cwd, environment, artifact, None)
+    except NativeResourceBusy as exc:
+        raise NativeResourceBusy(BUSY_MESSAGE) from exc
 
 
 def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
