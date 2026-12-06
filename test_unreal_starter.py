@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from phoenix_menu_panels import (COOKED_ARMOR_INDEX, PAGES, PanelWindow,
                                  packaged_armor_suits, panel_rectangle, requested_page)
@@ -80,10 +80,36 @@ class UnrealStarter(unittest.TestCase):
                 path.write_bytes(payload)
                 self.assertIsNone(requested_page(path))
 
+    def test_play_opens_the_full_workspace_on_the_first_request(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.request = self.root / 'panel-page.txt'
+        panels.status_file = self.root / 'panel-status.txt'
+        panels.page = None
+        panels.stopped = Mock()
+        panels.stopped.is_set.return_value = False
+        panels.user = Mock()
+        panels.position = Mock()
+        desktop, navigate = Mock(), Mock()
+
+        panels.request.write_bytes(b'home\n')
+        panels.start(desktop, navigate, 42)
+        desktop.show_fullscreen_scene.assert_called_once_with()
+        navigate.assert_not_called()
+
+        panels.request.write_bytes(b'play\n')
+        tick = desktop.schedule_ui.call_args.args[1]
+        tick()
+        tick()
+
+        navigate.assert_called_once_with(desktop, 'play')
+        desktop.set_play_entry_mode.assert_called_once_with(None)
+        desktop.show_fullscreen_scene.assert_called_once_with()
+        panels.position.assert_called_with(desktop, 42, 'play')
+
     def test_fullscreen_tables_use_the_workspace_and_armory_fits_its_controls(self):
         for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
             with self.subTest(size=(width, height)):
-                for page in ('matches', 'maps', 'public', 'ranked', 'stats'):
+                for page in ('play', 'matches', 'maps', 'public', 'ranked', 'stats'):
                     x, y, w, h = panel_rectangle(page, width, height)
                     self.assertGreater(x, width * .22)
                     self.assertGreater(w, width * .71)
@@ -104,10 +130,10 @@ class UnrealStarter(unittest.TestCase):
                     self.assertLessEqual(x + w, width)
                     self.assertLessEqual(y + h, height)
                     self.assertGreaterEqual(h, 92)
-                    if page in ('home', 'play'):
+                    if page == 'home':
                         self.assertEqual(h, 92)
                         self.assertLessEqual(w, 530)
-                    if page == 'matches' and width == 5120:
+                    if page in ('play', 'matches') and width == 5120:
                         self.assertGreater(w, 2400)
                         self.assertLess(w, 2600)
 

@@ -9,6 +9,7 @@ from threading import Event, Thread
 
 
 PAGE_BOUNDS = {
+    'play': (.235, .055, .975, .964),
     'matches': (.235, .139, .975, .964),
     'create': (.235, .151, .610, .675),
     'code': (.235, .151, .610, .565),
@@ -21,8 +22,7 @@ PAGE_BOUNDS = {
     'weapons': (.235, .570, .975, .955),
     'settings': (.235, .055, .965, .925),
 }
-PAGES = {'home', 'play', *PAGE_BOUNDS}
-SCENE_PAGES = {'home', 'play'}
+PAGES = {'home', *PAGE_BOUNDS}
 CLASSES = ('Light', 'Medium', 'Heavy')
 COOKED_ARMOR_INDEX = 'Menu/TribesRecovered/Content/Paks/Phoenix-Cooked-Armor.json'
 COOKED_ARMOR_INDEX_LIMIT = 256 * 1024
@@ -87,7 +87,7 @@ def atomic_bytes(path, payload):
 
 
 def panel_rectangle(page, width, height, requested_height=None, *, footer_height=0):
-    if page in SCENE_PAGES:
+    if page == 'home':
         x = round(.235 * width)
         foot = round(.977 * height)
         available = round(.975 * width) - x
@@ -143,7 +143,6 @@ class PanelWindow:
         self.page = None
         self.placement = None
         self.published = {}
-        self.comms = None
         self.armory = request.parent / 'armory'
         self.cooked_suits = cooked_suits
         self.moves = SimpleQueue()
@@ -255,24 +254,6 @@ class PanelWindow:
         self.armory.mkdir(exist_ok=True)
         atomic_bytes(self.armory / 'view.txt', page.encode('ascii'))
 
-    def publish_comms(self, desktop):
-        selection = desktop.live_list.selection()
-        target = desktop.live_targets.get(selection[0]) if selection else None
-        target = target or next(iter(desktop.live_targets.values()), None)
-        roster = (f"Match roster · {target['playerCount']} / {target['playerCapacity']}"
-                  if target else 'Match roster')
-        if desktop.room is not None:
-            target_text = 'Lobby open'
-        else:
-            target_text = target['label'] if target else desktop.live_status.get() or 'No matches are live'
-        server = desktop.connected_server_name.get()
-        if desktop.live_ping_ms is not None:
-            server += f'  ·  {desktop.live_ping_ms} ms'
-        status = {'server': server[:90], 'match': target_text[:96], 'roster': roster}
-        if status != self.comms:
-            atomic_bytes(self.request.parent / 'comms.json', json.dumps(status).encode('utf-8'))
-            self.comms = status
-
     def position(self, desktop, parent, page):
         rect = W.RECT()
         origin = W.POINT()
@@ -282,7 +263,7 @@ class PanelWindow:
         footer = desktop.fullscreen_status
         desktop.refresh_fullscreen_status()
         footer_height = footer.winfo_reqheight()
-        if page in SCENE_PAGES:
+        if page == 'home':
             requested_height = None
         else:
             requested_height = self.panel_height(desktop, page)
@@ -325,7 +306,7 @@ class PanelWindow:
                 return
             page = requested_page(self.request)
             if page is not None:
-                if page in SCENE_PAGES:
+                if page == 'home':
                     desktop.show_fullscreen_scene()
                 elif page != self.page:
                     if page in ('matches', 'create', 'code'):
@@ -340,10 +321,6 @@ class PanelWindow:
                         navigate(desktop, page)
                 self.position(desktop, parent, page)
                 self.page = page
-            try:
-                self.publish_comms(desktop)
-            except OSError:
-                pass
             desktop.schedule_ui(100, poll)
 
         poll()
