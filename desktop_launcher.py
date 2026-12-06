@@ -863,7 +863,7 @@ class Desktop:
         fields.columnconfigure(0, weight=2)
         fields.columnconfigure(1, weight=1)
         maprow = tk.Frame(fields, bg=PANEL)
-        maprow.grid(row=0, column=0, sticky='ew', padx=(0, 10))
+        maprow.grid(row=0, column=0, sticky='new', padx=(0, 10))
         self.label(maprow, 'MAP', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.map_options=sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
         self.map_combo = ttk.Combobox(maprow,textvariable=self.map_name,values=tuple(item['label'] for item in self.map_options), width=15, state='disabled')
@@ -883,7 +883,7 @@ class Desktop:
         self.mutators_button.grid(row=0, column=0, sticky='w')
         self.mutators_button.grid_remove()
         self.side_row = tk.Frame(fields, bg=PANEL)
-        self.side_row.grid(row=0, column=1, sticky='ew', padx=(0, 10))
+        self.side_row.grid(row=0, column=1, sticky='new', padx=(0, 10))
         self.label(self.side_row, 'PHOENIX STARTING SIDE', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.blue_side = tk.StringVar(value='Side A')
         self.side_combo = ttk.Combobox(self.side_row, textvariable=self.blue_side,
@@ -3904,11 +3904,9 @@ class Desktop:
                     else:self.lobby.release_spectator(watch_id)
                     stopped=True
                 else:self.lobby.spectator_target(watch_id)
-            # Use the actual lobby request so periodic refresh adds no probe traffic.
-            started = time.perf_counter()
             matches = self.lobby.live_matches()
-            ping = max(1, round((time.perf_counter() - started) * 1000))
-            return matches, stopped, ping
+            ping = getattr(self.lobby, 'lobby_ping_ms', None)
+            return matches, stopped, ping() if ping is not None else None
         def refreshed(value):
             matches, stopped, ping = value
             if stopped and self.watch_id==watch_id:self.watch_id=None

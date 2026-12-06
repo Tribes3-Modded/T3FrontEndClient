@@ -62,6 +62,30 @@ class StartupPage(unittest.TestCase):
                 desktop.status.set.assert_called_once()
 
 
+class LobbyPing(unittest.TestCase):
+    def test_samples_the_pinned_tcp_endpoint_and_caches_timeouts(self):
+        from threading import RLock
+        from direct_client import DirectClient
+
+        lobby = DirectClient.__new__(DirectClient)
+        lobby.lock = RLock()
+        lobby.server_address, lobby.port = '127.0.0.1', 18443
+        lobby.test_source = '127.0.0.2'
+        lobby._lobby_ping_sample = None
+
+        with (patch('direct_client.socket.create_connection') as connect,
+              patch('direct_client.time.monotonic', side_effect=[100, 101, 116, 117]),
+              patch('direct_client.time.perf_counter', side_effect=[1, 1.068, 2])):
+            self.assertEqual(lobby.lobby_ping_ms(), 68)
+            self.assertEqual(lobby.lobby_ping_ms(), 68)
+            connect.assert_called_once_with(('127.0.0.1', 18443), timeout=1,
+                                            source_address=('127.0.0.2', 0))
+            connect.side_effect = TimeoutError
+            self.assertIsNone(lobby.lobby_ping_ms())
+            self.assertIsNone(lobby.lobby_ping_ms())
+            self.assertEqual(connect.call_count, 2)
+
+
 class LoadGroup(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
