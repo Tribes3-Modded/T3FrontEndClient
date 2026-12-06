@@ -83,6 +83,44 @@ CREDITS_STATEMENT = (
 )
 CREDITS_URL = 'https://github.com/Tribes3-Modded/T3FrontEndClient/blob/test/CREDITS.md'
 MAP_CREDIT_FORM_URL = 'https://github.com/Tribes3-Modded/T3FrontEndClient/issues/new?template=map-credit.yml'
+RETAIL_MAP_STUDIOS = (
+    ('Starsiege: Tribes and Tribes 2', 'Dynamix'),
+    ('Tribes: Vengeance', 'Irrational Games'),
+    ('Tribes: Ascend', 'Hi-Rez Studios'),
+    ('TRIBES 3: Rivals', 'Prophecy Games'),
+)
+
+
+def map_credit_directory(archive, catalog, caps):
+    """Use the bundled archive and the host's validated map credits."""
+    try:
+        lines = archive.read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeError):
+        lines = ()
+    rows = []
+    game = None
+    for line in lines:
+        if line.startswith('## '):
+            heading = re.fullmatch(r'## (.+) community maps \(\d+\)', line)
+            game = heading[1] if heading else None
+        if not game or not line.startswith('| ') or not line.endswith(' |'):
+            continue
+        cells = [cell.strip().replace(r'\|', '|') for cell in re.split(r'(?<!\\)\|', line[1:-1])]
+        if len(cells) == 3 and cells[0] != 'Map':
+            name, author, pack = cells
+            rows.append((name, author, f'{game} · {pack}'))
+
+    summaries = map_details.summaries(caps) if map_details is not None else {}
+    for item in catalog:
+        credit = summaries.get(item['id'].casefold(), {})
+        if 'credit' in credit:
+            author = credit.get('author') or credit['credit']
+            if credit['kind'] == 'studio' and author == 'Hi-Rez Studios (Tribes: Vengeance)':
+                author = 'Irrational Games (Tribes: Vengeance)'
+            rows.append((item['label'], author, 'Current server'))
+    return rows
+
+
 SCOREBOARD_COLUMNS = (
     ('name', 'Player', 165),
     ('team', 'Team', 64),
@@ -112,8 +150,8 @@ SKIN_COLORS = {
 }
 SKIN_COLORS['blood-eagle-2'] = SKIN_COLORS['blood-eagle']
 FULLSCREEN_PHOENIX_COLORS = dict(zip(BASE_COLORS, (
-    '#211b19', '#2c2422', '#cebcb1', '#ffaf73', '#241d1b', '#3c302c', '#493733', '#241e1c',
-    '#654c41', '#302724', '#b7a196', '#332925', '#ffd4b3', '#9a4d2b', '#7a3c25',
+    '#231f1c', '#2b2622', '#d9c9b6', '#ffc477', '#231f1c', '#3c342c', '#43392e', '#28231f',
+    '#65513a', '#342b24', '#ac9b87', '#332c26', '#ffda9e', '#9a4d2b', '#7a3c25',
 )))
 SKIN_COLOR_OPTIONS = ('background', 'foreground', 'activebackground', 'activeforeground',
                       'disabledforeground', 'readonlybackground', 'insertbackground',
@@ -605,6 +643,7 @@ class Desktop:
         self.current_panel = 'lobbies'
         self.live_targets = {}
         self.live_ping_ms = None
+        self.server_online = None
         self.connected_server_name = tk.StringVar(value=getattr(lobby, 'hostname', 'Community server'))
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
@@ -644,6 +683,8 @@ class Desktop:
         self.status = tk.StringVar(value='Checking community service…')
         self.release_progress = tk.Label(root, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
                                          anchor='w', justify='left', wraplength=760, padx=20, pady=8)
+        self.fullscreen_status = None
+        self.visible_map_progress = None
         self.room_heading = tk.StringVar(value='Not in a lobby')
         self.phase = tk.StringVar(value='Create a lobby or enter a code.')
         self.preparation = tk.StringVar(value='')
@@ -720,15 +761,20 @@ class Desktop:
         self.lobby_layout = None
         self.entry_open = True
         self.play_entry_mode = None
+        self.play_resize_handle = None
         self.room_action_layout = None
         self.room_action_spacer = None
-        self.play_strip = tk.Frame(main, bg=BG, padx=1, pady=4)
+        self.play_strip = tk.Frame(main, bg=PANEL if self.embedded else BG, padx=10 if self.embedded else 1,
+                                   pady=2 if self.embedded else 4)
         self.backdrop.attach(self.play_strip, .32)
         self.play_strip.pack(anchor='w')
-        self.play_title = self.label(self.play_strip, 'Play', 28, True)
+        if self.embedded:
+            self.play_strip.pack_configure(fill='x')
+        self.play_title = self.label(self.play_strip, 'Play', 22 if self.embedded else 28, True,
+                                     bg=PANEL if self.embedded else BG)
         self.entry_toggle = self.button(self.play_strip, 'Browse live matches', self.toggle_live_browser, False)
         self.entry_toggle.configure(pady=5)
-        self.play_actions = tk.Frame(self.play_strip, bg=BG)
+        self.play_actions = tk.Frame(self.play_strip, bg=PANEL if self.embedded else BG)
         self.play_actions.grid(row=0, column=1, sticky='e')
         self.play_actions.bind('<Configure>', lambda _event: self.layout_play_header())
 
@@ -748,7 +794,7 @@ class Desktop:
         self.play_dashboard.bind('<Enter>', self.bind_play_scroll)
         self.play_dashboard.bind('<Leave>', self.unbind_play_scroll)
 
-        toolbar = self.server_toolbar = tk.Frame(dashboard, bg=PANEL, padx=12, pady=7)
+        toolbar = self.server_toolbar = tk.Frame(dashboard, bg=PANEL, padx=12, pady=5 if self.embedded else 7)
         toolbar.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 9))
         self.server_picker_slot = tk.Frame(toolbar, bg=PANEL)
         self.server_picker_slot.pack(fill='x')
@@ -757,16 +803,18 @@ class Desktop:
         self.server_display.pack(side='left')
         self.server_indicator = tk.Label(toolbar, textvariable=self.server_connection_text,
                                          font=('Segoe UI', 10), bg=PANEL, fg=MUTED, anchor='w')
-        self.server_indicator.pack(anchor='w', pady=(4, 0))
+        self.server_indicator.pack(anchor='w', pady=(2 if self.embedded else 4, 0))
 
-        entry = self.entry_panel = tk.Frame(dashboard, bg=PANEL, padx=12, pady=11)
+        entry = self.entry_panel = tk.Frame(dashboard, bg=PANEL, padx=12, pady=8 if self.embedded else 11)
         entry.columnconfigure(0, weight=1)
         self.label(entry, 'Player name', 11, True, bg=PANEL).grid(row=0, column=0, sticky='w')
         self.name_entry = tk.Entry(entry, textvariable=self.name, width=14, font=('Segoe UI', 11),
                                    bg='#20374a', fg=TEXT, insertbackground=TEXT, relief='flat')
-        self.name_entry.grid(row=1, column=0, sticky='ew', ipady=5, pady=(3, 10))
+        self.name_entry.grid(row=1, column=0, sticky='ew', ipady=3 if self.embedded else 5,
+                             pady=(3, 6 if self.embedded else 10))
         ttk.Separator(entry, orient='horizontal').grid(row=2, column=0, sticky='ew')
-        self.label(entry, 'Create lobby', 15, True, bg=PANEL).grid(row=3, column=0, sticky='w', pady=(8, 4))
+        self.label(entry, 'Create lobby', 15, True, bg=PANEL).grid(
+            row=3, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
         self.entry_map_label = self.label(entry, 'Starting map', 10, bg=PANEL)
         self.entry_map_label.grid(row=4, column=0, sticky='w')
         self.create_map_name = tk.StringVar(value=(draft or {}).get('map', ''))
@@ -777,12 +825,13 @@ class Desktop:
             bg=PANEL, fg=TEXT, selectcolor='#20374a', activebackground=PANEL, activeforeground=TEXT)
         self.lobby_lock.grid(row=6, column=0, sticky='w', pady=(0, 4))
         self.lobby_create_button = self.button(entry, 'Create lobby', self.create)
-        self.lobby_create_button.grid(row=7, column=0, sticky='ew', pady=(0, 10))
+        self.lobby_create_button.grid(row=7, column=0, sticky='ew', pady=(0, 6 if self.embedded else 10))
         ttk.Separator(entry, orient='horizontal').grid(row=8, column=0, sticky='ew')
-        self.label(entry, 'Join by code', 15, True, bg=PANEL).grid(row=9, column=0, sticky='w', pady=(8, 4))
+        self.label(entry, 'Join by code', 15, True, bg=PANEL).grid(
+            row=9, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
         self.label(entry, 'Lobby code', 10, bg=PANEL).grid(row=10, column=0, sticky='w')
         code_field = tk.Frame(entry, bg=PANEL)
-        code_field.grid(row=11, column=0, sticky='ew', pady=(3, 7))
+        code_field.grid(row=11, column=0, sticky='ew', pady=(3, 4 if self.embedded else 7))
         self.code_entry = tk.Entry(code_field, textvariable=self.code, font=('Segoe UI', 11), bg='#20374a',
                                    fg=TEXT, insertbackground=TEXT, relief='flat', width=8)
         self.code_entry.pack(side='left', fill='both', expand=True, ipady=5)
@@ -1041,7 +1090,7 @@ class Desktop:
         return self.skin_colors(self.skin).get(color, color)
 
     def skin_colors(self, skin):
-        if self.embedded and skin == 'phoenix':
+        if self.embedded:
             return FULLSCREEN_PHOENIX_COLORS
         return SKIN_COLORS[skin]
 
@@ -1078,6 +1127,30 @@ class Desktop:
                         arrowcolor=color(ACCENT), padding=(4, 2))
         style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
                   foreground=[('disabled', MUTED)])
+        if self.embedded:
+            trim, accent = '#8a6946', color(ACCENT)
+            style.configure('TNotebook', background=color(BG), bordercolor=color(BG), lightcolor=color(BG),
+                            darkcolor=color(BG), borderwidth=0, tabmargins=(0, 0, 0, 0))
+            style.configure('TNotebook.Tab', background=color(PANEL), foreground=color(MUTED),
+                            bordercolor=trim, lightcolor=color(PANEL), darkcolor=color(PANEL),
+                            borderwidth=0, padding=(18, 7), font=('Segoe UI', 10, 'bold'))
+            style.map('TNotebook.Tab', background=[('selected', field), ('active', selected)],
+                      foreground=[('selected', accent), ('active', '#fff1dd')],
+                      bordercolor=[('selected', trim)])
+            style.configure('TCombobox', bordercolor=trim, lightcolor=field, darkcolor=field,
+                            borderwidth=1, padding=(8, 5))
+            style.configure('TEntry', fieldbackground=field, foreground='#fff1dd',
+                            bordercolor=trim, lightcolor=field, darkcolor=field)
+            style.configure('TLabel', background=color(BG), foreground=color(MUTED))
+            style.configure('Live.Treeview', bordercolor=color(PANEL), lightcolor=surface,
+                            darkcolor=surface, borderwidth=0)
+            style.configure('Live.Treeview.Heading', bordercolor=trim, lightcolor=field,
+                            darkcolor=field, padding=(8, 5), relief='flat')
+            for name in ('Vertical.TScrollbar', 'Horizontal.TScrollbar'):
+                style.configure(name, background=selected, troughcolor=surface, arrowcolor=accent,
+                                bordercolor=surface, lightcolor=selected, darkcolor=selected, arrowsize=11)
+                style.map(name, background=[('active', trim), ('!disabled', selected)])
+            style.configure('TSeparator', background=trim)
 
     def recolor_widget(self, widget, colors):
         keys = widget.keys()
@@ -1156,12 +1229,14 @@ class Desktop:
         if open_form:
             self.room_card.pack_forget()
             self.room_actions.pack_forget()
-            self.room_status.pack(side='bottom', fill='x', pady=(5, 0))
+            if not self.embedded:
+                self.room_status.pack(side='bottom', fill='x', pady=(5, 0))
             self.play_dashboard.pack(fill='both', expand=True, after=self.play_strip, pady=(6, 0))
         else:
             self.play_dashboard.pack_forget()
             self.room_actions.pack(side='bottom', fill='x', pady=(10, 0))
-            self.room_status.pack(side='bottom', before=self.room_actions, fill='x', pady=(5, 0))
+            if not self.embedded:
+                self.room_status.pack(side='bottom', before=self.room_actions, fill='x', pady=(5, 0))
             self.room_card.pack(fill='both', expand=True, pady=(8, 0))
         if self.retail_import_row is not None:
             if self.room is None:
@@ -1170,26 +1245,42 @@ class Desktop:
                 self.retail_import_row.grid_remove()
 
     def play_width(self, available):
+        if self.embedded:
+            return max(available, 1)
         return min(max(available - 4, 1), self.root.winfo_pixels('10.7i'))
 
     def layout_play_header(self, width=None):
+        if self.embedded:
+            self.play_strip.columnconfigure(0, weight=1, minsize=0)
+            return
         available = self.lobby_panel.winfo_width() if width is None else width
         content = self.play_width(available) if self.entry_open else available
         self.play_strip.columnconfigure(0, minsize=max(0, content - self.play_actions.winfo_reqwidth() - 2))
 
     def set_play_entry_mode(self, mode):
+        if self.play_entry_mode != mode:
+            self.play_canvas.yview_moveto(0)
         self.play_entry_mode = mode
         self.layout_dashboard()
 
     def layout_dashboard(self, event=None):
-        # Keep artwork visible on wide screens and stack the sections in narrow windows.
+        # Stack the sections when the visible work area cannot fit both columns.
         available = event.width if event is not None else self.play_canvas.winfo_width()
         width = self.play_width(available)
         self.play_canvas.itemconfigure(self.play_content, width=width)
         self.layout_play_header(available)
-        if self.play_entry_mode in ('matches', 'create', 'code'):
+        if self.embedded:
+            if self.play_entry_mode == 'create':
+                self.play_title.configure(text='Create lobby')
+            elif self.play_entry_mode == 'code':
+                self.play_title.configure(text='Join by code')
+            else:
+                self.play_title.configure(text='Play')
+        form_only = self.play_entry_mode in ('create', 'code')
+        if form_only or (self.play_entry_mode == 'matches' and not self.embedded):
             self.play_sections.columnconfigure(0, weight=1)
             self.play_sections.columnconfigure(1, weight=0)
+            self.play_sections.rowconfigure(1, weight=0)
             if self.play_entry_mode == 'matches':
                 self.server_toolbar.grid()
                 self.entry_panel.grid_remove()
@@ -1198,11 +1289,13 @@ class Desktop:
             self.server_toolbar.grid_remove()
             self.play_matches.grid_remove()
             for row, field in self.play_entry_fields:
-                if row < 2 or (2 <= row <= 7 if self.play_entry_mode == 'create' else row >= 8):
+                if row < 2 or (4 <= row <= 7 if self.play_entry_mode == 'create' else row >= 10):
                     field.grid()
                 else:
                     field.grid_remove()
             self.entry_panel.grid(row=1, column=0, sticky='nsew', pady=0)
+            if self.embedded:
+                self.play_canvas.itemconfigure(self.play_content, height=0)
             return
         self.server_toolbar.grid()
         for _, field in self.play_entry_fields:
@@ -1210,9 +1303,24 @@ class Desktop:
         wide = width >= self.root.winfo_pixels('8.9i')
         self.play_sections.columnconfigure(0, weight=2 if wide else 1)
         self.play_sections.columnconfigure(1, weight=1 if wide else 0)
+        self.play_sections.rowconfigure(1, weight=int(bool(self.embedded and wide)))
         self.play_matches.grid(row=1, column=0, sticky='nsew', padx=(0, 10 if wide else 0))
         self.entry_panel.grid(row=1 if wide else 2, column=1 if wide else 0, sticky='nsew',
                               pady=(0 if wide else 10, 0))
+        if self.embedded:
+            self.play_canvas.itemconfigure(self.play_content, height=0)
+            self.queue_play_resize()
+
+    def queue_play_resize(self):
+        if self.embedded and self.play_resize_handle is None:
+            self.play_resize_handle = self.schedule_ui(15, self.resize_embedded_dashboard)
+
+    def resize_embedded_dashboard(self):
+        self.play_resize_handle = None
+        if self.play_canvas.winfo_viewable() and self.play_entry_mode not in ('create', 'code'):
+            height = max(self.play_canvas.winfo_height(), self.play_sections.winfo_reqheight())
+            if self.play_canvas.itemcget(self.play_content, 'height') != str(height):
+                self.play_canvas.itemconfigure(self.play_content, height=height)
 
     def update_play_scrollbar(self, first, last):
         self.play_scrollbar.set(first, last)
@@ -1334,8 +1442,40 @@ class Desktop:
     def label(self,parent,text,size=11,bold=False,color=TEXT,bg=BG):
         return tk.Label(parent,text=text,bg=bg,fg=color,font=('Segoe UI',size,'bold' if bold else 'normal'),anchor='w')
 
+    def panel_heading(self, parent, text, size=27):
+        if not self.embedded:
+            self.label(parent, text, size, True).pack(anchor='w')
+            return
+        height = self.root.winfo_pixels('.47i')
+        canvas = tk.Canvas(parent, background=self.skin_color(BG), height=height,
+                           highlightthickness=0, borderwidth=0)
+        canvas.pack(fill='x', pady=(0, 8))
+
+        def draw(event):
+            w, h = event.width, event.height
+            cut = h // 3
+            canvas.delete('all')
+            canvas.create_polygon(cut, 1, w-1, 1, w-cut, h-2, 1, h-2,
+                                  fill=self.skin_color(PANEL), outline='#8a6946')
+            canvas.create_line(cut, 1, min(w-1, cut+68), 1, fill=self.skin_color(ACCENT), width=2)
+            canvas.create_text(cut+10, h//2, text=text, fill='#fff1dd', anchor='w',
+                               font=('Segoe UI', 19, 'bold italic'))
+
+        canvas.bind('<Configure>', draw)
+
+    def pack_page(self, panel, *, padx=32, pady=28):
+        panel.pack(side='left', fill='both', expand=True, padx=18 if self.embedded else padx,
+                   pady=12 if self.embedded else pady)
+
     def button(self,parent,text,command,primary=True):
         sidebar = parent is getattr(self, 'sidebar', None)
+        if self.embedded:
+            return tk.Button(parent, text=text, command=command, bg=ACCENT if primary else '#263e52',
+                             fg=BG if primary else '#fff1dd', activebackground='#6ff0d4', activeforeground=BG,
+                             disabledforeground='#ac9b87' if not primary else '#65513a',
+                             highlightbackground='#65513a', highlightcolor='#ffda9e', highlightthickness=1,
+                             relief='flat', bd=0, padx=12, pady=6, cursor='hand2',
+                             anchor='w' if sidebar else 'center', font=('Segoe UI', 10, 'bold'))
         return tk.Button(parent,text=text,command=command,bg=ACCENT if primary else '#263e52',fg=BG if primary else TEXT,
                          activebackground='#6ff0d4',relief='flat',padx=14 if sidebar else 10,
                          anchor='w' if sidebar else 'center',pady=7,font=('Segoe UI',10,'bold'))
@@ -1382,9 +1522,67 @@ class Desktop:
 
     def show_release_progress(self, message):
         self.release_progress.configure(text=message)
-        if not self.release_progress.winfo_manager():
-            placement = {} if self.embedded else {'before': self.sidebar}
-            self.release_progress.pack(side='bottom', fill='x', **placement)
+        if not self.embedded and not self.release_progress.winfo_manager():
+            self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
+
+    def build_fullscreen_status(self):
+        background = self.skin_color(PANEL)
+        self.fullscreen_status = footer = tk.Frame(self.root, bg=background)
+        footer.pack(side='bottom', fill='x')
+        tk.Frame(footer, bg='#8a6946', height=1).pack(fill='x')
+        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(ACCENT), padx=12, pady=4,
+                                          anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
+        self.fullscreen_server.pack(fill='x')
+        self.fullscreen_activity = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=2,
+                                            anchor='w', justify='left', font=('Segoe UI', 10))
+        self.skin_style.configure('Fullscreen.Horizontal.TProgressbar', background=self.skin_color(ACCENT),
+                                  troughcolor=self.skin_color('#0b1a29'), thickness=4)
+        self.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
+                                                   mode='determinate')
+        self.fullscreen_status_width = None
+        self.fullscreen_status_values = None
+
+    def show_fullscreen_scene(self):
+        self.current_panel = 'home'
+        self.hide_inline_panels()
+        for child in self.root.pack_slaves():
+            if child is not self.fullscreen_status:
+                child.pack_forget()
+
+    def set_fullscreen_status_width(self, width):
+        if width == self.fullscreen_status_width:
+            return
+        self.fullscreen_status_width = width
+        for label in (self.fullscreen_server, self.fullscreen_activity):
+            label.configure(wraplength=max(1, width - 24))
+
+    def refresh_fullscreen_status(self):
+        connection = f'{self.connected_server_name.get()} · {self.server_connection_text.get()}'
+        map_notice = self.map_status.get() if self.map_sync is not None else ''
+        progress = self.visible_map_progress
+        if progress is not None and not map_notice:
+            map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
+        map_queue = self.map_queue_notice.get() if getattr(self, 'map_active', None) is not None else ''
+        messages = (str(self.release_progress.cget('text')), map_queue or map_notice,
+                    self.preparation.get(), self.status.get())
+        activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
+            'Community service connected.', 'Checking community service…')))
+        values = connection, activity, progress
+        if values == self.fullscreen_status_values:
+            return
+        self.fullscreen_status_values = values
+        self.fullscreen_server.configure(text=connection)
+        self.fullscreen_activity.configure(text=activity)
+        if activity and not self.fullscreen_activity.winfo_manager():
+            self.fullscreen_activity.pack(fill='x', after=self.fullscreen_server)
+        elif not activity:
+            self.fullscreen_activity.pack_forget()
+        if progress is None:
+            self.fullscreen_progress.pack_forget()
+        else:
+            self.fullscreen_progress.configure(value=progress[0], maximum=progress[1])
+            if not self.fullscreen_progress.winfo_manager():
+                self.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
 
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
@@ -1552,12 +1750,15 @@ class Desktop:
             current = not isinstance(target, tuple) or target == self.lobby_map_target
             notice = self.map_sync.status if current else ''
             progress = self.map_sync.progress if current else None
+            self.visible_map_progress = progress
             if (target, notice) != self.last_map_notice or progress is not None:
                 self.last_map_notice = (target, notice)
                 self.map_status.set(notice)
+            if self.embedded and getattr(self, 'map_active', None) is not None:
+                self.render_map_queue_progress()
             if progress is None:
                 self.map_progress.pack_forget()
-            else:
+            elif not self.embedded:
                 self.map_progress.configure(value=progress[0], maximum=progress[1])
                 if not self.map_progress.winfo_manager():
                     self.map_progress.pack(side='bottom', fill='x', padx=26, pady=(0, 5))
@@ -1575,6 +1776,9 @@ class Desktop:
                 completed = True
                 if error:
                     message = str(error)
+                    if isinstance(error, CommunityConnectionError):
+                        self.set_live_ping(None)
+                        self.update_server_indicator(connected=False)
                     if self.map_inflight is not None:
                         if self.pending_map == self.map_inflight:
                             if isinstance(error, CommunityConnectionError):
@@ -1594,8 +1798,6 @@ class Desktop:
                         self.mutator_feedback.set(message)
                     if self.browsing_live_matches():
                         self.live_status.set(str(error))
-                        if isinstance(error, CommunityConnectionError):
-                            self.set_live_ping(None)
                     if (isinstance(error,CommunityError) and error.code in ('spectator_session_invalid','spectator_unavailable')
                             and self.watch_id is not None):
                         self.stop_watching()
@@ -1703,10 +1905,10 @@ class Desktop:
                 if self.current_panel == 'maps':
                     self.refresh_maps()
             self.run_async(self.lobby.resume, resumed)
-        elif self.current_panel == 'lobbies':
-            self.refresh_live_matches(background=True)
         elif self.current_panel == 'maps':
             self.refresh_maps()
+        elif self.current_panel == 'lobbies' or self.embedded:
+            self.refresh_live_matches(background=True)
 
     def choose_map(self):
         if self.room is None:
@@ -1849,6 +2051,7 @@ class Desktop:
             if self.map_sync is not None:
                 self.last_map_notice = (getattr(self.map_sync, 'notice_target', None), self.map_sync.status)
                 self.map_status.set('')
+                self.visible_map_progress = None
                 self.map_progress.pack_forget()
             if previous.get('code'):
                 self.ignore_departed_game_notices = True
@@ -2463,10 +2666,10 @@ class Desktop:
         if self.maps_panel is not None:
             self.maps_panel.pack_forget()
         if name == 'maps':
-            self.maps_panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
+            self.pack_page(self.maps_panel)
             self.refresh_maps()
         else:
-            self.lobby_panel.pack(side='left', fill='both', expand=True, padx=20, pady=14)
+            self.pack_page(self.lobby_panel, padx=20, pady=14)
             if browse or self.room is not None:
                 self.set_entry_open(browse or self.room is None)
             self.refresh_live_matches(background=True)
@@ -2474,7 +2677,7 @@ class Desktop:
 
     def build_maps_panel(self):
         self.maps_panel = panel = tk.Frame(self.root, bg=BG)
-        self.label(panel, 'Maps', 27, True).pack(anchor='w')
+        self.panel_heading(panel, 'Maps')
         table = tk.Frame(panel, bg=PANEL, padx=12, pady=12)
         table.pack(fill='both', expand=True, pady=(14, 12))
         columns = (('name', 'Map', 165), ('game', 'Game', 62), ('size', 'Size', 72),
@@ -2488,8 +2691,17 @@ class Desktop:
             self.maps_table.column(key, width=width, minwidth=width-12)
         scrollbar = ttk.Scrollbar(table, orient='vertical', command=self.maps_table.yview)
         self.maps_table.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side='right', fill='y')
-        self.maps_table.pack(side='left', fill='both', expand=True)
+        if self.embedded:
+            horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.maps_table.xview)
+            horizontal.grid(row=1, column=0, sticky='ew')
+            self.maps_table.configure(xscrollcommand=lambda first, last: self.table_scrollbar(horizontal, first, last))
+            scrollbar.grid(row=0, column=1, sticky='ns')
+            self.maps_table.grid(row=0, column=0, sticky='nsew')
+            table.columnconfigure(0, weight=1)
+            table.rowconfigure(0, weight=1)
+        else:
+            scrollbar.pack(side='right', fill='y')
+            self.maps_table.pack(side='left', fill='both', expand=True)
         self.maps_table.bind('<<TreeviewSelect>>', lambda _event: self.render_map_controls())
         self.maps_table.bind('<Control-a>', self.select_all_maps)
         self.maps_table.bind('<Control-A>', self.select_all_maps)
@@ -2510,19 +2722,26 @@ class Desktop:
         self.map_state_version = None
         self.map_state_retry = None
         footer = tk.Frame(panel, bg=PANEL, padx=12, pady=8)
-        footer.pack(fill='x')
+        if self.embedded:
+            footer.pack(side='bottom', fill='x', before=table)
+        else:
+            footer.pack(fill='x')
         footer.grid_columnconfigure(0, weight=1)
         buttons = tk.Frame(footer, bg=PANEL)
         buttons.grid(row=0, column=0, sticky='ew')
         self.map_download = self.button(buttons, 'Download selected', self.queue_selected_maps)
-        self.map_download.pack(side='left', padx=(0, 8))
         self.map_remove = self.button(buttons, 'Remove download', self.remove_map_download, False)
-        self.map_remove.pack(side='left', padx=(0, 8))
         self.map_refresh = self.button(buttons, 'Refresh', self.refresh_maps, False)
-        self.map_refresh.pack(side='left')
+        map_buttons = [self.map_download, self.map_remove, self.map_refresh]
         if map_details is not None:
             self.map_details_button = self.button(buttons, 'Details', self.show_map_details, False)
-            self.map_details_button.pack(side='left', padx=(8, 0))
+            map_buttons.append(self.map_details_button)
+        if self.embedded:
+            self.wrap_button_row(map_buttons, float('inf'))
+            buttons.bind('<Configure>', lambda event: self.wrap_button_row(map_buttons, event.width))
+        else:
+            for button in map_buttons:
+                button.pack(side='left', padx=(0, 8))
 
         self.map_selection_notice = tk.StringVar()
         self.map_queue_notice = tk.StringVar()
@@ -3059,7 +3278,7 @@ class Desktop:
 
     def hide_inline_panels(self):
         if self.embedded:
-            for name in ('settings_window', 'connection_window'):
+            for name in ('settings_window', 'connection_window', 'map_credits_window'):
                 panel = getattr(self, name, None)
                 if panel is not None and panel.winfo_exists():
                     panel._phoenix_panel.pack_forget()
@@ -3067,30 +3286,49 @@ class Desktop:
     def build_inline_info_panel(self):
         shell = tk.Frame(self.root, bg=BG)
         scroll = ttk.Scrollbar(shell, orient='vertical')
-        canvas = tk.Canvas(shell, bg=BG, borderwidth=0, highlightthickness=0,
-                           yscrollcommand=scroll.set)
+        canvas = tk.Canvas(shell, bg=BG, borderwidth=0, highlightthickness=0)
         scroll.configure(command=canvas.yview)
-        scroll.pack(side='right', fill='y')
         canvas.pack(side='left', fill='both', expand=True)
-        content = tk.Frame(canvas, bg=BG, padx=24, pady=20)
+        content = tk.Frame(canvas, bg=BG, padx=18, pady=12)
         item = canvas.create_window(0, 0, window=content, anchor='nw')
         content.bind('<Configure>', lambda _event: canvas.configure(scrollregion=canvas.bbox('all')))
         canvas.bind('<Configure>', lambda event: canvas.itemconfigure(item, width=event.width))
         content._phoenix_panel = shell
 
+        def yview(first, last):
+            scroll.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                scroll.pack_forget()
+            elif not scroll.winfo_manager():
+                scroll.pack(side='right', fill='y', before=canvas)
+
         def wheel(event):
-            if shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.') and event.delta:
+            if (shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.') and event.delta
+                    and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox))):
                 canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
 
+        canvas.configure(yscrollcommand=yview)
         self.root.bind('<MouseWheel>', wheel, add='+')
         return content
+
+    def arrange_info_columns(self, parent, cards):
+        def layout(event):
+            columns = 2 if event.width >= parent.winfo_pixels('7.2i') else 1
+            parent.columnconfigure(0, weight=1, uniform='info')
+            parent.columnconfigure(1, weight=columns - 1, uniform='info' if columns == 2 else '')
+            for index, card in enumerate(cards):
+                row, column = divmod(index, columns)
+                card.grid(row=row, column=column, sticky='nsew', pady=(0, 12),
+                          padx=(0, 12) if columns == 2 and column == 0 else 0)
+
+        parent.bind('<Configure>', layout)
 
     def info_panel(self, name, title):
         existing = getattr(self, name, None)
         if self.embedded:
             self.hide_inline_panels()
             for panel in self.root.pack_slaves():
-                if panel is not self.release_progress:
+                if panel not in (self.release_progress, self.fullscreen_status):
                     panel.pack_forget()
             window = existing if existing is not None and existing.winfo_exists() else None
             if window is None:
@@ -3115,17 +3353,24 @@ class Desktop:
         window = self.info_panel('settings_window', 'Settings')
         if window is None:
             return
+        profile = game = window
         if self.embedded:
-            self.label(window, 'Settings', 23, True).pack(anchor='w', pady=(0, 8))
-        self.add_release_channel_setting(window)
+            self.panel_heading(window, 'Settings')
+            columns = tk.Frame(window, bg=BG)
+            columns.pack(fill='x', pady=(4, 0))
+            profile = tk.Frame(columns, bg=BG, padx=10, pady=8)
+            game = tk.Frame(columns, bg=BG, padx=10, pady=8)
+            window._phoenix_game_settings = game
+            self.arrange_info_columns(columns, (profile, game))
+        self.add_release_channel_setting(profile)
         if self.steam_name_loader:
-            self.label(window, 'Warrior Name', 16, True).pack(anchor='w')
-            self.label(window, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
-            value = tk.StringVar(window, value=self.warrior_name)
-            entry = tk.Entry(window, textvariable=value, font=('Segoe UI', 11), bg='#20374a',
+            self.label(profile, 'Warrior Name', 16, True).pack(anchor='w')
+            self.label(profile, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
+            value = tk.StringVar(profile, value=self.warrior_name)
+            entry = tk.Entry(profile, textvariable=value, font=('Segoe UI', 11), bg='#20374a',
                              fg=TEXT, insertbackground=TEXT, relief='flat')
             entry.pack(fill='x', ipady=6)
-            notice = tk.StringVar(window)
+            notice = tk.StringVar(profile)
 
             def save_name():
                 try:
@@ -3137,17 +3382,20 @@ class Desktop:
                 notice.set('Name saved for your next join.' if self.warrior_name else 'Using your Steam name.')
 
             entry.bind('<Return>', lambda _event: save_name())
-            self.button(window, 'Save name', save_name, False).pack(anchor='w', pady=(8, 0))
-            tk.Label(window, textvariable=notice, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+            self.button(profile, 'Save name', save_name, False).pack(anchor='w', pady=(8, 0))
+            tk.Label(profile, textvariable=notice, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                      justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(3, 10))
-            tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(0, 14))
-        self.label(window, 'Game settings', 16, True).pack(anchor='w')
+            if not self.embedded:
+                tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(0, 14))
+        self.label(game, 'Game settings', 16, True).pack(anchor='w')
         description = self.label(
-            window, 'Copy your retail key bindings, weapon inheritance, and other game settings. '
+            game, 'Copy your retail key bindings, weapon inheritance, and other game settings. '
             'Starter backs up any community settings files it replaces.', 11, color=MUTED)
         description.configure(wraplength=420, justify='left')
-        description.pack(anchor='w', pady=(8, 14))
-        status = tk.StringVar(window, value='Close TRIBES 3 before importing.')
+        description.pack(anchor='w', fill='x' if self.embedded else 'none', pady=(8, 14))
+        if self.embedded:
+            description.bind('<Configure>', lambda event: description.configure(wraplength=max(1, event.width)))
+        status = tk.StringVar(game, value='Close TRIBES 3 before importing.')
 
         def import_settings():
             if self.controls_busy or self.game_status not in ('idle', 'stopped', 'finished', 'failed'):
@@ -3164,13 +3412,13 @@ class Desktop:
             if self.retail_import_complete is not None:
                 self.retail_import_complete(result)
 
-        self.button(window, 'Import settings from retail', import_settings).pack(anchor='w')
-        self.button(window, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
+        self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
+        self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
                     False).pack(anchor='w', pady=(8, 0))
-        tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+        tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
-        self.add_flag_marker_size_setting(window)
-        self.button(window, 'About this launcher', self.show_connection_info, False).pack(
+        self.add_flag_marker_size_setting(game)
+        self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         if not self.embedded:
             window.bind('<Escape>', lambda _event: window.destroy())
@@ -3401,6 +3649,32 @@ class Desktop:
         select.current(0)
         select_weapon()
 
+    @staticmethod
+    def table_scrollbar(scrollbar, first, last):
+        scrollbar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            scrollbar.grid_remove()
+        else:
+            scrollbar.grid()
+
+    @staticmethod
+    def wrap_button_row(buttons, width):
+        widths = [button.winfo_reqwidth() + 6 for button in buttons]
+        columns = len(widths)
+        while columns > 1 and sum(max(widths[index::columns]) for index in range(columns)) > width:
+            columns -= 1
+        for index, button in enumerate(buttons):
+            row, column = divmod(index, columns)
+            button.grid(row=row, column=column, sticky='w', padx=(0, 6), pady=(0, 4))
+
+    def layout_live_actions(self, width):
+        buttons = [self.spectate_button, self.stop_watch_button]
+        if self.caps.get('privateLobbyAdmission') is True:
+            buttons.insert(0, self.live_join_row)
+        else:
+            self.live_join_row.grid_remove()
+        self.wrap_button_row(buttons, width)
+
     def build_play_matches(self):
         panel = self.play_matches = tk.Frame(self.play_sections, bg=PANEL, padx=12, pady=10)
         header = tk.Frame(panel, bg=PANEL)
@@ -3410,35 +3684,30 @@ class Desktop:
         self.live_refresh_button.pack(side='right')
 
         self.live_card = table = tk.Frame(panel, bg=PANEL)
-        table.pack(fill='x')
+        table.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded))
         columns = (('match', 'Match', 74), ('map', 'Map', 112), ('server', 'Server', 105),
                    ('ping', 'Ping', 51), ('players', 'Players', 57), ('spectators', 'Spectators', 78),
                    ('limits', 'Score / time', 104))
         self.live_list = ttk.Treeview(table, columns=tuple(key for key, _, _ in columns),
-                                     show='headings', height=4, selectmode='browse', style='Live.Treeview')
+                                     show='headings', height=1 if self.embedded else 4,
+                                     selectmode='browse', style='Live.Treeview')
         for key, title, width in columns:
             self.live_list.heading(key, text=title)
             self.live_list.column(key, width=width, minwidth=width // 2,
                                   anchor='w' if key in ('match', 'map', 'server', 'limits') else 'center')
         y_scroll = ttk.Scrollbar(table, orient='vertical', command=self.live_list.yview)
         x_scroll = ttk.Scrollbar(table, orient='horizontal', command=self.live_list.xview)
-        def show_scrollbar(scrollbar, first, last):
-            scrollbar.set(first, last)
-            if float(first) <= 0 and float(last) >= 1:
-                scrollbar.grid_remove()
-            else:
-                scrollbar.grid()
-
-        self.live_list.configure(yscrollcommand=lambda first, last: show_scrollbar(y_scroll, first, last),
-                                 xscrollcommand=lambda first, last: show_scrollbar(x_scroll, first, last))
-        self.live_list.grid(row=0, column=0, sticky='ew')
+        self.live_list.configure(yscrollcommand=lambda first, last: self.table_scrollbar(y_scroll, first, last),
+                                 xscrollcommand=lambda first, last: self.table_scrollbar(x_scroll, first, last))
+        self.live_list.grid(row=0, column=0, sticky='nsew' if self.embedded else 'ew')
         y_scroll.grid(row=0, column=1, sticky='ns')
         x_scroll.grid(row=1, column=0, sticky='ew')
         table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
         self.live_selection = None
         self.live_list.bind('<<TreeviewSelect>>', self.select_live_match)
 
-        actions = tk.Frame(panel, bg=PANEL)
+        self.live_actions = actions = tk.Frame(panel, bg=PANEL)
         actions.pack(fill='x', pady=(8, 0))
         self.live_join_row = tk.Frame(actions, bg=PANEL)
         self.live_team = ttk.Combobox(self.live_join_row, width=12, state='disabled')
@@ -3451,9 +3720,12 @@ class Desktop:
         self.live_join_row.bind('<Unmap>', self.hide_live_join_tip)
         self.live_join_reason = tk.StringVar()
         self.spectate_button = self.button(actions, 'Spectate', self.spectate_selected, False)
-        self.spectate_button.pack(side='left', padx=(0, 5))
         self.stop_watch_button = self.button(actions, 'Stop watching', self.stop_watching, False)
-        self.stop_watch_button.pack(side='left')
+        if self.embedded:
+            actions.bind('<Configure>', lambda event: self.layout_live_actions(event.width))
+        else:
+            self.spectate_button.pack(side='left', padx=(0, 5))
+            self.stop_watch_button.pack(side='left')
         self.live_status_label = tk.Label(panel, textvariable=self.live_status, bg=PANEL, fg=MUTED,
                                          font=('Segoe UI', 10), anchor='w', justify='left', wraplength=500)
         self.live_status_label.pack(fill='x', pady=(6, 0))
@@ -3466,9 +3738,10 @@ class Desktop:
         self.live_summary.configure(justify='left')
         self.live_summary.pack(fill='x', pady=(4, 8))
         def wrap_notices(event):
-            width = max(1, event.width - 26)
+            width = max(140 if self.embedded else 1, event.width - 26)
             for label in (reason, self.live_status_label, self.live_summary):
                 label.configure(wraplength=width)
+            self.queue_play_resize()
 
         panel.bind('<Configure>', wrap_notices)
         ttk.Separator(panel, orient='horizontal').pack(fill='x')
@@ -3477,16 +3750,16 @@ class Desktop:
         tk.Label(panel, textvariable=self.live_roster_status, bg=PANEL, fg=MUTED,
                  font=('Segoe UI', 9), anchor='w').pack(fill='x')
         roster = tk.Frame(panel, bg=PANEL)
-        roster.pack(fill='x', pady=(3, 0))
+        roster.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded), pady=(3, 0))
         self.live_roster_table = ttk.Treeview(roster, columns=('blue', 'red'), show='headings',
-                                             height=3, style='Live.Treeview')
+                                             height=1 if self.embedded else 3, style='Live.Treeview')
         for team in ('blue', 'red'):
             self.live_roster_table.heading(team, text=TEAM_NAMES[team])
             self.live_roster_table.column(team, width=145, minwidth=70)
         scroll = ttk.Scrollbar(roster, orient='vertical', command=self.live_roster_table.yview)
         self.live_roster_table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
-        self.live_roster_table.pack(side='left', fill='x', expand=True)
+        self.live_roster_table.pack(side='left', fill='both' if self.embedded else 'x', expand=True)
 
     def browsing_live_matches(self):
         return self.current_panel == 'lobbies' and self.entry_open
@@ -3498,11 +3771,13 @@ class Desktop:
                 self.live_list.set(match_id, 'server', label)
 
     def update_server_indicator(self, *, connected=None):
-        connected = self.capabilities_loaded if connected is None else connected
+        if connected is not None:
+            self.server_online = connected
+        online = self.capabilities_loaded if self.server_online is None else self.server_online
         ping = self.live_ping_ms
         self.server_connection_text.set(
             ('Connected · ' + (f'{ping} ms lobby ping' if ping is not None else 'Ping unavailable'))
-            if connected else 'Connecting…')
+            if online else 'Connection interrupted' if self.server_online is False else 'Connecting…')
 
     def set_live_ping(self, ping):
         self.live_ping_ms = ping if type(ping) is int and ping >= 0 else None
@@ -3510,7 +3785,7 @@ class Desktop:
         for match_id in self.live_targets:
             if self.live_list.exists(match_id):
                 self.live_list.set(match_id, 'ping', label)
-        self.update_server_indicator()
+        self.update_server_indicator(connected=True if self.live_ping_ms is not None else None)
 
     def live_browser_supported(self):
         return self.caps.get('spectateEnabled') is True or self.caps.get('privateLobbyAdmission') is True
@@ -3527,11 +3802,14 @@ class Desktop:
         self.live_refresh_button.configure(state='normal' if self.live_browser_supported() and not self.controls_busy else 'disabled')
         if not self.live_browser_supported() and self.capabilities_loaded:
             self.live_status.set('Live matches are unavailable on this server version.')
-        if not player_admission:
+        if self.embedded:
+            self.layout_live_actions(self.live_actions.winfo_width())
+        elif not player_admission:
             self.live_join_row.pack_forget()
-            return
-        if not self.live_join_row.winfo_manager():
+        elif not self.live_join_row.winfo_manager():
             self.live_join_row.pack(side='left', before=self.spectate_button)
+        if not player_admission:
+            return
         returning = bool(target and target.get('rejoin'))
         ready = bool(target and target.get('canJoin') and self.caps.get('gameClientReady')
                      and not (active or self.watch_id or self.controls_busy or self.closing))
@@ -3615,7 +3893,7 @@ class Desktop:
     def refresh_live_matches(self, *, background=False):
         if self.controls_busy or self.closing or not self.live_browser_supported():return
         if background and self.busy:return
-        if not self.browsing_live_matches() and self.watch_id is None:return
+        if not self.browsing_live_matches() and self.watch_id is None and not (self.embedded and background):return
         watch_id=self.watch_id
         def work():
             stopped=False
@@ -3641,7 +3919,8 @@ class Desktop:
         self.live_refresh_handle=None
         if self.closing:return
         self.refresh_live_matches(background=True)
-        self.live_refresh_handle=self.root.after(3000,self.live_tick)
+        interval = 15000 if self.embedded and self.watch_id is None and not self.browsing_live_matches() else 3000
+        self.live_refresh_handle=self.root.after(interval,self.live_tick)
 
     def show_live_join_tip(self, _event):
         if self.live_join_tip is not None or not self.live_join_reason.get():
@@ -3713,6 +3992,7 @@ class Desktop:
 
             def update(room):
                 if self.room is not None and self.room['code'] == code:
+                    self.update_server_indicator(connected=True)
                     self.render(room)
                     self.advance_stop_setup()
 
@@ -3724,7 +4004,7 @@ class Desktop:
         window = self.info_panel('connection_window', 'About this launcher')
         if window is None:
             return
-        self.label(window, 'About this launcher', 19, True).pack(anchor='w')
+        self.panel_heading(window, 'About this launcher', 19)
         host = getattr(self.lobby, 'hostname', '')
         port = getattr(self.lobby, 'port', '')
         if host:
@@ -3742,16 +4022,32 @@ class Desktop:
              'or scan a downloaded archive with your antivirus. If your download includes a published SHA-256, '
              'compare it with the hash of your file.'),
         )
-        for title, text in sections:
-            self.label(window, title, 12, True).pack(anchor='w', pady=(12, 2))
-            body = self.label(window, text, 11, color=MUTED)
+        if self.embedded:
+            columns = tk.Frame(window, bg=BG)
+            columns.pack(fill='x', pady=(8, 0))
+            cards = [tk.Frame(columns, bg=BG) for _ in sections]
+            self.arrange_info_columns(columns, cards)
+        else:
+            cards = [window] * len(sections)
+        for card, (title, text) in zip(cards, sections):
+            self.label(card, title, 12, True).pack(anchor='w', pady=(6, 2) if self.embedded else (12, 2))
+            body = self.label(card, text, 11, color=MUTED)
             body.configure(wraplength=465, justify='left')
-            body.pack(anchor='w')
+            body.pack(anchor='w', fill='x' if self.embedded else 'none')
+            if self.embedded:
+                body.bind('<Configure>', lambda event, label=body:
+                          label.configure(wraplength=max(1, event.width)))
         self.label(window, 'Credits', 12, True).pack(anchor='w', pady=(12, 2))
+        self.label(window, 'Thank you to the original map makers, editors, and community pack authors.',
+                   11, color=MUTED).pack(anchor='w', pady=(0, 5))
+        self.button(window, 'Browse map makers', self.show_map_credits).pack(anchor='w', pady=(0, 10))
         for text in CREDITS_STATEMENT:
             body = self.label(window, text.replace('listed below', 'in the map credits'), 11, color=MUTED)
             body.configure(wraplength=465, justify='left')
-            body.pack(anchor='w', pady=(0, 6))
+            body.pack(anchor='w', fill='x' if self.embedded else 'none', pady=(0, 6))
+            if self.embedded:
+                body.bind('<Configure>', lambda event, label=body:
+                          label.configure(wraplength=max(1, event.width)))
         links = tk.Frame(window, bg=BG)
         links.pack(fill='x', pady=(16, 0))
         self.button(links, 'Client source', lambda: webbrowser.open(
@@ -3763,6 +4059,90 @@ class Desktop:
             self.button(links, 'Close', window.destroy, False).pack(side='right')
             window.bind('<Escape>', lambda _event: window.destroy())
             window.focus_set()
+
+    def show_map_credits(self):
+        window = self.info_panel('map_credits_window', 'Map makers')
+        if window is None:
+            self.map_credits_window.refresh_credits()
+            return
+        self.panel_heading(window, 'Map makers', 19)
+        self.label(window, 'Original studio teams', 12, True).pack(anchor='w', pady=(8, 4))
+        studios = '\n'.join(f'{game} · {studio}' for game, studio in RETAIL_MAP_STUDIOS)
+        tk.Label(window, text=studios, bg=BG, fg=MUTED, justify='left',
+                 anchor='w', font=('Segoe UI', 10)).pack(fill='x')
+
+        controls = tk.Frame(window, bg=BG)
+        controls.pack(fill='x', pady=(12, 6))
+        self.label(controls, 'Search maps, makers, or packs', 10, True).pack(side='left', padx=(0, 8))
+        query = tk.StringVar(window)
+        search = ttk.Entry(controls, textvariable=query)
+        search.pack(side='left', fill='x', expand=True)
+        status = tk.StringVar(window)
+        tk.Label(window, textvariable=status, bg=BG, fg=MUTED, anchor='w').pack(fill='x', pady=(0, 4))
+
+        frame = tk.Frame(window, bg=BG)
+        frame.pack(fill='both', expand=True)
+        columns = (('map', 'Map', 175), ('author', 'Original credit', 320), ('source', 'Source', 185))
+        table = ttk.Treeview(frame, columns=tuple(key for key, _, _ in columns), show='headings',
+                             style='Live.Treeview', height=7 if self.embedded else 10)
+        for key, title, width in columns:
+            table.heading(key, text=title)
+            table.column(key, width=width, minwidth=110)
+        scroll = ttk.Scrollbar(frame, orient='vertical', command=table.yview)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=table.xview)
+        table.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        table.grid(row=0, column=0, sticky='nsew')
+        scroll.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+
+        selection = tk.StringVar(window)
+        detail = tk.Label(window, textvariable=selection, bg=BG, fg=MUTED, anchor='w', justify='left')
+        detail.pack(fill='x', pady=(5, 0))
+        detail.bind('<Configure>', lambda event: detail.configure(wraplength=max(1, event.width)))
+
+        def show_credit(_event):
+            item = table.selection()
+            if item:
+                name, author, source = table.item(item[0], 'values')
+                selection.set(f'{name} · {author}\n{source}')
+            else:
+                selection.set('')
+
+        table.bind('<<TreeviewSelect>>', show_credit)
+        rows = []
+
+        def filter_credits(*_):
+            words = query.get().casefold().split()
+            matches = [row for row in rows if all(word in ' '.join(row).casefold() for word in words)]
+            table.delete(*table.get_children())
+            for row in matches:
+                table.insert('', 'end', values=row)
+            table.yview_moveto(0)
+            selection.set('')
+            status.set(f'{len(matches)} of {len(rows)} map credits' if rows else
+                       'The local credits archive is unavailable. Open the online archive below.')
+
+        def refresh_credits():
+            rows[:] = map_credit_directory(ROOT / 'CREDITS.md', self.map_options, self.caps)
+            filter_credits()
+
+        window.refresh_credits = refresh_credits
+        query.trace_add('write', filter_credits)
+        refresh_credits()
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill='x', pady=(8, 0))
+        self.button(actions, 'Online archive', lambda: webbrowser.open(CREDITS_URL), False).pack(side='left')
+        self.button(actions, 'Claim or correct a credit', lambda: webbrowser.open(MAP_CREDIT_FORM_URL), False).pack(
+            side='left', padx=(8, 0))
+        close = self.show_connection_info if self.embedded else window.destroy
+        self.button(actions, 'Back to About' if self.embedded else 'Close', close, False).pack(side='right')
+        if not self.embedded:
+            window.resizable(True, True)
+            window.minsize(610, 420)
+            window.bind('<Escape>', lambda _event: close())
+        search.focus_set()
 
 
     def show_connection_info_once(self):

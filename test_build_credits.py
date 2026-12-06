@@ -9,6 +9,37 @@ build_credits = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build_credits)
 
 
+class AboutMapCredits(unittest.TestCase):
+    def test_directory_preserves_the_archive_and_includes_valid_current_credits(self):
+        from desktop_launcher import map_credit_directory
+
+        archive = Path(__file__).parent / 'CREDITS.md'
+        catalog = [
+            {'id': 'NewMap', 'label': 'New Map'},
+            {'id': 'OldArena', 'label': 'Old Arena'},
+            {'id': 'Bad', 'label': 'Invalid Map'},
+        ]
+        caps = {'mapInfo': {
+            'NewMap': {'kind': 'community', 'author': 'Original, edited by Editor',
+                       'credit': 'Original map by Original, edited by Editor'},
+            'OldArena': {'kind': 'studio', 'author': 'Hi-Rez Studios (Tribes: Vengeance)',
+                         'credit': 'Original map by Hi-Rez Studios (Tribes: Vengeance)'},
+            'Bad': {'kind': 'community', 'author': 'Invalid', 'credit': 'Invalid', 'extra': True},
+        }}
+        offline = map_credit_directory(archive, catalog, {})
+        self.assertEqual(len(offline), 667)
+        self.assertIn(('CanyonCrusade', '|MX3| DOX', 'Tribes · opencall'), offline)
+        self.assertIn(('Acrophobia', build_credits.UNKNOWN, 'Tribes · balanced'), offline)
+        current = map_credit_directory(archive, catalog, caps)
+        self.assertEqual(current[:667], offline)
+        self.assertEqual(current[667:], [
+            ('New Map', 'Original, edited by Editor', 'Current server'),
+            ('Old Arena', 'Irrational Games (Tribes: Vengeance)', 'Current server'),
+        ])
+        self.assertEqual(map_credit_directory(archive.with_name('missing-credits.md'), catalog, caps),
+                         current[667:])
+
+
 class BuildCredits(unittest.TestCase):
     def rows(self, *rows):
         folder = Path(tempfile.mkdtemp())

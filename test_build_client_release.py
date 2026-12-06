@@ -90,6 +90,7 @@ class BuildClientRelease(unittest.TestCase):
         self.assertEqual((tree / bcr.SERVER_GROUP).read_bytes(), self.group_raw)
         source = json.loads((tree / 'SOURCE-INFO.json').read_bytes())
         self.assertEqual(source['server_group'], {'repository': 'Tribes3-Modded/T3ServerGroup', 'commit': self.group_sha})
+        self.assertEqual((tree / 'CREDITS.md').read_bytes(), (bcr.ROOT / 'CREDITS.md').read_bytes())
 
     def test_server_list_must_be_on_the_channel_branch_and_valid(self):
         with self.assertRaises(bcr.ReleaseError):  # no origin/test to prove the commit is on test
