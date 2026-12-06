@@ -43,8 +43,6 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
 #include "ShaderCodeLibrary.h"
-#include "Dom/JsonObject.h"
-#include "Serialization/JsonSerializer.h"
 
 namespace
 {
@@ -395,7 +393,6 @@ void URecoveredFrontEndWidget::NativeTick(const FGeometry& Geometry, float Delta
         {
             PanelStatus->SetText(FText::FromString(Status));
         }
-        if (ActivePage == PlayPage) RefreshFieldComms();
     }
     for (FMenuButtonMotion& Motion : MenuButtons)
     {
@@ -538,10 +535,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
     PageContent = WidgetTree->ConstructWidget<UVerticalBox>();
     SectionDashboard->AddChild(PageContent);
     BuildPlayDashboard(*Canvas);
-    BuildFieldComms(*Canvas);
-    const bool bRollercoaster = GetWorld() && GetWorld()->GetMapName().EndsWith(TEXT("Arena_Rollercoaster_2026_P"));
     StatusText = WidgetTree->ConstructWidget<UTextBlock>();
-    StatusText->SetText(FText::FromString(bRollercoaster ? TEXT("ROLLERCOASTER (2026)") : TEXT("Local Unreal preview")));
     StatusText->SetColorAndOpacity(Ivory);
     FSlateFontInfo StatusFont = StatusText->GetFont();
     StatusFont.Size = 15;
@@ -704,99 +698,6 @@ void URecoveredFrontEndWidget::BuildPlayDashboard(UCanvasPanel& Canvas)
     Setup->AddChildToVerticalBox(StarterAction(Tree, TEXT("Join lobby")));
 }
 
-void URecoveredFrontEndWidget::BuildFieldComms(UCanvasPanel& Canvas)
-{
-    UWidgetTree& Tree = *WidgetTree;
-    UBorder* Header = PlaySurface(Tree, FLinearColor(.035f, .039f, .052f, .62f), FMargin(16.f, 5.f));
-    UCanvasPanelSlot* HeaderSlot = Canvas.AddChildToCanvas(Header);
-    HeaderSlot->SetAnchors(FAnchors(.235f, .025f, .900f, .130f));
-    HeaderSlot->SetOffsets(FMargin(0.f));
-    HeaderSlot->SetZOrder(10);
-    Header->SetVisibility(ESlateVisibility::Collapsed);
-    CommsHeader = Header;
-
-    UVerticalBox* Lines = Tree.ConstructWidget<UVerticalBox>();
-    Header->SetContent(Lines);
-    auto MakeAction = [&](const TCHAR* Title)
-    {
-        UButton* Button = StarterAction(Tree, Title, false, true);
-        FButtonStyle Style = Button->GetStyle();
-        const FLinearColor Ink(.035f, .029f, .024f, .43f);
-        Style.SetNormal(FSlateRoundedBoxBrush(Ink, 2.f, CommsGold.CopyWithNewOpacity(.56f), 1.f))
-            .SetHovered(FSlateRoundedBoxBrush(Ink.CopyWithNewOpacity(.69f), 2.f, CommsGold, 1.5f))
-            .SetPressed(FSlateRoundedBoxBrush(Ink.CopyWithNewOpacity(.84f), 2.f, CommsGold, 1.5f));
-        Button->SetStyle(Style);
-        return Button;
-    };
-    auto AddCell = [&](UHorizontalBox* Row, UWidget* Widget, float Weight)
-    {
-        UHorizontalBoxSlot* Cell = Row->AddChildToHorizontalBox(Widget);
-        FSlateChildSize Size(ESlateSizeRule::Fill);
-        Size.Value = Weight;
-        Cell->SetSize(Size);
-        Cell->SetVerticalAlignment(VAlign_Center);
-        Cell->SetPadding(FMargin(0.f, 2.f, 14.f, 2.f));
-    };
-    UHorizontalBox* Primary = Tree.ConstructWidget<UHorizontalBox>();
-    Lines->AddChildToVerticalBox(Primary);
-    CommsServer = PlayLabel(Tree, TEXT("Connecting to community server…"), 21.f, true);
-    CommsServer->SetAutoWrapText(true);
-    AddTextShadow(*CommsServer);
-    AddCell(Primary, CommsServer, 1.15f);
-    UButton* OpenMatches = MakeAction(TEXT("Live matches"));
-    OpenMatches->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenLiveMatches);
-    AddCell(Primary, OpenMatches, 1.f);
-    AddRule(&Tree, Lines, FMargin(0.f, 4.f));
-    UHorizontalBox* Secondary = Tree.ConstructWidget<UHorizontalBox>();
-    Lines->AddChildToVerticalBox(Secondary);
-    CommsMatch = PlayLabel(Tree, TEXT("Checking matches…"), 19.f, true);
-    CommsMatch->SetAutoWrapText(true);
-    AddTextShadow(*CommsMatch);
-    AddCell(Secondary, CommsMatch, 1.15f);
-    CommsRoster = PlayLabel(Tree, TEXT("Match roster"), 17.f);
-    CommsRoster->SetAutoWrapText(true);
-    AddTextShadow(*CommsRoster);
-    AddCell(Secondary, CommsRoster, 1.f);
-
-    UVerticalBox* Actions = Tree.ConstructWidget<UVerticalBox>();
-    UCanvasPanelSlot* ActionSlot = Canvas.AddChildToCanvas(Actions);
-    ActionSlot->SetAnchors(FAnchors(.236f, .691f, .391f, .872f));
-    ActionSlot->SetOffsets(FMargin(0.f));
-    ActionSlot->SetZOrder(10);
-    Actions->SetVisibility(ESlateVisibility::Collapsed);
-    CommsActions = Actions;
-    UButton* Create = MakeAction(TEXT("Create lobby"));
-    Create->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenCreateLobby);
-    UButton* Join = MakeAction(TEXT("Join by code"));
-    Join->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenJoinCode);
-    UButton* Ranked = MakeAction(TEXT("Ranked PUG 7v7"));
-    Ranked->OnClicked.AddDynamic(this, &URecoveredFrontEndWidget::OpenRankedStarter);
-    for (UButton* Action : {Create, Join, Ranked})
-    {
-        Actions->AddChildToVerticalBox(Action)->SetPadding(FMargin(0.f, 0.f, 0.f, 7.f));
-    }
-}
-
-void URecoveredFrontEndWidget::RefreshFieldComms()
-{
-    const FString Path = FPaths::GetPath(StarterPanelPath) / TEXT("comms.json");
-    FString Source;
-    if (IFileManager::Get().FileSize(*Path) > 8192 || !FFileHelper::LoadFileToString(Source, *Path)) return;
-    TSharedPtr<FJsonObject> Fields;
-    if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Source), Fields) || !Fields) return;
-    auto Update = [&](UTextBlock& Label, const TCHAR* Key)
-    {
-        FString Value;
-        if (Fields->TryGetStringField(Key, Value))
-        {
-            Label.SetText(FText::FromString(Value.Left(96)));
-        }
-    };
-    Update(*CommsServer, TEXT("server"));
-    Update(*CommsMatch, TEXT("match"));
-    Update(*CommsRoster, TEXT("roster"));
-}
-
 void URecoveredFrontEndWidget::NativeConstruct()
 {
     Super::NativeConstruct();
@@ -837,15 +738,17 @@ void URecoveredFrontEndWidget::ShowPage(int32 Page)
         SectionBounds = bEmbedded ? FAnchors(.222f, .070f, .484f, .71f)
             : FAnchors(.185f, .043f, .41f, .88f);
     }
+    else if (bPlay && bEmbedded)
+    {
+        SectionBounds = FAnchors(.235f, .055f, .975f, .945f);
+    }
     else if (ActivePage == 4 || ActivePage == 5)
     {
         SectionBounds.Maximum.X = .85f;
     }
     SectionSlot->SetAnchors(SectionBounds);
-    SectionDashboard->SetVisibility(!bHome && !bPlay ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    SectionDashboard->SetVisibility(!bHome && (!bPlay || bEmbedded) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     PlayDashboard->SetVisibility(bPlay && !bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-    CommsHeader->SetVisibility(bPlay && bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-    CommsActions->SetVisibility(bPlay && bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     SectionDashboard->ScrollToStart();
     RefreshPage();
     if (bEmbedded) PublishPanelPage();
@@ -887,7 +790,7 @@ void URecoveredFrontEndWidget::RefreshPage()
     JoinAddress = nullptr;
     PageValue = ArmorSelectionValue = nullptr;
     PanelStatus = nullptr;
-    if (!StarterPanelPath.IsEmpty() && ActivePage != 0 && ActivePage != PlayPage)
+    if (!StarterPanelPath.IsEmpty() && ActivePage != 0)
     {
         PanelStatus = PlayLabel(*WidgetTree, TEXT("Opening community controls…"), 18.f, true);
         PanelStatus->SetAutoWrapText(true);
@@ -1368,10 +1271,6 @@ void URecoveredFrontEndWidget::OpenRankedStarter()
     if (StarterPanelPath.IsEmpty()) RequestStarterPage(TEXT("ranked"));
     else PublishPanelPage(TEXT("ranked"));
 }
-
-void URecoveredFrontEndWidget::OpenLiveMatches() { PublishPanelPage(TEXT("matches")); }
-void URecoveredFrontEndWidget::OpenCreateLobby() { PublishPanelPage(TEXT("create")); }
-void URecoveredFrontEndWidget::OpenJoinCode() { PublishPanelPage(TEXT("code")); }
 
 void URecoveredFrontEndWidget::OpenSectionStarter()
 {

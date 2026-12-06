@@ -61,6 +61,41 @@ class DesktopTest(unittest.TestCase):
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
+    def test_fullscreen_status_follows_connection_and_preparation_across_pages(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
+        try:
+            app.build_fullscreen_status()
+            app.set_fullscreen_status_width(330)
+            app.show_fullscreen_scene()
+            app.set_live_server('GameServer01 (test)')
+            app.set_live_ping(42)
+            app.visible_map_progress = (2, 7)
+            app.preparation.set('Preparing game files…')
+            app.show_release_progress('Updating client…')
+            app.refresh_fullscreen_status()
+            self.assertEqual(root.pack_slaves(), [app.fullscreen_status])
+            self.assertIn('42 ms lobby ping', app.fullscreen_server.cget('text'))
+            for message in ('2 / 7 files', 'Preparing game files…', 'Updating client…'):
+                self.assertIn(message, app.fullscreen_activity.cget('text'))
+            self.assertEqual(float(app.fullscreen_progress.cget('value')), 2)
+            app.info_panel('connection_window', 'About')
+            self.assertIn(app.fullscreen_status, root.pack_slaves())
+            app.update_server_indicator(connected=False)
+            app.visible_map_progress = None
+            app.preparation.set('')
+            app.show_release_progress('')
+            app.status.set('Free up space on the game workspace.')
+            app.refresh_fullscreen_status()
+            self.assertIn('Connection interrupted', app.fullscreen_server.cget('text'))
+            self.assertEqual(app.fullscreen_activity.cget('text'), 'Free up space on the game workspace.')
+            self.assertFalse(app.fullscreen_progress.winfo_manager())
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_play_shows_live_match_server_ping_and_roster_next_to_lobby_form(self):
         with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
             root = tk.Tk()
@@ -72,6 +107,7 @@ class DesktopTest(unittest.TestCase):
                          canSpectate=True, canJoin=True,
                          roster=[dict(name='One', team='blue'), dict(name='Two', team='red')])
             lobby.live_matches = Mock(return_value=[match])
+            lobby.lobby_ping_ms = Mock(return_value=67)
             app = Desktop(root, lobby, lambda _: FakeGame(), name_settings_dir=profile)
             root.geometry('1430x900+24000+24000')
             try:
@@ -89,8 +125,7 @@ class DesktopTest(unittest.TestCase):
                     success(work())
                     return True
 
-                with (patch.object(app, 'run_async', side_effect=immediate),
-                      patch('desktop_launcher.time.perf_counter', side_effect=[1.00, 1.034])):
+                with patch.object(app, 'run_async', side_effect=immediate):
                     app.refresh_live_matches()
 
                 app.live_list.selection_set(match_id)
@@ -99,8 +134,9 @@ class DesktopTest(unittest.TestCase):
                 root.update_idletasks()
                 lobby.live_matches.assert_called_once()
                 self.assertEqual(app.live_list.set(match_id, 'server'), 'Atlanta (US East)')
-                self.assertEqual(app.live_list.set(match_id, 'ping'), '34 ms')
-                self.assertEqual(app.server_connection_text.get(), 'Connected · 34 ms lobby ping')
+                lobby.lobby_ping_ms.assert_called_once_with()
+                self.assertEqual(app.live_list.set(match_id, 'ping'), '67 ms')
+                self.assertEqual(app.server_connection_text.get(), 'Connected · 67 ms lobby ping')
                 self.assertEqual(app.live_roster_table.item(app.live_roster_table.get_children()[0], 'values'),
                                  ('One', 'Two'))
                 self.assertTrue(app.lobby_create_button.winfo_ismapped())
@@ -116,6 +152,26 @@ class DesktopTest(unittest.TestCase):
             finally:
                 app.close()
                 app.close_worker.join(timeout=1)
+
+    def test_lobby_dropdowns_stay_aligned_with_wrapped_map_credits(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        root.geometry('1300x780+24000+24000')
+        try:
+            root.deiconify()
+            app.render(dict(lobby.room, blueSide='A'))
+            app.show_panel('lobbies')
+            app.lobby_map_credit.set('Original map credit\nCommunity contributor credit')
+            root.update_idletasks()
+            self.assertTrue(app.map_combo.winfo_ismapped())
+            self.assertTrue(app.side_combo.winfo_ismapped())
+            self.assertEqual(app.map_combo.winfo_rooty(), app.side_combo.winfo_rooty())
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
 
     def test_regional_handoff_reuses_visible_tk_window_and_preserves_player_input(self):
         with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):

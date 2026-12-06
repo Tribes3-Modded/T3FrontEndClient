@@ -17,9 +17,11 @@ The runner prints the saved evidence path under the isolated project's `Saved/Ph
 
 ## Test the packaged menu with GameServer01
 
-Download and verify a Windows Dev Starter ZIP that includes the cooked Unreal menu from this revision. Extract it to a separate folder and run **Start Phoenix Rising.bat**. **Play** opens the live server and match strip. **Live matches**, **Create lobby**, **Join by code**, and **Ranked PUG 7v7** open their controls in the same window. Click the active navigation button again to return to the lineup. **Exit** closes the launcher.
+Download and verify a Windows Dev Starter ZIP that includes the cooked Unreal menu from this revision. Extract it to a separate folder and run **Start Phoenix Rising.bat**. **Play** opens the full live Play workspace in the same window, with server selection, live matches, the roster, lobby creation, join by code, and access to Ranked PUG 7v7. Click the active navigation button again to return to the lineup. **Exit** closes the launcher.
 
 Check that Play keeps its dimensions when switching views and that each navigation button displays the same gold sweep. The Armor tab previews the current choice in the matching class position in the scene. Saving uses the existing community armor settings, which also restore the lineup on launch. The Weapons tab previews a rotating in-world weapon. Known stock assets use the cooked meshes and streaming mips. Variant previews use their signed or locally imported mesh and texture data at its supplied resolution. Match entry launches the retail game through the existing owned gameplay path.
+
+Check the panel layout on compact, standard, ultrawide, and high-DPI viewports. Live matches, the roster, and both lobby forms share the Play workspace when there is room and stack with scrolling on compact screens. Armor and Weapons dock below the previews and expand upward when the controls need more room. Maps, Public CTF, Ranked, and Stats use the workspace beside the Unreal navigation. Verify that connection, map sync, client preparation, and update messages remain visible when switching from Home to the panels.
 
 ## Package as the Windows Dev Starter opening screen
 

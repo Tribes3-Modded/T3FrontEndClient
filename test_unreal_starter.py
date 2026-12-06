@@ -4,10 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from phoenix_menu_panels import (COOKED_ARMOR_INDEX, PAGES, PanelWindow,
-                                 packaged_armor_suits, requested_page)
+                                 packaged_armor_suits, panel_rectangle, requested_page)
 from phoenix_unreal_start import (HANDOFF, MENU_EXECUTABLE, MENU_PAK,
                                   RECONNECT_SERVER_ENV, close_starter_after_menu, handoff_page)
 from release_contract import release_file
@@ -79,6 +79,63 @@ class UnrealStarter(unittest.TestCase):
             with self.subTest(payload=payload):
                 path.write_bytes(payload)
                 self.assertIsNone(requested_page(path))
+
+    def test_play_opens_the_full_workspace_on_the_first_request(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.request = self.root / 'panel-page.txt'
+        panels.status_file = self.root / 'panel-status.txt'
+        panels.page = None
+        panels.stopped = Mock()
+        panels.stopped.is_set.return_value = False
+        panels.user = Mock()
+        panels.position = Mock()
+        desktop, navigate = Mock(), Mock()
+
+        panels.request.write_bytes(b'home\n')
+        panels.start(desktop, navigate, 42)
+        desktop.show_fullscreen_scene.assert_called_once_with()
+        navigate.assert_not_called()
+
+        panels.request.write_bytes(b'play\n')
+        tick = desktop.schedule_ui.call_args.args[1]
+        tick()
+        tick()
+
+        navigate.assert_called_once_with(desktop, 'play')
+        desktop.set_play_entry_mode.assert_called_once_with(None)
+        desktop.show_fullscreen_scene.assert_called_once_with()
+        panels.position.assert_called_with(desktop, 42, 'play')
+
+    def test_fullscreen_tables_use_the_workspace_and_armory_fits_its_controls(self):
+        for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
+            with self.subTest(size=(width, height)):
+                for page in ('play', 'matches', 'maps', 'public', 'ranked', 'stats'):
+                    x, y, w, h = panel_rectangle(page, width, height)
+                    self.assertGreater(x, width * .22)
+                    self.assertGreater(w, width * .71)
+                    self.assertGreater(h, height * .76)
+                    self.assertLessEqual(x + w, width)
+                    self.assertLessEqual(y + h, height)
+                _, top, _, dock_height = panel_rectangle('armor', width, height, 172)
+                self.assertEqual(dock_height, 172)
+                self.assertGreater(top, height * .63)
+
+    def test_panels_and_status_stay_in_small_and_ultrawide_viewports(self):
+        for width, height in ((640, 480), (800, 600), (1280, 720), (1920, 1080), (3440, 1440), (5120, 1440)):
+            for page in PAGES:
+                with self.subTest(size=(width, height), page=page):
+                    x, y, w, h = panel_rectangle(page, width, height, footer_height=92)
+                    self.assertGreaterEqual(x, round(width * .23))
+                    self.assertGreaterEqual(y, 0)
+                    self.assertLessEqual(x + w, width)
+                    self.assertLessEqual(y + h, height)
+                    self.assertGreaterEqual(h, 92)
+                    if page == 'home':
+                        self.assertEqual(h, 92)
+                        self.assertLessEqual(w, 530)
+                    if page in ('play', 'matches') and width == 5120:
+                        self.assertGreater(w, 2400)
+                        self.assertLess(w, 2600)
 
     def test_cooked_armor_index_loads_class_and_key_from_package(self):
         index = self.root / COOKED_ARMOR_INDEX

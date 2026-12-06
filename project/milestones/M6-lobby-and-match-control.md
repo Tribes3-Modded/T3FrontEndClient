@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-05
+- Updated: 2026-12-06
 - Target: not set
 - Repos: client, backend
 
@@ -73,3 +73,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-05: Refs #252 on dev/t24085. Cooked and verified 351 fixed Unreal armor choices, 117 per class, using 125 shared meshes and 114 dye instances. The two checked PAKs and recipe total 367,837,981 bytes (350.80 MiB). Peak isolated cook workspace was 2.32 GiB. The local native menu switched through all 351 choices and rendered Light Blood Tiger, Medium Nextwave, and Heavy Cynod together with idle movement on Home. All 35 focused tests and source checks passed. Custom remains player-assembled. Some original dye controls are approximated by the recovered shader. Dev Starter publication and live verification are pending.
 - 2026-12-05: Refs #252: Windows Dev releases now require a SHA-256-pinned fullscreen Unreal menu archive. Reproduced missing menu assets in published .005 and .006. A regression test checks that the release command fails before producing a classic-only ZIP. Current map-download fixes and Linux packaging carry forward.
 - 2026-12-05: Starter: when a Map Tool build or another game window holds the native resource gate, the fullscreen menu now says so in plain words instead of 'holds the native resource gate'. Unit test only, uncommitted on dev/aoakeley.
+- 2026-12-05: Refs #252: apply the Field Comms presentation to the Windows fullscreen panels. Play fits the live table, roster and lobby forms into the available workspace. Armor and Weapons use a bottom control deck, data pages stretch beside native navigation, and Settings and About adapt their columns to the viewport. Verified locally against the cooked Unreal menu and fixture routes at 1280 x 720 and 1920 x 1080. Dev publication remains pending.
+- 2026-12-05: Refs #252. Make the fullscreen panels responsive on compact and ultrawide Windows viewports, and restore connection, ping, map sync, client preparation, and update status on Home and across the panels. Verified all 13 routes in 11 layout and DPI configurations from 640 x 480 to 5120 x 1440, and exercised the Unreal-owned Play, Live Matches, and Create Lobby panels at 1600 x 900 with fixture data. Dev publication and player verification remain pending.
+- 2026-12-05: Refs #252. Preserve the classic Armor heading and default button handling. The six targeted Armor, weapon picker, and server access tests passed after the source checks caught the compatibility gap in PR #276.
+- 2026-12-06: Refs #252. Open the full community Play menu on the first click in fullscreen Unreal and remove the duplicate match strip and shortcut buttons. Win64 built successfully. The owned 1920 × 1080 preview opened Play directly and showed the match list, roster, both lobby forms, and the status footer with fixture data. All 114 focused tests passed, and the full suite reproduced the same nine failures on the test baseline. The revised menu is local and pending Dev release.
+- 2026-12-06: Refs #252. Measure lobby latency at the pinned TCP socket, top-align the Map and Phoenix Starting Side controls when credits wrap, and remove the fullscreen backdrop map label. On GameServer01 the old match-list timing was 324–362 ms and TCP handshake samples were 59–85 ms. The revised client measured 60 ms live. Lobby verification and the Windows Dev release are tracked on #252.

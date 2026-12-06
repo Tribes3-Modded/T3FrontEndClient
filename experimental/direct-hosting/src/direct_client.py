@@ -383,6 +383,26 @@ class DirectClient(CommunityClient):
         self.pug_supported = False
         self.pug_discord_supported = False
         self.public_transport_state = None
+        self._lobby_ping_sample = None
+
+    def lobby_ping_ms(self):
+        """Sample the network round trip to the pinned lobby socket."""
+        with self.lock:
+            now = time.monotonic()
+            sample = self._lobby_ping_sample
+            if sample is not None and now - sample[0] < 15:
+                return sample[1]
+
+            source = (self.test_source, 0) if self.test_source else None
+            started = time.perf_counter()
+            try:
+                with socket.create_connection((self.server_address, self.port), timeout=1,
+                                              source_address=source):
+                    ping = max(1, round((time.perf_counter() - started) * 1000))
+            except OSError:
+                ping = None
+            self._lobby_ping_sample = (now, ping)
+            return ping
 
     def capabilities(self):
         caps = super().capabilities()
@@ -980,19 +1000,19 @@ class WeaponLibraryPanel:
         self.viewport = None
         fields = []
         self.panel = tk.Frame(parent, bg=BG)
-        desktop.label(self.panel, 'Browse by armor class and save a skin for each weapon.', color=MUTED).pack(
-            anchor='w', pady=(8, 8))
+        if not self.native_view:
+            desktop.label(self.panel, 'Browse by armor class and save a skin for each weapon.', color=MUTED).pack(
+                anchor='w', pady=(8, 8))
         row = tk.Frame(self.panel, bg=BG)
-        row.pack(fill='x')
+        row.pack(fill='x', pady=(6, 0) if self.native_view else 0)
         for column, (label, callback) in enumerate((
                 ('Class', self.choose_class), ('Weapon', self.choose_weapon),
                 ('View', self.choose_view), ('Variant / skin', self.show_model))):
-            field_row, field_col = divmod(column, 2) if self.native_view else (0, column)
-            desktop.label(row, label, size=10, color=MUTED).grid(row=field_row * 2, column=field_col, sticky='w')
-            field = ttk.Combobox(row, state='disabled', width=(8, 18, 12, 18)[column])
-            field.grid(row=field_row * 2 + 1, column=field_col, sticky='ew', padx=(0, 8), pady=(0, 6))
+            desktop.label(row, label, size=10, color=MUTED).grid(row=0, column=column, sticky='w')
+            field = ttk.Combobox(row, state='disabled', width=5 if self.native_view else (8, 18, 12, 18)[column])
+            field.grid(row=1, column=column, sticky='ew', padx=(0, 8) if column < 3 else 0, pady=(0, 6))
             field.bind('<<ComboboxSelected>>', callback)
-            row.columnconfigure(field_col, weight=1)
+            row.columnconfigure(column, weight=(1, 2, 1, 2)[column] if self.native_view else 1)
             fields.append(field)
         self.armor_class, self.weapon, self.view, self.variant = fields
         preview = tk.Frame(self.panel, bg=PANEL, width=460, height=315)
@@ -1003,29 +1023,36 @@ class WeaponLibraryPanel:
         self.notice = tk.Label(preview, bg=PANEL, fg=MUTED, wraplength=400)
         self.caption = tk.StringVar(master=self.panel)
         self.status = tk.StringVar(master=self.panel)
-        tk.Label(self.panel, textvariable=self.caption, bg=BG, fg=MUTED).pack(anchor='w')
+        caption = tk.Label(self.panel, textvariable=self.caption, bg=BG, fg=MUTED)
+        if not self.native_view:
+            caption.pack(anchor='w')
         equip_controls = tk.Frame(self.panel, bg=BG)
         equip_controls.pack(fill='x', pady=(7, 2))
         self.equip_slot = ttk.Combobox(equip_controls, state='disabled', width=16)
-        self.equip_slot.pack(side='left')
         self.skin_button = desktop.button(equip_controls, 'Save skin', self.save_skin)
-        self.skin_button.pack(side='left', padx=(8, 0))
-        equip_row = equip_controls
+        self.equip_button = desktop.button(equip_controls, 'Set starting weapon', self.save_equip)
+        self.clear_equip_button = desktop.button(equip_controls, 'Clear choices', self.clear_equip, False)
+        equip_fields = (self.equip_slot, self.skin_button, self.equip_button, self.clear_equip_button)
         if self.native_view:
-            equip_row = tk.Frame(self.panel, bg=BG)
-            equip_row.pack(fill='x', pady=(3, 0))
-        self.equip_button = desktop.button(equip_row, 'Set starting weapon', self.save_equip)
-        self.equip_button.pack(side='left', padx=(8, 0))
-        self.clear_equip_button = desktop.button(equip_row, 'Clear choices', self.clear_equip, False)
-        self.clear_equip_button.pack(side='left', padx=(8, 0))
+            desktop.wrap_button_row(equip_fields, float('inf'))
+            equip_controls.bind('<Configure>', lambda event: desktop.wrap_button_row(equip_fields, event.width))
+        else:
+            for index, widget in enumerate(equip_fields):
+                widget.pack(side='left', padx=(8 if index else 0, 0))
         self.equip_status = tk.StringVar(master=self.panel)
         tk.Label(self.panel, textvariable=self.equip_status, bg=BG, fg=MUTED, wraplength=435,
                  justify='left').pack(anchor='w')
-        actions = tk.Frame(self.panel, bg=BG)
-        actions.pack(fill='x', pady=(4, 0))
-        desktop.button(actions, 'Open weapon library…', self.browse_library, False).pack(side='left')
-        tk.Label(actions, textvariable=self.status, bg=BG, fg=MUTED, wraplength=285,
-                 justify='left').pack(side='left', padx=(8, 0))
+        if self.native_view:
+            self.library_button = desktop.button(self.panel, 'Open weapon library…', self.browse_library, False)
+            self.library_button.pack(anchor='w', pady=(3, 0))
+            tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=600,
+                     anchor='w', justify='left').pack(fill='x')
+        else:
+            actions = tk.Frame(self.panel, bg=BG)
+            actions.pack(fill='x', pady=(4, 0))
+            desktop.button(actions, 'Open weapon library…', self.browse_library, False).pack(side='left')
+            tk.Label(actions, textvariable=self.status, bg=BG, fg=MUTED, wraplength=285,
+                     justify='left').pack(side='left', padx=(8, 0))
 
     @property
     def preference(self):
@@ -1343,9 +1370,12 @@ class ArmorPanel:
         self.status = tk.StringVar()
         self.caption = tk.StringVar()
         self.panel = tk.Frame(desktop.root, bg=BG)
-        desktop.label(self.panel, 'Armor', 27, True).pack(anchor='w')
+        if self.native_view:
+            desktop.panel_heading(self.panel, 'Armor')
+        else:
+            desktop.label(self.panel, 'Armor', 27, True).pack(anchor='w')
         self.sections = ttk.Notebook(self.panel)
-        self.sections.pack(fill='both', expand=True, pady=(8, 0))
+        self.sections.pack(fill='both', expand=not self.native_view, pady=(0 if self.native_view else 8, 0))
         self.suits_panel = suits = tk.Frame(self.sections, bg=BG)
         self.weapons = WeaponLibraryPanel(tk, desktop, self.sections, weapon_directory, weapon_state, weapon_viewport)
         self.sections.add(suits, text='Suits')
@@ -1353,14 +1383,15 @@ class ArmorPanel:
         self.sections.bind('<<NotebookTabChanged>>', self.section_changed)
         instructions = ('Choose a suit for each armor class.' if self.can_save
                         else 'Preview only. The selected server cannot save armor choices.')
-        desktop.label(suits, instructions, color=MUTED).pack(anchor='w', pady=(4, 18))
+        desktop.label(suits, instructions, color=MUTED).pack(anchor='w', pady=(7, 7 if self.native_view else 18))
         row = tk.Frame(suits, bg=BG)
-        row.pack(anchor='w')
+        row.pack(fill='x' if self.native_view else 'none', anchor='w')
         self.weight_box = ttk.Combobox(row, textvariable=self.weight, values=self.classes, state='readonly', width=12)
         self.weight_box.pack(side='left')
         self.weight_box.bind('<<ComboboxSelected>>', self.select_class)
         self.suit_box = ttk.Combobox(row, textvariable=self.suit, state='disabled', width=25)
-        self.suit_box.pack(side='left', padx=(8, 0))
+        self.suit_box.pack(side='left', fill='x' if self.native_view else 'none',
+                           expand=bool(self.native_view), padx=(8, 0))
         self.suit_box.bind('<<ComboboxSelected>>', self.select_suit)
         preview = tk.Frame(suits, bg=PANEL, width=460, height=335)
         if not self.native_view:
@@ -1370,9 +1401,13 @@ class ArmorPanel:
         self.model_status.pack(fill='both', expand=True)
         self.model_frame = tk.Frame(preview, bg=PANEL, takefocus=True, cursor='fleur')
         self.orbit_help = desktop.label(suits, 'Drag to rotate · Scroll to zoom · Home to reset', color=MUTED)
-        tk.Label(suits, textvariable=self.caption, bg=BG, fg=MUTED).pack(anchor='w')
-        self.save = desktop.button(suits, 'Save armor choices', self.save_choices)
-        self.save.pack(anchor='w', pady=(10, 0))
+        tk.Label(suits, textvariable=self.caption, bg=BG, fg=MUTED).pack(
+            anchor='w', pady=(5, 0) if self.native_view else 0)
+        self.save = desktop.button(row if self.native_view else suits, 'Save armor choices', self.save_choices)
+        if self.native_view:
+            self.save.pack(side='right', padx=(12, 0))
+        else:
+            self.save.pack(anchor='w', pady=(10, 0))
         self.save.configure(state='disabled')
         tk.Label(suits, textvariable=self.status, bg=BG, fg=MUTED, wraplength=530,
                  justify='left').pack(anchor='w', pady=(6, 0))
@@ -1412,7 +1447,15 @@ class ArmorPanel:
         if self.panel.winfo_ismapped():
             self.open()
 
+    def fit_tab(self):
+        page = self.sections.nametowidget(self.sections.select())
+        height = page.winfo_reqheight()
+        if int(self.sections.cget('height')) != height:
+            self.sections.configure(height=height)
+
     def open(self):
+        if self.native_view:
+            self.desktop.schedule_ui(None, self.fit_tab)
         if self.sections.select() == str(self.weapons.panel):
             self.weapons.open()
             return
@@ -1648,6 +1691,7 @@ class DirectGame(CommunityGame):
 
 class PublicCTFPanel:
     def __init__(self, tk, desktop, lobby):
+        from tkinter import ttk
         from desktop_launcher import BG, MUTED, PANEL, TEXT, match_result_for
         self.tk, self.desktop, self.lobby = tk, desktop, lobby
         self.root = desktop.root
@@ -1660,12 +1704,13 @@ class PublicCTFPanel:
         self.status = tk.StringVar(value='Checking the public server…')
         self.format_label = tk.StringVar(value='Bots fill open slots')
         self.panel = tk.Frame(self.root, bg=BG)
-        desktop.label(self.panel, 'Public CTF', 27, True).pack(anchor='w')
+        desktop.panel_heading(self.panel, 'Public CTF')
         tk.Label(self.panel, textvariable=self.format_label, bg=BG, fg=MUTED).pack(anchor='w', pady=(4, 18))
         tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=580,
                  justify='left').pack(anchor='w', pady=(0, 12))
         roster = tk.Frame(self.panel, bg=BG)
-        roster.pack(fill='x', pady=(0, 10))
+        roster.pack(fill='both' if desktop.embedded else 'x', expand=bool(desktop.embedded), pady=(0, 10))
+        roster.rowconfigure(0, weight=1)
         self.team_lists = {}
         for column, (team, label, color) in enumerate((
                 ('blue', 'Team A', '#80c8ff'), ('red', 'Team B', '#ff9a9a'))):
@@ -1678,7 +1723,8 @@ class PublicCTFPanel:
             names = tk.Listbox(panel, height=5, width=1, bg=PANEL, fg=TEXT, relief='flat',
                                borderwidth=0, highlightthickness=0, exportselection=False,
                                font=('Segoe UI', 10))
-            scrollbar = tk.Scrollbar(panel, orient='vertical', command=names.yview)
+            scrollbar_class = ttk.Scrollbar if desktop.embedded else tk.Scrollbar
+            scrollbar = scrollbar_class(panel, orient='vertical', command=names.yview)
             names.configure(yscrollcommand=scrollbar.set)
             scrollbar.pack(side='right', fill='y')
             names.pack(side='left', fill='both', expand=True)
@@ -1951,7 +1997,7 @@ class RankedPugPanel:
         desktop.button(desktop.sidebar, 'Stats', lambda: desktop.show_panel('stats'), False).pack(
             fill='x', padx=18, pady=(6, 0))
 
-        desktop.label(panel, 'Ranked PUG', 26, True).pack(anchor='w')
+        desktop.panel_heading(panel, 'Ranked PUG', 26)
         self.status = tk.StringVar()
         status = desktop.label(panel, '', 11, color=MUTED)
         status.configure(textvariable=self.status, justify='left', wraplength=550)
@@ -1979,6 +2025,7 @@ class RankedPugPanel:
             self.votes.append(button)
         self.roster = tk.Frame(panel, bg=PANEL, padx=12, pady=10)
         self.roster.pack(fill='both', expand=True)
+        self.roster.rowconfigure(0, weight=1)
         self.teams = {}
         for column, (side, label, color) in enumerate((('blue', 'Blue team', '#80c8ff'),
                                                        ('red', 'Red team', '#ff9a9a'))):
@@ -1991,19 +2038,36 @@ class RankedPugPanel:
             names.pack(fill='both', expand=True, pady=(5, 0))
             self.teams[side] = names
 
-        desktop.label(stats, 'Ranked stats', 26, True).pack(anchor='w')
+        desktop.panel_heading(stats, 'Ranked stats', 26)
         search = tk.Frame(stats, bg=BG)
         search.pack(fill='x', pady=(10, 8))
         self.query = tk.StringVar()
         entry = ttk.Entry(search, textvariable=self.query, width=22)
-        entry.pack(side='left')
         entry.bind('<Return>', lambda _event: self.filter_board())
-        desktop.button(search, 'Search players', self.filter_board, False).pack(side='left', padx=6)
-        desktop.button(search, 'My stats', lambda: self.load_stats(profile=None), False).pack(side='left')
+        search_players = desktop.button(search, 'Search players', self.filter_board, False)
+        my_stats = desktop.button(search, 'My stats', lambda: self.load_stats(profile=None), False)
         self.back = desktop.button(search, 'Previous', lambda: self.page(-25), False)
         self.next = desktop.button(search, 'Next', lambda: self.page(25), False)
-        self.next.pack(side='right')
-        self.back.pack(side='right', padx=6)
+        if desktop.embedded:
+            stats_buttons = (search_players, my_stats, self.back, self.next)
+            def layout_search(width):
+                minimum = sum(widget.winfo_reqwidth() + 6 for widget in (entry, *stats_buttons))
+                compact = width < minimum
+                entry.grid(row=0, column=0, columnspan=4 if compact else 1, sticky='ew', padx=(0, 6))
+                search.columnconfigure(0, weight=int(not compact))
+                search.columnconfigure(4, weight=int(compact))
+                for index, button in enumerate(stats_buttons):
+                    button.grid(row=int(compact), column=index if compact else index + 1,
+                                sticky='w', padx=(0, 6), pady=(4 if compact else 0, 0))
+
+            layout_search(float('inf'))
+            search.bind('<Configure>', lambda event: layout_search(event.width))
+        else:
+            entry.pack(side='left')
+            search_players.pack(side='left', padx=6)
+            my_stats.pack(side='left')
+            self.next.pack(side='right')
+            self.back.pack(side='right', padx=6)
         headings = (('rank', 'Rank', 50), ('name', 'Player', 145), ('mu', 'μ', 56),
                     ('record', 'W–L–D', 80)) + tuple((key, title, width) for key, title, width, _ in RANKED_TOTALS)
         board = tk.Frame(stats, bg=BG)
@@ -2032,7 +2096,7 @@ class RankedPugPanel:
         profile_box = tk.Frame(stats, bg=BG)
         profile_box.pack(fill='both', pady=(4, 0))
         self.detail = ttk.Treeview(profile_box, columns=('stat', 'total'), show='headings',
-                                   style='Live.Treeview', height=len(RANKED_TOTALS))
+                                   style='Live.Treeview', height=4 if desktop.embedded else len(RANKED_TOTALS))
         self.detail.heading('stat', text='Statistic')
         self.detail.heading('total', text='Career total')
         detail_scroll = ttk.Scrollbar(profile_box, orient='vertical', command=self.detail.yview)
@@ -2098,7 +2162,7 @@ class RankedPugPanel:
         self.ui.current_panel = name
         self.ui.lobby_panel.pack_forget()
         panel = self.panel if name == 'pug' else self.stats_panel
-        panel.pack(side='left', fill='both', expand=True, padx=32, pady=24)
+        self.ui.pack_page(panel, pady=24)
         self.open(name)
         return True
 
@@ -2609,19 +2673,41 @@ class RegionalServerPicker:
         self.choices, self.loading = [], False
         desktop.server_display.pack_forget()
         row = desktop.server_picker_slot
-        desktop.label(row, 'Server', 11, True, bg=PANEL).pack(side='left', padx=(0, 8))
+        label = desktop.label(row, 'Server', 11, True, bg=PANEL)
         self.menu = ttk.Combobox(row, state='readonly', width=13)
-        self.menu.pack(side='left', fill='x', expand=True, padx=(0, 8))
         connect = desktop.button(row, 'Connect', self.connect, False)
-        connect.pack(side='left', padx=(0, 8))
-        desktop.button(row, 'Refresh servers', self.refresh, False).pack(side='left')
+        refresh = desktop.button(row, 'Refresh servers', self.refresh, False)
         try:  # #154: which servers this Starter lists, for example "Beta: test servers"
             import release_channel
             channel_text = release_channel.picker_text(release_channel.current(ROOT))
         except ImportError:  # a package from before the channel switch
             channel_text = ''
-        if channel_text:
-            desktop.label(row, channel_text, 9, color=MUTED, bg=PANEL).pack(side='left', padx=(8, 0))
+        channel = desktop.label(row, channel_text, 9, color=MUTED, bg=PANEL) if channel_text else None
+        if getattr(desktop, 'embedded', False):
+            row.columnconfigure(1, weight=1)
+            label.grid(row=0, column=0, sticky='w', padx=(0, 8))
+            def layout(event):
+                controls = (label, self.menu, connect, refresh) + ((channel,) if channel else ())
+                compact = event.width < sum(control.winfo_reqwidth() + 8 for control in controls)
+                self.menu.grid(row=0, column=1, columnspan=4 if compact else 1,
+                               sticky='ew', padx=(0, 0 if compact else 8))
+                connect.grid(row=int(compact), column=0 if compact else 2, sticky='w',
+                             padx=(0, 8), pady=(4 if compact else 0, 0))
+                refresh.grid(row=int(compact), column=1 if compact else 3, sticky='w',
+                             pady=(4 if compact else 0, 0))
+                if channel:
+                    channel.grid(row=2 if compact else 0, column=0 if compact else 4,
+                                 columnspan=5 if compact else 1, sticky='w',
+                                 padx=(0 if compact else 8, 0))
+
+            row.bind('<Configure>', layout, add='+')
+        else:
+            label.pack(side='left', padx=(0, 8))
+            self.menu.pack(side='left', fill='x', expand=True, padx=(0, 8))
+            connect.pack(side='left', padx=(0, 8))
+            refresh.pack(side='left')
+            if channel:
+                channel.pack(side='left', padx=(8, 0))
         self.status = desktop.label(desktop.server_toolbar, '', 10, color=MUTED, bg=PANEL)
         self.status.bind('<Configure>', lambda event: self.status.configure(wraplength=max(event.width, 1)))
         self.render({})
@@ -3518,20 +3604,20 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     self.current_panel = name
                     self.lobby_panel.pack_forget()
                     panel = self.pug_panel.panel if name == 'pug' else self.pug_panel.stats_panel
-                    panel.pack(side='left', fill='both', expand=True, padx=32, pady=24)
+                    self.pack_page(panel, pady=24)
                     self.pug_panel.open(name)
                     return
             if name == 'armor' and self.armor_panel is not None:
                 self.current_panel = 'armor'
                 self.lobby_panel.pack_forget()
-                self.armor_panel.panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
+                self.pack_page(self.armor_panel.panel)
                 self.armor_panel.open()
                 return
             if self.public_panel is not None:
                 if name == 'public' or (lobby.public_only and name != 'maps'):
                     self.current_panel = 'public'
                     self.lobby_panel.pack_forget()
-                    self.public_panel.panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
+                    self.pack_page(self.public_panel.panel)
                     return
             super().show_panel(name)
 
@@ -3548,6 +3634,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             window = self.settings_window
             if window is previous or not lobby.proximity_supported:
                 return
+            window = getattr(window, '_phoenix_game_settings', window)
             from desktop_launcher import BG, MUTED, TEXT
             self.label(window, 'Proximity voice', 16, True).pack(anchor='w', pady=(14, 4))
             row = tk.Frame(window, bg=BG)
