@@ -61,6 +61,41 @@ class DesktopTest(unittest.TestCase):
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
 
+    def test_fullscreen_status_follows_connection_and_preparation_across_pages(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
+        try:
+            app.build_fullscreen_status()
+            app.set_fullscreen_status_width(330)
+            app.show_fullscreen_scene()
+            app.set_live_server('GameServer01 (test)')
+            app.set_live_ping(42)
+            app.visible_map_progress = (2, 7)
+            app.preparation.set('Preparing game files…')
+            app.show_release_progress('Updating client…')
+            app.refresh_fullscreen_status()
+            self.assertEqual(root.pack_slaves(), [app.fullscreen_status])
+            self.assertIn('42 ms lobby ping', app.fullscreen_server.cget('text'))
+            for message in ('2 / 7 files', 'Preparing game files…', 'Updating client…'):
+                self.assertIn(message, app.fullscreen_activity.cget('text'))
+            self.assertEqual(float(app.fullscreen_progress.cget('value')), 2)
+            app.info_panel('connection_window', 'About')
+            self.assertIn(app.fullscreen_status, root.pack_slaves())
+            app.update_server_indicator(connected=False)
+            app.visible_map_progress = None
+            app.preparation.set('')
+            app.show_release_progress('')
+            app.status.set('Free up space on the game workspace.')
+            app.refresh_fullscreen_status()
+            self.assertIn('Connection interrupted', app.fullscreen_server.cget('text'))
+            self.assertEqual(app.fullscreen_activity.cget('text'), 'Free up space on the game workspace.')
+            self.assertFalse(app.fullscreen_progress.winfo_manager())
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_play_shows_live_match_server_ping_and_roster_next_to_lobby_form(self):
         with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
             root = tk.Tk()

@@ -16,11 +16,12 @@ class RankedLauncherTests(unittest.TestCase):
         self.addCleanup(root.destroy)
         root.withdraw()
         navigated, requests = [], []
-        desktop = SimpleNamespace(root=root, closing=False, current_panel='pug', game_status='idle',
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
                                   show_panel=navigated.append)
         desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         panel = RankedPugPanel(tk, desktop, SimpleNamespace(map_label=lambda key: key))
         panel.action = lambda action, **params: requests.append((action, params))
@@ -56,11 +57,12 @@ class RankedLauncherTests(unittest.TestCase):
         root = tk.Tk()
         self.addCleanup(root.destroy)
         root.withdraw()
-        desktop = SimpleNamespace(root=root, closing=False, current_panel='pug', game_status='idle',
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
                                   show_panel=lambda _: None, player_name_for_action=lambda: 'Linked Player')
         desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         requests = []
         lobby = SimpleNamespace(pug_discord_supported=True, map_label=lambda key: key,
