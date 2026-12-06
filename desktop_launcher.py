@@ -1469,7 +1469,7 @@ class Desktop:
 
     def button(self,parent,text,command,primary=True):
         sidebar = parent is getattr(self, 'sidebar', None)
-        if self.embedded:
+        if getattr(self, 'embedded', False):
             return tk.Button(parent, text=text, command=command, bg=ACCENT if primary else '#263e52',
                              fg=BG if primary else '#fff1dd', activebackground='#6ff0d4', activeforeground=BG,
                              disabledforeground='#ac9b87' if not primary else '#65513a',

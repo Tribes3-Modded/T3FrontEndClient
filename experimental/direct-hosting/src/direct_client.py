@@ -1350,7 +1350,10 @@ class ArmorPanel:
         self.status = tk.StringVar()
         self.caption = tk.StringVar()
         self.panel = tk.Frame(desktop.root, bg=BG)
-        desktop.panel_heading(self.panel, 'Armor')
+        if self.native_view:
+            desktop.panel_heading(self.panel, 'Armor')
+        else:
+            desktop.label(self.panel, 'Armor', 27, True).pack(anchor='w')
         self.sections = ttk.Notebook(self.panel)
         self.sections.pack(fill='both', expand=not self.native_view, pady=(0 if self.native_view else 8, 0))
         self.suits_panel = suits = tk.Frame(self.sections, bg=BG)
