@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-05
+- Updated: 2026-12-06
 - Target: not set
 - Repos: client, backend
 
@@ -19,6 +19,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #39 Bug (still present): saved sound levels not applied on join; sounds play at max until Settings is opened
 - [ ] #85 Per-map music hook: play the track named in the map's music field
 - [ ] #273 Map list: show map author credit on hover
+- [ ] #279 Maps list: friendly names with game, source version and version columns
 - [ ] #86 Splash sounds by armor, speed and exit, plus lava (client side of backend #60)
 - [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
@@ -68,3 +69,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-05: Map credits (#273): Starter shows each map's credit on hover in the Maps panel and under the lobby map chooser (capabilities mapInfo), and a Details view with the full map-info.json from the host's map-info request; shared map_info.py added. Unit tests only, on dev/aoakeley; not run against a host serving mapInfo.
 - 2026-12-05: Map credits (#273): approved statement now opens CREDITS.md and the Starter's About page, with links to CREDITS.md and the map-credit issue form; author credits cleaned (edited-by form, no dates or e-mail addresses). Unit tests only, uncommitted on dev/aoakeley.
 - 2026-12-05: Refs #273: add a searchable Map makers directory under About using all 667 bundled community map records and the current server's validated map credits. Original author and editor names are preserved, and unknown authors remain labeled. Verified classic and fullscreen About behavior, search, credit display, and versioned package inventory locally. Dev release and player verification are pending.
+- 2026-12-06: Maps list (#279): the Starter's Maps panel shows friendly name, game, source version and listing version columns, sortable, with a search box that matches the friendly name or the raw id. It reads the host's new capabilities mapListing (name, game, source_version, store version; mapListingVersion 1), falling back to the id without its author key, game tag and version suffix. Unit and Tk tests only, uncommitted on dev/aoakeley; not run against a host serving mapListing.

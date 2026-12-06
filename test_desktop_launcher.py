@@ -368,6 +368,46 @@ class DesktopTest(unittest.TestCase):
                         app.close()
                         app.close_worker.join(timeout=1)
 
+    def test_maps_table_shows_friendly_columns_sorts_and_searches(self):
+        sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+        sync.refresh_map_index.side_effect = lambda: []
+        sync.local_maps.side_effect = lambda index, *, on_row: []
+        def row(ident, tag):
+            return {'id': ident, 'label': ident, 'gameTag': tag, 'bytes': 1048576, 'contentHash': 'a' * 64,
+                    'manifestHash': 'b' * 64, 'state': 'Not downloaded', 'removable': False}
+        rows = [row('DMW_TWLKatabatic_T2', 'T2'), row('DMW_DangerousCrossing_TA', 'TA'), row('Raindance', 'T1')]
+        listing = {'DMW_TWLKatabatic_T2': {'name': 'Katabatic', 'game': 'T2', 'source_version': 'TWL',
+                                           'version': '2026.12.06.003'},
+                   'DMW_DangerousCrossing_TA': {'name': 'Dangerous Crossing', 'game': 'TA',
+                                                'source_version': 'Parting Gifts 2016', 'version': '2026.12.05.001'}}
+        root = tk.Tk(); root.withdraw()
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {'mapFileSync': 2, 'mapSessionSync': 3, 'matchStartEnabled': True,
+                                      'mapListing': listing, 'mapListingVersion': 1}
+        app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync)
+        try:
+            deadline = time.monotonic() + 3
+            while app.busy and time.monotonic() < deadline:
+                root.update(); time.sleep(.01)
+            app.show_panel('maps')
+            app.render_map_rows(rows)
+            table = app.maps_table
+            self.assertEqual(table.item('DMW_TWLKatabatic_T2', 'values')[:4],
+                             ('Katabatic', 'T2', 'TWL', '2026.12.06.003'))
+            self.assertEqual(table.item('Raindance', 'values')[:4], ('Raindance', 'T1', '', 'bbbbbbbb'))
+            self.assertEqual(table.get_children(), ('DMW_DangerousCrossing_TA', 'DMW_TWLKatabatic_T2', 'Raindance'))
+            app.sort_maps('version'); app.sort_maps('version')  # newest listing first
+            self.assertEqual(table.get_children()[:2], ('DMW_TWLKatabatic_T2', 'DMW_DangerousCrossing_TA'))
+            app.map_search.set('kata')
+            self.assertEqual(table.get_children(), ('DMW_TWLKatabatic_T2',))
+            app.map_search.set('dmw_dangerous')  # the raw id still finds it
+            self.assertEqual(table.get_children(), ('DMW_DangerousCrossing_TA',))
+            app.map_search.set('')
+            self.assertEqual(len(table.get_children()), 3)
+        finally:
+            app.close()
+            app.close_worker.join(timeout=1)
+
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
         metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
