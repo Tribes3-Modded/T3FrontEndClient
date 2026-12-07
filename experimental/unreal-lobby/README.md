@@ -4,6 +4,28 @@ This experimental source overlay contains the in-engine Phoenix lobby UI, the na
 
 The packaged Windows menu hosts the live Play, Maps, Public CTF, Ranked, Stats, Armor, Weapons, About, and Settings panels over the borderless fullscreen Unreal scene. Windows treats the panel surface as owned by the Unreal window, with a single launcher entry on the taskbar. The panels use the existing Starter connection, match, content and preference handling. The standalone Unreal preview supports local CTF and visualization.
 
+## Set up a local authoring workspace
+
+Use Unreal Engine 5.8 on Windows with its C++ toolchain, your own TRIBES 3:
+Rivals install, the local `TribesRecovered` source scaffold, and an uncooked
+UE 5.8 Content export for the lobby. The scaffold supplies the base module,
+targets, plugins, configuration, and generated armory grip references. The
+uncooked export supplies the Rollercoaster level, scene, and retail-derived
+armor and weapon inputs. The game installation provides the retail source
+when preparing these inputs. The authoring export must contain editable
+Unreal packages. The scaffold and the full input-export recipes remain local.
+A clean release build fetches the cooked menu directly.
+
+Run the setup from a current client checkout:
+
+```powershell
+py -3 experimental/unreal-lobby/setup_preview.py --retail <TRIBES3-install> --seed <scaffold> --content <uncooked-Content> --output <new-preview>
+```
+
+The script creates a new Unreal project from those local inputs and applies
+the Git overlay. Keep the scaffold, recovered assets, cooked data, and
+machine-specific settings outside Git.
+
 ## Run an existing preview locally
 
 Use the isolated UE 5.8 Phoenix preview derived from PlayableFidelity-04. Keep a separate copy of the original research project. The preview copy must already have the licensed local game inputs, Rollercoaster level, armor and weapon showcase support, and Phoenix Unreal assets. The screenshots use the viewport at 1440 × 810. This repository carries PNG source art and C++ only. Keep recovered assets, map packages, generated armory references, cooked data, DLLs, player preferences, and native logs in your local workspace.
@@ -25,7 +47,53 @@ Check the panel layout on compact, standard, ultrawide, and high-DPI viewports. 
 
 ## Package as the Windows Dev Starter opening screen
 
-Build the versioned Windows test release with a verified portable playtest ZIP and its SHA-256. Pass `--unreal-menu-archive <zip> --unreal-menu-sha256 <sha256>` to `tools/build_client_release.py`. For the paired release orchestrator, set `PHOENIX_STARTER_UNREAL_ARCHIVE` and `PHOENIX_STARTER_UNREAL_SHA256` in the test build environment. The Windows Dev build requires both inputs and checks the archive against the reviewed DEV_UNREAL_MENU_SHA256 value in tools/build_client_release.py. When the native menu is intentionally updated, verify the staged Windows menu and update that pin in the same PR. When the menu has not changed, a test release can instead reuse it from an earlier test release with `--unreal-menu-from-release <tag>` (or `PHOENIX_STARTER_UNREAL_FROM_RELEASE`). The builder checks that release like a player's install: its GitHub `starter-install.json` pins the client manifest, the manifest pins every file, and its `SOURCE-INFO.json` must record the same pinned menu archive. It then takes only the `Menu/` files from the content store, about 1.1 GB for the current menu. The new release records the source tag and that manifest's SHA-256 under `unreal_menu_from_release`. The builder copies the cooked `Menu/` tree, records its archive hash in release provenance, and supplies the current Dev Starter files and server list.
+The Windows Dev builder downloads the ZIP selected by `DEV_UNREAL_MENU_TAG`
+and `DEV_UNREAL_MENU_ASSET` in `tools/build_client_release.py`. It checks
+`DEV_UNREAL_MENU_SHA256` before opening the archive. The paired release tool
+can build Dev with no local menu ZIP or menu environment variables. The
+release records the archive hash, source tag, and asset filename.
+
+Local qualification can still use `--unreal-menu-archive <zip>` with
+`--unreal-menu-sha256 <sha256>`. The ZIP must match the reviewed pin. The
+`--unreal-menu-from-release <tag>` option can reuse the verified Menu files
+from a previous Dev installer whose provenance records the same pin.
+
+### Cook and publish a menu update
+
+1. Provision the preview, author the scene and armor assets as described
+   below, and reimport the Git theme PNGs if they changed. Use a verified
+   source scaffold with PAK output enabled and IoStore disabled.
+2. Cook the default Rollercoaster level in Windows Development. The helper
+   takes the shared native resource gate and saves the cook output and logs
+   outside Git.
+
+   ```powershell
+   py -3 experimental/unreal-lobby/cook_menu.py cook --engine <UE-5.8> --project <preview>/TribesRecovered.uproject --output <new-cook>
+   ```
+
+3. Use the staged Windows folder printed by the cook command.
+   Use the same cooked shared armor packages and catalog you verified below.
+   Repeat `--extra-pak` for each extra scene or armor shard that the main
+   staged PAK does not carry. Each shipped file must be at most 512 MiB.
+
+   ```powershell
+   py -3 experimental/unreal-lobby/cook_menu.py package --stage <cook>/Windows --output <new-menu.zip> --armor-catalog <Phoenix-Cooked-Armor.json> --extra-pak <armor-shard.pak>
+   Get-FileHash -Algorithm SHA256 -LiteralPath <new-menu.zip>
+   ```
+
+4. Test the packaged menu in a disposable Dev Starter install, including
+   Home, the Armor and Weapons previews, Play handoff, and Exit. Use a unique
+   asset filename on an existing Dev prerelease. Keep the previous archive
+   available for builds that still pin it.
+
+   ```powershell
+   gh release upload <test-prerelease-tag> <new-menu.zip> --repo Tribes3-Modded/T3FrontEndClient
+   ```
+
+5. In the same menu-change PR, update `DEV_UNREAL_MENU_TAG`,
+   `DEV_UNREAL_MENU_ASSET`, and `DEV_UNREAL_MENU_SHA256` with the published
+   asset. Build a new Windows Dev package with no local menu override and
+   verify that its `SOURCE-INFO.json` identifies the new asset and hash.
 
 The archive must include a menu that supports the in-window panels. The launcher reports a startup error if the cooked menu and Starter disagree. Use `Start Phoenix Rising.bat --classic` when you explicitly need the standalone desktop window.
 
