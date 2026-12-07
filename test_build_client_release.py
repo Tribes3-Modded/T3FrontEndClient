@@ -355,7 +355,16 @@ else:
             for name in old.namelist():
                 new.writestr(bcr.RELEASE_OPENER if name == bcr.OPENER else name, old.read(name))
         self.sha = bcr.file_sha256(self.base)
-        self.build()
+        read = zipfile.ZipFile.read
+
+        def read_retained(archive, entry, *args):
+            name = entry if isinstance(entry, str) else entry.filename
+            self.assertNotEqual(name, 'Client Files/Menu/retired.dll')
+            return read(archive, entry, *args)
+
+        with patch.object(zipfile.ZipFile, 'read', read_retained):
+            report = self.build()
+        self.assertGreaterEqual(report['dropped'], 3)
         with zipfile.ZipFile(self.top / 'out' / bcr.ARCHIVE['test']) as archive:
             self.assertNotIn('Client Files/Menu/retired.dll', archive.namelist())
             self.assertNotIn('Client Files/phoenix_unreal_start.py', archive.namelist())

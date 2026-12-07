@@ -126,27 +126,38 @@ def safe(name):
     return name
 
 
+def include_base_client_file(name):
+    path = PurePosixPath(name)
+    return (not name.casefold().startswith(EXCLUDED) and name.casefold() not in MENU_ONLY
+            and path.name not in SECRETS and not any(part.startswith('.') for part in path.parts))
+
+
 def read_base(path, expected_sha):
-    """The base archive as ({top-level name: bytes}, {Client Files path: bytes}), checked by SHA-256."""
-    raw = Path(path).read_bytes()
-    if sha256(raw) != expected_sha:
-        raise ReleaseError('The base archive does not match its pinned SHA-256.')
-    top, client, seen = {}, {}, set()
-    with zipfile.ZipFile(Path(path)) as bundle:
-        for member in bundle.infolist():
-            if member.is_dir():
-                continue
-            name = safe(member.filename)
-            if name.casefold() in seen:
-                raise ReleaseError(f'Duplicate path in the base archive: {name}')
-            seen.add(name.casefold())
-            if name.startswith(CLIENT):
-                client[name[len(CLIENT):]] = bundle.read(member)
-            else:
-                top[name] = bundle.read(member)
+    """Verify the archive and inflate only payloads the release can retain."""
+    top, client, seen, dropped = {}, {}, set(), 0
+    with Path(path).open('rb') as source:
+        if hashlib.file_digest(source, 'sha256').hexdigest() != expected_sha:
+            raise ReleaseError('The base archive does not match its pinned SHA-256.')
+        source.seek(0)
+        with zipfile.ZipFile(source) as bundle:
+            for member in bundle.infolist():
+                if member.is_dir():
+                    continue
+                name = safe(member.filename)
+                if name.casefold() in seen:
+                    raise ReleaseError(f'Duplicate path in the base archive: {name}')
+                seen.add(name.casefold())
+                if name.startswith(CLIENT):
+                    client_name = name[len(CLIENT):]
+                    if include_base_client_file(client_name):
+                        client[client_name] = bundle.read(member)
+                    else:
+                        dropped += 1
+                else:
+                    top[name] = bundle.read(member)
     if not {OPENER, RELEASE_OPENER}.intersection(top) or not {'package-manifest.json', 'python/pythonw.exe'} <= client.keys():
         raise ReleaseError('The base must be a Windows Direct Starter with a launch BAT and Client Files/ with Python.')
-    return top, client
+    return top, client, dropped
 
 
 def file_sha256(path):
@@ -312,14 +323,13 @@ def server_group_list(repo, sha, channel, *, branch_check=True):
     return raw
 
 
-def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group, *, unreal_menu=None):
+def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group, *, unreal_menu=None,
+            dropped_from_base=0):
     """{Client Files path: bytes} for the release, and a report of where each file came from."""
     tag = release_tag(channel, version)
-    files = {name: raw for name, raw in base_client.items()
-             if not name.casefold().startswith(EXCLUDED) and name.casefold() not in MENU_ONLY
-             and PurePosixPath(name).name not in SECRETS
-             and not any(part.startswith('.') for part in PurePosixPath(name).parts)}
-    report = {'dropped': len(base_client) - len(files), 'added': sum(name not in files for name in RELEASE_FILES)}
+    files = {name: raw for name, raw in base_client.items() if include_base_client_file(name)}
+    report = {'dropped': dropped_from_base + len(base_client) - len(files),
+              'added': sum(name not in files for name in RELEASE_FILES)}
     for name in sorted(UPDATE_CHANNELS[DIRECT_CHANNEL][1]):
         if name in files:
             files[name] = source_payload(ROOT, name)
@@ -410,8 +420,9 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     output = Path(output)
     if output.exists():
         raise FileExistsError(f'Release output already exists: {output}')
-    top, client = read_base(base, base_sha)
-    files, report = compose(top, client, channel, version, source_sha, base_sha, server_group, unreal_menu=unreal_menu)
+    top, client, dropped = read_base(base, base_sha)
+    files, report = compose(top, client, channel, version, source_sha, base_sha, server_group,
+                            unreal_menu=unreal_menu, dropped_from_base=dropped)
     output.mkdir(parents=True, exist_ok=False)
     tree = output / 'client'
     for name, raw in files.items():
