@@ -27,6 +27,7 @@ from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
                                minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
 from community_maps import BY_ID, declared_definitions, valid_id
+from store_address import fallback_open
 from verified_file_cache import MAX_MERGED_HOST_FILES, digest
 try:
     import store_transfer
@@ -270,7 +271,7 @@ class MapSync:
         self.store_misses = 0
         self.compressed = [0, 0]  # hits, misses
         self.store_lock = threading.Lock()
-        self.store_open = store_opener()
+        self.store_open = fallback_open(store_opener())  # custom domain first, then r2.dev (#277)
         self.pack_store = None
         self.pack_opener = None
 

@@ -439,7 +439,15 @@ def github_record(tag):
 
 
 def store_fetch(url, limit):
-    return _get(url, limit, github=False)
+    """Read the store through its cached custom domain, then r2.dev if that fails (T3BackEndServer#277)."""
+    from store_address import candidates
+    addresses = candidates(url)
+    for address in addresses[:-1]:
+        try:
+            return _get(address, limit, github=False)
+        except (OSError, InstallError):
+            pass
+    return _get(addresses[-1], limit, github=False)
 
 
 STABLE = 'stable'

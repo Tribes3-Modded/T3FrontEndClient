@@ -23,7 +23,8 @@ ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Linux.run', 'test': 'Phoenix-Rising
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 LINUX_MODULES = ('linux_launcher.py', 'linux_bootstrap.pyw', 'ubuntu_startup.py',
                  'ubuntu_starter.py', 'ubuntu_join_worker.py', 'linux_release.py',
-                 'desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py')
+                 'desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py',
+                 'store_address.py')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 
 

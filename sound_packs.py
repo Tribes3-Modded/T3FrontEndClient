@@ -171,7 +171,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def default_opener():
-    return urllib.request.build_opener(_NoRedirect).open
+    from store_address import fallback_open
+    return fallback_open(urllib.request.build_opener(_NoRedirect).open)  # custom domain, then r2.dev (#277)
 
 
 class SoundPackCache:
