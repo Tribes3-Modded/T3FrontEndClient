@@ -2815,10 +2815,13 @@ class RegionalServerPicker:
         self.selected = selected  # The current regional (id, label) or None for the coordinator.
         self.profile = profile if profile is not None else starter_profile()
         self.choices, self.loading = [], False
+        self.directory_rows = None
+        self.rejected_hosts = set()
         desktop.server_display.pack_forget()
         row = desktop.server_picker_slot
         label = desktop.label(row, 'Server', 11, True, bg=PANEL)
         self.menu = ttk.Combobox(row, state='readonly', width=13)
+        self.menu.bind('<<ComboboxSelected>>', lambda _event: self.update_selection_status())
         connect = desktop.button(row, 'Connect', self.connect, False)
         refresh = desktop.button(row, 'Refresh servers', self.refresh, False)
         try:  # #154: which servers this Starter lists, for example "Beta: test servers"
@@ -2854,7 +2857,7 @@ class RegionalServerPicker:
                 channel.pack(side='left', padx=(8, 0))
         self.status = desktop.label(desktop.server_toolbar, '', 10, color=MUTED, bg=PANEL)
         self.status.bind('<Configure>', lambda event: self.status.configure(wraplength=max(event.width, 1)))
-        self.render({})
+        self.render(None)
         row.bind('<Map>', lambda event: self.refresh() if event.widget is row else None)
 
     def show_notice(self, notice):
@@ -2866,40 +2869,56 @@ class RegionalServerPicker:
 
     def render(self, rows):
         index = self.menu.current()
-        choice = self.choices[index][0] if index >= 0 else None
+        choice = self.choices[index][0] if 0 <= index < len(self.choices) else None
+        self.directory_rows = rows
         versioned = (ROOT/'RELEASE.json').is_file()
         primary = (None, 'Default server', None)
         endpoints = []
-        for ident, (name, region, endpoint, enrolled) in rows.items():
+        if rows is not None:
+            self.rejected_hosts.intersection_update(ident for ident, row in rows.items() if row[3])
+        for ident, (name, region, endpoint, enrolled) in (rows or {}).items():
+            if not enrolled or ident in self.rejected_hosts:
+                continue
             label = f'{name} ({region})'
             if (endpoint['hostname'].lower(), endpoint['https_port']) == (self.coordinator.hostname, self.coordinator.port):
                 primary = (ident, label, endpoint) if versioned else (None, label, None)
-            elif enrolled:
+            else:
                 endpoints.append((ident, label, endpoint))
         choices = sorted(endpoints, key=lambda item: (item[1].casefold(), item[0]))
-        if not versioned or primary[0] is not None or self.selected is None:
+        if not versioned or primary[0] is not None:
             choices.insert(0, primary)
-        current = self.selected[0] if self.selected else choices[0][0]
-        if self.selected and not any(ident == current for ident, _, _ in choices):
-            listed_id = None
-            if versioned:
-                lobby = self.desktop.lobby
-                listed_id = next((ident for ident, _, endpoint in choices if endpoint and
-                                  (endpoint['hostname'].lower(), endpoint['https_port']) ==
-                                  (lobby.hostname, lobby.port)), None)
-            if listed_id is None:
-                choices.append((*self.selected, None))
-            else:
-                current = listed_id
+        current = self.selected[0] if self.selected else primary[0]
+        if versioned and self.selected and not any(ident == current for ident, _, _ in choices):
+            lobby = self.desktop.lobby
+            current = next((ident for ident, _, endpoint in choices
+                            if (endpoint['hostname'].lower(), endpoint['https_port']) ==
+                            (lobby.hostname, lobby.port)), current)
         self.choices, self.connected_id = choices, current
         labels = [label for _, label, _ in choices]
         self.menu['values'] = [f'{label} · {endpoint["hostname"]}:{endpoint["https_port"]}'
                                if endpoint and labels.count(label) > 1 else label
                                for _, label, endpoint in choices]
         indices = {ident: i for i, (ident, _, _) in enumerate(choices)}
-        self.menu.current(indices.get(choice, indices[current]) if index >= 0 else indices[current])
-        if hasattr(self, 'desktop') and hasattr(self.desktop, 'set_live_server'):
-            self.desktop.set_live_server(choices[indices[current]][1])
+        selected_index = indices.get(choice, indices.get(current)) if index >= 0 else indices.get(current)
+        if selected_index is None:
+            self.menu.set('')
+        else:
+            self.menu.current(selected_index)
+        label = self.selected[1] if self.selected else primary[1]
+        if current in indices:
+            label = choices[indices[current]][1]
+        self.desktop.set_live_server(label)
+        self.update_selection_status()
+
+    def update_selection_status(self):
+        index = self.menu.current()
+        if 0 <= index < len(self.choices) and self.choices[index][0] != self.connected_id:
+            status = 'Not connected to the selected server.'
+        elif self.directory_rows is not None and all(ident != self.connected_id for ident, _, _ in self.choices):
+            status = 'Current host is no longer enrolled. Select another server.'
+        else:
+            status = ''
+        self.desktop.set_server_selection_status(status)
 
     def refresh(self):
         if self.loading or self.desktop.closing:
@@ -2907,7 +2926,7 @@ class RegionalServerPicker:
         self.loading = True
         def worker():
             # T3BackEndServer#205: the server group list first; the coordinator only adds what it still lists.
-            rows, notice = {}, ''
+            rows, notice = None, ''
             release = None
             try:
                 import group_connect
@@ -2917,16 +2936,15 @@ class RegionalServerPicker:
                 servers = group_connect.load_group(ROOT, self.profile, channel=channel)
                 if release is not None:  # a versioned release lists only its own environment's servers
                     servers = group_connect.channel_servers(servers, channel)
-                rows.update(group_connect.server_rows(servers))
+                rows = group_connect.server_rows(servers)
             except (OSError, ValueError) as exc:
                 notice = str(exc)
             try:
                 if release is None:  # the coordinator's listing has no environments: older builds only
-                    for ident, row in regional_servers(self.coordinator).items():
-                        rows.setdefault(ident, row)
+                    legacy = regional_servers(self.coordinator)
+                    rows = legacy if rows is None else {**legacy, **rows}
             except CommunityError as exc:
                 notice = notice or ('' if rows else str(exc))
-            rows = rows or None
             def finished():
                 self.loading = False
                 if rows is not None:
@@ -2948,7 +2966,7 @@ class RegionalServerPicker:
 
     def connect(self):
         index = self.menu.current()
-        if index < 0:
+        if not 0 <= index < len(self.choices):
             return
         ident, label, endpoint = self.choices[index]
         if ident == self.connected_id:
@@ -2985,7 +3003,12 @@ class RegionalServerPicker:
         def ready(result):
             connection, caps, error = result
             if error:
+                if error == 'This host is no longer enrolled.' and self.directory_rows is not None:
+                    self.rejected_hosts.add(ident)
+                    self.render(self.directory_rows)
                 self.show_notice(error)
+            elif all((server_id, target) != (ident, endpoint) for server_id, _, target in self.choices):
+                self.show_notice('This host is no longer enrolled.')
             elif self.available():
                 self.switch_capabilities = caps
                 self.on_switch(connection, (ident, label) if ident else None)

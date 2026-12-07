@@ -674,6 +674,7 @@ class Desktop:
         self.live_targets = {}
         self.live_ping_ms = None
         self.server_online = None
+        self.server_selection_status = ''
         self.connected_server_name = tk.StringVar(value=getattr(lobby, 'hostname', 'Community server'))
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
@@ -3873,14 +3874,19 @@ class Desktop:
             if self.live_list.exists(match_id):
                 self.live_list.set(match_id, 'server', label)
 
+    def set_server_selection_status(self, status):
+        self.server_selection_status = status
+        self.update_server_indicator()
+
     def update_server_indicator(self, *, connected=None):
         if connected is not None:
             self.server_online = connected
         online = self.capabilities_loaded if self.server_online is None else self.server_online
         ping = self.live_ping_ms
-        self.server_connection_text.set(
+        connection_status = (
             ('Connected · ' + (f'{ping} ms lobby ping' if ping is not None else 'Ping unavailable'))
             if online else 'Connection interrupted' if self.server_online is False else 'Connecting…')
+        self.server_connection_text.set(self.server_selection_status or connection_status)
 
     def set_live_ping(self, ping):
         self.live_ping_ms = ping if type(ping) is int and ping >= 0 else None

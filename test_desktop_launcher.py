@@ -137,6 +137,12 @@ class DesktopTest(unittest.TestCase):
                 lobby.lobby_ping_ms.assert_called_once_with()
                 self.assertEqual(app.live_list.set(match_id, 'ping'), '67 ms')
                 self.assertEqual(app.server_connection_text.get(), 'Connected · 67 ms lobby ping')
+                app.set_server_selection_status('Current host is no longer enrolled. Select another server.')
+                app.set_live_ping(23)
+                self.assertEqual(app.server_connection_text.get(),
+                                 'Current host is no longer enrolled. Select another server.')
+                app.set_server_selection_status('')
+                self.assertEqual(app.server_connection_text.get(), 'Connected · 23 ms lobby ping')
                 self.assertEqual(app.live_roster_table.item(app.live_roster_table.get_children()[0], 'values'),
                                  ('One', 'Two'))
                 self.assertTrue(app.lobby_create_button.winfo_ismapped())
