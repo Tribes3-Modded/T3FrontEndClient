@@ -20,8 +20,12 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
 
 How it is enforced:
-- **T3FrontEndClient and Tribes3MapTool** (public): GitHub rulesets with no bypass. "Protect main and production" requires a pull request with one code-owner approval from `T3-Mod-Admins` by someone other than the last pusher. "Protect test" requires a pull request with no approval.
-- **T3BackEndServer, T3DevKit and T3ServerGroup** (private on the free plan, where GitHub cannot enforce rulesets): `tools/agent_commit_guard.py` blocks agent commits on, and pushes to, the three shared branches. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
+- **All five repositories:** GitHub rulesets with no bypass. The private three have them too since Dec 7, when the organization moved to a paid GitHub plan.
+  - "Protect main and production" requires a pull request with one approval from `T3-Mod-Admins` by someone other than the last pusher. In T3DevKit it requires a pull request with no approval, because an admin may approve and merge their own there (GitHub never lets an author approve their own pull request).
+  - "Protect test" requires a pull request with no approval.
+  - "Keep every branch" and "Keep developer branches" block branch deletion.
+  - If GitHub rejects a push, merge or deletion, stop and report it. Never use an admin override or change a ruleset to get past one.
+- **T3BackEndServer, T3DevKit and T3ServerGroup** also run `tools/agent_commit_guard.py`, which blocks agent commits on, and pushes to, the three shared branches before they reach GitHub. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
 - **Everyone else**, including people and agents in tools without hooks (Codex, Copilot), follows the same rules by instruction.
 
 ## Rollout
@@ -66,8 +70,8 @@ The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch 
 2. **Work on your developer branch.** Don't create issue, feature, chore or maintenance branches, and don't stack PRs. A developer branch carries one review scope at a time. Before reusing it, check that its previous PR reached `test`, then fast-forward or merge current `test` into it.
 3. **Never delete a branch.** Don't use `git push --delete` or `-d`, `git push <remote> :<branch>`, `gh pr merge --delete-branch` or `-d`, a GitHub API ref delete, or the web UI's delete button.
    - **Merged PRs:** GitHub's "Automatically delete head branches" is off in all five repositories.
-   - **Public repositories:** T3FrontEndClient and Tribes3MapTool have a "Keep every branch" ruleset (no deletion, no bypass).
-   - **Private repositories:** in T3BackEndServer, T3DevKit and T3ServerGroup, `tools/agent_commit_guard.py` blocks those commands for agents. People follow the rule by hand.
+   - **All five repositories:** a "Keep every branch" ruleset (no deletion, no bypass).
+   - **T3BackEndServer, T3DevKit and T3ServerGroup:** `tools/agent_commit_guard.py` also blocks those commands for agents before they reach GitHub.
 4. **Any other branch is an accident to account for, not to remove.** Report it on T3BackEndServer#177 or the related issue with:
    - its name and latest tip;
    - its author;
