@@ -97,7 +97,7 @@ from a previous Dev installer whose provenance records the same pin.
 
 The archive must include a menu that supports the in-window panels. The launcher reports a startup error if the cooked menu and Starter disagree. Use `Start Phoenix Rising.bat --classic` when you explicitly need the standalone desktop window.
 
-Run `author_scene_materials.py` through the Unreal Python commandlet in the isolated UE 5.8 project to author the two materials under `/Game/Phoenix/Scene`. Cook that directory for Windows SM5. The menu swaps the Rollercoaster dune and oasis meshes to these materials when it opens. The game map assets keep their original materials.
+Run `author_scene_materials.py` through the Unreal Python commandlet in the isolated UE 5.8 project. Cook all three materials under `/Game/Phoenix/Scene` for Windows SM5. The lobby applies animated water to the oasis and layers translucent blowing sand over the dune surface.
 
 ## Cook the armor catalog
 

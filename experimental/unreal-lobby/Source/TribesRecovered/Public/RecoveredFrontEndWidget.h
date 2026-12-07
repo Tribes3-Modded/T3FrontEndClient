@@ -23,6 +23,7 @@ public:
     bool DispatchStartupActionForTest(const FString& Action, const FString& Address);
     bool IsArmoryPage() const { return ActivePage == 1; }
     void SetInspectionMode(bool bInspecting);
+    void SetShowcaseCaptionScale(float Scale);
     void RefreshShowcaseStatus();
 protected:
     virtual void NativeOnInitialized() override;

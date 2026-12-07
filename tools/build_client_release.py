@@ -61,10 +61,10 @@ FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
 EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/')
 MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py'}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
-# Verified Windows Unreal menu bundle used in test-v2026.12.06.004.
-DEV_UNREAL_MENU_SHA256 = '43ebea9903812e4d357ee584f695da9d2a73e456cdb3d50f00af79545158b382'
-DEV_UNREAL_MENU_TAG = 'test-v2026.12.06.004'
-DEV_UNREAL_MENU_ASSET = 'Phoenix-Fullscreen-Dev-Unreal-Windows.zip'
+# Immutable cooked menu input for the Windows Dev Starter.
+DEV_UNREAL_MENU_SHA256 = '5c892010268a145cb9726b187b578caef8f87bc823ae10e9b3755caa5ab36577'
+DEV_UNREAL_MENU_TAG = 'test-v2026.12.07.005'
+DEV_UNREAL_MENU_ASSET = 'Phoenix-Fullscreen-Oasis-Wind-Windows.zip'
 MAX_MENU_ARCHIVE_BYTES = 2 * 1024**3
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
 SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})

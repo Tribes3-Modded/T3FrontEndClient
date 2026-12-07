@@ -5,6 +5,7 @@
 
 class URecoveredFrontEndWidget;
 class UAudioComponent;
+class ACameraActor;
 class ARecoveredCTFCharacter;
 class UProceduralMeshComponent;
 class UPrimitiveComponent;
@@ -20,10 +21,12 @@ public:
     FString GetShowcaseName(int32 ArmorClass) const;
     FString GetWeaponShowcaseName(int32 ArmorClass) const;
 private:
+    void UpdateLobbyFraming(APlayerController& Player);
     void SpawnArmorLineup(APlayerController& Player, const FVector& CameraLocation, const FRotator& CameraRotation);
     void RefreshArmorLineup();
     void TickWeaponInspection(float DeltaSeconds);
     UPROPERTY() TObjectPtr<URecoveredFrontEndWidget> ActiveMenu;
+    UPROPERTY() TObjectPtr<ACameraActor> LobbyCamera;
     UPROPERTY() TArray<TObjectPtr<ARecoveredCTFCharacter>> ShowcaseCharacters;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ShowcaseMeshes;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> ShowcaseWeapons;
@@ -37,6 +40,7 @@ private:
     TArray<FVector> RightGrips;
     TArray<FVector> LeftGrips;
     TArray<int32> ArmoryPoses;
+    FIntPoint LobbyViewportSize = FIntPoint::ZeroValue;
     double NextArmorRefresh = 0.;
     FDateTime InspectionRevision = FDateTime::MinValue();
     bool bInspectingWeapon = false;

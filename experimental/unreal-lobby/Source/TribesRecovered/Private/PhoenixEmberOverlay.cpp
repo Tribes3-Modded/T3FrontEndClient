@@ -21,18 +21,24 @@ public:
         for (int32 Index = 0; Index < UE_ARRAY_COUNT(Embers); ++Index)
         {
             FEmber& Ember = Embers[Index];
-            Ember.Origin = FVector2f(Random.FRandRange(-.23f, 1.01f), Random.FRandRange(.24f, 1.22f));
-            Ember.Drift = FVector2f(Random.FRandRange(.12f, .43f), -Random.FRandRange(.14f, .46f));
+            Ember.Origin = FVector2f(Random.FRandRange(-.18f, 1.01f), Random.FRandRange(.32f, 1.14f));
+            Ember.Drift = FVector2f(Random.FRandRange(.21f, .65f), -Random.FRandRange(.10f, .34f));
             Ember.Phase = Random.FRand();
-            Ember.Lifetime = Random.FRandRange(3.2f, 11.5f);
-            Ember.Size = Random.FRandRange(.65f, 2.8f);
-            Ember.Heat = Random.FRandRange(.35f, .92f);
-            if (Index % 11 == 0)
+            Ember.Lifetime = Random.FRandRange(5.2f, 13.5f);
+            Ember.Size = Random.FRandRange(.65f, 1.65f);
+            Ember.Heat = Random.FRandRange(.28f, .66f);
+            if (Index % 5 == 0)
+            {
+                Ember.Size = Random.FRandRange(1.4f, 2.7f);
+                Ember.Heat = Random.FRandRange(.64f, .9f);
+            }
+            if (Index % 13 == 0)
             {
                 Ember.Origin.Y = Random.FRandRange(.61f, 1.12f);
-                Ember.Drift.X = Random.FRandRange(.41f, .69f);
-                Ember.Lifetime = Random.FRandRange(3.2f, 5.1f);
-                Ember.Size = Random.FRandRange(3.f, 4.5f);
+                Ember.Drift.X = Random.FRandRange(.72f, .97f);
+                Ember.Lifetime = Random.FRandRange(3.5f, 5.7f);
+                Ember.Size = Random.FRandRange(2.5f, 3.7f);
+                Ember.Heat = Random.FRandRange(.76f, .93f);
             }
         }
     }
@@ -60,16 +66,17 @@ public:
         {
             const float Age = FMath::Frac(Clock / Ember.Lifetime + Ember.Phase);
             const float Fade = FMath::Min(Age * 7.f, (1.f - Age) * 6.f);
-            const float Phase = Clock * 2.1f + Ember.Phase * 40.f;
+            const float Phase = Clock * 1.85f + Ember.Phase * 40.f;
             const float Flicker = .78f + .22f * FMath::Sin(Phase * 1.6f);
             const float Light = Fade * Ember.Heat * Flicker;
-            const FVector2f Sway(.012f * FMath::Sin(Phase), .006f * FMath::Cos(Phase * .7f));
-            const FVector2f Position = (Ember.Origin + Ember.Drift * Age + Sway) * Extent;
+            const float Gust = .034f * FMath::Sin(Clock * .53f + Ember.Origin.Y * 2.5f);
+            const FVector2f Sway(Gust + .012f * FMath::Sin(Phase), .009f * FMath::Cos(Phase * .7f));
+            // Measure drift against height so an ultrawide panel doesn't stretch the gust.
+            const FVector2f Position = Ember.Origin * Extent + (Ember.Drift * Age + Sway) * Extent.Y;
             if (Position.X < 0.f || Position.X > Extent.X || Position.Y < 0.f || Position.Y > Extent.Y) continue;
 
             const float Size = Ember.Size * (1.f - Age * .32f);
-            const FVector2f Motion = Ember.Drift * Extent;
-            const FVector2f Tail = Position - Motion.GetSafeNormal() * Size * 4.5f;
+            const FVector2f Tail = Position - Ember.Drift.GetSafeNormal() * Size * 4.5f;
             FSlateDrawElement::MakeLines(Draw, Layer, Geometry.ToPaintGeometry(),
                 TArray<FVector2f>{ Tail, Position },
                 TArray<FLinearColor>{ FLinearColor(1.f, .16f, .015f, 0.f), FLinearColor(1.f, .32f, .035f, Light * .85f) },
