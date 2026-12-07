@@ -381,6 +381,7 @@ class DirectClient(CommunityClient):
         self.armor_supported = False
         self.weapon_finishes_supported = False
         self.pug_supported = False
+        self.career_supported = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -416,6 +417,7 @@ class DirectClient(CommunityClient):
         self.armor_supported = caps.get('armorSuits') == 1
         self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
+        self.career_supported = caps.get('careerStats') == 1
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
 
     def armor_suits(self, **data):
@@ -433,6 +435,9 @@ class DirectClient(CommunityClient):
         if update:
             data['finish'] = finish
         return self._request('weapon-finishes', data, use_lobby_token=False)
+
+    def career(self, **data):
+        return self._request('career-stats', data, use_lobby_token=False)
 
     def pug(self, action, **data):
         response = self._request('pug-' + action, data, use_lobby_token=False)
@@ -1990,10 +1995,13 @@ class RankedPugPanel:
         self.board_sort = 'mu'
         self.queue_revision = 0
         self.discord_linked = False
+        self.ranked_supported = getattr(lobby, 'pug_supported', True)
+        self.stats_view = 'career' if getattr(lobby, 'career_supported', False) else 'ranked'
         self.panel = panel = tk.Frame(desktop.root, bg=BG)
         self.stats_panel = stats = tk.Frame(desktop.root, bg=BG)
-        desktop.button(desktop.play_actions, 'Ranked PUG 7v7', lambda: desktop.show_panel('pug'), False).pack(
-            side='left', padx=(6, 0))
+        if self.ranked_supported:
+            desktop.button(desktop.play_actions, 'Ranked PUG 7v7', lambda: desktop.show_panel('pug'), False).pack(
+                side='left', padx=(6, 0))
         desktop.button(desktop.sidebar, 'Stats', lambda: desktop.show_panel('stats'), False).pack(
             fill='x', padx=18, pady=(6, 0))
 
@@ -2038,6 +2046,17 @@ class RankedPugPanel:
             names.pack(fill='both', expand=True, pady=(5, 0))
             self.teams[side] = names
 
+        if getattr(lobby, 'career_supported', False):
+            if self.ranked_supported:
+                views = tk.Frame(stats, bg=BG)
+                views.pack(fill='x', pady=(0, 8))
+                for name, label in (('career', 'Career'), ('ranked', 'Ranked PUG')):
+                    desktop.button(views, label, lambda view=name: self.open_stats_view(view), False).pack(
+                        side='left', padx=(0, 8))
+            self.build_career_view(tk, ttk, stats, BG)
+        self.ranked_stats = stats = tk.Frame(stats, bg=BG)
+        if self.stats_view == 'ranked':
+            self.ranked_stats.pack(fill='both', expand=True)
         desktop.panel_heading(stats, 'Ranked stats', 26)
         search = tk.Frame(stats, bg=BG)
         search.pack(fill='x', pady=(10, 8))
@@ -2106,6 +2125,119 @@ class RankedPugPanel:
         self.render()
         desktop.schedule_ui(150, self.tick)
 
+    def build_career_view(self, tk, ttk, parent, background):
+        self.career_stats = panel = tk.Frame(parent, bg=background)
+        panel.pack(fill='both', expand=True)
+        self.career_offset = 0
+        self.career_message = tk.StringVar()
+        self.career_history_message = tk.StringVar()
+        self.career_opponents = tk.StringVar()
+        self.ui.panel_heading(panel, 'Career stats', 26)
+        controls = tk.Frame(panel, bg=background)
+        controls.pack(fill='x', pady=(8, 6))
+        self.career_back = self.ui.button(controls, 'Previous', lambda: self.load_career(-25), False)
+        self.career_next = self.ui.button(controls, 'Next', lambda: self.load_career(25), False)
+        self.ui.button(controls, 'Refresh', self.load_career, False).pack(side='right')
+        for button in (self.career_back, self.career_next):
+            button.pack(side='left', padx=(0, 8))
+            button.configure(state='disabled')
+        self.career_table = self.career_tree(tk, ttk, panel, background, (
+            ('name', 'Player', 145), ('matches', 'Matches', 66), ('kills', 'Kills', 52),
+            ('deaths', 'Deaths', 59), ('assists', 'Assists', 59), ('captures', 'Caps', 52),
+            ('returns', 'Returns', 64), ('flagGrabs', 'Grabs', 55), ('flagHeldSeconds', 'Flag time', 68),
+        ), expand=True)
+        self.career_table.bind('<<TreeviewSelect>>', self.load_career_history)
+        ttk.Label(panel, textvariable=self.career_message, wraplength=575).pack(anchor='w', pady=(4, 0))
+        ttk.Label(panel, textvariable=self.career_history_message, wraplength=575).pack(anchor='w', pady=(6, 0))
+        ttk.Label(panel, textvariable=self.career_opponents, wraplength=700, justify='left').pack(anchor='w', pady=(2, 0))
+        self.career_history = self.career_tree(tk, ttk, panel, background, (
+            ('map', 'Recent matches', 145), ('region', 'Server region', 100), ('kind', 'Lobby', 85),
+            ('score', 'Score', 65), ('kills', 'Kills', 52), ('deaths', 'Deaths', 58),
+        ), expand=False)
+
+    @staticmethod
+    def career_tree(tk, ttk, parent, background, headings, *, expand):
+        frame = tk.Frame(parent, bg=background)
+        frame.pack(fill='both', expand=expand)
+        tree = ttk.Treeview(frame, columns=[item[0] for item in headings], show='headings',
+                            style='Live.Treeview', selectmode='browse', height=8 if expand else 4)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        tree.grid(row=0, column=0, sticky='nsew')
+        vertical = ttk.Scrollbar(frame, orient='vertical', command=tree.yview)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=tree.xview)
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        for key, title, width in headings:
+            tree.heading(key, text=title)
+            tree.column(key, width=width, minwidth=width, anchor='w' if key in ('name', 'map') else 'center')
+        return tree
+
+    def open_stats_view(self, view):
+        self.stats_view = view
+        self.career_stats.pack_forget()
+        self.ranked_stats.pack_forget()
+        panel = self.career_stats if view == 'career' else self.ranked_stats
+        panel.pack(fill='both', expand=True)
+        self.open('stats')
+
+    def load_career(self, change=0):
+        if 'career' in self.pending:
+            return
+        offset = max(0, self.career_offset + change)
+        self.submit('career', lambda: (offset, self.lobby.career(offset=offset)))
+
+    def render_career(self, offset, response):
+        self.career_offset = offset
+        self.career_table.delete(*self.career_table.get_children())
+        self.career_history.delete(*self.career_history.get_children())
+        self.career_history_message.set('')
+        self.career_opponents.set('')
+        for row in response['players']:
+            self.career_table.insert('', 'end', iid=row['playerId'], values=(
+                *(row[key] for key in self.career_table['columns'][:-1]),
+                self.duration(row['flagHeldSeconds']),
+            ))
+        self.career_back.configure(state='normal' if offset else 'disabled')
+        self.career_next.configure(state='normal' if response['more'] else 'disabled')
+        self.career_message.set('Select a player for match history.' if response['players'] else 'No completed matches yet.')
+
+    def load_career_history(self, _event=None):
+        selected = self.career_table.selection()
+        if selected:
+            self.career_history.delete(*self.career_history.get_children())
+            self.career_history_message.set('Loading match history…')
+            self.career_opponents.set('')
+            self.submit('career-profile', lambda: self.lobby.career(profile=selected[0]))
+
+    def render_career_history(self, response):
+        selected = self.career_table.selection()
+        if not selected:
+            return
+        if selected[0] != response['playerId']:
+            self.load_career_history()
+            return
+        labels = {'public': 'Public', 'private': 'Private', 'ranked': 'Ranked'}
+        summary = ' · '.join(f"{labels[row['kind']]} {row['matches']}" for row in response['modes'])
+        self.career_history_message.set(summary)
+        tracked = response.get('trackedMatches', 0)
+        if tracked:
+            opponents = response.get('opponents', ())
+            match_label = 'match' if tracked == 1 else 'matches'
+            lines = [f'Opponent stats from {tracked} tracked {match_label}']
+            for kind, title in (('killed', 'Most killed'), ('killedBy', 'Killed by')):
+                entries = [f"{row['name']} ×{row['count']}" for row in opponents if row['kind'] == kind]
+                lines.append(title + ' · ' + (' · '.join(entries) or 'None'))
+            self.career_opponents.set('\n'.join(lines))
+        else:
+            self.career_opponents.set('Opponent stats are unavailable for these matches.')
+        for row in response['recent']:
+            self.career_history.insert('', 'end', values=(
+                self.lobby.map_label(row['map']), row['region'], labels[row['kind']],
+                f"{row['blue']}–{row['red']}", row['stats']['kills'], row['stats']['deaths'],
+            ))
+
     def submit(self, kind, work):
         if kind in self.pending:
             return
@@ -2151,6 +2283,8 @@ class RankedPugPanel:
     def open(self, page):
         if page == 'pug':
             self.poll()
+        elif self.stats_view == 'career':
+            self.load_career()
         else:
             self.load_stats()
 
@@ -2323,6 +2457,16 @@ class RankedPugPanel:
                         self.profile.set(error)
                     else:
                         self.render_stats(value)
+                elif kind == 'career':
+                    if error:
+                        self.career_message.set(error)
+                    else:
+                        self.render_career(*value)
+                elif kind == 'career-profile':
+                    if error:
+                        self.career_history_message.set(error)
+                    else:
+                        self.render_career_history(value)
                 else:
                     if kind == 'queue' and error is None:
                         self.state = value
@@ -2339,7 +2483,7 @@ class RankedPugPanel:
         self.launch.configure(state='normal' if self.idle_game() and
                               (self.state.get('room') or {}).get('game') else 'disabled')
         now = time.monotonic()
-        if now >= self.poll_at and (self.ui.current_panel == 'pug'
+        if self.ranked_supported and now >= self.poll_at and (self.ui.current_panel == 'pug'
                                     or self.state.get('queued') or self.state.get('room')):
             self.poll_at = now + 2
             self.poll()
@@ -3706,7 +3850,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if lobby.public_supported:
             gui.public_panel = PublicCTFPanel(tk, gui, lobby)
             gui.show_panel('public' if lobby.public_only else 'lobbies')
-        if lobby.pug_supported:
+        if lobby.pug_supported or getattr(lobby, 'career_supported', False):
             gui.pug_panel = RankedPugPanel(tk, gui, lobby)
         if primary is not None and isinstance(lobby, DirectClient):
             coordinator = lobby if selected is None else DirectClient(primary)

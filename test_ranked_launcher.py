@@ -11,6 +11,48 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_public_only_stats_show_cross_server_career_without_a_ranked_queue(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        history_requests = []
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
+                                  game_status='idle', controls_busy=False, play_actions=tk.Frame(root),
+                                  sidebar=tk.Frame(root), show_panel=lambda _: None, schedule_ui=root.after)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        lobby = SimpleNamespace(pug_supported=False, career_supported=True, map_label=lambda key: key,
+                                career=lambda **data: history_requests.append(data))
+        panel = RankedPugPanel(tk, desktop, lobby)
+        panel.submit = lambda kind, request: request()
+        self.assertFalse(desktop.play_actions.winfo_children())
+        self.assertEqual(panel.stats_view, 'career')
+        panel.open('stats')
+        self.assertEqual(history_requests.pop(), {'offset': 0})
+        player = 'k_' + 'a' * 32
+        panel.render_career(0, {'more': True, 'players': [
+            dict(playerId=player, name='Pilot', matches=2, kills=10, deaths=4, assists=1,
+                 captures=2, returns=0, flagGrabs=3, flagHeldSeconds=65),
+        ]})
+        self.assertEqual(panel.career_table.set(player, 'flagHeldSeconds'), '1:05')
+        self.assertEqual(panel.career_table.set(player, 'kills'), '10')
+        panel.career_table.selection_set(player)
+        panel.load_career_history()
+        self.assertEqual(history_requests.pop(), {'profile': player})
+        panel.render_career_history({'playerId': player, 'trackedMatches': 1,
+                                      'opponents': [{'kind': 'killedBy', 'name': 'Rival', 'count': 2}], 'modes': [
+            dict(kind='public', matches=1), dict(kind='private', matches=1),
+        ], 'recent': [
+            dict(map='Drydock', region='Atlanta', kind='public', blue=3, red=1, stats={'kills': 6, 'deaths': 2}),
+            dict(map='Torment', region='Tokyo', kind='private', blue=1, red=2, stats={'kills': 4, 'deaths': 2}),
+        ]})
+        self.assertEqual([panel.career_history.set(item, 'region') for item in panel.career_history.get_children()],
+                         ['Atlanta', 'Tokyo'])
+        self.assertIn('Killed by · Rival ×2', panel.career_opponents.get())
+        panel.career_next.invoke()
+        self.assertEqual(history_requests.pop(), {'offset': 25})
+
     def test_play_queue_ballot_loading_and_profile_controls(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
