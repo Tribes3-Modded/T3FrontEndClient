@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-04
+- Updated: 2026-12-07
 - Target: not set
 - Repos: client, backend
 
@@ -105,3 +105,5 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-04: On dev/aoakeley for #263 and #261: a game reservation left by an earlier release of the same install (player stopped the game, then the Starter updated) blocked every Join game and Spectate with "no confirmed cleanup", because check_idle only trusted the desktop Job receipt from the current release folder although the slot is shared since #228. It now accepts the finished-Job evidence from any release of the same install; running or non-empty Jobs and other installs still block. Unit tests pass and the fixed check accepts the real stale reservation on the reporter's PC (read-only); not yet retested in game.
 - 2026-12-04: #248 unticked until the Linux Starter is checked and it ships in a stable release; the in-game check on test-v2026.12.04.010 above still stands.
 - 2026-12-04: Stable and Test shortcuts on one install (#154), a convenience and a support aid: --channel stable|test picks the channel for that launch only (its restarts and server release switches included) and never changes the saved Stable/Beta choice, which persists across restarts in release-selection.json (Linux: the selected release). A channel not installed yet installs with progress on Windows; on Linux the saved release starts. launcher.log records each launch's channel, whether a shortcut chose it, and the build. Windows offers both desktop shortcuts; the Linux base adds two menu entries. Unit tests only, on dev/aoakeley; not yet run from a real shortcut.
+- 2026-12-07: Starter reads the content store through store.phoenixrises.gg with r2.dev fallback (store_address.py; server list, release installs, map sync, sound packs), T3BackEndServer#277. dev/aoakeley, unit tests only; not released.
+- 2026-12-07: Parallel downloads (T3BackEndServer#277): map_sync fetches map files with 6 workers and release_installs fetches small release files with 6 (large files one at a time); each file still size- and SHA-checked, cancel stops all workers. Unit tests only on dev/aoakeley; not timed against the live store.

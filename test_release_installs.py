@@ -352,5 +352,43 @@ class ReleaseInstalls(unittest.TestCase):
         self.assertFalse((self.top / 'releases' / 'v2026.11.29.001').exists())
 
 
+
+class ParallelFetchTest(unittest.TestCase):
+    """Release files download several at once; large ones one at a time (T3BackEndServer#277)."""
+
+    def test_small_files_run_together_and_large_ones_alone(self):
+        import threading
+        blobs = {hashlib.sha256(data).hexdigest(): data for data in [b'%d' % n for n in range(12)] + [b'large file']}
+        large = hashlib.sha256(b'large file').hexdigest()
+        lock, active, peak, order = threading.Lock(), [0], [0], []
+
+        def fetch(url, size):
+            sha = url.rsplit('/', 1)[1]
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+                order.append((sha, active[0]))
+            time.sleep(0.02)
+            with lock:
+                active[0] -= 1
+            return blobs[sha]
+
+        progress = []
+        missing = {sha: len(data) for sha, data in blobs.items()}
+        with tempfile.TemporaryDirectory() as folder, patch.object(ri, 'PARALLEL_MAX_FILE', len(b'large file') - 1):
+            ri._fetch_objects(missing, 'https://store.example', Path(folder), 'v1', fetch,
+                              lambda done, total: progress.append((done, total)))
+            for sha, data in blobs.items():
+                self.assertEqual((Path(folder) / sha).read_bytes(), data)
+        self.assertEqual(peak[0], ri.DOWNLOAD_WORKERS)
+        self.assertEqual(order[-1], (large, 1))  # the large file came last, on its own
+        self.assertEqual(progress[-1], (len(missing), len(missing)))
+
+    def test_a_bad_file_stops_the_install(self):
+        missing = {hashlib.sha256(b'%d' % n).hexdigest(): 1 for n in range(10)}
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ri.InstallError, 'hash check'):
+            ri._fetch_objects(missing, 'https://store.example', Path(folder), 'v1', lambda url, size: b'?', None)
+
+
 if __name__ == '__main__':
     unittest.main()

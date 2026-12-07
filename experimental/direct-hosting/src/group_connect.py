@@ -16,9 +16,10 @@ from urllib.parse import urljoin
 
 import player_identity
 import server_group
+from store_address import PRIMARY, candidates
 
 DEFAULT_SERVER = 'atl1'  # the production server the Starter joins when the player has not picked one
-FALLBACK_REFRESH = 'https://pub-f5d447e676c24ecbaec39503979ceabe.r2.dev/servers/server-group.json'
+FALLBACK_REFRESH = PRIMARY + '/servers/server-group.json'  # r2.dev is tried next (store_address)
 CACHE = 'server-group.json'
 TEST_CACHE = 'server-group-test.json'
 AGENT = 'T3-Community-Starter/server-group'  # r2.dev refuses Python's default User-Agent
@@ -54,7 +55,13 @@ def load_group(root, cache_folder, *, channel='stable', fetch=_download):
     if test_channel:
         url = urljoin(url, TEST_CACHE)
     try:
-        raw = fetch(url, server_group.MAX_BYTES)
+        for attempt, address in enumerate(candidates(url)):
+            try:
+                raw = fetch(address, server_group.MAX_BYTES)
+                break
+            except OSError:
+                if attempt == len(candidates(url)) - 1:
+                    raise
         fresh = server_group.load(raw)
         if known is None or fresh['group'] == known['group']:
             cache.parent.mkdir(parents=True, exist_ok=True)
