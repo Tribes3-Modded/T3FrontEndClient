@@ -113,10 +113,9 @@ def newest_tag(channel, listing):
 
 
 def github_listing():
-    """GitHub's list of the client's releases. Only tag names are taken from it: every file a switch installs
-    is still checked against the install record of that tag's own GitHub release."""
+    """Read release discovery metadata. Install records still verify every file a switch installs."""
     from release_installs import _get
-    return _get(RELEASES_API, MAX_LISTING, github=True)
+    return _get(RELEASES_API, MAX_LISTING, github=True, accept_gzip=True)
 
 
 def needed_release(channel, *, listing=github_listing):
