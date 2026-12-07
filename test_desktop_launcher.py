@@ -860,6 +860,38 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    def test_setup_room_join_does_not_require_the_native_game_or_a_lobby_code(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            app.caps.update(setupLobbyDiscovery=True, gameClientReady=False)
+            app.name.set('Player')
+            lobby_id = 'd' * 32
+            app.render_live_matches([{
+                'id': lobby_id, 'label': 'Stonehenge', 'playerCount': 1, 'playerCapacity': 24,
+                'setup': True, 'canJoin': True, 'canSpectate': False, 'joinReason': '',
+            }], ping=32)
+            app.live_list.selection_set(lobby_id)
+            app.render_live_controls()
+            self.assertEqual(app.live_join_button.cget('text'), 'Join lobby')
+            self.assertEqual(app.live_join_button.cget('state'), 'normal')
+            self.assertEqual(str(app.live_team.cget('state')), 'disabled')
+            self.assertEqual(app.spectate_button.cget('state'), 'disabled')
+            self.assertEqual(app.live_list.item(lobby_id, 'values')[-1], 'In setup')
+            with patch.object(app, 'run_async') as enter, patch.object(lobby, 'join_setup_lobby', create=True) as join:
+                app.join_live_selected()
+                enter.call_args.args[0]()
+                join.assert_called_once_with(lobby_id, 'Player')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_advanced_rules_lock_checkbox_uses_lobby_state_and_leader_permissions(self):
         root = tk.Tk()
         root.withdraw()

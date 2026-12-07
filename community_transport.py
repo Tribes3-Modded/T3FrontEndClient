@@ -31,6 +31,7 @@ from player_names import display_name
 MAX_LOBBY_BOTS = 12
 PRIVATE_ADMISSION_HEADER = 'X-T3-Private-Join'
 MATCH_ROSTER_HEADER = 'X-T3-Match-Rosters'
+SETUP_LOBBIES_HEADER = 'X-T3-Setup-Lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
 
@@ -315,7 +316,7 @@ class CommunityClient:
     def request_headers(self):
         return {'Host': self.authority, 'Accept': 'application/json',
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',
-                MATCH_ROSTER_HEADER: '1',
+                MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
                 WEATHER_HEADER: '1'}
 
@@ -427,6 +428,15 @@ class CommunityClient:
             match = room.get('match') if isinstance(room, dict) else None
             if not isinstance(match, dict) or match.get('id') != match_id:
                 raise CommunityError('The selected match was replaced. Refresh and try again.')
+            return self._remember(response)
+
+    def join_setup_lobby(self, lobby_id, name):
+        if not isinstance(lobby_id, str) or re.fullmatch('[0-9a-f]{32}', lobby_id) is None:
+            raise CommunityError('Select an open setup lobby.')
+        with self.lock:
+            response = self._request('join-lobby', {'lobbyId': lobby_id, 'name': name}, use_lobby_token=False)
+            if response.get('lobbyId') != lobby_id:
+                raise CommunityError('The selected lobby changed. Refresh Play and try again.')
             return self._remember(response)
 
     def resume(self):
@@ -619,6 +629,22 @@ class CommunityClient:
                         item['matchLimits'] = validated_match_limits(limits[item['id']])
                     except ValueError as exc:
                         raise CommunityError(str(exc)) from exc
+            lobbies = value.get('lobbies', [])
+            if not isinstance(lobbies, list) or len(lobbies) > 128:
+                raise CommunityError('Invalid setup lobby list.')
+            setup_fields = {'id', 'map', 'label', 'matchMode', 'playerCount', 'playerCapacity', 'canJoin', 'joinReason'}
+            for item in lobbies:
+                if (not isinstance(item, dict) or item.keys() != setup_fields
+                        or not isinstance(item['id'], str) or re.fullmatch('[0-9a-f]{32}', item['id']) is None
+                        or item['id'] in seen or not valid_id(item['map']) or not valid_label(item['label'])
+                        or not isinstance(item['matchMode'], str) or item['matchMode'] not in MATCH_MODE_LABELS
+                        or type(item['playerCount']) is not int or type(item['playerCapacity']) is not int
+                        or not 1 <= item['playerCount'] <= item['playerCapacity'] <= 24
+                        or type(item['canJoin']) is not bool or not isinstance(item['joinReason'], str)
+                        or len(item['joinReason']) > 160 or item['canJoin'] == bool(item['joinReason'])):
+                    raise CommunityError('Invalid setup lobby list.')
+                seen.add(item['id'])
+                result.append(dict(item, setup=True, canSpectate=False))
             # A host can change its catalog between the handshake and the live match list.
             # Refresh only after validating the response shape, counts and roster fields.
             def catalog_matches():

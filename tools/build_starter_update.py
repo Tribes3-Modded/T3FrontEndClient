@@ -106,13 +106,13 @@ def signed_launcher_payload(raw, root):
     bundled = bundled_launcher_art(bundled_boundary_launcher(raw, root), root)
     if len(bundled) <= MAX_FILE:
         return bundled
-    # The existing signed updater accepts at most 1 MiB. Keep source line
-    # numbers and the embedded artwork while dropping standalone comments.
+    # The existing signed updater accepts at most 1 MiB. Strip comments from
+    # the bundled copy while keeping source line numbers and encoding declarations.
     lines = bundled.decode('utf-8').split('\n')
     for token in tokenize.tokenize(io.BytesIO(bundled).readline):
         row, column = token.start
-        if token.type == tokenize.COMMENT and row > 2 and not lines[row - 1][:column].strip():
-            lines[row - 1] = ''
+        if token.type == tokenize.COMMENT and row > 2:
+            lines[row - 1] = lines[row - 1][:column].rstrip()
     return '\n'.join(lines).encode('utf-8')
 
 
