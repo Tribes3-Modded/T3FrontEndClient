@@ -328,7 +328,30 @@ def monitor_work_areas(root):
     return [((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()), True)]
 
 
-def place_starter_window(root, settings_path):
+def uses_wslg_display(root):
+    if sys.platform != 'linux' or root.tk.call('tk', 'windowingsystem') != 'x11':
+        return False
+    display = re.fullmatch(r'(?:unix)?:([0-9]+)(?:\.[0-9]+)?', root.winfo_screen())
+    if display is None:
+        return False
+    socket = 'X' + display.group(1)
+    try:
+        return (Path('/tmp/.X11-unix') / socket).samefile(Path('/mnt/wslg/.X11-unix') / socket)
+    except OSError:
+        return False
+
+
+def finish_wslg_window_placement(root, placement, maximized):
+    # WSLg's Xwayland placement can subtract the 32 px shadow for a requested move (microsoft/wslg#1526).
+    # Verify the displacement first so corrected WSLg versions and window-manager moves are left alone.
+    width, height, x, y = placement
+    if parse_geometry(root.geometry()) == (width, height, x - 32, y - 32):
+        root.geometry(f'+{x + 32}+{y + 32}')
+    if maximized:
+        maximize_window(root)
+
+
+def place_starter_window(root, settings_path, schedule):
     """Open where the player left the Starter last time, or at the first-launch default."""
     root.minsize(*MINIMUM_WINDOW_SIZE)
     saved = read_window_settings(settings_path)
@@ -340,7 +363,10 @@ def place_starter_window(root, settings_path):
     else:
         root.geometry('{}x{}+{}+{}'.format(*placement))
         root._starter_normal_geometry = placement
-        if saved['maximized']:
+        if uses_wslg_display(root):
+            # Let the Xwayland window manager acknowledge the initial move before measuring it or maximizing.
+            schedule(250, finish_wslg_window_placement, root, placement, saved['maximized'])
+        elif saved['maximized']:
             maximize_window(root)  # un-maximizing returns to the saved normal size and place
 
 
@@ -490,8 +516,11 @@ class PhoenixBackdrop:
                 target.itemconfigure(overlay, image=photo)
             else:
                 if overlay is not None:
-                    self.root.tk.call(str(photo), 'copy', str(overlay), '-to', (w-overlay.width())//2,
-                                      (h-overlay.height())//2, '-compositingrule', 'overlay')
+                    left, top = (w - overlay.width()) // 2, (h - overlay.height()) // 2
+                    self.root.tk.call(str(photo), 'copy', str(overlay),
+                                      '-from', max(0, -left), max(0, -top),
+                                      min(overlay.width(), w - left), min(overlay.height(), h - top),
+                                      '-to', max(0, left), max(0, top), '-compositingrule', 'overlay')
                 target.configure(image=photo)
             target._phoenix_photo = photo
             self.regions[widget] = (x,y,w,h)
@@ -670,7 +699,7 @@ class Desktop:
         if not self.embedded:
             if not getattr(root, '_starter_window_initialized', False):
                 # In-process reuse of this root (a release switch) keeps the live window where it is.
-                place_starter_window(root, self.window_settings_path)
+                place_starter_window(root, self.window_settings_path, self.schedule_ui)
                 root._starter_window_initialized = True
             track_starter_window(root)
         root.configure(bg=self.skin_color(BG))
