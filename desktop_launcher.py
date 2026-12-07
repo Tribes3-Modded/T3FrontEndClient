@@ -3743,7 +3743,7 @@ class Desktop:
 
     def layout_live_actions(self, width):
         buttons = [self.spectate_button, self.stop_watch_button]
-        if self.caps.get('privateLobbyAdmission') is True:
+        if self.live_join_supported():
             buttons.insert(0, self.live_join_row)
         else:
             self.live_join_row.grid_remove()
@@ -3753,13 +3753,13 @@ class Desktop:
         panel = self.play_matches = tk.Frame(self.play_sections, bg=PANEL, padx=12, pady=10)
         header = tk.Frame(panel, bg=PANEL)
         header.pack(fill='x', pady=(0, 8))
-        self.label(header, 'Live matches', 18, True, bg=PANEL).pack(side='left')
+        self.label(header, 'Lobbies and matches', 18, True, bg=PANEL).pack(side='left')
         self.live_refresh_button = self.button(header, 'Refresh matches', self.refresh_live_matches, False)
         self.live_refresh_button.pack(side='right')
 
         self.live_card = table = tk.Frame(panel, bg=PANEL)
         table.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded))
-        columns = (('match', 'Match', 74), ('map', 'Map', 112), ('server', 'Server', 105),
+        columns = (('match', 'Lobby / match', 92), ('map', 'Map', 112), ('server', 'Server', 105),
                    ('ping', 'Ping', 51), ('players', 'Players', 57), ('spectators', 'Spectators', 78),
                    ('limits', 'Score / time', 104))
         self.live_list = ttk.Treeview(table, columns=tuple(key for key, _, _ in columns),
@@ -3861,12 +3861,15 @@ class Desktop:
                 self.live_list.set(match_id, 'ping', label)
         self.update_server_indicator(connected=True if self.live_ping_ms is not None else None)
 
+    def live_join_supported(self):
+        return self.caps.get('setupLobbyDiscovery') is True or self.caps.get('privateLobbyAdmission') is True
+
     def live_browser_supported(self):
-        return self.caps.get('spectateEnabled') is True or self.caps.get('privateLobbyAdmission') is True
+        return self.caps.get('spectateEnabled') is True or self.live_join_supported()
 
     def render_live_controls(self):
         supported=self.caps.get('spectateEnabled')is True
-        player_admission = self.caps.get('privateLobbyAdmission') is True
+        player_admission = self.live_join_supported()
         selected=self.live_list.selection()
         target=self.live_targets.get(selected[0])if selected else None
         active=self.game_status not in ('idle','stopped','finished','failed')
@@ -3884,10 +3887,12 @@ class Desktop:
             self.live_join_row.pack(side='left', before=self.spectate_button)
         if not player_admission:
             return
+        setup = bool(target and target.get('setup'))
         returning = bool(target and target.get('rejoin'))
-        ready = bool(target and target.get('canJoin') and self.caps.get('gameClientReady')
+        ready = bool(target and target.get('canJoin') and (setup or self.caps.get('gameClientReady'))
                      and not (active or self.watch_id or self.controls_busy or self.closing))
-        self.live_join_button.configure(text='Rejoin' if returning else 'Join match', state='normal' if ready else 'disabled')
+        action = 'Join lobby' if setup else 'Rejoin' if returning else 'Join match'
+        self.live_join_button.configure(text=action, state='normal' if ready else 'disabled')
         self.live_join_reason.set(target.get('joinReason', '') if target else '')
         if not self.live_join_reason.get():
             self.hide_live_join_tip()
@@ -3898,7 +3903,7 @@ class Desktop:
             selected_team = self.live_team.current()
             self.live_team.configure(values=values)
             self.live_team.current(max(0, selected_team))
-        self.live_team.configure(state='readonly' if ready and not returning else 'disabled')
+        self.live_team.configure(state='readonly' if ready and not (returning or setup) else 'disabled')
 
     def select_live_match(self,event):
         self.render_live_controls()
@@ -3924,6 +3929,8 @@ class Desktop:
             players = room['players']
         if players is not None:
             self.live_roster_status.set('Assigned players')
+        elif target and target.get('setup'):
+            self.live_roster_status.set('Join the lobby to see its players.')
         elif target:
             self.live_roster_status.set('Roster unavailable from this server.')
         else:
@@ -3952,12 +3959,15 @@ class Desktop:
             score_label = 'Unlimited' if score == 0 else f'{score} {score_unit}' if score is not None else 'Default score'
             time_label = f'{minutes} min' if minutes is not None else 'Default time'
             limit_label = 'Map defaults' if limits == DEFAULT_MATCH_LIMITS else f'{score_label} / {time_label}'
+            setup = item.get('setup', False)
+            mode_label = 'TDM' if mode == TEAM_DEATHMATCH else 'CTF'
+            spectators = '—' if setup else f"{item['spectatorCount']} / {item['spectatorCapacity']}"
             self.live_list.insert('',tk.END,iid=item['id'],values=(
-                ('TDM · ' if mode == TEAM_DEATHMATCH else 'CTF · ') + item['id'][:6].upper(),
+                f'{mode_label} · {item["id"][:6].upper()}',
                 ('Locked · ' if item.get('locked') else '') + item['label'],
                 self.connected_server_name.get(), '—',
-                str(item['playerCount'])+' / '+str(item['playerCapacity']),
-                str(item['spectatorCount'])+' / '+str(item['spectatorCapacity']), limit_label))
+                f"{item['playerCount']} / {item['playerCapacity']}",
+                spectators, 'In setup' if setup else limit_label))
         self.set_live_ping(ping)
         if previous in self.live_targets:self.live_list.selection_set(previous)
         self.live_list.yview_moveto(scroll)
@@ -4026,7 +4036,10 @@ class Desktop:
             self.render(room)
             self.show_panel('lobbies')
 
-        self.enter_lobby(lambda name: self.lobby.join_match(match_id, name, team=team), success=joined)
+        if target.get('setup'):
+            self.enter_lobby(lambda name: self.lobby.join_setup_lobby(match_id, name), success=joined)
+        else:
+            self.enter_lobby(lambda name: self.lobby.join_match(match_id, name, team=team), success=joined)
 
     def spectate_selected(self):
         if self.controls_busy or self.closing or self.watch_id is not None:return

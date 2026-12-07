@@ -310,6 +310,27 @@ class DesktopRecoveryTests(unittest.TestCase):
    table = self.app.live_roster_table
    self.assertEqual([table.item(row, 'values') for row in table.get_children()], [expected])
 
+ def test_setup_wire_list_is_separate_from_live_matches_and_join_uses_an_opaque_id(self):
+  lobby_id, match_id = 'a' * 32, 'b' * 32
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.server_maps = {'Stonehenge': 'Stonehenge'}
+  setup = dict(id=lobby_id, map='Stonehenge', label='Stonehenge', matchMode='ctf',
+               playerCount=1, playerCapacity=24, canJoin=True, joinReason='')
+  match = dict(id=match_id, map='Stonehenge', label='Stonehenge', playerCount=2, playerCapacity=24,
+               spectatorCount=0, spectatorCapacity=25, canSpectate=True)
+  joined = {'lobbyId': lobby_id, 'room': {'code': 'ABC234', 'playerId': 'pilot'}, 'token': 'k' * 32}
+  transport._request = Mock(return_value={'matches': [match], 'lobbies': [setup]})
+  self.assertEqual(transport.live_matches(), [match, dict(setup, setup=True, canSpectate=False)])
+  for invalid in (dict(setup, id=match_id), dict(setup, code='ABC234'), dict(setup, playerCount=25)):
+   transport._request.return_value = {'matches': [match], 'lobbies': [invalid]}
+   with self.assertRaises(CommunityError):
+    transport.live_matches()
+
+  transport._request.return_value = joined
+  self.assertEqual(transport.join_setup_lobby(lobby_id, 'Pilot'), joined['room'])
+  transport._request.assert_called_with('join-lobby', {'lobbyId': lobby_id, 'name': 'Pilot'}, use_lobby_token=False)
+  self.assertEqual(transport.code, 'ABC234')
+
  def test_live_matches_still_reject_unadvertised_maps_after_one_catalog_refresh(self):
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
   transport.server_maps = {'Stonehenge': 'Stonehenge'}
