@@ -1,4 +1,5 @@
 """Side-by-side Starter releases share one file store and start the right one (T3BackEndServer#190)."""
+import gzip
 import hashlib
 import json
 import os
@@ -6,10 +7,13 @@ import ssl
 import tempfile
 import time
 import unittest
+from http.client import IncompleteRead
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import URLError
 
+import release_channel
 import release_installs as ri
 from release_contract import RELEASE_FILE, release_file
 
@@ -17,6 +21,37 @@ STORE = 'https://store.example/_smoke'
 
 
 class ReleaseHTTPS(unittest.TestCase):
+    def test_github_listing_requests_gzip_and_reads_plain_responses_too(self):
+        listing = b'[{"tag_name":"test-v2026.12.07.004","assets":[]}]'
+        for headers, payload in (({'Content-Encoding': 'gzip'}, gzip.compress(listing)), ({}, listing)):
+            with self.subTest(headers=headers):
+                response = BytesIO(payload)
+                response.headers = headers
+                with patch('urllib.request.OpenerDirector.open', return_value=response) as fetch:
+                    self.assertEqual(release_channel.github_listing(), listing)
+                request = fetch.call_args.args[0]
+                self.assertEqual(request.full_url, release_channel.RELEASES_API)
+                self.assertEqual(request.get_header('Accept-encoding'), 'gzip')
+
+    def test_listing_size_limit_applies_after_gzip_expansion(self):
+        response = BytesIO(gzip.compress(b' ' * 4096))
+        response.headers = {'Content-Encoding': 'gzip'}
+        with patch('urllib.request.OpenerDirector.open', return_value=response):
+            with self.assertRaisesRegex(ri.InstallError, 'larger than allowed'):
+                ri._get(release_channel.RELEASES_API, 512, github=True, accept_gzip=True)
+
+    def test_interrupted_listing_surfaces_as_a_recoverable_download_error(self):
+        truncated = BytesIO(gzip.compress(b'[]')[:-4])
+        truncated.headers = {'Content-Encoding': 'gzip'}
+        incomplete = BytesIO()
+        incomplete.headers = {}
+        with patch.object(incomplete, 'read', side_effect=IncompleteRead(b'[')):
+            for response in (truncated, incomplete):
+                with self.subTest(response=response):
+                    with patch('urllib.request.OpenerDirector.open', return_value=response):
+                        with self.assertRaisesRegex(OSError, 'incomplete or invalid response'):
+                            release_channel.github_listing()
+
     def test_certificate_dates_get_clock_guidance_and_keep_the_cause(self):
         for verify_code in (9, 10):
             with self.subTest(verify_code=verify_code):

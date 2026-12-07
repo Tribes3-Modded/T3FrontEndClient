@@ -18,6 +18,7 @@ with redirects limited to GitHub's own hosts. It pins the content store address,
 and SHA-256, and every downloaded file is checked against it, so files from the store are only ever trusted
 through hashes that came from GitHub.
 """
+import gzip
 import hashlib
 import json
 import os
@@ -29,8 +30,10 @@ import threading
 import time
 import urllib.parse
 import uuid
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import URLError
+from zlib import error as DeflateError
 
 from release_contract import CHANNELS, RELEASE_FILE, parse_tag, read_release_file
 
@@ -404,7 +407,7 @@ def base_folder(root):
 AGENT = 'T3-Community-Starter/releases'  # r2.dev refuses Python's default User-Agent
 
 
-def _get(url, limit, *, github):
+def _get(url, limit, *, github, accept_gzip=False):
     import urllib.request
     from starter_update import GitHubRedirect
 
@@ -414,9 +417,18 @@ def _get(url, limit, *, github):
 
     from starter_tls import StarterHTTPSHandler
     opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect(), StarterHTTPSHandler())
+    headers = {'User-Agent': AGENT}
+    if accept_gzip:
+        headers['Accept-Encoding'] = 'gzip'
     try:
-        with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
-            data = response.read(limit + 1)
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as response:
+            if accept_gzip and response.headers.get('Content-Encoding', '').lower() == 'gzip':
+                with gzip.GzipFile(fileobj=response) as decoded:
+                    data = decoded.read(limit + 1)
+            else:
+                data = response.read(limit + 1)
+    except (IncompleteRead, EOFError, gzip.BadGzipFile, DeflateError) as exc:
+        raise OSError('The release download ended with an incomplete or invalid response.') from exc
     except OSError as exc:
         message = certificate_failure_message(exc)
         if message is not None:
