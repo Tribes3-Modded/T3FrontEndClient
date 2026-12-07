@@ -29,7 +29,8 @@ from community_transport import (
     DEFAULT_MATCH_LIMITS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES, MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT,
     decode_match_rule_preset, validated_match_result, validated_match_rule_preset,
 )
-from community_maps import BY_ID, options, read_options, LEGACY_MAPS
+from community_maps import (BY_ID, CAPTURE_THE_FLAG, LEGACY_MAPS, MATCH_MODE_LABELS,
+                            TEAM_DEATHMATCH, options, read_options)
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -815,23 +816,31 @@ class Desktop:
         ttk.Separator(entry, orient='horizontal').grid(row=2, column=0, sticky='ew')
         self.label(entry, 'Create lobby', 15, True, bg=PANEL).grid(
             row=3, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
+        self.tdm_available = False
+        self.mode_row = tk.Frame(entry, bg=PANEL)
+        self.mode_row.grid(row=4, column=0, sticky='ew')
+        self.label(self.mode_row, 'Game mode', 10, bg=PANEL).pack(anchor='w')
+        self.create_mode = tk.StringVar(value=MATCH_MODE_LABELS[CAPTURE_THE_FLAG])
+        self.mode_combo = ttk.Combobox(self.mode_row, textvariable=self.create_mode, state='readonly')
+        self.mode_combo.pack(fill='x', pady=(3, 5))
+        self.mode_combo.bind('<<ComboboxSelected>>', lambda _event: self.render(self.room))
         self.entry_map_label = self.label(entry, 'Starting map', 10, bg=PANEL)
-        self.entry_map_label.grid(row=4, column=0, sticky='w')
+        self.entry_map_label.grid(row=5, column=0, sticky='w')
         self.create_map_name = tk.StringVar(value=(draft or {}).get('map', ''))
         self.entry_map = ttk.Combobox(entry, textvariable=self.create_map_name, width=16, state='disabled')
-        self.entry_map.grid(row=5, column=0, sticky='ew', pady=(3, 4))
+        self.entry_map.grid(row=6, column=0, sticky='ew', pady=(3, 4))
         self.lock_lobby = tk.BooleanVar(value=(draft or {}).get('locked', False))
         self.lobby_lock = tk.Checkbutton(entry, text='Lock lobby after start', variable=self.lock_lobby,
             bg=PANEL, fg=TEXT, selectcolor='#20374a', activebackground=PANEL, activeforeground=TEXT)
-        self.lobby_lock.grid(row=6, column=0, sticky='w', pady=(0, 4))
+        self.lobby_lock.grid(row=7, column=0, sticky='w', pady=(0, 4))
         self.lobby_create_button = self.button(entry, 'Create lobby', self.create)
-        self.lobby_create_button.grid(row=7, column=0, sticky='ew', pady=(0, 6 if self.embedded else 10))
-        ttk.Separator(entry, orient='horizontal').grid(row=8, column=0, sticky='ew')
+        self.lobby_create_button.grid(row=8, column=0, sticky='ew', pady=(0, 6 if self.embedded else 10))
+        ttk.Separator(entry, orient='horizontal').grid(row=9, column=0, sticky='ew')
         self.label(entry, 'Join by code', 15, True, bg=PANEL).grid(
-            row=9, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
-        self.label(entry, 'Lobby code', 10, bg=PANEL).grid(row=10, column=0, sticky='w')
+            row=10, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
+        self.label(entry, 'Lobby code', 10, bg=PANEL).grid(row=11, column=0, sticky='w')
         code_field = tk.Frame(entry, bg=PANEL)
-        code_field.grid(row=11, column=0, sticky='ew', pady=(3, 4 if self.embedded else 7))
+        code_field.grid(row=12, column=0, sticky='ew', pady=(3, 4 if self.embedded else 7))
         self.code_entry = tk.Entry(code_field, textvariable=self.code, font=('Segoe UI', 11), bg='#20374a',
                                    fg=TEXT, insertbackground=TEXT, relief='flat', width=8)
         self.code_entry.pack(side='left', fill='both', expand=True, ipady=5)
@@ -846,7 +855,7 @@ class Desktop:
         self.code_menu.add_command(label='Select All', command=lambda: self.code_entry.selection_range(0, tk.END))
         self.code_menu.add_command(label='Clear', command=lambda: self.code.set(''))
         self.join_button = self.button(entry, 'Join lobby', self.join, False)
-        self.join_button.grid(row=12, column=0, sticky='ew')
+        self.join_button.grid(row=13, column=0, sticky='ew')
         self.play_entry_fields = [(int(field.grid_info()['row']), field) for field in entry.grid_slaves()]
         self.retail_import_row = None
         self.retail_import_complete = None
@@ -1019,7 +1028,8 @@ class Desktop:
         self.limits_row = tk.Frame(match, bg=PANEL)
         self.limits_row.grid(row=2, column=0, sticky='ew', pady=(4, 0))
         self.limits_row.columnconfigure((0, 1), weight=1, uniform='limits')
-        self.label(self.limits_row, 'Score limit (caps)', 9, bg=PANEL).grid(row=0, column=0, sticky='w', pady=(0, 3))
+        self.score_limit_label = self.label(self.limits_row, 'Score limit (caps)', 9, bg=PANEL)
+        self.score_limit_label.grid(row=0, column=0, sticky='w', pady=(0, 3))
         self.score_limit = ttk.Combobox(self.limits_row,
             values=('Map default', 'Unlimited', *(str(value) for value in range(1, MAX_SCORE_LIMIT + 1))),
             width=11, state='disabled')
@@ -1289,7 +1299,8 @@ class Desktop:
             self.server_toolbar.grid_remove()
             self.play_matches.grid_remove()
             for row, field in self.play_entry_fields:
-                if row < 2 or (4 <= row <= 7 if self.play_entry_mode == 'create' else row >= 10):
+                show = row < 2 or (4 <= row <= 8 if self.play_entry_mode == 'create' else row >= 11)
+                if show and (field is not self.mode_row or self.tdm_available):
                     field.grid()
                 else:
                     field.grid_remove()
@@ -1299,7 +1310,8 @@ class Desktop:
             return
         self.server_toolbar.grid()
         for _, field in self.play_entry_fields:
-            field.grid()
+            if field is not self.mode_row or (self.tdm_available and self.room is None):
+                field.grid()
         wide = width >= self.root.winfo_pixels('8.9i')
         self.play_sections.columnconfigure(0, weight=2 if wide else 1)
         self.play_sections.columnconfigure(1, weight=1 if wide else 0)
@@ -2103,11 +2115,27 @@ class Desktop:
         else:
             self.lobby_lock.grid_remove()
         lock_active = phase in ('starting', 'ready') and room.get('locked') is True
-        self.room_heading.set(('Lobby  '+room['code']+('  ·  Locked' if lock_active else ''))
+        room_mode = room.get('matchMode', CAPTURE_THE_FLAG) if in_room else CAPTURE_THE_FLAG
+        room_mode_label = MATCH_MODE_LABELS.get(room_mode, MATCH_MODE_LABELS[CAPTURE_THE_FLAG])
+        self.room_heading.set(('Lobby  '+room['code']+'  ·  '+room_mode_label+('  ·  Locked' if lock_active else ''))
                               if in_room else 'Not in a lobby')
         self.phase.set(match_phase_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
+        modes = self.caps.get('lobbyModes', {})
+        tdm_maps = modes.get(TEAM_DEATHMATCH, []) if isinstance(modes, dict) else []
+        tdm_maps = tdm_maps if isinstance(tdm_maps, list) else []
+        self.tdm_available = bool(tdm_maps)
+        selectable = list(MATCH_MODE_LABELS.values()) if tdm_maps else [MATCH_MODE_LABELS[CAPTURE_THE_FLAG]]
+        if self.create_mode.get() not in selectable:
+            self.create_mode.set(selectable[0])
+        self.mode_combo.configure(values=selectable, state='disabled' if in_room or self.controls_busy else 'readonly')
+        if tdm_maps and not in_room:
+            self.mode_row.grid()
+        else:
+            self.mode_row.grid_remove()
+        if not in_room and self.create_mode.get() == MATCH_MODE_LABELS[TEAM_DEATHMATCH]:
+            available = [item for item in available if isinstance(item, dict) and item.get('id') in tdm_maps]
         try:
             dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
             if dynamic:
@@ -2127,7 +2155,7 @@ class Desktop:
         self.map_options=sorted(available, key=lambda item: item['label'].casefold())
         self.entry_map.configure(values=tuple(sorted(labels.values(), key=str.casefold)), height=min(18, len(labels)),
                                  state='readonly' if not in_room and not self.controls_busy
-                                 and self.caps.get('mapSessionSync') == SESSION_VERSION else 'disabled')
+                                 and (self.tdm_available or self.caps.get('mapSessionSync') == SESSION_VERSION) else 'disabled')
         if self.create_map_name.get() not in labels.values() and (self.capabilities_loaded or not self.create_map_name.get()):
             self.create_map_name.set(next(iter(labels.values()), ''))
         self.map_combo.configure(values=tuple(item['label'] for item in self.map_options),height=min(18,len(available)),state='readonly' if setup and leader else 'disabled')
@@ -2215,6 +2243,8 @@ class Desktop:
             self.show_panel('lobbies')
         selected = next((item['id'] for item in self.map_options if item['label'] == self.create_map_name.get()), None)
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
+        if self.create_mode.get() == MATCH_MODE_LABELS[TEAM_DEATHMATCH]:
+            options.update(mode=TEAM_DEATHMATCH, map_id=selected)
         if self.caps.get('privateLobbyAdmission') is True:
             options['locked'] = self.lock_lobby.get()
         self.enter_lobby(lambda name: self.lobby.create(name, **options), success=created)
@@ -2520,11 +2550,13 @@ class Desktop:
             preset['boundary'] = room.get('boundary')
         if self.caps.get('matchRulesEnabled') is True:
             settings = room.get('rules', DEFAULT_LOBBY_RULES)
-            rules = {key: settings[key] for key in ('flagIndicators', 'botCount')}
+            rules = {'botCount': settings['botCount']}
+            if room.get('matchMode') != TEAM_DEATHMATCH:
+                rules['flagIndicators'] = settings['flagIndicators']
             if self.caps.get('fallDamageEnabled') is True:
                 rules['fallDamage'] = settings.get('fallDamage', False)
             definition = BY_ID.get(room['map'])
-            if definition and definition.native:
+            if definition and definition.native and room.get('matchMode') != TEAM_DEATHMATCH:
                 rules['retailCapturePoint'] = settings['retailCapturePoint']
             preset['rules'] = rules
         if self.caps.get('matchLimitsEnabled') is True:
@@ -2609,9 +2641,12 @@ class Desktop:
             self.bot_toggle.master.grid_remove()
             self.capture_toggle.grid_remove()
             return
-        self.flag_toggle.grid()
         self.bot_toggle.master.grid()
-        self.capture_toggle.grid()
+        for control in (self.flag_toggle, self.capture_toggle):
+            if room.get('matchMode') == TEAM_DEATHMATCH:
+                control.grid_remove()
+            else:
+                control.grid()
         rules = room.get('rules', DEFAULT_LOBBY_RULES) if room else DEFAULT_LOBBY_RULES
         self.flag_indicators.set(rules['flagIndicators'])
         self.fall_damage.set(rules.get('fallDamage') is True)
@@ -2638,6 +2673,8 @@ class Desktop:
             return
         if not self.limits_row.winfo_manager():
             self.limits_row.grid()
+        unit = 'kills' if room.get('matchMode') == TEAM_DEATHMATCH else 'caps'
+        self.score_limit_label.configure(text=f'Score limit ({unit})')
         limits = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
         score, minutes = limits['scoreLimit'], limits['matchMinutes']
         score_label = 'Unlimited' if score == 0 else str(score) if score is not None else 'Map default'
@@ -3910,11 +3947,14 @@ class Desktop:
         for item in matches:
             limits = item.get('matchLimits', DEFAULT_MATCH_LIMITS)
             score, minutes = limits['scoreLimit'], limits['matchMinutes']
-            score_label = 'Unlimited' if score == 0 else f'{score} caps' if score is not None else 'Default score'
+            mode = item.get('matchMode', CAPTURE_THE_FLAG)
+            score_unit = 'kills' if mode == TEAM_DEATHMATCH else 'caps'
+            score_label = 'Unlimited' if score == 0 else f'{score} {score_unit}' if score is not None else 'Default score'
             time_label = f'{minutes} min' if minutes is not None else 'Default time'
             limit_label = 'Map defaults' if limits == DEFAULT_MATCH_LIMITS else f'{score_label} / {time_label}'
             self.live_list.insert('',tk.END,iid=item['id'],values=(
-                item['id'][:6].upper(), ('Locked · ' if item.get('locked') else '') + item['label'],
+                ('TDM · ' if mode == TEAM_DEATHMATCH else 'CTF · ') + item['id'][:6].upper(),
+                ('Locked · ' if item.get('locked') else '') + item['label'],
                 self.connected_server_name.get(), '—',
                 str(item['playerCount'])+' / '+str(item['playerCapacity']),
                 str(item['spectatorCount'])+' / '+str(item['spectatorCapacity']), limit_label))

@@ -153,6 +153,42 @@ class DesktopTest(unittest.TestCase):
                 app.close()
                 app.close_worker.join(timeout=1)
 
+    def test_team_deathmatch_appears_in_create_lobby_on_supported_servers(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        maps = options(('Drydock', 'Katabatic'))
+        lobby.capabilities = lambda: {
+            **FakeLobby.capabilities(lobby), 'maps': maps,
+            'lobbyModes': {'ctf': ['Drydock', 'Katabatic'], 'tdm': ['Drydock']},
+        }
+        lobby.create = Mock(return_value={**lobby.room, 'map': 'Drydock',
+                                          'availableMaps': options(('Drydock',)), 'matchMode': 'tdm'})
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while not app.capabilities_loaded and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            app.render(None)
+            self.assertEqual(tuple(app.mode_combo['values']), ('Capture the Flag', 'Team Deathmatch'))
+            self.assertEqual(app.mode_row.winfo_manager(), 'grid')
+            self.assertEqual(set(app.entry_map['values']), {'Drydock', 'Katabatic'})
+            app.create_mode.set('Team Deathmatch')
+            app.render(None)
+            self.assertEqual(tuple(app.entry_map['values']), ('Drydock',))
+            app.name.set('Player')
+            app.create()
+            deadline = time.monotonic() + 5
+            while app.room is None and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            lobby.create.assert_called_once_with('Player', mode='tdm', map_id='Drydock')
+            self.assertIn('Team Deathmatch', app.room_heading.get())
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_lobby_dropdowns_stay_aligned_with_wrapped_map_credits(self):
         root = tk.Tk()
         root.withdraw()
