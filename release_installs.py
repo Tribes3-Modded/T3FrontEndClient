@@ -25,6 +25,7 @@ import re
 import shutil
 import ssl
 import subprocess
+import threading
 import time
 import urllib.parse
 import uuid
@@ -41,6 +42,8 @@ INSTALL_CHANNEL = 'windows-install-v1'
 MAX_RECORD = 16384
 MAX_MANIFEST = 16 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
+DOWNLOAD_WORKERS = 6  # release files fetched at once (T3BackEndServer#277)
+PARALLEL_MAX_FILE = 64 * 1024 * 1024  # larger files are fetched one at a time: each is held in memory
 MAX_FILES = 50000
 MAX_LIFETIME = 3650 * 86400
 RESERVE_BYTES = 1024 ** 3
@@ -303,14 +306,7 @@ def install_into(top, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, 
     need = sum(missing.values())
     if shutil.disk_usage(top).free < need + reserve_bytes:
         raise InstallError(f'Not enough disk space for {tag}: {need >> 20} MiB needed.')
-    for done, (sha, size) in enumerate(missing.items(), 1):
-        # The record's store address includes any key prefix, so files are always at <store>/files/<sha>.
-        data = fetch(f'{base}/files/{sha}', size)
-        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
-            raise InstallError(f'A {tag} file failed its hash check.')
-        store_object(objects, sha, data)
-        if progress is not None:
-            progress(done, len(missing))
+    _fetch_objects(missing, base, objects, tag, fetch, progress)
     if existing:
         release_row = next((row for row in needed if row['path'] == RELEASE_FILE), None)
         release_file = objects / release_row['sha256'] if release_row else target / RELEASE_FILE
@@ -436,6 +432,40 @@ def github_record(tag):
     from release_contract import asset_url, latest_stable_url
     url = latest_stable_url(INSTALL_RECORD) if tag == STABLE else asset_url(tag, INSTALL_RECORD)
     return _get(url, MAX_RECORD, github=True)
+
+
+def _fetch_objects(missing, base, objects, tag, fetch, progress):
+    """Fetch and store every missing object, DOWNLOAD_WORKERS at a time for files up to PARALLEL_MAX_FILE; larger
+    files follow one at a time, since each is held in memory while it is checked (T3BackEndServer#277)."""
+    from concurrent.futures import ThreadPoolExecutor
+    lock, done = threading.Lock(), [0]
+
+    def one(sha, size):
+        # The record's store address includes any key prefix, so files are always at <store>/files/<sha>.
+        data = fetch(f'{base}/files/{sha}', size)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+            raise InstallError(f'A {tag} file failed its hash check.')
+        store_object(objects, sha, data)
+        with lock:
+            done[0] += 1
+            count = done[0]
+        if progress is not None:
+            progress(count, len(missing))
+
+    small = [(sha, size) for sha, size in missing.items() if size <= PARALLEL_MAX_FILE]
+    if small:
+        with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, len(small)), thread_name_prefix='release') as pool:
+            futures = [pool.submit(one, sha, size) for sha, size in small]
+            try:
+                for future in futures:
+                    future.result()
+            except BaseException:
+                for future in futures:
+                    future.cancel()  # files not started yet are skipped; the ones running finish or fail
+                raise
+    for sha, size in missing.items():
+        if size > PARALLEL_MAX_FILE:
+            one(sha, size)
 
 
 def store_fetch(url, limit):

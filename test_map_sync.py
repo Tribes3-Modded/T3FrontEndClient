@@ -66,6 +66,74 @@ class MapSyncTest(unittest.TestCase):
         response.begin()
         return Mock(getresponse=Mock(return_value=response))
 
+    # Parallel downloads (T3BackEndServer#277) -----------------------------------------------------------------
+    def pending_files(self, count):
+        return [(row(f'content/Community/Kit/File{index}.uasset', b'file %d' % index),
+                 self.root / f'parallel{index}.asset') for index in range(count)]
+
+    def fetch_pending(self, pending):
+        self.sync._fetch_pending(pending, None, self.sync._check_cancelled, session=False, optional_path=None,
+                                 folder=self.root)
+
+    def test_map_files_download_several_at_once_and_are_each_verified(self):
+        import threading
+        pending = self.pending_files(10)
+        index = {entry['path']: number for number, (entry, _) in enumerate(pending)}
+        barrier = threading.Barrier(map_sync.DOWNLOAD_WORKERS, timeout=5)
+        active, peak, lock = [0], [0], threading.Lock()
+
+        def download(entry, target, check):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            try:
+                if index[entry['path']] < map_sync.DOWNLOAD_WORKERS:
+                    barrier.wait()  # the first files are all in flight together
+                data = b'file %d' % index[entry['path']]
+                self.sync._write_asset(BytesIO(data), target, entry['sha256'], entry['bytes'], check=check)
+            finally:
+                with lock:
+                    active[0] -= 1
+
+        with patch.object(self.sync, '_download', side_effect=download):
+            self.fetch_pending(pending)
+        self.assertEqual(peak[0], map_sync.DOWNLOAD_WORKERS)
+        self.assertEqual(self.sync.progress, (len(pending), len(pending)))
+        for entry, target in pending:
+            self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), entry['sha256'])
+
+    def test_one_failed_file_stops_the_others_and_is_raised(self):
+        pending = self.pending_files(30)
+        started = []
+
+        def download(entry, target, check):
+            started.append(entry['path'])
+            if entry['path'].endswith('File0.uasset'):
+                self.sync._write_asset(BytesIO(b'wrong'), target, entry['sha256'], entry['bytes'], check=check)
+            time.sleep(0.05)
+            check()  # the others see the stop at their next check
+
+        with patch.object(self.sync, '_download', side_effect=download), \
+                self.assertRaisesRegex(ValueError, 'SHA-256|size'):
+            self.fetch_pending(pending)
+        self.assertFalse((self.root / 'parallel0.asset').exists())
+        self.assertLess(len(started), len(pending))
+
+    def test_cancelling_stops_every_worker(self):
+        pending = self.pending_files(30)
+        calls = []
+
+        def download(entry, target, check):
+            calls.append(entry['path'])
+            self.sync.cancelled.set()
+            check()
+
+        with patch.object(self.sync, '_download', side_effect=download), \
+                self.assertRaisesRegex(map_sync.CommunityError, 'cancelled'):
+            self.fetch_pending(pending)
+        self.assertLessEqual(len(calls), map_sync.DOWNLOAD_WORKERS)
+        self.assertFalse(any(target.exists() for _, target in pending))
+
     def test_rate_limited_file_download_waits_and_retries(self):
         # T3BackEndServer#171: the host answers its per-player limit with 429.
         data = b'converted draft asset'
@@ -410,7 +478,7 @@ class MapSyncTest(unittest.TestCase):
                 self.assertEqual(sha256_bytes(encode(response)), fingerprint)
             return response
 
-        def download(item, destination):
+        def download(item, destination, **_):
             transfers.append(item['path'])
             self.sync._write_asset(BytesIO(data[item['path']]), destination, item['sha256'], item['bytes'])
 
@@ -546,7 +614,7 @@ class MapSyncTest(unittest.TestCase):
         remote = {'format': 3, 'maps': catalog, 'community_maps': [name], 'shared_content': {},
                   'map_definitions': {}, 'files': cooked, 'runtime': [], 'objectives': [objective]}
 
-        def download(item, destination):
+        def download(item, destination, **_):
             self.assertEqual(item, objective)
             destination.write_bytes(payload)
 
@@ -592,7 +660,7 @@ class MapSyncTest(unittest.TestCase):
         self.assertIsNone(original)
         self.assertFalse(cache.exists())
         self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
-        def download(_: dict, path: Path):
+        def download(_: dict, path: Path, **__):
             self.sync._write_asset(BytesIO(image_bytes), path, picture['sha256'], picture['bytes'])
         with patch.object(self.sync, '_download', side_effect=download):
             self.assertEqual(self.sync.sync_map('Stonehenge', catalog['Stonehenge'], wanted), revision)
@@ -672,7 +740,7 @@ class MapSyncTest(unittest.TestCase):
             self.assertEqual(self.sync.status, 'Checking for map updates...')
             return self.remote
 
-        def fetch(entry, target):
+        def fetch(entry, target, **_):
             self.assertEqual(self.sync.status, 'Downloading map updates (1/1 files)...')
             self.assertEqual(entry['path'], ASSET)
             self.sync._write_verified(BytesIO(gzip.compress(b'new')), target, entry['sha256'], entry['bytes'])
@@ -702,7 +770,7 @@ class MapSyncTest(unittest.TestCase):
     def test_bad_gzip_hash_or_size_cannot_publish_revision(self):
         bad_payloads = (gzip.compress(b'bad'), gzip.compress(b'new extra'), gzip.compress(b'new')[:-4])
         for raw in bad_payloads:
-            with self.subTest(payload=raw), patch.object(self.sync, '_download', side_effect=lambda entry, target:
+            with self.subTest(payload=raw), patch.object(self.sync, '_download', side_effect=lambda entry, target, **_:
                     self.sync._write_verified(BytesIO(raw), target, entry['sha256'], entry['bytes'])):
                 with self.assertRaisesRegex(RuntimeError, 'Map update failed'):
                     self.sync.refresh()
@@ -720,7 +788,7 @@ class MapSyncTest(unittest.TestCase):
         for raw in (b'return {weather=false}', b'return {weather={kind="rain"}}'):
             entry = row(path, raw)
             self.remote['objectives'] = [entry]
-            with patch.object(self.sync, '_download', side_effect=lambda item, target:
+            with patch.object(self.sync, '_download', side_effect=lambda item, target, **_:
                     self.sync._write_verified(BytesIO(gzip.compress(raw)), target, item['sha256'], item['bytes'])):
                 revision = self.sync.revision_for(map_id, fingerprint)
             revisions.append(revision)
@@ -758,7 +826,7 @@ class MapSyncTest(unittest.TestCase):
         self.sync.available = True
         requested = []
 
-        def fetch(entry, target):
+        def fetch(entry, target, **_):
             requested.append(entry['path'])
             data = extra[entry['path']]
             self.sync._write_verified(BytesIO(gzip.compress(data)), target, entry['sha256'], len(data))

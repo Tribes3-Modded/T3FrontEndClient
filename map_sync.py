@@ -1,6 +1,7 @@
 """Fetch and stage immutable cooked-map revisions without changing the client ZIP's files."""
 import gzip
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 import hashlib
 import http.client
@@ -38,6 +39,7 @@ except ImportError:  # A Starter self-update can't deliver new files to older St
 NOT_MODIFIED = object()
 MAP_CACHE_LIMIT = 16 * 1024**3
 MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
+DOWNLOAD_WORKERS = 6  # map files fetched at once from the store or the host (T3BackEndServer#277)
 INCOMPLETE_DOWNLOAD_GRACE_NS = 24 * 60 * 60 * 10**9
 CACHE_CLEANUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
 CLEANUP_FAILURES = CACHE_CLEANUP_ERRORS + (CommunityError,)
@@ -1070,45 +1072,81 @@ class MapSync:
                 self.progress = (checked, len(needed))
         total = len(pending)
         if pending:
-            options = {'check': check} if obsolete is not None else {}
             with shared_map_zip(self.package) as archive:
-                remaining = sum(row['bytes'] for row, _ in pending if row['path'] != optional_path)
-                for number, (row, path) in enumerate(pending, 1):
-                    check()
-                    self.progress = (number - 1, total)
-                    self.status = (f'Syncing map files ({number:,}/{total:,})…' if session
-                                   else f'Downloading map updates ({number:,}/{total:,} files)...')
-                    linked = False
-                    previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
-                    reusable = (previous is not None and previous.is_file()
-                                and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
-                    if reusable and not path.exists():
-                        try:
-                            os.link(previous, path)
-                            linked = True
-                        except OSError:
-                            pass
-                    if row['path'] == optional_path:
-                        try:
-                            if not linked and shutil.disk_usage(manifest_path.parent).free >= DISK_RESERVE_BYTES + row['bytes']:
-                                if archive is None or not self._import_archive_asset(archive, row, path, **options):
-                                    self._download(row, path, **options)
-                        except (OSError, ValueError, EOFError, http.client.HTTPException, zlib.error, CommunityError):
-                            check()
-                        continue
-                    if not linked:
-                        if shutil.disk_usage(manifest_path.parent).free < DISK_RESERVE_BYTES + remaining:
-                            raise CommunityError('Free up space on the game workspace drive to download map updates.')
-                        if reusable:
-                            with previous.open('rb') as incoming:
-                                self._write_asset(incoming, path, row['sha256'], row['bytes'], **options)
-                        elif archive is None or not self._import_archive_asset(archive, row, path, **options):
-                            self._download(row, path, **options)
-                    remaining -= row['bytes']
-                    self.progress = (number, total)
+                self._fetch_pending(pending, archive, check, session=session, optional_path=optional_path,
+                                    folder=manifest_path.parent)
         check()
         self._store(manifest_path, raw)
         return needed.keys()
+
+    def _fetch_pending(self, pending, archive, check, *, session, optional_path, folder):
+        """Place every pending asset with DOWNLOAD_WORKERS at a time (T3BackEndServer#277).
+
+        Each file is still size- and SHA-256-checked before it is installed. The first failure or a cancel stops
+        the other workers at their next check, and that error is raised once they have all stopped. The optional
+        file (a minimap) may fail on its own without stopping the rest."""
+        total = len(pending)
+        state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] != optional_path)}
+        state_lock, stop = threading.Lock(), threading.Event()
+
+        def worker_check():
+            if stop.is_set():
+                raise CommunityError('Map download stopped.')
+            check()
+
+        def place(row, path):
+            worker_check()
+            with state_lock:
+                state['started'] += 1
+                started = state['started']
+            self.status = (f'Syncing map files ({started:,}/{total:,})…' if session
+                           else f'Downloading map updates ({started:,}/{total:,} files)...')
+            linked = False
+            previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
+            reusable = (previous is not None and previous.is_file()
+                        and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
+            if reusable and not path.exists():
+                try:
+                    os.link(previous, path)
+                    linked = True
+                except OSError:
+                    pass
+            if row['path'] == optional_path:
+                try:
+                    if not linked and shutil.disk_usage(folder).free >= DISK_RESERVE_BYTES + row['bytes']:
+                        if archive is None or not self._import_archive_asset(archive, row, path, check=worker_check):
+                            self._download(row, path, check=worker_check)
+                except (OSError, ValueError, EOFError, http.client.HTTPException, zlib.error, CommunityError):
+                    worker_check()
+            elif not linked:
+                with state_lock:  # the bytes still to come, including files other workers are fetching
+                    if shutil.disk_usage(folder).free < DISK_RESERVE_BYTES + state['remaining']:
+                        raise CommunityError('Free up space on the game workspace drive to download map updates.')
+                if reusable:
+                    with previous.open('rb') as incoming:
+                        self._write_asset(incoming, path, row['sha256'], row['bytes'], check=worker_check)
+                elif archive is None or not self._import_archive_asset(archive, row, path, check=worker_check):
+                    self._download(row, path, check=worker_check)
+            with state_lock:
+                if row['path'] != optional_path:
+                    state['remaining'] -= row['bytes']
+                state['done'] += 1
+                done = state['done']
+            self.progress = (done, total)
+
+        self.progress = (0, total)
+        failure = None
+        with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, total), thread_name_prefix='map-sync') as pool:
+            futures = [pool.submit(place, row, path) for row, path in pending]
+            for future in futures:
+                try:
+                    future.result()
+                except BaseException as exc:  # noqa: B902 - re-raised below once every worker stopped
+                    if failure is None or isinstance(failure, CommunityError) and str(failure) == 'Map download stopped.':
+                        failure = exc
+                    stop.set()
+        if failure is not None:
+            raise failure
 
     @staticmethod
     def _store(path, raw):
