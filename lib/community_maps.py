@@ -9,7 +9,7 @@ import re
 # docs/BOUNDARY_LAYER.md. A map or lobby may set any subset; unset keys keep the map's behaviour.
 BOUNDARY_CHOICES = {
     'mode': ('ignore', 'block', 'flag_only', 'damage'),
-    'flag_rule': ('drop', 'return_after', 'none'),
+    'flag_rule': ('drop', 'return_after', 'throw_home', 'none'),
     'vehicles': ('ignore', 'destroy'),
 }
 BOUNDARY_FLAGS = ('warn_players', 'flag_pickup_outside', 'apply_flight_ceiling', 'apply_kill_floor')
