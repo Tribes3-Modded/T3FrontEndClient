@@ -1567,6 +1567,50 @@ class StarterWindowPlacementTest(unittest.TestCase):
         from desktop_launcher import window_placement
         self.assertEqual(window_placement(self.saved(200, 100), [self.PRIMARY]), (1100, 700, 200, 100))
 
+    def test_wslg_restore_corrects_only_the_reported_shadow_offset(self):
+        from desktop_launcher import finish_wslg_window_placement
+        expected = (1090, 680, 90, 100)
+        for observed in ('1090x680+90+100', '1090x680+12+18', '1100x680+58+68'):
+            with self.subTest(observed=observed):
+                root = Mock()
+                root.geometry.return_value = observed
+                finish_wslg_window_placement(root, expected, False)
+                root.geometry.assert_called_once_with()
+        root = Mock()
+        root.geometry.return_value = '1090x680+58+68'
+        with patch('desktop_launcher.maximize_window') as maximize:
+            finish_wslg_window_placement(root, expected, True)
+        self.assertEqual(root.geometry.call_args_list, [unittest.mock.call(), unittest.mock.call('+122+132')])
+        maximize.assert_called_once_with(root)
+
+    def test_backdrop_contains_the_logo_while_its_container_is_smaller(self):
+        from desktop_launcher import PhoenixBackdrop
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            label = tk.Label(root)
+            logo = tk.PhotoImage(master=root, width=16, height=16)
+            logo.put('#ff0000', to=(0, 0, 16, 16))
+            backdrop = PhoenixBackdrop.__new__(PhoenixBackdrop)
+            backdrop.root = root
+            backdrop.layers = {label: (label, 0, logo)}
+            backdrop.size = (10, 10)
+            backdrop.rows = [b'\0' * 30 for _ in range(10)]
+            backdrop.regions = {}
+            with (patch.object(root, 'winfo_viewable', return_value=True),
+                  patch.object(root, 'winfo_width', return_value=10),
+                  patch.object(root, 'winfo_height', return_value=10),
+                  patch.object(label, 'winfo_viewable', return_value=True),
+                  patch.object(label, 'winfo_width', return_value=10),
+                  patch.object(label, 'winfo_height', return_value=10),
+                  patch.object(label, 'winfo_rootx', return_value=root.winfo_rootx()),
+                  patch.object(label, 'winfo_rooty', return_value=root.winfo_rooty())):
+                backdrop.paint()
+            self.assertEqual(label._phoenix_photo.width(), 10)
+            self.assertEqual(label._phoenix_photo.get(0, 0), (255, 0, 0))
+        finally:
+            root.destroy()
+
     def test_partly_visible_window_is_moved_fully_on_screen(self):
         from desktop_launcher import window_placement
         self.assertEqual(window_placement(self.saved(1500, 900), [self.PRIMARY]), (1100, 700, 820, 340))

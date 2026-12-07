@@ -80,7 +80,7 @@ def skin_art(root, names):
 
 def bundled_launcher_art(raw, root):
     names = ('phoenix-world.png', 'phoenix-icon.png', 'phoenix-emblem.png',
-             'blood-eagle-world.png', 'blood-eagle-emblem.png')
+             'blood-eagle-world.png')
     icon = root / 'branding' / 'phoenix.ico'
     if icon.resolve(strict=True) != icon:
         raise ValueError('Linked Starter icon is not permitted.')
@@ -134,7 +134,8 @@ def source_payload(root, name, *, windows_revision=None):
     if name == 'desktop_launcher.py':
         raw = signed_launcher_payload(raw, root)
     if name == 'player_profile.py':
-        names = ('blood-eagle-2-world.png', 'blood-eagle-2-emblem.png',
+        # The launcher already reads artwork from this paired update file.
+        names = ('blood-eagle-emblem.png', 'blood-eagle-2-world.png', 'blood-eagle-2-emblem.png',
                  'diamond-sword-world.png', 'diamond-sword-emblem.png')
         raw = replace_slot(raw, 'STARTER_SKIN_ART = {}', skin_art(root, names))
     if name == 'direct_client.py':
