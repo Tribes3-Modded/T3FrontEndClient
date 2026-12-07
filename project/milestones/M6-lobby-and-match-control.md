@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-06
+- Updated: 2026-12-07
 - Target: not set
 - Repos: client, backend
 
@@ -81,3 +81,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-06: Refs #252. Pin the verified Windows Unreal menu when building a Dev Starter. The .006 release had restored the .003 menu archive. The release builder now rejects stale archives even when their supplied digest is correct.
 - 2026-12-06: Frontend issue #282 on dev/t24085 adds a mode picker to Play and labels Team Deathmatch lobbies and limits. Desktop tests passed, including the map filter and create flow. Native and GameServer01 rollout checks are pending.
 - 2026-12-06: Issue #282 synchronizes the unrestricted Team Deathmatch map contract on dev/t24085. Desktop tests cover choosing and creating a Team Deathmatch lobby on a dynamic community map. GameServer01 rollout remains pending.
+- 2026-12-07: tools/build_client_release.py can reuse the pinned Unreal menu from an earlier test release (--unreal-menu-from-release, #252). It verifies the release record, manifest and SOURCE-INFO pin like a player install, and the ZIP pin guard is unchanged. Starter packaging tests pass (19); the real test-v2026.12.06.007 provenance was checked live. On dev/aoakeley; not pushed.
