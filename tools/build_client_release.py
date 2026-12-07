@@ -58,6 +58,8 @@ FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
 EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/')
 MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py'}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
+# Verified Windows Unreal menu bundle used in test-v2026.12.06.004.
+DEV_UNREAL_MENU_SHA256 = '43ebea9903812e4d357ee584f695da9d2a73e456cdb3d50f00af79545158b382'
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
 SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
 ICONS = ('client', 'server', 'editor', 'folder')
@@ -147,6 +149,8 @@ def file_sha256(path):
 
 def read_unreal_menu(path, expected_sha):
     """Take only the cooked menu from a pinned Windows playtest ZIP, never its launcher or profiles."""
+    if expected_sha != DEV_UNREAL_MENU_SHA256:
+        raise ReleaseError('The Unreal playtest ZIP must match the verified Dev menu pin in the release builder.')
     if file_sha256(path) != expected_sha:
         raise ReleaseError('The Unreal playtest ZIP does not match its pinned SHA-256.')
     files, seen = {}, set()

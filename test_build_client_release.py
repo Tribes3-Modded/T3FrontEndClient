@@ -239,7 +239,10 @@ else:
             archive.writestr('Dev Starter/Client Files/clan_wars_windows.pyw', b'stale starter')
             archive.writestr('support/launch_playtest.py', b'not part of the menu')
         digest = bcr.file_sha256(menu)
-        self.build(unreal_menu=(menu, digest))
+        with self.assertRaisesRegex(bcr.ReleaseError, 'verified Dev menu pin'):
+            self.build(output='stale-menu', unreal_menu=(menu, digest))
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest):
+            self.build(unreal_menu=(menu, digest))
         out = self.top / 'out'
         rows = {row['path']: row for row in json.loads((out / 'client-manifest.json').read_bytes())['files']}
         with zipfile.ZipFile(out / bcr.ARCHIVE['test']) as archive:
@@ -253,7 +256,8 @@ else:
             self.assertIn(b'close_starter_after_menu', archive.read('Client Files/clan_wars_windows.pyw'))
         info = json.loads((out / 'client/SOURCE-INFO.json').read_bytes())
         self.assertEqual(info['unreal_menu_archive_sha256'], digest)
-        with self.assertRaises(bcr.ReleaseError):
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', '0' * 64), \
+             self.assertRaisesRegex(bcr.ReleaseError, 'pinned SHA-256'):
             self.build(output='bad-menu-hash', unreal_menu=(menu, '0' * 64))
         with self.assertRaises(bcr.ReleaseError):
             bcr.build(self.base, self.sha, 'stable', '2026.12.04.007', 'a' * 40, 'https://store.example',
