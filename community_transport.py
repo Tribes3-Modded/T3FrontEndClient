@@ -14,6 +14,11 @@ import threading
 from dynamic_destination import destination,isolated_source
 from community_maps import BY_ID, MAX_MAPS, valid_id, valid_label
 try:
+    from community_maps import CAPTURE_THE_FLAG, MATCH_MODE_LABELS, TEAM_DEATHMATCH
+except ImportError:  # Legacy signed updates retain the installed map module.
+    CAPTURE_THE_FLAG, TEAM_DEATHMATCH = 'ctf', 'tdm'
+    MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch'}
+try:
     from community_maps import validated_boundary
 except ImportError:  # Starter updates replace this file but not community_maps.py; the host validates instead.
     def validated_boundary(value):
@@ -378,7 +383,7 @@ class CommunityClient:
             return self.server_maps.get(name)
         return BY_ID[name].label if name in BY_ID else None
 
-    def create(self, name, *, locked=None, map_id=None):
+    def create(self, name, *, locked=None, map_id=None, mode=None):
         with self.lock:
             if self.code is not None:
                 try:
@@ -393,6 +398,10 @@ class CommunityClient:
                 data['locked'] = locked
             if map_id is not None:
                 data['map'] = map_id
+            if mode is not None:
+                if not isinstance(mode, str) or mode not in MATCH_MODE_LABELS:
+                    raise CommunityError('Choose an available match mode.')
+                data['mode'] = mode
             return self._remember(self._request('create', data))
 
     def join(self, code, name):
@@ -554,6 +563,10 @@ class CommunityClient:
             rosters = value.get('matchRosters', {})
             if not isinstance(rosters, dict):
                 raise CommunityError('Invalid live match rosters.')
+            modes = value.get('matchModes', {})
+            if not isinstance(modes, dict) or any(not isinstance(mode, str) or mode not in MATCH_MODE_LABELS
+                                                  for mode in modes.values()):
+                raise CommunityError('Invalid live match modes.')
             limits = value.get('matchLimits', {})
             if not isinstance(limits, dict):
                 raise CommunityError('Invalid live match limits.')
@@ -586,7 +599,11 @@ class CommunityClient:
                 raise CommunityError('Invalid live match rosters.')
             if not limits.keys() <= seen:
                 raise CommunityError('Invalid live match limits.')
+            if not modes.keys() <= seen:
+                raise CommunityError('Invalid live match modes.')
             for item in result:
+                if item['id'] in modes:
+                    item['matchMode'] = modes[item['id']]
                 roster = rosters.get(item['id'])
                 if item['id'] in rosters:
                     if (not isinstance(roster, list) or len(roster) != item['playerCount']

@@ -101,6 +101,16 @@ def valid_id(value):
     return isinstance(value, str) and MAP_ID.fullmatch(value) is not None
 
 
+CAPTURE_THE_FLAG = 'ctf'
+TEAM_DEATHMATCH = 'tdm'
+MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch'}
+TEAM_DEATHMATCH_MAPS = frozenset({'Drydock'})
+
+
+def supports_match_mode(map_id, mode):
+    return mode == CAPTURE_THE_FLAG or (mode == TEAM_DEATHMATCH and map_id in TEAM_DEATHMATCH_MAPS)
+
+
 def valid_label(value):
     return isinstance(value, str) and 1 <= len(value) <= 64 and value == value.strip() and value.isprintable()
 

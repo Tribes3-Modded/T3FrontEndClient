@@ -1,12 +1,14 @@
 """Build a signed, cumulative Community Starter index and its content-addressed files."""
 import argparse
 from base64 import b64decode, b64encode, b85encode
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 import zlib
 
 
@@ -100,6 +102,20 @@ def bundled_armor_viewport(raw, root):
     return replace_slot(raw, 'ARMOR_MODEL_BLOBS = {}', catalog)
 
 
+def signed_launcher_payload(raw, root):
+    bundled = bundled_launcher_art(bundled_boundary_launcher(raw, root), root)
+    if len(bundled) <= MAX_FILE:
+        return bundled
+    # The existing signed updater accepts at most 1 MiB. Keep source line
+    # numbers and the embedded artwork while dropping standalone comments.
+    lines = bundled.decode('utf-8').split('\n')
+    for token in tokenize.tokenize(io.BytesIO(bundled).readline):
+        row, column = token.start
+        if token.type == tokenize.COMMENT and row > 2 and not lines[row - 1][:column].strip():
+            lines[row - 1] = ''
+    return '\n'.join(lines).encode('utf-8')
+
+
 def source_payload(root, name, *, windows_revision=None):
     if name in ('direct_client.py', 'direct_network.py'):
         source = root / 'experimental/direct-hosting/src' / name
@@ -116,7 +132,7 @@ def source_payload(root, name, *, windows_revision=None):
         raw = bundled_client_entry(raw, weather.read_bytes())
         raw = soundtrack_entry(raw, root)
     if name == 'desktop_launcher.py':
-        raw = bundled_launcher_art(bundled_boundary_launcher(raw, root), root)
+        raw = signed_launcher_payload(raw, root)
     if name == 'player_profile.py':
         names = ('blood-eagle-2-world.png', 'blood-eagle-2-emblem.png',
                  'diamond-sword-world.png', 'diamond-sword-emblem.png')
