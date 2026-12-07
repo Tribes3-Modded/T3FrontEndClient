@@ -14,9 +14,10 @@ import threading
 from dynamic_destination import destination,isolated_source
 from community_maps import BY_ID, MAX_MAPS, valid_id, valid_label
 try:
-    from community_maps import MATCH_MODE_LABELS
-except ImportError:  # Legacy code-set installations can carry the previous map module.
-    MATCH_MODE_LABELS = {'ctf': 'Capture the Flag', 'tdm': 'Team Deathmatch'}
+    from community_maps import CAPTURE_THE_FLAG, MATCH_MODE_LABELS, TEAM_DEATHMATCH
+except ImportError:  # Legacy signed updates retain the installed map module.
+    CAPTURE_THE_FLAG, TEAM_DEATHMATCH = 'ctf', 'tdm'
+    MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch'}
 try:
     from community_maps import validated_boundary
 except ImportError:  # Starter updates replace this file but not community_maps.py; the host validates instead.

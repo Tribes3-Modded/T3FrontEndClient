@@ -26,11 +26,11 @@ from startup_paths import installation_options, local_directory
 from player_names import display_name
 from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
-    DEFAULT_MATCH_LIMITS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES, MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT,
+    CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
+    MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, TEAM_DEATHMATCH,
     decode_match_rule_preset, validated_match_result, validated_match_rule_preset,
 )
-from community_maps import (BY_ID, CAPTURE_THE_FLAG, LEGACY_MAPS, MATCH_MODE_LABELS,
-                            TEAM_DEATHMATCH, options, read_options)
+from community_maps import BY_ID, LEGACY_MAPS, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
