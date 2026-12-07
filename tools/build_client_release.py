@@ -34,8 +34,10 @@ import sys
 import tempfile
 import time
 import zipfile
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Callable, NamedTuple
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -61,6 +63,9 @@ MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resour
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
 # Verified Windows Unreal menu bundle used in test-v2026.12.06.004.
 DEV_UNREAL_MENU_SHA256 = '43ebea9903812e4d357ee584f695da9d2a73e456cdb3d50f00af79545158b382'
+DEV_UNREAL_MENU_TAG = 'test-v2026.12.06.004'
+DEV_UNREAL_MENU_ASSET = 'Phoenix-Fullscreen-Dev-Unreal-Windows.zip'
+MAX_MENU_ARCHIVE_BYTES = 2 * 1024**3
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
 SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
 ICONS = ('client', 'server', 'editor', 'folder')
@@ -177,6 +182,31 @@ def read_unreal_menu(path, expected_sha):
     if not MENU_FILES <= files.keys():
         raise ReleaseError('The playtest ZIP is missing the Windows menu executable or cooked PAK.')
     return files
+
+
+class PublishedMenuArchive(NamedTuple):
+    tag: str
+    asset: str
+
+
+def read_published_unreal_menu(source):
+    """Stream the reviewed GitHub asset to disk and verify the pin before opening the ZIP."""
+    url = ('https://github.com/Tribes3-Modded/T3FrontEndClient/releases/download/'
+           f'{source.tag}/{source.asset}')
+    request = Request(url, headers={'User-Agent': 'Phoenix-Rising-Release-Builder'})
+    with tempfile.TemporaryDirectory(prefix='phoenix-menu-') as folder:
+        archive = Path(folder) / 'menu.zip'
+        try:
+            with urlopen(request, timeout=60) as response, archive.open('xb') as output:
+                size = 0
+                while chunk := response.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_MENU_ARCHIVE_BYTES:
+                        raise ReleaseError('The published Unreal menu ZIP exceeds the GitHub release asset limit.')
+                    output.write(chunk)
+        except (OSError, HTTPException) as exc:
+            raise ReleaseError(f'Cannot download the pinned Unreal menu from {url}: {exc}') from exc
+        return read_unreal_menu(archive, DEV_UNREAL_MENU_SHA256)
 
 
 class MenuRelease(NamedTuple):
@@ -296,13 +326,17 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
         files[name] = (ROOT / source).read_bytes()
     group_raw, group_sha = server_group
     files[SERVER_GROUP] = group_raw
-    menu_sha = menu_source = None
+    menu_sha = menu_source = menu_asset = None
     if unreal_menu is not None:
         if channel != 'test':
             raise ReleaseError('The Unreal front end is enabled for Windows test releases only.')
         if isinstance(unreal_menu, MenuRelease):
             menu, menu_source = read_release_menu(unreal_menu)
             menu_sha = DEV_UNREAL_MENU_SHA256  # proven by the earlier release's provenance
+        elif isinstance(unreal_menu, PublishedMenuArchive):
+            menu = read_published_unreal_menu(unreal_menu)
+            menu_sha = DEV_UNREAL_MENU_SHA256
+            menu_asset = {'release': unreal_menu.tag, 'asset': unreal_menu.asset}
         else:
             archive, menu_sha = unreal_menu
             menu = read_unreal_menu(archive, menu_sha)
@@ -320,6 +354,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
                                              'base_archive_sha256': base_sha,
                                              **({'unreal_menu_archive_sha256': menu_sha} if menu_sha else {}),
                                              **({'unreal_menu_from_release': menu_source} if menu_source else {}),
+                                             **({'unreal_menu_release_asset': menu_asset} if menu_asset else {}),
                                              'frozen_inputs': 'python/, runtime/ and licenses/ from the base'},
                                             indent=2) + '\n').encode()
     manifest = json.loads(base_client['package-manifest.json'])
@@ -372,9 +407,11 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
         raise ReleaseError('Give a release channel and the https content store address.')
     tag = release_tag(channel, version)
     output = Path(output)
-    output.mkdir(parents=True, exist_ok=False)
+    if output.exists():
+        raise FileExistsError(f'Release output already exists: {output}')
     top, client = read_base(base, base_sha)
     files, report = compose(top, client, channel, version, source_sha, base_sha, server_group, unreal_menu=unreal_menu)
+    output.mkdir(parents=True, exist_ok=False)
     tree = output / 'client'
     for name, raw in files.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -433,18 +470,16 @@ def main(argv=None):
         parser.error('Supply both the Unreal playtest ZIP and its SHA-256.')
     if args.unreal_menu_archive and args.unreal_menu_from_release:
         parser.error('Give either the Unreal playtest ZIP or an earlier release to reuse the menu from, not both.')
-    if args.channel == 'test' and not (args.unreal_menu_archive or args.unreal_menu_from_release):
-        parser.error('A Windows Dev release requires the fullscreen Unreal menu ZIP and its SHA-256. '
-                     'Set PHOENIX_STARTER_UNREAL_ARCHIVE and PHOENIX_STARTER_UNREAL_SHA256 '
-                     'or pass --unreal-menu-archive and --unreal-menu-sha256, '
-                     'or reuse an earlier release\'s menu with --unreal-menu-from-release '
-                     '(PHOENIX_STARTER_UNREAL_FROM_RELEASE).')
     if (args.unreal_menu_archive or args.unreal_menu_from_release) and args.channel != 'test':
         parser.error('The Unreal playtest ZIP can only be included in a Windows test release.')
     if args.unreal_menu_from_release:
         unreal_menu = MenuRelease(args.unreal_menu_from_release)
+    elif args.unreal_menu_archive:
+        unreal_menu = (args.unreal_menu_archive, args.unreal_menu_sha256.lower())
+    elif args.channel == 'test':
+        unreal_menu = PublishedMenuArchive(DEV_UNREAL_MENU_TAG, DEV_UNREAL_MENU_ASSET)
     else:
-        unreal_menu = (args.unreal_menu_archive, args.unreal_menu_sha256.lower()) if args.unreal_menu_archive else None
+        unreal_menu = None
     group = (server_group_list(args.server_group_repo, args.server_group_sha, args.channel), args.server_group_sha)
     report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
                    group, launcher=compile_launcher if args.launcher_exe else None, unreal_menu=unreal_menu)

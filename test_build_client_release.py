@@ -69,21 +69,39 @@ class BuildClientRelease(unittest.TestCase):
         return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                          self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
 
-    def test_windows_dev_command_rejects_missing_fullscreen_menu(self):
+    def test_windows_dev_command_uses_the_pinned_github_menu_asset(self):
         output = self.top / 'out'
+        menu = self.top / 'menu.zip'
+        with zipfile.ZipFile(menu, 'w') as archive:
+            for name in bcr.MENU_FILES:
+                archive.writestr(name, b'cooked payload')
+        digest = bcr.file_sha256(menu)
         args = [
             '--base', str(self.base), '--base-sha256', self.sha,
             '--channel', 'test', '--version', '2026.11.30.001', '--source-sha', 'a' * 40,
             '--store', 'https://store.example', '--output', str(output),
             '--server-group-repo', str(self.group_repo), '--server-group-sha', self.group_sha,
         ]
-        error = io.StringIO()
-        with patch.dict(bcr.os.environ, {}, clear=True), redirect_stderr(error):
-            with self.assertRaises(SystemExit) as failure:
-                bcr.main(args)
-        self.assertEqual(failure.exception.code, 2)
-        self.assertIn('A Windows Dev release requires the fullscreen Unreal menu ZIP', error.getvalue())
-        self.assertFalse(output.exists())
+        clean = {k: v for k, v in os.environ.items() if not k.startswith('PHOENIX_STARTER_UNREAL')}
+        with patch.object(bcr.os, 'environ', clean), patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest), \
+             patch.object(bcr, 'urlopen', return_value=io.BytesIO(menu.read_bytes())) as fetch, \
+             patch.object(bcr, 'server_group_list', return_value=self.group_raw), redirect_stdout(io.StringIO()):
+            bcr.main(args)
+        source = json.loads((output / 'client/SOURCE-INFO.json').read_bytes())
+        self.assertEqual(source['unreal_menu_archive_sha256'], digest)
+        self.assertEqual(source['unreal_menu_release_asset'],
+                         {'release': bcr.DEV_UNREAL_MENU_TAG, 'asset': bcr.DEV_UNREAL_MENU_ASSET})
+        self.assertEqual(fetch.call_args.args[0].full_url,
+                         'https://github.com/Tribes3-Modded/T3FrontEndClient/releases/download/'
+                         f'{bcr.DEV_UNREAL_MENU_TAG}/{bcr.DEV_UNREAL_MENU_ASSET}')
+        for name in bcr.MENU_FILES:
+            self.assertEqual((output / 'client' / name).read_bytes(), b'cooked payload')
+
+    def test_downloaded_menu_pin_is_checked_before_opening_the_zip(self):
+        source = bcr.PublishedMenuArchive(bcr.DEV_UNREAL_MENU_TAG, bcr.DEV_UNREAL_MENU_ASSET)
+        with patch.object(bcr, 'urlopen', return_value=io.BytesIO(b'not the approved payload')), \
+             self.assertRaisesRegex(bcr.ReleaseError, 'pinned SHA-256'):
+            self.build(unreal_menu=source)
 
     def test_server_list_comes_from_the_pinned_server_group_commit(self):
         self.build()
@@ -323,7 +341,7 @@ else:
                 '--source-sha', 'a' * 40, '--store', 'https://store.example', '--output', str(self.top / 'cli'),
                 '--server-group-repo', str(self.group_repo), '--server-group-sha', self.group_sha]
         clean = {k: v for k, v in os.environ.items() if not k.startswith('PHOENIX_STARTER_UNREAL')}
-        with patch.object(bcr, 'build', return_value={}) as build, patch.object(bcr, 'server_group_list'),              patch.dict('os.environ', clean, clear=True), redirect_stdout(io.StringIO()):
+        with patch.object(bcr, 'build', return_value={}) as build, patch.object(bcr, 'server_group_list'),              patch.object(bcr.os, 'environ', clean), redirect_stdout(io.StringIO()):
             bcr.main(args + ['--unreal-menu-from-release', 'test-v2026.12.06.007'])
         self.assertEqual(build.call_args.kwargs['unreal_menu'], bcr.MenuRelease('test-v2026.12.06.007'))
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
