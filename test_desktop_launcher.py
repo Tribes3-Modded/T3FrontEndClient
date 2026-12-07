@@ -157,13 +157,14 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        maps = options(('Drydock', 'Katabatic'))
+        maps = options(('Drydock', 'Katabatic')) + [{'id': 'CommunityMap', 'label': 'Community Map'}]
+        map_ids = [row['id'] for row in maps]
         lobby.capabilities = lambda: {
-            **FakeLobby.capabilities(lobby), 'maps': maps,
-            'lobbyModes': {'ctf': ['Drydock', 'Katabatic'], 'tdm': ['Drydock']},
+            **FakeLobby.capabilities(lobby), 'mapFileSync': 2, 'maps': maps,
+            'lobbyModes': {'ctf': map_ids, 'tdm': map_ids},
         }
-        lobby.create = Mock(return_value={**lobby.room, 'map': 'Drydock',
-                                          'availableMaps': options(('Drydock',)), 'matchMode': 'tdm'})
+        lobby.create = Mock(return_value={**lobby.room, 'map': 'CommunityMap',
+                                          'availableMaps': maps, 'matchMode': 'tdm'})
         app = Desktop(root, lobby, lambda _: FakeGame())
         try:
             deadline = time.monotonic() + 5
@@ -173,17 +174,18 @@ class DesktopTest(unittest.TestCase):
             app.render(None)
             self.assertEqual(tuple(app.mode_combo['values']), ('Capture the Flag', 'Team Deathmatch'))
             self.assertEqual(app.mode_row.winfo_manager(), 'grid')
-            self.assertEqual(set(app.entry_map['values']), {'Drydock', 'Katabatic'})
+            self.assertEqual(set(app.entry_map['values']), {'Drydock', 'Katabatic', 'Community Map'})
             app.create_mode.set('Team Deathmatch')
             app.render(None)
-            self.assertEqual(tuple(app.entry_map['values']), ('Drydock',))
+            self.assertEqual(set(app.entry_map['values']), {'Drydock', 'Katabatic', 'Community Map'})
+            app.create_map_name.set('Community Map')
             app.name.set('Player')
             app.create()
             deadline = time.monotonic() + 5
             while app.room is None and time.monotonic() < deadline:
                 root.update()
                 time.sleep(.02)
-            lobby.create.assert_called_once_with('Player', mode='tdm', map_id='Drydock')
+            lobby.create.assert_called_once_with('Player', mode='tdm', map_id='CommunityMap')
             self.assertIn('Team Deathmatch', app.room_heading.get())
         finally:
             app.close()
