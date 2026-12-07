@@ -552,12 +552,10 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
 
     for (int32 Class = 0; Class < PhoenixArmorClassCount; ++Class)
     {
-        const float X = static_cast<float>(PhoenixArmorScreenX[Class]);
         UVerticalBox* Labels = WidgetTree->ConstructWidget<UVerticalBox>();
         LineupLabels.Add(Labels);
         Labels->SetVisibility(ESlateVisibility::HitTestInvisible);
         UCanvasPanelSlot* CaptionSlot = Canvas->AddChildToCanvas(Labels);
-        CaptionSlot->SetAnchors(FAnchors(X - .076f, .886f, X + .076f, .99f));
         CaptionSlot->SetOffsets(FMargin(0.f));
         CaptionSlot->SetZOrder(10);
         UTextBlock* Title = AddText(WidgetTree, Labels, FText::FromString(ArmorNames[Class]), 12, Ember);
@@ -578,6 +576,7 @@ void URecoveredFrontEndWidget::BuildWidgetTree()
         CastChecked<UVerticalBoxSlot>(Weapon->Slot)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
         WeaponLabels.Add(Weapon);
     }
+    SetShowcaseCaptionScale(1.f);
     ShowPage(0);
     UE_LOG(LogTemp, Display, TEXT("PHOENIX_OPEN_MENU_APPLIED buttons=%d blender_plate=%d blender_ignition=%d"),
         MenuButtons.Num(), PlayPlate != nullptr, PlayIgnition != nullptr);
@@ -750,6 +749,7 @@ void URecoveredFrontEndWidget::ShowPage(int32 Page)
     SectionDashboard->SetVisibility(!bHome && (!bPlay || bEmbedded) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     PlayDashboard->SetVisibility(bPlay && !bEmbedded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     SectionDashboard->ScrollToStart();
+    SetInspectionMode(false);
     RefreshPage();
     if (bEmbedded) PublishPanelPage();
 
@@ -761,9 +761,21 @@ void URecoveredFrontEndWidget::ShowPage(int32 Page)
 
 void URecoveredFrontEndWidget::SetInspectionMode(bool bInspecting)
 {
+    const bool bShowCaptions = !bInspecting && (ActivePage == 0 || IsArmoryPage());
     for (UVerticalBox* Labels : LineupLabels)
     {
-        Labels->SetVisibility(bInspecting ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+        Labels->SetVisibility(bShowCaptions ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+    }
+}
+
+void URecoveredFrontEndWidget::SetShowcaseCaptionScale(float Scale)
+{
+    for (int32 Class = 0; Class < LineupLabels.Num(); ++Class)
+    {
+        const float X = .5f + static_cast<float>(PhoenixArmorScreenX[Class] - .5) * Scale;
+        const float HalfWidth = .076f * Scale;
+        CastChecked<UCanvasPanelSlot>(LineupLabels[Class]->Slot)->SetAnchors(
+            FAnchors(X - HalfWidth, .886f, X + HalfWidth, .99f));
     }
 }
 

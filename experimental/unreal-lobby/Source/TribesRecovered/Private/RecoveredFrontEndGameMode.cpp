@@ -14,12 +14,16 @@
 #include "Engine/StaticMeshActor.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/AudioComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/SpotLight.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/PlatformMisc.h"
@@ -37,6 +41,8 @@
 
 namespace
 {
+constexpr float LobbyReferenceAspect = 16.f / 9.f;
+
 bool IsExplicitGameplayLaunch()
 {
     if (FParse::Param(FCommandLine::Get(), TEXT("PhoenixFrontEnd"))) return false;
@@ -77,6 +83,9 @@ ACameraActor* CreateRollercoasterCamera(UWorld& World, APlayerController& PC)
     {
         UCameraComponent* View = Camera->GetCameraComponent();
         View->SetFieldOfView(65.0f);
+        View->SetAspectRatio(LobbyReferenceAspect);
+        View->SetConstraintAspectRatio(false);
+        View->bOverrideAspectRatioAxisConstraint = true;
         if (UMaterialInterface* Haze = LoadObject<UMaterialInterface>(nullptr,
             TEXT("/Game/Phoenix/Theme/MM_PhoenixSceneHaze.MM_PhoenixSceneHaze")))
         {
@@ -112,7 +121,46 @@ void SelectLobbySun(UWorld& World)
     if (KeyLight)
     {
         KeyLight->SetForwardShadingPriority(HighestPriority + 1);
-        KeyLight->SetLightColor(FLinearColor(1.0f, .88f, .73f));
+        KeyLight->SetLightColor(FLinearColor(1.f, .93f, .8f));
+    }
+}
+
+void SetRollercoasterAtmosphere(UWorld& World, const ACameraActor& Camera)
+{
+    const FVector Eye = Camera.GetActorLocation();
+    const FRotator LevelHeading(0., Camera.GetActorRotation().Yaw, 0.);
+    const FVector Forward = LevelHeading.Vector();
+    const FVector Right = FRotationMatrix(LevelHeading).GetUnitAxis(EAxis::Y);
+    const FVector FillPosition = Eye + Forward * 275. + Right * 405. + FVector::UpVector * 148.;
+    const FVector FillTarget = Eye + Forward * 535. + Right * 120.;
+    if (ASpotLight* Fill = World.SpawnActor<ASpotLight>(FillPosition, (FillTarget - FillPosition).Rotation()))
+    {
+        USpotLightComponent* Light = CastChecked<USpotLightComponent>(Fill->GetLightComponent());
+        Light->SetMobility(EComponentMobility::Movable);
+        Light->SetIntensityUnits(ELightUnits::Lumens);
+        Light->SetIntensity(450.f);
+        Light->SetLightColor(FLinearColor(.49f, .76f, 1.f));
+        Light->SetAttenuationRadius(880.f);
+        Light->SetInnerConeAngle(32.f);
+        Light->SetOuterConeAngle(57.f);
+        Light->SetSourceRadius(36.f);
+        Light->SetCastShadows(false);
+    }
+
+    // Keep the lineup clear and let distant dunes soften into the oasis dust.
+    for (TActorIterator<AExponentialHeightFog> Fog(&World); Fog; ++Fog)
+    {
+        if (Fog->GetComponent()->IsVisible()) return;
+    }
+    const FVector FogPosition(Eye.X, Eye.Y, Eye.Z - 170.);
+    if (AExponentialHeightFog* Fog = World.SpawnActor<AExponentialHeightFog>(FogPosition, FRotator::ZeroRotator))
+    {
+        UExponentialHeightFogComponent* Dust = Fog->GetComponent();
+        Dust->SetFogDensity(.022f);
+        Dust->SetFogHeightFalloff(.28f);
+        Dust->SetFogInscatteringColor(FLinearColor(.55f, .39f, .27f));
+        Dust->SetFogMaxOpacity(.28f);
+        Dust->SetStartDistance(1750.f);
     }
 }
 
@@ -122,6 +170,8 @@ void ApplyLobbySurfaces(UWorld& World)
         TEXT("/Game/Phoenix/Scene/M_LobbySand.M_LobbySand"));
     UMaterialInterface* Water = LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Game/Phoenix/Scene/M_LobbyWater.M_LobbyWater"));
+    UMaterialInterface* BlowingSand = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/Phoenix/Scene/M_LobbyBlowingSand.M_LobbyBlowingSand"));
     int32 SandSurfaces = 0;
     int32 WaterSurfaces = 0;
     for (TActorIterator<AStaticMeshActor> It(&World); It; ++It)
@@ -134,6 +184,7 @@ void ApplyLobbySurfaces(UWorld& World)
             if (Name == TEXT("M_DuneSand") && Sand)
             {
                 Mesh->SetMaterial(Slot, Sand);
+                if (BlowingSand) Mesh->SetOverlayMaterial(BlowingSand, true, Slot);
                 ++SandSurfaces;
             }
             else if (Name == TEXT("M_OasisWater") && Water)
@@ -242,7 +293,7 @@ void ARecoveredFrontEndGameMode::Tick(float DeltaSeconds)
             ActiveMenu->AddToViewport(100);
             bMenuAdded = true;
             const bool bIsRollercoaster = GetWorld()->GetMapName().EndsWith(TEXT("Arena_Rollercoaster_2026_P"));
-            ACameraActor* CustomCamera = bIsRollercoaster ? CreateRollercoasterCamera(*GetWorld(), *PC) : nullptr;
+            LobbyCamera = bIsRollercoaster ? CreateRollercoasterCamera(*GetWorld(), *PC) : nullptr;
             bool bIsOriginalLobbyHome = false;
             for (TActorIterator<AActor> ActorIt(GetWorld()); ActorIt; ++ActorIt)
             {
@@ -254,10 +305,12 @@ void ARecoveredFrontEndGameMode::Tick(float DeltaSeconds)
             FVector CameraLocation;
             FRotator CameraRotation;
             PC->GetPlayerViewPoint(CameraLocation, CameraRotation);
-            if (CustomCamera)
+            if (LobbyCamera && !bIsOriginalLobbyHome)
             {
-                CameraLocation = CustomCamera->GetActorLocation();
-                CameraRotation = CustomCamera->GetActorRotation();
+                CameraLocation = LobbyCamera->GetActorLocation();
+                CameraRotation = LobbyCamera->GetActorRotation();
+                SetRollercoasterAtmosphere(*GetWorld(), *LobbyCamera);
+                UpdateLobbyFraming(*PC);
             }
             if (bIsOriginalLobbyHome)
             {
@@ -318,7 +371,14 @@ void ARecoveredFrontEndGameMode::Tick(float DeltaSeconds)
         NextArmorRefresh = Now + 1.0;
         RefreshArmorLineup();
     }
-    if (bMenuAdded) TickWeaponInspection(DeltaSeconds);
+    if (bMenuAdded)
+    {
+        if (APlayerController* Player = ActiveMenu->GetOwningPlayer())
+        {
+            UpdateLobbyFraming(*Player);
+        }
+        TickWeaponInspection(DeltaSeconds);
+    }
 
     FString ScreenshotPath;
     if (bMenuAdded && FParse::Value(FCommandLine::Get(), TEXT("PhoenixSubmenuGallery="), ScreenshotPath))
@@ -387,6 +447,23 @@ void ARecoveredFrontEndGameMode::Tick(float DeltaSeconds)
 FString ARecoveredFrontEndGameMode::GetShowcaseName(int32 ArmorClass) const
 {
     return ShowcaseNames[ArmorClass];
+}
+
+void ARecoveredFrontEndGameMode::UpdateLobbyFraming(APlayerController& Player)
+{
+    if (!LobbyCamera || Player.GetViewTarget() != LobbyCamera) return;
+    FIntPoint Size;
+    Player.GetViewportSize(Size.X, Size.Y);
+    if (Size == LobbyViewportSize || Size.X <= 0 || Size.Y <= 0) return;
+    LobbyViewportSize = Size;
+    const float Aspect = static_cast<float>(Size.X) / Size.Y;
+    const bool bWide = Aspect >= LobbyReferenceAspect;
+    // Expand the field of view on the longer axis to keep all three suits in frame.
+    LobbyCamera->GetCameraComponent()->SetAspectRatioAxisConstraint(bWide
+        ? EAspectRatioAxisConstraint::AspectRatio_MaintainYFOV
+        : EAspectRatioAxisConstraint::AspectRatio_MaintainXFOV);
+    if (Player.PlayerCameraManager) Player.PlayerCameraManager->UpdateCamera(0.f);
+    ActiveMenu->SetShowcaseCaptionScale(bWide ? LobbyReferenceAspect / Aspect : 1.f);
 }
 
 FString ARecoveredFrontEndGameMode::GetWeaponShowcaseName(int32 ArmorClass) const
