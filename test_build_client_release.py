@@ -1,8 +1,9 @@
 """The versioned Starter build: no community maps or credentials, installable by the release installer."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -262,6 +263,72 @@ else:
         with self.assertRaises(bcr.ReleaseError):
             bcr.build(self.base, self.sha, 'stable', '2026.12.04.007', 'a' * 40, 'https://store.example',
                       self.top / 'bad-stable', self.group, unreal_menu=(menu, digest))
+
+    def earlier_release(self):
+        """A built test release carrying the pinned menu, served like GitHub and the content store."""
+        menu = self.top / 'playtest.zip'
+        with zipfile.ZipFile(menu, 'w') as archive:
+            for name in bcr.MENU_FILES:
+                archive.writestr(name, b'cooked ' + name.encode())
+        digest = bcr.file_sha256(menu)
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest):
+            self.build(output='earlier', unreal_menu=(menu, digest))
+        out = self.top / 'earlier'
+        record = (out / 'starter-install.json').read_bytes()
+        manifest = (out / 'client-manifest.json').read_bytes()
+        objects = {row['sha256']: (out / 'client' / row['path']).read_bytes()
+                   for row in json.loads(manifest)['files']}
+        tag = 'test-v2026.11.30.001'
+
+        def fetch(url, limit):
+            return manifest if url.endswith('clients/windows-starter/2026.11.30.001.json') else objects[url.rsplit('/', 1)[1]]
+        return digest, objects, bcr.MenuRelease(tag, lambda wanted: record, fetch)
+
+    def test_a_test_release_can_reuse_the_pinned_menu_of_an_earlier_release(self):
+        digest, objects, source = self.earlier_release()
+        earlier = {name: (self.top / 'earlier' / 'client' / name).read_bytes() for name in bcr.MENU_FILES}
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest):
+            self.build(output='reused', unreal_menu=source)
+        out = self.top / 'reused'
+        with zipfile.ZipFile(out / bcr.ARCHIVE['test']) as archive:
+            for name in bcr.MENU_FILES:
+                self.assertEqual(archive.read('Client Files/' + name), earlier[name])
+            self.assertIn('Client Files/phoenix_unreal_start.py', archive.namelist())
+        info = json.loads((out / 'client/SOURCE-INFO.json').read_bytes())
+        self.assertEqual(info['unreal_menu_archive_sha256'], digest)
+        manifest_sha = json.loads((self.top / 'earlier' / 'starter-install.json').read_bytes())['manifestSha256']
+        self.assertEqual(info['unreal_menu_from_release'],
+                         {'release': 'test-v2026.11.30.001', 'client_manifest_sha256': manifest_sha})
+
+    def test_menu_reuse_refuses_a_release_with_another_menu(self):
+        _, _, source = self.earlier_release()
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', '1' * 64),              self.assertRaisesRegex(bcr.ReleaseError, 'verified Dev menu pin'):
+            self.build(output='other-menu', unreal_menu=source)
+        with self.assertRaisesRegex(bcr.ReleaseError, 'earlier test release'):
+            self.build(output='stable-tag', unreal_menu=bcr.MenuRelease('v2026.11.30.001', source.fetch_record,
+                                                                         source.fetch))
+
+    def test_menu_reuse_refuses_tampered_files(self):
+        digest, objects, source = self.earlier_release()
+        pak = (self.top / 'earlier' / 'client' / bcr.MENU_PAK).read_bytes()
+        objects[bcr.sha256(pak)] = b'tampered' + pak[8:]
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest),              self.assertRaisesRegex(bcr.ReleaseError, 'failed its hash check'):
+            self.build(output='tampered', unreal_menu=source)
+        bad_record = bcr.MenuRelease(source.tag, lambda wanted: b'{}', source.fetch)
+        with patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest),              self.assertRaisesRegex(bcr.ReleaseError, 'Cannot verify'):
+            self.build(output='bad-record', unreal_menu=bad_record)
+
+    def test_windows_dev_command_takes_an_earlier_release_for_the_menu(self):
+        args = ['--base', str(self.base), '--base-sha256', self.sha, '--channel', 'test', '--version', '2026.11.30.002',
+                '--source-sha', 'a' * 40, '--store', 'https://store.example', '--output', str(self.top / 'cli'),
+                '--server-group-repo', str(self.group_repo), '--server-group-sha', self.group_sha]
+        clean = {k: v for k, v in os.environ.items() if not k.startswith('PHOENIX_STARTER_UNREAL')}
+        with patch.object(bcr, 'build', return_value={}) as build, patch.object(bcr, 'server_group_list'),              patch.dict('os.environ', clean, clear=True), redirect_stdout(io.StringIO()):
+            bcr.main(args + ['--unreal-menu-from-release', 'test-v2026.12.06.007'])
+        self.assertEqual(build.call_args.kwargs['unreal_menu'], bcr.MenuRelease('test-v2026.12.06.007'))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            bcr.main(args + ['--unreal-menu-from-release', 'test-v2026.12.06.007',
+                             '--unreal-menu-archive', 'menu.zip', '--unreal-menu-sha256', '0' * 64])
 
     def test_versioned_base_can_drop_an_older_menu(self):
         original = base_zip({'Menu/retired.dll': b'old', 'phoenix_unreal_start.py': b'old',
