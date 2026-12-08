@@ -2269,7 +2269,7 @@ class Desktop:
         self.render_sides(room, editable)
         for widget in (self.blue_button,self.red_button): widget.configure(state='normal' if setup and not self.controls_busy else 'disabled')
         for widget in (self.move_blue,self.move_red): widget.configure(state='normal' if setup and leader and not self.controls_busy else 'disabled')
-        can_start = (editable and self.caps.get('matchStartEnabled')
+        can_start = (editable and not cancelling_match and self.caps.get('matchStartEnabled')
                      and match_start_wait_message(room) is None)
         self.start_button.configure(state='normal' if can_start else 'disabled')
         match_finished = result and result['matchId'] == (room.get('match') or {}).get('id')
@@ -4354,11 +4354,13 @@ class Desktop:
     def refresh(self):
         self.refresh_handle=None
         if self.closing: return
-        if self.room and not self.busy:
-            code = self.room['code']
+        requested_room = self.room
+        if requested_room is not None and not self.busy:
 
             def update(room):
-                if self.room is not None and self.room['code'] == code:
+                # Cancellable start has its own worker and can replace this snapshot
+                # while a background state request is still returning.
+                if self.room is requested_room:
                     self.update_server_indicator(connected=True)
                     self.render(room)
                     self.advance_stop_setup()

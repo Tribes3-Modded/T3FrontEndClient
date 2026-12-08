@@ -267,6 +267,28 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.assertEqual([str(w['state'])for w in widgets],before)
   release.set();self.wait(lambda:not self.app.busy)
   self.assertEqual([str(w['state'])for w in widgets],before)
+ def test_background_lobby_refresh_cannot_restore_setup_after_match_start(self):
+  self.app.caps['lobbyStartCancellation'] = True
+  self.lobby.code, self.lobby.token, self.lobby.player_id = 'ABC234', 'token', 'one'
+  starting = dict(self.app.room, phase='starting', match={'id': 'match', 'status': 'starting'})
+  self.lobby.request_match_start = Mock(return_value=starting)
+  self.lobby.cancel_lobby_start = Mock()
+  release = self.background_refresh(self.app.room)
+  self.root.after_cancel(self.app.refresh_handle)
+
+  self.app.start_button.invoke()
+  self.wait(lambda: self.app.room['phase'] == 'starting')
+  release.set()
+  self.wait(lambda: not self.app.busy)
+
+  self.assertEqual(self.app.room.get('match'), starting['match'])
+  self.assertEqual(str(self.app.start_button['state']), 'disabled')
+  self.lobby.request_match_start.assert_called_once()
+  self.lobby.action = Mock(return_value=dict(starting, phase='ready', match={'id': 'match', 'status': 'ready'}))
+  self.app.refresh()
+  self.wait(lambda: not self.app.busy and self.app.lobby_start is None)
+  self.assertEqual(str(self.app.game_button['state']), 'normal')
+
  def test_join_clicked_during_refresh_is_queued_once_and_not_lost(self):
   ready=dict(self.lobby.room,phase='ready');self.app.render(ready)
   release=self.background_refresh(ready)
