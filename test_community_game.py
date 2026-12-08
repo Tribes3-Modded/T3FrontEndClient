@@ -185,6 +185,43 @@ class CommunityGameTest(unittest.TestCase):
         self.assertTrue((game.current_artifacts / 'stop.json').is_file())
         self.assertEqual(self.lobby.calls, 0)
 
+    def test_cancel_permission_error_preserves_disconnect_only_after_verified_cleanup(self):
+        game = self.game
+        argv = ['client.py', '--join']
+        reason = 'Disconnected from the match. Use Join game to reconnect.'
+        cases = (
+            ('failed', {'job_active_processes_after_cleanup': 0}, True, 'stop.json', reason),
+            ('stopped', {'job_active_processes_after_cleanup': 0}, True, 'stop.json', None),
+            ('quarantined', {'job_active_processes_after_cleanup': 1}, True, 'stop.json', reason),
+            ('quarantined', {'job_active_processes_at_parent_exit': 0}, True, 'stop.json', reason),
+            ('quarantined', {'job_active_processes_after_cleanup': 0, 'argv': ['unrelated']}, True,
+             'stop.json', reason),
+            ('quarantined', {'job_active_processes_after_cleanup': 0}, False, 'stop.json', reason),
+            ('quarantined', {'job_active_processes_after_cleanup': 0}, True, 'unrelated.json', reason),
+        )
+        for index, (status, evidence, requested, filename, failure) in enumerate(cases):
+            with self.subTest(status=status, evidence=evidence, requested=requested, filename=filename):
+                artifacts = game.artifacts / f'cancel-{index}'
+
+                def run(_argv, _cwd, _env, owner, **_options):
+                    owner.mkdir(parents=True)
+                    receipt = dict(status='supervisor_error', assigned_suspended=True, argv=argv)
+                    receipt.update(evidence)
+                    (owner / 'execution.json').write_text(json.dumps(receipt), encoding='utf-8')
+                    raise PermissionError(13, 'Permission denied', str(artifacts / filename))
+
+                game.owner.run_owned_job = run
+                game.status, game.error = 'stopping', None
+                game.failure_reason = failure
+                game.stop_requested = failure is None
+                game.cancellation_written = requested
+                game._run(argv, artifacts)
+                self.assertEqual(game.status, status)
+                if status == 'quarantined':
+                    self.assertIn('cleanup failed', game.error)
+                else:
+                    self.assertEqual(game.error, failure)
+
     def test_ranked_game_uses_the_fixed_room_target_and_owned_stop(self):
         metadata = {'map': 'Stonehenge', 'matchId': 'a'*32, 'contentHash': 'a'*64}
         calls = []

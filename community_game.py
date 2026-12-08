@@ -20,6 +20,21 @@ PUBLIC_CONNECT_SECONDS = 150
 JOIN_REQUEST = 'JOIN_REQUESTED'
 
 
+def _cancelled_job_receipt(error, argv, artifacts):
+    """Accept a failed stop-file read only after the supervisor emptied this Job."""
+    if not isinstance(error, PermissionError) or error.filename != str(artifacts / 'stop.json'):
+        return None
+    try:
+        receipt = json.loads((artifacts / 'owner/execution.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if (isinstance(receipt, dict) and receipt.get('status') == 'supervisor_error'
+            and receipt.get('argv') == argv and receipt.get('assigned_suspended') is True
+            and 'job_active_processes_after_cleanup' in receipt and empty_client_job(receipt)):
+        return receipt
+    return None
+
+
 class CommunityGame:
     def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
                  map_sync=None, flag_marker_size=None, weapon_state=None):
@@ -166,18 +181,9 @@ class CommunityGame:
                     self.preparation_status='ready'
                     unused = None
         except Exception as exc:
-            if (failure_status == 'quarantined' and isinstance(exc, PermissionError)
-                    and exc.filename == str(artifacts/'stop.json') and self.preparation_stop_requested):
-                # The supervisor can raise when reading the stop file even after
-                # its exception handler has terminated and emptied the Job.
-                try:
-                    receipt = json.loads((artifacts/'owner/execution.json').read_text(encoding='utf-8'))
-                except (OSError, ValueError):
-                    receipt = {}
-                if (isinstance(receipt, dict) and receipt.get('status') == 'supervisor_error'
-                        and receipt.get('argv') == argv and receipt.get('assigned_suspended') is True
-                        and 'job_active_processes_after_cleanup' in receipt and empty_client_job(receipt)):
-                    failure_status = 'stopped'
+            if (failure_status == 'quarantined' and self.preparation_stop_requested
+                    and _cancelled_job_receipt(exc, argv, artifacts) is not None):
+                failure_status = 'stopped'
             with self.lock:
                 self.preparation_status = failure_status
                 self.preparation_error = None if failure_status == 'stopped' else str(exc)
@@ -515,8 +521,18 @@ class CommunityGame:
                 threading.Thread(target=self._poll_weapon_finishes,
                                  args=(stop_finishes, artifacts, match_id, self.watch_id, finish),
                                  name='match-weapon-finishes', daemon=True).start()
-            result = self.owner.run_owned_job(argv, self.package, env, owner,
-                                              budget=None, cancellation_path=artifacts / 'stop.json')
+            recovered_cancellation = False
+            try:
+                result = self.owner.run_owned_job(argv, self.package, env, owner,
+                                                  budget=None, cancellation_path=artifacts / 'stop.json')
+            except PermissionError as exc:
+                with self.lock:
+                    if not self.cancellation_written:
+                        raise
+                result = _cancelled_job_receipt(exc, argv, artifacts)
+                if result is None:
+                    raise
+                recovered_cancellation = True
             empty = empty_client_job(result)
             if empty:
                 if '--prepared' in argv:
@@ -532,7 +548,8 @@ class CommunityGame:
                     self.status, self.error = 'failed', self.failure_reason
                 elif self.scoreboard_return:
                     self.status = 'finished'
-                elif self.stop_requested and result['status'] == 'cancelled_by_owner_request':
+                elif self.stop_requested and (recovered_cancellation
+                                              or result['status'] == 'cancelled_by_owner_request'):
                     self.status = 'stopped'
                 else:
                     run = self._session(artifacts)
