@@ -28,6 +28,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #184 Retire stale Starter map-cache downloads while preserving local files and active sessions
 - [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
 - [ ] #270 Explain Ctrl-click and Shift-click for selecting Maps downloads
+- [ ] #323 Prepare a verified replacement for a legacy community map ID
 - [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 
