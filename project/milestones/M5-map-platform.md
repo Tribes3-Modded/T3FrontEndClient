@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-07
+- Updated: 2026-12-08
 - Target: not set
 - Repos: client, backend
 
@@ -73,3 +73,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-07: 2026-12-07: community_maps.py contract mirrored from the backend: boundary flag_rule accepts throw_home (T3BackEndServer#112). dev/aoakeley. Unit tests pass (test_starter_tls needs cryptography locally); no client behaviour change.
 - 2026-12-07: Refs #184. Record verified plain Store map downloads after removing their temporary hard link so Linux cache eviction can recognize the installed file. Ownership and shared-file protections still apply. On test 457a6ca, three existing cache scenarios reproduced first. The fix passed 61 Ubuntu and 80 Windows tests. Published Dev and in-game verification remain pending.
 - 2026-12-07: Refs #192. Refresh the mode-specific lobby map choices alongside the host catalog. A Tk regression reproduced the obsolete Team Deathmatch picker with the same map inventory. The refreshed picker shows newly eligible maps, clears obsolete choices and falls back to Capture the Flag when Team Deathmatch becomes unavailable. The 114 Windows desktop, recovery and map-sync tests passed. Published Starter verification remains pending.
+- 2026-12-08: Refs backend #171. The Starter surfaces a changed verified map file separately from a busy download server and preserves fallback for older hosts. Current test passed 62 focused Windows cases with nine Linux-only skips, plus paired source verification.
