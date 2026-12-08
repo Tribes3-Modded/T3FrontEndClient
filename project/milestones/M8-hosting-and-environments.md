@@ -35,6 +35,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #220 Linux Starter packaging and verified in-app release updates
 - [ ] #199 Show the connected server only once in the Server Browser
 - [ ] #226 Show GameServer01 only once in a single-server Beta group
+- [ ] #296 Select a server in Play to connect directly
 - [ ] #198 Windows Starter public-root fallback on certificate verification failure
 - [ ] #249 Starter asks to open a file when the server doesn't answer
 - [ ] #263 Join game blocked: "previous game Job has no confirmed cleanup" after a Starter update
@@ -111,3 +112,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-07: For #248, corrected the observed 32-pixel WSLg restore offset and clipped the backdrop emblem when its container briefly shrinks. Thirteen window and backdrop tests passed on Windows. The checksum-verified Linux Dev .006 package with the candidate changes overlaid restored the exact normal position, recovered from off-screen geometry, and passed maximize, relaunch and restore. PR, released Linux verification and Stable rollout remain pending.
 - 2026-12-07: PR #300 keeps the Blood Eagle emblem in the paired player profile payload to fit the existing signed updater's 1 MiB cap. The launcher uses its existing artwork lookup and the shipped image bytes are preserved.
 - 2026-12-08: Refs backend #218. Pin the seven shared map runtime files for the host and Starter release builders. Preserve earlier map fingerprints and keep the shared-contract peer check compatible with the runtime pin inventory.
+- 2026-12-08: Refs #296. Selecting a listed server from versioned Play uses the verified server handoff. Acknowledged lobby departure precedes the connection, and the selector restores the connected server on failure. Existing active game and ranked safeguards remain in place. Windows Tk fixtures cover the selection event, leave and connect failures, and the request order. Hosted player verification remains pending.

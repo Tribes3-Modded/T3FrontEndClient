@@ -267,6 +267,85 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=2)
 
+    def test_play_dropdown_leaves_lobby_then_connects_from_the_selection_event(self):
+        direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
+        with patch.object(sys, 'path', [str(direct_src), *sys.path]):
+            from direct_client import RegionalServerPicker
+
+        endpoint = {'hostname': 'clanwars.example.com', 'https_port': 18443}
+        coordinator = SimpleNamespace(hostname=endpoint['hostname'], port=endpoint['https_port'],
+                                      connection=endpoint, context=None)
+
+        with TemporaryDirectory() as profile, patch.object(RegionalServerPicker, 'refresh'):
+            root = tk.Tk()
+            root.withdraw()
+            root._phoenix_embedded = True
+            root.geometry('1200x740+24000+24000')
+            lobby = FakeLobby()
+            app = Desktop(root, lobby, lambda _: FakeGame(), name_settings_dir=profile)
+            on_switch = Mock()
+            picker = RegionalServerPicker(app, coordinator, ('local', 'Local'), on_switch)
+            root.deiconify()
+
+            def wait_idle():
+                deadline = time.monotonic() + 4
+                while app.busy and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.01)
+                self.assertFalse(app.busy)
+
+            def pick(index):
+                picker.menu.current(index)
+                picker.menu.event_generate('<<ComboboxSelected>>')
+                root.update()
+                wait_idle()
+
+            try:
+                root.update()
+                wait_idle()
+                app.render(lobby.room)
+                picker.connected_id = 'local'
+                picker.open_lobby_channel = 'test'
+                picker.choices = [('local', 'Local', dict(endpoint, hostname='local.example.com')),
+                                  ('target', 'Target', endpoint)]
+                picker.menu['values'] = ('Local', 'Target')
+                with patch.object(lobby, 'action', side_effect=CommunityError('Leave refused')) as leave, \
+                        patch('direct_client.DirectClient') as candidate:
+                    pick(0)
+                    leave.assert_not_called()
+                    app.game_status = 'playing'
+                    picker.menu.current(1)
+                    picker.menu.event_generate('<<ComboboxSelected>>')
+                    leave.assert_not_called()
+                    candidate.assert_not_called()
+                    self.assertEqual(picker.menu.current(), 0)
+                    app.game_status = 'idle'
+                    pick(1)
+                    leave.assert_called_once_with('leave')
+                    candidate.assert_not_called()
+                    self.assertEqual(picker.menu.current(), 0)
+                    self.assertIs(app.room, lobby.room)
+                    self.assertIn('Leave refused', picker.status.cget('text'))
+
+                    order = []
+                    leave.side_effect = lambda *_: order.append('leave')
+                    candidate.return_value.capabilities.side_effect = CommunityError('Connection refused')
+                    pick(1)
+                    self.assertEqual(order, ['leave'])
+                    self.assertIsNone(app.room)
+                    self.assertEqual(picker.menu.current(), 0)
+                    self.assertIn('Connection refused', picker.status.cget('text'))
+                    on_switch.assert_not_called()
+
+                    candidate.return_value.capabilities.side_effect = lambda: order.append('probe') or {}
+                    pick(1)
+                    self.assertEqual(order, ['leave', 'probe'])
+                    self.assertIsNone(app.room)
+                    on_switch.assert_called_once_with(endpoint, ('target', 'Target'))
+            finally:
+                app.close()
+                app.close_worker.join(timeout=2)
+
     def test_regional_handoff_reuses_visible_tk_window_and_preserves_player_input(self):
         with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
             root = tk.Tk()

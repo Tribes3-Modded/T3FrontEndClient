@@ -2920,6 +2920,7 @@ OPEN_LOBBY_MAX_AGE_SECONDS = 36
 
 class RegionalServerPicker:
     open_lobby_channel = None
+    connecting = False
 
     def __init__(self, desktop, coordinator, selected, on_switch, *, profile=None):
         import tkinter as tk
@@ -2940,7 +2941,7 @@ class RegionalServerPicker:
         row = desktop.server_picker_slot
         label = desktop.label(row, 'Server', 11, True, bg=PANEL)
         self.menu = ttk.Combobox(row, state='readonly', width=13)
-        self.menu.bind('<<ComboboxSelected>>', lambda _event: self.update_selection_status())
+        self.menu.bind('<<ComboboxSelected>>', self.select_server)
         connect = desktop.button(row, 'Connect', self.connect, False)
         refresh = desktop.button(row, 'Refresh servers', self.refresh, False)
         try:  # #154: which servers this Starter lists, for example "Beta: test servers"
@@ -3181,16 +3182,31 @@ class RegionalServerPicker:
 
         self.desktop.access_messages.put(finished)
 
-    def available(self):
+    def available(self, *, allow_lobby=False):
         desktop = self.desktop
         public = getattr(desktop, 'public_panel', None)
         pug = getattr(desktop, 'pug_panel', None)
         ranked = getattr(pug, 'state', {})
-        return (not desktop.closing and desktop.room is None and desktop.watch_id is None
+        return (not desktop.closing and (allow_lobby or desktop.room is None) and desktop.watch_id is None
                 and desktop.game_status in ('idle', 'stopped', 'finished', 'failed')
                 and getattr(desktop, 'local_host', None) is None
                 and not (ranked.get('queued') or ranked.get('room'))
                 and not any(set(getattr(panel, 'pending', ())) - {'poll'} for panel in (public, pug)))
+
+    def select_server(self, _event):
+        if self.open_lobby_channel is not None:
+            self.connect()
+        else:
+            self.update_selection_status()
+
+    def restore_connected_selection(self):
+        for index, (ident, _, _) in enumerate(self.choices):
+            if ident == self.connected_id:
+                self.menu.current(index)
+                break
+        else:
+            self.menu.set('')
+        self.update_selection_status()
 
     def connect(self):
         index = self.menu.current()
@@ -3208,17 +3224,45 @@ class RegionalServerPicker:
         self.connect_choice(host_id, *match, action=action)
 
     def connect_choice(self, ident, label, endpoint, *, action=None):
-        if ident == self.connected_id:
+        if ident == self.connected_id or self.connecting:
             return
-        if not self.available():
-            self.show_notice('Leave your lobby, game, or ranked queue before switching servers.')
-            return
-        if self.desktop.busy and (action is None or not self.desktop.background_busy):
-            self.show_notice('Wait for the current operation to finish.')
-            return
+        dropdown = action is None and self.open_lobby_channel is not None
+        blocked = 'Leave your lobby, game, or ranked queue before switching servers.'
+        waiting = 'Wait for the current operation to finish.'
+        removed = 'This host is no longer enrolled.'
+
+        def fail(message):
+            if dropdown:
+                self.connecting = False
+                self.menu.configure(state='readonly')
+                self.restore_connected_selection()
+            self.show_notice(message)
+
+        if not self.available(allow_lobby=dropdown):
+            return fail(blocked)
+        if self.desktop.busy and (not self.desktop.background_busy or (not dropdown and action is None)):
+            return fail(waiting)
         if ident is not None and endpoint is None:
-            self.show_notice('Refresh the server list before connecting.')
-            return
+            return fail('Refresh the server list before connecting.')
+
+        if dropdown:
+            self.connecting = True
+            self.menu.configure(state='disabled')
+            if self.desktop.room is not None:
+                def left(error):
+                    if error:
+                        return fail(error)
+                    if ident == self.connected_id:
+                        return fail('')
+                    if all((server_id, target) != (ident, endpoint) for server_id, _, target in self.choices):
+                        return fail(removed)
+                    self.connecting = False
+                    self.connect_choice(ident, label, endpoint)
+
+                self.show_notice('Leaving the current lobby…')
+                if not self.desktop.exit_lobby(on_switch=left):
+                    fail(waiting)
+                return
 
         cached = self.open_lobby_snapshot(ident, endpoint) if action is not None else None
         open_connection = cached.connection if cached is not None else None
@@ -3257,21 +3301,21 @@ class RegionalServerPicker:
         def ready(result):
             connection, caps, error = result
             if error:
-                if error == 'This host is no longer enrolled.' and self.directory_rows is not None:
+                if error == removed and self.directory_rows is not None:
                     self.rejected_hosts.add(ident)
                     self.render(self.directory_rows)
-                self.show_notice(error)
+                fail(error)
             elif all((server_id, target) != (ident, endpoint) for server_id, _, target in self.choices):
-                self.show_notice('This host is no longer enrolled.')
+                fail(removed)
             elif self.available():
                 self.switch_capabilities = caps
                 self.switch_action = action
                 self.on_switch(connection, (ident, label) if ident else None)
             else:
-                self.show_notice('Leave your lobby, game, or ranked queue before switching servers.')
+                fail(blocked)
         self.show_notice(f'Connecting to {label}…')
         if not self.desktop.run_async(work, ready):
-            self.show_notice('Wait for the current operation to finish.')
+            fail(waiting)
 
 
 # --- Can't reach the server (#249) -------------------------------------------------------------------------
