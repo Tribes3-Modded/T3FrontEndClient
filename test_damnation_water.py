@@ -442,8 +442,9 @@ class DamnationWaterContactTests(unittest.TestCase):
         '''+code+r'''
         local world={GetAddress=function() return 1 end}
         local now,ended,x=0,false,0
+        local phase='GamePhase.GameplayStartPhase'
         local gs={r_GameplayPhaseInfo={Phase={TagName={ToString=function()
-            return 'GamePhase.GameplayStartPhase'
+            return phase
         end}}}}
         function gs:GetWorld() return world end
         function gs:HasMatchEnded() return ended end
@@ -465,9 +466,67 @@ class DamnationWaterContactTests(unittest.TestCase):
         now,x=2,1000
         tick(gs,pc,row)
         assert(#spawned==2 and not spawned[1].playing and spawned[2].playing)
+        now,phase=3,'GamePhase.OvertimePhase'
+        tick(gs,pc,row)
+        assert(#spawned==2 and spawned[2].playing)
+        now,phase=4,'GamePhase.SuddenDeath'
+        tick(gs,pc,row)
+        assert(#spawned==2 and spawned[2].playing)
         ended=true
         tick(gs,pc,row)
         assert(not spawned[2].playing)
+        ''')
+
+    def test_placed_lava_spawn_failure_keeps_river_playing_and_can_recover(self):
+        source = (Path(__file__).parent / 'lua' / 'damnation_water.lua').read_text(encoding='utf-8')
+        code = source[source.index('local function pack_ambience'):source.index('local function underwater_loops')]
+        self.lua.execute(code + r'''
+        local now, failed_spawns, errors = 0, 0, {}
+        local spawned = {}
+        local world = {GetAddress=function() return 1 end}
+        local gs = {GetWorld=function() return world end, HasMatchEnded=function() return false end,
+                    GetServerWorldTimeSeconds=function() return now end}
+        local pc = {GetWorld=gs.GetWorld,
+                    PlayerCameraManager={GetCameraLocation=function() return {X=0,Y=0,Z=0} end}}
+        local lava = '/Game/Community/SoundPacks/T2/ENV/Environment/SW_lavahiss.SW_lavahiss'
+        local river = '/Game/Community/SoundPacks/T2/ENV/Environment/SW_river1.SW_river1'
+        local function placement(event, x)
+            return {event=event,x=x,y=0,z=0,radius=3000,inner=0}
+        end
+        local descriptor = {ambient_sounds={placement('placed.lava', 10),placement('placed.river', 20)},
+                            resolve_sound=function(event)
+                                return {{asset=event=='placed.lava' and lava or river}}
+                            end}
+        local gameplay = {}
+        function gameplay:SpawnSoundAtLocation(_, sound)
+            if sound==lava and now<5 then
+                failed_spawns=failed_spawns+1
+                error('lava fixture is temporarily unavailable')
+            end
+            local voice={asset=sound,playing=true}
+            function voice:Stop() self.playing=false end
+            function voice:IsPlaying() return self.playing end
+            function voice:SetVolumeMultiplier() end
+            spawned[#spawned+1]=voice
+            return voice
+        end
+        function StaticFindObject() return gameplay end
+        local tick = pack_ambience({valid=function(value) return type(value)=='table' end,
+                                    signature=function() end,
+                                    report=function(line) errors[#errors+1]=line end},
+                                   function(asset) return asset end)
+        tick(gs,pc,descriptor) -- Game phase has yet to replicate.
+        assert(#spawned==0 and failed_spawns==0)
+        gs.r_GameplayPhaseInfo={Phase={TagName={ToString=function() return 'GamePhase.SuddenDeath' end}}}
+        tick(gs,pc,descriptor)
+        assert(#spawned==1 and spawned[1].asset==river and failed_spawns==1)
+        now=1
+        tick(gs,pc,descriptor)
+        assert(#spawned==1 and failed_spawns==1 and spawned[1].playing)
+        now=5
+        tick(gs,pc,descriptor)
+        assert(#spawned==2 and spawned[2].asset==lava and spawned[1].playing)
+        assert(#errors==1 and errors[1]:find('PACK_AMBIENT_SPAWN_ERROR|index=1|',1,true))
         ''')
 
     def test_splash_pack_assets_take_precedence_with_legacy_fallback(self):
