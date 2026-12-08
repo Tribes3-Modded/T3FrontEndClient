@@ -530,8 +530,6 @@ class MapSync:
             if checksum.hexdigest() != sha:
                 raise ValueError('Map download failed SHA-256 verification.')
             installed = self._install_asset(partial, output, sha, length)
-            if installed and output.parent == self.workspace / 'session-map-downloads':
-                self._record_store_asset(output, sha)
         except CommunityError:
             raise  # cancelled: stop, don't fall back
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
@@ -543,6 +541,9 @@ class MapSync:
             return False
         finally:
             partial.unlink(missing_ok=True)
+        # On POSIX, removing the temporary hard link changes the installed inode's ctime.
+        if installed and output.parent == self.workspace / 'session-map-downloads':
+            self._record_store_asset(output, sha)
         with self.store_lock:
             self.store_misses = 0
         return True
