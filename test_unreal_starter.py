@@ -41,6 +41,7 @@ class UnrealStarter(unittest.TestCase):
         self.assertEqual(root, self.root)
         self.assertEqual(env[RECONNECT_SERVER_ENV], self.server_id)
         self.assertIn('-fullscreen', command)
+        self.assertIn('-ExecCmds=t.MaxFPS 60', command)
         self.assertFalse(any(arg.startswith(('-windowed', '-ResX=', '-ResY=')) for arg in command))
         self.assertIn(f'-PhoenixStarterPanels={artifact / "panel-page.txt"}', command)
         self.assertFalse(any(arg.startswith('-PhoenixStarterHandoff=') for arg in command))

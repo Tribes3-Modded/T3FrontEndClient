@@ -72,7 +72,8 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
     artifact = runs / uuid4().hex
     command = [
         str(executable), f'{LOBBY}?game={MODE}', '-PhoenixFrontEnd', '-NoSplash', '-NoSound',
-        '-fullscreen', '-dx11', '-NoVSync', f'-ABSLOG={artifact / "Unreal.log"}',
+        '-fullscreen', '-dx11', '-NoVSync', '-ExecCmds=t.MaxFPS 60',
+        f'-ABSLOG={artifact / "Unreal.log"}',
         f'-PhoenixStarterPanels={artifact / "panel-page.txt"}', '-stdout',
     ]
     os.environ[RECONNECT_SERVER_ENV] = target['server_id']
