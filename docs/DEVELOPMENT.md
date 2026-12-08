@@ -4,7 +4,15 @@ Player downloads are published as complete GitHub Release assets. See [player re
 
 Use Python 3.13. Install test dependencies with `python -m pip install -r requirements-dev.txt`. Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py" -v`. These checks use synthetic data and loopback HTTP fixtures; they do not launch the original game.
 
-Clone the paired repository alongside this checkout. The modules listed in shared-contracts.json are intentionally duplicated while the projects are split. Change both copies and their contract hashes in coordinated commits, then run `python tools/check_source.py --peer ../T3BackEndServer`. Keep the direct-network adapter identical in both experimental folders as well.
+Clone the paired repository alongside this checkout. Both repositories keep the shared modules
+listed in `shared-contracts.json` so each source checkout can run tests and package its own files.
+The SHA-256 pins identify the exact copies reviewed for a coordinated change. Keep the tracked LF
+bytes and update both copies and pins together.
+
+Repository CI checks its own pins. Before handing off a paired change, check both inventories and
+their files with `python tools/check_source.py --peer ../T3BackEndServer`. The paired check requires the
+same paths, pins, and bytes in both checkouts. Running clients and hosts negotiate compatibility
+through release versions, protocol versions, and capabilities.
 
 Use a feature branch for a fix, commit its focused tests and validation scope, and open a PR when review is useful. Record source commit IDs for both repositories in each release's provenance. Do not edit an installed package as the only copy of a fix.
 
