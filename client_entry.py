@@ -569,6 +569,34 @@ local function apply_turret_count(row,layout)
  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
 end
 
+local function apply_force_fields(row,layout)
+ if type(layout)~='table' or type(layout.power_groups)~='table' then return end
+ local gates=layout.powered_shields
+ if type(gates)~='table' or #gates==0 or #gates>32 then return end
+ local function in_range(value,minimum,maximum)
+  return type(value)=='number' and value>=minimum and value<=maximum
+ end
+ local modes={team=true,all=true,enemy=true,none=true}
+ local has_access_type=false
+ for index in pairs(gates) do
+  if math.type(index)~='integer' or index<1 or index>#gates then return end
+ end
+ for index=1,#gates do
+  local gate=gates[index]
+  if type(gate)~='table' or (gate.team~=1 and gate.team~=2)
+      or type(gate.power_group)~='string' or layout.power_groups[gate.power_group]==nil
+      or not in_range(gate.yaw_degrees,-360,360)
+      or (gate.passable~=nil and modes[gate.passable]~=true) then return end
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or #point~=3 or type(half)~='table' or #half~=2
+      or not in_range(point[1],-2e6,2e6) or not in_range(point[2],-2e6,2e6)
+      or not in_range(point[3],-2e6,2e6) or not in_range(half[1],0,1000) or half[1]==0
+      or not in_range(half[2],0,1000) or half[2]==0 then return end
+  has_access_type=has_access_type or gate.passable~=nil
+ end
+ if has_access_type then row.force_fields=gates end
+end
+
 local function apply_weather(id,path)
  local row=assert(maps[id],'weather_catalog_map_missing')
  local env={assert=assert,type=type,ipairs=ipairs,pairs=pairs,setmetatable=setmetatable,
@@ -581,6 +609,7 @@ local function apply_weather(id,path)
  if type(editor)=='table' and editor.format==1 and editor.map_id==id
      and editor.package==row.package and editor.world==row.world then
   apply_turret_count(row,editor.layout)
+  apply_force_fields(row,editor.layout)
  end
  -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
  -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
