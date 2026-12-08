@@ -125,6 +125,22 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertIsNone(kata.objectives)
                 self.assertEqual(maps[BLIZZARD.id].weather.kind, 'snow')
 
+    def test_replaced_community_world_reaches_the_private_and_public_runtime(self):
+        name = 'Stonehenge'
+        selected = MapDefinition(name, name, 'StonehengeNew', 'Arena_Stonehenge_New_P')
+        world = f'{selected.package}.{selected.level}:'
+        row = self.add_adapter(DESCRIPTOR, selected)
+        for public in (False, True):
+            with self.subTest(public=public):
+                self.run = self.root / f'replacement-{public}'
+                self.run.mkdir()
+                path = write_map_definitions(self.root, self.run, {name: selected}, selected,
+                                             {'files': [row]}, public=public)
+                data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
+                self.assertEqual(data.package, selected.package)
+                self.assertEqual(data.world, world)
+                self.assertEqual(data.weather.kind, 'snow')
+
     def test_minimap_config_loads_verified_png_and_falls_back_when_it_changes(self):
         png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=')
         picture = {'path':f'lua/{KATA.id}/map.png','bytes':len(png),'sha256':hashlib.sha256(png).hexdigest()}
@@ -197,6 +213,29 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         self.assertEqual(data.interior_power.groups.T2Group1.mode, 'generators')
         self.assertEqual(data.radars_per_team, 1)
         self.assertEqual(data.turrets_per_team, 2)
+
+    def test_author_named_map_uses_only_its_own_valid_turret_layout(self):
+        name = 'DMW_Confusco_T2'
+        map_definition = MapDefinition(name, 'Confusco', name, f'Arena_{name}_P')
+        self.definitions[name] = map_definition
+        world = f'{map_definition.package}.{map_definition.level}:'
+        for index, (map_id, package, layout_world, count, expected) in enumerate((
+                (name, map_definition.package, world, '3', 3),
+                (name, map_definition.package, world, '11', None),
+                ('AnotherMap', map_definition.package, world, '3', None),
+                (name, '/Game/Maps/Community/AnotherMap/Level', world, '3', None),
+                (name, map_definition.package, 'AnotherLevel:', '3', None),
+        )):
+            with self.subTest(map_id=map_id, package=package, world=layout_world, count=count):
+                self.run = self.root / f'named-map-{index}'
+                self.run.mkdir()
+                source = f'''return setmetatable({{editor_layout={{format=1,map_id={map_id!r},
+                  package={package!r},world={layout_world!r},layout={{turrets_per_team={count}}}}}}},
+                  {{__call=function() return nil end}})'''
+                row = self.add_adapter(source, map_definition)
+                path = write_map_definitions(self.root, self.run, self.definitions, map_definition, {'files': [row]})
+                data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
+                self.assertEqual(data.turrets_per_team, expected)
 
     def test_draft_keeps_its_top_level_liquids_and_music_beside_editor_layout(self):
         # Quagmire T2 v004 (DraftT2047, Dec 2): the Map Tool writes sound_set, liquids and music at the top level

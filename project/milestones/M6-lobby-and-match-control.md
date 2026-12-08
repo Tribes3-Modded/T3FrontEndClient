@@ -21,6 +21,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #299 Cancel lobby creation or pending match start and return to the server picker
 - [ ] #306 Leave an active network lobby when quitting the Starter
 - [ ] #309 Explain unavailable match starts on the full-screen Play panel
+- [ ] #288 Show friendly names, source game and version in the lobby map picker
 
 - [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
 - [ ] #201 Open New setup after the lobby leader stops a match
@@ -104,3 +105,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-08: Refs #129. Keep the original disconnect message or clean Stop after a denied cancellation-file read when the matching supervisor receipt confirms the Job is empty. Keep the existing safety hold when ownership or cleanup is uncertain. Packaged player verification remains pending.
 - 2026-12-08: Refs #319: Change the packaged Windows Dev full-screen Unreal menu launch cap from 60 to 30 FPS. The command fixture checks that only the 30 FPS limit is passed. Confirm the next published Windows Dev Starter in the player check.
 - 2026-12-08: Refs #299. Add Cancel to the Play screen while creating a lobby or starting its match. Host acknowledgment returns the player to Play without waiting for a stale start response. Embedded Starter tests cover switching before a delayed response and retrying unconfirmed cleanup. Published Dev and native player checks are pending.
+- 2026-12-08: Refs #288. The Play and in-lobby map pickers use checked listing names, source game and source version, with readable legacy labels for older catalogs. Keep selection by map ID across metadata refreshes and send that ID for create and change-map actions. Saved Starter drafts still carry the catalog label. Windows ran 141 tests with nine skips and Ubuntu ran 45 passing tests. Source contracts passed.
+- 2026-12-08: Refs #288. Verify lobby map recovery with the labels in the actual picker. Retain coverage of rapid choices, lost replies, and denied changes using stable map IDs.

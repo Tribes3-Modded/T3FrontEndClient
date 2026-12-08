@@ -22,15 +22,22 @@ class DesktopRecoveryTests(unittest.TestCase):
    if predicate():return
    time.sleep(.01)
   self.fail('UI operation did not finish')
- def choose(self,name):
-  self.app.map_name.set(BY_ID[name].label);self.app.choose_map()
+ def choose(self, name):
+  self.app.map_name.set(self.app.map_picker_labels[name])
+  self.app.choose_map()
+
+ def assert_map_choice(self, name):
+  choice = self.app.map_name.get()
+  self.assertEqual(choice, self.app.map_picker_labels[name])
+  self.assertIn(choice, self.app.map_combo['values'])
+
  def test_selection_while_refresh_is_busy_is_not_dropped_or_overwritten(self):
   entered,release=threading.Event(),threading.Event();old=copy.deepcopy(self.lobby.room)
   def refresh():entered.set();release.wait(3);return old
   self.app.run_async(refresh,self.app.render);self.assertTrue(entered.wait(2))
   try:
    self.choose('Snowblind');self.app.render(old)
-   self.assertEqual(self.app.map_name.get(),BY_ID['Snowblind'].label)
+   self.assert_map_choice('Snowblind')
    self.assertEqual(str(self.app.start_button['state']),'disabled')
    self.app.call_action('start');self.assertNotIn(('start',{}),self.lobby.calls)
   finally:release.set()
@@ -44,11 +51,11 @@ class DesktopRecoveryTests(unittest.TestCase):
    return copy.deepcopy(action(operation,**data))
   self.lobby.action=delayed;self.choose('Snowblind');self.assertTrue(entered.wait(2))
   try:
-   self.choose('Rollercoaster');self.assertEqual(self.app.map_name.get(),BY_ID['Rollercoaster'].label)
+   self.choose('Rollercoaster');self.assert_map_choice('Rollercoaster')
   finally:release.set()
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
   self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Snowblind','Rollercoaster'])
-  self.assertEqual(self.app.room['map'],'Rollercoaster');self.assertEqual(self.app.map_name.get(),BY_ID['Rollercoaster'].label)
+  self.assertEqual(self.app.room['map'],'Rollercoaster');self.assert_map_choice('Rollercoaster')
  def match_control_fixture(self, *, stop_error=None, reset_error=None):
   match = {'id': 'a' * 32}
   self.lobby.room.update(phase='ready', match=match)
@@ -205,7 +212,7 @@ class DesktopRecoveryTests(unittest.TestCase):
    return result
   self.lobby.action=action;self.choose('Snowblind')
   self.wait(lambda:self.app.map_retry_count==1 and not self.app.busy)
-  self.assertEqual(self.app.map_name.get(),BY_ID['Snowblind'].label)
+  self.assert_map_choice('Snowblind')
   self.assertEqual(str(self.app.start_button['state']),'disabled')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
   self.assertEqual(self.app.room['map'],'Snowblind')
@@ -220,7 +227,9 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.lobby.action=action;self.choose('Snowblind')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
   self.assertEqual(self.app.room['map'],'Snowblind')
-  self.assertEqual([op for op,_ in self.lobby.calls],['state','map'])
+  operations = [op for op, _ in self.lobby.calls]
+  self.assertEqual(operations.count('map'), 1)
+  self.assertIn('state', operations[:operations.index('map')])
  def test_persistent_outage_stops_retrying_and_reselecting_can_recover(self):
   original=self.lobby.action;calls=[]
   def offline(operation,**data):calls.append(operation);raise CommunityConnectionError('offline')
@@ -228,7 +237,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.wait(lambda:self.app.map_retry_count==3 and not self.app.busy)
   # Normal periodic refreshes may also read state during the outage.
   self.assertEqual(calls.count('map'),1);self.assertGreaterEqual(calls.count('state'),2)
-  self.assertEqual(self.app.map_name.get(),BY_ID['Snowblind'].label)
+  self.assert_map_choice('Snowblind')
   self.assertEqual(str(self.app.start_button['state']),'disabled')
   self.assertEqual(self.app.map_retry_at,float('inf'))
   self.lobby.action=original;self.choose('Rollercoaster')
@@ -239,7 +248,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   def denied(operation,**data):calls.append(operation);raise CommunityError('Only leader can choose')
   self.lobby.action=denied;self.choose('Snowblind')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
-  self.assertEqual(calls,['map']);self.assertEqual(self.app.map_name.get(),BY_ID['Stonehenge'].label)
+  self.assertEqual(calls,['map']);self.assert_map_choice('Stonehenge')
  def background_refresh(self,reply):
   entered,release=threading.Event(),threading.Event();original=self.lobby.action
   def action(operation,**data):

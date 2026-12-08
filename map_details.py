@@ -7,7 +7,10 @@ advertises ``mapInfoRequest``, the full map-info.json (POST /api/map-info {"map"
 Nothing here can stop a map from listing or launching: a missing or invalid entry is simply not shown, and the
 Starter never makes up a studio name. A custom map without a credit says it has an unknown author.
 """
+from collections import Counter
 import re
+
+from community_maps import BY_ID
 
 import map_info
 
@@ -199,6 +202,38 @@ def map_columns(row, listing=None):
         'source_version': entry.get('source_version', ''),
         'version': entry.get('version') or row.get('manifestHash', '')[:8],
     }
+
+
+PICKER_GAME_VERSION = re.compile(r'(?:[\s_-]+|\s*\()(T[123AV]|CW)(?:\s+(v?\d{3,4}))?\)?$', re.IGNORECASE)
+PICKER_EDITION = re.compile(r'(?:\s+|\s*\()(v?\d{3,4})\)?$', re.IGNORECASE)
+
+
+def picker_labels(labels, caps):
+    """Use checked Maps listing fields, with catalog labels as a fallback."""
+    entries = listings(caps)
+    columns = {}
+    for identity, label in labels.items():
+        definition = BY_ID.get(identity)
+        retail = definition is not None and definition.native
+        suffix = PICKER_GAME_VERSION.search(label)
+        edition = suffix or PICKER_EDITION.search(label)
+        game = suffix[1].upper() if suffix else ('T3' if retail else '')
+        raw_name = label[:edition.start()].rstrip() if edition else label
+        row = map_columns({'id': identity, 'label': raw_name or label, 'gameTag': game}, entries.get(identity.casefold()))
+        version = suffix[2] if suffix else edition[1] if edition else None
+        source = row['source_version'] or version or ('Retail' if retail else '—')
+        columns[identity] = row['name'], row['game'] or '—', source
+
+    choices = {identity: ' : '.join(fields) for identity, fields in columns.items()}
+    counts = Counter(label.casefold() for label in choices.values())
+    for identity, label in choices.items():
+        if counts[label.casefold()] > 1:
+            name, game, source = columns[identity]
+            choices[identity] = f'{name} ({identity}) : {game} : {source}'
+    if len(choices) != len({label.casefold() for label in choices.values()}):
+        # Authored names can imitate the disambiguated names. The validated IDs are always unique.
+        return {identity: f'{identity} : {game} : {source}' for identity, (_, game, source) in columns.items()}
+    return choices
 
 
 def matches(query, row, columns):

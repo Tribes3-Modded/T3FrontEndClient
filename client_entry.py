@@ -379,8 +379,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         generated = run / 'public-maps.lua'
         bundled = root / 'lua/community_maps.lua'
         lines = [f'local maps=assert(loadfile({json.dumps(bundled.as_posix(), ensure_ascii=False)}))()']
-        for key in sorted(definitions.keys() - BY_ID.keys()):
+        for key in sorted(definitions):
             definition = definitions[key]
+            if key in BY_ID and definition.package == BY_ID[key].package:
+                continue
             world = f'{definition.package}.{definition.level}:'
             lines.append(f'maps[{json.dumps(key)}]={{name={json.dumps(key)},package={json.dumps(definition.package)},'
                          f'world={json.dumps(world)},native=true,'
@@ -562,6 +564,11 @@ local function apply_pack(id, authored)
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
 end
 
+local function apply_turret_count(row,layout)
+ local count=type(layout)=='table' and layout.turrets_per_team
+ if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+end
+
 local function apply_weather(id,path)
  local row=assert(maps[id],'weather_catalog_map_missing')
  local env={assert=assert,type=type,ipairs=ipairs,pairs=pairs,setmetatable=setmetatable,
@@ -569,6 +576,12 @@ local function apply_weather(id,path)
  local adapter, metadata=assert(loadfile(path,'t',env))()
  if type(adapter)=='function' and type(metadata)=='table' then adapter=metadata end
  if type(adapter)~='table' then return end
+ -- Map Tool equipment layouts bind to a world identity, including for author-named maps.
+ local editor=adapter.editor_layout
+ if type(editor)=='table' and editor.format==1 and editor.map_id==id
+     and editor.package==row.package and editor.world==row.world then
+  apply_turret_count(row,editor.layout)
+ end
  -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
  -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
  local draft
@@ -603,8 +616,7 @@ local function apply_weather(id,path)
  row.radars_per_team=radars
  row.hide_minimap=hide
  if id:match('^DraftT2%d%d%d$') and type(layout)=='table' then
-  local count=layout.turrets_per_team
-  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+  apply_turret_count(row,layout)
  end
  if authored.weather~=nil then
   assert(authored.weather==false or type(authored.weather)=='table','weather_catalog_config_required')

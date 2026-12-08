@@ -450,22 +450,24 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertTrue(f.teams[1].r_bIsRadarOnline)
 
     def test_draft_turret_canvas_recovers_after_team_replication(self):
-        f = self.fixture('DraftT2001', 'DraftT2001', 'Arena_DraftT2001_P', 172000, turret_count=1)
-        f.add_radars()
-        self.assertTrue(f.tick())
-        f.add_turret(1)
-        f.add_turret(2, True)
-        self.assertTrue(f.tick())
-        self.assertEqual(f.widget.Turrets.children, 0)
-        late = f.add_turret(0)
-        self.assertTrue(f.tick())
-        self.assertEqual(f.widget.Turrets.children, 0)
-        late.team = 2
-        self.assertTrue(f.tick())
-        self.assertTrue(f.tick())
-        self.assertTrue(f.tick())
-        self.assertEqual((f.widget.Turrets.children, f.turret_binds), (2, 1))
-        self.assertEqual((f.widget.RadarSensors.children, f.binds), (2, 1))
+        for map_id in ('DraftT2001', 'DMW_Confusco_T2'):
+            with self.subTest(map_id=map_id):
+                f = self.fixture(map_id, map_id, f'Arena_{map_id}_P', 172000, turret_count=1)
+                f.add_radars()
+                self.assertTrue(f.tick())
+                f.add_turret(1)
+                f.add_turret(2, True)
+                self.assertTrue(f.tick())
+                self.assertEqual(f.widget.Turrets.children, 0)
+                late = f.add_turret(0)
+                self.assertTrue(f.tick())
+                self.assertEqual(f.widget.Turrets.children, 0)
+                late.team = 2
+                self.assertTrue(f.tick())
+                self.assertTrue(f.tick())
+                self.assertTrue(f.tick())
+                self.assertEqual((f.widget.Turrets.children, f.turret_binds), (2, 1))
+                self.assertEqual((f.widget.RadarSensors.children, f.binds), (2, 1))
 
     def test_turret_recovery_preserves_existing_retail_and_draft_canvases(self):
         for retail in (True, False):

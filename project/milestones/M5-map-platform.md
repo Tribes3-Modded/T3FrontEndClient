@@ -27,6 +27,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
 - [ ] #184 Retire stale Starter map-cache downloads while preserving local files and active sessions
 - [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
+- [ ] #270 Explain Ctrl-click and Shift-click for selecting Maps downloads
+- [ ] #323 Prepare a verified replacement for a legacy community map ID
 - [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 
@@ -76,3 +78,6 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-08: Refs backend #171. The Starter surfaces a changed verified map file separately from a busy download server and preserves fallback for older hosts. Current test passed 62 focused Windows cases with nine Linux-only skips, plus paired source verification.
 - 2026-12-08: Refs #184. Retain the most recently used cached map when filesystem timestamps tie. Verify with fixed access times on the current map retry source.
 - 2026-12-08: Refs #152. Isolate Starter download and verification failures by pack so ENV and MUS can each stage if its companion is unavailable. The earlier Quagmire splash playtest verified the healthy-pack path. A published Windows and Linux Starter check remains pending for individual pack failures.
+- 2026-12-08: Refs #323 and Tribes3-Modded/T3BackEndServer#323. Use a verified replacement world for a legacy community map ID in catalog and private-session overlays, selected-map bootstrap and Public CTF Lua. Keep existing catalog and retail behavior when there is no replacement.
+- 2026-12-08: Refs #270. Show Maps selection help on first use, remember dismissal in the local Starter profile, and keep an information button by Download selected. Verified real Ctrl-click and Shift-click selection, rediscovery after dismissal, and the unchanged multi-map queue on Windows and Ubuntu. Windows passed 122 tests and Ubuntu passed 23. Source contracts passed.
+- 2026-12-08: Refs #323. Keep the map download cancellation fixture in flight until a failed worker signals stop, so the test covers cancellation on slower drives.

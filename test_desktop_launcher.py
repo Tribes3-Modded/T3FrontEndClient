@@ -340,11 +340,11 @@ class DesktopTest(unittest.TestCase):
             app.render(None)
             self.assertEqual(tuple(app.mode_combo['values']), ('Capture the Flag', 'Team Deathmatch'))
             self.assertEqual(app.mode_row.winfo_manager(), 'grid')
-            self.assertEqual(set(app.entry_map['values']), {'Drydock', 'Katabatic', 'Community Map'})
+            self.assertEqual(set(app.entry_map['values']), {'Drydock : T3 : Retail', 'Katabatic : T3 : Retail', 'Community Map : — : —'})
             app.create_mode.set('Team Deathmatch')
             app.render(None)
-            self.assertEqual(set(app.entry_map['values']), {'Drydock', 'Katabatic', 'Community Map'})
-            app.create_map_name.set('Community Map')
+            self.assertEqual(set(app.entry_map['values']), {'Drydock : T3 : Retail', 'Katabatic : T3 : Retail', 'Community Map : — : —'})
+            app.create_map_name.set(app.map_picker_labels['CommunityMap'])
             app.name.set('Player')
             app.create()
             deadline = time.monotonic() + 5
@@ -691,6 +691,77 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=1)
 
+    def test_map_selection_help_opens_once_and_can_be_reopened(self):
+        profile = Path(self.enterContext(TemporaryDirectory()))
+
+        def new_desktop():
+            root = tk.Tk()
+            root.withdraw()
+            sync = Mock(session_enabled=False, cancelled=Event(), status='', progress=None)
+            return Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile, map_sync=sync)
+
+        app = new_desktop()
+        try:
+            app.show_panel('maps')
+            help_window = app.map_selection_help_window
+            self.assertIsNotNone(help_window)
+            label, dismiss = help_window.winfo_children()
+            self.assertIn('Ctrl-click', label.cget('text'))
+            self.assertIn('Shift-click', label.cget('text'))
+            self.assertIn('Download selected', label.cget('text'))
+            dismiss.invoke()
+            self.assertIsNone(app.map_selection_help_window)
+            self.assertEqual(json.loads(app.map_selection_help_path.read_text()), {'dismissed': True})
+            app.show_panel('lobbies')
+            app.show_panel('maps')
+            self.assertIsNone(app.map_selection_help_window)
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+        app = new_desktop()
+        try:
+            app.show_panel('maps')
+            self.assertIsNone(app.map_selection_help_window)
+            app.map_selection_help.invoke()
+            self.assertIsNotNone(app.map_selection_help_window)
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    def test_maps_list_supports_control_and_shift_click(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        sync = Mock(session_enabled=False, cancelled=Event(), status='', progress=None)
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame(), map_sync=sync)
+        try:
+            app.show_panel('maps')
+            app.map_selection_help_window.winfo_children()[-1].invoke()
+            app.render_map_rows([
+                {'id': identifier, 'label': label, 'gameTag': 'T2', 'bytes': 1,
+                 'contentHash': 'a' * 64, 'manifestHash': 'b' * 64,
+                 'state': 'Not downloaded', 'removable': False}
+                for identifier, label in (('AlphaMap', 'A map'), ('BravoMap', 'B map'), ('CharlieMap', 'C map'))
+            ])
+            root.update()
+
+            def click(identity, state=0):
+                x, y, width, height = app.maps_table.bbox(identity)
+                for sequence in ('<ButtonPress-1>', '<ButtonRelease-1>'):
+                    app.maps_table.event_generate(sequence, x=x + min(8, width // 2),
+                                                  y=y + height // 2, state=state)
+                root.update()
+
+            click('AlphaMap')
+            click('CharlieMap', state=0x0004)
+            self.assertEqual(set(app.maps_table.selection()), {'AlphaMap', 'CharlieMap'})
+            click('AlphaMap')
+            click('CharlieMap', state=0x0001)
+            self.assertEqual(set(app.maps_table.selection()), {'AlphaMap', 'BravoMap', 'CharlieMap'})
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
         metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
@@ -852,21 +923,21 @@ class DesktopTest(unittest.TestCase):
                 app.show_panel('maps')
                 wait(lambda: (not app.map_index_busy and not app.map_state_busy
                               and not app.lobby_map_catalog_busy and added['id'] in app.map_rows))
-                selection = offered[1]['label']
+                selection = app.map_picker_labels[offered[1]['id']]
                 app.create_map_name.set(selection)
-                self.assertNotIn(added['label'], app.entry_map['values'])
+                self.assertNotIn(added['id'], app.map_picker_labels)
 
                 offered.append(added)
                 lobby.capabilities.side_effect = CommunityError('Host unavailable for refresh.')
                 app.map_refresh.invoke()
                 wait(lambda: not app.map_index_busy and not app.lobby_map_catalog_busy)
                 self.assertIn('Could not refresh lobby maps', app.lobby_map_catalog_notice.get())
-                self.assertNotIn(added['label'], app.entry_map['values'])
+                self.assertNotIn(added['id'], app.map_picker_labels)
                 self.assertIn(added['id'], app.map_rows)
 
                 lobby.capabilities.side_effect = capabilities
                 app.map_refresh.invoke()
-                wait(lambda: not app.map_index_busy and added['label'] in app.entry_map['values'])
+                wait(lambda: not app.map_index_busy and added['id'] in app.map_picker_labels)
                 self.assertEqual(app.lobby_map_catalog_notice.get(), '')
                 app.maps_table.selection_set(added['id'])
                 root.update()
@@ -875,8 +946,8 @@ class DesktopTest(unittest.TestCase):
                 sync.sync_map.assert_called_once()
                 app.show_panel('lobbies')
                 for picker in (app.entry_map, app.map_combo):
-                    self.assertIn(added['label'], picker['values'])
-                    self.assertNotIn(store_only['label'], picker['values'])
+                    self.assertIn(app.map_picker_labels[added['id']], picker['values'])
+                    self.assertNotIn(store_only['id'], app.map_picker_labels)
                 self.assertEqual(app.create_map_name.get(), selection)
             finally:
                 app.close()
@@ -889,7 +960,7 @@ class DesktopTest(unittest.TestCase):
         root.withdraw()
         lobby = FakeLobby()
         offered = options(('Stonehenge', 'HighOctane'))
-        stonehenge, high_octane = (row['label'] for row in offered)
+        stonehenge, high_octane = 'Stonehenge : — : —', 'High Octane : — : —'
         eligible = ['Stonehenge']
         lobby.capabilities = lambda: {
             'mapFileSync': 2, 'mapSessionSync': 3, 'maps': list(offered),
@@ -930,6 +1001,65 @@ class DesktopTest(unittest.TestCase):
             wait_for_refresh()
             self.assertFalse(app.tdm_available)
             self.assertCountEqual(app.entry_map['values'], (stonehenge, high_octane))
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+
+    def test_map_picker_refresh_keeps_the_selected_identity_and_sends_it_to_the_host(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        offered = [{'id': 'DraftT2026', 'label': 'ArxNovena TA v014'},
+                   {'id': 'DraftT2027', 'label': 'Arx Novena (TA)'}]
+        lobby.room.update(map='DraftT2026', availableMaps=offered)
+        entries = {'DraftT2026': {'name': 'Arx Novena', 'game': 'TA', 'source_version': '2016'},
+                   'DraftT2027': {'name': 'Arx Novena', 'game': 'TA', 'source_version': '2018'}}
+        lobby.capabilities = lambda: {
+            'mapFileSync': 2, 'mapSessionSync': 3, 'maps': offered, 'matchStartEnabled': True,
+            'mapListingVersion': 1, 'mapListing': {k: v.copy() for k, v in entries.items()},
+        }
+
+        def create(name, **options):
+            lobby.calls.append(('create', name, options))
+            lobby.room['map'] = options['map_id']
+            return lobby.room
+
+        lobby.create = create
+        root._starter_play_draft = {'name': 'One', 'map': 'Arx Novena (TA)'}
+        sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+        sync.refresh_map_index.return_value = []
+        sync.local_maps.return_value = []
+        app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync)
+
+        def wait_until(condition):
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                root.update()
+                if condition():
+                    return
+                time.sleep(.01)
+            self.fail('Map picker did not settle.')
+
+        try:
+            wait_until(lambda: app.capabilities_loaded and not app.busy)
+            self.assertEqual(app.create_map_name.get(), 'Arx Novena : TA : 2018')
+            self.assertCountEqual(app.entry_map['values'], ('Arx Novena : TA : 2016', 'Arx Novena : TA : 2018'))
+
+            app.show_panel('maps')
+            wait_until(lambda: not app.lobby_map_catalog_busy and not app.map_index_busy)
+            entries['DraftT2027']['name'] = 'Arx Novena Remaster'
+            app.map_refresh.invoke()
+            wait_until(lambda: app.create_map_name.get() == 'Arx Novena Remaster : TA : 2018')
+            app.create()
+            wait_until(lambda: app.room is lobby.room and not app.busy)
+            self.assertIn(('create', 'One', {'map_id': 'DraftT2027'}), lobby.calls)
+            self.assertEqual(app.map_name.get(), 'Arx Novena Remaster : TA : 2018')
+
+            app.map_name.set('Arx Novena : TA : 2016')
+            app.choose_map()
+            wait_until(lambda: ('map', {'map': 'DraftT2026'}) in lobby.calls and not app.busy)
+            self.assertEqual(app.map_name.get(), 'Arx Novena : TA : 2016')
         finally:
             app.close()
             app.close_worker.join(2)
@@ -993,14 +1123,14 @@ class DesktopTest(unittest.TestCase):
                 root.update()
                 app.map_download.invoke()
                 wait(lambda: sync.sync_map.called and app.map_active is None)
-                self.assertNotIn(added['label'], app.entry_map['values'])
+                self.assertNotIn(added['id'], app.map_picker_labels)
 
                 release_reply.set()
-                wait(lambda: not app.lobby_map_catalog_busy and added['label'] in app.entry_map['values'])
+                wait(lambda: not app.lobby_map_catalog_busy and added['id'] in app.map_picker_labels)
                 self.assertEqual(lobby.capabilities.call_count, baseline_calls + 2)
                 for picker in (app.entry_map, app.map_combo):
-                    self.assertIn(added['label'], picker['values'])
-                    self.assertNotIn(store_only['label'], picker['values'])
+                    self.assertIn(app.map_picker_labels[added['id']], picker['values'])
+                    self.assertNotIn(store_only['id'], app.map_picker_labels)
             finally:
                 release_reply.set()
                 app.close()
@@ -1630,9 +1760,10 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.busy)
             app.render(lobby.room)
             root.update_idletasks();root.update()
-            self.assertIn('High Octane',tuple(app.map_combo['values']))
-            self.assertNotIn('Snowblind (weather)',tuple(app.map_combo['values']))
-            app.map_name.set('High Octane');app.map_combo.event_generate('<<ComboboxSelected>>')
+            self.assertIn('High Octane : — : —', app.map_combo['values'])
+            self.assertNotIn('SnowblindBlizzard', app.map_picker_labels)
+            app.map_name.set('High Octane : — : —')
+            app.map_combo.event_generate('<<ComboboxSelected>>')
             end=time.monotonic()+5
             while time.monotonic()<end and ('map',{'map':'HighOctane'}) not in lobby.calls:
                 root.update();time.sleep(.02)
@@ -1651,13 +1782,13 @@ class DesktopTest(unittest.TestCase):
             while app.busy and time.monotonic() < deadline:
                 root.update(); time.sleep(.02)
             app.render(lobby.room)
-            self.assertIn('New Map', app.map_combo['values'])
-            app.map_name.set('New Map')
+            self.assertIn('New Map : — : —', app.map_combo['values'])
+            app.map_name.set('New Map : — : —')
             app.choose_map()
             while app.busy and time.monotonic() < deadline:
                 root.update(); time.sleep(.02)
             self.assertIn(('map', {'map': 'NewMap'}), lobby.calls)
-            self.assertEqual(app.map_name.get(), 'New Map')
+            self.assertEqual(app.map_name.get(), 'New Map : — : —')
         finally:
             app.close()
 
@@ -1823,7 +1954,7 @@ class DesktopTest(unittest.TestCase):
             app.move_blue.invoke()
             wait(lambda:not app.busy and app.players[1]['team']=='blue')
             app.call_action('map',map='Snowblind')
-            wait(lambda:not app.busy and app.map_name.get()=='Snowblind (clear)')
+            wait(lambda: not app.busy and app.map_choice_id(app.map_name.get()) == 'Snowblind')
             app.start_button.invoke()
             wait(lambda:not app.busy and app.room['phase']=='ready')
             self.assertEqual(str(app.game_button['state']),'normal')

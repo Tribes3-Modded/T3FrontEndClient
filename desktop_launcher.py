@@ -680,6 +680,9 @@ class Desktop:
         self.steam_retry_handle = None
         self.map_sync = map_sync
         self.maps_panel = None
+        self.map_selection_help_path = name_settings / 'map-selection-help.json'
+        self.map_selection_help_seen = self.map_selection_help_path.is_file()
+        self.map_selection_help_window = None
         self.lobby_map_target = None
         self.game = None
         self.room = None
@@ -931,8 +934,10 @@ class Desktop:
         maprow = tk.Frame(fields, bg=PANEL)
         maprow.grid(row=0, column=0, sticky='new', padx=(0, 10))
         self.label(maprow, 'MAP', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
-        self.map_options=sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
-        self.map_combo = ttk.Combobox(maprow,textvariable=self.map_name,values=tuple(item['label'] for item in self.map_options), width=15, state='disabled')
+        self.map_options = sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
+        self.map_picker_labels = {item['id']: item['label'] for item in self.map_options}
+        self.map_combo = ttk.Combobox(maprow, textvariable=self.map_name, values=tuple(self.map_picker_labels.values()),
+                                      width=15, state='disabled')
         self.map_combo.pack(fill='x')
         self.map_combo.bind('<<ComboboxSelected>>',lambda e:self.choose_map())
         self.lobby_map_credit = tk.StringVar()
@@ -1983,16 +1988,23 @@ class Desktop:
         elif self.current_panel == 'lobbies' or self.embedded:
             self.refresh_live_matches(background=True)
 
+    def map_choice_id(self, label):
+        for identity, choice in self.map_picker_labels.items():
+            if choice == label:
+                return identity
+        # Earlier Starter drafts retain the catalog label, including across release switches.
+        return next((item['id'] for item in self.map_options if item['label'] == label), None)
+
     def choose_map(self):
         if self.room is None:
             return
-        selected=self.map_name.get()
-        matches=[item['id'] for item in self.map_options if item['label']==selected]
-        if len(matches)!=1:
-            self.status.set('Choose an available map.');return
-        if self.room is None or self.room['phase'] != 'setup':
+        selected = self.map_choice_id(self.map_name.get())
+        if selected is None:
+            self.status.set('Choose an available map.')
             return
-        self.pending_map = (self.room['code'], matches[0])
+        if self.room['phase'] != 'setup':
+            return
+        self.pending_map = (self.room['code'], selected)
         self.map_retry_count = 0
         self.map_retry_at = 0
         self.clear_match_messages()
@@ -2024,7 +2036,7 @@ class Desktop:
                 self.pending_map = None
                 self.map_retry_count = 0
                 self.map_retry_at = 0
-                self.status.set('Map selected: ' + next(item['label'] for item in self.map_options if item['id'] == selected[1]))
+                self.status.set('Map selected: ' + self.map_picker_labels.get(selected[1], selected[1]))
             self.render(room)
         self.run_async(apply, applied)
 
@@ -2225,20 +2237,30 @@ class Desktop:
             self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
             self.status.set('Unsupported server map catalog. Update the community client.')
             return
-        self.map_options=sorted(available, key=lambda item: item['label'].casefold())
-        self.entry_map.configure(values=tuple(sorted(labels.values(), key=str.casefold)), height=min(18, len(labels)),
+        previous_label = self.create_map_name.get()
+        selection = self.map_choice_id(previous_label)
+        self.map_options = sorted(available, key=lambda item: item['label'].casefold())
+        self.map_picker_labels = map_details.picker_labels(labels, self.caps) if map_details is not None else labels
+        if selection not in labels:
+            selection = self.map_choice_id(previous_label)
+        if selection is not None or self.capabilities_loaded or not previous_label:
+            new_label = self.map_picker_labels.get(selection, next(iter(self.map_picker_labels.values()), ''))
+            if new_label != previous_label:
+                self.create_map_name.set(new_label)
+
+        choices = tuple(sorted(self.map_picker_labels.values(), key=str.casefold))
+        self.entry_map.configure(values=choices, height=min(18, len(choices)),
                                  state='readonly' if not in_room and not self.controls_busy
                                  and (self.tdm_available or self.caps.get('mapSessionSync') == SESSION_VERSION) else 'disabled')
-        if self.create_map_name.get() not in labels.values() and (self.capabilities_loaded or not self.create_map_name.get()):
-            self.create_map_name.set(next(iter(labels.values()), ''))
-        self.map_combo.configure(values=tuple(item['label'] for item in self.map_options),height=min(18,len(available)),state='readonly' if setup and leader else 'disabled')
+        self.map_combo.configure(values=choices, height=min(18, len(choices)),
+                                 state='readonly' if setup and leader else 'disabled')
         self.map_combo.configure(textvariable=self.map_name if in_room else self.create_map_name)
         if not in_room:
             self.map_combo.configure(state=self.entry_map.cget('state'))
         if in_room:
             if self.pending_map and self.pending_map[1] not in labels:
                 self.pending_map = None
-            self.map_name.set(labels[self.pending_map[1] if self.pending_map else room['map']])
+            self.map_name.set(self.map_picker_labels[self.pending_map[1] if self.pending_map else room['map']])
         editable = setup and leader and not self.controls_busy and self.pending_map is None
         self.spectator_toggle.configure(state='normal' if editable else 'disabled')
         self.render_match_rules(room, editable)
@@ -2317,7 +2339,7 @@ class Desktop:
         def created(room):
             self.render(room)
             self.show_panel('lobbies')
-        selected = next((item['id'] for item in self.map_options if item['label'] == self.create_map_name.get()), None)
+        selected = self.map_choice_id(self.create_map_name.get())
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
         if self.create_mode.get() == MATCH_MODE_LABELS[TEAM_DEATHMATCH]:
             options.update(mode=TEAM_DEATHMATCH, map_id=selected)
@@ -2901,7 +2923,12 @@ class Desktop:
         if name == 'maps':
             self.pack_page(self.maps_panel)
             self.refresh_maps()
+            if not self.map_selection_help_seen:
+                self.show_map_selection_help()
         else:
+            if self.map_selection_help_window is not None:
+                self.map_selection_help_window.destroy()
+                self.map_selection_help_window = None
             self.pack_page(self.lobby_panel, padx=20, pady=14)
             if browse or self.room is not None:
                 self.set_entry_open(browse or self.room is None)
@@ -2973,9 +3000,11 @@ class Desktop:
         buttons = tk.Frame(footer, bg=PANEL)
         buttons.grid(row=0, column=0, sticky='ew')
         self.map_download = self.button(buttons, 'Download selected', self.queue_selected_maps)
+        self.map_selection_help = self.button(buttons, 'ⓘ', self.show_map_selection_help, False)
+        self.map_selection_help.configure(padx=8)
         self.map_remove = self.button(buttons, 'Remove download', self.remove_map_download, False)
         self.map_refresh = self.button(buttons, 'Refresh', self.refresh_maps, False)
-        map_buttons = [self.map_download, self.map_remove, self.map_refresh]
+        map_buttons = [self.map_download, self.map_selection_help, self.map_remove, self.map_refresh]
         if map_details is not None:
             self.map_details_button = self.button(buttons, 'Details', self.show_map_details, False)
             map_buttons.append(self.map_details_button)
@@ -3014,6 +3043,36 @@ class Desktop:
             notice.trace_add('write', update_status)
             update_status()
 
+    def show_map_selection_help(self):
+        if self.map_selection_help_window is not None:
+            self.map_selection_help_window.lift()
+            return
+
+        window = self.map_selection_help_window = tk.Toplevel(self.root, bg=PANEL, padx=16, pady=14)
+        window.title('Select several maps')
+        window.transient(self.root)
+        window.resizable(False, False)
+        text = self.label(window, 'Ctrl-click individual maps or Shift-click to select a range. '
+                                  'Then choose Download selected.', 10, bg=PANEL)
+        text.configure(wraplength=365, justify='left')
+        text.pack(fill='x')
+
+        def dismiss():
+            self.map_selection_help_window = None
+            window.destroy()
+            if not self.map_selection_help_seen:
+                self.map_selection_help_seen = True
+                try:
+                    path = self.map_selection_help_path
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    save_json(path, {'dismissed': True})
+                except OSError as exc:
+                    logging.getLogger(__name__).warning('Could not save Maps help dismissal: %s', exc)
+
+        self.button(window, 'Got it', dismiss).pack(anchor='e', pady=(12, 0))
+        window.protocol('WM_DELETE_WINDOW', dismiss)
+        window.bind('<Escape>', lambda _event: dismiss())
+
     def map_summary(self, map_id):
         """The host's credit and short description for a map (capabilities mapInfo), or None."""
         if map_details is None or not isinstance(map_id, str):
@@ -3027,7 +3086,7 @@ class Desktop:
         if not hasattr(self, 'lobby_map_credit'):
             return
         chosen = (self.map_name if getattr(self, 'room', None) is not None else self.create_map_name).get()
-        identity = next((item['id'] for item in self.map_options if item['label'] == chosen), None)
+        identity = self.map_choice_id(chosen)
         entry = self.map_summary(identity)
         self.lobby_map_credit.set(entry.get('credit', '') if entry else '')
 
@@ -3277,12 +3336,17 @@ class Desktop:
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
             if maps is not None:
-                map_caps = {key: caps.get(key) for key in ('maps', 'mapInfo', 'lobbyModes')}
+                map_caps = {key: caps.get(key) for key in
+                            ('maps', 'mapInfo', 'lobbyModes', 'mapListing', 'mapListingVersion')}
                 if any(self.caps.get(key) != value for key, value in map_caps.items()):
+                    listing_changed = any(self.caps.get(key) != map_caps[key]
+                                          for key in ('mapListing', 'mapListingVersion'))
                     self.caps = dict(self.caps, **map_caps)
                     self.render_lobby_map_credit()
-                    if self.room is None:
-                        self.render(None)
+                    if listing_changed:
+                        self.refresh_map_columns()
+                    if self.room is None or listing_changed:
+                        self.render(self.room)
             if self.lobby_map_catalog_pending:
                 self.lobby_map_catalog_pending = False
                 self.refresh_lobby_map_catalog()
@@ -4518,8 +4582,11 @@ class Desktop:
         self.close_worker.start()
         save_starter_window(self.root, self.window_settings_path)
         if keep_window:
+            choice = self.create_map_name.get()
+            selected = self.map_choice_id(choice)
+            catalog_label = next((item['label'] for item in self.map_options if item['id'] == selected), choice)
             self.root._starter_play_draft = {'name': self.name.get(), 'code': self.code.get(),
-                                             'map': self.create_map_name.get(), 'locked': self.lock_lobby.get()}
+                                             'map': catalog_label, 'locked': self.lock_lobby.get()}
             self.root.quit()
         else:
             self.root.destroy()
