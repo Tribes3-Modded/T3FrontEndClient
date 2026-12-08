@@ -680,6 +680,9 @@ class Desktop:
         self.steam_retry_handle = None
         self.map_sync = map_sync
         self.maps_panel = None
+        self.map_selection_help_path = name_settings / 'map-selection-help.json'
+        self.map_selection_help_seen = self.map_selection_help_path.is_file()
+        self.map_selection_help_window = None
         self.lobby_map_target = None
         self.game = None
         self.room = None
@@ -2920,7 +2923,12 @@ class Desktop:
         if name == 'maps':
             self.pack_page(self.maps_panel)
             self.refresh_maps()
+            if not self.map_selection_help_seen:
+                self.show_map_selection_help()
         else:
+            if self.map_selection_help_window is not None:
+                self.map_selection_help_window.destroy()
+                self.map_selection_help_window = None
             self.pack_page(self.lobby_panel, padx=20, pady=14)
             if browse or self.room is not None:
                 self.set_entry_open(browse or self.room is None)
@@ -2992,9 +3000,11 @@ class Desktop:
         buttons = tk.Frame(footer, bg=PANEL)
         buttons.grid(row=0, column=0, sticky='ew')
         self.map_download = self.button(buttons, 'Download selected', self.queue_selected_maps)
+        self.map_selection_help = self.button(buttons, 'ⓘ', self.show_map_selection_help, False)
+        self.map_selection_help.configure(padx=8)
         self.map_remove = self.button(buttons, 'Remove download', self.remove_map_download, False)
         self.map_refresh = self.button(buttons, 'Refresh', self.refresh_maps, False)
-        map_buttons = [self.map_download, self.map_remove, self.map_refresh]
+        map_buttons = [self.map_download, self.map_selection_help, self.map_remove, self.map_refresh]
         if map_details is not None:
             self.map_details_button = self.button(buttons, 'Details', self.show_map_details, False)
             map_buttons.append(self.map_details_button)
@@ -3032,6 +3042,36 @@ class Desktop:
 
             notice.trace_add('write', update_status)
             update_status()
+
+    def show_map_selection_help(self):
+        if self.map_selection_help_window is not None:
+            self.map_selection_help_window.lift()
+            return
+
+        window = self.map_selection_help_window = tk.Toplevel(self.root, bg=PANEL, padx=16, pady=14)
+        window.title('Select several maps')
+        window.transient(self.root)
+        window.resizable(False, False)
+        text = self.label(window, 'Ctrl-click individual maps or Shift-click to select a range. '
+                                  'Then choose Download selected.', 10, bg=PANEL)
+        text.configure(wraplength=365, justify='left')
+        text.pack(fill='x')
+
+        def dismiss():
+            self.map_selection_help_window = None
+            window.destroy()
+            if not self.map_selection_help_seen:
+                self.map_selection_help_seen = True
+                try:
+                    path = self.map_selection_help_path
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    save_json(path, {'dismissed': True})
+                except OSError as exc:
+                    logging.getLogger(__name__).warning('Could not save Maps help dismissal: %s', exc)
+
+        self.button(window, 'Got it', dismiss).pack(anchor='e', pady=(12, 0))
+        window.protocol('WM_DELETE_WINDOW', dismiss)
+        window.bind('<Escape>', lambda _event: dismiss())
 
     def map_summary(self, map_id):
         """The host's credit and short description for a map (capabilities mapInfo), or None."""

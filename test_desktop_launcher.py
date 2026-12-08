@@ -691,6 +691,77 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=1)
 
+    def test_map_selection_help_opens_once_and_can_be_reopened(self):
+        profile = Path(self.enterContext(TemporaryDirectory()))
+
+        def new_desktop():
+            root = tk.Tk()
+            root.withdraw()
+            sync = Mock(session_enabled=False, cancelled=Event(), status='', progress=None)
+            return Desktop(root, FakeLobby(), lambda _: FakeGame(), name_settings_dir=profile, map_sync=sync)
+
+        app = new_desktop()
+        try:
+            app.show_panel('maps')
+            help_window = app.map_selection_help_window
+            self.assertIsNotNone(help_window)
+            label, dismiss = help_window.winfo_children()
+            self.assertIn('Ctrl-click', label.cget('text'))
+            self.assertIn('Shift-click', label.cget('text'))
+            self.assertIn('Download selected', label.cget('text'))
+            dismiss.invoke()
+            self.assertIsNone(app.map_selection_help_window)
+            self.assertEqual(json.loads(app.map_selection_help_path.read_text()), {'dismissed': True})
+            app.show_panel('lobbies')
+            app.show_panel('maps')
+            self.assertIsNone(app.map_selection_help_window)
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+        app = new_desktop()
+        try:
+            app.show_panel('maps')
+            self.assertIsNone(app.map_selection_help_window)
+            app.map_selection_help.invoke()
+            self.assertIsNotNone(app.map_selection_help_window)
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    def test_maps_list_supports_control_and_shift_click(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        sync = Mock(session_enabled=False, cancelled=Event(), status='', progress=None)
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame(), map_sync=sync)
+        try:
+            app.show_panel('maps')
+            app.map_selection_help_window.winfo_children()[-1].invoke()
+            app.render_map_rows([
+                {'id': identifier, 'label': label, 'gameTag': 'T2', 'bytes': 1,
+                 'contentHash': 'a' * 64, 'manifestHash': 'b' * 64,
+                 'state': 'Not downloaded', 'removable': False}
+                for identifier, label in (('AlphaMap', 'A map'), ('BravoMap', 'B map'), ('CharlieMap', 'C map'))
+            ])
+            root.update()
+
+            def click(identity, state=0):
+                x, y, width, height = app.maps_table.bbox(identity)
+                for sequence in ('<ButtonPress-1>', '<ButtonRelease-1>'):
+                    app.maps_table.event_generate(sequence, x=x + min(8, width // 2),
+                                                  y=y + height // 2, state=state)
+                root.update()
+
+            click('AlphaMap')
+            click('CharlieMap', state=0x0004)
+            self.assertEqual(set(app.maps_table.selection()), {'AlphaMap', 'CharlieMap'})
+            click('AlphaMap')
+            click('CharlieMap', state=0x0001)
+            self.assertEqual(set(app.maps_table.selection()), {'AlphaMap', 'BravoMap', 'CharlieMap'})
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
         metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
