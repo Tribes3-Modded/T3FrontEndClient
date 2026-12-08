@@ -32,6 +32,8 @@ class LinuxStarterReleaseTest(unittest.TestCase):
             'lua/radar_border.png': (ROOT / 'lua/radar_border.png').read_bytes(),
             'Menu/TribesRecovered/Binaries/Win64/TribesRecovered.exe': b'Windows fullscreen menu',
             'Menu/TribesRecovered/Content/Paks/Phoenix-Shared-Armor-01_P.pak': b'Windows cooked armor',
+            'local-host/operator/direct_service.py': b'# Windows Local Play service',
+            'local-host/host/python/python.exe': b'Windows Python',
         }
         contract = json.loads((ROOT / 'shared-contracts.json').read_bytes())
         self.map_runtime = map_runtime_payload(lambda name: (ROOT / name).read_bytes(), contract['map_runtime'])
@@ -54,6 +56,7 @@ class LinuxStarterReleaseTest(unittest.TestCase):
         with ZipFile(first) as archive:
             self.assertNotIn('Start Phoenix Rising.bat', archive.namelist())
             self.assertFalse(any(name.startswith('Menu/') for name in archive.namelist()))
+            self.assertFalse(any(name.startswith('local-host/') for name in archive.namelist()))
             self.assertIn(b'--ubuntu-native', archive.read(ENTRY))
             self.assertEqual(archive.read('bulk_asset_cache.py'), b'keep the Windows release gameplay fix')
             self.assertEqual(archive.read('lua/radar_border.png'), (ROOT / 'lua/radar_border.png').read_bytes())

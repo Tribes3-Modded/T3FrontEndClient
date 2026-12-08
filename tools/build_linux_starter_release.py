@@ -216,7 +216,7 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
     verified(windows, windows_sha256)
     verified(runtime_path, runtime_sha256)
     payload, manifest, release = source_package(windows, source_sha)
-    payload = {name: data for name, data in payload.items() if not name.startswith('Menu/')}
+    payload = {name: data for name, data in payload.items() if not name.startswith(('Menu/', 'local-host/'))}
     tag = release['client']
     runtime = runtime_path.read_bytes()
     # Keep the Linux updater and the shared launcher modules it calls at the same revision.
