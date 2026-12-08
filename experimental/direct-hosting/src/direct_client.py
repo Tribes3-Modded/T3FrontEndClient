@@ -2823,8 +2823,13 @@ class ClusterLobbyBrowser:
 
     def render_live_matches(self, matches, *, ping=None):
         self.local_live_matches = tuple(matches)
-        remote = self.cluster_picker.open_lobby_rows() if self.cluster_picker is not None else []
+        picker = self.cluster_picker
+        remote = picker.open_lobby_rows() if picker is not None else []
         super().render_live_matches([*self.local_live_matches, *remote], ping=ping)
+        if picker is not None and self.watch_id is None:
+            notice = picker.open_lobby_notice()
+            if notice:
+                self.live_status.set(notice)
 
     def refresh_remote_rows(self):
         if not self.closing and self.browsing_live_matches():
@@ -2899,10 +2904,18 @@ def check_open_lobby(client, verb, lobby_id, setup):
 @dataclass
 class OpenLobbySnapshot:
     endpoint: dict
+    channel: str
     refresh_at: float
     connection: dict | None
     matches: list
     ping: int | None
+    visible_until: float
+    unavailable: bool = False
+
+
+OPEN_LOBBY_REFRESH_SECONDS = 12
+OPEN_LOBBY_RETRY_SECONDS = 6
+OPEN_LOBBY_MAX_AGE_SECONDS = 36
 
 
 class RegionalServerPicker:
@@ -3078,15 +3091,31 @@ class RegionalServerPicker:
                 targets[host_id] = (label, endpoint)
         return targets
 
+    def open_lobby_snapshot(self, host_id, endpoint):
+        data = self.open_lobby_cache.get(host_id)
+        if data is not None and data.endpoint == endpoint and data.channel == self.open_lobby_channel:
+            return data
+        return None
+
     def open_lobby_rows(self):
         rows = []
+        now = time.monotonic()
         for host_id, (label, endpoint) in self.open_lobby_endpoints().items():
-            data = self.open_lobby_cache.get(host_id)
-            if data is not None and data.endpoint == endpoint:
+            data = self.open_lobby_snapshot(host_id, endpoint)
+            if data is not None and now < data.visible_until:
+                display_label = f'{label} (last seen)' if data.unavailable else label
                 rows.extend(dict(match, browser_key=f'{host_id}/{match["id"]}', remote_endpoint=endpoint,
-                                 remote_host=host_id, remote_label=label, remote_ping=data.ping)
+                                 remote_host=host_id, remote_label=display_label, remote_ping=data.ping)
                             for match in data.matches)
         return rows
+
+    def open_lobby_notice(self):
+        unavailable = []
+        for host_id, (label, endpoint) in self.open_lobby_endpoints().items():
+            data = self.open_lobby_snapshot(host_id, endpoint)
+            if data is not None and data.unavailable:
+                unavailable.append(label)
+        return f'Could not refresh lobbies on {", ".join(unavailable)}. Retrying…' if unavailable else ''
 
     def refresh_open_lobbies(self):
         if self.desktop.closing:
@@ -3100,9 +3129,7 @@ class RegionalServerPicker:
                 break
             if host_id in self.open_lobby_queries:
                 continue
-            cached = self.open_lobby_cache.get(host_id)
-            if cached is not None and cached.endpoint != endpoint:
-                cached = None
+            cached = self.open_lobby_snapshot(host_id, endpoint)
             if cached is not None and cached.refresh_at > now:
                 continue
             connection = cached.connection if cached is not None else None
@@ -3114,7 +3141,9 @@ class RegionalServerPicker:
         from code_sets import server_release
         from group_connect import connect_listed, player_seed
 
-        matches, ping, delay = [], None, 30
+        matches, ping = [], None
+        delay = 30  # An enrolled host on another channel may return after its next rollout.
+        unavailable = revoked = False
         try:
             if connection is None:
                 connection = connect_listed(endpoint, player_seed(self.profile), ssl_context=self.coordinator.context)
@@ -3123,9 +3152,12 @@ class RegionalServerPicker:
                 if announced is None or announced['channel'] == channel:
                     matches = client.live_matches(open_only=True)
                     ping = client.lobby_ping_ms()
-                    delay = 12
+                    delay = OPEN_LOBBY_REFRESH_SECONDS
         except (OSError, ValueError, CommunityError) as error:
-            if str(error) == 'Invitation is invalid or revoked.':
+            unavailable = True
+            delay = OPEN_LOBBY_RETRY_SECONDS
+            revoked = str(error) == 'Invitation is invalid or revoked.'
+            if revoked:
                 connection = None
 
         def finished():
@@ -3133,7 +3165,18 @@ class RegionalServerPicker:
             current = self.open_lobby_endpoints().get(host_id)
             if self.desktop.closing or current is None or current[1] != endpoint or channel != self.open_lobby_channel:
                 return
-            self.open_lobby_cache[host_id] = OpenLobbySnapshot(endpoint, time.monotonic() + delay, connection, matches, ping)
+            now = time.monotonic()
+            previous = self.open_lobby_snapshot(host_id, endpoint)
+            if unavailable:
+                # Failed reads cannot extend the lifetime of the last verified list.
+                retain = not revoked and previous is not None and now < previous.visible_until
+                snapshot = OpenLobbySnapshot(endpoint, channel, now + delay, connection,
+                                             previous.matches if retain else [], None,
+                                             previous.visible_until if retain else 0, unavailable=True)
+            else:
+                snapshot = OpenLobbySnapshot(endpoint, channel, now + delay, connection, matches, ping,
+                                             now + OPEN_LOBBY_MAX_AGE_SECONDS)
+            self.open_lobby_cache[host_id] = snapshot
             self.desktop.refresh_remote_rows()
 
         self.desktop.access_messages.put(finished)
@@ -3177,8 +3220,8 @@ class RegionalServerPicker:
             self.show_notice('Refresh the server list before connecting.')
             return
 
-        cached = self.open_lobby_cache.get(ident) if action is not None else None
-        open_connection = cached.connection if cached is not None and cached.endpoint == endpoint else None
+        cached = self.open_lobby_snapshot(ident, endpoint) if action is not None else None
+        open_connection = cached.connection if cached is not None else None
         channel = self.open_lobby_channel
 
         def work():

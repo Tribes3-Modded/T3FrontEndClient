@@ -334,8 +334,8 @@ class CommunityHostTargetTests(unittest.TestCase):
         lobby = {'id': 'a' * 32, 'setup': True, 'canJoin': True}
         picker.choices = [('local', 'Here', origin), ('east', 'East (US East)', east),
                           ('west', 'West (US West)', west), ('duplicate', 'Duplicate', east)]
-        picker.open_lobby_cache = {'east': OpenLobbySnapshot(east, 0, east, [lobby], 19),
-                                   'west': OpenLobbySnapshot(west, 0, west, [lobby], 85)}
+        picker.open_lobby_cache = {'east': OpenLobbySnapshot(east, 'test', 0, east, [lobby], 19, float('inf')),
+                                   'west': OpenLobbySnapshot(west, 'test', 0, west, [lobby], 85, float('inf'))}
         rows = picker.open_lobby_rows()
         self.assertEqual([row['browser_key'] for row in rows], ['east/' + lobby['id'], 'west/' + lobby['id']])
         self.assertEqual([row['remote_label'] for row in rows], ['East (US East)', 'West (US West)'])
@@ -344,8 +344,68 @@ class CommunityHostTargetTests(unittest.TestCase):
 
         picker.choices[2] = ('west', 'West (US West)', dict(west, public_address='1.0.0.1'))
         self.assertEqual([row['remote_host'] for row in picker.open_lobby_rows()], ['east'])
+        picker.open_lobby_channel = 'stable'
+        self.assertEqual(picker.open_lobby_rows(), [])
         picker.open_lobby_channel = None
         self.assertEqual(picker.open_lobby_rows(), [])
+
+    def test_cluster_poll_retains_lobbies_briefly_during_a_host_outage(self):
+        import queue
+
+        picker = self.cluster_picker()
+        endpoint = dict(self.client.connection, hostname='west.example.com')
+        lobby = {'id': 'a' * 32, 'setup': True}
+        picker.choices = [('west', 'West (US West)', endpoint)]
+        picker.open_lobby_cache = {}
+        picker.open_lobby_queries = {'west'}
+        picker.desktop.access_messages = queue.SimpleQueue()
+        picker.desktop.refresh_remote_rows = Mock()
+
+        with patch('direct_client.DirectClient') as connect, patch('direct_client.time.monotonic') as clock:
+            client = connect.return_value
+            client.capabilities.return_value = {}
+            client.live_matches.return_value = [lobby]
+            client.lobby_ping_ms.return_value = 85
+
+            def poll(at):
+                clock.return_value = at
+                picker.fetch_open_lobbies('west', endpoint, endpoint, 'test')
+                picker.desktop.access_messages.get_nowait()()
+
+            poll(100)
+            self.assertEqual(picker.open_lobby_rows()[0]['remote_ping'], 85)
+
+            client.live_matches.side_effect = OSError('Refresh timed out')
+            poll(112)
+            rows = picker.open_lobby_rows()
+            self.assertEqual([row['id'] for row in rows], [lobby['id']])
+            self.assertIsNone(rows[0]['remote_ping'])
+            self.assertIn('last seen', rows[0]['remote_label'])
+            self.assertIn('West (US West)', picker.open_lobby_notice())
+            self.assertLess(picker.open_lobby_cache['west'].refresh_at - 112, 12)
+
+            poll(130)
+            self.assertEqual([row['id'] for row in picker.open_lobby_rows()], [lobby['id']])
+            poll(140)
+            self.assertEqual(picker.open_lobby_rows(), [])
+            self.assertIn('West (US West)', picker.open_lobby_notice())
+
+            client.live_matches.side_effect = None
+            poll(146)
+            self.assertEqual(picker.open_lobby_rows()[0]['remote_ping'], 85)
+            self.assertEqual(picker.open_lobby_notice(), '')
+
+            client.live_matches.return_value = []
+            poll(158)
+            self.assertEqual(picker.open_lobby_rows(), [])
+            self.assertEqual(picker.open_lobby_notice(), '')
+
+            client.live_matches.return_value = [lobby]
+            poll(170)
+            client.capabilities.side_effect = CommunityError('Invitation is invalid or revoked.')
+            poll(182)
+            self.assertEqual(picker.open_lobby_rows(), [])
+            self.assertIsNone(picker.open_lobby_cache['west'].connection)
 
     def test_cluster_poll_omits_a_host_announcing_a_different_release_channel(self):
         import queue
@@ -354,7 +414,10 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker = self.cluster_picker()
         endpoint = dict(self.client.connection, hostname='west.example.com')
         picker.choices = [('west', 'West (US West)', endpoint)]
-        picker.open_lobby_cache = {}
+        lobby = {'id': 'a' * 32, 'setup': True}
+        picker.open_lobby_cache = {
+            'west': OpenLobbySnapshot(endpoint, 'test', 0, endpoint, [lobby], 85, float('inf'))
+        }
         picker.open_lobby_queries = {'west'}
         picker.desktop.access_messages = queue.SimpleQueue()
         picker.desktop.refresh_remote_rows = Mock()
@@ -367,6 +430,7 @@ class CommunityHostTargetTests(unittest.TestCase):
             connect.return_value.live_matches.assert_not_called()
         picker.desktop.access_messages.get_nowait()()
         self.assertEqual(picker.open_lobby_rows(), [])
+        self.assertEqual(picker.open_lobby_notice(), '')
         self.assertEqual(picker.open_lobby_queries, set())
 
     def test_remote_lobby_row_checks_destination_and_never_falls_back_to_coordinator(self):
@@ -376,7 +440,10 @@ class CommunityHostTargetTests(unittest.TestCase):
         lobby = {'id': 'a' * 32, 'setup': True, 'canJoin': True, 'canSpectate': False}
         row = dict(lobby, remote_host='west', remote_endpoint=endpoint)
         picker.choices = [('west', 'West (US West)', endpoint)]
-        picker.open_lobby_cache = {'west': OpenLobbySnapshot(endpoint, 0, credentials, [lobby], 85)}
+        picker.open_lobby_cache = {
+            'west': OpenLobbySnapshot(endpoint, 'test', 0, credentials, [lobby], None, float('inf'),
+                                      unavailable=True)
+        }
 
         with patch('direct_client.DirectClient') as connect, patch('direct_client.connect_regional') as legacy:
             connect.return_value.capabilities.return_value = {}
@@ -417,6 +484,7 @@ class CommunityHostTargetTests(unittest.TestCase):
                                                          'setup', 'canJoin', 'canSpectate')}
                 app.cluster_picker = Mock()
                 app.cluster_picker.open_lobby_rows.return_value = [remote]
+                app.cluster_picker.open_lobby_notice.return_value = ''
                 app.cluster_picker.available.return_value = True
                 app.busy = False
                 app.render_live_matches([local], ping=22)
@@ -426,13 +494,23 @@ class CommunityHostTargetTests(unittest.TestCase):
                 self.assertEqual(app.live_list.set(local['id'], 'ping'), '22 ms')
                 self.assertEqual(app.live_list.set(remote['browser_key'], 'ping'), '85 ms')
                 app.live_list.selection_set(remote['browser_key'])
+                stale = dict(remote, remote_label='West (US West) (last seen)', remote_ping=None)
+                app.cluster_picker.open_lobby_rows.return_value = [stale]
+                app.cluster_picker.open_lobby_notice.return_value = 'Could not refresh lobbies on West. Retrying…'
+                app.render_live_matches([local], ping=22)
+                self.assertEqual(app.live_list.selection(), (remote['browser_key'],))
+                self.assertEqual(app.live_list.set(remote['browser_key'], 'ping'), '—')
+                self.assertIn('Could not refresh lobbies on West', app.live_status.get())
                 app.render_live_controls()
                 self.assertEqual(app.live_join_button.cget('text'), 'Join lobby')
                 app.join_live_selected()
-                app.cluster_picker.connect_to_open_lobby.assert_called_once_with(remote, 'join', 'auto')
+                app.cluster_picker.connect_to_open_lobby.assert_called_once_with(stale, 'join', 'auto')
+                app.cluster_picker.open_lobby_rows.return_value = [remote]
+                app.cluster_picker.open_lobby_notice.return_value = ''
                 app.render_live_matches([local], ping=25)
                 self.assertEqual(app.live_list.selection(), (remote['browser_key'],))
                 self.assertEqual(app.live_list.set(remote['browser_key'], 'ping'), '85 ms')
+                self.assertEqual(app.live_status.get(), '')
             finally:
                 app.close()
                 app.close_worker.join(3)
