@@ -4,6 +4,7 @@ import hashlib
 from http.client import HTTPResponse
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -618,13 +619,31 @@ class MapSyncTest(unittest.TestCase):
         self.sync._download(abandoned_row, abandoned)
         with (patch.object(self.sync, 'map_index', return_value=[]),
               patch('map_sync.MAP_CACHE_LIMIT', 0),
-              patch('map_sync.time.time_ns', return_value=time.time_ns() + INCOMPLETE_DOWNLOAD_GRACE_NS + 10**9)):
+              patch('map_sync.time.time_ns', return_value=time.time_ns() + INCOMPLETE_DOWNLOAD_GRACE_NS + 5 * 10**9)):
             self.sync.cleanup_cached_maps()
         self.assertFalse(abandoned.exists())
         self.assertFalse(oldest['old'].exists())
         self.assertEqual(oldest['replaced'].read_bytes(), b'author file placed here')
         self.assertEqual(local['local'].read_bytes(), b'local test map')
         self.assertEqual(latest['current'].read_bytes(), b'most recent')
+
+    def test_pressure_keeps_last_used_revision_when_manifest_times_tie(self):
+        name = 'Stonehenge'
+        now = time.time_ns()
+        with patch('map_sync.time.time_ns', return_value=now - 2 * 10**9):
+            previous, old_files = self.cache_store_revision(name, {'old': b'old map data'}, 'a'*64)
+        with patch('map_sync.time.time_ns', return_value=now - 10**9):
+            recent, new_files = self.cache_store_revision(name, {'new': b'new map data'}, 'b'*64)
+        coarse_stamp = now + 2 * 10**9
+        for revision in (previous, recent):
+            manifest = self.sync.session_path(revision + '.json')
+            os.utime(manifest, ns=(coarse_stamp, coarse_stamp))
+
+        with patch.object(self.sync, 'map_index', return_value=[]), patch('map_sync.MAP_CACHE_LIMIT', 0):
+            self.sync.cleanup_cached_maps()
+
+        self.assertFalse(old_files['old'].exists())
+        self.assertEqual(new_files['new'].read_bytes(), b'new map data')
 
     def test_cleanup_waits_for_native_slot_and_keeps_files_with_unknown_manifest(self):
         name = 'Stonehenge'

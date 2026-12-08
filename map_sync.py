@@ -408,8 +408,13 @@ class MapSync:
                 if record[0] in manifests and manifests[record[0]][0] == record[1]]
             kept = manifests.keys() - retired
             last_access = {revision: used for revision, _, _, used in history}
-            latest = max(kept, default=None, key=lambda key: max(
-                self.session_path(key + '.json').stat().st_mtime_ns, last_access.get(key, 0)))
+            def recency(revision):
+                accessed = last_access.get(revision, 0)
+                written = self.session_path(revision + '.json').stat().st_mtime_ns
+                # The filesystem can round two writes to the same timestamp.
+                return max(written, accessed), accessed
+
+            latest = max(kept, default=None, key=recency)
             references = Counter(sha for key in kept for sha in manifests[key][1])
             size = sum(info.st_size for _, info in known.values())
 
