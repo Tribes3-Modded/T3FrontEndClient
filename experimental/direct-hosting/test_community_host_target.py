@@ -257,6 +257,9 @@ class CommunityHostTargetTests(unittest.TestCase):
                                          busy=False, run_async=Mock(return_value=True))
         picker.menu = Mock()
         picker.menu.current.return_value = 1
+        picker.desktop.set_server_selection_status = Mock()
+        picker.open_lobby_channel = 'test'
+        picker.directory_rows = {}
         picker.connected_id = 'primary'
         primary = ('primary', 'Primary', self.client.connection)
         target = dict(self.client.connection, hostname='palo.example.com')
@@ -267,6 +270,8 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.choices = [primary]
         ready((target, {}, ''))
         picker.on_switch.assert_not_called()
+        picker.menu.current.assert_any_call(0)
+        self.assertFalse(picker.connecting)
         picker.status.configure.assert_called_with(text='This host is no longer enrolled.')
 
     def test_picker_keeps_connection_on_error_or_when_a_lobby_is_open(self):

@@ -2399,9 +2399,9 @@ class Desktop:
             self.clear_match_messages()
             self.status.set(messages[operation])
 
-    def exit_lobby(self):
+    def exit_lobby(self, *, on_switch=None):
         if self.room is None or self.controls_busy or self.closing:
-            return
+            return False
         code = self.room['code']
         game = self.game
 
@@ -2412,26 +2412,43 @@ class Desktop:
                     state = game.snapshot()
                     if (state.get('role', 'player') == 'player'
                             and state['status'] in ('starting', 'playing', 'stopping')):
+                        if on_switch is not None:
+                            return 'Leave your game before switching servers.'
                         game.stop()
                 except (OSError, CommunityError) as exc:
                     cleanup_error = str(exc)
+                    if on_switch is not None:
+                        return f'Could not verify that the game has closed. {cleanup_error}'
             try:
                 self.lobby.action('leave')
                 confirmed = True
             except (OSError, CommunityError) as exc:
+                if on_switch is not None:
+                    # The transport normally handles an acknowledged leave or a seat already gone.
+                    return f'Could not leave the current lobby. {exc}'
                 confirmed = getattr(exc, 'code', None) in ('lobby_missing', 'session_invalid')
             finally:
-                # The wire membership is best effort. Clear only this client
-                # session, under the same lock as a request that could update it.
-                with self.lobby.lock:
-                    if self.lobby.code == code:
-                        self.lobby.code = self.lobby.token = self.lobby.player_id = None
+                if on_switch is None:
+                    # Ordinary Exit Lobby also clears this device after an unconfirmed leave.
+                    with self.lobby.lock:
+                        if self.lobby.code == code:
+                            self.lobby.code = self.lobby.token = self.lobby.player_id = None
+            if on_switch is not None:
+                return None
             message = 'Left lobby.' if confirmed else 'Lobby closed on this device. Server confirmation is unavailable.'
             return f'{message} Game cleanup: {cleanup_error}' if cleanup_error else message
 
-        if self.run_async(leave, self.status.set):
+        def completed(error):
+            if error is None:
+                self.render(None)
+            on_switch(error)
+
+        if not self.run_async(leave, completed if on_switch is not None else self.status.set):
+            return False
+        if on_switch is None:
             self.render(None)
             self.status.set('Closing lobby on this device…')
+        return True
 
     def restart_match(self):
         if self.room is None or self.restart_button.cget('state') != 'normal':
