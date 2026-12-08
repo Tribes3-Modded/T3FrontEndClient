@@ -1,6 +1,7 @@
 """Development-only Community Starter lobby and owned game launcher."""
 from array import array
 from collections import deque
+from dataclasses import dataclass, field
 from operator import itemgetter
 import base64
 import zlib
@@ -13,6 +14,7 @@ import logging
 from pathlib import Path
 import queue
 import re
+import secrets
 import sys
 import threading
 import time
@@ -638,6 +640,16 @@ def match_result_for(state):
         return None
 
 
+@dataclass
+class LobbyStart:
+    lobby: CommunityClient
+    seat: tuple | None
+    request_id: str = field(default_factory=lambda: secrets.token_hex(16))
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    waiting: bool = True
+    cancelling: bool = False
+
+
 class Desktop:
     embedded = False
 
@@ -671,6 +683,8 @@ class Desktop:
         self.lobby_map_target = None
         self.game = None
         self.room = None
+        self.lobby_start = None
+        self.lobby_start_messages = queue.Queue()
         self.stop_setup_match = None
         self.result_window = None
         self.pending_map = None
@@ -1537,7 +1551,9 @@ class Desktop:
 
     @property
     def controls_busy(self):
-        return (self.busy and not self.background_busy) or self.queued_action is not None
+        starting = self.lobby_start
+        return ((self.busy and not self.background_busy) or self.queued_action is not None
+                or bool(starting and (starting.waiting or starting.cancelled.is_set())))
 
     def schedule_ui(self, delay, callback, *args):
         """Schedule a callback owned by this Starter window."""
@@ -1794,6 +1810,7 @@ class Desktop:
     def poll(self):
         self.poll_handle=None
         if self.closing: return
+        self.poll_lobby_start()
         try:
             name, error, retry = self.steam_messages.get_nowait()
         except queue.Empty:
@@ -2113,6 +2130,17 @@ class Desktop:
                 self.ignore_departed_game_notices = True
             self.reset_copy_feedback()
         self.room = room
+        starting = self.lobby_start
+        if starting and starting.seat and not starting.waiting and not starting.cancelled.is_set():
+            match = current.get('match') or {}
+            if not room or match.get('status') in ('ready', 'stopped', 'ended', 'failed'):
+                self.lobby_start = starting = None
+        creating = starting is not None and starting.seat is None
+        self.lobby_create_button.configure(text='Cancel' if creating else 'Create lobby',
+                                           command=self.cancel_lobby_start if creating else self.create)
+        cancelling_match = starting is not None and starting.seat is not None
+        self.leave_button.configure(text='Cancel' if cancelling_match else 'Exit lobby',
+                                    command=self.cancel_lobby_start if cancelling_match else self.exit_lobby)
         if self.stop_setup_match is not None and owned_lobby_match(room) != self.stop_setup_match:
             self.stop_setup_match = None
         if previous.get('code') and room is None and self.current_panel != 'lobbies':
@@ -2150,6 +2178,8 @@ class Desktop:
         for widget in (self.name_entry, self.code_entry, self.paste_code_button,
                        self.lobby_create_button, self.join_button):
             widget.configure(state='disabled' if in_room or self.controls_busy else 'normal')
+        if creating:
+            self.lobby_create_button.configure(state='disabled' if starting.cancelling else 'normal')
         if self.steam_name_loader and not in_room and not self.controls_busy:
             self.name_entry.configure(state='readonly', readonlybackground=self.skin_color('#20374a'))
         if self.caps.get('privateLobbyAdmission') is True:
@@ -2230,7 +2260,8 @@ class Desktop:
                     and self.stop_setup_match is None and (not restarting or restart.get('replacementMatchId')))
         self.stop_button.configure(state='normal' if can_stop else 'disabled')
         self.reset_button.configure(state='normal' if leader and not restarting and phase in ('stopped','ended','failed') else 'disabled')
-        self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
+        can_leave = not starting.cancelling if cancelling_match else in_room and not self.controls_busy
+        self.leave_button.configure(state='normal' if can_leave else 'disabled')
         # Preparation has no match endpoint or player profile. Start it as soon
         # as the service confirms support, while the player is choosing a lobby.
         if self.capabilities_loaded and self.caps.get('gameClientReady') and self.map_sync is None:
@@ -2292,7 +2323,93 @@ class Desktop:
             options.update(mode=TEAM_DEATHMATCH, map_id=selected)
         if self.caps.get('privateLobbyAdmission') is True:
             options['locked'] = self.lock_lobby.get()
-        self.enter_lobby(lambda name: self.lobby.create(name, **options), success=created)
+        if self.caps.get('lobbyStartCancellation') is not True:
+            return self.enter_lobby(lambda name: self.lobby.create(name, **options), success=created)
+        if self.controls_busy or self.closing or self.room is not None:
+            return
+        start = LobbyStart(self.lobby, None)
+
+        def request(name):
+            if not start.cancelled.is_set():
+                return start.lobby.request_lobby_creation(name, start.request_id, **options)
+
+        self.enter_lobby(request, success=lambda response: created(start.lobby.accept_lobby_creation(response)),
+                         dispatch=lambda work, success: self.begin_lobby_start(start, work, success))
+
+    def lobby_start_worker(self, start, work, completed, *, cancel=False):
+        def worker():
+            try:
+                result = work()
+            except Exception as exc:
+                self.lobby_start_messages.put((start, completed, None, exc, cancel))
+            else:
+                self.lobby_start_messages.put((start, completed, result, None, cancel))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def begin_lobby_start(self, start, work, completed):
+        if self.lobby_start is not None:
+            return
+        self.lobby_start = start
+        self.render(self.room)
+        self.status.set('Creating lobby…' if start.seat is None else 'Starting match…')
+        self.lobby_start_worker(start, work, completed)
+
+    def cancel_lobby_start(self):
+        start = self.lobby_start
+        if start is None or start.cancelling:
+            return
+        start.cancelled.set()
+        start.cancelling = True
+        self.render(self.room)
+        self.status.set('Cancelling…')
+        self.lobby_start_worker(start, lambda: start.lobby.cancel_lobby_start(start.request_id, start.seat),
+                                None, cancel=True)
+
+    def poll_lobby_start(self):
+        while True:
+            try:
+                start, completed, response, error, cancel = self.lobby_start_messages.get_nowait()
+            except queue.Empty:
+                return
+            if self.lobby_start is not start or (start.cancelled.is_set() and not cancel):
+                continue
+            if cancel:
+                start.cancelling = False
+                if error is not None:
+                    self.render(self.room)
+                    self.status.set(f'Cancellation is unconfirmed. Select Cancel to retry. {error}')
+                    continue
+                if start.seat is not None and (start.lobby.code, start.lobby.token,
+                                               start.lobby.player_id) == start.seat:
+                    start.lobby.code = start.lobby.token = start.lobby.player_id = None
+                self.lobby_start = None
+                self.render(None)
+                self.show_panel('lobbies')
+                self.status.set('Cancelled. Choose a server or create another lobby.')
+                continue
+            start.waiting = False
+            if error is None:
+                try:
+                    completed(response)
+                except CommunityError as exc:
+                    error = exc
+            if error is not None:
+                if isinstance(error, CommunityConnectionError):
+                    # A lost reply cannot tell us whether a room or match was allocated.
+                    start.cancelled.set()
+                    self.render(self.room)
+                    self.status.set(f'{error} Select Cancel to clear the pending start.')
+                    continue
+                self.lobby_start = None
+                if isinstance(error, CommunityError) and error.code in ('lobby_missing', 'session_invalid'):
+                    start.lobby.code = start.lobby.token = start.lobby.player_id = None
+                    self.render(None)
+                else:
+                    self.render(self.room)
+                self.status.set(str(error))
+            elif start.seat is None:
+                self.lobby_start = None
+                self.render(self.room)
 
     def paste_lobby_code(self, _event=None):
         if self.code_entry.cget('state') == 'disabled':
@@ -2325,8 +2442,9 @@ class Desktop:
         self.code.set(code)
         self.enter_lobby(lambda name: self.lobby.join(code,name))
 
-    def enter_lobby(self, operation, success=None):
+    def enter_lobby(self, operation, success=None, *, dispatch=None):
         finished = success or self.render
+        submit = dispatch or self.run_async
         if self.steam_name_loader and not self.warrior_name and not self.steam_lookup_running:
             cached_name = self.steam_name
 
@@ -2344,14 +2462,14 @@ class Desktop:
                 self.finish_steam_lookup(name, None, retry=False)
                 finished(room)
 
-            self.run_async(enter_with_latest_name, entered)
+            submit(enter_with_latest_name, entered)
             return
         try:
             name = self.player_name_for_action()
         except (ValueError, SteamIdentityError) as exc:
             self.status.set(str(exc))
             return
-        self.run_async(lambda: operation(name), finished)
+        submit(lambda: operation(name), finished)
 
     def advance_stop_setup(self):
         # Reset only the acknowledged stop's lobby and match after a terminal
@@ -2396,6 +2514,14 @@ class Desktop:
             self.status.set(match_phase_text(room))
             self.advance_stop_setup()
 
+        if operation == 'start' and self.caps.get('lobbyStartCancellation') is True:
+            if self.controls_busy or self.closing or self.lobby_start is not None:
+                return
+            lobby = self.lobby
+            start = LobbyStart(lobby, (lobby.code, lobby.token, lobby.player_id))
+            self.clear_match_messages()
+            self.begin_lobby_start(start, lambda: lobby.request_match_start(start.request_id, start.seat), completed)
+            return
         if self.run_async(work, completed):
             if operation == 'reset':
                 self.stop_setup_match = None
@@ -4363,6 +4489,9 @@ class Desktop:
                 self.root.after_cancel(handle)
                 setattr(self,name,None)
         lobby,game,watch_id = self.lobby,self.game,self.watch_id
+        start = self.lobby_start
+        if start is not None:
+            start.cancelled.set()
         match = self.room.get('match') if self.room is not None else None
         # A server handoff or closing only the Local Play window can resume
         # an active lobby. Quitting the network Starter ends its membership.
@@ -4379,7 +4508,10 @@ class Desktop:
                 pass
             if not keep_membership:
                 try:
-                    lobby.action('leave')
+                    if start is not None:
+                        lobby.cancel_lobby_start(start.request_id, start.seat)
+                    else:
+                        lobby.action('leave')
                 except Exception:
                     pass
         self.close_worker = threading.Thread(target=release,daemon=False)

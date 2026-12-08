@@ -3187,7 +3187,8 @@ class RegionalServerPicker:
         public = getattr(desktop, 'public_panel', None)
         pug = getattr(desktop, 'pug_panel', None)
         ranked = getattr(pug, 'state', {})
-        return (not desktop.closing and (allow_lobby or desktop.room is None) and desktop.watch_id is None
+        return (not desktop.closing and getattr(desktop, 'lobby_start', None) is None
+                and (allow_lobby or desktop.room is None) and desktop.watch_id is None
                 and desktop.game_status in ('idle', 'stopped', 'finished', 'failed')
                 and getattr(desktop, 'local_host', None) is None
                 and not (ranked.get('queued') or ranked.get('room'))
