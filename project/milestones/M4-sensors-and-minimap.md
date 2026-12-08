@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-07
+- Updated: 2026-12-08
 - Target: not set
 - Repos: client, backend
 
@@ -38,3 +38,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-02: Issue #205 widens the stock enemy-ping radius for the active local pawn from 150 to 260 cm. In the isolated Katabatic match the native targeting path missed a visible target at a 210 cm offset at stock radius, tagged that offset with the wider radius, and selected the closer-to-crosshair enemy from two visible targets. Range and visibility settings are unchanged. After the Katabatic match countdown and collision registration, stock and widened center trials emitted a location ping with the collider in place and did not tag the enemy. The widened edge emitted no enemy tag behind cover in two replays and tagged the same opponent when clear. On Starter test 2481d6e, source checks passed across 19 shared contracts and 614 tests ran with 18 skips. GameServer01 Dev Starter multiplayer verification is pending.
 - 2026-12-03: Issue #34 on dev/t24085 restores the retail radar handoff from the standalone flag to the carrier badge and seeds the badge on a rebuilt widget. Focused Lua tests cover pickup, a rebuilt player widget, death, drop, return and actor replacement. Paired with backend #352. Native multiplayer verification remains pending.
 - 2026-12-07: Issue #307 adds the supplied frame as a transparent, input-inert image over the local radar. It follows the native radar slot when it resizes or hides. Focused radar and Windows and Linux packaging tests passed. Native gameplay rendering remains pending.
+- 2026-12-08: Refs Tribes3-Modded/Tribes3MapTool#57. Recover the stock turret minimap icons for author-named converted maps using verified equipment counts and the existing native team, world, projection and duplicate checks.

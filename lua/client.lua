@@ -2852,7 +2852,7 @@ return function(env)
  local nativeSettings=assert(env.world_settings_guard_factory)(env)
  local function draft_turret_recovery(descriptor,pc,world)
   local expected=descriptor.turrets_per_team
-  if not expected or descriptor.hide_minimap or not descriptor.name:match('^DraftT2%d%d%d$') then return end
+  if not expected or descriptor.hide_minimap or not community_radar_group(descriptor) then return end
   local bindPath='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets'
   local turretClass='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
   local attempted={}

@@ -214,6 +214,29 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         self.assertEqual(data.radars_per_team, 1)
         self.assertEqual(data.turrets_per_team, 2)
 
+    def test_author_named_map_uses_only_its_own_valid_turret_layout(self):
+        name = 'DMW_Confusco_T2'
+        map_definition = MapDefinition(name, 'Confusco', name, f'Arena_{name}_P')
+        self.definitions[name] = map_definition
+        world = f'{map_definition.package}.{map_definition.level}:'
+        for index, (map_id, package, layout_world, count, expected) in enumerate((
+                (name, map_definition.package, world, '3', 3),
+                (name, map_definition.package, world, '11', None),
+                ('AnotherMap', map_definition.package, world, '3', None),
+                (name, '/Game/Maps/Community/AnotherMap/Level', world, '3', None),
+                (name, map_definition.package, 'AnotherLevel:', '3', None),
+        )):
+            with self.subTest(map_id=map_id, package=package, world=layout_world, count=count):
+                self.run = self.root / f'named-map-{index}'
+                self.run.mkdir()
+                source = f'''return setmetatable({{editor_layout={{format=1,map_id={map_id!r},
+                  package={package!r},world={layout_world!r},layout={{turrets_per_team={count}}}}}}},
+                  {{__call=function() return nil end}})'''
+                row = self.add_adapter(source, map_definition)
+                path = write_map_definitions(self.root, self.run, self.definitions, map_definition, {'files': [row]})
+                data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
+                self.assertEqual(data.turrets_per_team, expected)
+
     def test_draft_keeps_its_top_level_liquids_and_music_beside_editor_layout(self):
         # Quagmire T2 v004 (DraftT2047, Dec 2): the Map Tool writes sound_set, liquids and music at the top level
         # and the layout in editor_layout; reading only editor_layout lost the T2 sounds and every splash.
