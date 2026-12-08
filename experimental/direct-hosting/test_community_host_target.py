@@ -89,6 +89,8 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.menu = MagicMock()
         picker.menu.current.return_value = -1
         picker.choices = []
+        picker.rejected_hosts = set()
+        picker.desktop = Mock()
         endpoint = self.client.connection
         rows = {
             'atlanta': ('Atlanta', 'US East', endpoint, True),
@@ -103,18 +105,19 @@ class CommunityHostTargetTests(unittest.TestCase):
         self.assertEqual([choice[0] for choice in picker.choices], ['atlanta', 'palo-alto', 'tokyo'])
         self.assertEqual([choice[1] for choice in picker.choices],
                          ['Atlanta (US East)', 'Palo Alto (US West)', 'Tokyo (Japan)'])
-        picker.menu.current.assert_called_with(0)
+        picker.menu.current.assert_any_call(0)
 
         picker.selected = ('tokyo-old-id', 'Tokyo (Japan)')
         picker.menu.current.return_value = -1
         picker.desktop = SimpleNamespace(closing=False, room=None, watch_id=None, game_status='idle', busy=False,
-                                         lobby=SimpleNamespace(hostname='tokyo.example.com', port=endpoint['https_port']))
+                                         lobby=SimpleNamespace(hostname='tokyo.example.com', port=endpoint['https_port']),
+                                         set_live_server=Mock(), set_server_selection_status=Mock())
         with patch('direct_client.ROOT') as root:
             (root / 'RELEASE.json').is_file.return_value = True
             picker.render(rows)
         self.assertEqual([choice[0] for choice in picker.choices], ['atlanta', 'palo-alto', 'tokyo'])
         self.assertEqual(picker.connected_id, 'tokyo')
-        picker.menu.current.assert_called_with(2)
+        picker.menu.current.assert_any_call(2)
         picker.menu.current.return_value = 2
         with patch('direct_client.DirectClient') as connect:
             picker.connect()
@@ -135,12 +138,80 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.menu = MagicMock()
         picker.menu.current.return_value = -1
         picker.choices = []
+        picker.rejected_hosts = set()
+        picker.desktop = Mock()
         endpoint = dict(self.client.connection, hostname='atl.example.com')
         with patch('direct_client.ROOT') as root:
             (root / 'RELEASE.json').is_file.return_value = False
             picker.render({'atlanta': ('Atlanta', 'US East', endpoint, True)})
         self.assertEqual(picker.choices, [(None, 'Default server', None), (*picker.selected, endpoint)])
-        picker.menu.current.assert_called_with(1)
+        picker.menu.current.assert_any_call(1)
+
+    def test_picker_removes_an_unenrolled_current_host_and_preserves_the_lobby(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        picker = RegionalServerPicker.__new__(RegionalServerPicker)
+        picker.coordinator = self.client
+        picker.selected = ('palo', 'Palo Alto (US West)')
+        picker.menu = ttk.Combobox(root, state='readonly')
+        picker.choices = []
+        picker.rejected_hosts = set()
+        picker.desktop = Mock(lobby=self.client, room={'phase': 'setup'})
+        picker.on_switch = Mock()
+        endpoint = dict(self.client.connection, hostname='atl.example.com')
+        rows = {'palo': ('Palo Alto', 'US West', self.client.connection, True),
+                'atlanta': ('Atlanta', 'US East', endpoint, True)}
+        with patch('direct_client.ROOT') as package:
+            (package / 'RELEASE.json').is_file.return_value = True
+            picker.render(None)
+            picker.desktop.set_server_selection_status.assert_called_with('')
+            picker.render(rows)
+            self.assertEqual(picker.menu.get(), 'Palo Alto (US West)')
+            picker.render(dict(rows, palo=(*rows['palo'][:3], False)))
+            self.assertEqual(tuple(picker.menu['values']), ('Atlanta (US East)',))
+            self.assertEqual(picker.menu.get(), '')
+            picker.desktop.set_server_selection_status.assert_called_with(
+                'Current host is no longer enrolled. Select another server.')
+            picker.connect()
+            picker.on_switch.assert_not_called()
+            self.assertEqual(picker.desktop.room, {'phase': 'setup'})
+
+            picker.menu.current(0)
+            picker.update_selection_status()
+            picker.desktop.set_server_selection_status.assert_called_with('Not connected to the selected server.')
+            picker.render({})
+            self.assertFalse(picker.menu['values'])
+            self.assertEqual(picker.menu.get(), '')
+
+            picker.render(rows)
+            self.assertEqual(picker.menu.get(), 'Palo Alto (US West)')
+            picker.desktop.set_server_selection_status.assert_called_with('')
+
+            picker.desktop = SimpleNamespace(
+                closing=False, room=None, watch_id=None, game_status='idle', busy=False,
+                lobby=self.client, set_live_server=Mock(), set_server_selection_status=Mock(),
+                run_async=lambda work, done: (done(work()), True)[1],
+            )
+            picker.profile, picker.status = Path('fixture-profile'), Mock()
+            picker.menu.current(1)
+            with (patch('group_connect.player_seed'),
+                  patch('group_connect.connect_listed', side_effect=CommunityError('Player key login failed')) as login,
+                  patch('direct_client.connect_regional',
+                        side_effect=CommunityError('This host is no longer enrolled.'))):
+                picker.connect()
+                self.assertEqual(tuple(picker.menu['values']), ('Palo Alto (US West)',))
+                picker.render(rows)  # A stale directory must not immediately restore the refused host.
+                self.assertEqual(tuple(picker.menu['values']), ('Palo Alto (US West)',))
+                picker.connect()
+                login.assert_called_once()
+            picker.on_switch.assert_not_called()
+            picker.render({'palo': rows['palo']})
+            picker.render(rows)
+            self.assertEqual(tuple(picker.menu['values']), ('Palo Alto (US West)', 'Atlanta (US East)'))
 
     def test_offline_versioned_picker_keeps_its_channel_list(self):
         for release in ({'channel': 'test'}, {'channel': 'stable'}, None):
@@ -166,6 +237,36 @@ class CommunityHostTargetTests(unittest.TestCase):
                     picker.render.assert_not_called()
                 picker.status.configure.assert_called_once_with(text='Server list offline')
                 self.assertFalse(picker.loading)
+
+    def test_a_successful_empty_directory_refresh_clears_the_picker(self):
+        picker = Mock(loading=False)
+        picker.desktop.closing = False
+        with (patch('code_sets.running_release', return_value={'channel': 'test'}),
+              patch('group_connect.load_group', return_value=[]),
+              patch('direct_client.threading.Thread') as worker):
+            RegionalServerPicker.refresh(picker)
+            worker.call_args.kwargs['target']()
+            picker.desktop.access_messages.put.call_args.args[0]()
+        picker.render.assert_called_once_with({})
+        self.assertFalse(picker.loading)
+
+    def test_a_connection_reply_cannot_switch_to_a_host_removed_during_signin(self):
+        picker = RegionalServerPicker.__new__(RegionalServerPicker)
+        picker.desktop = SimpleNamespace(closing=False, room=None, watch_id=None, game_status='idle',
+                                         busy=False, run_async=Mock(return_value=True))
+        picker.menu = Mock()
+        picker.menu.current.return_value = 1
+        picker.connected_id = 'primary'
+        primary = ('primary', 'Primary', self.client.connection)
+        target = dict(self.client.connection, hostname='palo.example.com')
+        picker.choices = [primary, ('palo', 'Palo Alto', target)]
+        picker.status, picker.on_switch = Mock(), Mock()
+        picker.connect()
+        ready = picker.desktop.run_async.call_args.args[1]
+        picker.choices = [primary]
+        ready((target, {}, ''))
+        picker.on_switch.assert_not_called()
+        picker.status.configure.assert_called_with(text='This host is no longer enrolled.')
 
     def test_picker_keeps_connection_on_error_or_when_a_lobby_is_open(self):
         picker = RegionalServerPicker.__new__(RegionalServerPicker)

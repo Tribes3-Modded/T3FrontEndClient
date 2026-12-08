@@ -17,6 +17,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
+- [ ] #297 Remove unenrolled hosts from the Play server picker
 
 - [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
 - [ ] #201 Open New setup after the lobby leader stops a match
@@ -90,3 +91,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-07: Refs #252. Local Win64 lobby camera now fills the viewport and keeps its three suit captions aligned. Refined the oasis lighting, distant haze and wind-driven embers. Native 3440 x 1440 before/after captures showed 440 pixels of black per side on the published menu and full-width scenery on the candidate. 1920 x 1080 and 1024 x 768 also filled the viewport. The client suite ran 767 tests with 18 skips and zero failures. Windows Dev release and player verification are pending.
 - 2026-12-07: Refs #252. Added blowing sand above the Rollercoaster dune meshes and animated broad crests on the oasis. The Windows SM5 cook completed with zero errors and warnings. The local Win64 lobby loaded 25 sand and 150 water material slots. A 10-second 1600 x 900 native window recording at 30 fps showed both effects in motion. Local preview only.
 - 2026-12-07: Refs #252. Packaged the ultrawide oasis menu for Windows Dev. All 38 archive members are accounted for; only the executable and scene PAK differ from the prior menu. The release builder pins the archive SHA-256. GameServer01 player verification is pending.
+- 2026-12-07: #297 on dev/t24085: the Play picker removes unenrolled hosts, distinguishes the pending choice from the actual lobby connection, and keeps an active lobby open during directory refresh. Windows Tk, all 72 Direct Hosting tests, signed package checks and source validation passed. Published Starter verification is pending.
