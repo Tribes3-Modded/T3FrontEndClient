@@ -122,7 +122,9 @@ def overlay(package, remote):
         custom = remote['map_definitions']
         effective.update(community_maps=remote['community_maps'], map_definitions=custom)
         selected = declared_definitions(effective)
-        effective['map_runtime'] = {name: package['map_runtime'].get(name, []) for name in selected}
+        # A legacy ID with an explicit portable definition must not inherit the old bundle's Lua.
+        effective['map_runtime'] = {name: [] if name in custom and name in BY_ID
+                                    else package['map_runtime'].get(name, []) for name in selected}
         if version == SESSION_VERSION:
             runtime = remote['runtime']
             local = {row['path'] for row in effective['files'] if row['path'].startswith('lua/')}
@@ -131,7 +133,7 @@ def overlay(package, remote):
                     or len(set(runtime)) != len(runtime)):
                 raise ValueError('This map requires a newer Starter runtime.')
             effective['map_runtime'] = {next(iter(selected)):runtime}
-        elif any(name not in package['map_runtime'] and name in BY_ID for name in selected):
+        elif any(name not in package['map_runtime'] and name in BY_ID and name not in custom for name in selected):
             raise ValueError('Server maps require a newer Starter or matching base game.')
     catalog = map_catalog(effective)
     if catalog != remote['maps']:

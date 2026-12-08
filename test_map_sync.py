@@ -907,6 +907,36 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(len(entries), len(host['files']) - 1)
 
     def test_dynamic_definition_rejects_injection_and_builtin_aliases(self):
-        for name, level in (('stonehenge', 'Arena_New_P'), ('NewMap', '../Unsafe'), ('NewMap', 'foo?listen')):
+        for name, level in (('stonehenge', 'Arena_New_P'), ('Drydock', 'Arena_New_P'),
+                            ('NewMap', '../Unsafe'), ('NewMap', 'foo?listen')):
             with self.subTest(name=name, level=level), self.assertRaises(ValueError):
                 custom_definitions({name: {'label': 'New Map', 'asset_group': 'NewMap', 'level': level}})
+        for row in ({'label': 'Damnation', 'asset_group': 'NewMap', 'level': 'Arena_New_P'},
+                    {'label': 'Stonehenge', 'asset_group': 'Damnation', 'level': 'Arena_Damnation_P'}):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                custom_definitions({'Stonehenge': row})
+
+    def test_verified_community_replacement_uses_the_same_map_id_and_new_world(self):
+        name = 'Stonehenge'
+        group, level = 'StonehengeNew', 'Arena_Stonehenge_New_P'
+        custom = {name: {'label': name, 'asset_group': group, 'level': level}}
+        stem = f'content/Maps/Community/{group}/{level}'
+        files = [row(stem + '.umap', b'new level'), row(stem + '.uexp', b'new export'),
+                 row(f'content/Community/{group}/Terrain.uasset', b'new terrain')]
+        host = dict(self.bundled, map_definitions=custom, files=[self.bundled['files'][0], *files])
+        catalog = map_catalog(host)
+        self.assertNotEqual(catalog[name], map_catalog(self.bundled)[name])
+        old_runtime = 'lua/Stonehenge/standalone.lua'
+        bundled = dict(self.bundled, map_runtime={name: [old_runtime]},
+                       files=[*self.bundled['files'], row(old_runtime, b'legacy runtime')])
+        for version in (map_sync.CATALOG_VERSION, map_sync.SESSION_VERSION):
+            with self.subTest(version=version):
+                remote = {'format': version, 'maps': catalog, 'community_maps': [name],
+                          'map_definitions': custom, 'shared_content': {}, 'files': files}
+                if version == map_sync.SESSION_VERSION:
+                    remote['runtime'] = []
+                entries, _, actual, definitions = overlay(bundled, remote)
+                self.assertEqual(actual, catalog)
+                self.assertEqual(set(entries), {item['path'] for item in files})
+                selected = custom_definitions(definitions)[name]
+                self.assertEqual(map_name(CONTRACT, name, definitions={name: selected}), selected.package)

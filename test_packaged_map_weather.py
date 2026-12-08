@@ -125,6 +125,22 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertIsNone(kata.objectives)
                 self.assertEqual(maps[BLIZZARD.id].weather.kind, 'snow')
 
+    def test_replaced_community_world_reaches_the_private_and_public_runtime(self):
+        name = 'Stonehenge'
+        selected = MapDefinition(name, name, 'StonehengeNew', 'Arena_Stonehenge_New_P')
+        world = f'{selected.package}.{selected.level}:'
+        row = self.add_adapter(DESCRIPTOR, selected)
+        for public in (False, True):
+            with self.subTest(public=public):
+                self.run = self.root / f'replacement-{public}'
+                self.run.mkdir()
+                path = write_map_definitions(self.root, self.run, {name: selected}, selected,
+                                             {'files': [row]}, public=public)
+                data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
+                self.assertEqual(data.package, selected.package)
+                self.assertEqual(data.world, world)
+                self.assertEqual(data.weather.kind, 'snow')
+
     def test_minimap_config_loads_verified_png_and_falls_back_when_it_changes(self):
         png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=')
         picture = {'path':f'lua/{KATA.id}/map.png','bytes':len(png),'sha256':hashlib.sha256(png).hexdigest()}

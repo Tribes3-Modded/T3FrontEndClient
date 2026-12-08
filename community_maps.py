@@ -111,25 +111,28 @@ def valid_label(value):
 
 
 def custom_definitions(value):
+    """Read explicit community identities while reserving retail IDs and other maps' identities."""
     if not isinstance(value, dict) or len(value) > MAX_MAPS - len(BY_ID):
         raise ValueError('Invalid custom map definitions.')
     ids = {name.casefold() for name in BY_ID}
-    labels = {item.label.casefold() for item in BY_ID.values()}
-    packages = {item.package.casefold() for item in BY_ID.values()}
+    labels = {item.label.casefold(): name for name, item in BY_ID.items()}
+    packages = {item.package.casefold(): name for name, item in BY_ID.items()}
     result = {}
     for name, row in value.items():
-        if (not valid_id(name) or name.casefold() in ids or not isinstance(row, dict)
+        builtin = BY_ID.get(name)
+        if (not valid_id(name) or (name.casefold() in ids and (builtin is None or builtin.native))
+                or not isinstance(row, dict)
                 or set(row) != {'label', 'asset_group', 'level'} or not valid_label(row['label'])
-                or row['label'].casefold() in labels
+                or labels.get(row['label'].casefold(), name) != name
                 or any(not isinstance(row[key], str) or not ASSET_NAME.fullmatch(row[key])
                        for key in ('asset_group', 'level'))):
             raise ValueError('Invalid or duplicate custom map identity.')
         definition = MapDefinition(name, row['label'], row['asset_group'], row['level'])
-        if definition.package.casefold() in packages:
+        if packages.get(definition.package.casefold(), name) != name:
             raise ValueError('Duplicate custom level package.')
         ids.add(name.casefold())
-        labels.add(definition.label.casefold())
-        packages.add(definition.package.casefold())
+        labels[definition.label.casefold()] = name
+        packages[definition.package.casefold()] = name
         result[name] = definition
     return result
 
@@ -194,18 +197,24 @@ def read_options(items, *, dynamic=False):
 
 
 def lua_map_definitions(root, run, selected):
-    """Extend the bundled Lua definitions with one verified data-only descriptor."""
+    """Select the verified map's world, including a replacement for a legacy community map."""
     bundled = root / 'lua/community_maps.lua'
-    if selected is None or selected.id in BY_ID:
+    if selected is None:
         return bundled
+    builtin = BY_ID.get(selected.id)
+    if builtin is not None and selected.package == builtin.package:
+        return bundled
+    if builtin is not None and builtin.native:
+        raise ValueError('Cannot replace a retail map definition.')
     quote = lambda value: json.dumps(value, ensure_ascii=False)
     key = quote(selected.id)
     world = selected.package + '.' + selected.level + ':'
     generated = run / 'catalog-map.lua'
+    guard = f'assert(maps[{key}]==nil,"duplicate_catalog_map")\n' if builtin is None else ''
     with generated.open('x', encoding='utf-8', newline='\n') as stream:
         stream.write(f'local maps=assert(loadfile({quote(bundled.as_posix())}))()\n'
-                     f'assert(maps[{key}]==nil,"duplicate_catalog_map")\n'
-                     f'maps[{key}]={{name={key},package={quote(selected.package)},world={quote(world)},'
+                     + guard
+                     + f'maps[{key}]={{name={key},package={quote(selected.package)},world={quote(world)},'
                      'native=true,native_world_settings_class="/Script/Valhalla.ValWorldSettings"}\n'
                      'return maps\n')
     return generated

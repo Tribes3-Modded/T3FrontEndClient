@@ -379,8 +379,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         generated = run / 'public-maps.lua'
         bundled = root / 'lua/community_maps.lua'
         lines = [f'local maps=assert(loadfile({json.dumps(bundled.as_posix(), ensure_ascii=False)}))()']
-        for key in sorted(definitions.keys() - BY_ID.keys()):
+        for key in sorted(definitions):
             definition = definitions[key]
+            if key in BY_ID and definition.package == BY_ID[key].package:
+                continue
             world = f'{definition.package}.{definition.level}:'
             lines.append(f'maps[{json.dumps(key)}]={{name={json.dumps(key)},package={json.dumps(definition.package)},'
                          f'world={json.dumps(world)},native=true,'
