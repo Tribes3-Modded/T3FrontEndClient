@@ -4325,7 +4325,10 @@ class Desktop:
                 setattr(self,name,None)
         lobby,game,watch_id = self.lobby,self.game,self.watch_id
         match = self.room.get('match') if self.room is not None else None
-        keep_membership = isinstance(match, dict) and match.get('status') in ('starting', 'ready')
+        # A server handoff or closing only the Local Play window can resume
+        # an active lobby. Quitting the network Starter ends its membership.
+        keep_membership = ((keep_window or getattr(lobby, 'local_host', False))
+                           and isinstance(match, dict) and match.get('status') in ('starting', 'ready'))
         if game:
             game.stop()
         def release():

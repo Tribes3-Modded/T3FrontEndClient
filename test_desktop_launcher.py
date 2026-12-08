@@ -1258,17 +1258,20 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
-    def test_closing_starter_preserves_active_lobby_membership(self):
+    def test_quitting_starter_leaves_active_network_lobby(self):
         root = tk.Tk()
         root.withdraw()
-        lobby = FakeLobby()
-        app = Desktop(root, lobby, lambda _: FakeGame())
+        lobby, game = FakeLobby(), FakeGame()
+        app = Desktop(root, lobby, lambda _: game)
+        app.game = game
         lobby.room.update(phase='ready', match={'id': 'a'*32, 'status': 'ready'})
         app.render(lobby.room)
+        game.start()
         app.close()
         app.close_worker.join(2)
         self.assertFalse(app.close_worker.is_alive())
-        self.assertNotIn(('leave', {}), lobby.calls)
+        self.assertTrue(game.stopped)
+        self.assertEqual(lobby.calls.count(('leave', {})), 1)
 
     def test_auto_join_waits_for_a_ready_assigned_match_and_attempts_once(self):
         root = tk.Tk()

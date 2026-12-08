@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-07
+- Updated: 2026-12-08
 - Target: not set
 - Repos: client, backend
 
@@ -18,6 +18,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [ ] #297 Remove unenrolled hosts from the Play server picker
+- [ ] #306 Leave an active network lobby when quitting the Starter
 
 - [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
 - [ ] #201 Open New setup after the lobby leader stops a match
@@ -95,3 +96,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-07: #297 on dev/t24085: the Play picker removes unenrolled hosts, distinguishes the pending choice from the actual lobby connection, and keeps an active lobby open during directory refresh. Windows Tk, all 72 Direct Hosting tests, signed package checks and source validation passed. Published Starter verification is pending.
 - 2026-12-07: Refs #230 and backend #194. Play lists open lobbies across the current environment, with per-host server, region and ping. Remote actions reuse the existing window and recheck admission on the owning host. Tk over local TLS verified duplicate lobby IDs across two Dev hosts, separation from Stable, and a remote setup join. Published Dev and native player verification remain pending.
 - 2026-12-07: Refs #230. Follow up on cross-server Lobby Browser refresh. Mark unreachable hosts, retry failed reads sooner and hold last-seen rows only briefly. Confirmed empty replies and channel changes clear the rows, and joining still rechecks the destination. The original disappearance was reproduced and all 78 Windows Direct Hosting tests and 22 shared contracts passed. Dev release and live player verification remain pending.
+- 2026-12-08: Refs #306. Graceful Starter quit now sends Leave for active network lobbies. Preserve lobby recovery during a server handoff or when closing only the Local Play window. Windows Tk recovery checks exercise the previous failure and immediate Exit lobby after resuming. Dev publication and player verification are pending.
