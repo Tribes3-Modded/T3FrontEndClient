@@ -321,7 +321,7 @@ class CommunityClient:
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
                 WEATHER_HEADER: '1'}
 
-    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True):
+    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None):
         headers = self.request_headers()
         method, body = 'GET', None
         if data is not None:
@@ -330,7 +330,9 @@ class CommunityClient:
             if len(body) > 4096:
                 raise CommunityError('Request is too large.')
             headers.update({'Content-Type':'application/json', 'Origin':self.origin})
-            if self.token and use_lobby_token:
+            if lobby_token is not None:
+                headers['X-Lobby-Token'] = lobby_token
+            elif self.token and use_lobby_token:
                 headers['X-Lobby-Token'] = self.token
             if spectator_token is not None:
                 headers['X-Spectator-Token']=spectator_token
@@ -385,6 +387,21 @@ class CommunityClient:
             return self.server_maps.get(name)
         return BY_ID[name].label if name in BY_ID else None
 
+    @staticmethod
+    def _create_payload(name, *, locked=None, map_id=None, mode=None):
+        data = {'name': name}
+        if locked is not None:
+            if type(locked) is not bool:
+                raise CommunityError('Choose whether to lock the lobby.')
+            data['locked'] = locked
+        if map_id is not None:
+            data['map'] = map_id
+        if mode is not None:
+            if not isinstance(mode, str) or mode not in MATCH_MODE_LABELS:
+                raise CommunityError('Choose an available match mode.')
+            data['mode'] = mode
+        return data
+
     def create(self, name, *, locked=None, map_id=None, mode=None):
         with self.lock:
             if self.code is not None:
@@ -393,18 +410,44 @@ class CommunityClient:
                 except CommunityError as exc:
                     if exc.code not in ('lobby_missing', 'session_invalid'):
                         raise
-            data = {'name':name}
-            if locked is not None:
-                if type(locked) is not bool:
-                    raise CommunityError('Choose whether to lock the lobby.')
-                data['locked'] = locked
-            if map_id is not None:
-                data['map'] = map_id
-            if mode is not None:
-                if not isinstance(mode, str) or mode not in MATCH_MODE_LABELS:
-                    raise CommunityError('Choose an available match mode.')
-                data['mode'] = mode
+            data = self._create_payload(name, locked=locked, map_id=map_id, mode=mode)
             return self._remember(self._request('create', data))
+
+    def request_lobby_creation(self, name, request_id, **options):
+        # A cancelled or stale response must never install a lobby session.
+        data = self._create_payload(name, **options)
+        return self._request('create', dict(data, createRequestId=request_id), use_lobby_token=False)
+
+    def accept_lobby_creation(self, response):
+        return self._remember(response)
+
+    def request_match_start(self, request_id, seat):
+        code, token, player_id = seat
+        if not code or not token or not player_id:
+            raise CommunityError('No valid lobby action is available.')
+        result = self._request('start', {'code': code, 'startRequestId': request_id}, lobby_token=token)
+        return self._action_room(result, code, player_id)
+
+    def cancel_lobby_start(self, request_id, seat=None):
+        # Use an independent connection and the original seat. The request
+        # being cancelled may still be waiting for a network response.
+        if seat is None:
+            result = self._request('cancel-create', {'createRequestId': request_id}, use_lobby_token=False)
+            if result.get('cancelled') is True:
+                return
+        else:
+            code, token, _ = seat
+            if not code or not token:
+                raise CommunityError('No valid lobby action is available.')
+            try:
+                result = self._request('leave', {'code': code, 'cancelStart': request_id}, lobby_token=token)
+            except CommunityError as exc:
+                if exc.code in ('lobby_missing', 'session_invalid'):
+                    return
+                raise
+            if result.get('left') is True:
+                return
+        raise CommunityError('Invalid lobby cancellation response.')
 
     def join(self, code, name):
         with self.lock:
@@ -486,10 +529,14 @@ class CommunityClient:
                     raise CommunityError('Invalid leave response.')
                 self.code = self.token = self.player_id = None
                 return None
-            room = result.get('room')
-            if not isinstance(room, dict) or room.get('code') != self.code or room.get('playerId') != self.player_id:
-                raise CommunityError('Lobby response does not match this session.')
-            return room
+            return self._action_room(result, self.code, self.player_id)
+
+    @staticmethod
+    def _action_room(result, code, player_id):
+        room = result.get('room')
+        if not isinstance(room, dict) or room.get('code') != code or room.get('playerId') != player_id:
+            raise CommunityError('Lobby response does not match this session.')
+        return room
 
     def match_endpoint(self):
         """Read a fresh server state and validate its allocated game endpoint."""

@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from desktop_launcher import Desktop, LOBBY_LOCK_RULES_ENABLED
-from community_transport import CommunityError, RESULT_STATS
+from community_transport import CommunityConnectionError, CommunityError, RESULT_STATS
 from community_maps import options
 
 
@@ -60,6 +60,116 @@ class DesktopTest(unittest.TestCase):
 
     def tearDown(self):
         gc.collect()  # Tcl variables retain thread affinity after root.destroy().
+
+    def test_fullscreen_cancel_creation_switches_servers_before_stale_reply(self):
+        direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
+        with patch.object(sys, 'path', [str(direct_src), *sys.path]):
+            from direct_client import RegionalServerPicker
+        endpoint = {'hostname': 'target.example.com', 'https_port': 18443}
+        coordinator = SimpleNamespace(hostname=endpoint['hostname'], port=endpoint['https_port'],
+                                      connection=endpoint, context=None)
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {'lobbyStartCancellation': True}
+        lobby.accept_lobby_creation = Mock(return_value=lobby.room)
+        lobby.cancel_lobby_start = Mock()
+        requested, allow_reply = Event(), Event()
+
+        def create(_name, _request_id, **_options):
+            requested.set()
+            if not allow_reply.wait(5):
+                raise RuntimeError('Test did not release the creation reply')
+            return {'room': lobby.room}
+
+        lobby.request_lobby_creation = create
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        app = Desktop(root, lobby, lambda _: FakeGame())
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 3
+            while not condition() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertTrue(condition())
+
+        try:
+            wait_for(lambda: not app.busy)
+            app.name.set('One')
+            switched = Mock()
+            with patch.object(RegionalServerPicker, 'refresh'):
+                picker = RegionalServerPicker(app, coordinator, ('local', 'Local'), switched)
+            picker.connected_id = 'local'
+            picker.open_lobby_channel = 'test'
+            picker.choices = [('local', 'Local', None), ('target', 'Target', endpoint)]
+            picker.menu['values'] = ('Local', 'Target')
+            app.lobby_create_button.invoke()
+            self.assertTrue(requested.wait(3))
+            request_id = app.lobby_start.request_id
+            self.assertFalse(picker.available())
+            self.assertEqual(app.lobby_create_button.cget('text'), 'Cancel')
+            app.lobby_create_button.invoke()
+            wait_for(lambda: app.lobby_start is None)
+            lobby.cancel_lobby_start.assert_called_once_with(request_id, None)
+            self.assertTrue(picker.available())
+            self.assertIsNone(app.room)
+            self.assertFalse(allow_reply.is_set())
+            with patch('direct_client.DirectClient') as candidate:
+                candidate.return_value.capabilities.return_value = {}
+                picker.connect_choice('target', 'Target', endpoint)
+                wait_for(lambda: switched.called)
+            switched.assert_called_once_with(endpoint, ('target', 'Target'))
+            allow_reply.set()
+            wait_for(lambda: not app.lobby_start_messages.empty())
+            app.poll_lobby_start()
+            lobby.accept_lobby_creation.assert_not_called()
+            self.assertIsNone(app.room)
+        finally:
+            allow_reply.set()
+            app.close()
+            app.close_worker.join(timeout=2)
+
+    def test_fullscreen_cancel_match_remains_available_until_host_confirms_cleanup(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {'lobbyStartCancellation': True, 'matchStartEnabled': True}
+        lobby.code, lobby.token, lobby.player_id = 'ABC234', 'token', 'one'
+        seat = (lobby.code, lobby.token, lobby.player_id)
+        lobby.request_match_start = Mock(return_value=dict(lobby.room, phase='starting',
+                                                          match={'id': 'm', 'status': 'starting'}))
+        lobby.cancel_lobby_start = Mock(side_effect=[CommunityConnectionError('Connection interrupted'), None])
+        app = Desktop(root, lobby, lambda _: FakeGame())
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 3
+            while not condition() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertTrue(condition())
+
+        try:
+            wait_for(lambda: not app.busy)
+            app.render(lobby.room)
+            app.start_button.invoke()
+            request_id = app.lobby_start.request_id
+            wait_for(lambda: app.room['phase'] == 'starting')
+            lobby.request_match_start.assert_called_once_with(request_id, seat)
+            self.assertEqual(app.leave_button.cget('text'), 'Cancel')
+            app.leave_button.invoke()
+            wait_for(lambda: 'Cancellation is unconfirmed' in app.status.get())
+            self.assertEqual(app.leave_button.cget('state'), 'normal')
+            self.assertEqual(lobby.code, seat[0])
+            app.leave_button.invoke()
+            wait_for(lambda: app.lobby_start is None)
+            self.assertEqual(lobby.cancel_lobby_start.call_count, 2)
+            lobby.cancel_lobby_start.assert_called_with(request_id, seat)
+            self.assertIsNone(lobby.code)
+            self.assertIsNone(app.room)
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
 
     def test_fullscreen_status_follows_connection_and_preparation_across_pages(self):
         root = tk.Tk()

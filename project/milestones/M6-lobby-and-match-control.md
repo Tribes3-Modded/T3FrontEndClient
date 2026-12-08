@@ -18,6 +18,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [ ] #297 Remove unenrolled hosts from the Play server picker
+- [ ] #299 Cancel lobby creation or pending match start and return to the server picker
 - [ ] #306 Leave an active network lobby when quitting the Starter
 - [ ] #309 Explain unavailable match starts on the full-screen Play panel
 
@@ -102,3 +103,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-08: Refs #309. The full-screen Play panel explains why the previous server preparation is closing and holds Start Match until the lobby can start again. A queued request rechecks the room before sending. Player verification on the next Windows Dev Starter remains pending.
 - 2026-12-08: Refs #129. Keep the original disconnect message or clean Stop after a denied cancellation-file read when the matching supervisor receipt confirms the Job is empty. Keep the existing safety hold when ownership or cleanup is uncertain. Packaged player verification remains pending.
 - 2026-12-08: Refs #319: Change the packaged Windows Dev full-screen Unreal menu launch cap from 60 to 30 FPS. The command fixture checks that only the 30 FPS limit is passed. Confirm the next published Windows Dev Starter in the player check.
+- 2026-12-08: Refs #299. Add Cancel to the Play screen while creating a lobby or starting its match. Host acknowledgment returns the player to Play without waiting for a stale start response. Embedded Starter tests cover switching before a delayed response and retrying unconfirmed cleanup. Published Dev and native player checks are pending.
