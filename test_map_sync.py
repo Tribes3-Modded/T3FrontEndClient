@@ -113,8 +113,11 @@ class MapSyncTest(unittest.TestCase):
             started.append(entry['path'])
             if entry['path'].endswith('File0.uasset'):
                 self.sync._write_asset(BytesIO(b'wrong'), target, entry['sha256'], entry['bytes'], check=check)
-            time.sleep(0.05)
-            check()  # the others see the stop at their next check
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                check()  # Remain in flight until the download signals its workers to stop.
+                time.sleep(0.005)
+            self.fail('Another worker failed without stopping this download')
 
         with patch.object(self.sync, '_download', side_effect=download), \
                 self.assertRaisesRegex(ValueError, 'SHA-256|size'):
