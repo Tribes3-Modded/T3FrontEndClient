@@ -104,6 +104,18 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_STYLED')],
                          ['FORCE_FIELD_STYLED|style=T2|gate=T2Object77|type=defaultallslowfieldbare'])
 
+    def test_the_slab_takes_the_fields_tribes_2_depth(self):
+        # Minotaur's All Slow field is 62 cm deep; a row without half_depth_cm keeps the thin slab.
+        deep = GATE.replace('half_size_cm=', 'half_depth_cm=31.0,half_size_cm=')
+        lines = self.run_with(f'{{world="{WORLD}",force_field_source="T2",force_fields={{{deep}}}}}')
+        self.assertIn('scale 0.62 18.70 6.42', lines)
+        for bad in ('0', '-5', '"31"', '5000'):
+            with self.subTest(depth=bad):
+                self.setUp()
+                row = GATE.replace('half_size_cm=', f'half_depth_cm={bad},half_size_cm=')
+                lines = self.run_with(f'{{world="{WORLD}",force_field_source="T2",force_fields={{{row}}}}}')
+                self.assertIn('scale 0.06 18.70 6.42', lines)
+
     def test_the_retail_shield_stays_without_rows_style_pack_or_match(self):
         cases = {
             'no rows': (f'{{world="{WORLD}",sound_set="T2"}}', {}),

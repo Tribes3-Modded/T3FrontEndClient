@@ -1994,7 +1994,10 @@ local force_field_styles=function(env)
   mesh:SetMaterial(0,clone)
   -- The slab is a 100 cm cube centred on its origin: fill the field's own box, whatever the mesh's parent.
   mesh:K2_SetWorldLocationAndRotation(box:K2_GetComponentLocation(),box:K2_GetComponentRotation(),false,{},false)
-  mesh:SetWorldScale3D({X=DEPTH_CM/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
+  -- Tribes 2's field is a box as deep as its scale says (half_depth_cm); a row without it keeps a thin slab.
+  local depth=gate.half_depth_cm
+  depth=type(depth)=='number' and depth>0 and depth<=1000 and 2*depth or DEPTH_CM
+  mesh:SetWorldScale3D({X=depth/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
   return true
  end
 
