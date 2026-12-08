@@ -3111,11 +3111,13 @@ class Desktop:
             maps = caps.get('maps') if caps is not None and caps.get('mapFileSync') == CATALOG_VERSION else None
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
-            if maps is not None and (maps != self.caps['maps'] or caps.get('mapInfo') != self.caps.get('mapInfo')):
-                self.caps = dict(self.caps, maps=maps, mapInfo=caps.get('mapInfo'))
-                self.render_lobby_map_credit()
-                if self.room is None:
-                    self.render(None)
+            if maps is not None:
+                map_caps = {key: caps.get(key) for key in ('maps', 'mapInfo', 'lobbyModes')}
+                if any(self.caps.get(key) != value for key, value in map_caps.items()):
+                    self.caps = dict(self.caps, **map_caps)
+                    self.render_lobby_map_credit()
+                    if self.room is None:
+                        self.render(None)
             if self.lobby_map_catalog_pending:
                 self.lobby_map_catalog_pending = False
                 self.refresh_lobby_map_catalog()

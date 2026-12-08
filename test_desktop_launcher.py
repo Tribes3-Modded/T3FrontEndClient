@@ -643,6 +643,58 @@ class DesktopTest(unittest.TestCase):
                 app.close()
                 app.close_worker.join(2)
 
+    def test_maps_refresh_updates_tdm_eligibility_without_changing_the_catalog(self):
+        from community_transport import MATCH_MODE_LABELS, TEAM_DEATHMATCH
+
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        offered = options(('Stonehenge', 'HighOctane'))
+        stonehenge, high_octane = (row['label'] for row in offered)
+        eligible = ['Stonehenge']
+        lobby.capabilities = lambda: {
+            'mapFileSync': 2, 'mapSessionSync': 3, 'maps': list(offered),
+            'lobbyModes': {TEAM_DEATHMATCH: list(eligible)},
+            'matchStartEnabled': True, 'gameClientReady': True,
+        }
+        sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+        sync.refresh_map_index.return_value = []
+        sync.local_maps.return_value = []
+        app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync)
+
+        def wait_for_refresh():
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                root.update()
+                if app.capabilities_loaded and not app.map_index_busy and not app.lobby_map_catalog_busy:
+                    return
+                time.sleep(.01)
+            self.fail('Map picker did not settle.')
+
+        try:
+            wait_for_refresh()
+            app.create_mode.set(MATCH_MODE_LABELS[TEAM_DEATHMATCH])
+            app.render(None)
+            self.assertEqual(app.entry_map['values'], (stonehenge,))
+            app.show_panel('maps')
+            wait_for_refresh()
+
+            eligible[:] = ['HighOctane']  # The map inventory itself did not change.
+            app.map_refresh.invoke()
+            wait_for_refresh()
+            self.assertEqual(app.entry_map['values'], (high_octane,))
+            self.assertEqual(app.map_combo['values'], (high_octane,))
+            self.assertEqual(app.create_map_name.get(), high_octane)
+
+            eligible.clear()
+            app.map_refresh.invoke()
+            wait_for_refresh()
+            self.assertFalse(app.tdm_available)
+            self.assertCountEqual(app.entry_map['values'], (stonehenge, high_octane))
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_map_download_refreshes_lobby_after_an_older_catalog_reply(self):
         root = tk.Tk()
         root.withdraw()
