@@ -452,14 +452,19 @@ local function pack_ambience(env,load)
             end)
         end
         if not available then return end
-        local phase=gs.r_GameplayPhaseInfo.Phase.TagName:ToString()
-        if phase~='GamePhase.GameplayStartPhase' or gs:HasMatchEnded() then clear();return end
         local game_world=gs:GetWorld()
         local client_world=pc:GetWorld()
         if not valid(game_world) or not valid(client_world)
             or game_world:GetAddress()~=client_world:GetAddress() then clear();return end
         local current=game_world:GetAddress()
         if world~=current then clear();world=current end
+        if gs:HasMatchEnded() then clear();return end
+        local info=gs.r_GameplayPhaseInfo
+        local tag=info and info.Phase and info.Phase.TagName
+        if not tag then return end
+        local phase=tag:ToString()
+        if phase~='GamePhase.GameplayStartPhase' and phase~='GamePhase.OvertimePhase'
+            and phase~='GamePhase.SuddenDeath' then clear();return end
         local now=gs:GetServerWorldTimeSeconds()
         if now<next_update then return end
         next_update=now+0.25
@@ -491,15 +496,22 @@ local function pack_ambience(env,load)
                 voice.component:SetVolumeMultiplier(gain*voice.volume)
                 voice.due=now+2
             elseif not voice or now>=voice.due then
-                voice={due=now+5}
+                voice={due=now+5,reported=voice and voice.reported}
                 voices[index]=voice
                 for _,candidate in ipairs(candidates(row,descriptor) or {}) do
                     local sound=load(candidate.asset,'/Script/Engine.SoundBase')
                     if sound then
                         local volume=candidate.volume or 1
-                        local component=gameplay:SpawnSoundAtLocation(gs,sound,{X=row.x,Y=row.y,Z=row.z},rotation,
-                            volume*gain,candidate.pitch or 1,0,nil,nil,true)
-                        if valid(component) then voice.component,voice.volume=component,volume;break end
+                        local ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,gs,sound,
+                            {X=row.x,Y=row.y,Z=row.z},rotation,volume*gain,candidate.pitch or 1,0,nil,nil,true)
+                        if ok and valid(component) then
+                            voice.component,voice.volume,voice.reported=component,volume,nil
+                            break
+                        end
+                        if not ok and not voice.reported then
+                            voice.reported=true
+                            report('PACK_AMBIENT_SPAWN_ERROR|index='..index..'|'..tostring(component):sub(1,250))
+                        end
                     end
                 end
             end
@@ -622,10 +634,10 @@ local function factory(env)
     local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
-    local ambient_failed=false
+    local ambient_error_reported=false
     return function(game_state,pc)
         current_pc=pc
-        if not game_state then clear_ambience();clear_underwater();return end
+        if not game_state then clear_ambience();clear_underwater();ambient_error_reported=false;return end
         local name=game_state:GetFullName()
         local descriptor
         for _,row in pairs(env.descriptors or {}) do
@@ -634,12 +646,12 @@ local function factory(env)
                 break
             end
         end
-        if not ambient_failed then
-            local ok,why=pcall(ambience,game_state,pc,descriptor)
-            if not ok then
-                ambient_failed=true
-                clear_ambience()
-                report('PACK_AMBIENCE_ERROR|'..tostring(why))
+        local ambient_ok,why=pcall(ambience,game_state,pc,descriptor)
+        if not ambient_ok then
+            clear_ambience()
+            if not ambient_error_reported then
+                ambient_error_reported=true
+                report('PACK_AMBIENCE_ERROR|'..tostring(why):sub(1,250))
             end
         end
         if not descriptor and not name:find('/Game/Maps/Community/',1,true) then
