@@ -341,13 +341,16 @@ def uses_wslg_display(root):
         return False
 
 
-def finish_wslg_window_placement(root, placement, maximized):
+def finish_wslg_window_placement(root, placement, maximized, schedule):
     # WSLg's Xwayland placement can subtract the 32 px shadow for a requested move (microsoft/wslg#1526).
     # Verify the displacement first so corrected WSLg versions and window-manager moves are left alone.
     width, height, x, y = placement
     if parse_geometry(root.geometry()) == (width, height, x - 32, y - 32):
         root.geometry(f'+{x + 32}+{y + 32}')
-    if maximized:
+        if maximized:
+            # Xwayland must apply the move before it records the normal bounds for maximize.
+            schedule(250, maximize_window, root)
+    elif maximized:
         maximize_window(root)
 
 
@@ -365,7 +368,7 @@ def place_starter_window(root, settings_path, schedule):
         root._starter_normal_geometry = placement
         if uses_wslg_display(root):
             # Let the Xwayland window manager acknowledge the initial move before measuring it or maximizing.
-            schedule(250, finish_wslg_window_placement, root, placement, saved['maximized'])
+            schedule(250, finish_wslg_window_placement, root, placement, saved['maximized'], schedule)
         elif saved['maximized']:
             maximize_window(root)  # un-maximizing returns to the saved normal size and place
 

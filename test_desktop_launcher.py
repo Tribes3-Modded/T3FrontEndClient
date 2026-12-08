@@ -1760,18 +1760,39 @@ class StarterWindowPlacementTest(unittest.TestCase):
     def test_wslg_restore_corrects_only_the_reported_shadow_offset(self):
         from desktop_launcher import finish_wslg_window_placement
         expected = (1090, 680, 90, 100)
+        schedule = Mock()
         for observed in ('1090x680+90+100', '1090x680+12+18', '1100x680+58+68'):
             with self.subTest(observed=observed):
                 root = Mock()
                 root.geometry.return_value = observed
-                finish_wslg_window_placement(root, expected, False)
+                finish_wslg_window_placement(root, expected, False, schedule)
                 root.geometry.assert_called_once_with()
         root = Mock()
         root.geometry.return_value = '1090x680+58+68'
-        with patch('desktop_launcher.maximize_window') as maximize:
-            finish_wslg_window_placement(root, expected, True)
+        finish_wslg_window_placement(root, expected, False, schedule)
         self.assertEqual(root.geometry.call_args_list, [unittest.mock.call(), unittest.mock.call('+122+132')])
-        maximize.assert_called_once_with(root)
+        schedule.assert_not_called()
+
+    def test_wslg_maximize_waits_for_a_corrected_move(self):
+        from desktop_launcher import finish_wslg_window_placement
+        root = Mock()
+        root.geometry.return_value = '1090x680+58+68'
+        schedule = Mock()
+        with patch('desktop_launcher.maximize_window') as maximize:
+            finish_wslg_window_placement(root, (1090, 680, 90, 100), True, schedule)
+            schedule.assert_called_once_with(250, maximize, root)
+            maximize.assert_not_called()
+        self.assertEqual(root.geometry.call_args_list, [unittest.mock.call(), unittest.mock.call('+122+132')])
+
+    def test_wslg_maximizes_immediately_when_no_move_is_needed(self):
+        from desktop_launcher import finish_wslg_window_placement
+        root = Mock()
+        root.geometry.return_value = '1090x680+90+100'
+        schedule = Mock()
+        with patch('desktop_launcher.maximize_window') as maximize:
+            finish_wslg_window_placement(root, (1090, 680, 90, 100), True, schedule)
+            maximize.assert_called_once_with(root)
+        schedule.assert_not_called()
 
     def test_backdrop_contains_the_logo_while_its_container_is_smaller(self):
         from desktop_launcher import PhoenixBackdrop
