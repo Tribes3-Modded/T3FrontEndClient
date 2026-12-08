@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "paired_repository": "T24085/T3BackEndServer",
+  "paired_repository": "Tribes3-Modded/T3BackEndServer",
   "files": {
     "community_maps.py": "c74e03dd974e426f30ea2d1ee826eaff9c040b5cdc246b962b01d998fc1779b3",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
