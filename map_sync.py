@@ -913,7 +913,7 @@ class MapSync:
                 self.progress = None
 
     def sync_sound_packs(self, map_id, rows, sources):
-        """Fetch the sound packs the map's objectives ask for. Never fails the map: the match uses retail T3."""
+        """Fetch optional sound packs for the map, leaving retail audio for unavailable categories."""
         name = f'lua/{map_id}/objectives.lua'
         row = rows.get(name)
         with self.store_lock:

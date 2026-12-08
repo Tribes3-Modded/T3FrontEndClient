@@ -24,7 +24,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
-- [x] #152 Resolve Environmental and Music packs independently with retail fallback
+- [ ] #152 Resolve Environmental and Music packs independently with retail fallback
 - [ ] #184 Retire stale Starter map-cache downloads while preserving local files and active sessions
 - [ ] #192 Lobby map list misses newly downloaded maps until the client restarts
 - [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
@@ -75,3 +75,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-07: Refs #192. Refresh the mode-specific lobby map choices alongside the host catalog. A Tk regression reproduced the obsolete Team Deathmatch picker with the same map inventory. The refreshed picker shows newly eligible maps, clears obsolete choices and falls back to Capture the Flag when Team Deathmatch becomes unavailable. The 114 Windows desktop, recovery and map-sync tests passed. Published Starter verification remains pending.
 - 2026-12-08: Refs backend #171. The Starter surfaces a changed verified map file separately from a busy download server and preserves fallback for older hosts. Current test passed 62 focused Windows cases with nine Linux-only skips, plus paired source verification.
 - 2026-12-08: Refs #184. Retain the most recently used cached map when filesystem timestamps tie. Verify with fixed access times on the current map retry source.
+- 2026-12-08: Refs #152. Isolate Starter download and verification failures by pack so ENV and MUS can each stage if its companion is unavailable. The earlier Quagmire splash playtest verified the healthy-pack path. A published Windows and Linux Starter check remains pending for individual pack failures.
