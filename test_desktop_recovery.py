@@ -331,6 +331,14 @@ class DesktopRecoveryTests(unittest.TestCase):
   transport._request.assert_called_with('join-lobby', {'lobbyId': lobby_id, 'name': 'Pilot'}, use_lobby_token=False)
   self.assertEqual(transport.code, 'ABC234')
 
+ def test_remote_lobby_discovery_uses_the_open_only_route(self):
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport._request = Mock(return_value={'matches': [], 'lobbies': []})
+  self.assertEqual(transport.live_matches(open_only=True), [])
+  transport._request.assert_called_once_with('open-lobbies', use_lobby_token=False)
+  self.assertEqual(transport.live_matches(), [])
+  transport._request.assert_called_with('matches', use_lobby_token=False)
+
  def test_live_matches_still_reject_unadvertised_maps_after_one_catalog_refresh(self):
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
   transport.server_maps = {'Stonehenge': 'Stonehenge'}

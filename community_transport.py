@@ -32,6 +32,7 @@ MAX_LOBBY_BOTS = 12
 PRIVATE_ADMISSION_HEADER = 'X-T3-Private-Join'
 MATCH_ROSTER_HEADER = 'X-T3-Match-Rosters'
 SETUP_LOBBIES_HEADER = 'X-T3-Setup-Lobbies'
+OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
 
@@ -565,9 +566,10 @@ class CommunityClient:
         if spectator:target['role']='spectator'
         return target
 
-    def live_matches(self):
+    def live_matches(self, *, open_only=False):
+        route = OPEN_LOBBIES_ROUTE if open_only else 'matches'
         with self.lock:
-            value=self._request('matches',use_lobby_token=False)
+            value=self._request(route,use_lobby_token=False)
             matches=value.get('matches')
             if not isinstance(matches,list):raise CommunityError('Invalid live match list.')
             rosters = value.get('matchRosters', {})

@@ -3870,9 +3870,9 @@ class Desktop:
 
     def set_live_server(self, label):
         self.connected_server_name.set(label)
-        for match_id in self.live_targets:
-            if self.live_list.exists(match_id):
-                self.live_list.set(match_id, 'server', label)
+        for row_id, target in self.live_targets.items():
+            if self.live_list.exists(row_id):
+                self.live_list.set(row_id, 'server', target.get('remote_label', label))
 
     def set_server_selection_status(self, status):
         self.server_selection_status = status
@@ -3891,9 +3891,11 @@ class Desktop:
     def set_live_ping(self, ping):
         self.live_ping_ms = ping if type(ping) is int and ping >= 0 else None
         label = f'{self.live_ping_ms} ms' if self.live_ping_ms is not None else '—'
-        for match_id in self.live_targets:
-            if self.live_list.exists(match_id):
-                self.live_list.set(match_id, 'ping', label)
+        for row_id, target in self.live_targets.items():
+            if self.live_list.exists(row_id):
+                remote_ping = target.get('remote_ping')
+                row_label = (f'{remote_ping} ms' if remote_ping is not None else '—') if 'remote_host' in target else label
+                self.live_list.set(row_id, 'ping', row_label)
         self.update_server_indicator(connected=True if self.live_ping_ms is not None else None)
 
     def live_join_supported(self):
@@ -3921,6 +3923,8 @@ class Desktop:
         elif not self.live_join_row.winfo_manager():
             self.live_join_row.pack(side='left', before=self.spectate_button)
         if not player_admission:
+            self.live_join_button.configure(state='disabled')
+            self.live_team.configure(state='disabled')
             return
         setup = bool(target and target.get('setup'))
         returning = bool(target and target.get('rejoin'))
@@ -3960,7 +3964,7 @@ class Desktop:
         room = self.room or {}
         match = room.get('match') or {}
         players = target.get('roster') if target else None
-        if players is None and target and target['id'] == match.get('id'):
+        if players is None and target and 'remote_host' not in target and target['id'] == match.get('id'):
             players = room['players']
         if players is not None:
             self.live_roster_status.set('Assigned players')
@@ -3983,10 +3987,10 @@ class Desktop:
         selected=self.live_list.selection()
         previous=selected[0]if selected else None
         scroll=self.live_list.yview()[0]
-        self.live_targets={item['id']:item for item in matches}
+        self.live_targets={item.get('browser_key', item['id']):item for item in matches}
         children=self.live_list.get_children()
         if children:self.live_list.delete(*children)
-        for item in matches:
+        for row_id, item in self.live_targets.items():
             limits = item.get('matchLimits', DEFAULT_MATCH_LIMITS)
             score, minutes = limits['scoreLimit'], limits['matchMinutes']
             mode = item.get('matchMode', CAPTURE_THE_FLAG)
@@ -3997,10 +4001,10 @@ class Desktop:
             setup = item.get('setup', False)
             mode_label = 'TDM' if mode == TEAM_DEATHMATCH else 'CTF'
             spectators = '—' if setup else f"{item['spectatorCount']} / {item['spectatorCapacity']}"
-            self.live_list.insert('',tk.END,iid=item['id'],values=(
+            self.live_list.insert('',tk.END,iid=row_id,values=(
                 f'{mode_label} · {item["id"][:6].upper()}',
                 ('Locked · ' if item.get('locked') else '') + item['label'],
-                self.connected_server_name.get(), '—',
+                item.get('remote_label', self.connected_server_name.get()), '—',
                 f"{item['playerCount']} / {item['playerCapacity']}",
                 spectators, 'In setup' if setup else limit_label))
         self.set_live_ping(ping)
@@ -4063,8 +4067,14 @@ class Desktop:
         if not selected:
             return
         match_id = selected[0]
-        target = self.live_targets.get(match_id, {})
+        target = self.live_targets.get(match_id)
+        if target is None:
+            return
         team = ('auto', 'blue', 'red')[max(0, self.live_team.current())] if not target.get('rejoin') else 'auto'
+        self.join_live_target(target, team)
+
+    def join_live_target(self, target, team):
+        match_id = target['id']
 
         def joined(room):
             self.join_attempted_match = None
@@ -4081,6 +4091,9 @@ class Desktop:
         selected=self.live_list.selection()
         item=self.live_targets.get(selected[0])if selected else None
         if item is None or item.get('canSpectate')is not True:return
+        self.spectate_live_target(item)
+
+    def spectate_live_target(self, item):
         if self.game_status not in ('idle','stopped','finished','failed'):return
         try:
             name = self.player_name_for_action()

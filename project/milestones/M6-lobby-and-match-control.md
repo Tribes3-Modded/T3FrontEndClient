@@ -36,6 +36,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #120 Lobby browser: player who left a lobby cannot spectate it
 - [ ] #129 Starter preparation stays blocked after a permission error during cleanup
 - [ ] #231 Lobby Browser players list does not show players who are in the lobby
+- [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
 
 ## Progress log
 
@@ -92,3 +93,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-07: Refs #252. Added blowing sand above the Rollercoaster dune meshes and animated broad crests on the oasis. The Windows SM5 cook completed with zero errors and warnings. The local Win64 lobby loaded 25 sand and 150 water material slots. A 10-second 1600 x 900 native window recording at 30 fps showed both effects in motion. Local preview only.
 - 2026-12-07: Refs #252. Packaged the ultrawide oasis menu for Windows Dev. All 38 archive members are accounted for; only the executable and scene PAK differ from the prior menu. The release builder pins the archive SHA-256. GameServer01 player verification is pending.
 - 2026-12-07: #297 on dev/t24085: the Play picker removes unenrolled hosts, distinguishes the pending choice from the actual lobby connection, and keeps an active lobby open during directory refresh. Windows Tk, all 72 Direct Hosting tests, signed package checks and source validation passed. Published Starter verification is pending.
+- 2026-12-07: Refs #230 and backend #194. Play lists open lobbies across the current environment, with per-host server, region and ping. Remote actions reuse the existing window and recheck admission on the owning host. Tk over local TLS verified duplicate lobby IDs across two Dev hosts, separation from Stable, and a remote setup join. Published Dev and native player verification remain pending.
