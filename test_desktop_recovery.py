@@ -157,6 +157,24 @@ class DesktopRecoveryTests(unittest.TestCase):
  def test_close_releases_membership_without_blocking_tk(self):
   self.app.close();self.app.close_worker.join(3)
   self.assertFalse(self.app.close_worker.is_alive());self.assertIn(('leave',{}),self.lobby.calls)
+ def test_window_handoff_preserves_running_lobby_membership(self):
+  self.lobby.room.update(phase='ready', match={'id': 'a' * 32, 'status': 'ready'})
+  self.app.render(copy.deepcopy(self.lobby.room))
+  try:
+   self.app.close(keep_window=True)
+   self.app.close_worker.join(3)
+   self.assertFalse(self.app.close_worker.is_alive())
+   self.assertNotIn(('leave', {}), self.lobby.calls)
+  finally:
+   self.root.destroy()
+ def test_closing_local_match_panel_preserves_running_local_lobby(self):
+  self.lobby.local_host = True
+  self.lobby.room.update(phase='ready', match={'id': 'a' * 32, 'status': 'ready'})
+  self.app.render(copy.deepcopy(self.lobby.room))
+  self.app.close()
+  self.app.close_worker.join(3)
+  self.assertFalse(self.app.close_worker.is_alive())
+  self.assertNotIn(('leave', {}), self.lobby.calls)
  def test_capability_handshake_recovers_existing_lobby_without_creating_another(self):
   self.app.render(None);resumed=[]
   def resume():resumed.append(True);return copy.deepcopy(self.lobby.room)
@@ -164,6 +182,20 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.app.set_capabilities({'matchStartEnabled':True,'gameClientReady':True,'lobbyResumeEnabled':True})
   self.wait(lambda:not self.app.busy and self.app.room is not None)
   self.assertEqual(resumed,[True]);self.assertFalse(any(op=='create'for op,*_ in self.lobby.calls))
+ def test_recovered_running_lobby_can_be_left_without_reentering_game(self):
+  self.app.render(None)
+  self.lobby.room.update(phase='ready', match={'id': 'a' * 32, 'status': 'ready'})
+  self.lobby.resume = lambda: copy.deepcopy(self.lobby.room)
+  self.lobby.lock = threading.RLock()
+  self.lobby.code = self.lobby.room['code']
+  self.app.set_capabilities({'matchStartEnabled': True, 'gameClientReady': True, 'lobbyResumeEnabled': True})
+  self.wait(lambda: not self.app.busy and self.app.room is not None)
+  self.assertEqual(str(self.app.leave_button['state']), 'normal')
+  self.app.leave_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room is None)
+  self.assertEqual(self.app.status.get(), 'Left lobby.')
+  self.assertFalse(self.game.started)
+  self.assertIsNone(self.lobby.code)
  def test_lost_map_reply_keeps_choice_and_confirms_without_repeating_post(self):
   original=self.lobby.action;lost=[]
   def action(operation,**data):
