@@ -574,6 +574,13 @@ def starter_version(package=ROOT):
     return 'Base build'
 
 
+def match_start_wait_message(room):
+    preparation = (room or {}).get('preparation')
+    if isinstance(preparation, dict) and preparation.get('status') == 'stopping':
+        return 'The previous server preparation is closing. Wait for cleanup before starting.'
+    return None
+
+
 def match_phase_text(room):
     if room is None:
         return 'Create a lobby or enter a code.'
@@ -593,10 +600,13 @@ def match_phase_text(room):
         return f"Final score   Blue {scores['blue']} – {scores['red']} Red"
     text = 'Match: ' + room['phase']
     if room['phase']=='setup':
+        start_wait = match_start_wait_message(room)
+        if start_wait:
+            return f'{text} — {start_wait}'
         preparation=room.get('preparation')
         if isinstance(preparation,dict):
             label={'waiting':'Waiting for a server slot…','preparing':'Preparing the selected map…',
-                   'ready':'Server ready. Choose teams, then start.','stopping':'Changing the prepared map…',
+                   'ready':'Server ready. Choose teams, then start.',
                    'failed':'Server preparation failed; Start match can retry.'}.get(preparation.get('status'))
             if label:text+=' — '+(preparation.get('progress') or label)
     if room['phase'] in ('starting', 'ready'):
@@ -2204,7 +2214,9 @@ class Desktop:
         self.render_sides(room, editable)
         for widget in (self.blue_button,self.red_button): widget.configure(state='normal' if setup and not self.controls_busy else 'disabled')
         for widget in (self.move_blue,self.move_red): widget.configure(state='normal' if setup and leader and not self.controls_busy else 'disabled')
-        self.start_button.configure(state='normal' if setup and leader and not self.controls_busy and self.pending_map is None and self.caps.get('matchStartEnabled') else 'disabled')
+        can_start = (editable and self.caps.get('matchStartEnabled')
+                     and match_start_wait_message(room) is None)
+        self.start_button.configure(state='normal' if can_start else 'disabled')
         match_finished = result and result['matchId'] == (room.get('match') or {}).get('id')
         join_pending = in_room and (room.get('match') or {}).get('status') == 'starting'
         can_join = (in_room and phase == 'ready' and not join_pending and not restarting
@@ -2348,14 +2360,21 @@ class Desktop:
     def call_action(self,operation,**data):
         if operation == 'leave':
             return self.exit_lobby()
-        if operation == 'start' and self.pending_map is not None:
-            self.status.set('Wait for the selected map to be confirmed.')
-            return
+        if operation == 'start':
+            if self.pending_map is not None:
+                self.status.set('Wait for the selected map to be confirmed.')
+                return
+            if start_wait := match_start_wait_message(self.room):
+                self.status.set(start_wait)
+                return
         if operation in ('rules', 'spectators'):
             self.mutator_feedback.set('')
         stop_target = owned_lobby_match(self.room) if operation == 'stop' else None
 
         def work():
+            # A lobby refresh can report cleanup before a queued click is sent.
+            if operation == 'start' and (start_wait := match_start_wait_message(self.room)):
+                raise CommunityError(start_wait)
             if stop_target is not None and owned_lobby_match(self.room) != stop_target:
                 raise CommunityError('The selected match changed. Check the lobby before stopping it.')
             return self.lobby.action(operation,**data)

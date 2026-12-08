@@ -19,6 +19,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [ ] #297 Remove unenrolled hosts from the Play server picker
 - [ ] #306 Leave an active network lobby when quitting the Starter
+- [ ] #309 Explain unavailable match starts on the full-screen Play panel
 
 - [ ] #186 Add the wait-for-all-players rule to Advanced rules (paired with backend #282)
 - [ ] #201 Open New setup after the lobby leader stops a match
@@ -98,3 +99,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-07: Refs #230. Follow up on cross-server Lobby Browser refresh. Mark unreachable hosts, retry failed reads sooner and hold last-seen rows only briefly. Confirmed empty replies and channel changes clear the rows, and joining still rechecks the destination. The original disappearance was reproduced and all 78 Windows Direct Hosting tests and 22 shared contracts passed. Dev release and live player verification remain pending.
 - 2026-12-07: Refs #252 on dev/t24085. Cap the Windows Dev Unreal menu at 60 FPS from the Starter launch command. The verified Dev .007 menu measured 113.90 FPS median before and 59.96 after. The fullscreen menu opened and its normal Exit completed with zero remaining owned child processes. The focus-independent cap stays on the menu process. Dev Starter publication is pending.
 - 2026-12-08: Refs #306. Graceful Starter quit now sends Leave for active network lobbies. Preserve lobby recovery during a server handoff or when closing only the Local Play window. Windows Tk recovery checks exercise the previous failure and immediate Exit lobby after resuming. Dev publication and player verification are pending.
+- 2026-12-08: Refs #309. The full-screen Play panel explains why the previous server preparation is closing and holds Start Match until the lobby can start again. A queued request rechecks the room before sending. Player verification on the next Windows Dev Starter remains pending.

@@ -96,6 +96,56 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=2)
 
+    def test_fullscreen_start_waits_for_previous_preparation_to_close(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+
+        def wait_idle():
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertFalse(app.busy)
+
+        try:
+            wait_idle()
+            lobby.room['preparation'] = {'status': 'stopping', 'progress': 'Loading the prior map…'}
+            app.render(lobby.room)
+            self.assertEqual(app.start_button.cget('state'), 'disabled')
+            self.assertIn('previous server preparation', app.phase.get())
+            self.assertNotIn('Loading the prior map', app.phase.get())
+            app.start_button.invoke()
+            app.call_action('start')
+            self.assertFalse(app.busy)
+            self.assertNotIn(('start', {}), lobby.calls)
+
+            lobby.room['preparation'] = {'status': 'ready', 'progress': 'Map loaded.'}
+            app.render(lobby.room)
+            app.busy = app.background_busy = True
+            app.start_button.invoke()
+            queued_start, _ = app.queued_action
+            app.render(dict(lobby.room, preparation={'status': 'stopping'}))
+            with self.assertRaisesRegex(CommunityError, 'previous server preparation'):
+                queued_start()
+            self.assertNotIn(('start', {}), lobby.calls)
+            app.queued_action = None
+            app.busy = app.background_busy = False
+
+            app.render(lobby.room)
+            self.assertEqual(app.start_button.cget('state'), 'normal')
+            app.start_button.invoke()
+            self.assertEqual(app.start_button.cget('state'), 'disabled')
+            app.start_button.invoke()
+            wait_idle()
+            self.assertEqual(lobby.calls.count(('start', {})), 1)
+            self.assertEqual(app.room['phase'], 'ready')
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_play_shows_live_match_server_ping_and_roster_next_to_lobby_form(self):
         with TemporaryDirectory() as profile, patch('desktop_launcher.maximize_window'):
             root = tk.Tk()
