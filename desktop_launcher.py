@@ -41,6 +41,77 @@ try:
 except ImportError:  # an install from before map credits: maps list and launch as before
     map_details = None
 
+LAST_LOBBY_RULES = 'last-lobby-rules.json'
+LAST_LOBBY_ACCESS = 'last-lobby-access.json'
+DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
+DEFAULT_TDM_LIMITS = {'scoreLimit': 25, 'matchMinutes': 10}
+
+
+def read_lobby_preferences(path):
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_RULE_PRESET_BYTES + 1)
+        value = json.loads(raw) if len(raw) <= MAX_RULE_PRESET_BYTES else None
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def lobby_rule_snapshot(room, caps, *, defaults=False):
+    """Return the v1 fields this room can accept, with confirmed or default values."""
+    preset = {'version': 1}
+    tdm = room.get('matchMode') == TEAM_DEATHMATCH
+    if type(room.get('weatherDefault')) is bool:
+        preset['weather'] = None if defaults else room.get('weather')
+    if 'boundaryDefault' in room and not tdm:
+        preset['boundary'] = None if defaults else room.get('boundary')
+    if caps.get('matchRulesEnabled') is True:
+        rules = {'botCount'}
+        if not tdm:
+            rules.add('flagIndicators')
+            definition = BY_ID.get(room.get('map'))
+            if definition and definition.native:
+                rules.add('retailCapturePoint')
+        if caps.get('fallDamageEnabled') is True:
+            rules.add('fallDamage')
+        settings = DEFAULT_LOBBY_RULES if defaults else {**DEFAULT_LOBBY_RULES, **room.get('rules', {})}
+        preset['rules'] = {key: settings[key] for key in sorted(rules)}
+    if caps.get('matchLimitsEnabled') is True:
+        limits = DEFAULT_TDM_LIMITS if tdm else DEFAULT_MATCH_LIMITS
+        preset['matchLimits'] = limits if defaults else room.get('matchLimits', limits)
+    if caps.get('waitForAllPlayersEnabled') is True and type(room.get('waitForAllPlayers')) is bool:
+        preset['waitForAllPlayers'] = False if defaults else room['waitForAllPlayers']
+    return preset
+
+
+def filter_lobby_rules(preferences, supported):
+    if type(preferences.get('version')) is not int or preferences['version'] != 1:
+        return {'version': 1}
+    preset = {'version': 1}
+    for key in supported.keys() - {'version'}:
+        if key == 'rules' or key not in preferences:
+            continue
+        try:
+            preset.update(validated_match_rule_preset({'version': 1, key: preferences[key]}))
+        except ValueError:
+            continue
+    rules = preferences.get('rules')
+    if isinstance(rules, dict):
+        for rule in supported.get('rules', {}).keys() & rules.keys():
+            try:
+                value = validated_match_rule_preset({'version': 1, 'rules': {rule: rules[rule]}})
+            except ValueError:
+                continue
+            preset.setdefault('rules', {}).update(value['rules'])
+    return preset
+
+
+def lobby_setup_leader(room):
+    return (room is not None and room.get('phase') == 'setup'
+            and any(player.get('id') == room.get('playerId') and player.get('leader') is True
+                    for player in room.get('players', ())))
+
+
 def normalize_lobby_code(value):
     value = re.sub(r'^lobby\s+code\s*:\s*', '', value.strip(), flags=re.IGNORECASE)
     if '://' in value:
@@ -669,6 +740,8 @@ class Desktop:
         self.skin = 'phoenix'
         self.warrior_name_path = name_settings / 'warrior-name.json'
         self.steam_name_path = name_settings / 'steam-persona.json'
+        self.lobby_rules_path = name_settings / LAST_LOBBY_RULES
+        self.lobby_access_path = name_settings / LAST_LOBBY_ACCESS
         self.window_settings_path = (Path(window_settings_dir) if window_settings_dir is not None
                                      else name_settings) / WINDOW_SETTINGS_FILE
         self.warrior_name = read_local_name(self.warrior_name_path) if steam_name_loader else ''
@@ -889,7 +962,8 @@ class Desktop:
         self.create_map_name = tk.StringVar(value=(draft or {}).get('map', ''))
         self.entry_map = ttk.Combobox(entry, textvariable=self.create_map_name, width=16, state='disabled')
         self.entry_map.grid(row=6, column=0, sticky='ew', pady=(3, 4))
-        self.lock_lobby = tk.BooleanVar(value=(draft or {}).get('locked', False))
+        saved_lock = read_lobby_preferences(self.lobby_access_path).get('locked') is True
+        self.lock_lobby = tk.BooleanVar(value=draft.get('locked', saved_lock) if draft else saved_lock)
         self.lobby_lock = tk.Checkbutton(entry, text='Lock lobby after start', variable=self.lock_lobby,
             bg=PANEL, fg=TEXT, selectcolor='#20374a', activebackground=PANEL, activeforeground=TEXT)
         self.lobby_lock.grid(row=7, column=0, sticky='w', pady=(0, 4))
@@ -1157,6 +1231,8 @@ class Desktop:
             tk.Label(notices, textvariable=variable, bg=BG, fg=MUTED, justify='left',
                      wraplength=420, anchor='w', font=('Segoe UI', 9)).pack(fill='x')
         self.button(footer, 'Close', self.close_mutators).pack(side='right', padx=(12, 0))
+        self.reset_mutators_button = self.button(footer, 'Reset to defaults', self.reset_lobby_mutators)
+        self.reset_mutators_button.pack(side='right')
 
     def skin_color(self, color):
         return self.skin_colors(self.skin).get(color, color)
@@ -1448,6 +1524,7 @@ class Desktop:
                 available = True
             else:
                 section.grid_remove()
+        self.reset_mutators_button.configure(state='normal' if editable and available else 'disabled')
         if self.lobby_layout and available:
             self.mutators_button.grid()
         else:
@@ -2339,6 +2416,11 @@ class Desktop:
         def created(room):
             self.render(room)
             self.show_panel('lobbies')
+            if (lobby_setup_leader(room) and len(room['players']) == 1
+                    and lobby_rule_snapshot(room, self.caps) == lobby_rule_snapshot(room, self.caps, defaults=True)
+                    and room.get('allowSpectators', True) is True
+                    and room.get('locked', False) == bool(options.get('locked', False))):
+                self.restore_lobby_mutators(room)
         selected = self.map_choice_id(self.create_map_name.get())
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
         if self.create_mode.get() == MATCH_MODE_LABELS[TEAM_DEATHMATCH]:
@@ -2526,7 +2608,11 @@ class Desktop:
             'reset': 'Setting up the lobby…',
         }
         if operation not in messages:
-            self.run_async(work, self.render)
+            def completed(room):
+                if operation in ('rules', 'spectators') and lobby_setup_leader(room):
+                    self.remember_lobby_edit(room, operation, data)
+                self.render(room)
+            self.run_async(work, completed if operation in ('rules', 'spectators') else self.render)
             return
 
         def completed(room):
@@ -2756,30 +2842,114 @@ class Desktop:
         self.mutator_feedback.set(message)
         self.status.set(message)
 
+    def write_lobby_preferences(self, path, values):
+        try:
+            if values is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                save_json(path, values)
+        except OSError:
+            self.show_rule_set_status('The lobby changed, but its settings could not be saved on this PC.')
+
+    def remember_lobby_edit(self, room, operation, data):
+        access_key = ('allowSpectators' if operation == 'spectators'
+                      else 'locked' if 'locked' in data else None)
+        if access_key is not None:
+            if type(room.get(access_key)) is bool:
+                saved = read_lobby_preferences(self.lobby_access_path)
+                saved[access_key] = room[access_key]
+                self.write_lobby_preferences(self.lobby_access_path, saved)
+                if access_key == 'locked':
+                    self.lock_lobby.set(room[access_key])
+            return
+
+        snapshot = lobby_rule_snapshot(room, self.caps)
+        edited = data.get('preset', data)
+        changed_rules = edited.get('rules', {}) if 'preset' in data else data
+        confirmed_rules = snapshot.get('rules', {})
+        applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version'}}
+        rules = {key: confirmed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
+        if not (applied or rules):
+            return
+        saved = read_lobby_preferences(self.lobby_rules_path)
+        saved_rules = saved.get('rules')
+        if rules:
+            saved['rules'] = {**(saved_rules if isinstance(saved_rules, dict) else {}), **rules}
+        saved.update(applied, version=1)
+        self.write_lobby_preferences(self.lobby_rules_path, saved)
+
+    def restore_lobby_mutators(self, room):
+        supported = lobby_rule_snapshot(room, self.caps)
+        preset = filter_lobby_rules(read_lobby_preferences(self.lobby_rules_path), supported)
+        self.apply_lobby_preferences(room, preset, read_lobby_preferences(self.lobby_access_path))
+
+    def reset_lobby_mutators(self):
+        room = self.room
+        if self.controls_busy or self.pending_map is not None or not lobby_setup_leader(room):
+            return
+        preset = lobby_rule_snapshot(room, self.caps, defaults=True)
+        self.apply_lobby_preferences(room, preset, DEFAULT_LOBBY_ACCESS, reset=True)
+
+    def apply_lobby_preferences(self, room, preset, access, *, reset=False):
+        lobby = self.lobby
+        caps = self.caps
+        snapshot = lobby_rule_snapshot(room, caps)
+        changes = {'version': 1, **{key: value for key, value in preset.items()
+                                    if key != 'rules' and value != snapshot.get(key)}}
+        rules = {key: value for key, value in preset.get('rules', {}).items()
+                 if value != snapshot.get('rules', {}).get(key)}
+        if rules:
+            changes['rules'] = rules
+        lock = access.get('locked')
+        spectators = access.get('allowSpectators')
+        access_actions = []
+        if (reset and caps.get(LOBBY_LOCK_RULES_ENABLED) is True
+                and type(room.get('locked')) is bool and lock != room['locked']):
+            access_actions.append(('rules', {'locked': lock}))
+        if (caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool
+                and type(spectators) is bool and spectators != room['allowSpectators']):
+            access_actions.append(('spectators', {'allow': spectators}))
+
+        def apply():
+            current = self.room
+            if self.lobby is not lobby or not lobby_setup_leader(current) or current['code'] != room['code']:
+                raise CommunityError('The selected lobby changed. Check the lobby before changing its rules.')
+            if len(changes) > 1:
+                try:
+                    current = lobby.action('rules', preset=changes)
+                except CommunityError as exc:
+                    if (reset or 'botCount' not in rules or not re.fullmatch(
+                            r'Players and bots must fit within the \d+ match slots\.', str(exc))):
+                        raise
+                    remaining = dict(changes)
+                    if other_rules := {key: value for key, value in rules.items() if key != 'botCount'}:
+                        remaining['rules'] = other_rules
+                    else:
+                        del remaining['rules']
+                    if len(remaining) > 1:
+                        current = lobby.action('rules', preset=remaining)
+            for operation, fields in access_actions:
+                current = lobby.action(operation, **fields)
+            return current
+
+        def applied(current):
+            if reset:
+                self.write_lobby_preferences(self.lobby_rules_path, None)
+                self.write_lobby_preferences(self.lobby_access_path, None)
+                self.lock_lobby.set(False)
+            self.render(current)
+
+        if len(changes) > 1 or access_actions:
+            self.run_async(apply, applied)
+        elif reset:
+            applied(room)
+
     def save_rule_preset(self):
         room = self.room
         if room is None or self.rule_presets.instate(['disabled']):
             return
-        preset = {'version': 1}
-        if type(room.get('weatherDefault')) is bool:
-            preset['weather'] = room.get('weather')
-        if 'boundaryDefault' in room:
-            preset['boundary'] = room.get('boundary')
-        if self.caps.get('matchRulesEnabled') is True:
-            settings = room.get('rules', DEFAULT_LOBBY_RULES)
-            rules = {'botCount': settings['botCount']}
-            if room.get('matchMode') != TEAM_DEATHMATCH:
-                rules['flagIndicators'] = settings['flagIndicators']
-            if self.caps.get('fallDamageEnabled') is True:
-                rules['fallDamage'] = settings.get('fallDamage', False)
-            definition = BY_ID.get(room['map'])
-            if definition and definition.native and room.get('matchMode') != TEAM_DEATHMATCH:
-                rules['retailCapturePoint'] = settings['retailCapturePoint']
-            preset['rules'] = rules
-        if self.caps.get('matchLimitsEnabled') is True:
-            preset['matchLimits'] = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
-        if type(room.get('waitForAllPlayers')) is bool:
-            preset['waitForAllPlayers'] = room['waitForAllPlayers']
+        preset = lobby_rule_snapshot(room, self.caps)
         file = filedialog.asksaveasfilename(parent=self.mutators_window, title='Save lobby rule set',
                                            defaultextension='.json', filetypes=[('Lobby rule set', '*.json')])
         if file:
