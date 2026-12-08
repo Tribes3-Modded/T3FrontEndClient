@@ -14,10 +14,11 @@ this change kept only that per-channel file, written after verification; it stil
 files into the session's ``Topaz/Content`` and ``pack.json`` beside the session as ``sound-packs/<id>/pack.json``,
 where the sound catalog finds it.
 
-Nothing here may block a join: any missing, unreleased or failed pack leaves the map on retail T3 sounds.
+Nothing here may block a join: a missing, unreleased or failed pack uses retail T3 sounds for its category.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -435,35 +436,50 @@ class SoundPackSync:
         _, index = self._document(f'index/{channel}.json', MAX_INDEX)
         items = select_items(index, channel, sound_set, client_version=self.client_version)
         installed = {}
+        first_error = None
         for item in items:
-            # The exact manifest this index wants, verified by any channel, is reused as it is.
-            current = self.cache.installed(item['id'], full=True, manifest_sha=item['manifestSha256'])
-            if current is not None:
-                selected = self.cache.selection(item['id'])
-                if selected is None or selected['manifestSha256'] != item['manifestSha256']:
-                    self.cache.select(item)
-                    self.emit(f'SOUND_PACK_REUSED|id={item["id"]}|version={item["version"]}|channel={channel}')
+            try:
+                self._check()
+                self._sync_pack(item)
+            except (SoundPackError, OSError, HTTPException) as exc:
+                if self.cancelled.is_set():
+                    raise
+                if first_error is None:
+                    first_error = exc
+                self.emit(f'SOUND_PACK_UNAVAILABLE|id={item["id"]}|channel={channel}|reason={exc}')
+            else:
                 installed[item['id']] = item['version']
-                continue
-            raw, manifest = self._document(item['manifest'], MAX_MANIFEST, item['manifestSha256'])
-            rows = manifest_rows(manifest, item)
-            unique = {row['sha256']: row for row in rows.values()}
-            missing = [row for row in unique.values() if not self.cache._matches(self.cache.file(row['sha256']), row)]
-            if self.disk_reserve is not None and missing:
-                free = shutil.disk_usage(self.cache.root.parent).free
-                if free < self.disk_reserve + sum(row['bytes'] for row in missing):
-                    raise SoundPackError('Not enough free space on the game workspace drive for sound packs.')
-            with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='sound-pack') as pool:
-                fetched = sum(pool.map(self._download, missing))
-            self._check()
-            with self.cache.file(rows['pack.json']['sha256']).open('rb') as stream:
-                _check_pack_json(stream.read(MAX_PACK_JSON + 1), item['id'])
-            self.cache.store_manifest(item['manifestSha256'], raw)
-            self.cache.store_receipt(item)
-            installed[item['id']] = item['version']
-            self.emit(f'SOUND_PACK_INSTALLED|id={item["id"]}|version={item["version"]}|channel={channel}'
-                      f'|downloaded={fetched}|files={len(unique)}')
+        if not installed and first_error is not None:
+            raise first_error
         return installed
+
+    def _sync_pack(self, item):
+        channel = self.cache.channel
+        # An exact manifest verified by any channel is reused as it is.
+        current = self.cache.installed(item['id'], full=True, manifest_sha=item['manifestSha256'])
+        if current is not None:
+            selected = self.cache.selection(item['id'])
+            if selected is None or selected['manifestSha256'] != item['manifestSha256']:
+                self.cache.select(item)
+                self.emit(f'SOUND_PACK_REUSED|id={item["id"]}|version={item["version"]}|channel={channel}')
+            return
+        raw, manifest = self._document(item['manifest'], MAX_MANIFEST, item['manifestSha256'])
+        rows = manifest_rows(manifest, item)
+        unique = {row['sha256']: row for row in rows.values()}
+        missing = [row for row in unique.values() if not self.cache._matches(self.cache.file(row['sha256']), row)]
+        if self.disk_reserve is not None and missing:
+            free = shutil.disk_usage(self.cache.root.parent).free
+            if free < self.disk_reserve + sum(row['bytes'] for row in missing):
+                raise SoundPackError('Not enough free space on the game workspace drive for sound packs.')
+        with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='sound-pack') as pool:
+            fetched = sum(pool.map(self._download, missing))
+        self._check()
+        with self.cache.file(rows['pack.json']['sha256']).open('rb') as stream:
+            _check_pack_json(stream.read(MAX_PACK_JSON + 1), item['id'])
+        self.cache.store_manifest(item['manifestSha256'], raw)
+        self.cache.store_receipt(item)
+        self.emit(f'SOUND_PACK_INSTALLED|id={item["id"]}|version={item["version"]}|channel={channel}'
+                  f'|downloaded={fetched}|files={len(unique)}')
 
 
 def stage_rows(cache, sound_sets=SOURCE_SETS, *, bundled=()):
