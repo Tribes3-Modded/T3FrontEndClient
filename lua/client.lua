@@ -1926,9 +1926,117 @@ local bind_blink_movement=(function()
  end
 end)()
 
+-- Force-field styles (T3BackEndServer#338, docs/FORCE_FIELD_STYLES.md): draw each field the host spawned in its
+-- map's source-game style, from the style pack the Map Tool builds out of that game's own files. The host still
+-- spawns, powers and removes every field and decides who passes; this only changes how it looks. Anything
+-- missing (no rows, no style, no pack, no matching gate) leaves the retail shield.
+-- T3_FORCE_FIELD_STYLES_V1
+-- FORCE_FIELD_STYLES_BEGIN
+local force_field_styles=function(env)
+ local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
+ -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
+ local SETTING='source_game_default'
+ local STYLES={T2=true}  -- Styles with a pack. T3 is the retail shield.
+ local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
+ local decided,assets,reported={},{},{}
+ local nextPoll,failed
+
+ local function map_row(gs)
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(descriptors) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
+  end
+ end
+ -- The setting, then the map's source game, then the retail shield.
+ local function resolve(row)
+  if SETTING~='source_game_default' then return nil end
+  local style=row.force_field_source
+  if type(style)~='string' or not STYLES[style] or type(row.force_fields)~='table' then return nil end
+  return style
+ end
+ local function pack_asset(style,name)
+  local path='/Game/Community/ForceFieldStyle'..style..'/'..name..'.'..name
+  if assets[path]==nil then
+   local ok,found=pcall(load,path)
+   assets[path]=ok and valid(found) and found or false
+   if not assets[path] and not reported[path] then
+    reported[path]=true
+    report('FORCE_FIELD_STYLE_MISSING|asset='..path)
+   end
+  end
+  return assets[path] or nil
+ end
+ local function gate_for(rows,location)
+  local best,nearest
+  for _,row in ipairs(rows) do
+   local p=type(row)=='table' and row.position_cm
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and type(row.field_type)=='string'
+      and row.field_type:match('^[a-z][a-z0-9_]*$') then
+    local d=math.sqrt((p[1]-location.X)^2+(p[2]-location.Y)^2)
+    if d<=MATCH_CM and (not nearest or d<nearest) then best,nearest=row,d end
+   end
+  end
+  return best
+ end
+ local function draw(style,actor,gate)
+  local box,mesh=actor.Box,actor.ForceFieldMesh
+  if not valid(box) or not valid(mesh) then return false end
+  local parent=pack_asset(style,'MI_'..gate.field_type)
+  local slab=parent and pack_asset(style,'SM_ForceFieldSlab')
+  if not slab then return false end
+  local clone=env.library():CreateDynamicMaterialInstance(mesh,parent,FName('None'),0)
+  if not valid(clone) then return false end
+  local extent=box:GetScaledBoxExtent()
+  clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
+  clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
+  mesh:SetStaticMesh(slab)
+  mesh:SetMaterial(0,clone)
+  -- The slab is a 100 cm cube centred on its origin: fill the field's own box, whatever the mesh's parent.
+  mesh:K2_SetWorldLocationAndRotation(box:K2_GetComponentLocation(),box:K2_GetComponentRotation(),false,{},false)
+  mesh:SetWorldScale3D({X=DEPTH_CM/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
+  return true
+ end
+
+ return function(gs)
+  if failed or not valid(gs) then return end
+  local now=env.now()
+  if nextPoll and now<nextPoll then return end
+  nextPoll=now+POLL_S
+  local ok,why=pcall(function()
+   local row=map_row(gs)
+   local style=row and resolve(row)
+   if not style then return end
+   local present={}
+   for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+    if valid(actor) then
+     local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
+     present[key]=true
+     if not decided[key] then
+      decided[key]=true  -- Styled or left retail, each actor is decided once.
+      local gate=gate_for(row.force_fields,actor:K2_GetActorLocation())
+      if gate and draw(style,actor,gate) then
+       report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type)
+      end
+     end
+    end
+   end
+   for key in pairs(decided) do if not present[key] then decided[key]=nil end end
+  end)
+  if not ok then failed=true;report('FORCE_FIELD_STYLES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end
+-- FORCE_FIELD_STYLES_END
+local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
+ load=load_community_asset,find=FindAllOf,now=os.clock,
+ library=function()
+  return loaded('/Script/Engine.Default__KismetMaterialLibrary','KismetMaterialLibrary /Script/Engine.Default__KismetMaterialLibrary')
+ end})
+
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
  observe_lift_zones(pc,gs)
+ style_force_fields(gs)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)
