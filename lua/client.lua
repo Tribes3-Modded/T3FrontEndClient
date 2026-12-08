@@ -2957,6 +2957,96 @@ local releaseRadarRuntime=releaseRadarRuntimeFactory({valid=valid,report=report,
  map_descriptors=mapDefinitions,guard_factory=releaseRadarGuardFactory,helper_factory=releaseRadarHelperFactory,
  capture_bounds_factory=releaseRadarBoundsFactory,world_settings_guard_factory=releaseNativeWorldSettingsFactory,blueprint_contracts=releaseRadarBlueprintContracts})
 
+local refresh_radar_border=(function()
+    local filename, matches=tostring(@@FLAG_MARKERS@@):gsub('flag_markers%.lua$', 'radar_border.png')
+    local file=matches==1 and io.open(filename,'rb')
+    if not file then return function() end end
+    file:close()
+
+    local retainer,artwork,artworkSlot,texture,layoutKey,disabled
+    local function detach()
+        if valid(artwork) then artwork:RemoveFromParent() end
+        retainer,artwork,artworkSlot,layoutKey=nil,nil,nil,nil
+    end
+    local function visible(widget)
+        if not valid(widget) then return false end
+        local visibility=widget:GetVisibility()
+        return visibility~=1 and visibility~=2
+    end
+    local function refresh(pc,world)
+        local current, nativeSlot, canvas
+        local canvasClass=StaticFindObject('/Script/UMG.CanvasPanel')
+        if not valid(canvasClass) then return end
+        for _,frame in ipairs(FindAllOf('UI_Game_MiniMap_C') or {}) do
+            if valid(frame) and same_object(frame:GetWorld(),world)
+               and same_object(frame:GetOwningPlayer(),pc)
+               and (valid(frame:GetParent()) or frame:IsInViewport())
+               and visible(frame) and visible(frame.Map) and visible(frame.RetainerBox_0) then
+                local box=frame.RetainerBox_0
+                local parent=box:GetParent()
+                if valid(parent) and parent:IsA(canvasClass) and valid(box.Slot) then
+                    current,nativeSlot,canvas=box,box.Slot,parent
+                    break
+                end
+            end
+        end
+        if not same_object(current,retainer) or (valid(artwork) and not same_object(artwork:GetParent(),canvas)) then
+            detach()
+        end
+        if not current then return end
+
+        local offsets=nativeSlot:GetOffsets()
+        local width,height=offsets.Right,offsets.Bottom
+        if nativeSlot:GetAutoSize() then
+            local size=current:GetDesiredSize()
+            if size.X>0 and size.Y>0 then width,height=size.X,size.Y end
+        end
+        local anchors,alignment=nativeSlot:GetAnchors(),nativeSlot:GetAlignment()
+        local z=nativeSlot:GetZOrder()+1
+        local key=table.concat({offsets.Left,offsets.Top,width,height,
+            anchors.Minimum.X,anchors.Minimum.Y,anchors.Maximum.X,anchors.Maximum.Y,
+            alignment.X,alignment.Y,z},',')
+
+        if not valid(artwork) then
+            if not valid(texture) then
+                signature('/Script/Engine.KismetRenderingLibrary:ImportFileAsTexture2D',
+                    {{'WorldContextObject','ObjectProperty',0},{'Filename','StrProperty',8},{'ReturnValue','ObjectProperty',24}})
+                local path='/Script/Engine.Default__KismetRenderingLibrary'
+                texture=loaded(path,'KismetRenderingLibrary '..path):ImportFileAsTexture2D(pc,filename)
+                assert(valid(texture),'radar_border_texture_unavailable')
+            end
+            local imageClass=StaticFindObject('/Script/UMG.Image')
+            assert(valid(imageClass),'radar_border_image_class_unavailable')
+            artwork=StaticConstructObject(imageClass,canvas:GetOuter())
+            assert(valid(artwork),'radar_border_image_unavailable')
+            artwork:SetBrushFromTexture(texture,false)
+            artwork:SetVisibility(3) -- Hit-test invisible.
+            artworkSlot=canvas:AddChildToCanvas(artwork)
+            assert(valid(artworkSlot),'radar_border_slot_unavailable')
+            artworkSlot:SetAutoSize(false)
+            retainer=current
+            layoutKey=nil
+        end
+        if key~=layoutKey then
+            artworkSlot:SetAnchors({Minimum={X=anchors.Minimum.X,Y=anchors.Minimum.Y},
+                                    Maximum={X=anchors.Maximum.X,Y=anchors.Maximum.Y}})
+            artworkSlot:SetAlignment({X=alignment.X,Y=alignment.Y})
+            artworkSlot:SetOffsets({Left=offsets.Left,Top=offsets.Top,Right=width,Bottom=height})
+            artworkSlot:SetZOrder(z)
+            layoutKey=key
+        end
+    end
+    return function(pc,world)
+        if disabled then return end
+        local ok,why=pcall(refresh,pc,world)
+        if not ok then
+            disabled=true
+            pcall(detach)
+            report('RADAR_BORDER_UNAVAILABLE|'..tostring(why):sub(1,240))
+        end
+    end
+end)()
+
 local postMatchEscapeBound=false
 local observe_post_match_result
 local function bind_post_match_escape()
@@ -4269,8 +4359,9 @@ local function client_tick(sys)
         observe_markers(pc,ps,gs)
         releaseRadarRuntime.tick(pc,gs)
         if not r.ready then r.ready=true;report("REMOTE_PAWN_READY|role=client") end
-        return
     end
+    refresh_radar_border(pc,world)
+    if pawnReady then return end
     if r.selectionAttempted or valid(pc.Pawn) or (ps.r_TeamId~=1 and ps.r_TeamId~=2) or not plc:IsComponentReady() then return end
     local choices=plc.r_PlayerLoadouts;if choices:GetArrayNum()==0 then return end;assert(choices:GetArrayNum()<=64)
     local chosen=nil
