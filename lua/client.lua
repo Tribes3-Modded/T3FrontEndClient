@@ -371,6 +371,76 @@ local configure_draft_interior_lighting=(function()
   end
  end
 end)()
+local configure_force_field_colors=(function()
+ local class='BP_Deployed_ForceField_C'
+ local class_name='BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/ForceField/BP_Deployed_ForceField.'..class
+ local colors={team={.28,.89,.31},all={1,.4,0},enemy={.55,.55,.55},none={0,.55,.99}}
+ local current
+
+ local function same(a,b)
+  return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
+ end
+ local function matches_pose(gate,point,scale,yaw,height_factor)
+  -- Match the grouped host shield's transform, including the weakened height.
+  local anchor,half=gate.position_cm,gate.half_size_cm
+  local height=half[2]*height_factor
+  local z_scale=height/160
+  local root_z=anchor[3]-half[2]+height-143*z_scale
+  local yaw_delta=(yaw-gate.yaw_degrees+180)%360-180
+  return math.abs(yaw_delta)<=1 and math.abs(point.X-anchor[1])<=3
+      and math.abs(point.Y-anchor[2])<=3 and math.abs(point.Z-root_z)<=3
+      and math.abs(scale.X-1)<.02 and math.abs(scale.Y-half[1]/200)<.02
+      and math.abs(scale.Z-z_scale)<.02
+ end
+ local function color_actor(actor,world,gates,parameter)
+  if not valid(actor) or actor:HasAuthority() or not same(actor:GetWorld(),world)
+      or actor:GetClass():GetFullName()~=class_name or valid(actor:GetOwner())
+      or valid(actor:GetInstigator()) then return end
+  local point,scale=actor:K2_GetActorLocation(),actor:GetActorScale3D()
+  local rotation,team=actor:K2_GetActorRotation(),actor:GetTeamId()
+  if math.abs(rotation.Pitch)>1 or math.abs(rotation.Roll)>1 then return end
+  local matched
+  for _,gate in ipairs(gates) do
+   if gate.team==team and (matches_pose(gate,point,scale,rotation.Yaw,1)
+       or (gate.on_power_loss=='weaken' and matches_pose(gate,point,scale,rotation.Yaw,.5))) then
+    if matched then return end
+    matched=gate
+   end
+  end
+  local color=matched and colors[matched.passable]
+  if not color then return end
+  local mesh,material=actor.ForceFieldMesh,actor.CachedMID
+  if not valid(mesh) or not same(mesh:GetOwner(),actor) or not same(material,mesh:GetMaterial(0)) then return end
+  local previous=material:K2_GetVectorParameterValue(parameter)
+  if math.abs(previous.R-color[1])<.001 and math.abs(previous.G-color[2])<.001
+      and math.abs(previous.B-color[3])<.001 then return end
+  material:SetVectorParameterValue(parameter,{R=color[1],G=color[2],B=color[3],A=previous.A})
+ end
+
+ return function(gs)
+  local world=gs:GetWorld()
+  if not valid(world) then return end
+  if not current or not same(current.world,world) or not same(current.gs,gs) then
+   current={world=world,gs=gs}
+   local prefix=gs:GetFullName():match(' (/Game/.+:)PersistentLevel%.')
+   for _,descriptor in pairs(mapDefinitions) do
+    if descriptor.world==prefix and descriptor.force_fields then
+     if current.gates then current.gates=nil;break end
+     current.gates=descriptor.force_fields
+    end
+   end
+  end
+  if not current.gates then return end
+  local parameter=FName('Outline_Color')
+  for _,actor in ipairs(FindAllOf(class) or {}) do
+   local ok,why=pcall(color_actor,actor,world,current.gates,parameter)
+   if not ok and not current.reported then
+    current.reported=true
+    report('DRAFT_FORCE_FIELD_COLOR_UNAVAILABLE|'..tostring(why):sub(1,300))
+   end
+  end
+ end
+end)()
 local allowedMaps={}
 for name,row in pairs(mapDefinitions)do
  assert(name==row.name,"map_descriptor_identity_disagreement");allowedMaps[#allowedMaps+1]=row
@@ -4276,6 +4346,7 @@ local function client_tick(sys)
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)
+    configure_force_field_colors(gs)
     configure_water(gs,pc)
     if starterWeaponSkin and same_object(world,gs:GetWorld()) then starterWeaponSkin.observe_remote(world) end
     local ps=pc.PlayerState

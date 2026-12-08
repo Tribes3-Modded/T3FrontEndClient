@@ -10,7 +10,8 @@ SOURCE = Path(__file__).resolve().with_name('lua') / 'client.lua'
 class BaseLightingTests(unittest.TestCase):
     def test_draft_bakes_follow_independent_replicated_circuits(self):
         source = SOURCE.read_text(encoding='utf-8')
-        block = source.split('local configure_draft_interior_lighting=', 1)[1].split('local allowedMaps=', 1)[0]
+        factory = source.split('local configure_draft_interior_lighting=', 1)[1]
+        block = factory.split('\nend)()', 1)[0] + '\nend)()'
         lua = LuaRuntime()
         lua.execute('''
 local ident=0

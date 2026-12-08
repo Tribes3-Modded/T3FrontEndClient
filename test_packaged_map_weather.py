@@ -214,6 +214,116 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         self.assertEqual(data.radars_per_team, 1)
         self.assertEqual(data.turrets_per_team, 2)
 
+    def test_verified_force_field_layout_colors_only_matching_remote_fields(self):
+        world = f'{KATA.package}.{KATA.level}:'
+        adapter = self.add_adapter(f'''return {{editor_layout={{format=1,map_id={KATA.id!r},
+            package={KATA.package!r},world={world!r},layout={{
+                power_groups={{T2Group1={{mode='always'}}}}, powered_shields={{
+                    {{team=1,power_group='T2Group1',passable='team',position_cm={{0,0,0}},half_size_cm={{100,160}},yaw_degrees=0}},
+                    {{team=1,power_group='T2Group1',passable='all',position_cm={{200,0,0}},half_size_cm={{100,160}},yaw_degrees=0}},
+                    {{team=1,power_group='T2Group1',passable='enemy',position_cm={{400,0,0}},half_size_cm={{100,160}},yaw_degrees=0}},
+                    {{team=1,power_group='T2Group1',passable='none',position_cm={{600,0,0}},half_size_cm={{100,160}},yaw_degrees=180,on_power_loss='weaken'}},
+                    {{team=1,power_group='T2Group1',position_cm={{800,0,0}},half_size_cm={{100,160}},yaw_degrees=0}}
+                }}
+            }} }} }}''')
+        maps = self.catalog([adapter], public=True)
+        self.assertEqual(maps[KATA.id].force_fields[4].passable, 'none')
+        self.assertIsNone(maps[BLIZZARD.id].force_fields)
+        self.lua.globals().mapDefinitions = maps
+        self.lua.globals().fieldWorldPrefix = world
+        self.lua.execute('''
+            function valid(object) return object ~= nil end
+            function FName(value) return value end
+            function report(message) error(message) end
+            local function object()
+                return {GetAddress=function(self) return self end}
+            end
+            local world, other_world = object(), object()
+            gs = object()
+            function gs:GetWorld() return world end
+            function gs:GetFullName() return 'GameState ' .. fieldWorldPrefix .. 'PersistentLevel.State' end
+            function shield(x, z, rotation, height)
+                local actor, material, mesh = object(), object(), object()
+                actor.ForceFieldMesh, actor.CachedMID = mesh, material
+                function actor:GetClass()
+                    return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/ForceField/BP_Deployed_ForceField.BP_Deployed_ForceField_C' end}
+                end
+                function actor:GetWorld() return self.world or world end
+                function actor:HasAuthority() return self.authority end
+                function actor:GetOwner() return self.owner end
+                function actor:GetInstigator() return self.instigator end
+                function actor:GetTeamId() return self.team or 1 end
+                function actor:K2_GetActorLocation() return {X=x,Y=0,Z=z} end
+                function actor:K2_GetActorRotation() return {Pitch=0,Roll=0,Yaw=rotation} end
+                function actor:GetActorScale3D() return {X=1,Y=.5,Z=height} end
+                function mesh:GetOwner() return actor end
+                function mesh:GetMaterial(index) assert(index==0); return material end
+                material.color, material.writes = {R=.07,G=.08,B=.09,A=.75}, 0
+                function material:K2_GetVectorParameterValue(name) assert(name=='Outline_Color'); return self.color end
+                function material:SetVectorParameterValue(name, color)
+                    assert(name=='Outline_Color')
+                    self.writes, self.color = self.writes+1, color
+                end
+                return actor
+            end
+            actors = {shield(0,-143,0,1), shield(200,-143,0,1), shield(400,-143,0,1),
+                      shield(600,-151.5,-180,.5), shield(800,-143,0,1), shield(0,-143,0,1),
+                      shield(200,-143,0,1), shield(400,-143,0,1), shield(0,-143,90,1),
+                      shield(600,-143,180,1), shield(0,-143,0,1), shield(0,-143,0,1)}
+            actors[6].owner = object()
+            actors[7].world = other_world
+            actors[8].team = 2
+            actors[10].authority = true
+            actors[11].instigator = object()
+            actors[12].CachedMID = nil
+            function FindAllOf(class) assert(class=='BP_Deployed_ForceField_C'); return actors end
+        ''')
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = source.index('local configure_force_field_colors=') + len('local configure_force_field_colors=')
+        finish = source.index('\nlocal allowedMaps=', start)
+        color_fields = self.lua.execute('return ' + source[start:finish])
+        game_state = self.lua.globals().gs
+        color_fields(game_state)
+        color_fields(game_state)
+        actors = self.lua.globals().actors
+        expected = ((.28, .89, .31), (1, .4, 0), (.55, .55, .55), (0, .55, .99))
+        for index, rgb in enumerate(expected, 1):
+            material = actors[index].CachedMID
+            self.assertEqual((material.color.R, material.color.G, material.color.B), rgb)
+            self.assertEqual(material.color.A, .75)
+            self.assertEqual(material.writes, 1)
+        for index in range(5, 12):
+            self.assertEqual(actors[index].CachedMID.writes, 0)
+
+        self.lua.execute('''
+            actors[1].CachedMID.color.R = .07
+            fieldWorldPrefix = '/Game/Nonmatching.World:'
+        ''')
+        color_fields(game_state)
+        self.assertEqual(actors[1].CachedMID.writes, 2)
+        other_state = self.lua.eval('''{GetAddress=function(self) return self end,
+            GetFullName=gs.GetFullName,GetWorld=gs.GetWorld}''')
+        actors[1].CachedMID.color.R = .07
+        color_fields(other_state)
+        self.assertEqual(actors[1].CachedMID.writes, 2)
+
+    def test_unverified_or_legacy_force_field_layout_does_not_color_runtime_fields(self):
+        world = f'{KATA.package}.{KATA.level}:'
+        cases = ((world, '{}', "passable='all',"),
+                 (world, '{T2Group1={}}', ''),
+                 ('WrongWorld:', '{T2Group1={}}', "passable='all',"),
+                 (world, '{T2Group1={}}', "passable='invalid',"))
+        for index, (editor_world, group, access) in enumerate(cases):
+            with self.subTest(editor_world=editor_world, group=group, access=access):
+                self.run = self.root / f'field-layout-{index}'
+                self.run.mkdir()
+                adapter = self.add_adapter(f'''return {{editor_layout={{format=1,map_id={KATA.id!r},
+                  package={KATA.package!r},world={editor_world!r},layout={{
+                    power_groups={group}, powered_shields={{{{team=1,power_group='T2Group1',{access}
+                         position_cm={{0,0,0}},half_size_cm={{100,160}},yaw_degrees=0}}}}
+                  }} }} }}''')
+                self.assertIsNone(self.catalog([adapter])[KATA.id].force_fields)
+
     def test_author_named_map_uses_only_its_own_valid_turret_layout(self):
         name = 'DMW_Confusco_T2'
         map_definition = MapDefinition(name, 'Confusco', name, f'Arena_{name}_P')
