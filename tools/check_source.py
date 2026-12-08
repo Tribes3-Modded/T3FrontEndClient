@@ -1,5 +1,5 @@
 """Check the source inventory and paired protocol copies without starting a game."""
-import argparse,ast,hashlib,json,os,re
+import argparse,ast,hashlib,json,os,re,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 EXCLUDE={'.git','.venv','__pycache__','.test-tools','.pytest_cache'}
@@ -19,6 +19,7 @@ def verify_peer_pins(peer, local_pins):
     for name, expected in local_pins.items():
         if peer_pins[name] != expected:
             raise ValueError('Paired contract pin differs: ' + name)
+    return peer_contract
 
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--peer',type=Path);args=p.parse_args()
@@ -38,11 +39,22 @@ def main():
  contract=json.loads((ROOT/'shared-contracts.json').read_bytes())
  if contract['format']!=1:
   raise ValueError('Unsupported shared-contracts.json format.')
- if args.peer:verify_peer_pins(args.peer,contract['files'])
+ peer_contract=verify_peer_pins(args.peer,contract['files']) if args.peer else None
  for name,expected in contract['files'].items():
   if digest(ROOT/name)!=expected:
    raise ValueError('Update coordinated contract for changed file: '+name)
   if args.peer and digest(args.peer/name)!=expected:
    raise ValueError('Paired source differs: '+name)
+ runtime_pins=contract.get('map_runtime')
+ if peer_contract is not None and peer_contract.get('map_runtime')!=runtime_pins:
+  raise ValueError('Paired map runtime pins differ.')
+ if runtime_pins is not None:
+  sys.path.insert(0,str(ROOT))
+  from release_contract import map_runtime_payload
+  roots=(ROOT,args.peer) if args.peer else (ROOT,)
+  for root in roots:
+   map_runtime_payload(lambda name:(root/name).read_bytes(),runtime_pins,
+                       host=(root/'host'/'lua').is_dir())
+  print(f'{len(runtime_pins)} shared map runtime files verified.')
  print(f'{count} Python sources parsed; {len(contract["files"])} shared contracts verified; source artifact/credential checks passed.')
 if __name__=='__main__':main()

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from release_contract import release_file
+from release_contract import map_runtime_payload, release_file
 from linux_release import INSTALL_CHANNEL, INSTALL_RECORD
 from release_installs import decode_record, validate_manifest
 from tools.build_linux_starter_release import build, CLIENT_MANIFEST, digest, ENTRY, ROOT, sha, source_package
@@ -33,6 +33,9 @@ class LinuxStarterReleaseTest(unittest.TestCase):
             'Menu/TribesRecovered/Binaries/Win64/TribesRecovered.exe': b'Windows fullscreen menu',
             'Menu/TribesRecovered/Content/Paks/Phoenix-Shared-Armor-01_P.pak': b'Windows cooked armor',
         }
+        contract = json.loads((ROOT / 'shared-contracts.json').read_bytes())
+        self.map_runtime = map_runtime_payload(lambda name: (ROOT / name).read_bytes(), contract['map_runtime'])
+        files.update(self.map_runtime)
         manifest = {'files': [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)} for name, raw in files.items()]}
         with ZipFile(self.base, 'w') as archive:
             for name, raw in files.items():
@@ -54,6 +57,8 @@ class LinuxStarterReleaseTest(unittest.TestCase):
             self.assertIn(b'--ubuntu-native', archive.read(ENTRY))
             self.assertEqual(archive.read('bulk_asset_cache.py'), b'keep the Windows release gameplay fix')
             self.assertEqual(archive.read('lua/radar_border.png'), (ROOT / 'lua/radar_border.png').read_bytes())
+            for name, raw in self.map_runtime.items():
+                self.assertEqual(archive.read(name), raw)
             support = json.loads(archive.read('linux-support.json'))
             self.assertEqual(support['frontend_source_commit'], self.source)
             self.assertFalse(support['gameplay_qualified'])

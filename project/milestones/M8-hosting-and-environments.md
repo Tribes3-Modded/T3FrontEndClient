@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-07
+- Updated: 2026-12-08
 - Target: not set
 - Repos: client, backend
 
@@ -110,3 +110,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-07: Issue #220 requests gzip for GitHub release discovery and reports a truncated or corrupt response as a download failure so the local fallback can run. A clean Ubuntu install switched between the published Stable 2026.12.04.003 and Beta 2026.12.07.004 against the public feeds with the candidate modules, verifying all 36 changed Beta objects. Steam/Proton gameplay remains pending.
 - 2026-12-07: For #248, corrected the observed 32-pixel WSLg restore offset and clipped the backdrop emblem when its container briefly shrinks. Thirteen window and backdrop tests passed on Windows. The checksum-verified Linux Dev .006 package with the candidate changes overlaid restored the exact normal position, recovered from off-screen geometry, and passed maximize, relaunch and restore. PR, released Linux verification and Stable rollout remain pending.
 - 2026-12-07: PR #300 keeps the Blood Eagle emblem in the paired player profile payload to fit the existing signed updater's 1 MiB cap. The launcher uses its existing artwork lookup and the shipped image bytes are preserved.
+- 2026-12-08: Refs backend #218. Pin the seven shared map runtime files for the host and Starter release builders. Preserve earlier map fingerprints and keep the shared-contract peer check compatible with the runtime pin inventory.

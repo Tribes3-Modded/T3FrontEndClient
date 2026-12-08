@@ -215,8 +215,14 @@ else:
     def test_only_files_the_pipelines_replace_come_from_source(self):
         self.build()
         tree = self.top / 'out' / 'client'
-        # Retail map runtime and other builders' files stay as the base has them (map fingerprints keep matching).
-        self.assertEqual((tree / 'lua/snowblind_weather.lua').read_bytes(), b'-- retail map runtime')
+        # All seven fingerprint inputs now come from the paired release contract, not the inherited base.
+        pins = json.loads((bcr.ROOT / 'shared-contracts.json').read_bytes())['map_runtime']
+        manifest = json.loads((tree / 'package-manifest.json').read_bytes())
+        rows = {row['path']: row for row in manifest['files']}
+        self.assertEqual(len(pins), 7)
+        for name, expected in pins.items():
+            self.assertEqual(bcr.sha256((tree / name).read_bytes()), expected)
+            self.assertEqual(rows[name]['sha256'], expected)
         # build_direct.py's replacement: lib/dynamic_destination.py comes from the root module.
         self.assertEqual((tree / 'lib/dynamic_destination.py').read_bytes(),
                          (bcr.ROOT / 'dynamic_destination.py').read_bytes())
