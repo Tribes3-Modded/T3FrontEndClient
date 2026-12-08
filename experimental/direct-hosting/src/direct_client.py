@@ -820,13 +820,17 @@ class LocalHostSession:
 
         self.thread = threading.Thread(target=own, name='Local Play host')
         self.thread.start()
+        status_path = self.session/'status.json'
         try:
             deadline = time.monotonic()+900
             while time.monotonic() < deadline:
                 if self.stop_requested.wait(0.15):
                     raise CommunityError('The local host was stopped.')
-                status_path = self.session/'status.json'
-                status = read_json(status_path, 16384) if status_path.is_file() else {}
+                try:
+                    status = read_json(status_path, 16384)
+                except (FileNotFoundError, PermissionError):
+                    # On Windows the atomic status replacement can briefly deny a read.
+                    status = {}
                 if status.get('status') == 'failed':
                     raise CommunityError(status.get('message') or 'The local host could not start.')
                 if self.error is not None or not self.thread.is_alive():

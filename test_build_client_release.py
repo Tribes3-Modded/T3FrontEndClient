@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 import release_installs as ri
-from release_contract import read_release_file
+from release_contract import read_release_file, release_file
 from tools import build_client_release as bcr
 
 NATIVE = ['Torment', 'DangerousCrossing', 'Drydock', 'Katabatic', 'Wavemist', 'Hollow', 'Raindance', 'Moonrise']
@@ -68,6 +68,32 @@ class BuildClientRelease(unittest.TestCase):
     def build(self, output='out', **options):
         return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                          self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
+
+    def test_local_play_bundle_is_in_the_archive_and_signed_install_inventory(self):
+        self.base.write_bytes(base_zip({'python/python.exe': b'python', 'local-host/operator/old.py': b'# stale'}))
+        self.sha = bcr.file_sha256(self.base)
+        expected = {'RELEASE.json': release_file('test', '2026.11.30.001'),
+                    'shared-content.json': b'{"format":1,"paths":[]}',
+                    'host/package-manifest.json': b'{}', 'host/base-game-manifest.json': b'{}',
+                    'operator/direct_service.py': b'# new host', 'operator/local_play_service.py': b''}
+        path = self.top / 'local-play.zip'
+        bcr.write_zip(path, expected)
+        digest = bcr.file_sha256(path)
+        with self.assertRaisesRegex(bcr.ReleaseError, 'pinned SHA-256'):
+            self.build('bad', local_host=bcr.LocalHostBundle(path, '0' * 64, 'b' * 40))
+        self.build(local_host=bcr.LocalHostBundle(path, digest, 'b' * 40))
+        out = self.top / 'out'
+        record = json.loads((out / 'starter-install.json').read_bytes())
+        rows = ri.validate_manifest((out / 'client-manifest.json').read_bytes(), record)
+        self.assertEqual({row['path'] for row in rows if row['path'].startswith('local-host/')},
+                         {'local-host/' + name for name in expected})
+        with zipfile.ZipFile(out / bcr.ARCHIVE['test']) as starter:
+            for name, raw in expected.items():
+                self.assertEqual(starter.read('Client Files/local-host/' + name), raw)
+            info = json.loads(starter.read('Client Files/SOURCE-INFO.json'))
+        self.assertEqual(info['local_play'], {'backend_commit': 'b' * 40, 'bundle_sha256': digest})
+        self.build('without-new-host')
+        self.assertFalse((self.top / 'without-new-host/client/local-host').exists())
 
     def test_windows_dev_command_uses_the_pinned_github_menu_asset(self):
         output = self.top / 'out'
