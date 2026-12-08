@@ -42,6 +42,49 @@ class FakeLobby:
         return self.room
 
 
+class MutatorLobby(FakeLobby):
+    def __init__(self, *, capacity=24, **caps):
+        super().__init__()
+        self.capacity = capacity
+        self.caps = {'matchStartEnabled': True, 'matchRulesEnabled': True, 'matchLimitsEnabled': True,
+                     'fallDamageEnabled': True, 'privateLobbyAdmission': True,
+                     LOBBY_LOCK_RULES_ENABLED: True, 'waitForAllPlayersEnabled': True,
+                     'spectateEnabled': True, **caps}
+
+    def capabilities(self):
+        return self.caps
+
+    def create(self, name, *, locked=False, **_options):
+        self.calls.append(('create', name, locked))
+        self.room = {'code': 'ABC234', 'map': 'Drydock', 'phase': 'setup', 'playerId': 'one',
+                     'players': [{'id': 'one', 'name': name, 'team': None, 'leader': True}],
+                     'availableMaps': options(('Drydock',)),
+                     'locked': locked, 'allowSpectators': True, 'weather': None, 'weatherDefault': True,
+                     'boundary': None, 'boundaryDefault': None, 'waitForAllPlayers': False,
+                     'matchLimits': {'scoreLimit': None, 'matchMinutes': None},
+                     'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': False,
+                               'fallDamage': False}}
+        return self.room
+
+    def action(self, operation, **data):
+        if operation == 'rules':
+            self.calls.append((operation, data))
+            settings = data.get('preset', data)
+            old = self.room['rules']
+            rules = settings.get('rules', {key: settings[key] for key in settings.keys() & old.keys()})
+            if rules.get('botCount', old['botCount']) + len(self.room['players']) > self.capacity:
+                raise CommunityError(f'Players and bots must fit within the {self.capacity} match slots.')
+            rules_update = {**old, **rules}
+            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked')
+            self.room = {**self.room, 'rules': rules_update,
+                         **{key: settings[key] for key in fields if key in settings}}
+            return self.room
+        if operation == 'spectators':
+            self.calls.append((operation, data))
+            self.room = {**self.room, 'allowSpectators': data['allow']}
+            return self.room
+        return super().action(operation, **data)
+
 class FakeGame:
     def __init__(self): self.started=False;self.stopped=False
     def start(self, *, expected_map=None, expected_match_id=None): self.started=True;return 'starting'
@@ -1626,6 +1669,109 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
             app.close_worker.join(2)
+
+    def wait_for_mutator_response(self, app, predicate):
+        deadline = time.monotonic() + 4
+        while (app.controls_busy or not predicate()) and time.monotonic() < deadline:
+            app.root.update()
+            time.sleep(.01)
+        self.assertFalse(app.controls_busy)
+        self.assertTrue(predicate(), (app.status.get(), app.mutator_feedback.get(), app.lobby.calls[-5:]))
+
+    def new_mutator_starter(self, lobby):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        def close():
+            if not app.closing:
+                app.close()
+                app.close_worker.join(2)
+        self.addCleanup(close)
+        self.wait_for_mutator_response(app, lambda: app.capabilities_loaded)
+        app.name.set('One')
+        return app
+
+    def test_fullscreen_remembers_applies_and_resets_mutators_after_restart(self):
+        lobby = MutatorLobby()
+        first = self.new_mutator_starter(lobby)
+        first.create()
+        self.wait_for_mutator_response(first, lambda: first.room is not None)
+        preset = {'version': 1, 'rules': {'fallDamage': True, 'botCount': 2},
+                  'weather': False, 'matchLimits': {'scoreLimit': 8, 'matchMinutes': 20},
+                  'waitForAllPlayers': True}
+        first.call_action('rules', preset=preset)
+        self.wait_for_mutator_response(first, lambda: first.room.get('weather') is False)
+        first.call_action('rules', locked=True)
+        self.wait_for_mutator_response(first, lambda: first.room.get('locked') is True)
+        first.call_action('spectators', allow=False)
+        self.wait_for_mutator_response(first, lambda: first.room.get('allowSpectators') is False)
+        self.assertEqual(json.loads(first.lobby_rules_path.read_bytes()), preset)
+        first.close()
+        first.close_worker.join(2)
+
+        next_lobby = MutatorLobby()
+        restarted = self.new_mutator_starter(next_lobby)
+        self.assertTrue(restarted.lock_lobby.get())
+        restarted.create()
+        self.wait_for_mutator_response(restarted, lambda: restarted.room is not None)
+        self.assertEqual(restarted.room['rules']['botCount'], 2)
+        self.assertTrue(restarted.room['rules']['fallDamage'])
+        self.assertTrue(restarted.room['waitForAllPlayers'])
+        self.assertFalse(restarted.room['allowSpectators'])
+        self.assertFalse(restarted.room['weather'])
+        self.assertEqual(restarted.room['matchLimits'], {'scoreLimit': 8, 'matchMinutes': 20})
+
+        guest_room = {**restarted.room, 'code': 'XYZ234',
+                      'players': [{'id': 'one', 'name': 'One', 'team': None, 'leader': False}]}
+        restarted.render(guest_room)
+        self.assertEqual(json.loads(restarted.lobby_rules_path.read_bytes()), preset)
+        self.assertEqual(restarted.reset_mutators_button.cget('state'), 'disabled')
+
+        restarted.render(next_lobby.room)
+        restarted.reset_mutators_button.invoke()
+        self.wait_for_mutator_response(restarted, lambda: not restarted.lobby_rules_path.exists())
+        self.assertFalse(restarted.lobby_access_path.exists())
+        self.assertFalse(restarted.lock_lobby.get())
+        self.assertFalse(restarted.room['locked'])
+        self.assertTrue(restarted.room['allowSpectators'])
+        self.assertFalse(restarted.room['waitForAllPlayers'])
+        self.assertIsNone(restarted.room['weather'])
+        self.assertEqual(restarted.room['rules']['botCount'], 0)
+        self.assertFalse(restarted.room['rules']['fallDamage'])
+        self.assertEqual(restarted.room['matchLimits'], {'scoreLimit': None, 'matchMinutes': None})
+
+    def test_restore_drops_invalid_unsupported_and_over_capacity_rules(self):
+        lobby = MutatorLobby(capacity=2, fallDamageEnabled=False, matchLimitsEnabled=False,
+                             waitForAllPlayersEnabled=False)
+        app = self.new_mutator_starter(lobby)
+        saved = {'version': 1, 'unknown': True, 'matchLimits': {'scoreLimit': 8, 'matchMinutes': 20},
+                 'rules': {'futureRule': True, 'fallDamage': True, 'botCount': 6,
+                           'flagIndicators': True, 'retailCapturePoint': 'bad'},
+                 'weather': False, 'waitForAllPlayers': True}
+        app.lobby_rules_path.write_text(json.dumps(saved), encoding='utf-8')
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertFalse(app.room['weather'])
+        self.assertTrue(app.room['rules']['flagIndicators'])
+        self.assertEqual(app.room['rules']['botCount'], 0)
+        self.assertEqual(json.loads(app.lobby_rules_path.read_bytes()), saved)
+        calls = [data['preset'] for operation, data, *_ in lobby.calls
+                 if operation == 'rules' and 'preset' in data]
+        self.assertEqual(calls, [{'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}},
+                                 {'version': 1, 'weather': False, 'rules': {'flagIndicators': True}}])
+
+    def test_recovered_lobby_keeps_existing_rules_on_create(self):
+        lobby = MutatorLobby()
+        existing = lobby.create('One')
+        existing['weather'] = True
+        app = self.new_mutator_starter(lobby)
+        app.lobby_rules_path.write_text('{"version": 1, "weather": false}', encoding='utf-8')
+        with patch.object(lobby, 'create', return_value=existing):
+            app.create()
+            self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertTrue(app.room['weather'])
+        self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
 
     def test_quitting_starter_leaves_active_network_lobby(self):
         root = tk.Tk()

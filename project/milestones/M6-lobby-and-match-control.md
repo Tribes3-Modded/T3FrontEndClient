@@ -30,6 +30,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #148 Link Starter ranked PUG to Discord queue joins (paired with backend #183)
 - [ ] #46 Mutators (master): per-lobby match mutators and per-player HUD options
+- [ ] #243 Remember host lobby mutators between lobbies and Starter restarts
 - [ ] #47 Allow mouse buttons as keybinds for proximity voice chat
 - [ ] #49 Settings popout: full mirror of the retail T3 settings page, plus extra weapon inheritance sliders
 - [ ] #74 Weather on/off lobby mutator: client toggle hides fog, rain and snow
@@ -108,3 +109,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-08: Refs #288. The Play and in-lobby map pickers use checked listing names, source game and source version, with readable legacy labels for older catalogs. Keep selection by map ID across metadata refreshes and send that ID for create and change-map actions. Saved Starter drafts still carry the catalog label. Windows ran 141 tests with nine skips and Ubuntu ran 45 passing tests. Source contracts passed.
 - 2026-12-08: Refs #288. Verify lobby map recovery with the labels in the actual picker. Retain coverage of rapid choices, lost replies, and denied changes using stable map IDs.
 - 2026-12-08: Refs #309. Discard a lobby refresh when a cancellable Start response has already replaced the room snapshot. Keep Start disabled while its request still owns the match. The regression fixture used a delayed setup reply and confirmed a fresh readiness reply still enables Join.
+- 2026-12-08: Refs #243. Save confirmed leader edits per Starter profile, restore supported settings on a new lobby, and reset the active lobby and local preferences. The full-screen and Ubuntu Starter share the Desktop path. Local controls and recovery were exercised. Published Dev verification is pending.
