@@ -1,6 +1,7 @@
 """Separate direct-host Starter entry with local per-device credentials."""
 from collections import deque
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 import ctypes as C
 from ctypes import wintypes as W
 import hashlib
@@ -2805,7 +2806,108 @@ def preferred_regional_lobby(coordinator, *, proximity_settings=None):
     return coordinator, None
 
 
+class ClusterLobbyBrowser:
+    """Compose remote summaries with the standard Play browser on Windows and Linux."""
+    cluster_picker = None
+    local_live_matches = ()
+
+    def selected_remote_lobby(self):
+        selected = self.live_list.selection()
+        target = self.live_targets.get(selected[0]) if selected else None
+        return target if target and 'remote_host' in target else None
+
+    def refresh_live_matches(self, *, background=False):
+        if self.cluster_picker is not None and self.browsing_live_matches() and not self.closing:
+            self.cluster_picker.refresh_open_lobbies()
+        super().refresh_live_matches(background=background)
+
+    def render_live_matches(self, matches, *, ping=None):
+        self.local_live_matches = tuple(matches)
+        remote = self.cluster_picker.open_lobby_rows() if self.cluster_picker is not None else []
+        super().render_live_matches([*self.local_live_matches, *remote], ping=ping)
+
+    def refresh_remote_rows(self):
+        if not self.closing and self.browsing_live_matches():
+            self.render_live_matches(self.local_live_matches, ping=self.live_ping_ms)
+
+    def render_live_controls(self):
+        super().render_live_controls()
+        target = self.selected_remote_lobby()
+        if target is None:
+            return
+        picker = self.cluster_picker
+        available = picker is not None and picker.available() and not self.controls_busy
+        if not self.embedded and not self.live_join_row.winfo_manager():
+            self.live_join_row.pack(side='left', before=self.spectate_button)
+        self.live_join_button.configure(text='Join lobby' if target.get('setup') else 'Join match',
+                                        state='normal' if available and target.get('canJoin') else 'disabled')
+        self.live_team.configure(state='readonly' if available and target.get('canJoin')
+                                 and not target.get('setup') else 'disabled')
+        self.spectate_button.configure(state='normal' if available and target.get('canSpectate') else 'disabled')
+
+    def join_live_selected(self):
+        target = self.selected_remote_lobby()
+        if target is None:
+            return super().join_live_selected()
+        if self.live_join_button.cget('state') == 'normal':
+            team = ('auto', 'blue', 'red')[max(0, self.live_team.current())]
+            self.cluster_picker.connect_to_open_lobby(target, 'join', team)
+
+    def spectate_selected(self):
+        target = self.selected_remote_lobby()
+        if target is None:
+            return super().spectate_selected()
+        if self.spectate_button.cget('state') == 'normal':
+            self.cluster_picker.connect_to_open_lobby(target, 'spectate', 'auto')
+
+    def resume_open_lobby_action(self, action):
+        if self.busy:
+            self.schedule_ui(50, self.resume_open_lobby_action, action)
+            return
+        if not self.capabilities_loaded or not self.cluster_picker.available():
+            self.live_status.set('The destination could not open this lobby.')
+            return
+        from code_sets import describe, running_release, server_release
+        mismatch = describe(running_release(ROOT), server_release(self.caps))
+        if mismatch:
+            self.live_status.set(mismatch + ' Switch to that release and try the lobby again.')
+            return
+        verb, lobby_id, setup, team = action
+        if verb == 'join' and not setup and not self.caps.get('gameClientReady'):
+            self.live_status.set('The destination is still preparing its game client. Try joining again shortly.')
+            return
+
+        def ready(target):
+            if target is None:
+                self.live_status.set('That lobby changed or is no longer open.')
+            elif not self.cluster_picker.available():
+                self.live_status.set('Leave your current lobby, game, or queue before joining another.')
+            elif verb == 'join':
+                self.join_live_target(target, team)
+            else:
+                self.spectate_live_target(target)
+
+        self.run_async(lambda: check_open_lobby(self.lobby, verb, lobby_id, setup), ready)
+
+
+def check_open_lobby(client, verb, lobby_id, setup):
+    permitted = 'canJoin' if verb == 'join' else 'canSpectate'
+    return next((row for row in client.live_matches(open_only=True)
+                 if row['id'] == lobby_id and bool(row.get('setup')) == setup and row.get(permitted)), None)
+
+
+@dataclass
+class OpenLobbySnapshot:
+    endpoint: dict
+    refresh_at: float
+    connection: dict | None
+    matches: list
+    ping: int | None
+
+
 class RegionalServerPicker:
+    open_lobby_channel = None
+
     def __init__(self, desktop, coordinator, selected, on_switch, *, profile=None):
         import tkinter as tk
         from tkinter import ttk
@@ -2817,6 +2919,10 @@ class RegionalServerPicker:
         self.choices, self.loading = [], False
         self.directory_rows = None
         self.rejected_hosts = set()
+        self.open_lobby_cache = {}
+        self.open_lobby_queries = set()
+        self.switch_action = None
+        desktop.cluster_picker = self
         desktop.server_display.pack_forget()
         row = desktop.server_picker_slot
         label = desktop.label(row, 'Server', 11, True, bg=PANEL)
@@ -2909,6 +3015,9 @@ class RegionalServerPicker:
             label = choices[indices[current]][1]
         self.desktop.set_live_server(label)
         self.update_selection_status()
+        if self.open_lobby_channel is not None:
+            self.refresh_open_lobbies()
+            self.desktop.refresh_remote_rows()
 
     def update_selection_status(self):
         index = self.menu.current()
@@ -2948,10 +3057,86 @@ class RegionalServerPicker:
             def finished():
                 self.loading = False
                 if rows is not None:
+                    self.open_lobby_channel = release['channel'] if release is not None else None
                     self.render(rows)
                 self.show_notice(notice)
             self.desktop.access_messages.put(finished)
         threading.Thread(target=worker, daemon=True).start()
+
+    def open_lobby_endpoints(self):
+        if self.open_lobby_channel is None:
+            return {}
+        lobby = self.desktop.lobby
+        seen = {(lobby.hostname.lower(), lobby.port)}
+        targets = {}
+        for host_id, label, endpoint in self.choices:
+            if host_id == self.connected_id or endpoint is None:
+                continue
+            address = endpoint['hostname'].lower(), endpoint['https_port']
+            if address not in seen:
+                seen.add(address)
+                targets[host_id] = (label, endpoint)
+        return targets
+
+    def open_lobby_rows(self):
+        rows = []
+        for host_id, (label, endpoint) in self.open_lobby_endpoints().items():
+            data = self.open_lobby_cache.get(host_id)
+            if data is not None and data.endpoint == endpoint:
+                rows.extend(dict(match, browser_key=f'{host_id}/{match["id"]}', remote_endpoint=endpoint,
+                                 remote_host=host_id, remote_label=label, remote_ping=data.ping)
+                            for match in data.matches)
+        return rows
+
+    def refresh_open_lobbies(self):
+        if self.desktop.closing:
+            return
+        targets = self.open_lobby_endpoints()
+        for stale in self.open_lobby_cache.keys() - targets.keys():
+            self.open_lobby_cache.pop(stale)
+        now = time.monotonic()
+        for host_id, (_, endpoint) in targets.items():
+            if len(self.open_lobby_queries) >= 4:
+                break
+            if host_id in self.open_lobby_queries:
+                continue
+            cached = self.open_lobby_cache.get(host_id)
+            if cached is not None and cached.endpoint != endpoint:
+                cached = None
+            if cached is not None and cached.refresh_at > now:
+                continue
+            connection = cached.connection if cached is not None else None
+            self.open_lobby_queries.add(host_id)
+            threading.Thread(target=self.fetch_open_lobbies,
+                             args=(host_id, endpoint, connection, self.open_lobby_channel), daemon=True).start()
+
+    def fetch_open_lobbies(self, host_id, endpoint, connection, channel):
+        from code_sets import server_release
+        from group_connect import connect_listed, player_seed
+
+        matches, ping, delay = [], None, 30
+        try:
+            if connection is None:
+                connection = connect_listed(endpoint, player_seed(self.profile), ssl_context=self.coordinator.context)
+            with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as client:
+                announced = server_release(client.capabilities())
+                if announced is None or announced['channel'] == channel:
+                    matches = client.live_matches(open_only=True)
+                    ping = client.lobby_ping_ms()
+                    delay = 12
+        except (OSError, ValueError, CommunityError) as error:
+            if str(error) == 'Invitation is invalid or revoked.':
+                connection = None
+
+        def finished():
+            self.open_lobby_queries.discard(host_id)
+            current = self.open_lobby_endpoints().get(host_id)
+            if self.desktop.closing or current is None or current[1] != endpoint or channel != self.open_lobby_channel:
+                return
+            self.open_lobby_cache[host_id] = OpenLobbySnapshot(endpoint, time.monotonic() + delay, connection, matches, ping)
+            self.desktop.refresh_remote_rows()
+
+        self.desktop.access_messages.put(finished)
 
     def available(self):
         desktop = self.desktop
@@ -2968,22 +3153,39 @@ class RegionalServerPicker:
         index = self.menu.current()
         if not 0 <= index < len(self.choices):
             return
-        ident, label, endpoint = self.choices[index]
+        self.connect_choice(*self.choices[index])
+
+    def connect_to_open_lobby(self, target, verb, team):
+        host_id = target['remote_host']
+        match = self.open_lobby_endpoints().get(host_id)
+        if match is None or match[1] != target['remote_endpoint']:
+            self.show_notice('This host changed. Refresh the lobby list and try again.')
+            return
+        action = (verb, target['id'], bool(target.get('setup')), team)
+        self.connect_choice(host_id, *match, action=action)
+
+    def connect_choice(self, ident, label, endpoint, *, action=None):
         if ident == self.connected_id:
             return
         if not self.available():
             self.show_notice('Leave your lobby, game, or ranked queue before switching servers.')
             return
-        if self.desktop.busy:
+        if self.desktop.busy and (action is None or not self.desktop.background_busy):
             self.show_notice('Wait for the current operation to finish.')
             return
         if ident is not None and endpoint is None:
             self.show_notice('Refresh the server list before connecting.')
             return
 
+        cached = self.open_lobby_cache.get(ident) if action is not None else None
+        open_connection = cached.connection if cached is not None and cached.endpoint == endpoint else None
+        channel = self.open_lobby_channel
+
         def work():
             try:
-                if ident is None or (endpoint['hostname'].lower(), endpoint['https_port']) == (
+                if open_connection is not None:
+                    connection = open_connection
+                elif ident is None or (endpoint['hostname'].lower(), endpoint['https_port']) == (
                         self.coordinator.hostname, self.coordinator.port):
                     connection = self.coordinator.connection
                 else:
@@ -2993,9 +3195,18 @@ class RegionalServerPicker:
                         connection = group_connect.connect_listed(
                             endpoint, group_connect.player_seed(self.profile), ssl_context=self.coordinator.context)
                     except CommunityError:
+                        if action is not None:
+                            raise
                         connection = connect_regional(self.coordinator, ident, endpoint)
                 with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as candidate:
                     caps = candidate.capabilities()
+                    if action is not None:
+                        from code_sets import server_release
+                        announced = server_release(caps)
+                        if announced is not None and announced['channel'] != channel:
+                            raise CommunityError('That server moved to a different release channel.')
+                        if check_open_lobby(candidate, *action[:3]) is None:
+                            raise CommunityError('That lobby changed or is no longer open.')
                 return connection, caps, ''
             except (OSError, ValueError, CommunityError) as exc:
                 return None, None, str(exc)
@@ -3011,6 +3222,7 @@ class RegionalServerPicker:
                 self.show_notice('This host is no longer enrolled.')
             elif self.available():
                 self.switch_capabilities = caps
+                self.switch_action = action
                 self.on_switch(connection, (ident, label) if ident else None)
             else:
                 self.show_notice('Leave your lobby, game, or ranked queue before switching servers.')
@@ -3595,7 +3807,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
         if window is not None:
             window.destroy()
         return
-    class DirectDesktop(Desktop):
+    class DirectDesktop(ClusterLobbyBrowser, Desktop):
         public_panel = None
         pug_panel = None
         armor_panel = None
@@ -3906,6 +4118,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 nonlocal next_server
                 next_server = (connection, server)
                 window_state['capabilities'] = picker.switch_capabilities
+                window_state['open_lobby_action'] = picker.switch_action
                 gui.close(keep_window=True)
 
             picker = RegionalServerPicker(gui, coordinator, selected[1] if selected else None, switch)
@@ -3925,6 +4138,9 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 gui.schedule_ui(None, gui.offer_windows_retail_import, workspace)
             gui.schedule_ui(None, gui.follow_launch_channel)
             gui.schedule_ui(1500, gui.offer_desktop_shortcut)
+        action = window_state.pop('open_lobby_action', None)
+        if action is not None:
+            gui.schedule_ui(None, gui.resume_open_lobby_action, action)
         window.mainloop()
         if next_server is not None:
             gui.close_worker.join()

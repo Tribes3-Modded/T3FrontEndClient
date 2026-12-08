@@ -409,7 +409,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     if versioned:
         import linux_release
 
-    class UbuntuDesktop(Desktop):
+    class UbuntuDesktop(direct_client.ClusterLobbyBrowser, Desktop):
         public_panel = None
         armor_panel = None
         pug_panel = None
@@ -750,6 +750,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             nonlocal next_server
             next_server = connection, server
             window_state['capabilities'] = picker.switch_capabilities
+            window_state['open_lobby_action'] = picker.switch_action
             app.close(keep_window=True)
         picker = direct_client.RegionalServerPicker(app, coordinator, selected, switch, profile=state)
         if browser:
@@ -759,6 +760,9 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     if on_ready is not None:
         window.update_idletasks()
         on_ready()
+    action = window_state.pop('open_lobby_action', None)
+    if action is not None:
+        app.schedule_ui(None, app.resume_open_lobby_action, action)
     window.mainloop()
     if getattr(app, 'close_worker', None):
         app.close_worker.join()

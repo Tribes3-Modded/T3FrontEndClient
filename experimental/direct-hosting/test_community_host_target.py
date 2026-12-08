@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
 from community_transport import CommunityError
 from direct_client import (CLAN_WARS_COORDINATOR, CLAN_WARS_DEFAULT_SERVER, DirectClient, ENROLL_ROUTE,
-                           RegionalServerPicker, connect_regional, main, preferred_regional_lobby, regional_server_rows)
+                           ClusterLobbyBrowser, OpenLobbySnapshot, RegionalServerPicker, connect_regional, main,
+                           preferred_regional_lobby, regional_server_rows)
 
 
 class CommunityHostTargetTests(unittest.TestCase):
@@ -313,6 +314,156 @@ class CommunityHostTargetTests(unittest.TestCase):
             target.assert_called_once_with(selected, ssl_context=self.client.context)
             target.return_value.capabilities.assert_called_once()
         picker.on_switch.assert_called_once_with(selected, ('a'*64, 'Atlanta'))
+
+    def cluster_picker(self):
+        picker = RegionalServerPicker.__new__(RegionalServerPicker)
+        picker.desktop = SimpleNamespace(lobby=self.client, closing=False, room=None, watch_id=None,
+                                         game_status='idle', busy=False, background_busy=False)
+        picker.desktop.run_async = lambda work, done: (done(work()), True)[1]
+        picker.coordinator = self.client
+        picker.connected_id = 'local'
+        picker.open_lobby_channel = 'test'
+        picker.status, picker.on_switch = Mock(), Mock()
+        return picker
+
+    def test_cross_server_rows_are_keyed_by_host_and_preserve_region(self):
+        picker = self.cluster_picker()
+        origin = self.client.connection
+        east = dict(origin, hostname='east.example.com')
+        west = dict(origin, hostname='west.example.com')
+        lobby = {'id': 'a' * 32, 'setup': True, 'canJoin': True}
+        picker.choices = [('local', 'Here', origin), ('east', 'East (US East)', east),
+                          ('west', 'West (US West)', west), ('duplicate', 'Duplicate', east)]
+        picker.open_lobby_cache = {'east': OpenLobbySnapshot(east, 0, east, [lobby], 19),
+                                   'west': OpenLobbySnapshot(west, 0, west, [lobby], 85)}
+        rows = picker.open_lobby_rows()
+        self.assertEqual([row['browser_key'] for row in rows], ['east/' + lobby['id'], 'west/' + lobby['id']])
+        self.assertEqual([row['remote_label'] for row in rows], ['East (US East)', 'West (US West)'])
+        self.assertEqual([row['remote_ping'] for row in rows], [19, 85])
+        self.assertEqual([row['id'] for row in rows], [lobby['id'], lobby['id']])
+
+        picker.choices[2] = ('west', 'West (US West)', dict(west, public_address='1.0.0.1'))
+        self.assertEqual([row['remote_host'] for row in picker.open_lobby_rows()], ['east'])
+        picker.open_lobby_channel = None
+        self.assertEqual(picker.open_lobby_rows(), [])
+
+    def test_cluster_poll_omits_a_host_announcing_a_different_release_channel(self):
+        import queue
+        from release_contract import RELEASE_CAPABILITY
+
+        picker = self.cluster_picker()
+        endpoint = dict(self.client.connection, hostname='west.example.com')
+        picker.choices = [('west', 'West (US West)', endpoint)]
+        picker.open_lobby_cache = {}
+        picker.open_lobby_queries = {'west'}
+        picker.desktop.access_messages = queue.SimpleQueue()
+        picker.desktop.refresh_remote_rows = Mock()
+        with patch('direct_client.DirectClient') as connect:
+            connect.return_value.capabilities.return_value = {
+                RELEASE_CAPABILITY: {'channel': 'stable', 'version': '2026.12.04.003',
+                                     'client': 'v2026.12.04.003'}
+            }
+            picker.fetch_open_lobbies('west', endpoint, endpoint, 'test')
+            connect.return_value.live_matches.assert_not_called()
+        picker.desktop.access_messages.get_nowait()()
+        self.assertEqual(picker.open_lobby_rows(), [])
+        self.assertEqual(picker.open_lobby_queries, set())
+
+    def test_remote_lobby_row_checks_destination_and_never_falls_back_to_coordinator(self):
+        picker = self.cluster_picker()
+        endpoint = dict(self.client.connection, hostname='west.example.com')
+        credentials = dict(endpoint, access_token='b' * 43)
+        lobby = {'id': 'a' * 32, 'setup': True, 'canJoin': True, 'canSpectate': False}
+        row = dict(lobby, remote_host='west', remote_endpoint=endpoint)
+        picker.choices = [('west', 'West (US West)', endpoint)]
+        picker.open_lobby_cache = {'west': OpenLobbySnapshot(endpoint, 0, credentials, [lobby], 85)}
+
+        with patch('direct_client.DirectClient') as connect, patch('direct_client.connect_regional') as legacy:
+            connect.return_value.capabilities.return_value = {}
+            connect.return_value.live_matches.return_value = []
+            picker.connect_to_open_lobby(row, 'join', 'blue')
+            picker.on_switch.assert_not_called()
+            connect.return_value.live_matches.return_value = [lobby]
+            picker.connect_to_open_lobby(row, 'join', 'blue')
+            connect.assert_called_with(credentials, ssl_context=self.client.context)
+            connect.return_value.live_matches.assert_called_with(open_only=True)
+            legacy.assert_not_called()
+        picker.on_switch.assert_called_once_with(credentials, ('west', 'West (US West)'))
+        self.assertEqual(picker.switch_action, ('join', lobby['id'], True, 'blue'))
+        picker.choices = [('west', 'West (US West)', dict(endpoint, public_address='1.0.0.1'))]
+        picker.connect_to_open_lobby(row, 'join', 'blue')
+        self.assertEqual(picker.on_switch.call_count, 1)
+
+    def test_play_preserves_both_rows_with_the_same_match_id_and_dispatches_remote_click(self):
+        import tkinter as tk
+        from tempfile import TemporaryDirectory
+        from desktop_launcher import Desktop
+        from test_desktop_launcher import FakeGame, FakeLobby
+
+        class Browser(ClusterLobbyBrowser, Desktop):
+            pass
+
+        with TemporaryDirectory() as profile, patch('desktop_launcher.local_directory', return_value=Path(profile)):
+            root = tk.Tk()
+            root.withdraw()
+            app = Browser(root, FakeLobby(), lambda _: FakeGame())
+            try:
+                app.caps = {'privateLobbyAdmission': True, 'gameClientReady': True}
+                app.set_live_server('Local (US East)')
+                remote = dict(id='a' * 32, label='High Octane', playerCount=2, playerCapacity=24,
+                              setup=True, canJoin=True, canSpectate=False, remote_host='west',
+                              remote_label='West (US West)', remote_ping=85, browser_key='west/' + 'a' * 32)
+                local = {name: remote[name] for name in ('id', 'label', 'playerCount', 'playerCapacity',
+                                                         'setup', 'canJoin', 'canSpectate')}
+                app.cluster_picker = Mock()
+                app.cluster_picker.open_lobby_rows.return_value = [remote]
+                app.cluster_picker.available.return_value = True
+                app.busy = False
+                app.render_live_matches([local], ping=22)
+                self.assertEqual(app.live_list.get_children(), (local['id'], remote['browser_key']))
+                self.assertEqual(app.live_list.set(local['id'], 'server'), 'Local (US East)')
+                self.assertEqual(app.live_list.set(remote['browser_key'], 'server'), 'West (US West)')
+                self.assertEqual(app.live_list.set(local['id'], 'ping'), '22 ms')
+                self.assertEqual(app.live_list.set(remote['browser_key'], 'ping'), '85 ms')
+                app.live_list.selection_set(remote['browser_key'])
+                app.render_live_controls()
+                self.assertEqual(app.live_join_button.cget('text'), 'Join lobby')
+                app.join_live_selected()
+                app.cluster_picker.connect_to_open_lobby.assert_called_once_with(remote, 'join', 'auto')
+                app.render_live_matches([local], ping=25)
+                self.assertEqual(app.live_list.selection(), (remote['browser_key'],))
+                self.assertEqual(app.live_list.set(remote['browser_key'], 'ping'), '85 ms')
+            finally:
+                app.close()
+                app.close_worker.join(3)
+
+    def test_remote_setup_join_uses_the_destination_client_after_window_switch(self):
+        browser = ClusterLobbyBrowser()
+        lobby_id = 'a' * 32
+        remote = {'id': lobby_id, 'setup': True, 'canJoin': True}
+        browser.lobby = Mock()
+        browser.lobby.live_matches.return_value = [remote]
+        browser.cluster_picker = Mock()
+        browser.cluster_picker.available.return_value = True
+        browser.caps = {}
+        browser.capabilities_loaded = True
+        browser.busy = True
+        browser.schedule_ui = Mock()
+        browser.run_async = lambda work, ready: (ready(work()), True)[1]
+        browser.join_live_target = Mock()
+        browser.live_status = Mock()
+        action = ('join', lobby_id, True, 'auto')
+        browser.resume_open_lobby_action(action)
+        browser.schedule_ui.assert_called_once_with(50, browser.resume_open_lobby_action, action)
+        browser.lobby.live_matches.assert_not_called()
+        browser.busy = False
+        with patch('code_sets.running_release', return_value=None):
+            browser.resume_open_lobby_action(action)
+            browser.join_live_target.assert_called_once_with(remote, 'auto')
+            browser.lobby.live_matches.return_value = []
+            browser.resume_open_lobby_action(action)
+            self.assertEqual(browser.join_live_target.call_count, 1)
+            browser.live_status.set.assert_called_once_with('That lobby changed or is no longer open.')
 
     def test_windows_keeps_window_state_when_switching_server(self):
         primary = self.client.connection
