@@ -167,6 +167,28 @@ class Columns(unittest.TestCase):
         self.assertEqual(map_details.map_columns(self.ROW),
                          {'name': 'TWL Katabatic', 'game': 'T2', 'source_version': '', 'version': 'b' * 8})
 
+
+    def test_picker_uses_listing_fields_and_keeps_split_editions_selectable(self):
+        labels = {'DraftT2026': 'ArxNovena TA v014', 'DraftT2027': 'ArxNovena (TA)',
+                  'Beggar2026': "Beggar's Run TWL (T2 2026)", 'Drydock': 'Drydock',
+                  'HighOctane2026': 'High Octane (2026)', 'NewMap': 'New Map'}
+        listing = {'name': 'Arx Novena', 'game': 'TA', 'source_version': '2016'}
+        caps = {'mapListingVersion': 1, 'mapListing': {
+            'draftt2026': listing, 'DraftT2027': dict(listing, name='arx novena'),
+            'HighOctane2026': {'game': 'T2'},
+        }}
+        self.assertEqual(map_details.picker_labels(labels, caps), {
+            'DraftT2026': 'Arx Novena (DraftT2026) : TA : 2016',
+            'DraftT2027': 'arx novena (DraftT2027) : TA : 2016',
+            'Beggar2026': "Beggar's Run TWL : T2 : 2026",
+            'Drydock': 'Drydock : T3 : Retail',
+            'HighOctane2026': 'High Octane : T2 : 2026',
+            'NewMap': 'New Map : — : —',
+        })
+        fallback = map_details.picker_labels(labels, dict(caps, mapListingVersion=2))
+        self.assertEqual(fallback['DraftT2026'], 'Arx Novena : TA : v014')
+        self.assertEqual(fallback['Drydock'], 'Drydock : T3 : Retail')
+
     def test_search_finds_the_friendly_name_and_the_raw_id(self):
         columns = map_details.map_columns(self.ROW, {'name': 'Katabatic'})
         for query in ('kata', 'DMW_TWL', '', '  KATABATIC '):
