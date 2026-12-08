@@ -23,7 +23,8 @@ from bulk_asset_cache import DISK_RESERVE_BYTES
 from client_preparation import _try_lock
 from community_transport import CommunityError, PinnedHTTPSConnection
 from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE, MANIFEST_ROUTE, MAX_MANIFEST, SHA, VERSION,
-                               MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, OBJECTIVES_HEADER,
+                               MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, MAP_FILE_CHANGED, MAP_FILE_CHANGED_MESSAGE,
+                               OBJECTIVES_HEADER,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED, SESSION_VERSION,
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
                                minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
@@ -37,6 +38,7 @@ except ImportError:  # A Starter self-update can't deliver new files to older St
 
 
 NOT_MODIFIED = object()
+HOST_DOWNLOAD_WAIT = 'Waiting for a map download slot…'
 MAP_CACHE_LIMIT = 16 * 1024**3
 MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
 DOWNLOAD_WORKERS = 6  # map files fetched at once from the store or the host (T3BackEndServer#277)
@@ -651,13 +653,16 @@ class MapSync:
         sha, length = row['sha256'], row['bytes']
         if self._store_download(row, output, check):
             return
-        for attempt in range(HOST_BUSY_RETRIES + 1):
+        attempts = 0
+        progress = self.progress
+        while True:
             check()
             with closing(self._connection()) as connection:
                 connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
                 with connection.getresponse() as response:
-                    # 503 is a busy host; 429 is its per-player request limit
-                    # (T3BackEndServer#171). Both clear on their own, so wait.
+                    if response.status == 503 and self._host_file_changed(response):
+                        raise CommunityError(MAP_FILE_CHANGED_MESSAGE)
+                    # A busy host or a per-player request limit can clear on its own.
                     if response.status not in BUSY_STATUSES:
                         if (response.status != 200 or response.getheader('Content-Type') != 'application/octet-stream'
                                 or response.getheader('Content-Encoding') != 'gzip'):
@@ -667,12 +672,31 @@ class MapSync:
                     delay = retry_after(response.getheader('Retry-After'))
             # Each wait must lead to another request, including the wait that
             # reaches the host's 60-second request window when it asks for 2s.
-            if attempt == HOST_BUSY_RETRIES:
+            current = self.progress
+            if progress is not None and current is not None and current[1] == progress[1] and current[0] > progress[0]:
+                progress, attempts = current, 0
+            if attempts == HOST_BUSY_RETRIES:
                 break
             if delay is None:
-                delay = min(6, 1 + attempt) + (uuid.uuid4().int % 1000) / 1000
+                delay = min(6, 1 + attempts) + (uuid.uuid4().int % 1000) / 1000
+            self.status = HOST_DOWNLOAD_WAIT
+            attempts += 1
             self.cancelled.wait(delay)
         raise CommunityError('The map download server is busy. Try joining again.')
+
+    @staticmethod
+    def _host_file_changed(response):
+        if response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
+            return False
+        raw = response.read(4097)
+        if len(raw) > 4096:
+            return False
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            return False
+        return isinstance(data, dict) and (data.get('code') == MAP_FILE_CHANGED
+                                           or data.get('error') == MAP_FILE_CHANGED_MESSAGE)
 
     def _write_verified(self, response, output, sha, length, *, check=None):
         with gzip.GzipFile(fileobj=response) as incoming:
@@ -1133,7 +1157,10 @@ class MapSync:
                     state['remaining'] -= row['bytes']
                 state['done'] += 1
                 done = state['done']
-            self.progress = (done, total)
+                self.progress = (done, total)
+                if self.status == HOST_DOWNLOAD_WAIT:
+                    self.status = (f'Syncing map files ({done:,}/{total:,})…' if session
+                                   else f'Downloading map updates ({done:,}/{total:,} files)...')
 
         self.progress = (0, total)
         failure = None

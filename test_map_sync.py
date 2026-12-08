@@ -55,10 +55,12 @@ class MapSyncTest(unittest.TestCase):
         response.begin()
         return Mock(getresponse=Mock(return_value=response))
 
-    def file_connection(self, status, *, body=b'', retry_after=None):
+    def file_connection(self, status, *, body=b'', retry_after=None, content_type=None):
         headers = [f'HTTP/1.1 {status} X', f'Content-Length: {len(body)}']
         if status == 200:
             headers += ['Content-Type: application/octet-stream', 'Content-Encoding: gzip']
+        if content_type is not None:
+            headers.append(f'Content-Type: {content_type}')
         if retry_after is not None:
             headers.append(f'Retry-After: {retry_after}')
         wire = ('\r\n'.join(headers) + '\r\n\r\n').encode('ascii') + body
@@ -423,6 +425,48 @@ class MapSyncTest(unittest.TestCase):
             self.sync._download(row(ASSET, payload), output)
         self.assertEqual(requested_at, list(range(0, 61, 2)))
         self.assertEqual(output.read_bytes(), payload)
+
+    def test_a_changed_host_file_stops_immediately_on_old_and_new_hosts(self):
+        errors = (
+            {'error': 'File was replaced.', 'code': 'map_file_changed'},
+            {'error': 'Map file changed. Ask the server operator to restart map distribution.'},
+        )
+        for error in errors:
+            with self.subTest(error=error):
+                output = self.root / 'changed.asset'
+                response = self.file_connection(503, body=encode(error), retry_after=2,
+                                                content_type='application/json; charset=utf-8')
+                with (patch.object(self.sync, 'lobby', Mock()),
+                      patch.object(self.sync, '_connection', return_value=response) as connect,
+                      patch.object(map_sync, 'HOST_BUSY_RETRIES', 0),
+                      patch.object(self.sync.cancelled, 'wait') as wait,
+                      self.assertRaisesRegex(Exception, 'Map file changed')):
+                    self.sync._download(row(ASSET, b'x'), output)
+                connect.assert_called_once()
+                wait.assert_not_called()
+                self.assertFalse(output.exists())
+
+    def test_busy_wait_budget_renews_only_after_another_file_completes(self):
+        payload = b'file'
+        target = self.root / 'unblocked.asset'
+        self.sync.progress = (0, 3)
+        responses = [self.file_connection(503, retry_after=1) for _ in range(3)]
+        responses.append(self.file_connection(200, body=gzip.compress(payload)))
+        waits = []
+
+        def wait(seconds):
+            waits.append((seconds, self.sync.status))
+            if len(waits) == 1:
+                self.sync.progress = (1, 3)
+
+        with (patch.object(map_sync, 'HOST_BUSY_RETRIES', 2),
+              patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=responses),
+              patch.object(self.sync.cancelled, 'wait', side_effect=wait)):
+            self.sync._download(row(ASSET, payload), target)
+        self.assertEqual([seconds for seconds, _ in waits], [1, 1, 1])
+        self.assertTrue(all('Waiting for a map download slot' in status for _, status in waits))
+        self.assertEqual(target.read_bytes(), payload)
 
     def test_missing_file_still_fails_without_retrying(self):
         with (patch.object(self.sync, 'lobby', Mock()),
