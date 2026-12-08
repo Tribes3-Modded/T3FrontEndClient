@@ -29,6 +29,7 @@ class LinuxStarterReleaseTest(unittest.TestCase):
             'desktop_launcher.py': b'# Older Windows lobby UI',
             'release_channel.py': b'# Older Windows channel detector',
             'release_installs.py': b'# Older Windows installer without install_into',
+            'lua/radar_border.png': (ROOT / 'lua/radar_border.png').read_bytes(),
             'Menu/TribesRecovered/Binaries/Win64/TribesRecovered.exe': b'Windows fullscreen menu',
             'Menu/TribesRecovered/Content/Paks/Phoenix-Shared-Armor-01_P.pak': b'Windows cooked armor',
         }
@@ -52,6 +53,7 @@ class LinuxStarterReleaseTest(unittest.TestCase):
             self.assertFalse(any(name.startswith('Menu/') for name in archive.namelist()))
             self.assertIn(b'--ubuntu-native', archive.read(ENTRY))
             self.assertEqual(archive.read('bulk_asset_cache.py'), b'keep the Windows release gameplay fix')
+            self.assertEqual(archive.read('lua/radar_border.png'), (ROOT / 'lua/radar_border.png').read_bytes())
             support = json.loads(archive.read('linux-support.json'))
             self.assertEqual(support['frontend_source_commit'], self.source)
             self.assertFalse(support['gameplay_qualified'])

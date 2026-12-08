@@ -207,7 +207,8 @@ else:
             self.assertTrue((tree / name).is_file(), name)
         manifest = json.loads((tree / 'package-manifest.json').read_bytes())
         rows = {row['path']: row for row in manifest['files']}
-        for name in ('starter_tls.py', 'third_party/certifi/ca-bundle.crt', 'third_party/certifi/LICENSE'):
+        for name in ('starter_tls.py', 'third_party/certifi/ca-bundle.crt', 'third_party/certifi/LICENSE',
+                     'lua/radar_border.png'):
             self.assertEqual((tree / name).read_bytes(), (bcr.ROOT / name).read_bytes())
             self.assertEqual(rows[name]['sha256'], bcr.sha256((bcr.ROOT / name).read_bytes()))
 
