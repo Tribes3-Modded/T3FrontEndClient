@@ -159,6 +159,9 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(binding=binding):
                 self.check_detected_water_splashes('TA', binding)
 
+    def test_detected_t2_water_uses_audio_gates_without_suppressing_visuals(self):
+        self.check_detected_water_splashes('T2', 'thresholds')
+
     def check_detected_water_splashes(self, sound_set, binding):
         self.lua.execute('''
             local sound_set,binding=...
@@ -185,10 +188,14 @@ class DamnationWaterContactTests(unittest.TestCase):
             function FindAllOf(kind)assert(kind=='StaticMeshActor');return actors end
             function FName(value)return value end
             local now,x,z,update=0,-30,150,nil
+            local has_pawn=true
             local pawn={GetAddress=function()return 2 end,bInitialized=true,IsA=function()return true end,
+                GetClass=function()
+                    return {GetFName=function()return {ToString=function()return 'Light'end}end}
+                end,
                 K2_GetActorLocation=function()return {X=x,Y=0,Z=z+80}end,
                 CapsuleComponent={GetScaledCapsuleHalfHeight=function()return 80 end}}
-            local player={GetWorld=fromWorld,GetPawn=function()return pawn end}
+            local player={GetWorld=fromWorld,GetPawn=function()if has_pawn then return pawn end end}
             local gs={GetFullName=function()return 'Class /Game/Maps/Community/Map.Test:PersistentLevel.State' end,
                 GetWorld=fromWorld,PlayerArray={ForEach=function(_,f)f(1,{get=function()return player end})end}}
             local pc={PlayerCameraManager={GetCameraLocation=function()return {X=x,Y=0,Z=z+80}end}}
@@ -229,8 +236,9 @@ class DamnationWaterContactTests(unittest.TestCase):
             local descriptors
             if sound_set then
                 descriptors={{world='/Game/Maps/Community/Map.Test',sound_set=sound_set,
-                    resolve_sound=function()
-                        local path=binding=='override' and override or binding=='missing' and missing
+                    resolve_sound=function(_, armor_event)
+                        local path=binding=='thresholds' and '/Game/Audio/Test/'..armor_event
+                            or binding=='override' and override or binding=='missing' and missing
                         if path then return {{asset=path,volume=1,pitch=1}} end
                     end}}
             end
@@ -238,8 +246,37 @@ class DamnationWaterContactTests(unittest.TestCase):
                                 descriptors=descriptors})
             tick(gs,pc)
             assert(events[1]=='WATER_SPLASH_READY|surfaces=2|splash_pool=0')
-            local function sample(at,height)
-                now=now+.05;x=at;z=height;update()
+            local function sample(at,height,dt)
+                now=now+(dt or .05);x=at;z=height;update()
+            end
+            if binding=='thresholds' then
+                local dt=.0625 -- exact binary interval for the boundary speeds
+                local function crossing(speed,direction,event,at)
+                    at=at or 900
+                    local rise=(direction=='exit' and -speed or speed)*dt
+                    local start=at==50 and 140 or 100+rise/2
+                    local previous_sounds,previous_effects=#sounds,#effects
+                    has_pawn=false;sample(at,start,dt)
+                    has_pawn=true;sample(at,start,dt);sample(at,start-rise,dt)
+                    assert(#effects==previous_effects+1,'missing visual at '..speed..' '..direction)
+                    if event then
+                        assert(#sounds==previous_sounds+1 and sounds[#sounds]=='/Game/Audio/Test/liquid.water.'..event..'.light',
+                               'wrong cue at '..speed..' '..direction)
+                    else
+                        assert(#sounds==previous_sounds,'audio below the T2 gate at '..speed..' '..direction)
+                    end
+                end
+                crossing(419,'enter')
+                crossing(420,'enter','enter.easy')
+                crossing(960,'enter','enter.easy',50) -- collision plane
+                crossing(1049,'enter','enter.easy')
+                crossing(1050,'enter','enter.medium')
+                crossing(2099,'enter','enter.medium')
+                crossing(2100,'enter','enter.hard')
+                crossing(524,'exit')
+                crossing(525,'exit')
+                crossing(526,'exit','exit')
+                return
             end
             sample(-30,150);sample(-30,102)
             sample(300,150);sample(300,102)

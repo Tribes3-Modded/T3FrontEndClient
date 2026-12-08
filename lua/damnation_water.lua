@@ -671,27 +671,36 @@ local function factory(env)
             local event_count=0
             local rules=descriptor and armor_rules(descriptor) or DEFAULT_ARMOR_RULES
             local unresolved_armor={}
+            local t2=descriptor and descriptor.sound_set=='T2'
+            local detected_water=t2 and merge_profile(stock_water,t2_timing) or stock_water
             local update_underwater
-            if not stock and descriptor and descriptor.sound_set=='T2' and descriptor.resolve_sound then
+            if not stock and t2 and descriptor.resolve_sound then
                 local jet=descriptor.resolve_sound('armor.jet.underwater')
                 local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
                 if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
             end
             local function splash(surface,x,y,z,speed,now,direction,armor)
-                local profile=surface.profile or stock_water
+                local profile=surface.profile or detected_water
                 local tier=splash_tier(profile,speed,direction)
-                local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
-                    or surface.water and stock_water.sounds[tier] or nil
-                local kind=surface.water and 'water' or surface.liquid_type or 'water'
-                local candidates
-                if descriptor and descriptor.resolve_sound then
-                    local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
-                    candidates=descriptor.resolve_sound(event,armor and event..'.'..armor)
+                -- Detected water keeps its existing visual contact threshold.
+                local audible=surface.profile~=nil or not t2
+                    or (direction=='exit' and speed>profile.exit)
+                    or (direction=='enter' and speed>=profile.minimum)
+                local sound_spawned
+                if audible then
+                    local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
+                        or surface.water and stock_water.sounds[tier] or nil
+                    local kind=surface.water and 'water' or surface.liquid_type or 'water'
+                    local candidates
+                    if descriptor and descriptor.resolve_sound then
+                        local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
+                        candidates=descriptor.resolve_sound(event,armor and event..'.'..armor)
+                    end
+                    -- A verified Ascend environment pack can leave water splashes intentionally silent.
+                    local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
+                    sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
+                                             fallback_sound,armor,candidates,pack_only)
                 end
-                -- A verified Ascend environment pack can leave water splashes intentionally silent.
-                local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
-                local sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
-                                               fallback_sound,armor,candidates,pack_only)
                 local size=math.min(1.55,0.66+speed/4600)
                 if stock or surface.water and #surface.pool.slots==0 then
                     local fx_spawned=play_stock_splash(valid,report,load,game_state,{X=x,Y=y,Z=z+6},rotation,size)
