@@ -9,6 +9,7 @@ example ``{"channel": "test", "version": "2026.11.30.001", "client": "test-v2026
 keeps one code set per client release and runs the one the server it joins announces; a host that
 announces nothing is treated as stable.
 """
+import hashlib
 import json
 import re
 
@@ -23,6 +24,47 @@ VERSION = re.compile(r'(\d{4})\.(\d{2})\.(\d{2})\.(\d{3})')
 TAG = re.compile(r'(test-v|v)(\d{4}\.\d{2}\.\d{2}\.\d{3})')
 ASSET = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 MAX_RELEASE_FILE = 4096
+MAP_RUNTIME_FILES = (
+    'lua/community_maps.lua', 'lua/flag_markers.lua', 'lua/flag_projection.lua',
+    'lua/geometry_runtime.lua', 'lua/jetpack_input.lua', 'lua/level_settings.lua',
+    'lua/snowblind_weather.lua',
+)
+MAP_RUNTIME_CRLF = {'lua/level_settings.lua', 'lua/snowblind_weather.lua'}
+
+
+def map_runtime_payload(read, expected, *, host=False):
+    """Resolve the pinned Lua bytes shared by the versioned host and Starter."""
+    if not isinstance(expected, dict) or expected.keys() != set(MAP_RUNTIME_FILES):
+        raise ValueError('The shared map runtime inventory is incomplete.')
+    result = {}
+    for name in MAP_RUNTIME_FILES:
+        source = 'host/' + name if host else name
+        if not host and name == 'lua/snowblind_weather.lua':
+            # The old launcher source at lua/snowblind_weather.lua remains a compatibility entry point.
+            source = 'runtime-fixes/snowblind_weather_fingerprint.lua'
+        raw = read(source)
+        if not raw or b'\r' in raw:
+            raise ValueError(f'{source} must be checked in with LF line endings.')
+        if name in MAP_RUNTIME_CRLF:
+            # Preserve the fingerprints of already published Starters.
+            raw = raw.replace(b'\n', b'\r\n')
+        if hashlib.sha256(raw).hexdigest() != expected[name]:
+            raise ValueError(f'{name} differs from the pinned shared map runtime.')
+        result[name] = raw
+    return result
+
+
+def managed_map_runtime(listing):
+    """The exact shared host paths a new release may replace during apply."""
+    if 'map_runtime' not in listing:
+        return set()  # Older releases preserve all installed map fingerprint inputs.
+    paths = listing['map_runtime']
+    expected = {'host/' + name for name in MAP_RUNTIME_FILES}
+    if (not isinstance(paths, list) or len(paths) != len(expected)
+            or any(not isinstance(path, str) for path in paths) or set(paths) != expected
+            or not expected <= {row['path'] for row in listing['files']}):
+        raise ValueError('Invalid shared map runtime paths in the host release.')
+    return expected
 
 
 def version_key(version):

@@ -8,6 +8,10 @@ Publish `starter-file-<sha256>.bin` assets on the GitHub `starter-updates-v1` re
 
 The r12 channel covers the allowlisted Python and Lua paths in `starter_update.py`. A build that changes the bootstrap, packaged Python runtime, or map fingerprint runtime still needs a complete ZIP. Compatible cooked map updates use the existing server catalog. Test updates with a disposable r12 install and preserve the `.starter-update/previous` backup when debugging startup failures.
 
+Versioned Windows and Linux Starters carry the same seven shared fingerprint inputs as the host release
+(T3BackEndServer#218). Update the paired `map_runtime` hashes in both repositories whenever one of those
+files changes. The release builders check those pins and keep the legacy updater's packaged behavior.
+
 For weather changes, include the managed `client.py` path. The signer embeds
 the current `lua/weather.lua` bytes in that payload so older full ZIPs receive
 the same runtime without adding a new path to their update allowlist. An

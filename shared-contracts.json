@@ -17,12 +17,21 @@
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
     "map_sync_contract.py": "51dd4239615eddcc10d79d852b20561395e408027e73cf259a7b4747e47afd4b",
     "direct_update_contract.py": "aae5eab1484756bc80a2e3e90bcbdd43f80f5fdf121e9a9fb80b45f282e4acbc",
-    "release_contract.py": "aa7c8617160e00091ade46563508d17b95c9259e42b35c1837328b931459cab4",
+    "release_contract.py": "cb47cfdb59df45511b63840d80bf773f0a0a4c2ab78af01032f3597e62eaa4a9",
     "player_identity.py": "3afca42a3155023caf03964af817d12aae95b9745fcbf1bf6d68b9814b4178d5",
     "server_group.py": "e5c87cde9d8333d54410385bb037790498921976a249d6a24cc55c3f979a44a6",
     "servers/server-group.json": "d0c4419030067ab620f279475ea4860c3b91d75aadccd785cc1dde49adb6d236",
     "runtime-fixes/lift_zones.lua": "c5dbe53b143a485224e017a485e4aa51db3cbac22427a6267fa4b3a8e99d9fad",
     "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
     "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746"
+  },
+  "map_runtime": {
+    "lua/community_maps.lua": "55d953edf12b169aa54350dd88bc383abd73339b7803390e0ae863a40837825b",
+    "lua/flag_markers.lua": "38b30a081d95246f69212179ad7caa9536856dcb2851832821970d7b258a6d0c",
+    "lua/flag_projection.lua": "5320a23dcfd989f00fbeadec4b12025a6da8cb7ca550ab0ccd3d7f5f252e72c4",
+    "lua/geometry_runtime.lua": "6423ac9babe6f122f44e49c82a917cc7ec68267e4c765fe73f4f404abeb1be89",
+    "lua/jetpack_input.lua": "b486d30c14e71afed59a3395602ea524077b612afa9921f45fcc60352dc0c701",
+    "lua/level_settings.lua": "f929269f8d74b822f83cb9c8938b43ca03fc7a82250660b9fa1a60ed89fda766",
+    "lua/snowblind_weather.lua": "1e65d160c201fc7ff26b56266ab2c13b5741a5dd277d4d15e7959126004df217"
   }
 }

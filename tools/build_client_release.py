@@ -42,7 +42,8 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import community_maps  # noqa: E402
-from release_contract import CHANNELS, RELEASE_FILE, parse_tag, release_file, release_tag, version_key  # noqa: E402
+from release_contract import (CHANNELS, RELEASE_FILE, map_runtime_payload, parse_tag, release_file,
+                              release_tag, version_key)  # noqa: E402
 from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
 from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
 from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
@@ -336,6 +337,11 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
             files[name] = source_payload(ROOT, name)
     for name, source in RELEASE_FILES.items():
         files[name] = (ROOT / source).read_bytes()
+    contract = json.loads((ROOT / 'shared-contracts.json').read_bytes())
+    try:
+        files.update(map_runtime_payload(lambda name: (ROOT / name).read_bytes(), contract.get('map_runtime')))
+    except ValueError as exc:
+        raise ReleaseError(str(exc)) from exc
     group_raw, group_sha = server_group
     files[SERVER_GROUP] = group_raw
     menu_sha = menu_source = menu_asset = None
