@@ -20,6 +20,15 @@ class ListedMatchModeTest(unittest.TestCase):
 
 
 class CreateLobbyMapTest(unittest.TestCase):
+    def test_only_explicit_empty_ctf_omits_the_legacy_ctf_mode(self):
+        import map_details
+        ctf = transport.MATCH_MODE_LABELS['ctf']
+        arena = transport.MATCH_MODE_LABELS['ta_arena']
+        self.assertEqual(map_details.create_mode_labels(None), [ctf])
+        self.assertEqual(map_details.create_mode_labels({'ta_arena': ['AirArena']}), [ctf, arena])
+        self.assertEqual(map_details.create_mode_labels({'ctf': [], 'ta_arena': ['AirArena']}), [arena])
+        self.assertEqual(map_details.create_mode_labels({'ctf': [], 'ta_arena': []}), [])
+
     def test_map_list_shows_only_maps_declaring_the_selected_mode(self):
         import map_details
         maps = [{'id': 'Drydock', 'label': 'Drydock'}, {'id': 'DMW_AirArena', 'label': 'Air Arena'}]

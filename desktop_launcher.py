@@ -30,7 +30,7 @@ from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
-    decode_match_rule_preset, validated_match_result, validated_match_rule_preset,
+    decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
 from community_maps import BY_ID, LEGACY_MAPS, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
@@ -2294,15 +2294,14 @@ class Desktop:
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
         waiting_for_map = lobby_waiting_for_map(room)
-        modes = self.caps.get('lobbyModes', {})
-        mode_maps = {c: m for c, m in (modes.items() if isinstance(modes, dict) else ())
-                     if c in MATCH_MODE_LABELS and c != CAPTURE_THE_FLAG and isinstance(m, list) and m}
-        self.tdm_available = bool(mode_maps)
-        selectable = [t for c, t in MATCH_MODE_LABELS.items() if c == CAPTURE_THE_FLAG or c in mode_maps]
+        modes = self.caps.get('lobbyModes')
+        ctf = MATCH_MODE_LABELS[CAPTURE_THE_FLAG]
+        selectable = map_details.create_mode_labels(modes) if map_details else [ctf]
+        self.tdm_available = bool(set(selectable) - {ctf})
         if self.create_mode.get() not in selectable:
-            self.create_mode.set(selectable[0])
+            self.create_mode.set(next(iter(selectable), ''))
         self.mode_combo.configure(values=selectable, state='disabled' if in_room or self.controls_busy else 'readonly')
-        if mode_maps and not in_room:
+        if self.tdm_available and not in_room:
             self.mode_row.grid()
         else:
             self.mode_row.grid_remove()
@@ -2312,11 +2311,12 @@ class Desktop:
             dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
             if waiting_for_map:
                 labels = {}
-            elif dynamic:
-                from community_transport import read_server_map_options
-                labels = read_server_map_options(available)
+            elif not in_room and not selectable:
+                if not creating:
+                    self.lobby_create_button.configure(state='disabled')
+                labels = {}
             else:
-                labels = read_options(available)
+                labels = (read_server_map_options if dynamic else read_options)(available)
             if in_room and not waiting_for_map and room['map'] not in labels:
                 raise ValueError('The selected map is outside the lobby catalog.')
         except ValueError:
@@ -2339,7 +2339,7 @@ class Desktop:
 
         choices = tuple(sorted(self.map_picker_labels.values(), key=str.casefold))
         self.entry_map.configure(values=choices, height=min(18, len(choices)),
-                                 state='readonly' if not in_room and not self.controls_busy
+                                 state='readonly' if choices and not in_room and not self.controls_busy
                                  and (self.tdm_available or self.caps.get('mapSessionSync') == SESSION_VERSION) else 'disabled')
         self.map_combo.configure(values=choices, height=min(18, len(choices)),
                                  state='readonly' if setup and leader and choices else 'disabled')
