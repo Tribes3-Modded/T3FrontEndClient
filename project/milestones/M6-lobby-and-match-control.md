@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-08
+- Updated: 2026-12-09
 - Target: not set
 - Repos: client, backend
 
@@ -112,3 +112,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-08: Refs #309. Discard a lobby refresh when a cancellable Start response has already replaced the room snapshot. Keep Start disabled while its request still owns the match. The regression fixture used a delayed setup reply and confirmed a fresh readiness reply still enables Join.
 - 2026-12-08: Refs #243. Save confirmed leader edits per Starter profile, restore supported settings on a new lobby, and reset the active lobby and local preferences. The full-screen and Ubuntu Starter share the Desktop path. Local controls and recovery were exercised. Published Dev verification is pending.
 - 2026-12-08: Refs #335. The full-screen Starter suit picker uses the arrow keys to preview the next or previous suit in the current class. Windows Tk checks verified keyboard focus, the preview callback, list boundaries and explicit saving. The Ubuntu Starter uses the same picker. Signed release verification is pending.
+- 2026-12-09: TA Arena in the Starter (prepared locally, not pushed; pairs with backend step 3): ta_arena joins the shared mode list; the create picker offers every mode the server advertises maps for; flag controls hide for any non-CTF mode; live and setup lists accept unknown well-formed mode codes so a new server mode never hides them. Mode helpers live in community_transport.py because the bundled launcher had 248 bytes of 1 MiB headroom (157 left). Unit tests and paired check_source pass.

@@ -17,7 +17,18 @@ try:
     from community_maps import CAPTURE_THE_FLAG, MATCH_MODE_LABELS, TEAM_DEATHMATCH
 except ImportError:  # Legacy signed updates retain the installed map module.
     CAPTURE_THE_FLAG, TEAM_DEATHMATCH = 'ctf', 'tdm'
-    MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch'}
+    MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch',
+                         'ta_arena': 'Arena (Tribes: Ascend)'}
+# Match lists accept any well-formed mode code, so a server mode this client doesn't know never hides the list (M10).
+LISTED_MODE = re.compile(r'[a-z][a-z0-9_]{0,15}')
+# Short names and score units for the Starter's lobby lists; an unknown mode shows its code.
+MODE_SHORT_LABELS = {CAPTURE_THE_FLAG: 'CTF', TEAM_DEATHMATCH: 'TDM', 'ta_arena': 'Arena'}
+MODE_SCORE_UNITS = {CAPTURE_THE_FLAG: 'caps', TEAM_DEATHMATCH: 'kills', 'ta_arena': 'unused'}
+
+
+def mode_code(label):
+    """The mode code for a picker label; Capture the Flag when none matches."""
+    return next((code for code, text in MATCH_MODE_LABELS.items() if text == label), CAPTURE_THE_FLAG)
 try:
     from community_maps import validated_boundary
 except ImportError:  # Starter updates replace this file but not community_maps.py; the host validates instead.
@@ -623,7 +634,7 @@ class CommunityClient:
             if not isinstance(rosters, dict):
                 raise CommunityError('Invalid live match rosters.')
             modes = value.get('matchModes', {})
-            if not isinstance(modes, dict) or any(not isinstance(mode, str) or mode not in MATCH_MODE_LABELS
+            if not isinstance(modes, dict) or any(not isinstance(mode, str) or LISTED_MODE.fullmatch(mode) is None
                                                   for mode in modes.values()):
                 raise CommunityError('Invalid live match modes.')
             limits = value.get('matchLimits', {})
@@ -686,7 +697,7 @@ class CommunityClient:
                 if (not isinstance(item, dict) or item.keys() != setup_fields
                         or not isinstance(item['id'], str) or re.fullmatch('[0-9a-f]{32}', item['id']) is None
                         or item['id'] in seen or not valid_id(item['map']) or not valid_label(item['label'])
-                        or not isinstance(item['matchMode'], str) or item['matchMode'] not in MATCH_MODE_LABELS
+                        or not isinstance(item['matchMode'], str) or LISTED_MODE.fullmatch(item['matchMode']) is None
                         or type(item['playerCount']) is not int or type(item['playerCapacity']) is not int
                         or not 1 <= item['playerCount'] <= item['playerCapacity'] <= 24
                         or type(item['canJoin']) is not bool or not isinstance(item['joinReason'], str)

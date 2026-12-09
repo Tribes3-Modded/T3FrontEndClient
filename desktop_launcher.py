@@ -29,7 +29,7 @@ from player_names import display_name
 from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
-    MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, TEAM_DEATHMATCH,
+    MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
     decode_match_rule_preset, validated_match_result, validated_match_rule_preset,
 )
 from community_maps import BY_ID, LEGACY_MAPS, options, read_options
@@ -60,7 +60,7 @@ def read_lobby_preferences(path):
 def lobby_rule_snapshot(room, caps, *, defaults=False):
     """Return the v1 fields this room can accept, with confirmed or default values."""
     preset = {'version': 1}
-    tdm = room.get('matchMode') == TEAM_DEATHMATCH
+    tdm = room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG
     if type(room.get('weatherDefault')) is bool:
         preset['weather'] = None if defaults else room.get('weather')
     if 'boundaryDefault' in room and not tdm:
@@ -2285,19 +2285,20 @@ class Desktop:
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
         modes = self.caps.get('lobbyModes', {})
-        tdm_maps = modes.get(TEAM_DEATHMATCH, []) if isinstance(modes, dict) else []
-        tdm_maps = tdm_maps if isinstance(tdm_maps, list) else []
-        self.tdm_available = bool(tdm_maps)
-        selectable = list(MATCH_MODE_LABELS.values()) if tdm_maps else [MATCH_MODE_LABELS[CAPTURE_THE_FLAG]]
+        mode_maps = {c: m for c, m in (modes.items() if isinstance(modes, dict) else ())
+                     if c in MATCH_MODE_LABELS and c != CAPTURE_THE_FLAG and isinstance(m, list) and m}
+        self.tdm_available = bool(mode_maps)
+        selectable = [t for c, t in MATCH_MODE_LABELS.items() if c == CAPTURE_THE_FLAG or c in mode_maps]
         if self.create_mode.get() not in selectable:
             self.create_mode.set(selectable[0])
         self.mode_combo.configure(values=selectable, state='disabled' if in_room or self.controls_busy else 'readonly')
-        if tdm_maps and not in_room:
+        if mode_maps and not in_room:
             self.mode_row.grid()
         else:
             self.mode_row.grid_remove()
-        if not in_room and self.create_mode.get() == MATCH_MODE_LABELS[TEAM_DEATHMATCH]:
-            available = [item for item in available if isinstance(item, dict) and item.get('id') in tdm_maps]
+        code = mode_code(self.create_mode.get())
+        if not in_room and code in mode_maps:
+            available = [item for item in available if isinstance(item, dict) and item.get('id') in mode_maps[code]]
         try:
             dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
             if dynamic:
@@ -2423,8 +2424,9 @@ class Desktop:
                 self.restore_lobby_mutators(room)
         selected = self.map_choice_id(self.create_map_name.get())
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
-        if self.create_mode.get() == MATCH_MODE_LABELS[TEAM_DEATHMATCH]:
-            options.update(mode=TEAM_DEATHMATCH, map_id=selected)
+        code = mode_code(self.create_mode.get())
+        if code != CAPTURE_THE_FLAG:
+            options.update(mode=code, map_id=selected)
         if self.caps.get('privateLobbyAdmission') is True:
             options['locked'] = self.lock_lobby.get()
         if self.caps.get('lobbyStartCancellation') is not True:
@@ -3030,7 +3032,7 @@ class Desktop:
             return
         self.bot_toggle.master.grid()
         for control in (self.flag_toggle, self.capture_toggle):
-            if room.get('matchMode') == TEAM_DEATHMATCH:
+            if room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG:
                 control.grid_remove()
             else:
                 control.grid()
@@ -3060,7 +3062,7 @@ class Desktop:
             return
         if not self.limits_row.winfo_manager():
             self.limits_row.grid()
-        unit = 'kills' if room.get('matchMode') == TEAM_DEATHMATCH else 'caps'
+        unit = MODE_SCORE_UNITS.get(room.get('matchMode'), 'caps')
         self.score_limit_label.configure(text=f'Score limit ({unit})')
         limits = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
         score, minutes = limits['scoreLimit'], limits['matchMinutes']
@@ -4395,12 +4397,12 @@ class Desktop:
             limits = item.get('matchLimits', DEFAULT_MATCH_LIMITS)
             score, minutes = limits['scoreLimit'], limits['matchMinutes']
             mode = item.get('matchMode', CAPTURE_THE_FLAG)
-            score_unit = 'kills' if mode == TEAM_DEATHMATCH else 'caps'
+            score_unit = MODE_SCORE_UNITS.get(mode, 'caps')
             score_label = 'Unlimited' if score == 0 else f'{score} {score_unit}' if score is not None else 'Default score'
             time_label = f'{minutes} min' if minutes is not None else 'Default time'
             limit_label = 'Map defaults' if limits == DEFAULT_MATCH_LIMITS else f'{score_label} / {time_label}'
             setup = item.get('setup', False)
-            mode_label = 'TDM' if mode == TEAM_DEATHMATCH else 'CTF'
+            mode_label = MODE_SHORT_LABELS.get(mode, mode)
             spectators = '—' if setup else f"{item['spectatorCount']} / {item['spectatorCapacity']}"
             self.live_list.insert('',tk.END,iid=row_id,values=(
                 f'{mode_label} · {item["id"][:6].upper()}',

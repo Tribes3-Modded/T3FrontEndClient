@@ -103,7 +103,9 @@ def valid_id(value):
 
 CAPTURE_THE_FLAG = 'ctf'
 TEAM_DEATHMATCH = 'tdm'
-MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch'}
+TA_ARENA = 'ta_arena'
+MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch',
+                     TA_ARENA: 'Arena (Tribes: Ascend)'}
 
 
 def valid_label(value):
