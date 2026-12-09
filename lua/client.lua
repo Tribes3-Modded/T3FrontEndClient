@@ -1940,6 +1940,9 @@ local force_field_styles=function(env)
  local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
  local decided,assets,reported={},{},{}
  local nextPoll,failed
+ -- Inside a field, T2 washed the whole view in the field's colour. The slab's faces can't: its ends and floor sit
+ -- behind walls ("inside is still not filled", DeadManWalking, Dec 8), so the camera fade tints the screen instead.
+ local styled,inside_of,tintFailed={},nil,false
 
  local function map_row(gs)
   local name=gs:GetFullName()
@@ -1998,7 +2001,52 @@ local force_field_styles=function(env)
   local depth=gate.half_depth_cm
   depth=type(depth)=='number' and depth>0 and depth<=1000 and 2*depth or DEPTH_CM
   mesh:SetWorldScale3D({X=depth/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
+  -- The screen tint inside uses the field's own colour and translucency (T2's scene x (1 - t) + colour x t).
+  local got,amount,colour=pcall(function()
+   return clone:K2_GetScalarParameterValue(FName('Translucency')),clone:K2_GetVectorParameterValue(FName('Colour'))
+  end)
+  if got and type(amount)=='number' and amount>0 and amount<1 and type(colour)=='table' then
+   styled[actor:GetFullName()..'|'..tostring(actor:GetAddress())]={actor=actor,mesh=mesh,gate=gate,amount=amount,
+    colour={R=colour.R,G=colour.G,B=colour.B,A=1}}
+  end
   return true
+ end
+ -- Whether a point is inside a field's own box, from its row: across its depth, along its width, within its height.
+ local function contains(gate,p)
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
+  local depth=gate.half_depth_cm
+  depth=type(depth)=='number' and depth>0 and depth<=1000 and depth or DEPTH_CM/2
+  local yaw=math.rad(gate.yaw_degrees)
+  local dx,dy=p.X-point[1],p.Y-point[2]
+  return math.abs(dx*math.cos(yaw)+dy*math.sin(yaw))<=depth and math.abs(-dx*math.sin(yaw)+dy*math.cos(yaw))<=half[1]
+     and math.abs(p.Z-point[3])<=half[2]
+ end
+ local function leave(camera)
+  if not inside_of then return end
+  if valid(inside_of.mesh) then inside_of.mesh:SetVisibility(true,false) end
+  if valid(camera) then camera:StopCameraFade() end
+  inside_of=nil
+ end
+ local function tint(pc)
+  if tintFailed or not valid(pc) then return end
+  local ok,why=pcall(function()
+   local camera=pc.PlayerCameraManager
+   if not valid(camera) then return end
+   local eye,found=camera:GetCameraLocation(),nil
+   for _,entry in pairs(styled) do
+    if valid(entry.actor) and contains(entry.gate,eye) then found=entry break end
+   end
+   if found==inside_of then return end
+   leave(camera)
+   if not found then return end
+   camera:SetManualCameraFade(found.amount,found.colour,false)
+   -- The slab's faces would tint a second time, so it hides while the whole view is tinted.
+   if valid(found.mesh) then found.mesh:SetVisibility(false,false) end
+   inside_of=found
+   report('FORCE_FIELD_INSIDE|gate='..tostring(found.gate.id))
+  end)
+  if not ok then tintFailed=true;report('FORCE_FIELD_INSIDE_TINT_FAILED|'..tostring(why):sub(1,300)) end
  end
  -- The host spawns a map's gates itself (powered_shields.lua) and sets their team colours and deploy animation on its
  -- own copy only, so a client kept the bare mesh: an untextured thin line (TWL Minotaur, DeadManWalking, Dec 8). A
@@ -2015,8 +2063,9 @@ local force_field_styles=function(env)
   else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
  end
 
- return function(gs)
+ return function(gs,pc)
   if failed or not valid(gs) then return end
+  tint(pc)
   local now=env.now()
   if nextPoll and now<nextPoll then return end
   nextPoll=now+POLL_S
@@ -2040,6 +2089,12 @@ local force_field_styles=function(env)
     end
    end
    for key in pairs(decided) do if not present[key] then decided[key]=nil end end
+   for key,entry in pairs(styled) do
+    if not present[key] then
+     if inside_of==entry then leave(valid(pc) and pc.PlayerCameraManager or nil) end
+     styled[key]=nil
+    end
+   end
   end)
   if not ok then failed=true;report('FORCE_FIELD_STYLES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
  end
@@ -2054,7 +2109,7 @@ local style_force_fields=force_field_styles({valid=valid,report=report,descripto
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
  observe_lift_zones(pc,gs)
- style_force_fields(gs)
+ style_force_fields(gs,pc)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)
