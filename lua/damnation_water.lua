@@ -526,15 +526,16 @@ local function underwater_loops(env,load,jet,bubbles)
     local valid=env.valid
     local stop_distance,inner_distance=5250,1050 -- T2 CloseLooping3d, scaled by 1.05.
     local bubble_speed_squared=105^2 -- The Torque player starts bubbles above 1 m/s.
+    local retry_delay=.25
     local loops={}
     if jet then
-        loops[#loops+1]={candidates=jet,active=function(pawn)
+        loops[#loops+1]={name='jet',candidates=jet,active=function(pawn)
             local movement=pawn.CharacterMovement
             return valid(movement) and movement.bIsJetpackActive==true
         end}
     end
     if bubbles then
-        loops[#loops+1]={candidates=bubbles,active=function(pawn)
+        loops[#loops+1]={name='bubbles',candidates=bubbles,active=function(pawn)
             local v=pawn:GetVelocity()
             return v.X*v.X+v.Y*v.Y+v.Z*v.Z>bubble_speed_squared
         end}
@@ -570,7 +571,7 @@ local function underwater_loops(env,load,jet,bubbles)
             if now<voice.retry_at then return voice end
             stop(voice)
         end
-        voice={retry_at=now+.25}
+        voice={retry_at=now+retry_delay}
         for _,candidate in ipairs(candidates) do
             local sound=load(candidate.asset,'/Script/Engine.SoundBase')
             if sound then
@@ -611,7 +612,17 @@ local function underwater_loops(env,load,jet,bubbles)
                 for index,loop in ipairs(loops) do
                     local voice=player_voices[index]
                     if loop.active(row.pawn) then
-                        player_voices[index]=refresh(gameplay,row.capsule,loop.candidates,voice,gain,now)
+                        local ok,updated=pcall(refresh,gameplay,row.capsule,loop.candidates,voice,gain,now)
+                        if ok then
+                            player_voices[index]=updated
+                        else
+                            stop(voice)
+                            player_voices[index]={retry_at=now+retry_delay}
+                            if not loop.failure_reported then
+                                loop.failure_reported=true
+                                env.report('UNDERWATER_LOOP_ERROR|cue='..loop.name..'|'..tostring(updated):sub(1,250))
+                            end
+                        end
                     else
                         stop(voice)
                         player_voices[index]=nil
