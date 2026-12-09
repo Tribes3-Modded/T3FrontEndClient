@@ -496,7 +496,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                     self.maps_panel.pack_forget()
                 panel.panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
                 if name == 'armor':
-                    panel.open()
+                    panel.open(focus_suit=True)
                 return
             super().show_panel(name)
 
