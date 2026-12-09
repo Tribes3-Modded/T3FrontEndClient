@@ -2000,6 +2000,20 @@ local force_field_styles=function(env)
   mesh:SetWorldScale3D({X=depth/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
   return true
  end
+ -- The host spawns a map's gates itself (powered_shields.lua) and sets their team colours and deploy animation on its
+ -- own copy only, so a client kept the bare mesh: an untextured thin line (TWL Minotaur, DeadManWalking, Dec 8). A
+ -- field a player deploys has an owner and runs that path on every machine, so it is left alone.
+ local function show_retail(actor)
+  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  local ok,why=pcall(function()
+   actor:UpdateTeamColors()
+   actor:StartForceFieldAnimIn()
+   local mesh=actor.ForceFieldMesh
+   if valid(mesh) then mesh:SetVisibility(true,true) end
+  end)
+  if ok then report('FORCE_FIELD_RETAIL_SHOWN|actor='..actor:GetFullName():sub(1,200))
+  else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
+ end
 
  return function(gs)
   if failed or not valid(gs) then return end
@@ -2009,17 +2023,18 @@ local force_field_styles=function(env)
   local ok,why=pcall(function()
    local row=map_row(gs)
    local style=row and resolve(row)
-   if not style then return end
    local present={}
    for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
     if valid(actor) then
      local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
      present[key]=true
      if not decided[key] then
-      decided[key]=true  -- Styled or left retail, each actor is decided once.
-      local gate=gate_for(row.force_fields,actor:K2_GetActorLocation())
+      decided[key]=true  -- Styled or shown retail, each actor is decided once.
+      local gate=style and gate_for(row.force_fields,actor:K2_GetActorLocation())
       if gate and draw(style,actor,gate) then
        report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type)
+      else
+       show_retail(actor)
       end
      end
     end
