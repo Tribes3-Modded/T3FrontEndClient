@@ -89,3 +89,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-08: Force-field style slab takes each T2 field's depth from half_depth_cm (Minotaur's All Slow fields: 62 cm), 6 cm without it (T3BackEndServer#338)
 - 2026-12-08: Client shows the retail look (team colours, deploy animation) on host-spawned force fields the T2 style doesn't cover; they were an untextured line (TWL Minotaur, DeadManWalking). dev/aoakeley PR into test; lupa-tested, not yet checked in game.
 - 2026-12-08: Client tints the whole view in a T2 field's colour and translucency while the camera is inside it, so a field reads as a volume from inside (TWL Minotaur, Dec 8).
+- 2026-12-08: Client mirrors the host's force field access on its own copy of each host-spawned field (All fields stop blocking, team/enemy fields let the right players through), because the host's collision changes don't replicate (TWL Minotaur, Dec 8).

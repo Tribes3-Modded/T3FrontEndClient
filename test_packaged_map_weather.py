@@ -229,6 +229,9 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         maps = self.catalog([adapter], public=True)
         self.assertEqual(maps[KATA.id].force_fields[4].passable, 'none')
         self.assertIsNone(maps[BLIZZARD.id].force_fields)
+        # The host's rows stay for the client's access mirror even when a source-game style replaces force_fields.
+        self.assertEqual(maps[KATA.id].shield_access[2].passable, 'all')
+        self.assertIsNone(maps[BLIZZARD.id].shield_access)
         self.lua.globals().mapDefinitions = maps
         self.lua.globals().fieldWorldPrefix = world
         self.lua.execute('''
