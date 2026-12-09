@@ -111,33 +111,41 @@ MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Tea
 # "N Kills to Win." (M10). The team scores are then each team's respawns left, as in TA. Host and client must agree.
 #   before round 1:  base + rounds to win                          -> "2 Rounds to Win."
 #   from round 1:    base + rounds to win + 100*team 1 rounds won + 10000*team 2 rounds won + 1000000*round
+#                    + 1000000000 while the round is live (TA's 10:00 round clock runs from "Fight!")
 #                                                                 -> "Round 2 | Rounds 1-0 | First to 2"
-# Rounds to win and rounds won are 0-99 (rounds to win from 1) and the round 1-999.
+# Rounds to win and rounds won are 0-99 (rounds to win from 1) and the round 1-999; the goal stays under 2^31.
 ROUNDS_GOAL_BASE = 1000000
+ROUNDS_GOAL_LIVE = 1000000000
 
 
-def rounds_goal(rounds_to_win, wins=(0, 0), round_number=0):
+def rounds_goal(rounds_to_win, wins=(0, 0), round_number=0, live=False):
     """The native goal for a rounds mode: what runtime-fixes/ta_arena.lua sets and lua/client.lua reads."""
     if not 1 <= rounds_to_win <= 99 or not all(0 <= won <= 99 for won in wins) or not 0 <= round_number <= 999:
         raise ValueError('Rounds goal fields are out of range.')
     if not round_number:
+        if live:
+            raise ValueError('A round is live only from round 1.')
         return ROUNDS_GOAL_BASE + rounds_to_win
-    return (ROUNDS_GOAL_BASE + rounds_to_win + 100 * wins[0] + 10000 * wins[1] + 1000000 * round_number)
+    return (ROUNDS_GOAL_BASE + rounds_to_win + 100 * wins[0] + 10000 * wins[1] + 1000000 * round_number
+            + (ROUNDS_GOAL_LIVE if live else 0))
 
 
 def read_rounds_goal(goal):
-    """(rounds to win, (team 1 won, team 2 won), round) from a native goal, or None for an ordinary goal."""
+    """(rounds to win, (team 1 won, team 2 won), round, live) from a native goal, or None for an ordinary goal."""
     if type(goal) is not int or goal <= ROUNDS_GOAL_BASE:
         return None
     value = goal - ROUNDS_GOAL_BASE
     if value <= 1000:
-        return value, (0, 0), 0
+        return value, (0, 0), 0, False
+    live = value >= ROUNDS_GOAL_LIVE
+    if live:
+        value -= ROUNDS_GOAL_LIVE
     round_number, rest = divmod(value, 1000000)
     team2, rest = divmod(rest, 10000)
     team1, rounds = divmod(rest, 100)
     if not 1 <= round_number <= 999 or not 1 <= rounds <= 99:
         return None
-    return rounds, (team1, team2), round_number
+    return rounds, (team1, team2), round_number, live
 
 
 def valid_label(value):
