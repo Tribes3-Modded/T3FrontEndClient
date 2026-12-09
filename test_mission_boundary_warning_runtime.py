@@ -148,8 +148,9 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          nextPC.IsLocalPlayerController=pc.IsLocalPlayerController
          service(nextPC,ps)
          at(0,0,0)
-         local function notice(target,tag)
-          rpc({get=function()return target end},nil,{get=function()
+         local function notice(target,tag,text)
+          local message=text~=nil and {get=function()return text end} or nil
+          rpc({get=function()return target end},message,{get=function()
            return {ToString=function()return tag end}
           end})
          end
@@ -256,5 +257,62 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          notice(flagPC,'T3FlagBoundaryDrop')
          at(0,0,11)
          assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==9)
+
+         cue.tags.T3MissionWarningFilteredCue=nil
+         cue.tags.T3MissionWarningCue=true
+         cue.tags.T3MissionWarningWarnFoot=nil
+         cue.tags.T3MissionWarningWarnVehicle=nil
+         table.remove(points) -- A play-area-only map still needs player notices.
+         pawn.mount=nil
+         local damagePC=change_controller('Damage PC')
+         local playerAlert='OUT OF BOUNDS  ·  RETURN WITHIN '
+         stamp=25
+         at(0,0,0)
+         notice(footPC,'T3BoundaryPlayer',playerAlert..'4 s')
+         at(0,0,0)
+         assert(not current)
+         notice(damagePC,'T3BoundaryPlayer',playerAlert..'4 s')
+         at(0,0,11)
+         assert(current and current:find('RETURN WITHIN 4 s',1,true),current)
+         local countdownLabel=created
+         stamp=26
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 3 s',1,true) and created==countdownLabel)
+         notice(damagePC,'T3BoundaryPlayer',{ToString=function()return playerAlert..'61 s' end})
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 3 s',1,true))
+         notice(damagePC,'T3BoundaryPlayer',{ToString=function()return playerAlert..'2 s' end})
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 2 s',1,true))
+         stamp=28
+         at(0,0,11)
+         assert(current=='OUT OF BOUNDS  ·  RETURN TO THE PLAY AREA')
+         notice(damagePC,'T3BoundaryPlayer',playerAlert..'4 s')
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 4 s',1,true))
+         notice(damagePC,'T3BoundaryPlayer','Back in the play area.')
+         at(0,0,0)
+         assert(not current)
+
+         notice(damagePC,'T3BoundaryPlayer',playerAlert..'4 s')
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 4 s',1,true))
+         ps.r_bDead=true;at(0,0,11)
+         ps.r_bDead=false;at(0,0,11)
+         assert(not current)
+         notice(damagePC,'T3BoundaryPlayer',playerAlert..'4 s')
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 4 s',1,true))
+         local newPawn=object('New pawn during the countdown',world)
+         newPawn.IsA,newPawn.GetAttachParentActor=pawn.IsA,pawn.GetAttachParentActor
+         damagePC.Pawn,pawn=newPawn,newPawn
+         at(0,0,11)
+         assert(not current)
+         notice(damagePC,'T3BoundaryPlayer',playerAlert..'4 s')
+         at(0,0,11)
+         assert(current:find('RETURN WITHIN 4 s',1,true))
+         damagePC.GetWorld=function()return foreign end
+         at(0,0,11)
+         assert(not current and not timer)
         end
         """)(factory)
