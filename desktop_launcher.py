@@ -233,18 +233,19 @@ SKIN_COLOR_OPTIONS = ('background', 'foreground', 'activebackground', 'activefor
                       'highlightcolor')
 
 
-# The signed updater distributes inventoried modules. Its build embeds the artwork here.
-PHOENIX_ART = {}
-
-
-# Lossless storage keeps the shipped Windows icon within the signed file limit.
-PHOENIX_ICON_DEFLATE = b''
-
 def art_bytes(name):
-    if name == "phoenix.ico" and PHOENIX_ICON_DEFLATE:
-        return zlib.decompress(base64.b85decode(PHOENIX_ICON_DEFLATE))
-    if name in PHOENIX_ART:
-        return base64.b85decode(PHOENIX_ART[name])
+    # The signed updater embeds the artwork in small allowlisted modules beside this one (#345):
+    # startup_paths.LAUNCHER_ART, startup_timing.LAUNCHER_ICON_DEFLATE and player_profile.STARTER_SKIN_ART.
+    # Kept out of this file, so a launcher change downloads only the launcher, well under the 1 MiB file limit.
+    import startup_paths
+    import startup_timing
+
+    icon = getattr(startup_timing, 'LAUNCHER_ICON_DEFLATE', b'')
+    if name == "phoenix.ico" and icon:
+        return zlib.decompress(base64.b85decode(icon))
+    embedded = getattr(startup_paths, 'LAUNCHER_ART', {}).get(name)
+    if embedded is not None:
+        return base64.b85decode(embedded)
     import player_profile
 
     embedded = getattr(player_profile, 'STARTER_SKIN_ART', {}).get(name)

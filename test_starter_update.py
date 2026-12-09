@@ -2,16 +2,19 @@ import ast
 from base64 import b64decode, b64encode, b85decode
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import time
 import unittest
+import zlib
+from unittest import mock
 from unittest.mock import patch
 
 from direct_update_contract import LINUX_INDEX
 from starter_update import (CHANNEL, DIRECT_CHANNEL, LINUX_CHANNEL, LINUX_CHUNK_BYTES,
                             INDEX, INVENTORY, accept, decode_index,
-                            encoded, prepare, recover, run_startup, sha)
+                            MAX_FILE, UPDATE_CHANNELS, encoded, prepare, recover, run_startup, sha)
 
 
 from tools.build_starter_update import add_payload, bundled_boundary_launcher, bundled_client_entry, source_payload
@@ -53,7 +56,8 @@ class StarterUpdateTest(unittest.TestCase):
                            and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name)
             return ast.literal_eval(assignment.value)
 
-        artwork = {**literal(launcher, 'PHOENIX_ART'), **literal(profile, 'STARTER_SKIN_ART')}
+        artwork = {**literal(source_payload(root, 'startup_paths.py'), 'LAUNCHER_ART'),
+                   **literal(profile, 'STARTER_SKIN_ART')}
         self.assertEqual(len(artwork), 9)
         for skin in ('phoenix', 'blood-eagle', 'blood-eagle-2', 'diamond-sword'):
             for kind in ('world', 'emblem'):
@@ -66,6 +70,78 @@ class StarterUpdateTest(unittest.TestCase):
         self.assertIn(b'class LocalHostSession:', direct)
         self.assertIn(b'class BoundaryDialog:', launcher)
         self.assertIn(b'def show_projectile_settings(', launcher)
+
+    def test_launcher_artwork_rides_in_small_carriers_old_updaters_accept(self):
+        """#345: the signed launcher was 157 bytes under the 1 MiB limit with its artwork embedded."""
+        from tools.build_starter_update import (ICON_CARRIER, LAUNCHER_ART, LAUNCHER_CARRIERS, ART_CARRIER,
+                                                with_launcher_carriers)
+        root = Path(__file__).resolve().parent
+        launcher = source_payload(root, 'desktop_launcher.py')
+        self.assertLess(len(launcher), 300 * 1024)
+        self.assertNotIn(b'PHOENIX_ART', launcher)
+        for name in LAUNCHER_CARRIERS:
+            payload = source_payload(root, name)
+            self.assertLess(len(payload), 0.9 * MAX_FILE, name)
+            for channel, (_, allowed) in UPDATE_CHANNELS.items():
+                self.assertIn(name, allowed, channel)  # every installed updater accepts the carrier path
+                add_payload(name, payload, {}, {}, channel=channel)
+        self.assertLessEqual(with_launcher_carriers({'desktop_launcher.py'}),
+                             {'desktop_launcher.py', *LAUNCHER_CARRIERS})
+        self.assertEqual(with_launcher_carriers({'client.py'}), {'client.py'})
+
+        def literal(raw, name):
+            assignment, = (node for node in ast.parse(raw).body if isinstance(node, ast.Assign)
+                           and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name)
+            return ast.literal_eval(assignment.value)
+
+        art = literal(source_payload(root, ART_CARRIER), 'LAUNCHER_ART')
+        self.assertEqual(sorted(art), sorted(LAUNCHER_ART))
+        for name in LAUNCHER_ART:
+            self.assertEqual(b85decode(art[name]), (root / 'branding' / name).read_bytes())
+        icon = literal(source_payload(root, ICON_CARRIER), 'LAUNCHER_ICON_DEFLATE')
+        self.assertEqual(zlib.decompress(b85decode(icon)), (root / 'branding' / 'phoenix.ico').read_bytes())
+
+    def test_every_launcher_art_name_resolves_from_a_built_package(self):
+        import desktop_launcher
+        import startup_paths
+        import startup_timing
+        root = Path(__file__).resolve().parent
+        names = set(re.findall(rb"art_(?:bytes|photo)\([^'\"]*['\"]([A-Za-z][A-Za-z0-9_.-]*\.(?:png|ico))['\"]",
+                               (root / 'desktop_launcher.py').read_bytes()))
+        names |= {f'{skin}-{kind}.png'.encode() for skin in desktop_launcher.SKIN_NAMES for kind in ('world', 'emblem')}
+        self.assertIn(b'phoenix.ico', names)
+
+        def literal(raw, name):
+            assignment, = (node for node in ast.parse(raw).body if isinstance(node, ast.Assign)
+                           and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name)
+            return ast.literal_eval(assignment.value)
+
+        built = {'LAUNCHER_ART': literal(source_payload(root, 'startup_paths.py'), 'LAUNCHER_ART'),
+                 'LAUNCHER_ICON_DEFLATE': literal(source_payload(root, 'startup_timing.py'), 'LAUNCHER_ICON_DEFLATE'),
+                 'STARTER_SKIN_ART': literal(source_payload(root, 'player_profile.py'), 'STARTER_SKIN_ART')}
+        import player_profile
+        with (mock.patch.object(startup_paths, 'LAUNCHER_ART', built['LAUNCHER_ART'], create=True),
+              mock.patch.object(startup_timing, 'LAUNCHER_ICON_DEFLATE', built['LAUNCHER_ICON_DEFLATE'], create=True),
+              mock.patch.object(player_profile, 'STARTER_SKIN_ART', built['STARTER_SKIN_ART']),
+              mock.patch.object(Path, 'read_bytes', side_effect=AssertionError('read from disk'))):
+            for name in sorted(names):
+                self.assertTrue(desktop_launcher.art_bytes(name.decode()), name)
+
+    def test_carriers_are_byte_identical_across_builds(self):
+        from tools.build_starter_update import LAUNCHER_CARRIERS
+        root = Path(__file__).resolve().parent
+        for name in LAUNCHER_CARRIERS:
+            self.assertEqual(sha(source_payload(root, name)), sha(source_payload(root, name)), name)
+
+    def test_large_signed_files_warn_at_ninety_percent_and_fail_over_the_limit(self):
+        logged = []
+        add_payload('desktop_launcher.py', b'#' * int(0.95 * MAX_FILE), {}, {}, channel=DIRECT_CHANNEL,
+                    log=logged.append)
+        self.assertRegex(logged[0], r'desktop_launcher.py is [0-9,]+ bytes, 95% of the 1,048,576-byte')
+        add_payload('desktop_launcher.py', b'#' * 1000, {}, {}, channel=DIRECT_CHANNEL, log=logged.append)
+        self.assertEqual(len(logged), 1)
+        with self.assertRaisesRegex(ValueError, r'desktop_launcher.py is 1,048,577 bytes'):
+            add_payload('desktop_launcher.py', b'#' * (MAX_FILE + 1), {}, {}, channel=DIRECT_CHANNEL)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
