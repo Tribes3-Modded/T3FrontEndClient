@@ -326,6 +326,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             local present,ended,loop=true,false,nil
             local started,stopped=0,0
             local bubble_loop,bubble_started,bubble_stopped=nil,0,0
+            local bubble_attempts,fail_bubble=0,false
             local world={GetAddress=function()return 1 end}
             local from_world=function()return world end
             local capsule={GetScaledCapsuleHalfHeight=function()return 20 end}
@@ -346,6 +347,10 @@ class DamnationWaterContactTests(unittest.TestCase):
                     gain,pitch,start,attenuation,concurrency,auto_destroy)
                 assert(c==capsule and pin=='None' and mode==0 and destroy_on_detach and auto_destroy)
                 assert(pitch==1 and start==0 and attenuation==nil and concurrency==nil)
+                if sound==bubble_wave then
+                    bubble_attempts=bubble_attempts+1
+                    if fail_bubble then error('Bubble wave temporarily unavailable') end
+                end
                 local component={playing=true,gain=gain,IsPlaying=function(self)return self.playing end,
                     SetVolumeMultiplier=function(self,value)self.gain=value end}
                 function component:Stop()
@@ -421,6 +426,23 @@ class DamnationWaterContactTests(unittest.TestCase):
             configure=factory(env)
             z=-30;configure(gs,pc);step();assert(started==8 and bubble_started==2)
             assert(#errors==0,table.concat(errors,', '))
+
+            descriptor.sound_set='T2'
+            configure=factory(env)
+            fail_bubble=true
+            local previous_attempts=bubble_attempts
+            configure(gs,pc);step()
+            assert(started==9 and loop.playing, 'bubble failure must leave the jet playing')
+            assert(bubble_attempts==previous_attempts+1 and bubble_started==2)
+            for _=1,4 do step() end
+            assert(bubble_attempts==previous_attempts+1, 'retry must wait between spawn attempts')
+            fail_bubble=false
+            for _=1,3 do step() end
+            assert(started==9 and loop.playing and bubble_started==3 and bubble_loop.playing)
+            assert(bubble_attempts==previous_attempts+2)
+            assert(#errors==1 and errors[1]:find('Bubble wave temporarily unavailable',1,true))
+            configure(nil,nil)
+            assert(not loop.playing and not bubble_loop.playing)
         ''')
 
     def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):
