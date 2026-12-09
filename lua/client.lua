@@ -919,27 +919,34 @@ end)()
 
 -- A rounds mode (TA Arena) sets the native goal to ROUNDS_GOAL_BASE plus what its HUD shows (community_maps.py
 -- rounds_goal, M10), and its team scores are each team's respawns left, as in TA's own Arena HUD. The retail TDM score
--- bar would print the goal as "1,000,002 Kills to Win."; show the round, rounds won and rounds to win instead, and hide
--- its "SUDDEN DEATH" line (TA Arena has none). The bar's flag icons carry a retail "TEST" label in every TDM match.
-local ROUNDS_GOAL_BASE=1000000
+-- bar would print the goal as "1,000,002 Kills to Win."; show the round, rounds won and rounds to win instead. Like TA:
+-- a 10:00 clock per round from "Fight!" (in the bar's "SUDDEN DEATH" line, which Arena has no use for, over the
+-- native match clock), and a team with no respawns left shows its players instead of its number: O alive, X out.
+-- The bar's flag icons carry a retail "TEST" label in every TDM match.
+local ROUNDS_GOAL_BASE,ROUNDS_GOAL_LIVE,ROUND_SECONDS=1000000,1000000000,600
 local function read_rounds_goal(limit)
     if type(limit)~='number' or limit%1~=0 or limit<=ROUNDS_GOAL_BASE then return nil end
     local value=limit-ROUNDS_GOAL_BASE
-    if value<=1000 then return value,0,0,0 end
+    if value<=1000 then return value,0,0,0,false end
+    local live=value>=ROUNDS_GOAL_LIVE
+    if live then value=value-ROUNDS_GOAL_LIVE end
     local round,rest=value//1000000,value%1000000
     local team2,team1,rounds=rest//10000,(rest%10000)//100,rest%100
     if round<1 or round>999 or rounds<1 then return nil end
-    return rounds,team1,team2,round
+    return rounds,team1,team2,round,live
 end
 local refresh_rounds_goal=(function()
     local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_TDM.WBP_Game_ScoreBar_TDM_C'
-    local bar,goal,suddenDeath,icons,delay=nil,nil,nil,{},0
+    local bar,goal,suddenDeath,icons,timers,scoreTexts,delay=nil,nil,nil,{},{},{},0
+    local clockRound,liveSince,clockText,clockShown=nil,nil,nil,false
 
-    -- The bar's own widgets (probe, Dec 9), named under "<bar path>.WidgetTree_<n>.":
-    -- TextBlock_134 (goal line), UI_Game_TimeRemaining.WidgetTree_<n>.TextBlock_47 (SUDDEN DEATH) and
-    -- WBP_Game_ScoreBar_TDM_FlagIcon_C_<n>.WidgetTree_<n>.Text (flag icon labels).
+    -- The bar's own widgets (probes, Dec 9), named under "<bar path>.WidgetTree_<n>.":
+    -- TextBlock_134 (goal line); UI_Game_TimeRemaining.WidgetTree_<n>.TextBlock_47 (SUDDEN DEATH), .TimerText and
+    -- .TimerText_UrgentFlash (native clock); ScoreFriendly/ScoreEnemy.WidgetTree_<n>.ScoreText and .ScoreText_anim
+    -- (team numbers); WBP_Game_ScoreBar_TDM_FlagIcon_C_<n>.WidgetTree_<n>.Text (flag icon labels).
     local function find(pc,world)
-        bar,goal,suddenDeath,icons=nil,nil,nil,{}
+        bar,goal,suddenDeath,icons,timers,scoreTexts=nil,nil,nil,{},{},{Friendly={},Enemy={}}
+        clockShown=false
         for _,widget in ipairs(FindAllOf('WBP_Game_ScoreBar_TDM_C') or {}) do
             if valid(widget) and widget:GetClass():GetFullName()==class
                 and same_object(widget:GetWorld(),world) and same_object(widget:GetOwningPlayer(),pc) then
@@ -947,9 +954,16 @@ local refresh_rounds_goal=(function()
                 for _,text in ipairs(path and FindAllOf('TextBlock') or {}) do
                     local name=valid(text) and text:GetFullName():match('^TextBlock (.+)$')
                     local rest=name and name:sub(1,#path+11)==path..'.WidgetTree' and name:sub(#path+12)
+                    local side=rest and rest:match('^_%d+%.Score(%a+)%.WidgetTree_%d+%.ScoreText$')
+                        or rest and rest:match('^_%d+%.Score(%a+)%.WidgetTree_%d+%.ScoreText_anim$')
                     if rest and rest:match('^_%d+%.TextBlock_134$') then goal=text
                     elseif rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TextBlock_47$') then
                         suddenDeath=text
+                    elseif rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TimerText$')
+                        or rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TimerText_UrgentFlash$') then
+                        timers[#timers+1]=text
+                    elseif side and scoreTexts[side] then
+                        scoreTexts[side][#scoreTexts[side]+1]=text
                     elseif rest and rest:match('^_%d+%.WBP_Game_ScoreBar_TDM_FlagIcon_C_%d+%.WidgetTree_%d+%.Text$') then
                         icons[#icons+1]=text
                     end
@@ -957,6 +971,55 @@ local refresh_rounds_goal=(function()
                 if goal then bar=widget;return end
             end
         end
+    end
+
+    local function set_text(text,value)
+        if valid(text) and text:GetText():ToString()~=value then text:SetText(FText(value)) end
+    end
+    local function show_clock(shown)
+        for _,timer in ipairs(timers) do
+            if valid(timer) and timer:GetRenderOpacity()~=(shown and 0 or 1) then timer:SetRenderOpacity(shown and 0 or 1) end
+        end
+        if valid(suddenDeath) then
+            local visibility=shown and 3 or 1 -- HitTestInvisible or Collapsed
+            if suddenDeath:GetVisibility()~=visibility then suddenDeath:SetVisibility(visibility) end
+        end
+        clockShown=shown
+    end
+
+    -- TA's round clock: 10:00 from each round's start, counting down from "Fight!" (the goal's live flag); it stops
+    -- when the round ends. A player who joins during a live round keeps the native clock until the next round.
+    local function round_clock(round,live,now)
+        if round~=clockRound then
+            -- A new round. If it is already live, its start was missed (joined mid-round): no clock until the next.
+            clockRound,liveSince=round,nil
+            clockText=not live and '10:00' or nil
+        end
+        if clockText and live then
+            liveSince=liveSince or now
+            local left=math.max(0,math.ceil(ROUND_SECONDS-(now-liveSince)))
+            clockText=string.format('%d:%02d',left//60,left%60)
+        end
+        return clockText
+    end
+
+    -- A team with no respawns left shows up to five of its players: O alive on a last life, X out of the round.
+    local function players_left(gs,team)
+        local alive,out=0,0
+        gs.PlayerArray:ForEach(function(_,element)
+            local ps=element:get()
+            if valid(ps) and ps.r_TeamId==team then
+                if valid(ps:GetPawn()) then alive=alive+1 else out=out+1 end
+            end
+        end)
+        local marks={}
+        for i=1,math.min(alive+out,5) do marks[i]=i<=alive and 'O' or 'X' end
+        return #marks>0 and table.concat(marks,' ') or nil
+    end
+    local function team_scores(gs)
+        local scores={}
+        gs.r_CurrentTeamScores:ForEach(function(_,element) local row=element:get();scores[row.TeamNum]=row.Score end)
+        return scores
     end
 
     return function(pc,gs)
@@ -970,19 +1033,37 @@ local refresh_rounds_goal=(function()
         for _,icon in ipairs(icons) do
             if valid(icon) and icon:GetText():ToString()=='TEST' then icon:SetText(FText('')) end
         end
-        local rounds,team1,team2,round=read_rounds_goal(gs.r_ScoreToWin)
-        if not rounds then return end
-        if valid(suddenDeath) and suddenDeath:GetVisibility()~=1 then suddenDeath:SetVisibility(1) end -- Collapsed
+        local rounds,team1,team2,round,live=read_rounds_goal(gs.r_ScoreToWin)
+        if not rounds then
+            if clockShown then show_clock(false) end
+            clockRound,liveSince,clockText=nil,nil,nil
+            return
+        end
+        local own=valid(pc.PlayerState) and pc.PlayerState.r_TeamId==2 and 2 or 1
         local text
         if round==0 then
             text=string.format(rounds==1 and '%d Round to Win.' or '%d Rounds to Win.',rounds)
         else
             -- The player's own team first, as TA's ArenaStats friendly/enemy round score.
-            local own,other=team1,team2
-            if valid(pc.PlayerState) and pc.PlayerState.r_TeamId==2 then own,other=team2,team1 end
-            text=string.format('Round %d  |  Rounds %d-%d  |  First to %d',round,own,other,rounds)
+            local mine,other=team1,team2
+            if own==2 then mine,other=team2,team1 end
+            text=string.format('Round %d  |  Rounds %d-%d  |  First to %d',round,mine,other,rounds)
         end
-        if goal:GetText():ToString()~=text then goal:SetText(FText(text)) end
+        set_text(goal,text)
+        local clock=round>0 and round_clock(round,live,gs:GetServerWorldTimeSeconds()) or nil
+        if clock then
+            set_text(suddenDeath,clock)
+            show_clock(true)
+        else
+            show_clock(false)
+        end
+        if round>0 then
+            local scores=team_scores(gs)
+            for side,team in pairs({Friendly=own,Enemy=3-own}) do
+                local marks=scores[team]==0 and players_left(gs,team)
+                if marks then for _,score in ipairs(scoreTexts[side] or {}) do set_text(score,marks) end end
+            end
+        end
     end
 end)()
 
