@@ -2297,9 +2297,8 @@ class Desktop:
             self.mode_row.grid()
         else:
             self.mode_row.grid_remove()
-        code = mode_code(self.create_mode.get())
-        if not in_room and code in mode_maps:
-            available = [item for item in available if isinstance(item, dict) and item.get('id') in mode_maps[code]]
+        if not in_room and map_details:
+            available = map_details.for_mode(available, modes, mode_code(self.create_mode.get()))
         try:
             dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
             if dynamic:

@@ -208,6 +208,15 @@ PICKER_GAME_VERSION = re.compile(r'(?:[\s_-]+|\s*\()(T[123AV]|CW)(?:\s+(v?\d{3,4
 PICKER_EDITION = re.compile(r'(?:\s+|\s*\()(v?\d{3,4})\)?$', re.IGNORECASE)
 
 
+def for_mode(available, modes, code):
+    """The create-lobby maps for one match mode: only maps the server lists for it (capabilities lobbyModes).
+    A server that lists no maps for the mode (older hosts) leaves the catalog as it is."""
+    allowed = modes.get(code) if isinstance(modes, dict) else None
+    if not isinstance(allowed, list):
+        return available
+    return [item for item in available if isinstance(item, dict) and item.get('id') in allowed]
+
+
 def picker_labels(labels, caps):
     """Use checked Maps listing fields, with catalog labels as a fallback."""
     entries = listings(caps)
@@ -221,7 +230,9 @@ def picker_labels(labels, caps):
         raw_name = label[:edition.start()].rstrip() if edition else label
         row = map_columns({'id': identity, 'label': raw_name or label, 'gameTag': game}, entries.get(identity.casefold()))
         version = suffix[2] if suffix else edition[1] if edition else None
-        source = row['source_version'] or version or ('Retail' if retail else '—')
+        store = (entries.get(identity.casefold()) or {}).get('version') or ''
+        export = 'v' + store.rsplit('.', 1)[1] if is_store_version(store) else None
+        source = row['source_version'] or export or version or ('Retail' if retail else '—')
         columns[identity] = row['name'], row['game'] or '—', source
 
     choices = {identity: ' : '.join(fields) for identity, fields in columns.items()}
