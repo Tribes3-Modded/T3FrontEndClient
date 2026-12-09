@@ -106,6 +106,10 @@ TEAM_DEATHMATCH = 'tdm'
 TA_ARENA = 'ta_arena'
 MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch',
                      TA_ARENA: 'Arena (Tribes: Ascend)'}
+# A rounds mode (TA Arena) sets the native score goal to ROUNDS_GOAL_BASE + the rounds to win: far above any kill
+# score, so native kill scoring can never end the match, and the client HUD reads the rounds back from it
+# ("2 Rounds to Win.") in place of the native "N Kills to Win." (M10). Host and client must agree on it.
+ROUNDS_GOAL_BASE = 1000000
 
 
 def valid_label(value):
