@@ -34,6 +34,11 @@ class LogicTests(unittest.TestCase):
         self.assertIsNone(override_from_fields(texts, T1))
         texts.update(flag_return_delay_s='10', vehicles='Destroy', grace_s='2.5')
         self.assertEqual(override_from_fields(texts, T1), {'flag_return_delay_s': 10, 'grace_s': 2.5, 'vehicles': 'destroy'})
+        # Radar and power on maps without sensors or generators travel with the boundary override.
+        texts.update(radar_without_sensors='No minimap', power_without_generators='Unpowered')
+        self.assertEqual(override_from_fields(texts, T1), {'flag_return_delay_s': 10, 'grace_s': 2.5, 'vehicles': 'destroy',
+                                                           'radar_without_sensors': 'hidden',
+                                                           'power_without_generators': 'unpowered'})
         texts.update(grace_s='99')
         with self.assertRaises(ValueError):
             override_from_fields(texts, T1)
