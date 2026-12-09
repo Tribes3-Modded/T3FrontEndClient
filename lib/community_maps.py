@@ -106,10 +106,38 @@ TEAM_DEATHMATCH = 'tdm'
 TA_ARENA = 'ta_arena'
 MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch',
                      TA_ARENA: 'Arena (Tribes: Ascend)'}
-# A rounds mode (TA Arena) sets the native score goal to ROUNDS_GOAL_BASE + the rounds to win: far above any kill
-# score, so native kill scoring can never end the match, and the client HUD reads the rounds back from it
-# ("2 Rounds to Win.") in place of the native "N Kills to Win." (M10). Host and client must agree on it.
+# A rounds mode (TA Arena) sets the native score goal to ROUNDS_GOAL_BASE plus what its HUD shows: far above any kill
+# score, so native kill scoring can never end the match, and the client HUD reads it back in place of the native
+# "N Kills to Win." (M10). The team scores are then each team's respawns left, as in TA. Host and client must agree.
+#   before round 1:  base + rounds to win                          -> "2 Rounds to Win."
+#   from round 1:    base + rounds to win + 100*team 1 rounds won + 10000*team 2 rounds won + 1000000*round
+#                                                                 -> "Round 2 | Rounds 1-0 | First to 2"
+# Rounds to win and rounds won are 0-99 (rounds to win from 1) and the round 1-999.
 ROUNDS_GOAL_BASE = 1000000
+
+
+def rounds_goal(rounds_to_win, wins=(0, 0), round_number=0):
+    """The native goal for a rounds mode: what runtime-fixes/ta_arena.lua sets and lua/client.lua reads."""
+    if not 1 <= rounds_to_win <= 99 or not all(0 <= won <= 99 for won in wins) or not 0 <= round_number <= 999:
+        raise ValueError('Rounds goal fields are out of range.')
+    if not round_number:
+        return ROUNDS_GOAL_BASE + rounds_to_win
+    return (ROUNDS_GOAL_BASE + rounds_to_win + 100 * wins[0] + 10000 * wins[1] + 1000000 * round_number)
+
+
+def read_rounds_goal(goal):
+    """(rounds to win, (team 1 won, team 2 won), round) from a native goal, or None for an ordinary goal."""
+    if type(goal) is not int or goal <= ROUNDS_GOAL_BASE:
+        return None
+    value = goal - ROUNDS_GOAL_BASE
+    if value <= 1000:
+        return value, (0, 0), 0
+    round_number, rest = divmod(value, 1000000)
+    team2, rest = divmod(rest, 10000)
+    team1, rounds = divmod(rest, 100)
+    if not 1 <= round_number <= 999 or not 1 <= rounds <= 99:
+        return None
+    return rounds, (team1, team2), round_number
 
 
 def valid_label(value):
