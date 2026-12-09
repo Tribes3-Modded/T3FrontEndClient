@@ -917,36 +917,49 @@ local scoreTarget=(function()
     end
 end)()
 
--- A rounds mode (TA Arena) sets the native goal to ROUNDS_GOAL_BASE + the rounds to win (community_maps.py, M10).
--- The retail TDM score bar would print that as "1,000,002 Kills to Win."; show the rounds instead.
+-- A rounds mode (TA Arena) sets the native goal to ROUNDS_GOAL_BASE plus what its HUD shows (community_maps.py
+-- rounds_goal, M10), and its team scores are each team's respawns left, as in TA's own Arena HUD. The retail TDM score
+-- bar would print the goal as "1,000,002 Kills to Win."; show the round, rounds won and rounds to win instead, and hide
+-- its "SUDDEN DEATH" line (TA Arena has none). The bar's flag icons carry a retail "TEST" label in every TDM match.
 local ROUNDS_GOAL_BASE=1000000
+local function read_rounds_goal(limit)
+    if type(limit)~='number' or limit%1~=0 or limit<=ROUNDS_GOAL_BASE then return nil end
+    local value=limit-ROUNDS_GOAL_BASE
+    if value<=1000 then return value,0,0,0 end
+    local round,rest=value//1000000,value%1000000
+    local team2,team1,rounds=rest//10000,(rest%10000)//100,rest%100
+    if round<1 or round>999 or rounds<1 then return nil end
+    return rounds,team1,team2,round
+end
 local refresh_rounds_goal=(function()
     local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_TDM.WBP_Game_ScoreBar_TDM_C'
-    local bar,goal,delay=nil,nil,0
+    local bar,goal,suddenDeath,icons,delay=nil,nil,nil,{},0
 
+    -- The bar's own widgets (probe, Dec 9), named under "<bar path>.WidgetTree_<n>.":
+    -- TextBlock_134 (goal line), UI_Game_TimeRemaining.WidgetTree_<n>.TextBlock_47 (SUDDEN DEATH) and
+    -- WBP_Game_ScoreBar_TDM_FlagIcon_C_<n>.WidgetTree_<n>.Text (flag icon labels).
     local function find(pc,world)
-        bar,goal=nil,nil
+        bar,goal,suddenDeath,icons=nil,nil,nil,{}
         for _,widget in ipairs(FindAllOf('WBP_Game_ScoreBar_TDM_C') or {}) do
             if valid(widget) and widget:GetClass():GetFullName()==class
                 and same_object(widget:GetWorld(),world) and same_object(widget:GetOwningPlayer(),pc) then
-                -- The goal line is the bar's own TextBlock_134 (probe, Dec 9): "<bar path>.WidgetTree_<n>.TextBlock_134".
                 local path=widget:GetFullName():match('^%S+ (.+)$')
                 for _,text in ipairs(path and FindAllOf('TextBlock') or {}) do
                     local name=valid(text) and text:GetFullName():match('^TextBlock (.+)$')
-                    if name and name:sub(1,#path+11)==path..'.WidgetTree'
-                        and name:sub(#path+12):match('^_%d+%.TextBlock_134$') then
-                        bar,goal=widget,text
-                        return
+                    local rest=name and name:sub(1,#path+11)==path..'.WidgetTree' and name:sub(#path+12)
+                    if rest and rest:match('^_%d+%.TextBlock_134$') then goal=text
+                    elseif rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TextBlock_47$') then
+                        suddenDeath=text
+                    elseif rest and rest:match('^_%d+%.WBP_Game_ScoreBar_TDM_FlagIcon_C_%d+%.WidgetTree_%d+%.Text$') then
+                        icons[#icons+1]=text
                     end
                 end
+                if goal then bar=widget;return end
             end
         end
     end
 
     return function(pc,gs)
-        local limit=gs.r_ScoreToWin
-        local rounds=type(limit)=='number' and limit%1==0 and limit-ROUNDS_GOAL_BASE or 0
-        if rounds<1 or rounds>1000 then bar,goal=nil,nil;return end
         local world=pc:GetWorld()
         if not (valid(bar) and valid(goal) and same_object(bar:GetWorld(),world) and same_object(bar:GetOwningPlayer(),pc)) then
             if delay>0 then delay=delay-1;return end
@@ -954,7 +967,21 @@ local refresh_rounds_goal=(function()
             find(pc,world)
             if not goal then return end
         end
-        local text=string.format(rounds==1 and '%d Round to Win.' or '%d Rounds to Win.',rounds)
+        for _,icon in ipairs(icons) do
+            if valid(icon) and icon:GetText():ToString()=='TEST' then icon:SetText(FText('')) end
+        end
+        local rounds,team1,team2,round=read_rounds_goal(gs.r_ScoreToWin)
+        if not rounds then return end
+        if valid(suddenDeath) and suddenDeath:GetVisibility()~=1 then suddenDeath:SetVisibility(1) end -- Collapsed
+        local text
+        if round==0 then
+            text=string.format(rounds==1 and '%d Round to Win.' or '%d Rounds to Win.',rounds)
+        else
+            -- The player's own team first, as TA's ArenaStats friendly/enemy round score.
+            local own,other=team1,team2
+            if valid(pc.PlayerState) and pc.PlayerState.r_TeamId==2 then own,other=team2,team1 end
+            text=string.format('Round %d  |  Rounds %d-%d  |  First to %d',round,own,other,rounds)
+        end
         if goal:GetText():ToString()~=text then goal:SetText(FText(text)) end
     end
 end)()
