@@ -2111,8 +2111,10 @@ end
 local force_field_access=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
  local MATCH_CM=150
- -- The host's slow (host/lua/powered_shields.lua): the same zone, cap and constants.
- local SLOW_MS,SLOW_FLOOR_CM_S,DEFAULT_WALK_CM_S=25,100,600
+ -- The host's slow (host/lua/powered_shields.lua): the same zone and rule. Tribes 2's PhysicalZone multiplied the
+ -- velocity of anything inside by velocityMod (0.1) every 32 ms tick; each step here does the same for its own
+ -- interval. Nobody is held below 100 cm/s, so a field can always be crossed.
+ local SLOW_MS,T2_TICK_MS,SLOW_FLOOR_CM_S=25,32,100
  local CAPSULE_RADIUS_CM,CAPSULE_HALF_HEIGHT_CM=42,96
  local SLOW_DEPTH_CM,SLOW_REACH_CM=120,120
  local fields,failed,slowing,looping,reported={},false,{},false,{}
@@ -2176,17 +2178,14 @@ local force_field_access=function(env)
   local location=pawn:K2_GetActorLocation()
   for _,gate in ipairs(slowing) do
    if inside(gate,location,capsule) then
-    local walk=movement.MaxWalkSpeed
-    if type(walk)~='number' or walk~=walk or walk<=0 or walk==math.huge then walk=DEFAULT_WALK_CM_S end
-    local cap=math.max(gate.slow*walk,SLOW_FLOOR_CM_S)
     local v=movement.Velocity
     local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
-    if speed>cap then
-     local k=cap/speed
+    if speed>SLOW_FLOOR_CM_S then
+     local k=math.max(gate.slow^(SLOW_MS/T2_TICK_MS),SLOW_FLOOR_CM_S/speed)
      movement.Velocity={X=v.X*k,Y=v.Y*k,Z=v.Z*k}
      if not reported[gate] then
       reported[gate]=true
-      report('FORCE_FIELD_SLOW|gate='..tostring(gate.id)..'|cap_cm_s='..string.format('%.0f',cap))
+      report('FORCE_FIELD_SLOW|gate='..tostring(gate.id)..'|velocity_mod='..tostring(gate.slow))
      end
     end
     return

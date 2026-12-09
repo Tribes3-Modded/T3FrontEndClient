@@ -152,11 +152,15 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertEqual(self.speed(), 1500)
         self.fakes.move(65, 0, 100)  # 65 cm across: the capsule overlaps the box.
         self.assertEqual(self.fakes.drain(), 1)
-        self.assertAlmostEqual(self.speed(), 100)
+        # Tribes 2 multiplied velocity by 0.1 every 32 ms; one 25 ms step multiplies it by 0.1 ** (25 / 32).
+        self.assertAlmostEqual(self.speed(), 1500 * 0.1 ** (25 / 32))
+        self.fakes.drain()
+        self.assertAlmostEqual(self.speed(), 100)  # Never below 100 cm/s, so the field can be crossed.
         self.fakes.movement.Velocity = self.lua.table(X=50, Y=0, Z=0)
-        self.fakes.drain()  # Under the cap: untouched.
+        self.fakes.drain()  # Under the floor: untouched.
         self.assertEqual(self.speed(), 50)
-        self.assertEqual([line for line in self.lines() if 'SLOW' in line], ['FORCE_FIELD_SLOW|gate=T2Object77|cap_cm_s=100'])
+        self.assertEqual([line for line in self.lines() if 'SLOW' in line],
+                         ['FORCE_FIELD_SLOW|gate=T2Object77|velocity_mod=0.1'])
 
     def test_a_team_slow_field_does_not_slow_the_enemy_and_the_loop_stops_without_one(self):
         step = self.start([gate('A', 1, 'team', 0, slow=0.1, depth=31.0)], [self.field(0, 0, 1, {'name': 'f'})])
