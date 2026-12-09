@@ -39,6 +39,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #198 Windows Starter public-root fallback on certificate verification failure
 - [ ] #249 Starter asks to open a file when the server doesn't answer
 - [ ] #263 Join game blocked: "previous game Job has no confirmed cleanup" after a Starter update
+- [ ] #345 Starter launcher is 157 bytes under the 1 MiB signed-update cap
 - [ ] #261 Spectate blocked by the same stale game reservation (same fix as #263)
 - [ ] #248 Remember Starter window size and position between sessions (#142 is a duplicate)
 
@@ -118,3 +119,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-09: Starter #153: keep the connected server name and region visible in the Launcher when the reviewed list loses that host, using its authenticated announcement. Known directory rows still supply their label and old hosts retain their prior label or hostname. All 113 focused Windows and six non-UI Ubuntu tests passed. Native match HUD and player qualification remain pending.
 - 2026-12-09: Starter #153: carry the connected server name and region into Windows and Proton matches and show it on the local Tab scoreboard. Launch, handoff, and Lua ownership fixtures passed. A rendered player and spectator check on Dev remains pending.
 - 2026-12-09: Refs #153. Exercise the real scoreboard label helper in the startup audio fixture with no label configured. The five startup audio cases and focused scoreboard and boundary checks pass; the in-game visual check remains pending.
+- 2026-12-09: Dec 9: #345 on dev/aoakeley: the signed launcher was 99 bytes under the 1 MiB signed-file limit. Its artwork now rides in startup_paths.LAUNCHER_ART and startup_timing.LAUNCHER_ICON_DEFLATE, two allowlisted modules that rarely change, so every installed Starter accepts the update. Launcher 1,048,477 -> 253,620 bytes; a launcher-only update downloads about 254 KB instead of about 1 MiB once the carriers are installed. The build warns at 90% of the limit and names the file. Unit tests only; not yet tried through a real Starter update.

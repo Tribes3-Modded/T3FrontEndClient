@@ -62,3 +62,8 @@ def installation_options(game_directory=None, workspace=None):
         from client_support import discover_game
         game = str(discover_game(None))
     return game, session_workspace(staging, game)
+
+
+# The Starter's own artwork (base85 PNGs by file name), filled in by the signed update build (#345). This module
+# rarely changes, so its signed bytes, and so the artwork download, stay the same from one update to the next.
+LAUNCHER_ART = {}
