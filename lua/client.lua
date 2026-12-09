@@ -917,6 +917,48 @@ local scoreTarget=(function()
     end
 end)()
 
+-- A rounds mode (TA Arena) sets the native goal to ROUNDS_GOAL_BASE + the rounds to win (community_maps.py, M10).
+-- The retail TDM score bar would print that as "1,000,002 Kills to Win."; show the rounds instead.
+local ROUNDS_GOAL_BASE=1000000
+local refresh_rounds_goal=(function()
+    local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_TDM.WBP_Game_ScoreBar_TDM_C'
+    local bar,goal,delay=nil,nil,0
+
+    local function find(pc,world)
+        bar,goal=nil,nil
+        for _,widget in ipairs(FindAllOf('WBP_Game_ScoreBar_TDM_C') or {}) do
+            if valid(widget) and widget:GetClass():GetFullName()==class
+                and same_object(widget:GetWorld(),world) and same_object(widget:GetOwningPlayer(),pc) then
+                -- The goal line is the bar's own TextBlock_134 (probe, Dec 9): "<bar path>.WidgetTree_<n>.TextBlock_134".
+                local path=widget:GetFullName():match('^%S+ (.+)$')
+                for _,text in ipairs(path and FindAllOf('TextBlock') or {}) do
+                    local name=valid(text) and text:GetFullName():match('^TextBlock (.+)$')
+                    if name and name:sub(1,#path+11)==path..'.WidgetTree'
+                        and name:sub(#path+12):match('^_%d+%.TextBlock_134$') then
+                        bar,goal=widget,text
+                        return
+                    end
+                end
+            end
+        end
+    end
+
+    return function(pc,gs)
+        local limit=gs.r_ScoreToWin
+        local rounds=type(limit)=='number' and limit%1==0 and limit-ROUNDS_GOAL_BASE or 0
+        if rounds<1 or rounds>1000 then bar,goal=nil,nil;return end
+        local world=pc:GetWorld()
+        if not (valid(bar) and valid(goal) and same_object(bar:GetWorld(),world) and same_object(bar:GetOwningPlayer(),pc)) then
+            if delay>0 then delay=delay-1;return end
+            delay=3
+            find(pc,world)
+            if not goal then return end
+        end
+        local text=string.format(rounds==1 and '%d Round to Win.' or '%d Rounds to Win.',rounds)
+        if goal:GetText():ToString()~=text then goal:SetText(FText(text)) end
+    end
+end)()
+
 local matchServerLabel=nil
 local refresh_match_server_label=(function()
     local labels={}
@@ -4832,6 +4874,7 @@ local function client_tick(sys)
     update_match_music(pc,gs)
     configure_shield_wall_preview()
     reconcile_score_bar('refresh',function() refresh_ctf_score_bar(pc,ps,gs) end)
+    reconcile_score_bar('rounds_goal',function() refresh_rounds_goal(pc,gs) end)
     local team=ps.r_TeamId
     local world=pc:GetWorld()
     if (team==1 or team==2) and same_object(world,gs:GetWorld()) then
