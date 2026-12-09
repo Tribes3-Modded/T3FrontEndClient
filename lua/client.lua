@@ -2100,6 +2100,100 @@ local force_field_styles=function(env)
  end
 end
 -- FORCE_FIELD_STYLES_END
+-- Who may pass a map's powered field (T3BackEndServer#338). The host turns the field's blocking off for those it
+-- lets through, but only on its own copy: collision settings don't replicate, and a player's predicted movement
+-- runs against this client's copy, which still blocked them ("I can not pass through the orange field on
+-- minitar", DeadManWalking, Dec 8). This mirrors the host's rule on the client's copy of each host-spawned field.
+-- T3_FORCE_FIELD_ACCESS_V1
+-- FORCE_FIELD_ACCESS_BEGIN
+local force_field_access=function(env)
+ local valid,report,descriptors=env.valid,env.report,env.descriptors
+ local MATCH_CM,POLL_S=150,0.25
+ local fields,nextPoll,failed={},nil,false
+ local function permits(gate,team)
+  local passable=gate.passable or 'team'
+  if passable=='all' then return true end
+  if passable=='none' then return false end
+  if passable=='enemy' then return team~=gate.team end
+  return team==gate.team
+ end
+ local function map_row(gs)
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(descriptors) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
+  end
+ end
+ -- The host spawns each field at its gate's position_cm (X, Y), on the gate's team.
+ local function gate_for(gates,actor)
+  local location,team=actor:K2_GetActorLocation(),actor:GetTeamId()
+  local best,nearest
+  for _,gate in ipairs(gates) do
+   local p=type(gate)=='table' and gate.position_cm
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and gate.team==team then
+    local d=math.sqrt((p[1]-location.X)^2+(p[2]-location.Y)^2)
+    if d<=MATCH_CM and (not nearest or d<nearest) then best,nearest=gate,d end
+   end
+  end
+  return best
+ end
+ local function apply(entry,capsule,team)
+  local actor,gate=entry.actor,entry.gate
+  if gate.passable=='all' then
+   if not entry.open then
+    actor.Box:SetCollisionEnabled(0)
+    entry.open=true
+    report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable=all')
+   end
+   return
+  end
+  if not valid(capsule) then return end
+  local key=tostring(capsule:GetAddress())
+  local want=permits(gate,team)
+  if entry.capsule==key and entry.ignored==want then return end
+  if entry.capsule and entry.capsule~=key then entry.ignored=nil end
+  if want or entry.ignored then capsule:IgnoreActorWhenMoving(actor,want) end
+  if want and entry.ignored==nil then
+   report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team'))
+  end
+  entry.capsule,entry.ignored=key,want
+ end
+ return function(gs,pc)
+  if failed or not valid(gs) then return end
+  local now=env.now()
+  if nextPoll and now<nextPoll then return end
+  nextPoll=now+POLL_S
+  local ok,why=pcall(function()
+   local row=map_row(gs)
+   local gates=row and row.shield_access
+   if type(gates)~='table' then return end
+   local pawn=valid(pc) and pc.Pawn or nil
+   local capsule=valid(pawn) and pawn.CapsuleComponent or nil
+   local team=valid(pawn) and pawn:GetTeamId() or nil
+   local present={}
+   for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+    if valid(actor) and not actor:HasAuthority() and not valid(actor:GetOwner())
+        and not valid(actor:GetInstigator()) and valid(actor.Box) then
+     local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
+     present[key]=true
+     local entry=fields[key]
+     if entry==nil then
+      local gate=gate_for(gates,actor)
+      entry=gate and {actor=actor,gate=gate} or false
+      fields[key]=entry
+     end
+     if entry then apply(entry,capsule,team) end
+    end
+   end
+   for key in pairs(fields) do if not present[key] then fields[key]=nil end end
+  end)
+  if not ok then failed=true;report('FORCE_FIELD_ACCESS_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end
+-- FORCE_FIELD_ACCESS_END
+local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,
+ find=FindAllOf,now=os.clock})
+
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
  load=load_community_asset,find=FindAllOf,now=os.clock,
  library=function()
@@ -2110,6 +2204,7 @@ local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
  observe_lift_zones(pc,gs)
  style_force_fields(gs,pc)
+ mirror_field_access(gs,pc)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)
