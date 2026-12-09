@@ -19,5 +19,29 @@ class ListedMatchModeTest(unittest.TestCase):
             self.assertIsNone(transport.LISTED_MODE.fullmatch(mode), mode)
 
 
+class CreateLobbyMapTest(unittest.TestCase):
+    def test_map_list_shows_only_maps_declaring_the_selected_mode(self):
+        import map_details
+        maps = [{'id': 'Drydock', 'label': 'Drydock'}, {'id': 'DMW_AirArena', 'label': 'Air Arena'}]
+        modes = {'ctf': ['Drydock'], 'ta_arena': ['DMW_AirArena']}
+        self.assertEqual([m['id'] for m in map_details.for_mode(maps, modes, 'ctf')], ['Drydock'])
+        self.assertEqual([m['id'] for m in map_details.for_mode(maps, modes, 'ta_arena')], ['DMW_AirArena'])
+        # Older hosts list no modes: the catalog stays as it is.
+        self.assertEqual(map_details.for_mode(maps, {}, 'ctf'), maps)
+        self.assertEqual(map_details.for_mode(maps, None, 'ctf'), maps)
+
+    def test_picker_shows_the_export_number_from_the_store_version(self):
+        import map_details, map_info
+        caps = {'mapListingVersion': map_info.LISTING_VERSION,
+                'mapListing': {'DMW_AirArena': {'name': 'Air Arena', 'game': 'TA', 'version': '2026.12.09.002'},
+                               'DMW_Hollow': {'name': 'Hollow', 'game': 'TA', 'source_version': 'June 2012',
+                                              'version': '2026.12.09.004'}}}
+        labels = map_details.picker_labels({'DMW_AirArena': 'Air Arena', 'DMW_Hollow': 'Hollow', 'DMW_Old': 'Old Map'},
+                                           caps)
+        self.assertEqual(labels['DMW_AirArena'], 'Air Arena : TA : v002')
+        self.assertEqual(labels['DMW_Hollow'], 'Hollow : TA : June 2012')  # the source edition still wins
+        self.assertEqual(labels['DMW_Old'], 'Old Map : — : —')
+
+
 if __name__ == '__main__':
     unittest.main()
