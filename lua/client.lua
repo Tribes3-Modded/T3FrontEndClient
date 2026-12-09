@@ -2100,16 +2100,25 @@ local force_field_styles=function(env)
  end
 end
 -- FORCE_FIELD_STYLES_END
--- Who may pass a map's powered field (T3BackEndServer#338). The host turns the field's blocking off for those it
--- lets through, but only on its own copy: collision settings don't replicate, and a player's predicted movement
--- runs against this client's copy, which still blocked them ("I can not pass through the orange field on
--- minitar", DeadManWalking, Dec 8). This mirrors the host's rule on the client's copy of each host-spawned field.
+-- Who may pass a map's powered field, and how it slows them (T3BackEndServer#338). The host sets the field's
+-- blocking and slows pawns only on its own copy: collision settings don't replicate, and a server-only velocity
+-- cap fights the player's predicted movement. So the client's copy blocked nobody (enemies ran ahead and were
+-- snapped back, "rollercoaster jitter only on enemy side") and the slow snapped back ("jitter and snap back" on
+-- TWL Minotaur, DeadManWalking, Dec 8). This applies the host's rules to the client's copy of each host-spawned
+-- field and slows the local pawn the way the host does; the host takes this client's position inside a slow field.
 -- T3_FORCE_FIELD_ACCESS_V1
 -- FORCE_FIELD_ACCESS_BEGIN
 local force_field_access=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
- local MATCH_CM,POLL_S=150,0.25
- local fields,nextPoll,failed={},nil,false
+ local MATCH_CM=150
+ -- The host's slow (host/lua/powered_shields.lua): the same zone and rule. Tribes 2's PhysicalZone multiplied the
+ -- velocity of anything inside by velocityMod (0.1) every 32 ms tick; each step here does the same for its own
+ -- interval. Nobody is held below 100 cm/s, so a field can always be crossed.
+ local SLOW_MS,T2_TICK_MS,SLOW_FLOOR_CM_S=25,32,100
+ local CAPSULE_RADIUS_CM,CAPSULE_HALF_HEIGHT_CM=42,96
+ local SLOW_DEPTH_CM,SLOW_REACH_CM=120,120
+ local fields,failed,slowing,looping,reported={},false,{},false,{}
+ local pawnRef
  local function permits(gate,team)
   local passable=gate.passable or 'team'
   if passable=='all' then return true end
@@ -2137,40 +2146,98 @@ local force_field_access=function(env)
   end
   return best
  end
- local function apply(entry,capsule,team)
-  local actor,gate=entry.actor,entry.gate
-  if gate.passable=='all' then
-   if not entry.open then
-    actor.Box:SetCollisionEnabled(0)
-    entry.open=true
-    report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable=all')
+ local function usable(value,default)
+  return type(value)=='number' and value==value and value>0 and value<1000 and value or default
+ end
+ -- The host's inside(): the capsule overlaps the field's own box (or the older fixed zone without a depth).
+ local function inside(gate,p,capsule)
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
+  local yaw=math.rad(gate.yaw_degrees)
+  local dx,dy=p.X-point[1],p.Y-point[2]
+  local across=dx*math.cos(yaw)+dy*math.sin(yaw)
+  local along=-dx*math.sin(yaw)+dy*math.cos(yaw)
+  local bottom=point[3]-half[2]
+  local top=bottom+2*half[2]
+  if type(gate.half_depth_cm)=='number' then
+   local ok,radius,halfHeight=pcall(function()
+    return capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
+   end)
+   radius=usable(ok and radius,CAPSULE_RADIUS_CM)
+   halfHeight=usable(ok and halfHeight,CAPSULE_HALF_HEIGHT_CM)
+   return math.abs(across)<=gate.half_depth_cm+radius and math.abs(along)<=half[1]+radius
+      and p.Z>=bottom-halfHeight and p.Z<=top+halfHeight
+  end
+  return math.abs(across)<=SLOW_DEPTH_CM and math.abs(along)<=half[1]
+     and p.Z>=bottom-SLOW_REACH_CM and p.Z<=top+SLOW_REACH_CM
+ end
+ local function slow_step(pawn)
+  if not valid(pawn) then return end
+  local movement,capsule=pawn.CharacterMovement,pawn.CapsuleComponent
+  if not valid(movement) then return end
+  local location=pawn:K2_GetActorLocation()
+  for _,gate in ipairs(slowing) do
+   if inside(gate,location,capsule) then
+    local v=movement.Velocity
+    local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
+    if speed>SLOW_FLOOR_CM_S then
+     local k=math.max(gate.slow^(SLOW_MS/T2_TICK_MS),SLOW_FLOOR_CM_S/speed)
+     movement.Velocity={X=v.X*k,Y=v.Y*k,Z=v.Z*k}
+     if not reported[gate] then
+      reported[gate]=true
+      report('FORCE_FIELD_SLOW|gate='..tostring(gate.id)..'|velocity_mod='..tostring(gate.slow))
+     end
+    end
+    return
    end
-   return
   end
-  if not valid(capsule) then return end
+ end
+ -- The 1 s client tick is too slow to catch a pawn crossing a field, so slowing runs on its own short loop
+ -- while this player has a field that slows them.
+ local function loop(pawn)
+  if looping then return end
+  looping=true
+  local function step()
+   if failed or #slowing==0 or not valid(pawn) or pawnRef~=tostring(pawn:GetAddress()) then looping=false return end
+   local ok,why=pcall(function() env.scope() slow_step(pawn) end)
+   if not ok then
+    failed,looping=true,false
+    report('FORCE_FIELD_SLOW_UNAVAILABLE|'..tostring(why):sub(1,400))
+    return
+   end
+   env.schedule(SLOW_MS,step)
+  end
+  env.schedule(SLOW_MS,step)
+ end
+ -- The host's blocker (powered_shields.lua create): blocks pawns only, queries only, off for 'all'.
+ local function configure(entry)
+  local box,gate=entry.actor.Box,entry.gate
+  box:SetCollisionObjectType(0)
+  box:SetCollisionResponseToAllChannels(0)
+  box:SetCollisionResponseToChannel(2,2)
+  box:SetCollisionEnabled(gate.passable=='all' and 0 or 1)
+  report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
+         ..'|slow='..tostring(gate.slow or 'none'))
+ end
+ local function pass(entry,capsule,team)
+  if entry.gate.passable=='all' or not valid(capsule) then return end
   local key=tostring(capsule:GetAddress())
-  local want=permits(gate,team)
+  local want=permits(entry.gate,team)
   if entry.capsule==key and entry.ignored==want then return end
-  if entry.capsule and entry.capsule~=key then entry.ignored=nil end
-  if want or entry.ignored then capsule:IgnoreActorWhenMoving(actor,want) end
-  if want and entry.ignored==nil then
-   report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team'))
-  end
+  if entry.capsule~=key then entry.ignored=nil end
+  if want or entry.ignored then capsule:IgnoreActorWhenMoving(entry.actor,want) end
   entry.capsule,entry.ignored=key,want
  end
  return function(gs,pc)
   if failed or not valid(gs) then return end
-  local now=env.now()
-  if nextPoll and now<nextPoll then return end
-  nextPoll=now+POLL_S
   local ok,why=pcall(function()
    local row=map_row(gs)
    local gates=row and row.shield_access
-   if type(gates)~='table' then return end
+   if type(gates)~='table' then slowing={} return end
    local pawn=valid(pc) and pc.Pawn or nil
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
    local team=valid(pawn) and pawn:GetTeamId() or nil
-   local present={}
+   local present,nextSlowing={},{}
    for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
     if valid(actor) and not actor:HasAuthority() and not valid(actor:GetOwner())
         and not valid(actor:GetInstigator()) and valid(actor.Box) then
@@ -2181,18 +2248,28 @@ local force_field_access=function(env)
       local gate=gate_for(gates,actor)
       entry=gate and {actor=actor,gate=gate} or false
       fields[key]=entry
+      if entry then configure(entry) end
      end
-     if entry then apply(entry,capsule,team) end
+     if entry then
+      pass(entry,capsule,team)
+      local slow=entry.gate.slow
+      if type(slow)=='number' and slow>0 and slow<1 and permits(entry.gate,team) then
+       nextSlowing[#nextSlowing+1]=entry.gate
+      end
+     end
     end
    end
    for key in pairs(fields) do if not present[key] then fields[key]=nil end end
+   slowing=nextSlowing
+   pawnRef=valid(pawn) and tostring(pawn:GetAddress()) or nil
+   if #slowing>0 and valid(pawn) then loop(pawn) end
   end)
   if not ok then failed=true;report('FORCE_FIELD_ACCESS_UNAVAILABLE|'..tostring(why):sub(1,400)) end
  end
 end
 -- FORCE_FIELD_ACCESS_END
 local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,
- find=FindAllOf,now=os.clock})
+ find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
 
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
  load=load_community_asset,find=FindAllOf,now=os.clock,

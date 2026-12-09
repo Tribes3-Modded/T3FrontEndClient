@@ -1,8 +1,9 @@
-"""Who may pass a map's powered field, mirrored on the client (T3BackEndServer#338).
+"""Who may pass a map's powered field, and its slow, mirrored on the client (T3BackEndServer#338).
 
-The host turns a field's blocking off for those it lets through, but only on its own copy. A player's predicted
-movement runs against the client's copy, so TWL Minotaur's All Slow field still blocked everyone (DeadManWalking,
-Dec 8). The client now applies the same rule to its copy of each host-spawned field.
+The host sets a field's blocking and slows pawns only on its own copy. Collision settings don't replicate, and a
+server-only velocity cap fights the player's predicted movement. So on GameServer01 enemies ran through the
+client's copy and were snapped back, and slowed players jittered (DeadManWalking, Dec 8). The client now applies
+the host's rules to its copy of each host-spawned field and slows the local pawn the same way.
 """
 from pathlib import Path
 import re
@@ -22,40 +23,56 @@ local function object(fields)
 end
 local function field(x,y,team,opts)
  opts=opts or {}
- local box=object({SetCollisionEnabled=function(self,v) log[#log+1]=('collision %s %d'):format(opts.name or '?',v) end})
- return object({Box=box,GetFullName=function() return 'BP_Deployed_ForceField_C /Game/'..(opts.name or '?') end,
-  GetAddress=function() return opts.name or '?' end,
+ local name=opts.name or '?'
+ local box=object({
+  SetCollisionObjectType=function(self,v) log[#log+1]=('type %s %d'):format(name,v) end,
+  SetCollisionResponseToAllChannels=function(self,v) log[#log+1]=('all %s %d'):format(name,v) end,
+  SetCollisionResponseToChannel=function(self,c,v) log[#log+1]=('channel %s %d %d'):format(name,c,v) end,
+  SetCollisionEnabled=function(self,v) log[#log+1]=('collision %s %d'):format(name,v) end})
+ return object({Box=box,GetFullName=function() return 'BP_Deployed_ForceField_C /Game/'..name end,
+  GetAddress=function() return name end,
   K2_GetActorLocation=function() return {X=x,Y=y,Z=0} end,GetTeamId=function() return team end,
   HasAuthority=function() return opts.authority==true end,
   GetOwner=function() return opts.owned and object({}) or nil end,GetInstigator=function() return nil end})
 end
 local actors={}
-local clock=0
-local pawnTeam,capsuleName=1,'c1'
-local function capsule()
- return object({GetAddress=function() return capsuleName end,
-  IgnoreActorWhenMoving=function(self,actor,on)
-   log[#log+1]=('ignore %s %s %s'):format(capsuleName,actor:GetAddress(),tostring(on)) end})
-end
+local pending={}
+local where={X=0,Y=5000,Z=100}
+local movement=object({MaxWalkSpeed=1000,Velocity={X=0,Y=0,Z=0}})
 local pawn
 local function respawn(team,name)
- pawnTeam,capsuleName=team,name
- pawn=object({CapsuleComponent=capsule(),GetTeamId=function() return pawnTeam end})
+ local capsule=object({GetAddress=function() return name end,
+  GetScaledCapsuleRadius=function() return 40 end,GetScaledCapsuleHalfHeight=function() return 90 end,
+  IgnoreActorWhenMoving=function(self,actor,on)
+   log[#log+1]=('ignore %s %s %s'):format(name,actor:GetAddress(),tostring(on)) end})
+ pawn=object({CapsuleComponent=capsule,CharacterMovement=movement,GetAddress=function() return 'pawn-'..name end,
+  GetTeamId=function() return team end,K2_GetActorLocation=function() return where end})
 end
 respawn(1,'c1')
 local pc=object({})
 setmetatable(pc,{__index=function(t,k) if k=='Pawn' then return pawn end end})
-return {log=log,actors=actors,field=field,respawn=respawn,pc=pc,tick=function() clock=clock+1 end,
+local function drain()
+ local run=pending
+ pending={}
+ for _,fn in ipairs(run) do fn() end
+ return #run
+end
+return {log=log,actors=actors,field=field,respawn=respawn,pc=pc,movement=movement,drain=drain,
+ move=function(x,y,z) where.X,where.Y,where.Z=x,y,z end,
  env=function(descriptors) return {valid=function(o) return o~=nil and o:IsValid() end,
-  report=function(text) log[#log+1]=text end,descriptors=descriptors,
+  report=function(text) log[#log+1]=text end,descriptors=descriptors,scope=function() end,
   find=function(name) assert(name=='BP_Deployed_ForceField_C') return actors end,
-  now=function() return clock end} end,
+  schedule=function(ms,fn) assert(ms==25) pending[#pending+1]=fn end} end,
  gs=object({GetFullName=function() return 'GameState @WORLD@PersistentLevel.GS' end})}
 '''
 
 
-def gate(ident, team, passable, x):
+def gate(ident, team, passable, x, slow=None, depth=None):
     access = f'passable="{passable}",' if passable else ''
+    if slow is not None:
+        access += f'slow={slow},'
+    if depth is not None:
+        access += f'half_depth_cm={depth},'
     return (f'{{id="{ident}",team={team},power_group="G{team}",{access}position_cm={{{x},0,100}},'
             f'yaw_degrees=0,half_size_cm={{300,200}}}}')
 
@@ -63,6 +80,10 @@ def gate(ident, team, passable, x):
 def module():
     source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
     return re.search(r'-- FORCE_FIELD_ACCESS_BEGIN\n(.*?)-- FORCE_FIELD_ACCESS_END', source, re.S).group(1)
+
+
+def blocker(name, enabled):
+    return [f'type {name} 0', f'all {name} 0', f'channel {name} 2 2', f'collision {name} {enabled}']
 
 
 class ForceFieldAccessTest(unittest.TestCase):
@@ -84,17 +105,20 @@ class ForceFieldAccessTest(unittest.TestCase):
         rows = ','.join(gates)
         descriptors = self.lua.execute(f'return {{DraftT2005={{world="{WORLD}",shield_access={{{rows}}}}}}}')
         tick = self.access(self.fakes.env(descriptors))
+        return lambda: tick(self.fakes.gs, self.fakes.pc)
 
-        def step():
-            tick(self.fakes.gs, self.fakes.pc)
-            self.fakes.tick()
-        return step
+    def speed(self):
+        v = self.fakes.movement.Velocity
+        return (v.X ** 2 + v.Y ** 2 + v.Z ** 2) ** 0.5
 
-    def test_an_all_field_stops_blocking_on_the_client(self):
-        step = self.start([gate('T2Object77', 1, 'all', 0)], [self.field(0, 0, 1, {'name': 'f77'})])
+    def test_each_field_blocks_like_the_hosts_and_an_all_field_blocks_nobody(self):
+        step = self.start([gate('T2Object77', 1, 'all', 0), gate('B', 1, 'team', 1000)],
+                          [self.field(0, 0, 1, {'name': 'f77'}), self.field(1000, 0, 1, {'name': 'fb'})])
         step()
-        step()  # Once per field.
-        self.assertEqual(self.lines(), ['collision f77 0', 'FORCE_FIELD_ACCESS|gate=T2Object77|passable=all'])
+        step()  # Configured once per field.
+        self.assertEqual(self.lines(), blocker('f77', 0) + ['FORCE_FIELD_ACCESS|gate=T2Object77|passable=all|slow=none']
+                         + blocker('fb', 1) + ['FORCE_FIELD_ACCESS|gate=B|passable=team|slow=none',
+                                               'ignore c1 fb true'])
 
     def test_team_enemy_and_none_follow_the_hosts_rule_for_this_player(self):
         fields = [self.field(0, 0, 1, {'name': 'team'}), self.field(1000, 0, 1, {'name': 'enemy'}),
@@ -102,21 +126,54 @@ class ForceFieldAccessTest(unittest.TestCase):
         step = self.start([gate('A', 1, 'team', 0), gate('B', 1, 'enemy', 1000), gate('C', 1, 'none', 2000),
                            gate('D', 1, None, 3000)], fields)
         step()
-        self.assertEqual(self.lines(), ['ignore c1 team true', 'FORCE_FIELD_ACCESS|gate=A|passable=team',
-                                        'ignore c1 plain true', 'FORCE_FIELD_ACCESS|gate=D|passable=team'])
-        # Respawned on the other team: the old capsule is gone; the new one passes only the enemy-only field.
+        self.assertEqual([line for line in self.lines() if line.startswith('ignore')],
+                         ['ignore c1 team true', 'ignore c1 plain true'])
+        # Respawned on the other team: the new capsule passes only the enemy-only field, and enemies are blocked.
         self.fakes.respawn(2, 'c2')
         start = len(self.lines())
         step()
         step()
-        self.assertEqual(self.lines()[start:], ['ignore c2 enemy true', 'FORCE_FIELD_ACCESS|gate=B|passable=enemy'])
+        self.assertEqual(self.lines()[start:], ['ignore c2 enemy true'])
 
     def test_a_team_change_on_the_same_capsule_takes_the_pass_back(self):
         step = self.start([gate('A', 1, 'team', 0)], [self.field(0, 0, 1, {'name': 'f'})])
         step()
-        self.lua.execute('return function(f) f.respawn(2,"c1") end')(self.fakes)
+        self.fakes.respawn(2, 'c1')
         step()
         self.assertEqual(self.lines()[-1], 'ignore c1 f false')
+
+    def test_inside_a_slow_field_the_pawn_is_capped_as_the_host_caps_it(self):
+        # TWL Minotaur: All Slow, 0.1 of a 1000 cm/s walk, 31 cm half depth widened by the 40 cm capsule.
+        step = self.start([gate('T2Object77', 1, 'all', 0, slow=0.1, depth=31.0)],
+                          [self.field(0, 0, 1, {'name': 'f'})])
+        step()
+        self.fakes.movement.Velocity = self.lua.table(X=1500, Y=0, Z=0)
+        self.fakes.drain()  # Outside the field: untouched.
+        self.assertEqual(self.speed(), 1500)
+        self.fakes.move(65, 0, 100)  # 65 cm across: the capsule overlaps the box.
+        self.assertEqual(self.fakes.drain(), 1)
+        # Tribes 2 multiplied velocity by 0.1 every 32 ms; one 25 ms step multiplies it by 0.1 ** (25 / 32).
+        self.assertAlmostEqual(self.speed(), 1500 * 0.1 ** (25 / 32))
+        self.fakes.drain()
+        self.assertAlmostEqual(self.speed(), 100)  # Never below 100 cm/s, so the field can be crossed.
+        self.fakes.movement.Velocity = self.lua.table(X=50, Y=0, Z=0)
+        self.fakes.drain()  # Under the floor: untouched.
+        self.assertEqual(self.speed(), 50)
+        self.assertEqual([line for line in self.lines() if 'SLOW' in line],
+                         ['FORCE_FIELD_SLOW|gate=T2Object77|velocity_mod=0.1'])
+
+    def test_a_team_slow_field_does_not_slow_the_enemy_and_the_loop_stops_without_one(self):
+        step = self.start([gate('A', 1, 'team', 0, slow=0.1, depth=31.0)], [self.field(0, 0, 1, {'name': 'f'})])
+        self.fakes.respawn(2, 'c2')
+        step()
+        self.assertEqual(self.fakes.drain(), 0)  # No loop for a field that doesn't let this player through.
+        self.fakes.respawn(1, 'c1')
+        step()
+        self.assertEqual(self.fakes.drain(), 1)
+        self.fakes.respawn(2, 'c3')
+        step()
+        self.assertEqual(self.fakes.drain(), 1)  # The old pawn's loop ends at its next step.
+        self.assertEqual(self.fakes.drain(), 0)
 
     def test_fields_the_rows_do_not_describe_are_left_alone(self):
         fields = [self.field(0, 0, 2, {'name': 'other_team'}), self.field(500, 0, 1, {'name': 'far'}),
@@ -145,6 +202,7 @@ class ForceFieldAccessTest(unittest.TestCase):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('-- T3_FORCE_FIELD_ACCESS_V1', source)
         self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? mirror_field_access\(gs,pc\)\n')
+        self.assertIn('scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end', source)
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
         self.assertIn('  row.shield_access=gates\n', entry)
 
