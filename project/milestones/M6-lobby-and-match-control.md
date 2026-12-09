@@ -43,6 +43,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #129 Starter preparation stays blocked after a permission error during cleanup
 - [ ] #231 Lobby Browser players list does not show players who are in the lobby
 - [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
+- [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
 
 ## Progress log
 
@@ -114,3 +115,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-08: Refs #335. The full-screen Starter suit picker uses the arrow keys to preview the next or previous suit in the current class. Windows Tk checks verified keyboard focus, the preview callback, list boundaries and explicit saving. The Ubuntu Starter uses the same picker. Signed release verification is pending.
 - 2026-12-09: TA Arena in the Starter (prepared locally, not pushed; pairs with backend step 3): ta_arena joins the shared mode list; the create picker offers every mode the server advertises maps for; flag controls hide for any non-CTF mode; live and setup lists accept unknown well-formed mode codes so a new server mode never hides them. Mode helpers live in community_transport.py because the bundled launcher had 248 bytes of 1 MiB headroom (157 left). Unit tests and paired check_source pass.
 - 2026-12-09: Create-lobby fixes on test-v2026.12.09.003 (DMW): the starting-map list now shows only maps the server lists for the selected mode (Air Arena no longer under Capture the Flag); the picker's third field shows the export number from the map's store version (v002) when the map has no source edition, instead of parsing label text. Filter moved to map_details.for_mode, freeing launcher bytes (25 to 99 under the 1 MiB cap, #345). Unit tests; not checked in game.
+- 2026-12-09: Refs #348 and backend #288. Play selects Arena on a host without CTF maps and disables Create lobby when no mode has maps. Older hosts keep the CTF default. Windows picker fixtures passed and the signed launcher remained within its size limit.

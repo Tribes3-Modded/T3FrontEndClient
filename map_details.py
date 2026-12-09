@@ -10,7 +10,7 @@ Starter never makes up a studio name. A custom map without a credit says it has 
 from collections import Counter
 import re
 
-from community_maps import BY_ID
+from community_maps import BY_ID, CAPTURE_THE_FLAG, MATCH_MODE_LABELS
 
 import map_info
 
@@ -206,6 +206,15 @@ def map_columns(row, listing=None):
 
 PICKER_GAME_VERSION = re.compile(r'(?:[\s_-]+|\s*\()(T[123AV]|CW)(?:\s+(v?\d{3,4}))?\)?$', re.IGNORECASE)
 PICKER_EDITION = re.compile(r'(?:\s+|\s*\()(v?\d{3,4})\)?$', re.IGNORECASE)
+
+
+def create_mode_labels(modes):
+    """Offer modes with maps and keep the CTF default for older hosts."""
+    modes = modes if isinstance(modes, dict) else {}
+    advertised = {mode for mode, maps in modes.items() if isinstance(maps, list) and maps}
+    if not isinstance(modes.get(CAPTURE_THE_FLAG), list):
+        advertised.add(CAPTURE_THE_FLAG)
+    return [label for mode, label in MATCH_MODE_LABELS.items() if mode in advertised]
 
 
 def for_mode(available, modes, code):
