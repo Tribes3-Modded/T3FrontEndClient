@@ -270,6 +270,7 @@ class GameHandoff:
                                code=self.lobby.code, token=self.lobby.token, player=self.lobby.player_id,
                                direct_session=self.lobby.direct_session,
                                flag_marker_size=load_flag_marker_size(),
+                               match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
             write_private(request/'request.json', details)
             try:

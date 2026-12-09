@@ -12,7 +12,7 @@
     "verified_file_cache.py": "6161be82a4f5552d05d228b113c51e03019dbda258a3505c64424c93cb433e8f",
     "bulk_verification_receipts.py": "5cc957b393b036755527352abb42a0479184673ea888070d2aee30ebbf514be2",
     "dynamic_destination.py": "e3a94c755b1f3b6d9650752714c37e70874443a606533e670b1095c90cc58cba",
-    "experimental/direct-hosting/src/direct_network.py": "b97ed3238ae3f661fd3c172d0f4b3500872b2f117d4e55990b5d409ce253a934",
+    "experimental/direct-hosting/src/direct_network.py": "edbf590c2bfcf5291394056092c5da6766f4878af5d9835e02aa1313d889f79e",
     "tools/apply_lobby_recovery_update.py": "7b1acd94cc25c80948b66789befc289df3ff880c69dcb7abfcdcb08b1fe76068",
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
     "map_sync_contract.py": "51dd4239615eddcc10d79d852b20561395e408027e73cf259a7b4747e47afd4b",

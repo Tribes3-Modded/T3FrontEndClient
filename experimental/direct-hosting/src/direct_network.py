@@ -67,6 +67,18 @@ def read_json(path, limit=4*1024*1024):
     if len(data)>limit:raise ValueError('Configuration exceeds its size limit.')
     return json.loads(data)
 
+
+def server_display_identity(record):
+    """Read only the public display fields of a host's announcement."""
+    if not isinstance(record, dict):
+        return None
+    name, region = record.get('name'), record.get('region')
+    if not all(isinstance(text, str) and text.isprintable() and text.strip() and len(text) <= limit
+               for text, limit in ((name, 80), (region, 64))):
+        return None
+    return {'name': name.strip(), 'region': region.strip()}
+
+
 @contextmanager
 def locked_state(path):
     path=pathlib.Path(path)

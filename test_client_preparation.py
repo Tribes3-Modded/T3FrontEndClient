@@ -73,6 +73,8 @@ class ClientPreparationTest(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'Unexpected sound pack file'):
    self.prepare(sound_packs=[rows[2]])
  def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
+  from lupa.lua54 import LuaRuntime
+
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
   (self.package / 'package-manifest.json').write_text(json.dumps(self.package_manifest), encoding='utf-8')
@@ -81,7 +83,9 @@ class ClientPreparationTest(unittest.TestCase):
    path.parent.mkdir(parents=True, exist_ok=True)
    path.write_bytes((root / name).read_bytes())
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
-  for settings, saved_size, handoff_size in (({}, None, None), ({}, 3, None), ({'thumper': [30, 70]}, 3, 4)):
+  valid_label = 'Palo Alto "Beta" \\ West (US West)'
+  for settings, saved_size, handoff_size, server_label in (
+      ({}, None, None, None), ({}, 3, None, valid_label), ({'thumper': [30, 70]}, 3, 4, 'Invalid\nlabel')):
    with self.subTest(settings=settings, saved_size=saved_size, handoff_size=handoff_size):
     descriptor = self.prepare()
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
@@ -91,12 +95,17 @@ class ClientPreparationTest(unittest.TestCase):
      argv += ['--flag-marker-size', str(handoff_size)]
     if settings:
      argv += ['--projectile-inheritance', json.dumps(settings)]
+    if server_label is not None:
+     argv.append('--match-server-label=' + server_label)
     launched = []
 
     def run_owned_job(argv, game, env, artifact, **kwargs):
      payload = artifact.parent / 'projectile-inheritance.txt'
      script = Path(argv[0]).parent / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
      code = script.read_text(encoding='utf-8')
+     LuaRuntime().compile(code)
+     expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
+     self.assertIn(f'local matchServerLabel={expected_label}\n', code)
      self.assertIn(f'local markerScale={(handoff_size or saved_size or 4) / 4}\n', code)
      self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:

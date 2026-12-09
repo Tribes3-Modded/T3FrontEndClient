@@ -917,6 +917,73 @@ local scoreTarget=(function()
     end
 end)()
 
+local matchServerLabel=nil
+local refresh_match_server_label=(function()
+    local labels={}
+    local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_Scoreboard.UI_Game_Scoreboard_C'
+
+    local function find_canvas(board)
+        local child,panel=board.ScoreText_Friendly,nil
+        for _=1,12 do
+            if not valid(child) then break end
+            if child:GetClass():GetFullName()=='Class /Script/UMG.CanvasPanel' then panel=child end
+            child=child:GetParent()
+        end
+        return panel
+    end
+
+    local function remove(key)
+        local label=labels[key]
+        if valid(label) then pcall(label.RemoveFromParent,label) end
+        labels[key]=nil
+    end
+
+    local function attach(board,panel)
+        local textClass=StaticFindObject('/Script/UMG.TextBlock')
+        if not valid(textClass) then return end
+        local label=StaticConstructObject(textClass,board)
+        if not valid(label) then return end
+        local ok,reason=pcall(function()
+            label:SetText(FText(matchServerLabel))
+            label:SetVisibility(3) -- HitTestInvisible
+            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+            label:SetShadowOffset({X=1,Y=1})
+            local slot=panel:AddChildToCanvas(label)
+            assert(valid(slot),'match_server_label_canvas_slot_required')
+            local anchor={X=1,Y=0}
+            slot:SetAnchors({Minimum=anchor,Maximum=anchor})
+            slot:SetAlignment({X=1,Y=0})
+            slot:SetAutoSize(true)
+            slot:SetPosition({X=-22,Y=14})
+        end)
+        if not ok then label:RemoveFromParent();error(reason,0) end
+        return label
+    end
+
+    return function(pc,world)
+        if not matchServerLabel then return end
+        local seen={}
+        if valid(pc) and valid(world) then
+            for _,board in ipairs(FindAllOf('UI_Game_Scoreboard_C') or {}) do
+                if valid(board) and board:GetClass():GetFullName()==class
+                    and same_object(board:GetWorld(),world) and same_object(board:GetOwningPlayer(),pc) then
+                    local key=board:GetAddress()
+                    local panel=find_canvas(board)
+                    if valid(panel) then
+                        local label=labels[key]
+                        if not valid(label) or not same_object(label:GetParent(),panel) then
+                            remove(key)
+                            labels[key]=attach(board,panel)
+                        end
+                        seen[key]=true
+                    end
+                end
+            end
+        end
+        for key in pairs(labels) do if not seen[key] then remove(key) end end
+    end
+end)()
+
 local function refresh_ctf_score_bar(pc,ps,gs)
     local team=ps.r_TeamId
     if team~=1 and team~=2 then carriedFlagBorder({});scoreTarget({});return end
@@ -4710,18 +4777,22 @@ local function client_tick(sys)
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
         return
     end
-    local gs=state();if not gs or gs:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);return end
+    local gs=state();if not gs or gs:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
     configure_geometry(gs)
     configure_community_lighting(gs)
     configure_stock_clouds(gs,sys)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
-    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then configure_water(nil,nil);update_match_music(nil,nil);return end
-    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);return end
+    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
     local world=pc:GetWorld()
     local pawnReady=SPECTATOR_ROLE=="player" and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
-    if not valid(pc.PlayerState) then configure_water(nil,nil);update_match_music(nil,nil);return end
+    if not valid(pc.PlayerState) then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    reconcile_score_bar('server_label',function()
+        if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)
+        else refresh_match_server_label(nil,nil) end
+    end)
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)

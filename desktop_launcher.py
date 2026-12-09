@@ -778,7 +778,8 @@ class Desktop:
         self.live_ping_ms = None
         self.server_online = None
         self.server_selection_status = ''
-        self.connected_server_name = tk.StringVar(value=getattr(lobby, 'hostname', 'Community server'))
+        server_label = getattr(lobby, 'announced_server_label', None) or getattr(lobby, 'hostname', 'Community server')
+        self.connected_server_name = tk.StringVar(value=server_label)
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
         self.map_info_block, self.map_info, self.map_info_docs = None, {}, {}
@@ -4273,6 +4274,7 @@ class Desktop:
 
     def set_live_server(self, label):
         self.connected_server_name.set(label)
+        self.lobby.match_server_label = label
         for row_id, target in self.live_targets.items():
             if self.live_list.exists(row_id):
                 self.live_list.set(row_id, 'server', target.get('remote_label', label))

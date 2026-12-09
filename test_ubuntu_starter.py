@@ -57,7 +57,7 @@ class UbuntuStartupReleaseTests(unittest.TestCase):
 
 class UbuntuJoinWorkerTest(unittest.TestCase):
     def join(self, sync, caps, *, session=None, through_bridge=False, spectator=False,
-             public=False, team=None, flag_marker_size=None):
+             public=False, team=None, flag_marker_size=None, server_label=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             directory = root/'joins'/'fixture'
@@ -73,6 +73,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
                 request['direct_session'] = session
             if flag_marker_size is not None:
                 request['flag_marker_size'] = flag_marker_size
+            if server_label is not None:
+                request['match_server_label'] = server_label
             watch_id, watch_token = 'fixture-watch-id', 'T' * 32
             if spectator:
                 request.update(role='spectator', watch_id=watch_id, watch_token=watch_token)
@@ -135,6 +137,7 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
                 else:
                     self.assertEqual(serve(directory, package, game_dir, workspace, None), 0)
             lobby = direct.DirectGame.call_args.args[0]
+            self.assertEqual(lobby.match_server_label, server_label)
             map_sync.assert_called_once_with(lobby, package, workspace)
             direct.DirectGame.assert_called_once_with(lobby, package, game_dir, workspace,
                                                     workspace/'direct-desktop-control', map_sync=sync,
@@ -175,7 +178,8 @@ class UbuntuJoinWorkerTest(unittest.TestCase):
 
     def test_proton_bridge_passes_cli_paths_and_flag_size_to_the_join_worker(self):
         sync = SimpleNamespace(session_enabled=False, start=Mock(), cancelled=threading.Event())
-        self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_size=3)
+        self.join(sync, {'mapFileSync': 2, 'mapSessionSync': 3}, through_bridge=True, flag_marker_size=3,
+                  server_label='Palo Alto (US West)')
 
     def test_proton_worker_preserves_public_team_or_defaults_to_auto(self):
         for team in ('blue', 'red', 'auto', None):
@@ -215,6 +219,7 @@ class UbuntuHandoffTest(unittest.TestCase):
 
     def test_explicit_join_is_claimed_once_and_uses_separate_prefix(self):
         calls = []
+        self.lobby.match_server_label = 'Palo Alto (US West)'
         handoff = GameHandoff(self.lobby,self.state,launch=lambda argv,**_:calls.append(argv))
         self.assertEqual(handoff.snapshot()['status'],'idle')
         self.assertFalse(calls)
@@ -226,6 +231,7 @@ class UbuntuHandoffTest(unittest.TestCase):
         details = json.loads((request/'request.json').read_bytes())
         self.assertEqual(details['direct_session'], self.lobby.direct_session)
         self.assertEqual(details['flag_marker_size'], 3)
+        self.assertEqual(details['match_server_label'], 'Palo Alto (US West)')
         self.assertEqual(self.lobby.direct_session, 'b'*32)
         argv = ['proton', 'run', 'original.exe', calls[0][-1]]
         self.assertEqual(calls[0][:3],['/usr/bin/steam','-applaunch',APP_ID])

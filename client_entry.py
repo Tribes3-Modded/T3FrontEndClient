@@ -703,6 +703,7 @@ def main():
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
+    parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
@@ -958,6 +959,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             template = template.replace('@@LIFT_ZONES@@', json.dumps(lift_runtime.as_posix(), ensure_ascii=False)
                                         if lift_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        server_label = getattr(args, 'match_server_label', None)
+        if (not args.headless and isinstance(server_label, str) and server_label.strip()
+                and len(server_label) <= 160 and server_label.isprintable()):
+            label_literal = json.dumps(server_label.strip(), ensure_ascii=False)
+            template = template.replace('local matchServerLabel=nil\n', f'local matchServerLabel={label_literal}\n', 1)
         if args.show_flag_indicators:
             default_size = 'local markerScale=1.0\n'
             size = (args.flag_marker_size or load_flag_marker_size()) / 4
