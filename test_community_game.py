@@ -428,6 +428,40 @@ class CommunityGameTest(unittest.TestCase):
         self.assertEqual(json.loads(argv[argv.index('--weapon-loadout')+1]), choice)
         self.assertEqual(Path(argv[argv.index('--weapon-library')+1]), library)
 
+    def test_player_and_spectator_targets_validate_host_minimap_policy(self):
+        from community_transport import CommunityClient
+
+        client = CommunityClient('community.test', 18443, '100.101.0.1', {})
+        match = {'id': 'a' * 32, 'map': 'Stonehenge', 'contentHash': 'b' * 64,
+                 'address': '100.80.168.96', 'port': 18818, 'role': 'spectator'}
+        with patch('community_transport.destination', return_value=self.lobby.endpoint):
+            for observer in (False, True):
+                with self.subTest(observer=observer):
+                    legacy = client._validated_target(match, 'Stonehenge', spectator=observer)
+                    self.assertNotIn('hideMinimap', legacy)
+                    hidden = client._validated_target(dict(match, hideMinimap=True), 'Stonehenge',
+                                                      spectator=observer)
+                    self.assertIs(hidden['hideMinimap'], True)
+                    with self.assertRaisesRegex(CommunityError, 'Invalid match minimap policy'):
+                        client._validated_target(dict(match, hideMinimap='yes'), 'Stonehenge',
+                                                 spectator=observer)
+
+    def test_host_minimap_policy_reaches_the_game_client(self):
+        manifest = self.game.package / 'package-manifest.json'
+        manifest.write_text(json.dumps({'startup_contract': 'verified-child-map-v1'}))
+        target = dict(self.lobby.match_target(), hideMinimap=True)
+        self.lobby.match_target = lambda: dict(target)
+        captured = []
+
+        def run(argv, *args, **kwargs):
+            captured.extend(argv)
+            return {'status': 'terminal', 'exit_code': 1, 'job_active_processes_after_cleanup': 0}
+
+        self.game.owner.run_owned_job = run
+        self.game.start()
+        self.game.wait(3)
+        self.assertIn('--no-minimap', captured)
+
     def test_lobby_boundary_warning_off_reaches_the_game_client(self):
         import json
         (self.game.package/'package-manifest.json').write_text(json.dumps({'startup_contract':'verified-child-map-v1'}))
