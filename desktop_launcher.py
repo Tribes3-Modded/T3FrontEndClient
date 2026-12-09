@@ -651,7 +651,14 @@ def starter_version(package=ROOT):
     return 'Base build'
 
 
+def lobby_waiting_for_map(room):
+    return (room is not None and room.get('phase') == 'setup'
+            and room.get('map', '') is None and room.get('availableMaps') == [])
+
+
 def match_start_wait_message(room):
+    if lobby_waiting_for_map(room):
+        return 'Waiting for a map that supports this match mode.'
     preparation = (room or {}).get('preparation')
     if isinstance(preparation, dict) and preparation.get('status') == 'stopping':
         return 'The previous server preparation is closing. Wait for cleanup before starting.'
@@ -2286,6 +2293,7 @@ class Desktop:
         self.phase.set(match_phase_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
+        waiting_for_map = lobby_waiting_for_map(room)
         modes = self.caps.get('lobbyModes', {})
         mode_maps = {c: m for c, m in (modes.items() if isinstance(modes, dict) else ())
                      if c in MATCH_MODE_LABELS and c != CAPTURE_THE_FLAG and isinstance(m, list) and m}
@@ -2302,12 +2310,14 @@ class Desktop:
             available = map_details.for_mode(available, modes, mode_code(self.create_mode.get()))
         try:
             dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
-            if dynamic:
+            if waiting_for_map:
+                labels = {}
+            elif dynamic:
                 from community_transport import read_server_map_options
                 labels = read_server_map_options(available)
             else:
                 labels = read_options(available)
-            if in_room and room['map'] not in labels:
+            if in_room and not waiting_for_map and room['map'] not in labels:
                 raise ValueError('The selected map is outside the lobby catalog.')
         except ValueError:
             self.map_combo.configure(state='disabled')
@@ -2332,14 +2342,15 @@ class Desktop:
                                  state='readonly' if not in_room and not self.controls_busy
                                  and (self.tdm_available or self.caps.get('mapSessionSync') == SESSION_VERSION) else 'disabled')
         self.map_combo.configure(values=choices, height=min(18, len(choices)),
-                                 state='readonly' if setup and leader else 'disabled')
+                                 state='readonly' if setup and leader and choices else 'disabled')
         self.map_combo.configure(textvariable=self.map_name if in_room else self.create_map_name)
         if not in_room:
             self.map_combo.configure(state=self.entry_map.cget('state'))
         if in_room:
             if self.pending_map and self.pending_map[1] not in labels:
                 self.pending_map = None
-            self.map_name.set(self.map_picker_labels[self.pending_map[1] if self.pending_map else room['map']])
+            selected = self.pending_map[1] if self.pending_map else room['map']
+            self.map_name.set('' if waiting_for_map else self.map_picker_labels[selected])
         editable = setup and leader and not self.controls_busy and self.pending_map is None
         self.spectator_toggle.configure(state='normal' if editable else 'disabled')
         self.render_match_rules(room, editable)

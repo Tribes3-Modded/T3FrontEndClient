@@ -1942,6 +1942,34 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
 
+    def test_lobby_waits_when_its_last_compatible_map_is_removed(self):
+        root = tk.Tk(); root.withdraw()
+        lobby = MutatorLobby(mapFileSync=2, gameClientReady=True)
+        original = lobby.create('Player')
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while app.busy and time.monotonic() < deadline:
+                root.update(); time.sleep(.02)
+            app.render(dict(original, map=None, availableMaps=[], weatherDefault=None))
+            self.assertIn('Waiting for a map that supports this match mode', app.phase.get())
+            self.assertEqual(app.map_name.get(), '')
+            self.assertEqual(str(app.map_combo['state']), 'disabled')
+            self.assertEqual(str(app.start_button['state']), 'disabled')
+            self.assertEqual(str(app.leave_button['state']), 'normal')
+            self.assertNotIn('Unsupported server map catalog', app.status.get())
+
+            app.render(original)
+            self.assertIn('Drydock', app.map_name.get())
+            self.assertEqual(str(app.start_button['state']), 'normal')
+            self.assertNotIn('Waiting for a map', app.phase.get())
+
+            app.render(dict(original, map='Hollow', availableMaps=[]))
+            self.assertIn('Unsupported server map catalog', app.status.get())
+            self.assertEqual(str(app.start_button['state']), 'disabled')
+        finally:
+            app.close()
+
     def test_steam_name_is_readonly_and_refreshed_before_lobby_entry(self):
         root=tk.Tk();root.withdraw()
         lobby,game=FakeLobby(),FakeGame()
