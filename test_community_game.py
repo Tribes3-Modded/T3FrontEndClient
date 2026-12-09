@@ -104,6 +104,8 @@ class CommunityGameTest(unittest.TestCase):
     def test_only_fresh_lobby_endpoint_and_owned_stop(self):
         event = threading.Event()
         captured = {}
+        self.lobby.match_server_label = 'Palo Alto (US West)'
+        self.lobby.announced_server_label = 'Old name (US West)'
         def run(argv, cwd, env, artifacts, budget, cancellation_path):
             captured['argv'] = argv
             event.wait(5)
@@ -117,6 +119,7 @@ class CommunityGameTest(unittest.TestCase):
         event.set()
         self.assertEqual(self.game.wait(5)['status'], 'stopped')
         self.assertIn('100.80.168.96:18818', captured['argv'])
+        self.assertIn('--match-server-label=Palo Alto (US West)', captured['argv'])
         self.assertNotIn('-server', captured['argv'])
 
     def test_projectile_settings_launch_uses_the_authenticated_host_response(self):

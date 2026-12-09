@@ -22,7 +22,8 @@ from direct_network import (ENDPOINT_FIELDS, ENROLL_ROUTE, GROUP_FILE, MATCH_SLO
                             MAX_DEVICES, TOKEN, UdpClient, UDP_GRANT_HEADER, UDP_GRANT_RELATIVE,
                             VoiceFrames, VOICE_AUDIO, VOICE_FRAME_BYTES, VOICE_KEEPALIVE, VOICE_PROTOCOL,
                             VOICE_RELEASE, VOICE_ROUTE, VOICE_SAMPLE_RATE,
-                            locked_state, read_json, valid_public_address, validate_endpoint, validate_group, write_json)
+                            locked_state, read_json, server_display_identity, valid_public_address,
+                            validate_endpoint, validate_group, write_json)
 from direct_network import TOOL_TIPS_ROUTE, TOOL_TIPS_LIMIT, decode_tool_tips
 from community_transport import (CommunityClient, CommunityConnectionError, CommunityError, PinnedHTTPSConnection,
                                  validated_projectile_settings)
@@ -386,6 +387,7 @@ class DirectClient(CommunityClient):
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
+        self.announced_server_label = None
 
     def lobby_ping_ms(self):
         """Sample the network round trip to the pinned lobby socket."""
@@ -412,6 +414,8 @@ class DirectClient(CommunityClient):
         return caps
 
     def apply_direct_capabilities(self, caps):
+        identity = server_display_identity(caps.get('serverIdentity'))
+        self.announced_server_label = f'{identity["name"]} ({identity["region"]})' if identity is not None else None
         self.proximity_supported = os.name == 'nt' and caps.get('proximityVoice') == VOICE_PROTOCOL
         self.public_supported = caps.get('publicCTF') is True
         self.public_only = self.public_supported and caps.get('publicOnly') is True
@@ -3010,7 +3014,8 @@ class RegionalServerPicker:
         choice = self.choices[index][0] if 0 <= index < len(self.choices) else None
         self.directory_rows = rows
         versioned = (ROOT/'RELEASE.json').is_file()
-        primary = (None, 'Default server', None)
+        primary = (None, getattr(self.coordinator, 'announced_server_label', None) or self.coordinator.hostname, None)
+        primary_listed = False
         endpoints = []
         if rows is not None:
             self.rejected_hosts.intersection_update(ident for ident, row in rows.items() if row[3])
@@ -3019,6 +3024,7 @@ class RegionalServerPicker:
                 continue
             label = f'{name} ({region})'
             if (endpoint['hostname'].lower(), endpoint['https_port']) == (self.coordinator.hostname, self.coordinator.port):
+                primary_listed = True
                 primary = (ident, label, endpoint) if versioned else (None, label, None)
             else:
                 endpoints.append((ident, label, endpoint))
@@ -3043,8 +3049,10 @@ class RegionalServerPicker:
         else:
             self.menu.current(selected_index)
         label = self.selected[1] if self.selected else primary[1]
-        if current in indices:
+        if current in indices and (current is not None or primary_listed):
             label = choices[indices[current]][1]
+        else:
+            label = getattr(self.desktop.lobby, 'announced_server_label', None) or label
         self.desktop.set_live_server(label)
         self.update_selection_status()
         if self.open_lobby_channel is not None:

@@ -121,6 +121,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
             lobby._watch_tokens[watch_id] = token
         caps = lobby.capabilities()
         lobby.code, lobby.token, lobby.player_id = request['code'], request['token'], request['player']
+        lobby.match_server_label = request.get('match_server_label')
         state = directory.parent.parent
         voice_path = state/VOICE_FILE
         if (state/IMPORT_FILE).is_file():

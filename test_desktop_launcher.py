@@ -218,11 +218,15 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         root._phoenix_embedded = True
-        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
+        lobby = FakeLobby()
+        lobby.announced_server_label = 'Palo Alto Dev (US West)'
+        app = Desktop(root, lobby, lambda _: FakeGame())
         try:
             app.build_fullscreen_status()
             app.set_fullscreen_status_width(330)
             app.show_fullscreen_scene()
+            app.refresh_fullscreen_status()
+            self.assertIn('Palo Alto Dev (US West)', app.fullscreen_server.cget('text'))
             app.set_live_server('GameServer01 (test)')
             app.set_live_ping(42)
             app.visible_map_progress = (2, 7)

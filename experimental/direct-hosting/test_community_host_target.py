@@ -145,8 +145,15 @@ class CommunityHostTargetTests(unittest.TestCase):
         with patch('direct_client.ROOT') as root:
             (root / 'RELEASE.json').is_file.return_value = False
             picker.render({'atlanta': ('Atlanta', 'US East', endpoint, True)})
-        self.assertEqual(picker.choices, [(None, 'Default server', None), (*picker.selected, endpoint)])
+        self.assertEqual(picker.choices, [(None, self.client.hostname, None), (*picker.selected, endpoint)])
         picker.menu.current.assert_any_call(1)
+
+    def test_bad_or_missing_identity_leaves_other_host_capabilities_usable(self):
+        for value in ('not an object', {'name': 'Bad\nHost', 'region': 'US West'}, {'name': 'Host'}):
+            with self.subTest(value=value):
+                self.client.apply_direct_capabilities({'serverIdentity': value, 'armorSuits': 1})
+                self.assertIsNone(self.client.announced_server_label)
+                self.assertTrue(self.client.armor_supported)
 
     def test_picker_removes_an_unenrolled_current_host_and_preserves_the_lobby(self):
         import tkinter as tk
@@ -163,6 +170,7 @@ class CommunityHostTargetTests(unittest.TestCase):
         picker.rejected_hosts = set()
         picker.desktop = Mock(lobby=self.client, room={'phase': 'setup'})
         picker.on_switch = Mock()
+        self.client.apply_direct_capabilities({'serverIdentity': {'name': 'Palo Alto Dev', 'region': 'US West'}})
         endpoint = dict(self.client.connection, hostname='atl.example.com')
         rows = {'palo': ('Palo Alto', 'US West', self.client.connection, True),
                 'atlanta': ('Atlanta', 'US East', endpoint, True)}
@@ -170,11 +178,14 @@ class CommunityHostTargetTests(unittest.TestCase):
             (package / 'RELEASE.json').is_file.return_value = True
             picker.render(None)
             picker.desktop.set_server_selection_status.assert_called_with('')
+            picker.desktop.set_live_server.assert_called_with('Palo Alto Dev (US West)')
             picker.render(rows)
             self.assertEqual(picker.menu.get(), 'Palo Alto (US West)')
+            picker.desktop.set_live_server.assert_called_with('Palo Alto (US West)')
             picker.render(dict(rows, palo=(*rows['palo'][:3], False)))
             self.assertEqual(tuple(picker.menu['values']), ('Atlanta (US East)',))
             self.assertEqual(picker.menu.get(), '')
+            picker.desktop.set_live_server.assert_called_with('Palo Alto Dev (US West)')
             picker.desktop.set_server_selection_status.assert_called_with(
                 'Current host is no longer enrolled. Select another server.')
             picker.connect()

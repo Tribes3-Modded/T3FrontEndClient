@@ -358,6 +358,10 @@ class CommunityGame:
             ident = uuid.uuid4().hex
             argv = [str(self.package / 'python/python.exe'), '-B', '-u', str(self.package / 'client.py'),
                     '--endpoint', endpoint, '--game-dir', str(self.game_source), '--workspace', str(self.workspace)]
+            server_label = (getattr(self.lobby, 'match_server_label', None)
+                            or getattr(self.lobby, 'announced_server_label', None))
+            if isinstance(server_label, str) and server_label:
+                argv.append('--match-server-label=' + server_label)
             weather_off = target.get('weather') is False
             if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off:
                 argv += ['--expected-map', target['map'], '--expected-content-hash', target['contentHash']]
