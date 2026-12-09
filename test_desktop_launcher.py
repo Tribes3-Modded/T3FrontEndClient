@@ -1000,6 +1000,40 @@ class DesktopTest(unittest.TestCase):
                 app.close()
                 app.close_worker.join(2)
 
+    def test_create_picker_selects_arena_and_disables_create_when_no_mode_has_maps(self):
+        from community_transport import MATCH_MODE_LABELS
+
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {
+            'mapFileSync': 2, 'mapSessionSync': 3,
+            'maps': [{'id': 'TrialArena', 'label': 'Trial Arena'}],
+            'lobbyModes': {'ctf': [], 'ta_arena': ['TrialArena']},
+            'matchStartEnabled': True,
+        }
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 3
+            while not app.capabilities_loaded and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertTrue(app.capabilities_loaded)
+            self.assertEqual(app.mode_combo['values'], (MATCH_MODE_LABELS['ta_arena'],))
+            self.assertEqual(app.create_mode.get(), MATCH_MODE_LABELS['ta_arena'])
+            self.assertEqual([item['id'] for item in app.map_options], ['TrialArena'])
+            self.assertEqual(app.lobby_create_button.cget('state'), 'normal')
+
+            app.caps['lobbyModes'] = {'ctf': []}
+            app.render(None)
+            self.assertEqual(app.create_mode.get(), '')
+            self.assertEqual(app.create_map_name.get(), '')
+            self.assertEqual(app.lobby_create_button.cget('state'), 'disabled')
+            self.assertEqual(app.join_button.cget('state'), 'normal')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_maps_refresh_updates_tdm_eligibility_without_changing_the_catalog(self):
         from community_transport import MATCH_MODE_LABELS, TEAM_DEATHMATCH
 
