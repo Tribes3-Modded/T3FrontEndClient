@@ -12,6 +12,19 @@ BOUNDARY_CHOICES = {
     'flag_rule': ('drop', 'return_after', 'throw_home', 'none'),
     'vehicles': ('ignore', 'destroy'),
 }
+
+# Radar and power on a map without radar sensors or generators (DeadManWalking, Dec 9; Map Tool radar_power.py).
+# map.json "mutators" states the facts at export: {"radar": {"sensors": N, "without_sensors"?: state},
+# "power": {"generators": N, "without_generators"?: state}}, counted over both teams. A map maker may also choose
+# per mode in map.json "modes" (radar_without_sensors / power_without_generators), and the lobby may override
+# both, as lobby mutators carried with the boundary ones. A choice applies only when the count is 0; missing facts
+# (older exports) keep the host's earlier behaviour. Highest first: lobby, the map's mode entry, the map, the
+# match mode's default, then the system default: radar online, equipment powered.
+RADAR_STATES = ('online', 'offline', 'hidden')  # "hidden": no minimap at all (hide_minimap)
+POWER_STATES = ('powered', 'unpowered')
+BASE_POWER_CHOICES = {'radar_without_sensors': RADAR_STATES, 'power_without_generators': POWER_STATES}
+BASE_POWER_DEFAULTS = {'radar_without_sensors': 'online', 'power_without_generators': 'powered'}
+MAX_EQUIPMENT_COUNT = 1000
 BOUNDARY_FLAGS = ('warn_players', 'flag_pickup_outside', 'apply_flight_ceiling', 'apply_kill_floor')
 BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
     'flag_return_delay_s': (1, 60, True),
@@ -23,12 +36,15 @@ BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
 
 def validated_boundary(value):
     """Validate boundary mutator settings and return a plain copy. Raises ValueError."""
-    known = BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys()
+    known = BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys() | BASE_POWER_CHOICES.keys()
     if not isinstance(value, dict) or not value or not value.keys() <= known:
         raise ValueError('Invalid boundary settings.')
     result = {}
     for key, item in value.items():
-        if key in BOUNDARY_CHOICES:
+        if key in BASE_POWER_CHOICES:
+            if item not in BASE_POWER_CHOICES[key]:
+                raise ValueError(f'Choose a valid {key.replace("_", " ")} setting.')
+        elif key in BOUNDARY_CHOICES:
             if item not in BOUNDARY_CHOICES[key]:
                 raise ValueError(f'Choose a valid boundary {key.replace("_", " ")}.')
         elif key in BOUNDARY_FLAGS:
@@ -49,6 +65,74 @@ def boundary_items(value):
     return None if value is None else tuple(sorted(validated_boundary(value).items()))
 
 
+def _equipment_count(value):
+    return type(value) is int and 0 <= value <= MAX_EQUIPMENT_COUNT
+
+
+def validated_radar_power(mutators):
+    """Check map.json mutators.radar and mutators.power when present (as the Map Tool does). Raises ValueError."""
+    if 'radar' in mutators:
+        radar = mutators['radar']
+        if (not isinstance(radar, dict) or not {'sensors'} <= radar.keys() <= {'sensors', 'without_sensors'}
+                or not _equipment_count(radar['sensors'])
+                or radar.get('without_sensors', 'online') not in RADAR_STATES):
+            raise ValueError('map.json mutators.radar needs "sensors" (0 to 1000) and an optional "without_sensors" '
+                             'of ' + ', '.join(RADAR_STATES) + '.')
+        if radar.get('without_sensors') == 'hidden' and radar['sensors']:
+            raise ValueError("A map with radar sensors can't hide its minimap.")
+    if 'power' in mutators:
+        power = mutators['power']
+        if (not isinstance(power, dict) or not {'generators'} <= power.keys() <= {'generators', 'without_generators'}
+                or not _equipment_count(power['generators'])
+                or power.get('without_generators', 'powered') not in POWER_STATES):
+            raise ValueError('map.json mutators.power needs "generators" (0 to 1000) and an optional '
+                             '"without_generators" of ' + ', '.join(POWER_STATES) + '.')
+
+
+def validated_mode_choices(modes, mutators=None):
+    """Check the radar and power settings in map.json "modes" ({code: {setting: value}}). Raises ValueError."""
+    sensors = ((mutators or {}).get('radar') or {}).get('sensors', 0)
+    for code, settings in (modes or {}).items():
+        for key, states in BASE_POWER_CHOICES.items():
+            if key in settings and settings[key] not in states:
+                raise ValueError(f'map.json modes.{code}.{key} must be one of {", ".join(states)}.')
+        if settings.get('radar_without_sensors') == 'hidden' and sensors:
+            raise ValueError("A map with radar sensors can't hide its minimap.")
+
+
+def radar_power_items(mutators):
+    """Hashable form of a map's radar and power facts for frozen map definitions, or None when it states none."""
+    validated_radar_power(mutators)
+    items = tuple((kind, tuple(sorted(mutators[kind].items()))) for kind in ('power', 'radar') if kind in mutators)
+    return items or None
+
+
+def base_power_choices(radar_power, lobby=None, mode=None, mode_default=None):
+    """The radar and power choices for one match: {key: state} for each key a choice applies to.
+
+    ``radar_power`` is a definition's radar_power items, ``lobby`` the lobby's mutators, ``mode`` the map's
+    settings for the running mode and ``mode_default`` the match mode's own defaults. A key is left out, keeping the
+    host's earlier behaviour, when the map states no facts for it and nothing above the map chose, or when the map
+    has the equipment (the host then applies a choice only where its own count is 0)."""
+    facts = {kind: dict(rows) for kind, rows in (radar_power or ())}
+    counts = {'radar_without_sensors': ('radar', 'sensors', 'without_sensors'),
+              'power_without_generators': ('power', 'generators', 'without_generators')}
+    result = {}
+    for key, (kind, count, own) in counts.items():
+        fact = facts.get(kind)
+        for source in (lobby or {}, mode or {}):
+            if source.get(key) in BASE_POWER_CHOICES[key]:
+                result[key] = source[key]
+                break
+        else:
+            if fact is None or fact[count]:
+                continue
+            result[key] = fact.get(own) or (mode_default or {}).get(key) or BASE_POWER_DEFAULTS[key]
+        if fact is not None and fact[count]:
+            del result[key]
+    return result
+
+
 
 @dataclass(frozen=True)
 class MapDefinition:
@@ -60,6 +144,7 @@ class MapDefinition:
     native: bool = False
     weather: bool = True
     boundary: tuple | None = None  # map default boundary mutators, sorted (key, value) pairs (#115)
+    radar_power: tuple | None = None  # map.json mutators.radar / mutators.power facts (radar_power_items)
 
     @property
     def package(self):

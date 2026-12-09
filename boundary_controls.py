@@ -37,6 +37,10 @@ FIELDS = (
     ('vehicles', 'Vehicles outside', (('ignore', 'Ignore'), ('destroy', 'Destroy'))),
     ('apply_flight_ceiling', 'Apply flight ceiling', ON_OFF),
     ('apply_kill_floor', 'Apply kill floor', ON_OFF),
+    # Only on a map without radar sensors or generators (community_maps.BASE_POWER_CHOICES).
+    ('radar_without_sensors', 'Radar on a map without sensors',
+     (('online', 'Online'), ('offline', 'Offline'), ('hidden', 'No minimap'))),
+    ('power_without_generators', 'Power on a map without generators', (('powered', 'Powered'), ('unpowered', 'Unpowered'))),
 )
 NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 
