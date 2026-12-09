@@ -243,7 +243,9 @@ local configure_draft_interior_lighting=(function()
    for _,row in ipairs(room.materials) do
     assert(math.type(row.slot)=='integer' and row.slot>=0 and row.slot<=1023 and not seen[row.slot]
            and type(row.asset)=='string'
-           and row.asset:match('^/Game/Community/T2ModelTextures/(M_T2Baked_%x+)%.%1$'),
+           -- At the T2ModelTextures root, or in a declared cook's folder C<12 hex> (Map Tool shared_assets.py).
+           and (row.asset:match('^/Game/Community/T2ModelTextures/(M_T2Baked_%x+)%.%1$')
+                or row.asset:match('^/Game/Community/T2ModelTextures/C'..string.rep('%x',12)..'/(M_T2Baked_%x+)%.%1$')),
            'draft_interior_lighting_material')
     seen[row.slot]=true
     total=total+1
@@ -1940,6 +1942,9 @@ local force_field_styles=function(env)
  local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
  local decided,assets,reported={},{},{}
  local nextPoll,failed
+ -- Inside a field, T2 washed the whole view in the field's colour. The slab's faces can't: its ends and floor sit
+ -- behind walls ("inside is still not filled", DeadManWalking, Dec 8), so the camera fade tints the screen instead.
+ local styled,inside_of,tintFailed={},nil,false
 
  local function map_row(gs)
   local name=gs:GetFullName()
@@ -1998,38 +2003,276 @@ local force_field_styles=function(env)
   local depth=gate.half_depth_cm
   depth=type(depth)=='number' and depth>0 and depth<=1000 and 2*depth or DEPTH_CM
   mesh:SetWorldScale3D({X=depth/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
+  -- The screen tint inside uses the field's own colour and translucency (T2's scene x (1 - t) + colour x t).
+  local got,amount,colour=pcall(function()
+   return clone:K2_GetScalarParameterValue(FName('Translucency')),clone:K2_GetVectorParameterValue(FName('Colour'))
+  end)
+  if got and type(amount)=='number' and amount>0 and amount<1 and type(colour)=='table' then
+   styled[actor:GetFullName()..'|'..tostring(actor:GetAddress())]={actor=actor,mesh=mesh,gate=gate,amount=amount,
+    colour={R=colour.R,G=colour.G,B=colour.B,A=1}}
+  end
   return true
  end
+ -- Whether a point is inside a field's own box, from its row: across its depth, along its width, within its height.
+ local function contains(gate,p)
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
+  local depth=gate.half_depth_cm
+  depth=type(depth)=='number' and depth>0 and depth<=1000 and depth or DEPTH_CM/2
+  local yaw=math.rad(gate.yaw_degrees)
+  local dx,dy=p.X-point[1],p.Y-point[2]
+  return math.abs(dx*math.cos(yaw)+dy*math.sin(yaw))<=depth and math.abs(-dx*math.sin(yaw)+dy*math.cos(yaw))<=half[1]
+     and math.abs(p.Z-point[3])<=half[2]
+ end
+ local function leave(camera)
+  if not inside_of then return end
+  if valid(inside_of.mesh) then inside_of.mesh:SetVisibility(true,false) end
+  if valid(camera) then camera:StopCameraFade() end
+  inside_of=nil
+ end
+ local function tint(pc)
+  if tintFailed or not valid(pc) then return end
+  local ok,why=pcall(function()
+   local camera=pc.PlayerCameraManager
+   if not valid(camera) then return end
+   local eye,found=camera:GetCameraLocation(),nil
+   for _,entry in pairs(styled) do
+    if valid(entry.actor) and contains(entry.gate,eye) then found=entry break end
+   end
+   if found==inside_of then return end
+   leave(camera)
+   if not found then return end
+   camera:SetManualCameraFade(found.amount,found.colour,false)
+   -- The slab's faces would tint a second time, so it hides while the whole view is tinted.
+   if valid(found.mesh) then found.mesh:SetVisibility(false,false) end
+   inside_of=found
+   report('FORCE_FIELD_INSIDE|gate='..tostring(found.gate.id))
+  end)
+  if not ok then tintFailed=true;report('FORCE_FIELD_INSIDE_TINT_FAILED|'..tostring(why):sub(1,300)) end
+ end
+ -- The host spawns a map's gates itself (powered_shields.lua) and sets their team colours and deploy animation on its
+ -- own copy only, so a client kept the bare mesh: an untextured thin line (TWL Minotaur, DeadManWalking, Dec 8). A
+ -- field a player deploys has an owner and runs that path on every machine, so it is left alone.
+ local function show_retail(actor)
+  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  local ok,why=pcall(function()
+   actor:UpdateTeamColors()
+   actor:StartForceFieldAnimIn()
+   local mesh=actor.ForceFieldMesh
+   if valid(mesh) then mesh:SetVisibility(true,true) end
+  end)
+  if ok then report('FORCE_FIELD_RETAIL_SHOWN|actor='..actor:GetFullName():sub(1,200))
+  else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
+ end
 
- return function(gs)
+ return function(gs,pc)
   if failed or not valid(gs) then return end
+  tint(pc)
   local now=env.now()
   if nextPoll and now<nextPoll then return end
   nextPoll=now+POLL_S
   local ok,why=pcall(function()
    local row=map_row(gs)
    local style=row and resolve(row)
-   if not style then return end
    local present={}
    for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
     if valid(actor) then
      local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
      present[key]=true
      if not decided[key] then
-      decided[key]=true  -- Styled or left retail, each actor is decided once.
-      local gate=gate_for(row.force_fields,actor:K2_GetActorLocation())
+      decided[key]=true  -- Styled or shown retail, each actor is decided once.
+      local gate=style and gate_for(row.force_fields,actor:K2_GetActorLocation())
       if gate and draw(style,actor,gate) then
        report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type)
+      else
+       show_retail(actor)
       end
      end
     end
    end
    for key in pairs(decided) do if not present[key] then decided[key]=nil end end
+   for key,entry in pairs(styled) do
+    if not present[key] then
+     if inside_of==entry then leave(valid(pc) and pc.PlayerCameraManager or nil) end
+     styled[key]=nil
+    end
+   end
   end)
   if not ok then failed=true;report('FORCE_FIELD_STYLES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
  end
 end
 -- FORCE_FIELD_STYLES_END
+-- Who may pass a map's powered field, and how it slows them (T3BackEndServer#338). The host sets the field's
+-- blocking and slows pawns only on its own copy: collision settings don't replicate, and a server-only velocity
+-- cap fights the player's predicted movement. So the client's copy blocked nobody (enemies ran ahead and were
+-- snapped back, "rollercoaster jitter only on enemy side") and the slow snapped back ("jitter and snap back" on
+-- TWL Minotaur, DeadManWalking, Dec 8). This applies the host's rules to the client's copy of each host-spawned
+-- field and slows the local pawn the way the host does; the host takes this client's position inside a slow field.
+-- T3_FORCE_FIELD_ACCESS_V1
+-- FORCE_FIELD_ACCESS_BEGIN
+local force_field_access=function(env)
+ local valid,report,descriptors=env.valid,env.report,env.descriptors
+ local MATCH_CM=150
+ -- The host's slow (host/lua/powered_shields.lua): the same zone and rule. Tribes 2's PhysicalZone multiplied the
+ -- velocity of anything inside by velocityMod (0.1) every 32 ms tick; each step here does the same for its own
+ -- interval. Nobody is held below 100 cm/s, so a field can always be crossed.
+ local SLOW_MS,T2_TICK_MS,SLOW_FLOOR_CM_S=25,32,100
+ local CAPSULE_RADIUS_CM,CAPSULE_HALF_HEIGHT_CM=42,96
+ local SLOW_DEPTH_CM,SLOW_REACH_CM=120,120
+ local fields,failed,slowing,looping,reported={},false,{},false,{}
+ local pawnRef
+ local function permits(gate,team)
+  local passable=gate.passable or 'team'
+  if passable=='all' then return true end
+  if passable=='none' then return false end
+  if passable=='enemy' then return team~=gate.team end
+  return team==gate.team
+ end
+ local function map_row(gs)
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(descriptors) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
+  end
+ end
+ -- The host spawns each field at its gate's position_cm (X, Y), on the gate's team.
+ local function gate_for(gates,actor)
+  local location,team=actor:K2_GetActorLocation(),actor:GetTeamId()
+  local best,nearest
+  for _,gate in ipairs(gates) do
+   local p=type(gate)=='table' and gate.position_cm
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and gate.team==team then
+    local d=math.sqrt((p[1]-location.X)^2+(p[2]-location.Y)^2)
+    if d<=MATCH_CM and (not nearest or d<nearest) then best,nearest=gate,d end
+   end
+  end
+  return best
+ end
+ local function usable(value,default)
+  return type(value)=='number' and value==value and value>0 and value<1000 and value or default
+ end
+ -- The host's inside(): the capsule overlaps the field's own box (or the older fixed zone without a depth).
+ local function inside(gate,p,capsule)
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
+  local yaw=math.rad(gate.yaw_degrees)
+  local dx,dy=p.X-point[1],p.Y-point[2]
+  local across=dx*math.cos(yaw)+dy*math.sin(yaw)
+  local along=-dx*math.sin(yaw)+dy*math.cos(yaw)
+  local bottom=point[3]-half[2]
+  local top=bottom+2*half[2]
+  if type(gate.half_depth_cm)=='number' then
+   local ok,radius,halfHeight=pcall(function()
+    return capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
+   end)
+   radius=usable(ok and radius,CAPSULE_RADIUS_CM)
+   halfHeight=usable(ok and halfHeight,CAPSULE_HALF_HEIGHT_CM)
+   return math.abs(across)<=gate.half_depth_cm+radius and math.abs(along)<=half[1]+radius
+      and p.Z>=bottom-halfHeight and p.Z<=top+halfHeight
+  end
+  return math.abs(across)<=SLOW_DEPTH_CM and math.abs(along)<=half[1]
+     and p.Z>=bottom-SLOW_REACH_CM and p.Z<=top+SLOW_REACH_CM
+ end
+ local function slow_step(pawn)
+  if not valid(pawn) then return end
+  local movement,capsule=pawn.CharacterMovement,pawn.CapsuleComponent
+  if not valid(movement) then return end
+  local location=pawn:K2_GetActorLocation()
+  for _,gate in ipairs(slowing) do
+   if inside(gate,location,capsule) then
+    local v=movement.Velocity
+    local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
+    if speed>SLOW_FLOOR_CM_S then
+     local k=math.max(gate.slow^(SLOW_MS/T2_TICK_MS),SLOW_FLOOR_CM_S/speed)
+     movement.Velocity={X=v.X*k,Y=v.Y*k,Z=v.Z*k}
+     if not reported[gate] then
+      reported[gate]=true
+      report('FORCE_FIELD_SLOW|gate='..tostring(gate.id)..'|velocity_mod='..tostring(gate.slow))
+     end
+    end
+    return
+   end
+  end
+ end
+ -- The 1 s client tick is too slow to catch a pawn crossing a field, so slowing runs on its own short loop
+ -- while this player has a field that slows them.
+ local function loop(pawn)
+  if looping then return end
+  looping=true
+  local function step()
+   if failed or #slowing==0 or not valid(pawn) or pawnRef~=tostring(pawn:GetAddress()) then looping=false return end
+   local ok,why=pcall(function() env.scope() slow_step(pawn) end)
+   if not ok then
+    failed,looping=true,false
+    report('FORCE_FIELD_SLOW_UNAVAILABLE|'..tostring(why):sub(1,400))
+    return
+   end
+   env.schedule(SLOW_MS,step)
+  end
+  env.schedule(SLOW_MS,step)
+ end
+ -- The host's blocker (powered_shields.lua create): blocks pawns only, queries only, off for 'all'.
+ local function configure(entry)
+  local box,gate=entry.actor.Box,entry.gate
+  box:SetCollisionObjectType(0)
+  box:SetCollisionResponseToAllChannels(0)
+  box:SetCollisionResponseToChannel(2,2)
+  box:SetCollisionEnabled(gate.passable=='all' and 0 or 1)
+  report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
+         ..'|slow='..tostring(gate.slow or 'none'))
+ end
+ local function pass(entry,capsule,team)
+  if entry.gate.passable=='all' or not valid(capsule) then return end
+  local key=tostring(capsule:GetAddress())
+  local want=permits(entry.gate,team)
+  if entry.capsule==key and entry.ignored==want then return end
+  if entry.capsule~=key then entry.ignored=nil end
+  if want or entry.ignored then capsule:IgnoreActorWhenMoving(entry.actor,want) end
+  entry.capsule,entry.ignored=key,want
+ end
+ return function(gs,pc)
+  if failed or not valid(gs) then return end
+  local ok,why=pcall(function()
+   local row=map_row(gs)
+   local gates=row and row.shield_access
+   if type(gates)~='table' then slowing={} return end
+   local pawn=valid(pc) and pc.Pawn or nil
+   local capsule=valid(pawn) and pawn.CapsuleComponent or nil
+   local team=valid(pawn) and pawn:GetTeamId() or nil
+   local present,nextSlowing={},{}
+   for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+    if valid(actor) and not actor:HasAuthority() and not valid(actor:GetOwner())
+        and not valid(actor:GetInstigator()) and valid(actor.Box) then
+     local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
+     present[key]=true
+     local entry=fields[key]
+     if entry==nil then
+      local gate=gate_for(gates,actor)
+      entry=gate and {actor=actor,gate=gate} or false
+      fields[key]=entry
+      if entry then configure(entry) end
+     end
+     if entry then
+      pass(entry,capsule,team)
+      local slow=entry.gate.slow
+      if type(slow)=='number' and slow>0 and slow<1 and permits(entry.gate,team) then
+       nextSlowing[#nextSlowing+1]=entry.gate
+      end
+     end
+    end
+   end
+   for key in pairs(fields) do if not present[key] then fields[key]=nil end end
+   slowing=nextSlowing
+   pawnRef=valid(pawn) and tostring(pawn:GetAddress()) or nil
+   if #slowing>0 and valid(pawn) then loop(pawn) end
+  end)
+  if not ok then failed=true;report('FORCE_FIELD_ACCESS_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end
+-- FORCE_FIELD_ACCESS_END
+local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,
+ find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
+
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
  load=load_community_asset,find=FindAllOf,now=os.clock,
  library=function()
@@ -2039,7 +2282,8 @@ local style_force_fields=force_field_styles({valid=valid,report=report,descripto
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
  observe_lift_zones(pc,gs)
- style_force_fields(gs)
+ style_force_fields(gs,pc)
+ mirror_field_access(gs,pc)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)

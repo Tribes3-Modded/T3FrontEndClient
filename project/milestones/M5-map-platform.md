@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-08
+- Updated: 2026-12-09
 - Target: not set
 - Repos: client, backend
 
@@ -87,3 +87,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-08: Client draws T2 force fields in their source game's style from the ForceFieldStyleT2 pack, keeping the retail shield when anything is missing (T3BackEndServer#338, #332)
 - 2026-12-08: Refs Tribes3-Modded/T3BackEndServer#60. Keep opt-in map ambience playing through overtime and sudden death. Wait for a replicated phase, isolate a failed emitter from neighbors, and retry it on the existing schedule. Reproduced both failures on test. All 57 focused sound, splash and pack tests and paired checks passed. Native playback and other T2 liquid cues remain open.
 - 2026-12-08: Force-field style slab takes each T2 field's depth from half_depth_cm (Minotaur's All Slow fields: 62 cm), 6 cm without it (T3BackEndServer#338)
+- 2026-12-08: Client shows the retail look (team colours, deploy animation) on host-spawned force fields the T2 style doesn't cover; they were an untextured line (TWL Minotaur, DeadManWalking). dev/aoakeley PR into test; lupa-tested, not yet checked in game.
+- 2026-12-08: Client tints the whole view in a T2 field's colour and translucency while the camera is inside it, so a field reads as a volume from inside (TWL Minotaur, Dec 8).
+- 2026-12-08: Client mirrors the host's force field access on its own copy of each host-spawned field (All fields stop blocking, team/enemy fields let the right players through), because the host's collision changes don't replicate (TWL Minotaur, Dec 8).
+- 2026-12-08: Client blocks, passes and slows players at host-spawned force fields as the host does: enemies were predicted through and snapped back, and the slow jittered (TWL Minotaur, Rollercoaster, Dec 8).
+- 2026-12-09: Two live versions of one map (DMW, Dec 9): map_sync keeps a receipt per (map ID, manifest hash), cleanup retires versions only by least recent use under the 16 GB cap (never because the connected server lists another version), the Maps list shows only this server's version, and client.lua accepts baked materials under T2ModelTextures/C<12 hex> (Map Tool declared cook settings). dev/aoakeley; unit tests only, acceptance test on one PC (Broadsidenef stable on production, test on GameServer01) pending a client test release.

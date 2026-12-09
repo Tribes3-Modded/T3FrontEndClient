@@ -237,3 +237,21 @@ powered=false; now=15; tick(gs)
 assert(not blink.hidden and not fast.hidden)
 return true
 '''))
+
+
+class BakedMaterialPathTests(unittest.TestCase):
+    def test_baked_materials_are_accepted_at_the_root_or_in_a_cook_folder(self):
+        # The Map Tool keeps today's cook at the T2ModelTextures root and puts a changed cook in C<12 hex>
+        # (shared_assets.py), so a test and a stable version of a map can use different cooks side by side.
+        source = SOURCE.read_text(encoding='utf-8')
+        start = source.index('-- At the T2ModelTextures root')
+        end = source.index("'draft_interior_lighting_material'", start)
+        condition = source[start:end].split('\n', 1)[1].strip().removeprefix('and ').rstrip(',')
+        lua = LuaRuntime()
+        accepts = lua.eval('function(asset) local row={asset=asset} return (' + condition + ') ~= nil end')
+        name = 'M_T2Baked_' + 'a' * 32
+        for folder, expected in (('', True), ('C0123456789ab/', True), ('C0123456789a/', False),
+                                 ('E2/', False), ('Other/', False)):
+            with self.subTest(folder=folder):
+                self.assertIs(accepts(f'/Game/Community/T2ModelTextures/{folder}{name}.{name}'), expected)
+        self.assertFalse(accepts(f'/Game/Community/T2Interiors/{name}.{name}'))

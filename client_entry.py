@@ -594,7 +594,11 @@ local function apply_force_fields(row,layout)
       or not in_range(half[2],0,1000) or half[2]==0 then return end
   has_access_type=has_access_type or gate.passable~=nil
  end
- if has_access_type then row.force_fields=gates end
+ if has_access_type then
+  row.force_fields=gates
+  -- The host's own rows, kept apart from a source-game style's force_fields: client.lua mirrors who may pass.
+  row.shield_access=gates
+ end
 end
 
 local function apply_weather(id,path)

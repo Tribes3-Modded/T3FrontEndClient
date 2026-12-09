@@ -363,10 +363,6 @@ class MapSync:
             self.cleanup_requested.clear()
             if not self.session_path('store-downloads.sqlite3').is_file():
                 return
-            try:
-                index = {row['id']: row['manifestHash'] for row in self.map_index()}
-            except CLEANUP_FAILURES:
-                index = {}
             with self._workspace_cache_lock(blocking=False) as acquired, ExitStack() as leases:
                 if not acquired:
                     return
@@ -379,14 +375,14 @@ class MapSync:
                     if handle is None:
                         return
                     leases.enter_context(handle)
-                self._prune_store_cache(index)
+                self._prune_store_cache()
         except CLEANUP_FAILURES:
             # Broken provenance or an unreadable manifest cannot authorize deletion.
             pass
         finally:
             self.lock.release()
 
-    def _prune_store_cache(self, index):
+    def _prune_store_cache(self):
         with self._store_ledger() as db:
             known = {}
             for sha, identity in db.execute('SELECT sha, identity FROM assets'):
@@ -446,20 +442,13 @@ class MapSync:
             cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
             remove({sha for sha, (_, info) in known.items()
                     if not references[sha] and info.st_mtime_ns < cutoff})
-            obsolete = set()
-            evictable = []
-            for revision, map_id, old_hash, _ in history:
-                if revision == latest:
-                    continue
-                evictable.append(revision)
-                receipt = self._receipt(map_id)
-                if (receipt and index.get(map_id) and receipt['revision'] in kept and receipt['revision'] != revision
-                        and receipt['manifestHash'] == index.get(map_id) and old_hash != receipt['manifestHash']):
-                    obsolete.add(revision)
-            for revision in sorted(evictable, key=lambda key: key not in obsolete):
+            # Least recently used first, and only under pressure. A version is never retired because the connected
+            # server lists another one: a map's test and stable versions are both live, so each stays cached until
+            # the cache passes its cap or the disk runs low (T3BackEndServer two live versions, Dec 9).
+            evictable = [revision for revision, _, _, _ in history if revision != latest]
+            for revision in evictable:
                 self._check_cancelled()
-                if (revision not in obsolete and size <= MAP_CACHE_LIMIT
-                        and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET):
+                if size <= MAP_CACHE_LIMIT and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
                     break
                 assets = manifests[revision][1]
                 if remove({sha for sha in assets if references[sha] == 1}):
@@ -800,19 +789,31 @@ class MapSync:
     def session_path(self, name):
         return cache_path(self.workspace, name, session=True)
 
-    def _receipt(self, map_id):
-        if not valid_id(map_id):
+    def _receipt(self, map_id, manifest_hash=None):
+        """The cached revision of one version of a map: map-<id>-<manifest hash>.json, so a test and a stable
+        version of the same map stay cached side by side (T3BackEndServer two live versions, Dec 9). Without a
+        hash, or for a version cached by an older Starter, map-<id>.json names the last version synced."""
+        if not valid_id(map_id) or manifest_hash is not None and not valid_sha(manifest_hash):
             raise ValueError('Invalid map identity.')
-        try:
-            with self.session_path(f'map-{map_id}.json').open('rb') as stream:
-                raw = stream.read(512)
-            receipt = json.loads(raw)
+        names = ([f'map-{map_id}-{manifest_hash}.json'] if manifest_hash else []) + [f'map-{map_id}.json']
+        for name in names:
+            try:
+                with self.session_path(name).open('rb') as stream:
+                    raw = stream.read(512)
+                receipt = json.loads(raw)
+            except (OSError, ValueError, RecursionError):
+                continue
             if (isinstance(receipt, dict) and valid_sha(receipt.get('revision'))
-                    and valid_sha(receipt.get('manifestHash'))):
+                    and valid_sha(receipt.get('manifestHash'))
+                    and (manifest_hash is None or receipt['manifestHash'] == manifest_hash)):
                 return receipt
-        except (OSError, ValueError, RecursionError):
-            pass
         return None
+
+    def _receipt_paths(self, map_id):
+        """Every receipt of a map: the last-synced one and one per cached version."""
+        root = self.session_path(f'map-{map_id}.json').parent
+        return [root / f'map-{map_id}.json', *(path for path in root.glob(f'map-{map_id}-*.json')
+                                               if valid_sha(path.stem[len(f'map-{map_id}-'):]))]
 
     def _cached_session(self, revision, package):
         with self.session_path(revision + '.json').open('rb') as stream:
@@ -876,7 +877,7 @@ class MapSync:
                 if not valid_sha(manifest_hash):
                     raise ValueError('Invalid map manifest hash.')
                 package = json.loads((self.package / 'package-manifest.json').read_bytes())
-                receipt = self._receipt(map_id)
+                receipt = self._receipt(map_id, manifest_hash)
                 raw = None
                 if receipt and receipt['manifestHash'] == manifest_hash:
                     try:
@@ -895,8 +896,9 @@ class MapSync:
                 image = json.loads(raw).get('minimap', {}).get('image')
                 assets = self._cache_revision(rows, sources, revision, raw, session=True, obsolete=obsolete,
                                               optional_path=image['path'] if image is not None else None)
-                self._store(self.session_path(f'map-{map_id}.json'),
-                            encode({'revision': revision, 'manifestHash': manifest_hash}))
+                record = encode({'revision': revision, 'manifestHash': manifest_hash})
+                self._store(self.session_path(f'map-{map_id}-{manifest_hash}.json'), record)
+                self._store(self.session_path(f'map-{map_id}.json'), record)  # Last synced, for older Starters.
                 self._touch_store_revision(revision, map_id, manifest_hash, assets)
                 if receipt is None or receipt['revision'] != revision or receipt['manifestHash'] != manifest_hash:
                     self.cleanup_requested.set()
@@ -972,10 +974,12 @@ class MapSync:
         bundled_groups = None
         result = []
         for row in index:
-            receipt = self._receipt(row['id'])
-            state, removable = 'Not downloaded', False
+            # Only this server's version counts. Another server's version of the same map (test and stable are
+            # both live) is not an older copy of this one, so it never shows as "Update available".
+            receipt = self._receipt(row['id'], row['manifestHash'])
+            state = 'Not downloaded'
+            removable = any(path.is_file() for path in self._receipt_paths(row['id']))
             if receipt:
-                removable = True
                 try:
                     raw, (rows, sources, _, _) = self._cached_session(receipt['revision'], package)
                     image = json.loads(raw).get('minimap', {}).get('image')
@@ -986,8 +990,7 @@ class MapSync:
                                 else self.package / sources[name])
                         if not self._matches(path, item['bytes'], item['sha256']):
                             raise ValueError('Missing cached map file.')
-                    state = ('Downloaded' if receipt['manifestHash'] == row['manifestHash']
-                             else 'Update available')
+                    state = 'Downloaded'
                 except (OSError, ValueError, TypeError, KeyError):
                     pass
             elif not row['hasObjectives'] and not row.get('hasMinimap') and self.bundled_catalog().get(row['id']) == row['contentHash']:
@@ -1037,7 +1040,8 @@ class MapSync:
                     removed.update(assets)
                 else:
                     retained.update(assets)
-            self.session_path(f'map-{map_id}.json').unlink(missing_ok=True)
+            for path in self._receipt_paths(map_id):
+                path.unlink(missing_ok=True)
             for path in selected:
                 path.unlink(missing_ok=True)
             for sha in removed - retained:

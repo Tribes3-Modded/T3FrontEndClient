@@ -37,8 +37,9 @@ local function find_asset(path)
  if not assets[path] then error('missing '..path) end
  return assets[path]
 end
-local function field(x,y)
+local function field(x,y,owner)
  local mesh=object({SetStaticMesh=function(self,m) log[#log+1]='mesh '..m.name end,
+  SetVisibility=function(self,v) log[#log+1]='visible '..tostring(v) end,
   SetMaterial=function(self,i,m) log[#log+1]='material '..m.parent.name end,
   K2_SetWorldLocationAndRotation=function(self,l) log[#log+1]=('place %g %g'):format(l.X,l.Y) end,
   SetWorldScale3D=function(self,s) log[#log+1]=('scale %.2f %.2f %.2f'):format(s.X,s.Y,s.Z) end})
@@ -47,15 +48,28 @@ local function field(x,y)
   K2_GetComponentRotation=function() return {Pitch=0,Yaw=12.6,Roll=0} end})
  return object({Box=box,ForceFieldMesh=mesh,GetFullName=function() return 'BP_Deployed_ForceField_C /Game/x' end,
   GetAddress=function() return tostring(x)..','..tostring(y) end,
-  K2_GetActorLocation=function() return {X=x,Y=y,Z=0} end})
+  K2_GetActorLocation=function() return {X=x,Y=y,Z=0} end,
+  GetOwner=function() return owner and object({}) or nil end,GetInstigator=function() return nil end,
+  UpdateTeamColors=function() log[#log+1]='team colours' end,
+  StartForceFieldAnimIn=function() log[#log+1]='anim in' end})
 end
 local actors={}
 local clock=0
+local translucency=0.3
 local library=object({CreateDynamicMaterialInstance=function(self,mesh,parent)
  return object({parent=parent,SetScalarParameterValue=function(self,name,value)
-  log[#log+1]=('param %s %.3f'):format(name,value) end})
+  log[#log+1]=('param %s %.3f'):format(name,value) end,
+  K2_GetScalarParameterValue=function(self,name) assert(name=='Translucency') return translucency end,
+  K2_GetVectorParameterValue=function(self,name) assert(name=='Colour') return {R=1,G=0.4,B=0,A=1} end})
 end})
-return {log=log,assets=assets,actors=actors,field=field,tick=function() clock=clock+1 end,
+local eye={X=0,Y=0,Z=0}
+local camera=object({GetCameraLocation=function() return eye end,
+ SetManualCameraFade=function(self,amount,c,audio)
+  log[#log+1]=('fade %.2f %.2f %.2f %.2f %s'):format(amount,c.R,c.G,c.B,tostring(audio)) end,
+ StopCameraFade=function() log[#log+1]='stop fade' end})
+local pc=object({PlayerCameraManager=camera})
+return {log=log,assets=assets,actors=actors,field=field,tick=function() clock=clock+1 end,pc=pc,
+ look=function(x,y,z) eye.X,eye.Y,eye.Z=x,y,z end,opaque=function() translucency=1 end,
  env=function(descriptors) return {valid=function(o) return o~=nil and o:IsValid() end,
   report=function(text) log[#log+1]=text end,descriptors=descriptors,load=find_asset,
   find=function(name) assert(name=='BP_Deployed_ForceField_C') return actors end,
@@ -80,12 +94,12 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
     def lines(self):
         return [self.log[index] for index in range(1, len(self.log) + 1)]
 
-    def run_with(self, row, *, pack=True, actors=((-29000, 43900),)):
+    def run_with(self, row, *, pack=True, actors=((-29000, 43900),), owned=False):
         if pack:
             for name in ('MI_defaultallslowfieldbare', 'SM_ForceFieldSlab'):
                 self.fakes.assets[f'{PACK}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
         for index, (x, y) in enumerate(actors, 1):
-            self.fakes.actors[index] = self.fakes.field(x, y)
+            self.fakes.actors[index] = self.fakes.field(x, y, owned)
         descriptors = self.lua.execute(f'return {{{DRAFT.id}={row}}}')
         tick = self.styles(self.fakes.env(descriptors))
         tick(self.fakes.gs)
@@ -103,6 +117,7 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         self.assertIn('place -29000 43900', lines)
         self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_STYLED')],
                          ['FORCE_FIELD_STYLED|style=T2|gate=T2Object77|type=defaultallslowfieldbare'])
+        self.assertNotIn('anim in', lines)  # A styled field keeps its slab.
 
     def test_the_slab_takes_the_fields_tribes_2_depth(self):
         # Minotaur's All Slow field is 62 cm deep; a row without half_depth_cm keeps the thin slab.
@@ -133,15 +148,74 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
                 self.assertFalse([line for line in lines if line.startswith(('mesh', 'material', 'FORCE_FIELD_STYLED',
                                                                              'FORCE_FIELD_STYLES_UNAVAILABLE'))],
                                  lines)
+                # The host's gate gets its retail look here, once (the host's calls never reach a client).
+                self.assertEqual([line for line in lines if line in ('team colours', 'anim in', 'visible true')],
+                                 ['team colours', 'anim in', 'visible true'])
+                self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_SHOWN|')]), 1)
         self.setUp()
         missing = self.run_with(f'{{world="{WORLD}",force_field_source="T2",force_fields={{{GATE}}}}}', pack=False)
         self.assertEqual(missing.count(f'FORCE_FIELD_STYLE_MISSING|asset={PACK}MI_defaultallslowfieldbare.'
                                        'MI_defaultallslowfieldbare'), 1)
 
+    def inside_run(self):
+        deep = GATE.replace('half_size_cm=', 'half_depth_cm=31.0,half_size_cm=')
+        row = f'{{world="{WORLD}",force_field_source="T2",force_fields={{{deep}}}}}'
+        for name in ('MI_defaultallslowfieldbare', 'SM_ForceFieldSlab'):
+            self.fakes.assets[f'{PACK}{name}.{name}'] = self.fakes.object(self.lua.table(name=name))
+        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        tick = self.styles(self.fakes.env(self.lua.execute(f'return {{{DRAFT.id}={row}}}')))
+        tick(self.fakes.gs, self.fakes.pc)  # Styles the field; the camera is far away.
+        return tick, len(self.lines())
+
+    def test_inside_a_field_the_whole_view_takes_its_tint(self):
+        # From inside, the slab's ends and floor are behind walls, so it read as two panes (DeadManWalking, Dec 8).
+        tick, start = self.inside_run()
+        self.fakes.look(-29080.2 + 20, 43894.3, 17456.0 + 300)  # Inside: 20 cm across, near the top.
+        tick(self.fakes.gs, self.fakes.pc)
+        tick(self.fakes.gs, self.fakes.pc)  # Still inside: nothing more.
+        self.fakes.look(-29080.2 + 60, 43894.3, 17456.0)  # 60 cm across: outside the 31 cm half depth.
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines()[start:], ['fade 0.30 1.00 0.40 0.00 false', 'visible false',
+                                                'FORCE_FIELD_INSIDE|gate=T2Object77', 'visible true', 'stop fade'])
+
+    def test_an_opaque_field_never_tints_the_view(self):
+        self.fakes.opaque()
+        tick, start = self.inside_run()
+        self.fakes.look(-29080.2, 43894.3, 17456.0)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertFalse([line for line in self.lines()[start:] if 'fade' in line or 'INSIDE' in line])
+
+    def test_a_tint_failure_is_reported_once_and_styling_goes_on(self):
+        tick, start = self.inside_run()
+        self.lua.execute('return function(pc) pc.PlayerCameraManager.SetManualCameraFade=function() error("no fade") end end')(
+            self.fakes.pc)
+        self.fakes.look(-29080.2, 43894.3, 17456.0)
+        tick(self.fakes.gs, self.fakes.pc)
+        tick(self.fakes.gs, self.fakes.pc)
+        lines = self.lines()[start:]
+        self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_INSIDE_TINT_FAILED|')]), 1, lines)
+        self.assertNotIn('visible false', lines)  # The slab stays when the tint can't replace it.
+        self.assertFalse([line for line in lines if line.startswith('FORCE_FIELD_STYLES_UNAVAILABLE')], lines)
+
+    def test_a_players_deployed_field_is_left_alone(self):
+        lines = self.run_with(f'{{world="{WORLD}",sound_set="T2"}}', owned=True)
+        self.assertFalse([line for line in lines if line in ('team colours', 'anim in') or 'RETAIL' in line], lines)
+
+    def test_a_retail_failure_is_reported_and_does_not_stop_styling(self):
+        self.fakes.actors[1] = self.fakes.field(-29000, 43900, False)
+        self.lua.execute('return function(a) a.StartForceFieldAnimIn=function() error("no anim") end end')(
+            self.fakes.actors[1])
+        descriptors = self.lua.execute(f'return {{{DRAFT.id}={{world="{WORLD}",sound_set="T2"}}}}')
+        tick = self.styles(self.fakes.env(descriptors))
+        tick(self.fakes.gs)
+        lines = self.lines()
+        self.assertTrue([line for line in lines if line.startswith('FORCE_FIELD_RETAIL_FAILED|')], lines)
+        self.assertFalse([line for line in lines if line.startswith('FORCE_FIELD_STYLES_UNAVAILABLE')], lines)
+
     def test_it_runs_every_tick_from_observe_markers(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('-- T3_FORCE_FIELD_STYLES_V1', source)
-        self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? style_force_fields\(gs\)\n')
+        self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? style_force_fields\(gs,pc\)\n')
 
 
 class ForceFieldStyleCatalogTest(unittest.TestCase):
