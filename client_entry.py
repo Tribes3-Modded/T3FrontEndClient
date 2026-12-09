@@ -368,7 +368,7 @@ def write_launcher_script(binary, template):
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
                           weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
-                          sound_packs=None, hide_minimap=False):
+                          sound_packs=None, minimap_visibility=None):
     """Extend the map catalog with descriptors verified during map preparation."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
@@ -435,11 +435,14 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         if selected is None or public:
             raise ValueError('The weather override requires a verified private match map.')
         calls.append(f'assert(maps[{json.dumps(selected.id)}]).weather_off=true')
-    if hide_minimap:
+    if minimap_visibility is not None:
         if selected is None or public:
             raise ValueError('The minimap override requires a verified private match map.')
+        sensorless = 'row.radars_per_team==0'
+        if minimap_visibility == 'hidden':
+            sensorless += ' or row.radars_per_team==nil'
         calls.append(f'do local row=assert(maps[{json.dumps(selected.id)}]); '
-                     'if row.radars_per_team==nil or row.radars_per_team==0 then row.hide_minimap=true end end')
+                     f'if {sensorless} then row.match_hide_minimap=true end end')
     if minimap is not None and selected is not None:
         entry = minimap_payload(selected.id, minimap)
         settings = entry['settings'].copy()
@@ -716,7 +719,7 @@ def main():
     parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
-    parser.add_argument('--no-minimap', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--minimap-visibility', choices=('hidden', 'hidden_if_sensorless'), help=argparse.SUPPRESS)
     parser.add_argument('--match-id')
     parser.add_argument('--watch-id')
     parser.add_argument('--test-source', choices=ISOLATED_TEST_SOURCES, help=argparse.SUPPRESS)
@@ -929,7 +932,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
                                             minimap=prepared.get('map_minimap'),
-                                            sound_packs=prepared.get('sound_packs'), hide_minimap=args.no_minimap)
+                                            sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility)
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,

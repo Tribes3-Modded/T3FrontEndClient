@@ -438,18 +438,18 @@ class CommunityGameTest(unittest.TestCase):
             for observer in (False, True):
                 with self.subTest(observer=observer):
                     legacy = client._validated_target(match, 'Stonehenge', spectator=observer)
-                    self.assertNotIn('hideMinimap', legacy)
-                    hidden = client._validated_target(dict(match, hideMinimap=True), 'Stonehenge',
+                    self.assertNotIn('minimapVisibility', legacy)
+                    hidden = client._validated_target(dict(match, minimapVisibility='hidden'), 'Stonehenge',
                                                       spectator=observer)
-                    self.assertIs(hidden['hideMinimap'], True)
+                    self.assertEqual(hidden['minimapVisibility'], 'hidden')
                     with self.assertRaisesRegex(CommunityError, 'Invalid match minimap policy'):
-                        client._validated_target(dict(match, hideMinimap='yes'), 'Stonehenge',
+                        client._validated_target(dict(match, minimapVisibility='yes'), 'Stonehenge',
                                                  spectator=observer)
 
     def test_host_minimap_policy_reaches_the_game_client(self):
         manifest = self.game.package / 'package-manifest.json'
         manifest.write_text(json.dumps({'startup_contract': 'verified-child-map-v1'}))
-        target = dict(self.lobby.match_target(), hideMinimap=True)
+        target = dict(self.lobby.match_target(), minimapVisibility='hidden_if_sensorless')
         self.lobby.match_target = lambda: dict(target)
         captured = []
 
@@ -460,7 +460,7 @@ class CommunityGameTest(unittest.TestCase):
         self.game.owner.run_owned_job = run
         self.game.start()
         self.game.wait(3)
-        self.assertIn('--no-minimap', captured)
+        self.assertEqual(captured[captured.index('--minimap-visibility') + 1], 'hidden_if_sensorless')
 
     def test_lobby_boundary_warning_off_reaches_the_game_client(self):
         import json

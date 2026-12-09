@@ -2914,7 +2914,7 @@ return function(env)
   team:OnRep_IsRadarOnline()
  end
  local function tick(gs)
-  if expected<=1 or env.descriptor.hide_minimap or gs:HasAuthority() then return end
+  if expected<=1 or env.descriptor.hide_minimap or env.descriptor.match_hide_minimap or gs:HasAuthority() then return end
   world=gs:GetWorld()
   local groups={{id=1,sensors={}},{id=2,sensors={}}}
   owners={}
@@ -3326,7 +3326,8 @@ return function(env)
  local service={}
  function service.tick(pc,gs)
   own_world(pc,gs)
-  if env.retail and env.descriptor.hide_minimap~=true then
+  local hide_minimap=env.descriptor.hide_minimap==true or env.descriptor.match_hide_minimap==true
+  if env.retail and not hide_minimap then
    if env.descriptor.radars_per_team==0 then return true end
    if not state then
     signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
@@ -3346,7 +3347,7 @@ return function(env)
    end
    return true
   end
-  if env.descriptor.hide_minimap==true then
+  if hide_minimap then
    if not state then
     signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
     state={pc=pc,gs=gs,world=pc:GetWorld()}
