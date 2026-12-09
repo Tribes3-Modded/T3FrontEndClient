@@ -1393,7 +1393,8 @@ class ArmorPanel:
         self.sections.bind('<<NotebookTabChanged>>', self.section_changed)
         instructions = ('Choose a suit for each armor class.' if self.can_save
                         else 'Preview only. The selected server cannot save armor choices.')
-        desktop.label(suits, instructions, color=MUTED).pack(anchor='w', pady=(7, 7 if self.native_view else 18))
+        desktop.label(suits, instructions + ' Use arrow keys in the suit picker to browse.',
+                      color=MUTED).pack(anchor='w', pady=(7, 7 if self.native_view else 18))
         row = tk.Frame(suits, bg=BG)
         row.pack(fill='x' if self.native_view else 'none', anchor='w')
         self.weight_box = ttk.Combobox(row, textvariable=self.weight, values=self.classes, state='readonly', width=12)
@@ -1403,6 +1404,8 @@ class ArmorPanel:
         self.suit_box.pack(side='left', fill='x' if self.native_view else 'none',
                            expand=bool(self.native_view), padx=(8, 0))
         self.suit_box.bind('<<ComboboxSelected>>', self.select_suit)
+        for key, step in (('Left', -1), ('Up', -1), ('Right', 1), ('Down', 1)):
+            self.suit_box.bind(f'<{key}>', lambda _event, step=step: self.step_suit(step))
         preview = tk.Frame(suits, bg=PANEL, width=460, height=335)
         if not self.native_view:
             preview.pack(anchor='w', pady=(12, 4), fill='x')
@@ -1463,12 +1466,14 @@ class ArmorPanel:
         if int(self.sections.cget('height')) != height:
             self.sections.configure(height=height)
 
-    def open(self):
+    def open(self, *, focus_suit=False):
         if self.native_view:
             self.desktop.schedule_ui(None, self.fit_tab)
         if self.sections.select() == str(self.weapons.panel):
             self.weapons.open()
             return
+        if focus_suit:
+            self.suit_box.focus_set()
         if self.native_view:
             self.native_view.armory_view('armor')
         if not self.catalog:
@@ -1489,6 +1494,15 @@ class ArmorPanel:
             self.suit_box.configure(values=list(options.values()), state='readonly')
             self.suit.set(options[suit])
             self.select_suit()
+
+    def step_suit(self, step):
+        if not self.suit_box.instate(('disabled',)):
+            current = self.suit_box.current()
+            next_index = current + step
+            if current >= 0 and 0 <= next_index < len(self.suit_box['values']):
+                self.suit_box.current(next_index)
+                self.select_suit()
+        return 'break'
 
     def select_suit(self, _event=None):
         weight = self.weight.get()
@@ -4082,7 +4096,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 self.current_panel = 'armor'
                 self.lobby_panel.pack_forget()
                 self.pack_page(self.armor_panel.panel)
-                self.armor_panel.open()
+                self.armor_panel.open(focus_suit=True)
                 return
             if self.public_panel is not None:
                 if name == 'public' or (lobby.public_only and name != 'maps'):

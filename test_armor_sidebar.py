@@ -1,4 +1,4 @@
-"""Armor navigation stays available when the selected lobby has no armor service."""
+"""Armor keyboard navigation and availability in the Starter."""
 import sys
 import tkinter as tk
 import unittest
@@ -12,21 +12,62 @@ from desktop_launcher import Desktop
 
 
 class ArmorSidebarTests(unittest.TestCase):
-    def panel(self, server, coordinator=None):
+    def panel(self, server, coordinator=None, *, embedded=None):
         root = tk.Tk()
         self.addCleanup(root.destroy)
         root.withdraw()
         navigated = []
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=navigated.append)
-        desktop.schedule_ui = root.after
+        desktop.schedule_ui = lambda delay, callback: (root.after_idle(callback) if delay is None
+                                                       else root.after(delay, callback))
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
+        desktop.embedded = embedded
+        desktop.panel_heading = Mock()
+        desktop.wrap_button_row = Mock()
         panel = ArmorPanel(tk, desktop, server, preview_lobby=coordinator)
         button, = desktop.sidebar.winfo_children()
         self.assertEqual(button.cget('text'), 'Armor')
         button.invoke()
         self.assertEqual(navigated, ['armor'])
         return panel
+
+    def test_arrow_keys_select_and_preview_one_suit_without_saving(self):
+        embedded = Mock(cooked_suits=set())
+        lobby = Mock(armor_supported=True)
+        panel = self.panel(lobby, embedded=embedded)
+        root = panel.desktop.root
+        panel.panel.pack()
+        root.deiconify()
+        root.update()
+        panel.suit_box.focus_force()
+        root.update()
+        panel.suit_box.event_generate('<KeyPress-Right>')
+        self.assertEqual(str(panel.suit_box.cget('state')), 'disabled')
+
+        response = {
+            'catalog': {weight: {'default': 'Default', 'arctic': 'Arctic', 'desert': 'Desert'}
+                        for weight in panel.classes},
+            'choices': dict.fromkeys(panel.classes, 'default'),
+        }
+        with patch.object(panel, 'show_model', return_value=True) as preview:
+            panel.load_choices(response)
+            panel.open(focus_suit=True)
+            root.update()
+            self.assertEqual(root.focus_get(), panel.suit_box)
+            preview.reset_mock()
+            for key, expected in (('Left', 'default'), ('Right', 'arctic'), ('Down', 'desert'),
+                                  ('Right', 'desert'), ('Up', 'arctic'), ('Left', 'default')):
+                with self.subTest(key=key, expected=expected):
+                    panel.suit_box.event_generate(f'<KeyPress-{key}>')
+                    root.update()
+                    self.assertEqual(panel.current_selection(), ('Light', expected))
+                    self.assertEqual(panel.caption.get(), f'Light armor · {response["catalog"]["Light"][expected]}')
+                    self.assertEqual(str(panel.save.cget('state')), 'disabled' if expected == 'default' else 'normal')
+            self.assertEqual([call.args[0] for call in preview.call_args_list],
+                             [('Light', suit) for suit in ('arctic', 'desert', 'arctic', 'default')])
+            self.assertEqual(panel.saved, response['choices'])
+            lobby.armor_suits.assert_not_called()
 
     def test_regional_server_uses_coordinator_for_previews_without_saving(self):
         regional = Mock(armor_supported=False)
