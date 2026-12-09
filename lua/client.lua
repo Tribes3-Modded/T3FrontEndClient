@@ -243,7 +243,9 @@ local configure_draft_interior_lighting=(function()
    for _,row in ipairs(room.materials) do
     assert(math.type(row.slot)=='integer' and row.slot>=0 and row.slot<=1023 and not seen[row.slot]
            and type(row.asset)=='string'
-           and row.asset:match('^/Game/Community/T2ModelTextures/(M_T2Baked_%x+)%.%1$'),
+           -- At the T2ModelTextures root, or in a declared cook's folder C<12 hex> (Map Tool shared_assets.py).
+           and (row.asset:match('^/Game/Community/T2ModelTextures/(M_T2Baked_%x+)%.%1$')
+                or row.asset:match('^/Game/Community/T2ModelTextures/C'..string.rep('%x',12)..'/(M_T2Baked_%x+)%.%1$')),
            'draft_interior_lighting_material')
     seen[row.slot]=true
     total=total+1

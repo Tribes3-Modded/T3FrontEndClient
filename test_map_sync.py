@@ -554,8 +554,10 @@ class MapSyncTest(unittest.TestCase):
             checked = self.sync.local_maps(index, on_row=emitted.append)
             self.assertEqual(emitted, checked)
             self.assertTrue(all(item['state'] == 'Downloaded' for item in checked))
+            # Another server's version of the same map is not an update of this one (both versions are live).
             changed = dict(first, manifestHash='b'*64)
-            self.assertEqual(self.sync.local_maps([changed])[0]['state'], 'Update available')
+            self.assertEqual([(item['state'], item['removable']) for item in self.sync.local_maps([changed])],
+                             [('Not downloaded', True)])
             self.sync.remove_map(first['id'])
             state = {item['id']:item['state'] for item in self.sync.local_maps(index)}
             self.assertEqual(state, {first['id']:'Not downloaded', second['id']:'Downloaded'})
@@ -587,17 +589,18 @@ class MapSyncTest(unittest.TestCase):
         paths = {key: self.sync.session_path(item['sha256'] + '.asset') for key, item in zip(payload, files)}
         return revision, paths
 
-    def test_cleanup_retires_only_old_store_bytes_with_a_verified_replacement(self):
+    def test_cleanup_keeps_another_servers_version_until_the_cache_is_full(self):
         name = 'Stonehenge'
         old, old_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
         _, current_files = self.cache_store_revision(name, {'current': b'new revision', 'shared': b'common'}, 'b'*64)
         local = self.sync.session_path(hashlib.sha256(b'local author file').hexdigest() + '.asset')
         local.write_bytes(b'local author file')
-        disk = [dict(id=name, manifestHash='a'*64), dict(id=name, manifestHash='b'*64)]
-        with patch.object(self.sync, 'map_index', return_value=disk[:1]):
-            self.sync.cleanup_cached_maps()
-        self.assertTrue(old_files['old'].is_file())
-        with patch.object(self.sync, 'map_index', return_value=disk[1:]):
+        # The connected server listing only the other version retires nothing: both versions are live.
+        for listed in ('a'*64, 'b'*64):
+            with patch.object(self.sync, 'map_index', return_value=[dict(id=name, manifestHash=listed)]):
+                self.sync.cleanup_cached_maps()
+            self.assertTrue(old_files['old'].is_file())
+        with patch('map_sync.MAP_CACHE_LIMIT', 0):
             self.sync.cleanup_cached_maps()
         self.assertFalse(old_files['old'].exists())
         self.assertEqual(current_files['shared'].read_bytes(), b'common')
@@ -607,6 +610,40 @@ class MapSyncTest(unittest.TestCase):
         restored, restored_files = self.cache_store_revision(name, {'old': b'old revision', 'shared': b'common'}, 'a'*64)
         self.assertEqual(restored, old)
         self.assertEqual(restored_files['old'].read_bytes(), b'old revision')
+
+    def test_a_test_and_a_stable_version_of_one_map_stay_cached_side_by_side(self):
+        # One PC plays a map from a stable server and from a test server (Broadsidenef, Dec 9), in either order:
+        # each version keeps its own receipt and files, neither is retired, and switching back downloads nothing.
+        name = 'Stonehenge'
+        stable, stable_files = self.cache_store_revision(name, {'map': b'stable map', 'lightmap': b'old cook'}, 'a'*64)
+        test, test_files = self.cache_store_revision(name, {'map': b'test map', 'lightmap': b'new cook'}, 'b'*64)
+        self.sync.cleanup_cached_maps()
+        for revision, files, listed in ((stable, stable_files, 'a'*64), (test, test_files, 'b'*64)):
+            self.assertEqual(self.sync._receipt(name, listed)['revision'], revision)
+            self.assertTrue(all(path.is_file() for path in files.values()))
+        self.sync.store_open = Mock(side_effect=AssertionError('downloaded again'))
+        for payload, listed, revision in (({'map': b'stable map', 'lightmap': b'old cook'}, 'a'*64, stable),
+                                          ({'map': b'test map', 'lightmap': b'new cook'}, 'b'*64, test)):
+            files = [row(f'content/Community/{name}/{key}.uasset', raw) for key, raw in payload.items()]
+            bundled = self.bundled['files']
+            catalog = map_catalog(dict(self.bundled, community_maps=[name], map_runtime={name: []},
+                                       files=[bundled[0], *bundled[1:3], *files]))
+            remote = {'format': 3, 'maps': catalog, 'community_maps': [name], 'shared_content': {},
+                      'map_definitions': {}, 'files': [*bundled[1:3], *files], 'runtime': [], 'objectives': []}
+            with (patch.object(self.sync, '_session_document', return_value=remote) as fetched,
+                  patch.object(self.sync, 'lobby', Mock()),
+                  patch.object(self.sync, '_connection', side_effect=AssertionError('downloaded again'))):
+                self.assertEqual(self.sync.sync_map(name, catalog[name], listed), revision)
+            fetched.assert_not_called()  # The cached revision of this version is reused as is.
+        cached = self.sync._matches  # The fixture's bundled level files are not on disk; check only the cache.
+        with patch.object(self.sync, '_matches', side_effect=lambda path, *args: (
+                self.sync.package in path.parents or cached(path, *args))):
+            states = [item['state'] for item in self.sync.local_maps(
+                [dict(id=name, manifestHash=listed, contentHash='c'*64, hasObjectives=False)
+                 for listed in ('a'*64, 'b'*64)])]
+        self.assertEqual(states, ['Downloaded', 'Downloaded'])
+        self.sync.remove_map(name)
+        self.assertEqual(list(self.root.glob(f'session-map-downloads/map-{name}*.json')), [])
 
     def test_pressure_eviction_preserves_recent_match_local_and_replaced_files(self):
         _, oldest = self.cache_store_revision('Stonehenge', {'old': b'old download', 'replaced': b'original'}, 'a'*64)
@@ -658,7 +695,8 @@ class MapSyncTest(unittest.TestCase):
         self.sync.session_path(sha256_bytes(doc) + '.json').write_bytes(doc)
         slot = self.root / ('game-install-' + 'd'*24)
         slot.mkdir()
-        with patch.object(self.sync, 'map_index', return_value=[dict(id=name, manifestHash='b'*64)]):
+        with (patch.object(self.sync, 'map_index', return_value=[dict(id=name, manifestHash='b'*64)]),
+              patch('map_sync.MAP_CACHE_LIMIT', 0)):
             handle = _try_lock(slot / 'game.lock')
             self.assertIsNotNone(handle)
             with handle:
