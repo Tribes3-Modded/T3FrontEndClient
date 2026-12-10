@@ -106,6 +106,28 @@ class StableAndTestShortcuts(StarterShortcut):
             return mock.Mock(returncode=0, stderr='')
         return run
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows Start menu shortcuts')
+    def test_start_menu_shortcuts_use_the_base_install_and_approved_icon(self):
+        runtime = self.root.parent / 'releases' / 'test-v2026.11.30.006'
+        runtime.mkdir(parents=True)
+        (runtime / 'RELEASE.json').write_bytes(release_file('test', '2026.11.30.006'))
+        programs = self.desktop.parent / 'Redirected Programs'
+        calls = []
+        links = sc.create_start_menu_shortcuts(runtime, programs=programs, run=self.run_powershell(calls))
+        self.assertEqual(links, [programs / 'Phoenix Rising' / sc.SHORTCUTS[channel]
+                                 for channel in ('stable', 'test')])
+        self.assertEqual([env['T3_ARGUMENTS'] for env in calls],
+                         [f'-B "{self.root / sc.ENTRY}" --channel {channel}' for channel in ('stable', 'test')])
+        self.assertEqual({env['T3_ICON'] for env in calls}, {str(self.root / sc.ICON)})
+        self.assertEqual(list(self.desktop.iterdir()), [])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Start menu shortcuts')
+    def test_start_menu_reports_a_shell_timeout_for_retry(self):
+        programs = self.desktop.parent / 'Programs'
+        timed_out = mock.Mock(side_effect=sc.subprocess.TimeoutExpired('powershell', 30))
+        with self.assertRaisesRegex(OSError, 'did not finish creating the Start menu shortcuts'):
+            sc.create_start_menu_shortcuts(self.root, programs=programs, run=timed_out)
+
     def test_both_shortcuts_start_the_base_install_on_their_own_channel(self):
         calls = []
         links = sc.create_all(self.root, self.desktop, run=self.run_powershell(calls))

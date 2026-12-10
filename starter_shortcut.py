@@ -83,17 +83,30 @@ def apply_install_folder_icon(root):
     return True
 
 
-def desktop_folder():
-    """The player's desktop (OneDrive can move it; Windows' known folder wins over the profile path)."""
+def _shell_folder(folder_id):
     try:
         import ctypes
         from ctypes import wintypes
         buffer = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
-        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buffer) == 0 and buffer.value:
-            return Path(buffer.value)  # CSIDL_DESKTOPDIRECTORY
+        if ctypes.windll.shell32.SHGetFolderPathW(None, folder_id, None, 0, buffer) == 0 and buffer.value:
+            return Path(buffer.value)
     except (AttributeError, OSError):
         pass
-    return Path.home() / 'Desktop'
+    return None
+
+
+def desktop_folder():
+    """The player's desktop (OneDrive can move it; Windows' known folder wins over the profile path)."""
+    return _shell_folder(0x0010) or Path.home() / 'Desktop'  # CSIDL_DESKTOPDIRECTORY
+
+
+def start_menu_programs():
+    """The current user's Start menu Programs folder, including redirected profiles."""
+    programs = _shell_folder(0x0002)  # CSIDL_PROGRAMS
+    if programs is not None:
+        return programs
+    appdata = Path(os.environ['APPDATA']) if os.environ.get('APPDATA') else Path.home() / 'AppData' / 'Roaming'
+    return appdata / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs'
 
 
 def _answers(profile):
@@ -188,3 +201,17 @@ def create(root, desktop, *, channel=None, run=subprocess.run):
 def create_all(root, desktop, *, run=subprocess.run):
     """The Stable and Test shortcuts (an earlier plain "Phoenix Rising" shortcut gains --channel stable)."""
     return [create(root, desktop, channel=channel, run=run) for channel in channels(root)]
+
+
+def create_start_menu_shortcuts(root, *, programs=None, run=subprocess.run):
+    """Create branded Start menu entries that keep launching the base Starter after an update."""
+    from release_installs import base_folder, built_as_release
+    if os.name != 'nt' or not built_as_release(root):
+        raise OSError('Install the Windows Starter release to create Start menu shortcuts.')
+    base = base_folder(root)
+    destination = (Path(programs) if programs is not None else start_menu_programs()) / 'Phoenix Rising'
+    destination.mkdir(parents=True, exist_ok=True)
+    try:
+        return create_all(base, destination, run=run)
+    except subprocess.TimeoutExpired as error:
+        raise OSError('Windows did not finish creating the Start menu shortcuts. Try again.') from error
