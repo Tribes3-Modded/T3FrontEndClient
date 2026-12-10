@@ -221,8 +221,9 @@ STORE_ABSENT = 404
 # A host download that cannot connect, stalls or is cut off is retried; only this many failures in a
 # row for one file end the map update, with a message that says the server could not be reached.
 HOST_STALL_RETRIES = 6
-HOST_UNREACHABLE = ('The game server did not answer a map download ({}). If a firewall or security app '
-                    'asked about the Starter ({}), allow it, then join again.')
+# Players see only the Starter's name; the interpreter path goes to the log for support.
+HOST_UNREACHABLE = ('The game server did not answer a map download ({}). If a security app is blocking '
+                    'Phoenix Rising Starter, allow it, then join again.')
 STORE_AGENT = 'T3-Community-Starter/map-store'
 # Large files are asked for as a compressed copy first (files/<sha256>.gz, T3BackEndServer#279). Older
 # releases have none, so after this many misses with no hit the Starter stops asking until it reconnects.
@@ -699,7 +700,8 @@ class MapSync:
                     raise
                 stalls += 1
                 if stalls > HOST_STALL_RETRIES:
-                    raise CommunityError(HOST_UNREACHABLE.format(exc, Path(sys.executable).name)) from exc
+                    print(f'MAP_HOST_UNREACHABLE|program={sys.executable}|error={type(exc).__name__}: {exc}', flush=True)
+                    raise CommunityError(HOST_UNREACHABLE.format(exc)) from exc
                 self.status = HOST_DOWNLOAD_WAIT
                 self.cancelled.wait(min(6, stalls) + (uuid.uuid4().int % 1000) / 1000)
                 continue
