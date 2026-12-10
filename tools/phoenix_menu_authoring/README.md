@@ -33,4 +33,37 @@ Copy-Item -LiteralPath './Content/Community/PhoenixMenu/WBP_PhoenixMenu.uasset' 
 
 The generated class is `/Game/Community/PhoenixMenu/WBP_PhoenixMenu.WBP_PhoenixMenu_C`. `SetStatus(String)` updates connection text. `SetLobbies(String)` accepts one `id|name|map|players` row per line. `SetProgress(Float, String)` accepts a fraction from zero to one and a status string.
 
-Lua reads and clears `PendingRequest`. The buttons emit `REFRESH`, `JOIN|id`, `MODE|x`, or `QUIT`. Lua owns the viewport, cursor and input state. The Starter owns network requests, travel coordination and game exit. This project does not install a bridge or select a new default launcher.
+Lua reads and clears `PendingRequest`. The buttons emit `REFRESH`, `JOIN|id`, `MODE|x`, `PAGE|name`, or `QUIT`. Lua owns the viewport, cursor and input state. The Starter owns network requests, travel coordination and game exit. This project does not install a bridge or select a new default launcher.
+
+## Fullscreen home preview
+
+The retail bridge in [lua/phoenix_retail_menu.lua](../../lua/phoenix_retail_menu.lua)
+is an opt-in module for an owned local game session. It instantiates the cooked
+widget in the retail viewport. The existing Starter panel host handles Play, Maps,
+About, Public CTF, Stats, Armor, Weapons, Settings, and the related network calls.
+The bridge writes the selected page to the same panel file used by the existing
+fullscreen client. Selecting an already open page returns to the home scene.
+
+The [scene definitions](../../lua/phoenix_retail_scenes.lua) supply the camera
+and armor positions for the menu map selected by the launcher. Render `SCENES`
+in the retail bridge template with the path to that module and `MAP` with the
+selected cooked level package. The [showcase module](../../lua/phoenix_retail_showcase.lua)
+uses installed armor assets and faces the suits toward the camera. On Home or
+Armor, drag a suit left or right to rotate it independently.
+
+- **Air Arena** looks across the map from the Team A platform. Download
+  `DMW_Airarena_TA` through the test Starter. In the isolated preview staging
+  driver, use `stage_map_scene.cached_scene(workspace, "DMW_Airarena_TA")` to
+  verify the cached manifest and retrieve the level package and cooked files.
+  Exclude their target folders from the private game's base staging and pass
+  the assets to `stage_map_scene.mount_scene(content, assets)` on the same
+  NTFS volume. The map's gameplay scripts are outside the menu staging scope.
+- **Rollercoaster Bridge** uses the deck height from the converted map and
+  faces the dunes. Set `PHOENIX_MENU_SCENE=PhoenixBridge` when running
+  `create_oasis.py` to prepare its menu-only world.
+
+The local armor catalog provides the body, four armor segments, jetpack, dye,
+and texture references for each suit. Keep the catalog, map, cooked output,
+per-install paths, and player state outside Git. This is a local candidate
+under issue #374. The normal Starter entry point still uses its current release
+path.

@@ -337,8 +337,10 @@ def requested_page(path):
     return page if data.endswith(b'\n') and page in PAGES else None
 
 
-def run_fullscreen_panels(run, command, root, environment, artifact):
-    """Run the menu in its existing Job while Tk processes the live panels."""
+def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_workdir=None):
+    """Run an owned Unreal menu while Tk processes the live panels."""
+    if menu_workdir is None:
+        menu_workdir = root / 'Menu'
     stopped = Event()
     outcome = []
     request = artifact / 'panel-page.txt'
@@ -346,7 +348,7 @@ def run_fullscreen_panels(run, command, root, environment, artifact):
 
     def supervise():
         try:
-            outcome.append(run(command, root / 'Menu', environment, artifact))
+            outcome.append(run(command, menu_workdir, environment, artifact))
         except Exception as error:
             outcome.append(error)
         finally:

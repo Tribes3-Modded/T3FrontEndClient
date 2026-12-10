@@ -1,4 +1,4 @@
-"""Author menu-only Rollercoaster materials in an isolated Unreal 5.8 project."""
+"""Author the Rollercoaster menu’s sand, blowing sand, and water materials."""
 import unreal
 
 
@@ -121,7 +121,11 @@ def author_drifting_sand():
     time = EDIT.create_material_expression(asset, unreal.MaterialExpressionTime, -200, 160)
     inputs = {'P': position, 'T': time}
     custom(asset, DUST_MASK, inputs, PROPERTY.MP_OPACITY, scalar=True)
-    custom(asset, DUST_LIFT, inputs, PROPERTY.MP_WORLD_POSITION_OFFSET)
+    # The 5.3 Python API does not expose this material property. The time-driven
+    # opacity still moves the sand across the mesh when rendered as an overlay.
+    vertex_lift = getattr(PROPERTY, 'MP_WORLD_POSITION_OFFSET', None)
+    if vertex_lift is not None:
+        custom(asset, DUST_LIFT, inputs, vertex_lift)
     tint = EDIT.create_material_expression(asset, unreal.MaterialExpressionConstant3Vector, -200, 300)
     tint.set_editor_property('constant', unreal.LinearColor(.92, .69, .42, 1.))
     assert EDIT.connect_material_property(tint, '', PROPERTY.MP_EMISSIVE_COLOR)

@@ -5,6 +5,10 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
 #include "Components/ComboBoxString.h"
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
@@ -39,6 +43,25 @@ namespace
 {
 const FLinearColor Gold(0.92f, 0.66f, 0.30f);
 const FLinearColor Ink(0.025f, 0.038f, 0.058f, 0.97f);
+const FLinearColor Ivory(0.98f, 0.90f, 0.78f);
+
+struct FMenuPage
+{
+    const TCHAR* Component;
+    const TCHAR* Label;
+    const TCHAR* Request;
+};
+
+constexpr FMenuPage MenuPages[] = {
+    {TEXT("PlayPage"), TEXT("PLAY"), TEXT("PAGE|play")},
+    {TEXT("MapsPage"), TEXT("Maps"), TEXT("PAGE|maps")},
+    {TEXT("AboutPage"), TEXT("About this launcher"), TEXT("PAGE|about")},
+    {TEXT("PublicPage"), TEXT("Public CTF"), TEXT("PAGE|public")},
+    {TEXT("StatsPage"), TEXT("Stats"), TEXT("PAGE|stats")},
+    {TEXT("ArmorPage"), TEXT("Armor"), TEXT("PAGE|armor")},
+    {TEXT("SettingsPage"), TEXT("Settings"), TEXT("PAGE|settings")},
+    {TEXT("ExitPage"), TEXT("Exit"), TEXT("QUIT")},
+};
 
 class FMenuAuthor
 {
@@ -77,6 +100,10 @@ public:
 
         ButtonRequest(TEXT("RefreshButton"), TEXT("REFRESH"));
         ButtonRequest(TEXT("QuitButton"), TEXT("QUIT"));
+        for (const FMenuPage& Page : MenuPages)
+        {
+            ButtonRequest(FName(Page.Component), Page.Request);
+        }
         ButtonRequest(TEXT("JoinButton"), TEXT("JOIN|"), TEXT("MatchId"), UEditableTextBox::StaticClass(), TEXT("GetText"));
         ButtonRequest(TEXT("ModeButton"), TEXT("MODE|"), TEXT("ModeChoice"), UComboBoxString::StaticClass(),
                       TEXT("GetSelectedOption"));
@@ -120,10 +147,62 @@ private:
 
     void BuildLayout()
     {
-        auto* Backdrop = Widget<UBorder>(TEXT("Backdrop"));
+        auto* Canvas = Widget<UCanvasPanel>(TEXT("PhoenixHome"));
+        Tree.RootWidget = Canvas;
+
+        auto* Navigation = Widget<UVerticalBox>(TEXT("HomeNavigation"));
+        auto* NavigationSlot = Canvas->AddChildToCanvas(Navigation);
+        NavigationSlot->SetAnchors(FAnchors(.039f, .045f, .205f, .88f));
+        NavigationSlot->SetOffsets(FMargin(0.f));
+        auto* Logo = Text(TEXT("HomeLogo"), TEXT("PHOENIX RISING"), 26, true);
+        Logo->SetColorAndOpacity(FSlateColor(Gold));
+        Row(*Navigation, Logo);
+        auto* LogoImage = Widget<UImage>(TEXT("HomeLogoImage"), true);
+        LogoImage->SetVisibility(ESlateVisibility::Collapsed);
+        Row(*Navigation, LogoImage);
+        for (const FMenuPage& Page : MenuPages)
+        {
+            auto* Button = Widget<UButton>(FName(Page.Component), true);
+            const bool bPlay = FCString::Strcmp(Page.Component, TEXT("PlayPage")) == 0;
+            Button->SetBackgroundColor(bPlay ? FLinearColor(.10f, .071f, .046f, .95f)
+                                             : FLinearColor(.10f, .071f, .046f, .55f));
+            const FName CaptionName(FString(Page.Component) + TEXT("Label"));
+            auto* Caption = Text(CaptionName, Page.Label, bPlay ? 36 : 19);
+            Caption->SetColorAndOpacity(FSlateColor(Ivory));
+            Caption->SetShadowColorAndOpacity(FLinearColor::Black);
+            Caption->SetShadowOffset(FVector2D(1.f, 1.f));
+            auto* Slot = CastChecked<UButtonSlot>(Button->AddChild(Caption));
+            Slot->SetHorizontalAlignment(HAlign_Left);
+            Slot->SetPadding(FMargin(10.f, 4.f));
+            Row(*Navigation, Button, bPlay ? 18.f : 5.f);
+        }
+
+        auto* Lineup = Widget<UCanvasPanel>(TEXT("LineupLabels"), true);
+        Lineup->SetVisibility(ESlateVisibility::HitTestInvisible);
+        auto* LineupSlot = Canvas->AddChildToCanvas(Lineup);
+        LineupSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+        LineupSlot->SetOffsets(FMargin(0.f));
+        constexpr const TCHAR* Captions[] = { TEXT("LIGHT ARMOR"), TEXT("MEDIUM ARMOR"), TEXT("HEAVY ARMOR") };
+        constexpr float Positions[] = {.521f, .646f, .769f};
+        for (int32 Index = 0; Index < UE_ARRAY_COUNT(Captions); ++Index)
+        {
+            auto* ClassLabel = Text(FName(*FString::Printf(TEXT("ArmorClass%d"), Index)), Captions[Index], 14);
+            ClassLabel->SetColorAndOpacity(FSlateColor(Ivory));
+            ClassLabel->SetShadowColorAndOpacity(FLinearColor::Black);
+            ClassLabel->SetShadowOffset(FVector2D(1.f, 1.f));
+            auto* Label = Lineup->AddChildToCanvas(ClassLabel);
+            Label->SetAnchors(FAnchors(Positions[Index], .91f));
+            Label->SetAlignment(FVector2D(.5f, .5f));
+            Label->SetAutoSize(true);
+        }
+
+        auto* Backdrop = Widget<UBorder>(TEXT("Backdrop"), true);
         Backdrop->SetBrushColor(Ink);
-        Backdrop->SetPadding(FMargin(64, 40));
-        Tree.RootWidget = Backdrop;
+        Backdrop->SetPadding(FMargin(24.f));
+        auto* BackdropSlot = Canvas->AddChildToCanvas(Backdrop);
+        BackdropSlot->SetAnchors(FAnchors(.235f, .055f, .975f, .945f));
+        BackdropSlot->SetOffsets(FMargin(0.f));
+        Backdrop->SetVisibility(ESlateVisibility::Collapsed);
         auto* Column = Widget<UVerticalBox>(TEXT("MenuColumn"));
         Backdrop->AddChild(Column);
         auto* Title = Text(TEXT("Title"), TEXT("Phoenix Rising"), 44);
@@ -390,6 +469,18 @@ bool VerifyMenu(UClass& MenuClass)
         if (Request->GetPropertyValue_InContainer(Menu) != Action.Value)
         {
             UE_LOG(LogTemp, Error, TEXT("Button %s sent [%s], expected [%s]."), *Action.Key.ToString(), *Request->GetPropertyValue_InContainer(Menu), *Action.Value);
+            return false;
+        }
+        Request->SetPropertyValue_InContainer(Menu, FString());
+    }
+    for (const FMenuPage& Page : MenuPages)
+    {
+        auto* Button = Cast<UButton>(Menu->GetWidgetFromName(FName(Page.Component)));
+        if (!Button) return false;
+        Button->OnClicked.Broadcast();
+        if (Request->GetPropertyValue_InContainer(Menu) != Page.Request)
+        {
+            UE_LOG(LogTemp, Error, TEXT("Navigation did not request %s."), Page.Request);
             return false;
         }
         Request->SetPropertyValue_InContainer(Menu, FString());
