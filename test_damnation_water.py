@@ -63,6 +63,11 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(sound_set=sound_set):
                 self.check_authored_water_splashes(sound_set, "diagonal")
 
+    def test_only_t2_exit_audio_plays_during_the_visual_cooldown(self):
+        for sound_set in ("T2", "TA"):
+            with self.subTest(sound_set=sound_set):
+                self.check_authored_water_splashes(sound_set, "rapid")
+
     def check_authored_water_splashes(self, sound_set, binding):
         self.lua.execute('''
             local sound_set,binding=...
@@ -131,7 +136,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             if binding then
                 local cue=prefix..(binding=='missing' and 'Missing.Missing' or 'Override.Override')
                 descriptor.resolve_sound=function(event)
-                    if binding=='diagonal' and event:sub(1,6)=='armor.' then return end
+                    if (binding=='diagonal' or binding=='rapid') and event:sub(1,6)=='armor.' then return end
                     cues[#cues+1]=event
                     return {{asset=cue,volume=1,pitch=1,volume_jitter=.10,pitch_jitter=.06}}
                 end
@@ -146,6 +151,23 @@ class DamnationWaterContactTests(unittest.TestCase):
                 local entry=binding=='diagonal' and sound_set=='T2'
                     and 'liquid.water.enter.hard' or 'liquid.water.enter.medium'
                 assert(cues[1]==entry,'unexpected authored cue '..tostring(cues[1]))
+            end
+            if binding=='rapid' then
+                local exit_count=sound_set=='T2' and 1 or 0
+                local impact=actor.impact
+                z=35;t=.10;nextTick()
+                assert(#sounds==1+exit_count, 'the entry cooldown swallowed the first T2 exit sound')
+                if exit_count==1 then assert(cues[#cues]=='liquid.water.exit') end
+                assert(actor.impact==impact, 'the first exit bypassed the visual cooldown')
+                z=-35;t=.15;nextTick()
+                z=35;t=.20;nextTick()
+                assert(#sounds==1+exit_count and actor.impact==impact, 'rapid crossings replayed audio or FX')
+                z=-35;t=.26;nextTick()
+                assert(#sounds==2+exit_count and actor.impact~=impact, 'exit audio delayed a valid visual entry')
+                impact=actor.impact
+                z=35;t=.31;nextTick()
+                assert(#sounds==2+2*exit_count and actor.impact==impact, 'exit did not respect separate cooldowns')
+                return
             end
             t=.20;nextTick()
             z=35;t=.26;nextTick()
