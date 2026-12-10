@@ -304,6 +304,31 @@ def declared_shared_content(manifest, definitions=None):
     return result
 
 
+def declared_map_shared(manifest, definitions=None):
+    """{map id: frozenset of shared paths} for maps whose host lists the shared files they use (``_map_shared``).
+
+    A host builds it from each map's own pack lists, so a map owns only the shared files its export uses instead
+    of everything under its shared prefixes (GameServer01, Dec 9: one TA map was offered all 937 MiB of
+    AscendMeshTextures). Maps it does not name keep prefix ownership; client manifests never carry it."""
+    maps=declared_definitions(manifest) if definitions is None else definitions
+    listed=manifest.get('_map_shared',{})
+    if not isinstance(listed,dict):raise ValueError('Map shared files must be an object.')
+    result={}
+    for name,paths in listed.items():
+        if name not in maps or not isinstance(paths,list) or any(not isinstance(path,str) for path in paths):
+            raise ValueError('Invalid map shared files: '+str(name))
+        result[name]=frozenset(paths)
+    return result
+
+
+def shared_owners(path, shared, map_shared):
+    """Maps that own ``path`` through shared_content: by prefix, narrowed to maps whose shared list names it. A file
+    no narrowed claimant lists stays with every prefix claimant, so nothing listed becomes unowned."""
+    claimed=[name for prefix,names in shared.items() if path.startswith(prefix) for name in names]
+    narrowed=[name for name in claimed if name not in map_shared or path in map_shared[name]]
+    return list(dict.fromkeys(narrowed or claimed))
+
+
 def options(ids, definitions=BY_ID):
     return [{'id':name,'label':definitions[name].label} for name in map_ids(ids, definitions)]
 
