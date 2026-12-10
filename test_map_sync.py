@@ -535,6 +535,59 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(wait.call_count, 30)
         self.assertEqual(connect.call_count, 31)
 
+    def test_a_map_downloads_only_the_shared_files_the_host_lists_for_it(self):
+        # A host that knows each map's own shared files (_map_shared, from its pack lists) narrows each session; the
+        # client counts the map from the files it receives and must match the host's contentHash (backend PR).
+        names = ('Stonehenge', 'Rollercoaster')
+        prefix = 'content/Community/SharedFixture/'
+        common = prefix + 'Shared.uasset'
+        mine = {name: prefix + f'Only{name}.uasset' for name in names}
+        data = {common: b'shared', **{path: path.encode() for path in mine.values()}}
+        files = {}
+        for name in names:
+            level = f'content/Maps/Community/{name}/Arena_{name}_P'
+            files[name] = [row(path, path.encode()) for path in
+                           (level + '.umap', level + '.uexp', f'content/Community/{name}/Prop.uasset')]
+            data.update({item['path']:item['path'].encode() for item in files[name]})
+        shared = {name: [row(path, data[path]) for path in (common, mine[name])] for name in names}
+        host = dict(self.bundled, community_maps=list(names), map_runtime=dict.fromkeys(names, []),
+                    shared_content={prefix: list(names)},
+                    _map_shared={name: [common, mine[name]] for name in names},
+                    files=[self.bundled['files'][0], *[row(path, raw) for path, raw in data.items()
+                                                       if path.startswith(prefix)],
+                           *files[names[0]], *files[names[1]]])
+        catalog = map_catalog(host)
+        self.assertNotEqual(catalog, map_catalog({key: value for key, value in host.items() if key != '_map_shared'}))
+        core = {'format':3, 'baseGameHash':self.bundled['files'][0]['sha256']}
+        core_hash = sha256_bytes(encode(core))
+        docs, meta = {SESSION_CORE:core}, []
+        for name in names:
+            shared_doc = {'format':3, 'files':shared[name], 'prefixes':[prefix]}
+            shared_hash = sha256_bytes(encode(shared_doc))
+            docs[SESSION_SHARED + shared_hash] = shared_doc
+            document = {'format':3, 'id':name, 'contentHash':catalog[name], 'coreHash':core_hash,
+                        'sharedHash':shared_hash, 'definition':None, 'files':files[name], 'objectives':[], 'runtime':[]}
+            docs[SESSION_MAP + name] = document
+            meta.append({'id':name, 'label':name, 'gameTag':'Community', 'hasObjectives':False,
+                         'bytes':sum(item['bytes'] for item in files[name]+shared[name]), 'fileCount':5,
+                         'contentHash':catalog[name], 'manifestHash':sha256_bytes(encode(document))})
+        docs[SESSION_INDEX] = {'format':3, 'maps':meta, 'coreHash':core_hash}
+        transfers = []
+
+        def download(item, destination, **_):
+            transfers.append(item['path'])
+            self.sync._write_asset(BytesIO(data[item['path']]), destination, item['sha256'], item['bytes'])
+
+        with (patch.object(self.sync, '_document', side_effect=lambda path, fingerprint=None: docs[path]),
+              patch.object(self.sync, '_download', side_effect=download)):
+            self.sync.start(2, session_version=3)
+            first = meta[0]
+            version = self.sync.revision_for(first['id'], first['contentHash'], first['manifestHash'])
+            self.assertEqual(set(transfers), {item['path'] for item in files[first['id']] + shared[first['id']]})
+            self.assertNotIn(mine[names[1]], transfers)
+            _, current, _, _ = load_overlay(self.root, version, self.bundled)
+            self.assertEqual(current, {first['id']: first['contentHash']})
+
     def test_per_map_sync_has_no_startup_request_and_reuses_only_shared_files(self):
         names = ('Stonehenge', 'Rollercoaster')
         prefix = 'content/Community/SharedFixture/'
