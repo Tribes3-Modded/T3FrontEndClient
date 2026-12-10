@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-from community_maps import LEGACY_MAPS, declared_definitions, declared_maps, declared_shared_content
+from community_maps import LEGACY_MAPS, declared_definitions, declared_map_shared, declared_maps, declared_shared_content, shared_owners
 from verified_file_cache import MAX_MERGED_HOST_FILES, MAX_PACKAGE_FILES, MAX_PACKAGE_MANIFEST_BYTES
 from verified_file_cache import digest as verified_digest
 
@@ -46,6 +46,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest):
         definitions=declared_definitions(manifest)
         maps=tuple(definitions)
         shared_content=declared_shared_content(manifest,definitions)
+        map_shared=declared_map_shared(manifest,definitions)
     except ValueError as exc: raise CompatibilityError(str(exc)) from exc
     runtime=manifest.get('map_runtime')
     if runtime is None:
@@ -80,8 +81,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest):
             shared='content/Community/'+definition.shared_group+'/' if definition.shared_group else None
             if path.startswith((level,assets)) or (shared and path.startswith(shared)) or path in runtime[name]:
                 owners.append(name)
-        for prefix,names in shared_content.items():
-            if path.startswith(prefix):owners.extend(name for name in names if name not in owners)
+        owners.extend(name for name in shared_owners(path,shared_content,map_shared) if name not in owners)
         if path.startswith('content/'):
             if not owners: raise CompatibilityError('Unrecognized staged content: '+path)
             expected_content.add(normalized)
