@@ -365,8 +365,14 @@ class MapSyncTest(unittest.TestCase):
         with (patch.object(self.sync, 'lobby', Mock()),
               patch.object(self.sync, '_connection', side_effect=TimeoutError('timed out')) as connect,
               patch.object(self.sync.cancelled, 'wait'),
-              self.assertRaisesRegex(map_sync.CommunityError, 'did not answer a map download.*firewall')):
+              patch('builtins.print') as log,
+              self.assertRaisesRegex(map_sync.CommunityError, 'did not answer a map download.*Phoenix Rising Starter')
+              as raised):
             self.sync._download(row(ASSET, b'never arrives'), self.root / 'never.asset')
+        message = str(raised.exception)
+        self.assertNotIn('python', message.lower())
+        self.assertNotIn('private', message.lower())
+        self.assertIn('MAP_HOST_UNREACHABLE|program=', log.call_args.args[0])
         self.assertEqual(connect.call_count, map_sync.HOST_STALL_RETRIES + 1)
         self.assertEqual(list(self.root.glob('*.tmp')), [])
 
