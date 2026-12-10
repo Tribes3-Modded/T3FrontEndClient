@@ -5,14 +5,16 @@ local MIN_SPEED = 350 -- cm/s
 local WATER_LANDING_SPEED = 120
 local DISCOVERY_INTERVAL_SECONDS, DISCOVERY_WINDOW_SECONDS = 1, 10
 
-local function contact(previous, current, surface, dt)
+local function contact(previous, current, surface, dt, exit_audio)
     local before = previous.Z - surface.z
     local after = current.Z - surface.z
     local change = after - before
     local direction = before < 0 and 'exit' or 'enter'
     local threshold = surface.profile and (direction=='exit' and surface.profile.exit or surface.profile.minimum)
         or surface.minimum or MIN_SPEED
-    if dt<=0 or math.abs(change)<threshold*dt then return end
+    if dt<=0 then return end
+    local visual=math.abs(change)>=threshold*dt
+    if not visual and not (exit_audio and direction=='exit' and not surface.ski) then return end
     if surface.ski then
         -- The capsule stops above the plane when it contacts the ski surface.
         if before <= 28 or after > 28 then return end
@@ -23,7 +25,7 @@ local function contact(previous, current, surface, dt)
     local x = previous.X + (current.X - previous.X) * alpha
     local y = previous.Y + (current.Y - previous.Y) * alpha
     if x < surface.xmin or x > surface.xmax or y < surface.ymin or y > surface.ymax then return end
-    return x, y, math.abs(change) / dt, direction
+    return x, y, math.abs(change) / dt, direction, visual
 end
 
 local function discover(world, valid)
@@ -718,7 +720,9 @@ local function factory(env)
                 local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
                 if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
             end
-            local function splash(surface,x,y,z,speed,now,direction,armor,travel_speed)
+            local function splash(event,armor,now,travel_speed)
+                local surface,x,y,speed,direction=event.surface,event.x,event.y,event.speed,event.direction
+                local z=surface.z
                 local profile=surface.profile or detected_water
                 local kind=surface.water and 'water' or surface.liquid_type or 'water'
                 -- T2 uses the full movement speed to choose the entry sound tier.
@@ -728,6 +732,7 @@ local function factory(env)
                 local audible=surface.profile~=nil or not t2
                     or (direction=='exit' and speed>profile.exit)
                     or (direction=='enter' and speed>=profile.minimum)
+                if t2 and kind=='water' and direction=='exit' then audible=event.exit_audio end
                 local sound_spawned
                 if audible then
                     local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
@@ -742,6 +747,7 @@ local function factory(env)
                     sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
                                              fallback_sound,armor,candidates,pack_only)
                 end
+                if not event.visual then return end
                 local size=math.min(1.55,0.66+speed/4600)
                 if stock or surface.water and #surface.pool.slots==0 then
                     local fx_spawned=play_stock_splash(valid,report,load,game_state,{X=x,Y=y,Z=z+6},rotation,size)
@@ -815,37 +821,49 @@ local function factory(env)
                             end
                             observed[key] = sample
                             local old = previous[key]
+                            sample.next_exit_sound=old and old.next_exit_sound
                             if old and dt > 0 and dt < .23 and now >= (old.next_splash or 0) then
                                 local dx, dy, dz = sample.X-old.X, sample.Y-old.Y, sample.Z-old.Z
                                 local travel_squared=dx*dx + dy*dy + dz*dz
                                 if travel_squared <= (40000*dt+250)^2 then
-                                    for _, surface in ipairs(surfaces) do
-                                        local x, y, speed, direction = contact(old, sample, surface, dt)
+                                    local travel_speed=t2 and math.sqrt(travel_squared)/dt
+                                    local event
+                                    for _,surface in ipairs(surfaces) do
+                                        local exit_audio=travel_speed and (surface.water or not surface.liquid_type)
+                                            and travel_speed>(surface.profile or detected_water).exit
+                                            and now>=(sample.next_exit_sound or 0)
+                                        local x,y,speed,direction,visual=contact(old,sample,surface,dt,exit_audio)
                                         if x then
-                                            local z = surface.z
-                                            local hit = not surface.ski or valid(surface.ski) and surface.ski:K2_LineTraceComponent(
-                                                {X=x,Y=y,Z=z+50}, {X=x,Y=y,Z=z-50}, true, false, false, {}, {}, {}, {})
-                                            if hit then
-                                                local named,class_name=pcall(function()
-                                                    local class=pawn:GetClass()
-                                                    return valid(class) and class:GetFName():ToString() or nil
-                                                end)
-                                                local armor=armor_weight(named and class_name or nil,
-                                                                         rules,report,unresolved_armor)
-                                                local travel_speed=t2 and direction=='enter' and math.sqrt(travel_squared)/dt
-                                                if surface.profile then
-                                                    if not surface.failed then
-                                                        local ok,why=pcall(splash,surface,x,y,z,speed,now,direction,armor,travel_speed)
-                                                        if not ok then
-                                                            surface.failed=true
-                                                            report('LIQUID_ENTRY_SKIPPED|id='..surface.id..'|'..tostring(why))
-                                                        end
-                                                    end
-                                                else splash(surface,x,y,z,speed,now,direction,armor,travel_speed) end
-                                                sample.next_splash = now + (surface.profile and surface.profile.cooldown or .20)
-                                                break
+                                            local z=surface.z
+                                            local hit=not surface.ski or valid(surface.ski) and surface.ski:K2_LineTraceComponent(
+                                                {X=x,Y=y,Z=z+50},{X=x,Y=y,Z=z-50},true,false,false,{},{},{})
+                                            -- Retain the first visual crossing if waters overlap.
+                                            if hit and (visual or not event) then
+                                                event={surface=surface,x=x,y=y,speed=speed,direction=direction,
+                                                       visual=visual,exit_audio=exit_audio}
+                                                if visual then break end
                                             end
                                         end
+                                    end
+                                    if event then
+                                        local surface=event.surface
+                                        local named,class_name=pcall(function()
+                                            local class=pawn:GetClass()
+                                            return valid(class) and class:GetFName():ToString() or nil
+                                        end)
+                                        local armor=armor_weight(named and class_name or nil,rules,report,unresolved_armor)
+                                        if surface.profile then
+                                            if not surface.failed then
+                                                local ok,why=pcall(splash,event,armor,now,travel_speed)
+                                                if not ok then
+                                                    surface.failed=true
+                                                    report('LIQUID_ENTRY_SKIPPED|id='..surface.id..'|'..tostring(why))
+                                                end
+                                            end
+                                        else splash(event,armor,now,travel_speed) end
+                                        local next_time=now+(surface.profile and surface.profile.cooldown or .20)
+                                        if event.visual then sample.next_splash=next_time
+                                        else sample.next_exit_sound=next_time end
                                     end
                                 end
                             elseif old then

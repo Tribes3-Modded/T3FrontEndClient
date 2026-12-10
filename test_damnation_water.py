@@ -24,7 +24,7 @@ class DamnationWaterContactTests(unittest.TestCase):
     def test_basin_entry_and_exit_interpolate_at_the_waterline(self):
         a, b = self.point(200, 170), self.point(400, 30)
         for previous, current, direction in ((a, b, "enter"), (b, a, "exit")):
-            self.assertEqual(self.contact(previous, current, self.surface, .05), (300, 200, 2800, direction))
+            self.assertEqual(self.contact(previous, current, self.surface, .05), (300, 200, 2800, direction, True))
 
     def test_dry_ground_parallel_flight_and_small_bobbing_do_not_splash(self):
         for a, b in ((self.point(1100, 200), self.point(1300, 0)),
@@ -35,7 +35,7 @@ class DamnationWaterContactTests(unittest.TestCase):
     def test_ski_landing_registers_above_surface_and_takeoff_does_not(self):
         self.surface.ski = True
         a, b = self.point(200, 150), self.point(300, 112)
-        self.assertEqual(self.contact(a, b, self.surface, .05), (300, 200, 760, "enter"))
+        self.assertEqual(self.contact(a, b, self.surface, .05), (300, 200, 760, "enter", True))
         self.assertIsNone(self.contact(b, a, self.surface, .05))
 
     def test_authored_river_keeps_its_map_sounds_without_a_separate_profile_pack(self):
@@ -58,7 +58,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(binding=binding):
                 self.check_authored_water_splashes('TA', binding)
 
-    def test_authored_water_uses_combined_entry_speed_only_for_t2(self):
+    def test_authored_water_uses_combined_speed_only_for_t2_audio(self):
         for sound_set in ("T2", "TA"):
             with self.subTest(sound_set=sound_set):
                 self.check_authored_water_splashes(sound_set, "diagonal")
@@ -107,7 +107,9 @@ class DamnationWaterContactTests(unittest.TestCase):
             math.random=function()return 1 end
             function statics:SpawnSoundAtLocation(context,asset,p,rotation,gain,pitch,start,attenuation,concurrency,automatic)
                 assert(context==gs and automatic and start==0 and math.abs(pitch-1.06)<.00001)
-                local base_gain=#sounds==0 and (cues[1]=='liquid.water.enter.hard' and .89 or .71) or .42
+                local cue=cues[#cues]
+                local exit=cue=='liquid.water.exit' or not binding and #sounds==1
+                local base_gain=exit and .42 or cue=='liquid.water.enter.hard' and .89 or .71
                 assert(math.abs(gain-base_gain*1.10)<.00001 and asset and attenuation and p.Z==0)
                 sounds[#sounds+1]=asset.path
             end
@@ -154,9 +156,21 @@ class DamnationWaterContactTests(unittest.TestCase):
             else
                 assert(#sounds==0, 'selected TA pack should not play other splash waves')
             end
+            local last_time=.26
+            if binding=='diagonal' then
+                local previous_sounds,last_impact=#sounds,actor.impact
+                t=.65;z=-5;nextTick()
+                x=x+35;z=5;t=.70;nextTick()
+                assert(#sounds==previous_sounds+(sound_set=='T2' and 1 or 0), 'wrong authored diagonal exit audio')
+                if sound_set=='T2' then assert(cues[#cues]=='liquid.water.exit') end
+                assert(actor.impact==last_impact, 'diagonal audio-only exit spawned a visual')
+                x=x+12;z=-40;t=.75;nextTick()
+                assert(actor.impact~=last_impact, 'audio-only exit suppressed a later visual entry')
+                last_time=.75
+            end
             local prior_count=#sounds
             camera={X=20000,Y=20000,Z=20000}
-            t=.43;nextTick();t=.47;z=-35;nextTick()
+            t=last_time+.17;nextTick();t=last_time+.21;z=binding=='diagonal' and 35 or -35;nextTick()
             assert(#sounds==prior_count)
             local joined=table.concat(events,string.char(10))
             assert(joined:find('LIQUID_READY|map=TestMap',1,true) and joined:find('LIQUID_ENTRY_SKIPPED',1,true))
@@ -288,7 +302,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
             if binding=='thresholds' then
                 local dt=.0625 -- exact binary interval for the boundary speeds
-                local function crossing(speed,direction,event,at,lateral)
+                local function crossing(speed,direction,event,at,lateral,visual)
                     at=at or 900
                     local rise=(direction=='exit' and -speed or speed)*dt
                     local start=at==50 and 140 or 100+rise/2
@@ -296,7 +310,8 @@ class DamnationWaterContactTests(unittest.TestCase):
                     local half_travel=(lateral or 0)*dt/2
                     has_pawn=false;sample(at-half_travel,start,dt)
                     has_pawn=true;sample(at-half_travel,start,dt);sample(at+half_travel,start-rise,dt)
-                    assert(#effects==previous_effects+1,'missing visual at '..speed..' '..direction)
+                    local expected_effects=previous_effects+(visual==false and 0 or 1)
+                    assert(#effects==expected_effects,'unexpected visual at '..speed..' '..direction)
                     if event then
                         assert(#sounds==previous_sounds+1 and sounds[#sounds]=='/Game/Audio/Test/liquid.water.'..event..'.light',
                                'wrong cue at '..speed..' '..direction)
@@ -317,6 +332,9 @@ class DamnationWaterContactTests(unittest.TestCase):
                 crossing(524,'exit')
                 crossing(525,'exit')
                 crossing(526,'exit','exit')
+                crossing(350,'exit','exit',900,400)
+                crossing(105,'exit',nil,900,490,false)
+                crossing(105,'exit','exit',900,525,false)
                 return
             end
             sample(-30,150);sample(-30,102)
