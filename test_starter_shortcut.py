@@ -2,6 +2,7 @@
 
 A base Starter that understands --channel gets two: Stable and Test (#154)."""
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,31 @@ class StarterShortcut(unittest.TestCase):
         self.assertFalse(sc.should_offer(copy, self.profile, self.desktop))
         (self.root / 'RELEASE.json').unlink()
         self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+
+    @unittest.skipUnless(os.name == 'nt', 'Explorer folder icons are Windows-only')
+    def test_install_folder_icon_is_relative_and_idempotent(self):
+        (self.root / sc.FOLDER_ICON).write_bytes(b'folder icon')
+        self.assertTrue(sc.apply_install_folder_icon(self.root))
+        ini = self.root / 'desktop.ini'
+        contents = ini.read_text(encoding='utf-16')
+        self.assertIn('IconResource=branding\\icons\\phoenix_rising_folder_v3.ico,0', contents)
+        ini_attrs = ini.stat().st_file_attributes
+        self.assertTrue(ini_attrs & stat.FILE_ATTRIBUTE_HIDDEN)
+        self.assertTrue(ini_attrs & stat.FILE_ATTRIBUTE_SYSTEM)
+        self.assertTrue(self.root.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        last_write = ini.stat().st_mtime_ns
+        self.assertTrue(sc.apply_install_folder_icon(self.root))
+        self.assertEqual(ini.stat().st_mtime_ns, last_write)
+        self.assertFalse((self.root.parent / 'desktop.ini').exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Explorer folder icons are Windows-only')
+    def test_install_folder_icon_preserves_player_configuration(self):
+        (self.root / sc.FOLDER_ICON).write_bytes(b'folder icon')
+        ini = self.root / 'desktop.ini'
+        ini.write_bytes(b'user customization')
+        self.assertFalse(sc.apply_install_folder_icon(self.root))
+        self.assertEqual(ini.read_bytes(), b'user customization')
+        self.assertFalse(self.root.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
 
     def test_shortcut_starts_this_installs_python_with_the_v3_icon(self):
         calls = []

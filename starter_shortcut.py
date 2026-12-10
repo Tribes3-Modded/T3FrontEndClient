@@ -13,14 +13,17 @@ the channel argument gets the single shortcut without an argument, as before.
 """
 import json
 import os
+import stat
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 SHORTCUTS = {'stable': 'Phoenix Rising.lnk', 'test': 'Phoenix Rising (Test).lnk'}
 NAME = SHORTCUTS['stable']
 DESCRIPTIONS = {'stable': 'Phoenix Rising (TRIBES 3 community edition): production servers',
                 'test': 'Phoenix Rising (TRIBES 3 community edition): test servers'}
 ICON = Path('branding') / 'icons' / 'phoenix_rising_client_v3.ico'
+FOLDER_ICON = ICON.with_name('phoenix_rising_folder_v3.ico')
 ENTRY = 'clan_wars_windows.pyw'
 ANSWERS = 'desktop-shortcut.json'
 
@@ -30,6 +33,54 @@ SCRIPT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:T3_LIN
           "$s.TargetPath = $env:T3_TARGET; $s.Arguments = $env:T3_ARGUMENTS; "
           "$s.WorkingDirectory = $env:T3_FOLDER; $s.IconLocation = $env:T3_ICON + ',0'; "
           "$s.Description = $env:T3_DESCRIPTION; $s.Save()")
+
+
+def apply_install_folder_icon(root):
+    """Give the extracted Windows Starter base its v3 folder icon."""
+    if os.name != 'nt':
+        return False
+    from release_installs import InstallError, base_folder, built_as_release
+    try:
+        base = base_folder(root)
+    except InstallError:
+        return False
+    if (base.name.casefold() != 'client files' or not built_as_release(base)
+            or not (base / FOLDER_ICON).is_file()):
+        return False
+
+    import ctypes
+    ini = base / 'desktop.ini'
+    resource = str(FOLDER_ICON)
+    contents = f'[.ShellClassInfo]\r\nIconResource={resource},0\r\n'.encode('utf-16')
+    if not ini.exists() and not ini.is_symlink():
+        # Windows rename is atomic and refuses to replace another launcher's or the player's file.
+        with TemporaryDirectory(prefix='.folder-icon-', dir=base) as scratch:
+            pending = Path(scratch) / ini.name
+            pending.write_bytes(contents)
+            try:
+                pending.rename(ini)
+            except FileExistsError:
+                pass
+    if ini.is_symlink():
+        return False
+    with ini.open('rb') as stream:
+        if stream.read(len(contents) + 1) != contents:
+            return False
+
+    hidden_system = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
+    attributes = ini.stat().st_file_attributes
+    changed = (attributes & hidden_system) != hidden_system
+    if changed and not ctypes.windll.kernel32.SetFileAttributesW(
+            ctypes.c_wchar_p(str(ini)), (attributes & ~stat.FILE_ATTRIBUTE_NORMAL) | hidden_system):
+        raise ctypes.WinError()
+    if not base.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+        if not ctypes.windll.shlwapi.PathMakeSystemFolderW(ctypes.c_wchar_p(str(base))):
+            raise OSError('Windows could not enable the Starter folder icon.')
+        changed = True
+    # Refresh Explorer's cached icon without waiting for its window.
+    if changed:
+        ctypes.windll.shell32.SHChangeNotify(0x2000, 0x2005, ctypes.c_wchar_p(str(base)), None)
+    return True
 
 
 def desktop_folder():
