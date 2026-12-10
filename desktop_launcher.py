@@ -3882,6 +3882,7 @@ class Desktop:
             window._phoenix_game_settings = game
             self.arrange_info_columns(columns, (profile, game))
         self.add_release_channel_setting(profile)
+        self.add_start_menu_shortcut_setting(profile)
         if self.steam_name_loader:
             self.label(profile, 'Warrior Name', 16, True).pack(anchor='w')
             self.label(profile, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
@@ -3941,6 +3942,28 @@ class Desktop:
             anchor='w', pady=(12, 0))
         if not self.embedded:
             window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_start_menu_shortcut_setting(self, panel):
+        if sys.platform != 'win32':
+            return
+        from release_installs import built_as_release
+        if not built_as_release(ROOT):
+            return
+        status = self.label(panel, '', color=MUTED)
+        status.configure(wraplength=420, justify='left')
+
+        def create():
+            try:
+                from starter_shortcut import create_start_menu_shortcuts
+                paths = create_start_menu_shortcuts(ROOT)
+            except (ImportError, OSError, RuntimeError) as error:
+                status.configure(text=str(error))
+            else:
+                names = ', '.join(path.stem for path in paths)
+                status.configure(text=f'Created Start menu shortcuts for {names}.')
+            status.pack(anchor='w', pady=(4, 8))
+
+        self.button(panel, 'Create Start menu shortcuts', create, False).pack(anchor='w', pady=(0, 10))
 
     def installed_release_versions(self):
         from release_channel import versions_text

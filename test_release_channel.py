@@ -504,6 +504,22 @@ class ReleaseChannelSetting(unittest.TestCase):
             self.assertEqual(install('report'), Path('folder'))
             self.assertEqual(switch.call_args.args[1], 'test')
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows Start menu shortcuts')
+    def test_settings_create_start_menu_shortcuts_only_when_clicked(self):
+        import tkinter as tk
+        from unittest.mock import patch
+        Desktop, app = self.desktop()
+        shortcuts = [Path('Phoenix Rising.lnk'), Path('Phoenix Rising (Test).lnk')]
+        with patch('release_installs.built_as_release', return_value=True), \
+                patch('starter_shortcut.create_start_menu_shortcuts', return_value=shortcuts) as create:
+            Desktop.add_start_menu_shortcut_setting(app, self.window)
+            create.assert_not_called()
+            button = next(w for w in self.widgets() if isinstance(w, tk.Button))
+            self.assertEqual(button.cget('text'), 'Create Start menu shortcuts')
+            button.invoke()
+            create.assert_called_once()
+        self.assertIn('Created Start menu shortcuts for Phoenix Rising, Phoenix Rising (Test).', self.texts())
+
     def test_no_switch_from_a_lobby_or_without_a_release(self):
         import tkinter as tk
         from unittest.mock import patch
