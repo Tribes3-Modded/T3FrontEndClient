@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -213,6 +214,15 @@ STORE_BUSY_RETRIES = 4  # 429/503 from the store are waited out, not counted as 
 # nothing count as a miss; any progress starts the count again.
 STORE_STALL_RETRIES = 6
 STORE_TIMEOUT = 30
+# The content store holds most files but not always every one a server lists. A 404 for one file
+# fetches just that file from the host; once a file has come from the store this connection, 404s
+# never turn the store off (Discord, Dec 10: 138 missing textures sent 1.6 GB to the host).
+STORE_ABSENT = 404
+# A host download that cannot connect, stalls or is cut off is retried; only this many failures in a
+# row for one file end the map update, with a message that says the server could not be reached.
+HOST_STALL_RETRIES = 6
+HOST_UNREACHABLE = ('The game server did not answer a map download ({}). If a firewall or security app '
+                    'asked about the Starter ({}), allow it, then join again.')
 STORE_AGENT = 'T3-Community-Starter/map-store'
 # Large files are asked for as a compressed copy first (files/<sha256>.gz, T3BackEndServer#279). Older
 # releases have none, so after this many misses with no hit the Starter stops asking until it reconnects.
@@ -234,6 +244,14 @@ def store_interrupted(error):
         return isinstance(error.reason, BaseException) and store_interrupted(error.reason)
     return isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
                               http.client.IncompleteRead, http.client.RemoteDisconnected))
+
+
+def host_interrupted(error):
+    """True when a host file request could not connect or was slow or cut off (retry it)."""
+    if isinstance(error, ssl.SSLError):
+        return isinstance(error, ssl.SSLEOFError) or 'timed out' in str(error)
+    return isinstance(error, (TimeoutError, ConnectionError, EOFError, http.client.IncompleteRead,
+                              http.client.RemoteDisconnected))
 
 
 def store_opener():
@@ -275,6 +293,7 @@ class MapSync:
         self.cleanup_requested = threading.Event()
         self.store = None
         self.store_misses = 0
+        self.store_hit = False
         self.compressed = [0, 0]  # hits, misses
         self.store_lock = threading.Lock()
         self.store_open = fallback_open(store_opener())  # custom domain first, then r2.dev (#277)
@@ -288,6 +307,7 @@ class MapSync:
         with self.store_lock:
             self.store = content_store_address(content_store) if self.available else None
             self.store_misses = 0
+            self.store_hit = False
             self.compressed = [0, 0]
             # Sound packs come only from the store (T3BackEndServer#117); map misses never turn this off.
             self.pack_store = self.store
@@ -466,7 +486,7 @@ class MapSync:
             return False
         if self._wants_compressed(row) and self._store_download_compressed(store, row, output, check):
             with self.store_lock:
-                self.store_misses = 0
+                self.store_misses, self.store_hit = 0, True
             return True
         base, prefix = store
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
@@ -530,9 +550,11 @@ class MapSync:
             installed = self._install_asset(partial, output, sha, length)
         except CommunityError:
             raise  # cancelled: stop, don't fall back
-        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
+            absent = isinstance(error, urllib.error.HTTPError) and error.code == STORE_ABSENT
             with self.store_lock:
-                if self.store == store:
+                # A file the store lacks comes from the host; the store stays on for the rest.
+                if self.store == store and not (absent and self.store_hit):
                     self.store_misses += 1
                     if self.store_misses >= STORE_MISSES:
                         self.store = None
@@ -543,7 +565,7 @@ class MapSync:
         if installed and output.parent == self.workspace / 'session-map-downloads':
             self._record_store_asset(output, sha)
         with self.store_lock:
-            self.store_misses = 0
+            self.store_misses, self.store_hit = 0, True
         return True
 
     def _connection(self):
@@ -649,23 +671,38 @@ class MapSync:
         sha, length = row['sha256'], row['bytes']
         if self._store_download(row, output, check):
             return
-        attempts = 0
+        attempts = stalls = 0
         progress = self.progress
         while True:
             check()
-            with closing(self._connection()) as connection:
-                connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
-                with connection.getresponse() as response:
-                    if response.status == 503 and self._host_file_changed(response):
-                        raise CommunityError(MAP_FILE_CHANGED_MESSAGE)
-                    # A busy host or a per-player request limit can clear on its own.
-                    if response.status not in BUSY_STATUSES:
-                        if (response.status != 200 or response.getheader('Content-Type') != 'application/octet-stream'
-                                or response.getheader('Content-Encoding') != 'gzip'):
-                            raise CommunityError('A requested map file is unavailable. Try joining again.')
-                        self._write_verified(response, output, sha, length, check=check)
-                        return
-                    delay = retry_after(response.getheader('Retry-After'))
+            try:
+                with closing(self._connection()) as connection:
+                    connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
+                    with connection.getresponse() as response:
+                        if response.status == 503 and self._host_file_changed(response):
+                            raise CommunityError(MAP_FILE_CHANGED_MESSAGE)
+                        # A busy host or a per-player request limit can clear on its own.
+                        if response.status not in BUSY_STATUSES:
+                            if (response.status != 200
+                                    or response.getheader('Content-Type') != 'application/octet-stream'
+                                    or response.getheader('Content-Encoding') != 'gzip'):
+                                raise CommunityError('A requested map file is unavailable. Try joining again.')
+                            self._write_verified(response, output, sha, length, check=check)
+                            return
+                        delay = retry_after(response.getheader('Retry-After'))
+                stalls = 0
+            except ssl.SSLCertVerificationError:
+                raise
+            except (OSError, http.client.HTTPException, EOFError, zlib.error) as exc:
+                # Could not connect, or slow or cut off: try this file again.
+                if not host_interrupted(exc):
+                    raise
+                stalls += 1
+                if stalls > HOST_STALL_RETRIES:
+                    raise CommunityError(HOST_UNREACHABLE.format(exc, Path(sys.executable).name)) from exc
+                self.status = HOST_DOWNLOAD_WAIT
+                self.cancelled.wait(min(6, stalls) + (uuid.uuid4().int % 1000) / 1000)
+                continue
             # Each wait must lead to another request, including the wait that
             # reaches the host's 60-second request window when it asks for 2s.
             current = self.progress
