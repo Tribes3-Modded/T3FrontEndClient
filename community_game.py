@@ -382,6 +382,8 @@ class CommunityGame:
                     argv += ['--flag-marker-size', str(self.flag_marker_size)]
             if weather_off:
                 argv.append('--no-weather')
+            if target.get('minimapVisibility'):
+                argv += ['--minimap-visibility', target['minimapVisibility']]
             if (target.get('boundary') or {}).get('warn_players') is False:
                 argv.append('--no-boundary-warning')
             if public_name is not None:

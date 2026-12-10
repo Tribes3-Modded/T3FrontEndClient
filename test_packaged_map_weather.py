@@ -176,6 +176,26 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertTrue(maps[KATA.id].hide_minimap)
                 self.assertIsNone(maps[BLIZZARD.id].hide_minimap)
 
+    def test_match_minimap_override_changes_only_the_selected_sensorless_map(self):
+        cases = ((0, 'hidden', True), (1, 'hidden', None), (None, 'hidden', True),
+                 (0, 'hidden_if_sensorless', True), (1, 'hidden_if_sensorless', None),
+                 (None, 'hidden_if_sensorless', None))
+        for index, (radars, visibility, expected) in enumerate(cases):
+            with self.subTest(radars=radars, visibility=visibility):
+                self.run = self.root / str(index)
+                self.run.mkdir()
+                rows = []
+                if radars is not None:
+                    rows.append(self.add_adapter(
+                        f'return {{descriptor=function(row) row.base_layout={{radars_per_team={radars}}};'
+                        'return row end}'))
+                catalog = write_map_definitions(self.root, self.run, self.definitions, KATA,
+                                                {'files': rows}, minimap_visibility=visibility)
+                maps = self.lua.execute(catalog.read_text(encoding='utf-8'))
+                self.assertEqual(maps[KATA.id].match_hide_minimap, expected)
+                self.assertIsNone(maps[KATA.id].hide_minimap)
+                self.assertIsNone(maps[BLIZZARD.id].match_hide_minimap)
+
     def test_private_and_public_catalogs_keep_authored_radar_counts(self):
         for public in (False, True):
             with self.subTest(public=public):

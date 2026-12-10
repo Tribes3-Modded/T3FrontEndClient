@@ -277,7 +277,7 @@ return f
 
 class RadarProjectionTest(unittest.TestCase):
     def fixture(self, map_id, group, level, size, *, retail=False, radar_count=None, turret_count=None,
-                hide=False, minimap=None):
+                hide=False, match_hide=False, minimap=None):
         lua = LuaRuntime()
         if retail:
             package = f'/Game/Maps/Active/{group}/{level}'
@@ -294,6 +294,7 @@ class RadarProjectionTest(unittest.TestCase):
         row.radars_per_team = radar_count
         row.turrets_per_team = turret_count
         row.hide_minimap = hide
+        row.match_hide_minimap = match_hide
         if minimap:
             row.minimap = lua.execute("return " + minimap)
         lua.globals().descriptor = row
@@ -504,13 +505,15 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertEqual((f.requests, f.spawns), (1, 1))
 
     def test_only_local_minimap_is_collapsed_when_requested(self):
-        f = self.fixture(*MAPS[-1], radar_count=0, hide=True)
-        self.assertTrue(f.tick())
-        self.assertEqual(f.widget.visibility, 1)
-        self.assertEqual((f.requests, f.spawns), (0, 0))
-        f.widget.visibility = 0  # Native UI can reset the widget after initial setup.
-        self.assertTrue(f.tick())
-        self.assertEqual(f.widget.visibility, 1)
+        for hide, match_hide in ((True, False), (False, True)):
+            with self.subTest(hide=hide, match_hide=match_hide):
+                f = self.fixture(*MAPS[-1], radar_count=0, hide=hide, match_hide=match_hide)
+                self.assertTrue(f.tick())
+                self.assertEqual(f.widget.visibility, 1)
+                self.assertEqual((f.requests, f.spawns), (0, 0))
+                f.widget.visibility = 0  # Native UI can reset the widget after initial setup.
+                self.assertTrue(f.tick())
+                self.assertEqual(f.widget.visibility, 1)
 
     def test_retail_and_map_owned_capture_keep_native_behavior(self):
         retail = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000, retail=True)

@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-08
+- Updated: 2026-12-09
 - Target: not set
 - Repos: client, backend
 
@@ -39,3 +39,5 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-03: Issue #34 on dev/t24085 restores the retail radar handoff from the standalone flag to the carrier badge and seeds the badge on a rebuilt widget. Focused Lua tests cover pickup, a rebuilt player widget, death, drop, return and actor replacement. Paired with backend #352. Native multiplayer verification remains pending.
 - 2026-12-07: Issue #307 adds the supplied frame as a transparent, input-inert image over the local radar. It follows the native radar slot when it resizes or hides. Focused radar and Windows and Linux packaging tests passed. Native gameplay rendering remains pending.
 - 2026-12-08: Refs Tribes3-Modded/Tribes3MapTool#57. Recover the stock turret minimap icons for author-named converted maps using verified equipment counts and the existing native team, world, projection and duplicate checks.
+- 2026-12-09: Refs #46 and backend #288. Apply host minimap visibility during private game launch for players and spectators while preserving authored visibility. Native rendering remains pending.
+- 2026-12-09: Refs #46 and backend #288. Verify zero sensors in older map layouts before hiding the minimap. Keep the per-match flag separate from authored settings and turret recovery. Native rendering remains pending.

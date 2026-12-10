@@ -616,6 +616,10 @@ class CommunityClient:
             if type(match['weather']) is not bool:
                 raise CommunityError('Invalid match weather policy.')
             target['weather'] = match['weather']
+        if 'minimapVisibility' in match:
+            if match['minimapVisibility'] not in ('hidden', 'hidden_if_sensorless'):
+                raise CommunityError('Invalid match minimap policy.')
+            target['minimapVisibility'] = match['minimapVisibility']
         if match.get('boundary') is not None:
             try:
                 target['boundary'] = validated_boundary(match['boundary'])
