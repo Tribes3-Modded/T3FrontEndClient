@@ -821,19 +821,23 @@ local function factory(env)
                             end
                             observed[key] = sample
                             local old = previous[key]
+                            sample.next_splash=old and old.next_splash
                             sample.next_exit_sound=old and old.next_exit_sound
-                            if old and dt > 0 and dt < .23 and now >= (old.next_splash or 0) then
+                            local splash_ready=now>=(sample.next_splash or 0)
+                            local exit_ready=t2 and now>=(sample.next_exit_sound or 0)
+                            if old and dt > 0 and dt < .23 and (splash_ready or exit_ready) then
                                 local dx, dy, dz = sample.X-old.X, sample.Y-old.Y, sample.Z-old.Z
                                 local travel_squared=dx*dx + dy*dy + dz*dz
                                 if travel_squared <= (40000*dt+250)^2 then
                                     local travel_speed=t2 and math.sqrt(travel_squared)/dt
                                     local event
                                     for _,surface in ipairs(surfaces) do
-                                        local exit_audio=travel_speed and (surface.water or not surface.liquid_type)
+                                        local exit_audio=exit_ready and (surface.water or not surface.liquid_type)
                                             and travel_speed>(surface.profile or detected_water).exit
-                                            and now>=(sample.next_exit_sound or 0)
                                         local x,y,speed,direction,visual=contact(old,sample,surface,dt,exit_audio)
-                                        if x then
+                                        visual=visual and splash_ready
+                                        exit_audio=exit_audio and direction=='exit'
+                                        if x and (visual or exit_audio) then
                                             local z=surface.z
                                             local hit=not surface.ski or valid(surface.ski) and surface.ski:K2_LineTraceComponent(
                                                 {X=x,Y=y,Z=z+50},{X=x,Y=y,Z=z-50},true,false,false,{},{},{})
@@ -862,12 +866,10 @@ local function factory(env)
                                             end
                                         else splash(event,armor,now,travel_speed) end
                                         local next_time=now+(surface.profile and surface.profile.cooldown or .20)
-                                        if event.visual then sample.next_splash=next_time
-                                        else sample.next_exit_sound=next_time end
+                                        if event.visual then sample.next_splash=next_time end
+                                        if event.exit_audio then sample.next_exit_sound=next_time end
                                     end
                                 end
-                            elseif old then
-                                sample.next_splash = old.next_splash
                             end
                         end
                     end
