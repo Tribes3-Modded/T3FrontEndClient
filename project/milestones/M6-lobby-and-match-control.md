@@ -44,6 +44,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #231 Lobby Browser players list does not show players who are in the lobby
 - [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
+- [ ] #374 Rebuild the Phoenix menu as UE 5.3.2 Blueprint/UMG to run inside retail
 
 ## Progress log
 
@@ -126,3 +127,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-10: Refs backend #288. Keep the Starter's lobby mode selector available when the active mode loses its maps and one other mode remains. The desktop fixture verifies the fallback action on the same lobby.
 - 2026-12-10: Refs backend #288. Disable the map picker while a lobby mode change is queued or awaiting confirmation. Windows desktop fixtures cover acceptance, rejection and rapid map-to-map selection.
 - 2026-12-10: TEST-ONLY in-game menu prototype (experimental/ingame-menu-proto/) pushed to dev/aoakeley, not for a PR: retail game launched offline into a UE4SS Lua menu on Drydock; the Starter-side helper does sign-in, the lobby list and the join through local files; real GameServer01 Public CTF join, travel in the same process and return to the menu. DMW confirmed locally: buttons, Refresh, menu size, name box and a Public CTF join that reached Torment. Not verified: Linux/Proton, F8 by a player, community-map join on the server.
+- 2026-12-10: #374 opened and added: rebuild the Phoenix menu as UE 5.3.2 Blueprint/UMG inside retail (assigned to T24085), using the hookup spec and the lessons from the TEST-ONLY prototype on dev/aoakeley (a6eea5e). Planning only; nothing built or verified yet.
