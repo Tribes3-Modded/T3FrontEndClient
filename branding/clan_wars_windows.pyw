@@ -17,6 +17,11 @@ try:
     with log.open('a', encoding='utf-8', buffering=1) as stream:
         sys.stdout = sys.stderr = stream
         try:
+            from starter_shortcut import apply_install_folder_icon
+            apply_install_folder_icon(root)
+        except (ImportError, OSError) as exc:
+            print('Install folder icon skipped:', exc)
+        try:
             def shortcut_folder(root):
                 """The Stable and Test shortcuts pass --channel stable|test, for this launch only
                 (release_channel.shortcut_folder): the release folder to start, or None as usual."""
