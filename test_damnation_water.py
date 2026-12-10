@@ -174,9 +174,14 @@ class DamnationWaterContactTests(unittest.TestCase):
     def test_detected_t2_water_uses_audio_gates_without_suppressing_visuals(self):
         self.check_detected_water_splashes('T2', 'thresholds')
 
-    def check_detected_water_splashes(self, sound_set, binding):
+    def test_geometry_detection_recovers_when_water_loads_after_the_first_scan(self):
+        for discovery in ("late", "dry"):
+            with self.subTest(discovery=discovery):
+                self.check_detected_water_splashes(None, None, discovery)
+
+    def check_detected_water_splashes(self, sound_set, binding, discovery=None):
         self.lua.execute('''
-            local sound_set,binding=...
+            local sound_set,binding,discovery=...
             local factory=assert(loadfile(liquid_runtime))()
             local override='/Game/Community/Water/Audio/Splash.Splash'
             local missing='/Game/Community/Water/Audio/Missing.Missing'
@@ -197,7 +202,12 @@ class DamnationWaterContactTests(unittest.TestCase):
                                        mesh(rain..'M_RT2_Water.M_RT2_Water',0,1200)}) do
                 actors[#actors+1]={GetWorld=fromWorld,StaticMeshComponent=component}
             end
-            function FindAllOf(kind)assert(kind=='StaticMeshActor');return actors end
+            local visible,scans=not discovery,0
+            function FindAllOf(kind)
+                assert(kind=='StaticMeshActor')
+                scans=scans+1
+                return visible and actors or {}
+            end
             function FName(value)return value end
             local now,x,z,update=0,-30,150,nil
             local has_pawn=true
@@ -257,6 +267,21 @@ class DamnationWaterContactTests(unittest.TestCase):
             local tick=factory({valid=function(v)return v~=nil end,report=function(e)events[#events+1]=e end,
                                 descriptors=descriptors})
             tick(gs,pc)
+            if discovery then
+                assert(scans==1 and update==nil,'first scan should see no water')
+                now=.25;tick(gs,pc)
+                assert(scans==1,'startup retry should be rate-limited')
+                if discovery=='dry' then
+                    now=11;tick(gs,pc)
+                    now=50;tick(gs,pc)
+                    assert(scans==1 and update==nil,'dry map rescanned after the startup window')
+                    return
+                end
+                visible=true;now=1;tick(gs,pc)
+                assert(scans==2 and update,'late-loaded water should start normal splash processing')
+                now=2;tick(gs,pc)
+                assert(scans==2,'an initialized world should only have one splash monitor')
+            end
             assert(events[1]=='WATER_SPLASH_READY|surfaces=2|splash_pool=0')
             local function sample(at,height,dt)
                 now=now+(dt or .05);x=at;z=height;update()
@@ -320,7 +345,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             for _=1,5 do sample(900,92) end
             sample(900,150)
             check_splash(3,'exit','Land_Water_01.Land_Water_01')
-        ''', sound_set, binding)
+        ''', sound_set, binding, discovery)
 
     def test_t2_timing_uses_the_selected_pack_without_hard_coded_waves(self):
         self.lua.execute('''
