@@ -781,6 +781,7 @@ class Desktop:
         self.result_window = None
         self.pending_map = None
         self.map_inflight = None
+        self.pending_mode_change = None
         self.map_retry_count = 0
         self.map_retry_at = 0
         self.watch_id = None
@@ -1955,6 +1956,8 @@ class Desktop:
                 self.busy = False
                 self.background_busy = False
                 completed = True
+                if success is self.pending_mode_change:
+                    self.pending_mode_change = None
                 if error:
                     message = str(error)
                     if isinstance(error, CommunityConnectionError):
@@ -2100,7 +2103,7 @@ class Desktop:
         return next((item['id'] for item in self.map_options if item['label'] == label), None)
 
     def choose_map(self):
-        if self.room is None:
+        if self.room is None or self.pending_mode_change is not None:
             return
         selected = self.map_choice_id(self.map_name.get())
         if selected is None:
@@ -2359,8 +2362,9 @@ class Desktop:
         self.entry_map.configure(values=choices, height=min(18, len(choices)),
                                  state='readonly' if choices and not in_room and not self.controls_busy
                                  and (self.tdm_available or self.caps.get('mapSessionSync') == SESSION_VERSION) else 'disabled')
+        map_editable = setup and leader and choices and self.pending_mode_change is None
         self.map_combo.configure(values=choices, height=min(18, len(choices)),
-                                 state='readonly' if setup and leader and choices else 'disabled')
+                                 state='readonly' if map_editable else 'disabled')
         self.map_combo.configure(textvariable=self.map_name if in_room else self.create_map_name)
         if not in_room:
             self.map_combo.configure(state=self.entry_map.cget('state'))
@@ -2645,7 +2649,14 @@ class Desktop:
                 if operation in ('rules', 'spectators') and lobby_setup_leader(room):
                     self.remember_lobby_edit(room, operation, data)
                 self.render(room)
-            self.run_async(work, completed if operation in ('rules', 'spectators') else self.render)
+            if operation == 'mode':
+                if self.pending_mode_change is None:
+                    # Keep the map choices tied to the confirmed mode through a queued request or error.
+                    self.pending_mode_change = completed
+                    if not self.run_async(work, completed):
+                        self.pending_mode_change = None
+            else:
+                self.run_async(work, completed if operation in ('rules', 'spectators') else self.render)
             return
 
         def completed(room):
