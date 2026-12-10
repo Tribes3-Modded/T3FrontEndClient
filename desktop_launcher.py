@@ -63,7 +63,7 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
     tdm = room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG
     if type(room.get('weatherDefault')) is bool:
         preset['weather'] = None if defaults else room.get('weather')
-    if 'boundaryDefault' in room and not tdm:
+    if room.get('boundaryOverridesEnabled') is True and not tdm:
         preset['boundary'] = None if defaults else room.get('boundary')
     if caps.get('matchRulesEnabled') is True:
         rules = {'botCount'}
@@ -2872,17 +2872,20 @@ class Desktop:
     def change_boundary(self, _event=None):
         room = self.room
         index = self.boundary_choice.current()
-        if room is not None and index >= 0:
+        if lobby_setup_leader(room) and room.get('boundaryOverridesEnabled') is True and index >= 0:
             self.call_action('rules', boundary=with_mode(room.get('boundary'), index))
 
     def open_boundary_settings(self):
         room = self.room
-        if room is None or self.boundary_settings.instate(['disabled']):
+        if (not lobby_setup_leader(room) or room.get('boundaryOverridesEnabled') is not True
+                or self.boundary_settings.instate(['disabled'])):
             return
         code = room['code']
 
         def apply(override):
-            if self.room is not None and self.room['code'] == code:
+            current = self.room
+            if (lobby_setup_leader(current) and current['code'] == code
+                    and current.get('boundaryOverridesEnabled') is True):
                 self.call_action('rules', boundary=override)
 
         BoundaryDialog(self.mutators_window, room.get('boundaryDefault'), room.get('boundary'), apply)
@@ -3037,14 +3040,21 @@ class Desktop:
             self.weather_choice.set(default_label if override is None else 'On' if override else 'Off')
         else:
             self.weather_row.grid_remove()
-        if room and 'boundaryDefault' in room:  # The server supports boundary mutators (#115).
-            default, override = room.get('boundaryDefault'), room.get('boundary')
+        if room and 'boundaryDefault' in room:
+            boundary_enabled = room.get('boundaryOverridesEnabled') is True
+            boundary_editable = editable and boundary_enabled
+            default = room.get('boundaryDefault')
+            override = room.get('boundary') if boundary_enabled else None
             self.boundary_row.grid()
-            self.boundary_choice.configure(values=mode_values(default), state='readonly' if editable else 'disabled')
+            self.boundary_choice.configure(values=mode_values(default),
+                                           state='readonly' if boundary_editable else 'disabled')
             self.boundary_choice.set(mode_selection(default, override))
-            self.boundary_settings.configure(state='normal' if editable else 'disabled')
+            self.boundary_settings.configure(state='normal' if boundary_editable else 'disabled')
             settings = {**(default or {}), **(override or {})}
-            self.boundary_text.set(('Changed: ' if override else '') + boundary_summary(settings) if settings else '')
+            description = ('Changed: ' if override else '') + boundary_summary(settings) if settings else ''
+            if not boundary_enabled:
+                description = '\n'.join(filter(None, (description, 'Lobby overrides unavailable on this server.')))
+            self.boundary_text.set(description)
         else:
             self.boundary_row.grid_remove()
         locked = room.get('locked') if room else None
@@ -3064,7 +3074,7 @@ class Desktop:
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
         supports_presets = room is not None and (match_rules or type(wait_for_all) is bool
                                                 or self.caps.get('matchLimitsEnabled') is True
-                                                or 'boundaryDefault' in room or type(default) is bool)
+                                                or room.get('boundaryOverridesEnabled') is True or type(default) is bool)
         self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')
         if supports_presets and not self.rule_presets.winfo_manager():
             self.rule_presets.pack(side='right', anchor='n', pady=(4, 0))
