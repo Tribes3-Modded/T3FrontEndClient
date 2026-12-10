@@ -1,3 +1,5 @@
+**Before any client PR from dev/aoakeley into test: add a revert commit of a6eea5e (this TEST-ONLY prototype) on dev/aoakeley. No reset; the commit stays in history as the backup.**
+
 # TEST-ONLY: in-game menu prototype
 
 Local prototype for running the Phoenix Rising menu inside retail `TribesRivals.exe`
