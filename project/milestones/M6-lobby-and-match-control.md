@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-09
+- Updated: 2026-12-10
 - Target: not set
 - Repos: client, backend
 
@@ -121,3 +121,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-09: Arena HUD follows TA's (paired with backend M10): the TDM score bar's big team numbers are now each team's respawns left (host), and its goal line reads 'Round 2 | Rounds 1-0 | First to 2' (own team first) from community_maps.rounds_goal; 'SUDDEN DEATH' is hidden in Arena; the retail 'TEST' labels on the bar's flag icons are blanked in every TDM match. Lua unit tests; not checked in a live match.
 - 2026-12-09: Arena HUD (paired with backend M10 live flag): TA's 10:00 round clock from Fight! drawn in the TDM bar's spare SUDDEN DEATH line over the native match clock (joiners mid-round keep the native clock until the next round); a team with 0 respawns shows up to five players (O alive, X out) in place of its number. TAB needs no change (it shows team scores, now respawns left; probe v4). Lua unit tests; not checked in a live match.
 - 2026-12-09: Lobby radar/power rows (dev/aoakeley, PR #357): Boundary settings gain radar on a map without sensors and power on a map without generators; shared community_maps.py synced with backend #547. Client suite and check_source --peer pass; not tried in a live lobby.
+- 2026-12-10: dev/aoakeley: in-lobby Game mode selector for the leader in setup, on hosts advertising roomModeChange (paired with backend #569); transport allows the 'mode' action. Unit tests pass; not yet tried on a server.

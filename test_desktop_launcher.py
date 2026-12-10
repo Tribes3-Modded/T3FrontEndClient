@@ -1654,6 +1654,26 @@ class DesktopTest(unittest.TestCase):
             with patch.object(app, 'call_action') as call:
                 app.choose_side()
                 call.assert_called_once_with('rules', blueSide='B')
+            # In-lobby mode switch: only on hosts that accept the 'mode' action and offer another mode.
+            from community_transport import MATCH_MODE_LABELS as MODE_LABELS
+            app.caps['lobbyModes'] = {'ctf': ['Katabatic', 'Rollercoaster2026'], 'tdm': ['Katabatic']}
+            app.render(lobby.room)
+            self.assertFalse(app.room_mode_row.winfo_manager())
+            app.caps['roomModeChange'] = 1
+            app.render(lobby.room)
+            self.assertEqual(app.room_mode_row.winfo_manager(), 'grid')
+            self.assertEqual(app.room_mode.get(), MODE_LABELS['ctf'])
+            self.assertEqual(str(app.room_mode_combo.cget('state')), 'readonly')
+            self.assertEqual(tuple(app.room_mode_combo.cget('values')), (MODE_LABELS['ctf'], MODE_LABELS['tdm']))
+            with patch.object(app, 'call_action') as call:
+                app.choose_room_mode()
+                call.assert_not_called()
+                app.room_mode.set(MODE_LABELS['tdm'])
+                app.choose_room_mode()
+                call.assert_called_once_with('mode', matchMode='tdm')
+            del app.caps['lobbyModes'], app.caps['roomModeChange']
+            app.render(lobby.room)
+            self.assertFalse(app.room_mode_row.winfo_manager())
             lobby.room['map'] = 'Rollercoaster2026'
             lobby.room['blueSide'] = 'B'
             app.render(lobby.room)
