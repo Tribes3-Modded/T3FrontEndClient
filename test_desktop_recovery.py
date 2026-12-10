@@ -3,7 +3,7 @@ import copy,gc,threading,time,tkinter as tk,unittest
 from unittest.mock import Mock
 from desktop_launcher import Desktop
 from community_maps import BY_ID
-from community_transport import CommunityClient, CommunityError, CommunityConnectionError
+from community_transport import CommunityClient, CommunityError, CommunityConnectionError, MATCH_MODE_LABELS
 from map_sync_contract import CATALOG_VERSION
 from test_desktop_launcher import FakeLobby,FakeGame
 
@@ -56,6 +56,82 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
   self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Snowblind','Rollercoaster'])
   self.assertEqual(self.app.room['map'],'Rollercoaster');self.assert_map_choice('Rollercoaster')
+ def enable_mode_change(self):
+  maps = ['Stonehenge', 'Snowblind']
+  self.app.caps.update(roomModeChange=1, lobbyModes={'ctf': maps, 'tdm': maps})
+  self.app.render(copy.deepcopy(self.lobby.room))
+
+ def test_map_picker_waits_for_mode_change_reply(self):
+  self.enable_mode_change()
+  entered, release = threading.Event(), threading.Event()
+  original = self.lobby.action
+
+  def action(operation, **data):
+   if operation == 'mode':
+    self.lobby.calls.append((operation, data))
+    entered.set()
+    release.wait(3)
+    self.lobby.room['matchMode'] = data['matchMode']
+    return copy.deepcopy(self.lobby.room)
+   return original(operation, **data)
+
+  self.lobby.action = action
+  self.app.room_mode.set(MATCH_MODE_LABELS['tdm'])
+  self.app.choose_room_mode()
+  try:
+   self.assertTrue(entered.wait(2))
+   self.assertEqual(str(self.app.map_combo['state']), 'disabled')
+   self.choose('Snowblind')
+   self.assertIsNone(self.app.pending_map)
+  finally:
+   release.set()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(self.app.room['matchMode'], 'tdm')
+  self.assert_map_choice('Stonehenge')
+  self.assertEqual(str(self.app.map_combo['state']), 'readonly')
+  self.assertNotIn(('map', {'map': 'Snowblind'}), self.lobby.calls)
+
+ def test_queued_mode_change_holds_map_picker_until_rejected(self):
+  self.enable_mode_change()
+  refreshing, release_refresh = threading.Event(), threading.Event()
+  changing, release_change = threading.Event(), threading.Event()
+  original = self.lobby.action
+
+  def refresh():
+   refreshing.set()
+   release_refresh.wait(3)
+   return copy.deepcopy(self.lobby.room)
+
+  def action(operation, **data):
+   if operation == 'mode':
+    changing.set()
+    release_change.wait(3)
+    raise CommunityError('Mode rejected')
+   return original(operation, **data)
+
+  self.lobby.action = action
+  self.app.run_async(refresh, self.app.render, background=True)
+  try:
+   self.assertTrue(refreshing.wait(2))
+   self.assertEqual(str(self.app.map_combo['state']), 'readonly')
+   self.app.room_mode.set(MATCH_MODE_LABELS['tdm'])
+   self.app.choose_room_mode()
+   self.assertIsNotNone(self.app.queued_action)
+   self.assertEqual(str(self.app.map_combo['state']), 'disabled')
+   release_refresh.set()
+   self.wait(changing.is_set)
+   self.assertEqual(str(self.app.map_combo['state']), 'disabled')
+  finally:
+   release_refresh.set()
+   release_change.set()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(self.app.room_mode.get(), MATCH_MODE_LABELS['ctf'])
+  self.assertEqual(str(self.app.map_combo['state']), 'readonly')
+  self.assertIn('Mode rejected', self.app.status.get())
+  self.choose('Snowblind')
+  self.wait(lambda: not self.app.busy and self.app.pending_map is None)
+  self.assertIn(('map', {'map': 'Snowblind'}), self.lobby.calls)
+
  def match_control_fixture(self, *, stop_error=None, reset_error=None):
   match = {'id': 'a' * 32}
   self.lobby.room.update(phase='ready', match=match)
