@@ -665,6 +665,11 @@ def match_start_wait_message(room):
     return None
 
 
+def room_mode_switch_available(room, caps, selectable):
+    """In a lobby, offer the mode selector only when the host accepts the 'mode' action and has another mode."""
+    return bool(room) and caps.get('roomModeChange') == 1 and len(selectable) > 1
+
+
 def match_phase_text(room):
     if room is None:
         return 'Create a lobby or enter a code.'
@@ -1036,8 +1041,18 @@ class Desktop:
         self.mutators_button.configure(pady=3)
         self.mutators_button.grid(row=0, column=0, sticky='w')
         self.mutators_button.grid_remove()
+        # In-lobby mode switch (roomModeChange hosts): the leader changes mode during setup.
+        fields.columnconfigure(2, weight=1)
+        self.room_mode_row = tk.Frame(fields, bg=PANEL)
+        self.room_mode_row.grid(row=0, column=1, sticky='new', padx=(0, 10))
+        self.label(self.room_mode_row, 'GAME MODE', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
+        self.room_mode = tk.StringVar()
+        self.room_mode_combo = ttk.Combobox(self.room_mode_row, textvariable=self.room_mode, width=14, state='disabled')
+        self.room_mode_combo.pack(fill='x')
+        self.room_mode_combo.bind('<<ComboboxSelected>>', self.choose_room_mode)
+        self.room_mode_row.grid_remove()
         self.side_row = tk.Frame(fields, bg=PANEL)
-        self.side_row.grid(row=0, column=1, sticky='new', padx=(0, 10))
+        self.side_row.grid(row=0, column=2, sticky='new', padx=(0, 10))
         self.label(self.side_row, 'PHOENIX STARTING SIDE', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.blue_side = tk.StringVar(value='Side A')
         self.side_combo = ttk.Combobox(self.side_row, textvariable=self.blue_side,
@@ -2357,6 +2372,7 @@ class Desktop:
         self.sync_mutators_window(editable)
         self.render_rosters(room)
         self.render_sides(room, editable)
+        self.render_room_mode(room if in_room else None, editable, selectable)
         for widget in (self.blue_button,self.red_button): widget.configure(state='normal' if setup and not self.controls_busy else 'disabled')
         for widget in (self.move_blue,self.move_red): widget.configure(state='normal' if setup and leader and not self.controls_busy else 'disabled')
         can_start = (editable and not cancelling_match and self.caps.get('matchStartEnabled')
@@ -2784,6 +2800,22 @@ class Desktop:
         self.red_side.set('Diamond Sword starts on Side A · In-game colors swap' if side == 'B'
                           else 'Diamond Sword starts on Side B')
         self.side_combo.configure(state='readonly' if editable else 'disabled')
+
+    def render_room_mode(self, room, editable, selectable):
+        """Show the lobby's mode as a selector the leader can change in setup, on hosts that allow it."""
+        if not room_mode_switch_available(room, self.caps, selectable):
+            self.room_mode_row.grid_remove()
+            return
+        self.room_mode_row.grid()
+        self.room_mode.set(MATCH_MODE_LABELS.get(room.get('matchMode', CAPTURE_THE_FLAG), ''))
+        self.room_mode_combo.configure(values=selectable, state='readonly' if editable else 'disabled')
+
+    def choose_room_mode(self, _event=None):
+        if not self.room_mode_combo.instate(('readonly',)) or self.room is None:
+            return
+        code = mode_code(self.room_mode.get())
+        if code != self.room.get('matchMode', CAPTURE_THE_FLAG):
+            self.call_action('mode', matchMode=code)
 
     def choose_side(self, _event=None):
         if self.side_combo.instate(('readonly',)):
