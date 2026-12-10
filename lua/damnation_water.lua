@@ -3,6 +3,7 @@ local INTERVAL_MS = 50
 local SPLASH_SECONDS = 0.85
 local MIN_SPEED = 350 -- cm/s
 local WATER_LANDING_SPEED = 120
+local DISCOVERY_INTERVAL_SECONDS, DISCOVERY_WINDOW_SECONDS = 1, 10
 
 local function contact(previous, current, surface, dt)
     local before = previous.Z - surface.z
@@ -641,6 +642,7 @@ end
 local function factory(env)
     local valid, report = env.valid, env.report
     local current_world,current_pc
+    local next_discovery,discovery_deadline
     local clear_underwater=function()end
     local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
@@ -670,26 +672,40 @@ local function factory(env)
         end
         local world = game_state:GetWorld()
         local world_address = world:GetAddress()
-        if current_world == world_address then return end
-        clear_underwater()
-        current_world = world_address
+        if current_world ~= world_address then
+            clear_underwater()
+            current_world=world_address
+            next_discovery,discovery_deadline=0,nil
+        end
+        if not next_discovery then return end
         local error_prefix=descriptor and 'LIQUID_ERROR|' or 'WATER_SPLASH_ERROR|'
 
         local ok, problem = pcall(function()
+            local gameplay = StaticFindObject('/Script/Engine.Default__GameplayStatics')
+            assert(valid(gameplay),'liquid_gameplay_statics_unavailable')
+            local now=gameplay:GetTimeSeconds(game_state)
+            if now<next_discovery then return end
+            next_discovery=nil
+            if discovery_deadline and now>discovery_deadline then return end
+
             local surfaces,slots
             if descriptor and descriptor.liquids~=nil then surfaces,slots=discover_authored(descriptor,world,valid,report)
             elseif name:find('/Arena_Damnation_2026_P.',1,true) then surfaces,slots=discover(world,valid) end
             local stock=not surfaces
             if stock then surfaces,slots=discover_water(world,valid) end
-            if not surfaces then return end
-            local gameplay = StaticFindObject('/Script/Engine.Default__GameplayStatics')
+            if not surfaces then
+                -- Water actors can stream in after the player state becomes available.
+                discovery_deadline=discovery_deadline or now+DISCOVERY_WINDOW_SECONDS
+                if now<discovery_deadline then next_discovery=now+DISCOVERY_INTERVAL_SECONDS end
+                return
+            end
             local materials = StaticFindObject('/Script/Engine.Default__KismetMaterialLibrary')
             local character_class = StaticFindObject('/Script/Valhalla.ValCharacter')
             local age_parameter = FName('SplashAge')
             local empty_name = FName('None')
             local rotation = {Pitch=0, Yaw=0, Roll=0}
             local previous, next_slot, last = {}, 0, nil
-            assert(valid(gameplay) and valid(character_class) and (#slots==0 or valid(materials)))
+            assert(valid(character_class) and (#slots==0 or valid(materials)))
 
             local event_count=0
             local rules=descriptor and armor_rules(descriptor) or DEFAULT_ARMOR_RULES
@@ -857,7 +873,10 @@ local function factory(env)
                    ..'|surfaces='..#surfaces..'|splash_pool='..#slots)
             tick()
         end)
-        if not ok then report(error_prefix..tostring(problem)) end
+        if not ok then
+            next_discovery=nil
+            report(error_prefix..tostring(problem))
+        end
     end
 end
 
