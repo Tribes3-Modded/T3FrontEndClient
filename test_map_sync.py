@@ -325,6 +325,51 @@ class MapSyncTest(unittest.TestCase):
         self.sync.start(2, session_version=3, content_store=self.STORE)  # a new connection tries the store again
         self.assertIsNotNone(self.sync.store)
 
+    def test_files_the_store_lacks_come_from_the_host_without_turning_the_store_off(self):
+        # Discord, Dec 10: a few textures missing from the store sent the rest of a 1.6 GB map to the host.
+        import urllib.error
+        self.sync.start(2, session_version=3, content_store=self.STORE)
+        stored = b'from the store'
+        calls = []
+
+        def store(request, timeout):
+            calls.append(request.full_url)
+            if request.full_url.endswith(row(ASSET, stored)['sha256']):
+                return self.StoreResponse(stored)
+            raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+
+        self.sync.store_open = store
+        self.sync._download(row(ASSET, stored), self.root / 'stored.asset')
+        for index in range(5):
+            data = f'only on the host {index}'.encode()
+            with (patch.object(self.sync, 'lobby', Mock()),
+                  patch.object(self.sync, '_connection', side_effect=[self.file_connection(200, body=gzip.compress(data))])):
+                self.sync._download(row(ASSET, data), self.root / f'host{index}.asset')
+            self.assertEqual((self.root / f'host{index}.asset').read_bytes(), data)
+        self.assertEqual(len(calls), 6)
+        self.assertIsNotNone(self.sync.store)
+        self.assertEqual(self.sync.store_misses, 0)
+
+    def test_a_host_download_that_times_out_is_retried(self):
+        data = b'host file after a slow connect'
+        connections = [TimeoutError('timed out'), ConnectionResetError('reset'),
+                       self.file_connection(200, body=gzip.compress(data))]
+        output = self.root / 'retried.asset'
+        with (patch.object(self.sync, 'lobby', Mock()), patch.object(self.sync, '_connection', side_effect=connections),
+              patch.object(self.sync.cancelled, 'wait') as wait):
+            self.sync._download(row(ASSET, data), output)
+        self.assertEqual(output.read_bytes(), data)
+        self.assertEqual(wait.call_count, 2)
+
+    def test_a_host_that_never_answers_says_so(self):
+        with (patch.object(self.sync, 'lobby', Mock()),
+              patch.object(self.sync, '_connection', side_effect=TimeoutError('timed out')) as connect,
+              patch.object(self.sync.cancelled, 'wait'),
+              self.assertRaisesRegex(map_sync.CommunityError, 'did not answer a map download.*firewall')):
+            self.sync._download(row(ASSET, b'never arrives'), self.root / 'never.asset')
+        self.assertEqual(connect.call_count, map_sync.HOST_STALL_RETRIES + 1)
+        self.assertEqual(list(self.root.glob('*.tmp')), [])
+
     def test_no_or_invalid_store_keeps_host_downloads(self):
         for advertised in (None, {'url': 'http://store.example'}, {'url': 'https://store.example/path'}):
             with self.subTest(advertised=advertised):
