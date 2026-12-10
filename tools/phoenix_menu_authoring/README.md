@@ -51,7 +51,7 @@ selected cooked level package. The [showcase module](../../lua/phoenix_retail_sh
 uses installed armor assets and faces the suits toward the camera. On Home or
 Armor, drag a suit left or right to rotate it independently.
 
-- **Air Arena** looks across the map from the Team A platform. Download
+- **Air Arena** looks along the Team A platform. Download
   `DMW_Airarena_TA` through the test Starter. In the isolated preview staging
   driver, use `stage_map_scene.cached_scene(workspace, "DMW_Airarena_TA")` to
   verify the cached manifest and retrieve the level package and cooked files.

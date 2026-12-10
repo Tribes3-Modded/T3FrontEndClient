@@ -1,12 +1,12 @@
 -- Camera and armor placement in Unreal centimetres. The menu launcher selects
 -- a cooked map package and passes its scene definition to the showcase.
-local function platform(x, y, z, heading, findFloor)
+local function platform(x, y, z, heading, findFloor, tilt)
     local c, s = math.cos(heading), math.sin(heading)
     local function point(forward, right, height)
         return {X=x + forward*c - right*s, Y=y + forward*s + right*c, Z=z + height}
     end
     return {
-        eye=point(-390, 0, 160), target=point(12600, 0, -510),
+        eye=point(-390, 0, 160), target=point(12600, 0, -510), tilt=tilt,
         positions={point(130, 15, 0), point(130, 122, 0), point(130, 229, 0)},
         captions={.54, .70, .86}, rotate=true, findFloor=findFloor,
     }
@@ -27,7 +27,8 @@ return {
     ["/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P"]=oasis,
     -- The converted Team 1 catwalk reverses the mission's Y axis and yaw.
     ["/Game/Community/PhoenixMenu/PhoenixBridge"]=platform(47884.5, -82522, 7209.63, 1.87986),
-    -- Team A's southern platform, looking north across the center of Air Arena.
+    -- Keep the camera and suit lineup along the Team A spawn walkway, in front
+    -- of the arena's cross-bracing.
     ["/Game/Maps/Community/DMW_Airarena_TA/Arena_DMW_Airarena_TA_P"]=
-        platform(0, -6943, -845, math.pi/2, true),
+        platform(0, -6950, -914, 0, true, -5),
 }

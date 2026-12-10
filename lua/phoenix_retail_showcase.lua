@@ -92,14 +92,16 @@ function Showcase.start(world, controller, catalog, report, scene)
     local eye = scene and scene.eye or {X=0,Y=0,Z=145}
     local positions = scene and scene.positions or Axes
     if scene and scene.findFloor then
-        local floor = floor_at(world, {X=eye.X,Y=eye.Y,Z=eye.Z-160})
-        eye = {X=eye.X,Y=eye.Y,Z=floor.Z+160}
         local grounded = {}
         for index, position in ipairs(positions) do
             grounded[index] = floor_at(world, position)
         end
+        -- Use the lineup's floor as the camera datum. A railing under a
+        -- separate camera trace can put the suits below the visible frame.
+        eye = {X=eye.X,Y=eye.Y,Z=eye.Z+grounded[1].Z-positions[1].Z}
         positions = grounded
-        report(string.format("SHOWCASE_FLOOR|%.1f|%.1f|%.1f", positions[1].Z, positions[2].Z, positions[3].Z))
+        report(string.format("SHOWCASE_FLOOR|eye=%.1f|%.1f|%.1f|%.1f",
+            eye.Z, positions[1].Z, positions[2].Z, positions[3].Z))
     end
     local rotation = scene and facing(eye, scene.target) or {Pitch=-8,Yaw=0,Roll=0}
     if scene and scene.tilt then rotation.Pitch = rotation.Pitch + scene.tilt end
