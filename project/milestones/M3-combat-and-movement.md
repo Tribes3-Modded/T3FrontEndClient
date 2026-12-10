@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-04
+- Updated: 2026-12-10
 - Target: not set
 - Repos: client, backend
 
@@ -16,7 +16,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 
 ## Issues
 
-- [ ] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
+- [x] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
 - [ ] #45 Discussion: free character orientation on all axes (not locked to the horizon), like Rocket League
 - [ ] #60 Blink cues play twice and can precede arrival at high ping
 
@@ -38,3 +38,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-02: On the November 25 Windows contributor kit in offline retail Katabatic, one launch with the verified winner pack and all three saved IDs applied Emerald Disc on Light, then Slalom Gold on a distinct Medium pawn after an in-match loadout change (#216). The first attempt exceeded startup time. The Mortar config was staged and its switch was covered by fixtures. Live community verification and publication remain pending.
 - 2026-12-02: Issue #60 follow-up staged from test 3ef9509 for dev/t24085. A private Damnation Blink trial with 240 ms added RTT measured 357 ms input-to-departure on current test and 105 ms with the local cue, with host-authoritative arrival and no owner snapback in either case. The host pawn remained damageable with unchanged capsule collision at the move and 300 ms afterward. Rendered feedback and opposing-player hits still need a playtest.
 - 2026-12-04: On dev/t24085, restore the r45 third-person ski pose for the local player on current test. Read native movement state, repair the stock animation proxy only during a mismatch, and restore its prior threading setting on exit. Five focused tests cover native blending, camera and pawn changes, and safe cleanup. The archived observer capture lacks the ski state even when the host is skiing. A fresh two-client render check remains pending.
+- 2026-12-10: Closed #41 after verifying on Starter test c5eb554 and backend test bb97182 that all 27 projectile families accept both inheritance axes. The official retail guide identifies Shotgun and Shock Lance as hitscan. Grenade Launcher firing behavior stays under backend #391.
