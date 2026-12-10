@@ -2013,7 +2013,21 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(str(app.leave_button['state']), 'normal')
             self.assertNotIn('Unsupported server map catalog', app.status.get())
 
+            from community_transport import MATCH_MODE_LABELS
+            app.caps.update(roomModeChange=1, lobbyModes={'ctf': ['Drydock'], 'tdm': []})
+            app.render(dict(original, matchMode='tdm', map=None, availableMaps=[], weatherDefault=None))
+            self.assertEqual(app.room_mode_row.winfo_manager(), 'grid')
+            self.assertEqual(str(app.room_mode_combo['state']), 'readonly')
+            self.assertEqual(tuple(app.room_mode_combo['values']), (MATCH_MODE_LABELS['ctf'],))
+            self.assertEqual(app.room_mode.get(), MATCH_MODE_LABELS['tdm'])
+            self.assertEqual(str(app.start_button['state']), 'disabled')
+            with patch.object(app, 'call_action') as call:
+                app.room_mode_combo.current(0)
+                app.choose_room_mode()
+                call.assert_called_once_with('mode', matchMode='ctf')
+
             app.render(original)
+            self.assertFalse(app.room_mode_row.winfo_manager())
             self.assertIn('Drydock', app.map_name.get())
             self.assertEqual(str(app.start_button['state']), 'normal')
             self.assertNotIn('Waiting for a map', app.phase.get())

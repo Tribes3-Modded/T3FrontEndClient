@@ -667,7 +667,10 @@ def match_start_wait_message(room):
 
 def room_mode_switch_available(room, caps, selectable):
     """In a lobby, offer the mode selector only when the host accepts the 'mode' action and has another mode."""
-    return bool(room) and caps.get('roomModeChange') == 1 and len(selectable) > 1
+    if not room or caps.get('roomModeChange') != 1:
+        return False
+    current = MATCH_MODE_LABELS.get(room.get('matchMode', CAPTURE_THE_FLAG))
+    return any(label != current for label in selectable)
 
 
 def match_phase_text(room):
