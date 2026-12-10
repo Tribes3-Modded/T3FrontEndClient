@@ -49,15 +49,44 @@ local function text(path,value)
     t.value,t.visibility,t.opacity=value,4,1
     function t:GetRenderOpacity() return self.opacity end
     function t:SetRenderOpacity(v) self.opacity=v end
-    function t:GetText() return {ToString=function() return self.value end} end
+    function t:GetText() return {ToString=function() return tostring(self.value) end} end
     function t:SetText(v) self.value=v;self.writes=(self.writes or 0)+1 end
     function t:GetVisibility() return self.visibility end
     function t:SetVisibility(v) self.visibility=v end
     f.texts[#f.texts+1]=t
     return t
 end
+-- The visor's Content canvas, where the round clock and Arena notices are drawn.
+f.canvas=object('CanvasPanel Content')
+function f.canvas:GetClass() return {GetFullName=function() return 'Class /Script/UMG.CanvasPanel' end} end
+function f.canvas:GetParent() return nil end
+function f.canvas:AddChildToCanvas(block)
+    local slot={}
+    function slot:SetAnchors(v) block.anchor=v.Minimum.Y end
+    function slot:SetAlignment() end
+    function slot:SetAutoSize() end
+    return slot
+end
+f.made={}
+function StaticFindObject(path) return path end
+function StaticConstructObject(class,outer)
+    assert(class=='/Script/UMG.TextBlock' and outer==f.canvas)
+    local block=text('overlay '..#f.made,nil)
+    block.visibility,block.Font=4,{Size=0}
+    function block:SetFont(font) self.size=font.Size end
+    function block:SetShadowColorAndOpacity() end
+    function block:SetShadowOffset() end
+    function block:SetJustification() end
+    f.made[#f.made+1]=block
+    return block
+end
+function f.overlay(size)
+    for _,block in ipairs(f.made) do if block.size==size then return block end end
+end
+f.pc.Pawn=object('own pawn')
 function f.addBar(world,path)
     local bar=object('WBP_Game_ScoreBar_TDM_C '..path)
+    function bar:GetParent() return f.canvas end
     function bar:GetClass() return {GetFullName=function() return class end} end
     function bar:GetWorld() return world end
     function bar:GetOwningPlayer() return f.pc end
@@ -128,45 +157,85 @@ class RoundsGoalHudTest(unittest.TestCase):
         f.pc.PlayerState.r_TeamId = 2
         f.refresh()
         self.assertEqual(bar.goal.value, 'Round 2  |  Rounds 0-1  |  First to 2')
-        # TA Arena has no sudden death: that line carries the round clock instead.
-        self.assertEqual((bar.sudden.value, bar.sudden.visibility), ('10:00', 3))
+        # The round clock is drawn on the visor; the bar's own (hidden) sudden-death line is left to the game.
+        self.assertEqual((f.overlay(28).value, f.overlay(28).visibility), ('10:00', 3))
+        self.assertEqual((bar.sudden.value, bar.sudden.visibility), ('SUDDEN DEATH', 4))
 
     def test_round_clock_runs_ten_minutes_from_fight_and_replaces_the_match_clock(self):
         f = self.fixture()
         bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
+        clock = lambda: (f.overlay(28).value, f.overlay(28).visibility)
         f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1)  # countdown
         f.refresh()
-        self.assertEqual((bar.sudden.value, bar.sudden.visibility, bar.timer.opacity, bar.urgent.opacity),
-                         ('10:00', 3, 0, 0))
+        self.assertEqual((clock(), bar.timer.opacity, bar.urgent.opacity), (('10:00', 3), 0, 0))
+        self.assertEqual(f.overlay(28).anchor, 0.105)
         f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1, live=True)  # Fight!
         f.refresh()
-        self.assertEqual(bar.sudden.value, '10:00')
+        self.assertEqual(clock()[0], '10:00')
         f.now = 100 + 61.5
         f.refresh()
-        self.assertEqual(bar.sudden.value, '8:59')
+        self.assertEqual(clock()[0], '8:59')
         f.now = 100 + 700
         f.refresh()
-        self.assertEqual(bar.sudden.value, '0:00')
+        self.assertEqual(clock()[0], '0:00')
         f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 1)  # round over: the clock stops
         f.now = 100 + 705
         f.refresh()
-        self.assertEqual(bar.sudden.value, '0:00')
+        self.assertEqual(clock()[0], '0:00')
         f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2)  # next round's countdown
         f.refresh()
-        self.assertEqual(bar.sudden.value, '10:00')
+        self.assertEqual(clock()[0], '10:00')
+        self.assertEqual(len(f.made), 3)  # clock, title and detail are made once and reused
         f.gs.r_ScoreToWin = 50  # an ordinary match gives the native clock back
         f.refresh()
-        self.assertEqual((bar.sudden.visibility, bar.timer.opacity), (1, 1))
+        self.assertEqual((clock()[1], bar.timer.opacity), (1, 1))
 
     def test_joining_a_live_round_keeps_the_native_clock_until_the_next_round(self):
         f = self.fixture()
         bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
         f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1, live=True)
         f.refresh()
-        self.assertEqual((bar.sudden.visibility, bar.timer.opacity), (1, 1))
+        self.assertEqual((len(f.made), bar.timer.opacity), (0, 1))
         f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2)
         f.refresh()
-        self.assertEqual((bar.sudden.value, bar.timer.opacity), ('10:00', 0))
+        self.assertEqual((f.overlay(28).value, bar.timer.opacity), ('10:00', 0))
+
+    def test_arena_notices_and_match_over_are_drawn_on_the_visor(self):
+        f = self.fixture()
+        bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
+        f.gs.r_ScoreToWin = rounds_goal(2)
+        f.refresh()
+        f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1)
+        f.refresh()
+        title, detail = f.overlay(48), f.overlay(24)
+        self.assertEqual((title.value, title.visibility, title.anchor), ('ROUND 1', 3, 0.3))
+        self.assertEqual(detail.value, 'begins in 20   ·   Rounds 0 - 0')
+        f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1, live=True)
+        f.now += 20
+        f.refresh()
+        self.assertEqual((title.value, detail.visibility), ('FIGHT!', 1))
+        f.now += 5
+        f.scores[1] = 5
+        f.refresh()
+        self.assertEqual(title.visibility, 1)
+        self.assertEqual((f.overlay(30).value, f.overlay(30).visibility), ('5 team respawns remain', 3))
+        # Round 2 won, the match too; then the host ends it and the goal leaves the rounds range.
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2, live=True)
+        f.refresh()
+        f.gs.r_ScoreToWin = rounds_goal(2, (2, 0), 2)
+        f.refresh()
+        self.assertEqual((title.value, detail.value), ('YOUR TEAM WINS THE MATCH', 'Rounds 2 - 0'))
+        self.assertEqual(bar.goal.value, 'Match over  |  Rounds 2 - 0')
+        f.gs.r_ScoreToWin = 2
+        f.now += 30
+        f.refresh()
+        self.assertEqual((title.value, title.visibility, f.overlay(28).visibility), ('YOUR TEAM WINS THE MATCH', 3, 1))
+        self.assertEqual(bar.goal.value, 'Match over  |  Rounds 2 - 0')
+        # A new map (world) starts fresh: nothing carried over into an ordinary match.
+        f.world = f.other
+        f.addBar(f.other, '/Engine/Transient.Visor2.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_9')
+        f.refresh()
+        self.assertEqual(title.visibility, 1)
 
     def test_a_team_without_respawns_shows_its_players(self):
         f = self.fixture()

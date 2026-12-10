@@ -935,10 +935,91 @@ local function read_rounds_goal(limit)
     if round<1 or round>999 or rounds<1 then return nil end
     return rounds,team1,team2,round,live
 end
+-- TA Arena's between-round flow and respawn announcements (TrArenaMessage, TrGameNextRoundMessage; docs/GAME_MODES.md),
+-- shown as a centre-screen notice. The host's own messages are ClientMessages, which TRIBES 3 never draws. Everything
+-- here comes from what the client already reads: the rounds goal (round, rounds won, live) and the team scores (each
+-- team's respawns left). observe() returns the notice to show now: {title,detail} or nil, and a short-lived {line}.
+local COUNTDOWN_SECONDS,ROUND_END_SECONDS,FIGHT_SECONDS,LINE_SECONDS=20,5,2,3
+local function arena_round_notices()
+    local seen,phase,phaseAt,last=nil,nil,nil,nil
+    local line,lineUntil,said=nil,0,{}
+    local result=nil -- 'won'|'lost'|'drawn' of the last round
+    local function say(key,text,now)
+        if said[key] then return end
+        said[key]=true;line,lineUntil=text,now+LINE_SECONDS
+    end
+    local function score(s) return string.format('Rounds %d - %d',s.mine,s.theirs) end
+    local tracker={}
+    -- s: {round,live,rounds,mine,theirs (rounds won),ownLeft,enemyLeft (respawns),alive (own pawn),others (own team
+    -- players still alive besides this one)}, or nil when the goal no longer carries rounds (the match ended).
+    function tracker.observe(s,now)
+        if s==nil then
+            if not last or phase=='over' then
+                if phase=='over' then return {title=result,detail=last and score(last) or nil,over=true} end
+                return nil
+            end
+            -- The host ends the match with the winner's score at its rounds won and the loser at 0.
+            local mine,theirs=last.mine,last.theirs
+            if last.ownLeft~=nil and last.enemyLeft~=nil and (last.ownLeft>0)~=(last.enemyLeft>0) then
+                if last.ownLeft>last.enemyLeft then mine=math.max(mine,last.rounds) else theirs=math.max(theirs,last.rounds) end
+            end
+            last={mine=mine,theirs=theirs,rounds=last.rounds}
+            phase,result='over',(mine>theirs and 'YOUR TEAM WINS THE MATCH' or mine<theirs and 'YOUR TEAM LOSES THE MATCH' or 'MATCH OVER')
+            return {title=result,detail=score(last),over=true}
+        end
+        if s.round<1 then seen,last=s,s;return nil end
+        if not seen then
+            phase=s.live and 'live' or 'joined'
+            phaseAt=now
+        elseif s.round~=seen.round and not s.live then
+            phase,phaseAt,said=('countdown'),now,{}
+        elseif s.round==seen.round and seen.live and not s.live then
+            phase,phaseAt='round_over',now
+            if s.mine>seen.mine then result='won' elseif s.theirs>seen.theirs then result='lost' else result='drawn' end
+        elseif not seen.live and s.live then
+            phase,phaseAt='fight',now
+        end
+        seen,last=s,s
+        if (s.mine>=s.rounds or s.theirs>=s.rounds) and not s.live then
+            phase,result='over',(s.mine>s.theirs and 'YOUR TEAM WINS THE MATCH' or 'YOUR TEAM LOSES THE MATCH')
+        end
+        local notice=nil
+        local elapsed=now-(phaseAt or now)
+        if phase=='over' then
+            notice={title=result,detail=score(s),over=true}
+        elseif phase=='round_over' then
+            local left=math.max(1,math.ceil(ROUND_END_SECONDS-elapsed))
+            notice={title=string.format(result=='won' and 'ROUND %d WON' or result=='lost' and 'ROUND %d LOST' or 'ROUND %d DRAWN',s.round),
+                    detail=score(s)..'   ·   next round in '..left}
+        elseif phase=='countdown' then
+            local left=math.max(1,math.ceil(COUNTDOWN_SECONDS-elapsed))
+            notice={title=string.format('ROUND %d',s.round),detail='begins in '..left..'   ·   '..score(s),urgent=left<=5}
+        elseif phase=='joined' then
+            notice={title=string.format('ROUND %d',s.round),detail='begins shortly   ·   '..score(s)}
+        elseif phase=='fight' and elapsed<FIGHT_SECONDS then
+            notice={title='FIGHT!'}
+        end
+        -- TA's respawn announcements, for the player's own team during a live round.
+        if s.live and s.ownLeft~=nil then
+            if s.ownLeft<=10 and s.ownLeft>5 then say('10','10 team respawns remain',now)
+            elseif s.ownLeft<=5 and s.ownLeft>0 then say('5','5 team respawns remain',now)
+            elseif s.ownLeft==0 then
+                say('0','Team respawns depleted   ·   No respawns remain',now)
+                if s.alive and s.others==0 then say('last','You are the last man standing',now) end
+            end
+        end
+        if notice then return notice end
+        if line and now<lineUntil then return {line=line} end
+        return nil
+    end
+    return tracker
+end
+
 local refresh_rounds_goal=(function()
     local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_TDM.WBP_Game_ScoreBar_TDM_C'
     local bar,goal,suddenDeath,icons,timers,scoreTexts,delay=nil,nil,nil,{},{},{},0
     local clockRound,liveSince,clockText,clockShown=nil,nil,nil,false
+    local notices,noticeWorld,overlay,overlayCanvas=nil,nil,{},nil
 
     -- The bar's own widgets (probes, Dec 9), named under "<bar path>.WidgetTree_<n>.":
     -- TextBlock_134 (goal line); UI_Game_TimeRemaining.WidgetTree_<n>.TextBlock_47 (SUDDEN DEATH), .TimerText and
@@ -980,11 +1061,54 @@ local refresh_rounds_goal=(function()
         for _,timer in ipairs(timers) do
             if valid(timer) and timer:GetRenderOpacity()~=(shown and 0 or 1) then timer:SetRenderOpacity(shown and 0 or 1) end
         end
-        if valid(suddenDeath) then
-            local visibility=shown and 3 or 1 -- HitTestInvisible or Collapsed
-            if suddenDeath:GetVisibility()~=visibility then suddenDeath:SetVisibility(visibility) end
-        end
         clockShown=shown
+    end
+
+    -- The round clock and Arena notices are our own TextBlocks on the visor's Content canvas, the outermost plain
+    -- CanvasPanel above the bar. The bar's own timer line sits in a collapsed group under a transparent widget and
+    -- never shows (HUD probe, Dec 10); a TextBlock on Content showed centred on screen.
+    local LAYOUT={clock={size=28,y=0.105},line={size=30,y=0.22},title={size=48,y=0.3},detail={size=24,y=0.36}}
+    local function visor_canvas()
+        local canvas,node=nil,bar
+        for _=1,14 do
+            if not valid(node) then break end
+            if node:GetClass():GetFullName()=='Class /Script/UMG.CanvasPanel' then canvas=node end
+            local ok,parent=pcall(function() return node:GetParent() end)
+            if not ok or not valid(parent) then break end
+            node=parent
+        end
+        return canvas
+    end
+    local function overlay_text(name)
+        local block=overlay[name]
+        if valid(block) then return block end
+        overlayCanvas=valid(overlayCanvas) and overlayCanvas or visor_canvas()
+        if not valid(overlayCanvas) then return nil end
+        local layout=LAYOUT[name]
+        block=StaticConstructObject(StaticFindObject('/Script/UMG.TextBlock'),overlayCanvas)
+        block:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+        block:SetShadowOffset({X=2,Y=2})
+        local font=block.Font;font.Size=layout.size;block:SetFont(font)
+        block:SetJustification(1)
+        local slot=overlayCanvas:AddChildToCanvas(block)
+        slot:SetAnchors({Minimum={X=0.5,Y=layout.y},Maximum={X=0.5,Y=layout.y}})
+        slot:SetAlignment({X=0.5,Y=0.5})
+        slot:SetAutoSize(true)
+        block:SetVisibility(1)
+        overlay[name]=block
+        return block
+    end
+    local function draw(name,value)
+        local block=value and overlay_text(name) or overlay[name]
+        if not valid(block) then return end
+        if value then set_text(block,value) end
+        local visibility=value and 3 or 1 -- HitTestInvisible or Collapsed
+        if block:GetVisibility()~=visibility then block:SetVisibility(visibility) end
+    end
+    local function draw_notice(notice)
+        draw('title',notice and notice.title or nil)
+        draw('detail',notice and notice.detail or nil)
+        draw('line',notice and notice.line or nil)
     end
 
     -- TA's round clock: 10:00 from each round's start, counting down from "Fight!" (the goal's live flag); it stops
@@ -1025,21 +1149,30 @@ local refresh_rounds_goal=(function()
     return function(pc,gs)
         local world=pc:GetWorld()
         if not (valid(bar) and valid(goal) and same_object(bar:GetWorld(),world) and same_object(bar:GetOwningPlayer(),pc)) then
+            draw_notice(nil);draw('clock',nil)
             if delay>0 then delay=delay-1;return end
             delay=3
             find(pc,world)
             if not goal then return end
+            overlay,overlayCanvas={},nil -- the old blocks were hidden above; draw on this bar's visor
         end
         for _,icon in ipairs(icons) do
             if valid(icon) and icon:GetText():ToString()=='TEST' then icon:SetText(FText('')) end
         end
+        if not same_object(noticeWorld,world) then noticeWorld,notices=world,arena_round_notices() end
+        local now=gs:GetServerWorldTimeSeconds()
         local rounds,team1,team2,round,live=read_rounds_goal(gs.r_ScoreToWin)
+        local own=valid(pc.PlayerState) and pc.PlayerState.r_TeamId==2 and 2 or 1
         if not rounds then
             if clockShown then show_clock(false) end
             clockRound,liveSince,clockText=nil,nil,nil
+            draw('clock',nil)
+            -- After the host ends an Arena match the goal leaves the rounds range: keep the result on screen.
+            local notice=notices.observe(nil,now)
+            draw_notice(notice)
+            if notice and notice.over then set_text(goal,'Match over  |  '..notice.detail) end
             return
         end
-        local own=valid(pc.PlayerState) and pc.PlayerState.r_TeamId==2 and 2 or 1
         local text
         if round==0 then
             text=string.format(rounds==1 and '%d Round to Win.' or '%d Rounds to Win.',rounds)
@@ -1050,15 +1183,26 @@ local refresh_rounds_goal=(function()
             text=string.format('Round %d  |  Rounds %d-%d  |  First to %d',round,mine,other,rounds)
         end
         set_text(goal,text)
-        local clock=round>0 and round_clock(round,live,gs:GetServerWorldTimeSeconds()) or nil
-        if clock then
-            set_text(suddenDeath,clock)
-            show_clock(true)
-        else
-            show_clock(false)
+        local clock=round>0 and round_clock(round,live,now) or nil
+        show_clock(clock~=nil)
+        draw('clock',clock)
+        local scores=team_scores(gs)
+        local mine,theirs=team1,team2
+        if own==2 then mine,theirs=team2,team1 end
+        local alive,others=valid(pc.Pawn),0
+        gs.PlayerArray:ForEach(function(_,element)
+            local ps=element:get()
+            if valid(ps) and ps.r_TeamId==own and not same_object(ps,pc.PlayerState) and valid(ps:GetPawn()) then
+                others=others+1
+            end
+        end)
+        local notice=notices.observe({round=round,live=live,rounds=rounds,mine=mine,theirs=theirs,
+            ownLeft=scores[own],enemyLeft=scores[3-own],alive=alive,others=others},now)
+        draw_notice(notice)
+        if notice and notice.over then
+            set_text(goal,'Match over  |  '..notice.detail)
         end
         if round>0 then
-            local scores=team_scores(gs)
             for side,team in pairs({Friendly=own,Enemy=3-own}) do
                 local marks=scores[team]==0 and players_left(gs,team)
                 if marks then for _,score in ipairs(scoreTexts[side] or {}) do set_text(score,marks) end end
