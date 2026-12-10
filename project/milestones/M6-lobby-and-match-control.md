@@ -17,6 +17,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
+- [ ] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
 - [ ] #297 Remove unenrolled hosts from the Play server picker
 - [ ] #299 Cancel lobby creation or pending match start and return to the server picker
 - [ ] #306 Leave an active network lobby when quitting the Starter
@@ -125,3 +126,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-10: dev/aoakeley: Arena HUD on the visor canvas: round clock under the score bar, centre notices (countdown, Fight!, round won/lost, match result) and TA's respawn lines; bar shows Match over after the end. Placement proven by local HUD probe (Dec 10); unit tests pass; not yet seen in a real Arena match.
 - 2026-12-10: Refs backend #288. Keep the Starter's lobby mode selector available when the active mode loses its maps and one other mode remains. The desktop fixture verifies the fallback action on the same lobby.
 - 2026-12-10: Refs backend #288. Disable the map picker while a lobby mode change is queued or awaiting confirmation. Windows desktop fixtures cover acceptance, rejection and rapid map-to-map selection.
+- 2026-12-10: Refs #374 on dev/t24085. Generate the engine-only Phoenix menu widget with the UE 5.3.2 editor and cook loose Windows files from a separate Blueprint project. The saved widget passed three state updates and all four request outputs in Unreal. Retail Lua integration and the same-process join and return check remain open.
