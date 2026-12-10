@@ -58,6 +58,11 @@ class DamnationWaterContactTests(unittest.TestCase):
             with self.subTest(binding=binding):
                 self.check_authored_water_splashes('TA', binding)
 
+    def test_authored_water_uses_combined_entry_speed_only_for_t2(self):
+        for sound_set in ("T2", "TA"):
+            with self.subTest(sound_set=sound_set):
+                self.check_authored_water_splashes(sound_set, "diagonal")
+
     def check_authored_water_splashes(self, sound_set, binding):
         self.lua.execute('''
             local sound_set,binding=...
@@ -75,10 +80,10 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(tier(row.profile,2205,'enter')=='hard' and tier(row.profile,2205,'exit')=='exit')
             assert(not pcall(surface,{id='bad',liquid_type='river_water',splash_pool_tag='CwSplash',
                 box_min_cm={-1000,-1000,-100},box_max_cm={1000,1000,0},surface_z_cm=20},profiles(packs,function()end)))
-            local t,nextTick,z,camera=0,nil,35,{X=20,Y=20,Z=150}
+            local t,nextTick,x,z,camera=0,nil,40,35,{X=20,Y=20,Z=150}
             local world={GetAddress=function()return 1 end}
             local fromWorld=function()return world end
-            local events, sounds={},{}
+            local events,sounds,cues={},{},{}
             local sound_class,attenuation_class={},{}
             local material={SetScalarParameterValue=function()end}
             function material:SetVectorParameterValue(name,value) assert(name=='SplashColor' and value.Y==.3) end
@@ -92,7 +97,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             function FindAllOf(class)assert(class=='StaticMeshActor');return {actor}end
             function FName(value)return value end
             local pawn={GetAddress=function()return 2 end,bInitialized=true,IsA=function()return true end,
-                K2_GetActorLocation=function()return {X=40,Y=45,Z=z+20}end,
+                K2_GetActorLocation=function()return {X=x,Y=45,Z=z+20}end,
                 CapsuleComponent={GetScaledCapsuleHalfHeight=function()return 20 end}}
             local player={GetWorld=fromWorld,GetPawn=function()return pawn end}
             local gs={GetFullName=function()return 'TestMap:PersistentLevel.State' end,GetWorld=fromWorld,
@@ -102,7 +107,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             math.random=function()return 1 end
             function statics:SpawnSoundAtLocation(context,asset,p,rotation,gain,pitch,start,attenuation,concurrency,automatic)
                 assert(context==gs and automatic and start==0 and math.abs(pitch-1.06)<.00001)
-                local base_gain=#sounds==0 and .71 or .42
+                local base_gain=#sounds==0 and (cues[1]=='liquid.water.enter.hard' and .89 or .71) or .42
                 assert(math.abs(gain-base_gain*1.10)<.00001 and asset and attenuation and p.Z==0)
                 sounds[#sounds+1]=asset.path
             end
@@ -124,20 +129,27 @@ class DamnationWaterContactTests(unittest.TestCase):
             if binding then
                 local cue=prefix..(binding=='missing' and 'Missing.Missing' or 'Override.Override')
                 descriptor.resolve_sound=function(event)
-                    assert(event=='liquid.water.enter.medium' or event=='liquid.water.exit')
+                    if binding=='diagonal' and event:sub(1,6)=='armor.' then return end
+                    cues[#cues+1]=event
                     return {{asset=cue,volume=1,pitch=1,volume_jitter=.10,pitch_jitter=.06}}
                 end
             end
             local tick=factory({valid=function(v)return v~=nil and v~=false end,descriptors={descriptor},
                 report=function(line)events[#events+1]=line end})
             tick(gs,pc);nextTick()
+            if binding=='diagonal' then x=125 end
             z=-35;t=.05;nextTick()
             assert(actor.impact.Z==23 and actor.hidden==false, 'splash FX still shows')
+            if binding then
+                local entry=binding=='diagonal' and sound_set=='T2'
+                    and 'liquid.water.enter.hard' or 'liquid.water.enter.medium'
+                assert(cues[1]==entry,'unexpected authored cue '..tostring(cues[1]))
+            end
             t=.20;nextTick()
             z=35;t=.26;nextTick()
             if not sound_set then
                 assert(sounds[1]:find('Land_Water_02.Land_Water_02',1,true) and sounds[2]==prefix..'E.E')
-            elseif binding=='override' then
+            elseif binding=='override' or binding=='diagonal' then
                 assert(sounds[1]==prefix..'Override.Override' and sounds[2]==sounds[1])
             else
                 assert(#sounds==0, 'selected TA pack should not play other splash waves')
@@ -276,13 +288,14 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
             if binding=='thresholds' then
                 local dt=.0625 -- exact binary interval for the boundary speeds
-                local function crossing(speed,direction,event,at)
+                local function crossing(speed,direction,event,at,lateral)
                     at=at or 900
                     local rise=(direction=='exit' and -speed or speed)*dt
                     local start=at==50 and 140 or 100+rise/2
                     local previous_sounds,previous_effects=#sounds,#effects
-                    has_pawn=false;sample(at,start,dt)
-                    has_pawn=true;sample(at,start,dt);sample(at,start-rise,dt)
+                    local half_travel=(lateral or 0)*dt/2
+                    has_pawn=false;sample(at-half_travel,start,dt)
+                    has_pawn=true;sample(at-half_travel,start,dt);sample(at+half_travel,start-rise,dt)
                     assert(#effects==previous_effects+1,'missing visual at '..speed..' '..direction)
                     if event then
                         assert(#sounds==previous_sounds+1 and sounds[#sounds]=='/Game/Audio/Test/liquid.water.'..event..'.light',
@@ -298,6 +311,9 @@ class DamnationWaterContactTests(unittest.TestCase):
                 crossing(1050,'enter','enter.medium')
                 crossing(2099,'enter','enter.medium')
                 crossing(2100,'enter','enter.hard')
+                crossing(750,'enter','enter.medium',900,1000)
+                crossing(1260,'enter','enter.hard',900,1680)
+                crossing(419,'enter',nil,900,1800)
                 crossing(524,'exit')
                 crossing(525,'exit')
                 crossing(526,'exit','exit')

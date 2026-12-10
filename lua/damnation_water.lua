@@ -718,9 +718,12 @@ local function factory(env)
                 local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
                 if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
             end
-            local function splash(surface,x,y,z,speed,now,direction,armor)
+            local function splash(surface,x,y,z,speed,now,direction,armor,travel_speed)
                 local profile=surface.profile or detected_water
-                local tier=splash_tier(profile,speed,direction)
+                local kind=surface.water and 'water' or surface.liquid_type or 'water'
+                -- T2 uses the full movement speed to choose the entry sound tier.
+                local tier_speed=t2 and kind=='water' and travel_speed or speed
+                local tier=splash_tier(profile,tier_speed,direction)
                 -- Detected water keeps its existing visual contact threshold.
                 local audible=surface.profile~=nil or not t2
                     or (direction=='exit' and speed>profile.exit)
@@ -729,7 +732,6 @@ local function factory(env)
                 if audible then
                     local fallback_sound=pick_sound(surface.local_sounds,tier,armor)
                         or surface.water and stock_water.sounds[tier] or nil
-                    local kind=surface.water and 'water' or surface.liquid_type or 'water'
                     local candidates
                     if descriptor and descriptor.resolve_sound then
                         local event='liquid.'..kind..(tier=='exit' and '.exit' or '.enter.'..tier)
@@ -815,7 +817,8 @@ local function factory(env)
                             local old = previous[key]
                             if old and dt > 0 and dt < .23 and now >= (old.next_splash or 0) then
                                 local dx, dy, dz = sample.X-old.X, sample.Y-old.Y, sample.Z-old.Z
-                                if dx*dx + dy*dy + dz*dz <= (40000*dt+250)^2 then
+                                local travel_squared=dx*dx + dy*dy + dz*dz
+                                if travel_squared <= (40000*dt+250)^2 then
                                     for _, surface in ipairs(surfaces) do
                                         local x, y, speed, direction = contact(old, sample, surface, dt)
                                         if x then
@@ -829,15 +832,16 @@ local function factory(env)
                                                 end)
                                                 local armor=armor_weight(named and class_name or nil,
                                                                          rules,report,unresolved_armor)
+                                                local travel_speed=t2 and direction=='enter' and math.sqrt(travel_squared)/dt
                                                 if surface.profile then
                                                     if not surface.failed then
-                                                        local ok,why=pcall(splash,surface,x,y,z,speed,now,direction,armor)
+                                                        local ok,why=pcall(splash,surface,x,y,z,speed,now,direction,armor,travel_speed)
                                                         if not ok then
                                                             surface.failed=true
                                                             report('LIQUID_ENTRY_SKIPPED|id='..surface.id..'|'..tostring(why))
                                                         end
                                                     end
-                                                else splash(surface,x,y,z,speed,now,direction,armor) end
+                                                else splash(surface,x,y,z,speed,now,direction,armor,travel_speed) end
                                                 sample.next_splash = now + (surface.profile and surface.profile.cooldown or .20)
                                                 break
                                             end
