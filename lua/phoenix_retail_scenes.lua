@@ -30,5 +30,5 @@ return {
     -- Keep the camera and suit lineup along the Team A spawn walkway, in front
     -- of the arena's cross-bracing.
     ["/Game/Maps/Community/DMW_Airarena_TA/Arena_DMW_Airarena_TA_P"]=
-        platform(0, -6950, -914, 0, true, -5),
+        platform(0, -6950, -914, 0, true, 5),
 }
