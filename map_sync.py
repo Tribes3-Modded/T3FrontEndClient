@@ -945,7 +945,19 @@ class MapSync:
             self._check_cancelled()
             item = current.get(name)
             if item is None or item['contentHash'] != fingerprint:
-                deferred.append((name, item))
+                label = item['label'] if item else name
+                try:
+                    restored = self._restore_archive_map(archive, name, fingerprint)
+                except (CommunityError, OSError, ValueError) as exc:
+                    self._check_cancelled()
+                    result['rejected'].append(f'{label}: {exc}')
+                else:
+                    if restored is None:
+                        deferred.append((name, item))
+                    elif restored:
+                        result.setdefault('restored', []).append(label)
+                    else:
+                        result['skipped'].append(label)
             elif name in downloaded:
                 result['skipped'].append(item['label'])
             else:
@@ -959,6 +971,34 @@ class MapSync:
         if deferred:
             self._preload_archive_maps(archive, deferred, result)
         return result
+
+    def _restore_archive_map(self, archive, name, fingerprint):
+        """Use only cooked hashes from a previously verified session, never ZIP metadata."""
+        package = None
+        seen = set()
+        for path in self._receipt_paths(name):
+            self._check_cancelled()
+            key = None if path.name == f'map-{name}.json' else path.stem[-64:]
+            receipt = self._receipt(name, key)
+            if not receipt or receipt['revision'] in seen:
+                continue
+            revision = receipt['revision']
+            seen.add(revision)
+            try:
+                if package is None:
+                    package = json.loads((self.package / 'package-manifest.json').read_bytes())
+                _, (rows, sources, catalog, _) = self._cached_session(revision, package)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                continue
+            if catalog != {name: fingerprint}:
+                continue
+            # Historical content may seed the shared cache, but only a host can
+            # select a map version. Leave both current and versioned receipts alone.
+            cooked = [row for key, row in rows.items() if sources[key] is None and COOKED_PATH.fullmatch(key)]
+            if not cooked:
+                return False
+            return self._cache_archive_cooked_map(archive, cooked, restore=(revision, name, receipt['manifestHash']))
+        return None
 
     def _store_map_document(self, base, key, *, expected_hash=None):
         self._check_cancelled()
@@ -1040,7 +1080,7 @@ class MapSync:
                 else:
                     result['skipped'].append(f'{label} {version}')
 
-    def _cache_archive_cooked_map(self, archive, rows):
+    def _cache_archive_cooked_map(self, archive, rows, *, restore=None):
         with self.lock, self._workspace_cache_lock():
             pending = {}
             for row in rows:
@@ -1058,6 +1098,9 @@ class MapSync:
                                     session=True, optional_path=None, folder=folder, archive_only=True)
                 for sha, (_, path) in pending.items():
                     self._record_store_asset(path, sha)
+                if restore:
+                    self._touch_store_revision(*restore, {row['sha256'] for row in rows})
+                    self.local_version += 1
                 return True
             finally:
                 self.progress = None

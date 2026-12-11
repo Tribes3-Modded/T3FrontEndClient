@@ -879,6 +879,57 @@ class MapSyncTest(unittest.TestCase):
         self.assertFalse((self.root.parent / 'unrelated.txt').exists())
         self.assertFalse(list(self.root.rglob('*.tmp')))
 
+    def test_zip_restores_retained_map_without_replacing_the_current_receipt(self):
+        name = 'Stonehenge'
+        self.sync.start(2, session_version=3)
+        for entry, data in zip(self.bundled['files'][1:], (b'map', b'export', b'old', b'move'), strict=True):
+            path = self.root / entry['path']
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        fingerprint = self.remote['maps'][name]
+        remote = dict(self.remote, format=3, community_maps=[name], map_definitions={}, objectives=[], runtime=[])
+        previous = {'id': name, 'label': name, 'contentHash': fingerprint, 'manifestHash': 'a'*64,
+                    'hasObjectives': False}
+        current = dict(previous, contentHash='b'*64, manifestHash='c'*64)
+        archive = self.root / 'Earlier.zip'
+        payload = self.sync.session_path(sha256_bytes(b'new') + '.asset')
+
+        def write_zip(data, identity=fingerprint):
+            with ZipFile(archive, 'w') as output:
+                output.writestr('map-catalog.json', encode({'maps': {name: identity}}))
+                output.writestr(MAP_ARCHIVE_ASSETS + payload.name, data)
+
+        with (patch.object(self.sync, 'map_index', return_value=[previous]) as host,
+              patch.object(self.sync, '_session_document', return_value=remote) as fetch,
+              patch.object(self.sync, '_download', side_effect=AssertionError('Unexpected download'))):
+            write_zip(b'new')
+            self.assertEqual(self.sync.import_map_archive(archive)['installed'], [name])
+            receipt = self.sync._receipt(name)
+            saved = self.sync.session_path(receipt['revision'] + '.json')
+            manifest = saved.read_bytes()
+            latest = self.sync.session_path('map-Stonehenge.json')
+            newer = encode({'revision': 'd'*64, 'manifestHash': current['manifestHash']})
+            latest.write_bytes(newer)
+            payload.unlink()
+            host.return_value = [current]
+            saved.write_bytes(manifest + b' ')
+            self.assertTrue(self.sync.import_map_archive(archive)['rejected'])
+            saved.write_bytes(manifest)
+            write_zip(b'new', 'f'*64)
+            self.assertTrue(self.sync.import_map_archive(archive)['rejected'])
+            write_zip(b'bad')
+            self.assertTrue(self.sync.import_map_archive(archive)['rejected'])
+            self.assertFalse(payload.exists())
+            write_zip(b'new')
+            self.assertEqual(self.sync.import_map_archive(archive)['restored'], [name])
+            self.assertEqual(payload.read_bytes(), b'new')
+            self.assertEqual(latest.read_bytes(), newer)
+            self.assertEqual(self.sync._receipt(name, previous['manifestHash']), receipt)
+            self.assertEqual(self.sync.import_map_archive(archive)['skipped'], [name])
+            self.assertEqual(self.sync.local_maps([previous])[0]['state'], 'Downloaded')
+            self.assertNotEqual(self.sync.local_maps([current])[0]['state'], 'Downloaded')
+            fetch.assert_called_once()
+
     def test_map_zip_preloads_verified_store_revision_then_reuses_it_on_adoption(self):
         name = 'Stonehenge'
         self.sync.start(2, session_version=3, content_store={'url': 'https://store.example'})
