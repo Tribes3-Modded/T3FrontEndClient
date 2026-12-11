@@ -31,6 +31,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #270 Explain Ctrl-click and Shift-click for selecting Maps downloads
 - [ ] #323 Prepare a verified replacement for a legacy community map ID
 - [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
+- [ ] #286 Install maps and sound packs from a downloaded ZIP
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 - [x] #383 Weather a map draws itself, under its own name: objectives entry weather_drawn (backend #598)
 
@@ -110,3 +111,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-11: dev/aoakeley: inside a styled force field the client also sets the map's own view fade (collection MPC_ViewFade, value ViewFade) when the map has one. A Map Tool map that draws its source game's picture with its own tonemapper material never shows Unreal's camera fade, so the tint is given to that material too. Maps without the collection are unchanged. test_force_field_styles passes with two new tests; not tried in a native match: no map has both a styled field and its own tonemapper yet.
 - 2026-12-11: Closed #383 after verifying Starter #384 and #385, backend #612, and Map Tool #267 on canonical test. Packaged weather and export tests passed. Automatic Ascend cooking, release and native verification remain in backend #598.
 - 2026-12-11: Refs #189 and Tribes3-Modded/T3BackEndServer#621 on dev/t24085. Show the connected host's Store channel, listed and installed versions, pending or refused status, and PC download progress in Maps. Keep Store-only rows out of lobbies and download actions. Paired source checks and the Windows Maps fixture passed. Published Starter and live host checks were outside this source change.
+- 2026-12-11: Refs #286 on dev/t24085. Add a full-screen Settings picker for existing host map ZIP exports. A connected host authorizes the exact versions and file hashes. Verify the import, corrupt asset rejection, cleanup, older receipt preservation and Maps status refresh in local fixtures. The combined sound-pack archive remains open.

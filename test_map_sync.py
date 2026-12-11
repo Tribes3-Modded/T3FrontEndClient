@@ -11,6 +11,7 @@ import time
 from threading import Thread
 import unittest
 from unittest.mock import MagicMock, Mock, patch
+from zipfile import ZipFile
 
 from client_preparation import _try_lock
 from map_sync import INCOMPLETE_DOWNLOAD_GRACE_NS, MapSync, load_overlay, overlay
@@ -835,6 +836,48 @@ class MapSyncTest(unittest.TestCase):
         self.assertIsNone(bundled)
         self.assertEqual(cached, self.sync.session_path(objective['sha256'] + '.asset'))
         self.assertEqual(cached.read_bytes(), payload)
+
+    def test_selected_map_zip_imports_verified_assets_without_downloading_or_pruning(self):
+        self.sync.start(2, session_version=3)
+        self.sync.cleanup_requested.clear()
+        name = 'Stonehenge'
+        original = self.sync.session_path('map-Stonehenge-' + 'a'*64 + '.json')
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b'older receipt')
+        for item, data in zip(self.bundled['files'][1:], (b'map', b'export', b'old', b'move'), strict=True):
+            path = self.root / item['path']
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        fingerprint = self.remote['maps'][name]
+        remote = dict(self.remote, format=3, community_maps=[name], map_definitions={}, objectives=[], runtime=[])
+        index = [{'id': name, 'label': name, 'contentHash': fingerprint, 'manifestHash': 'b'*64,
+                  'hasObjectives': False}]
+        archive = self.root / 'Download.zip'
+        with patch.object(self.sync, 'map_index', return_value=index), \
+                patch.object(self.sync, '_session_document', return_value=remote), \
+                patch.object(self.sync, '_download') as download, \
+                patch.object(self.sync, 'sync_sound_packs') as sound_sync:
+            for data in (b'bad', b'new'):
+                with ZipFile(archive, 'w') as output:
+                    output.writestr('map-catalog.json', encode({'maps': {name: fingerprint, 'Unknown': 'c'*64}}))
+                    output.writestr(MAP_ARCHIVE_ASSETS + row(ASSET, b'new')['sha256'] + '.asset', data)
+                    output.writestr(MAP_ARCHIVE_ASSETS + row(NEW, b'move')['sha256'] + '.asset', b'move')
+                    output.writestr('../unrelated.txt', b'do not extract')
+                result = self.sync.import_map_archive(archive)
+                self.assertEqual(result['installed'], [name] if data == b'new' else [])
+                if data == b'bad':
+                    self.assertFalse(self.sync.session_path('map-Stonehenge-' + 'b'*64 + '.json').exists())
+                    self.assertFalse(list(original.parent.glob('*.asset')))
+                    self.assertTrue(result['rejected'][0].startswith('Stonehenge:'))
+                self.assertTrue(result['rejected'][-1].startswith('Unknown:'))
+            self.assertEqual(self.sync.import_map_archive(archive)['skipped'], [name])
+            self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
+            download.assert_not_called()
+            sound_sync.assert_not_called()
+        self.assertEqual(original.read_bytes(), b'older receipt')
+        self.assertFalse(self.sync.cleanup_requested.is_set())
+        self.assertFalse((self.root.parent / 'unrelated.txt').exists())
+        self.assertFalse(list(self.root.rglob('*.tmp')))
 
     def test_minimap_graphic_is_optional_and_cached_with_its_verified_map(self):
         from community_transport import CommunityError
