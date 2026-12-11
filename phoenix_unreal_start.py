@@ -1,4 +1,4 @@
-"""Open the packaged Windows test menu and host the live community controls."""
+"""Open the packaged in-game menu and host the live community controls."""
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -46,22 +46,36 @@ def run_menu(command, cwd, environment, artifact):
         raise NativeResourceBusy(BUSY_MESSAGE) from exc
 
 
+class MenuNotStarted(Exception):
+    """The in-game menu failed before the game began, so the classic launcher can open instead."""
+
+
 def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
-    """Return True after a packaged fullscreen session, or False for desktop-only builds."""
+    """Return True after a packaged fullscreen session, or False for desktop-only builds.
+
+    Stable and test releases behave the same: a release that carries the in-game menu (RetailMenu) starts
+    in it, on its own channel's servers. A stable release without it keeps the classic launcher."""
     if (os.environ.get('PHOENIX_STARTER_CLASSIC') == '1'
             or os.environ.get(STARTER_PAGE_ENV) in HANDOFF_PAGES):
         return False
     release = read_release_file((root / 'RELEASE.json').read_bytes())
-    if release['channel'] != 'test':
+    retail = (root / 'RetailMenu/package.json').is_file()
+    if release['channel'] != 'test' and not retail:
         return False
     group = load((root / SERVER_GROUP_PATH).read_bytes())
-    target = next((server for server in group['servers']
-                   if server['id'] == 'gameserver01' and server['role'] == 'test'), None)
-    if target is None:
-        raise ValueError('GameServer01 is missing from the packaged test server group.')
     previous = os.environ.get(RECONNECT_SERVER_ENV)
-    target = next((server for server in group['servers']
-                   if server['server_id'] == previous and server['role'] == 'test'), target)
+    if release['channel'] == 'test':
+        target = next((server for server in group['servers']
+                       if server['id'] == 'gameserver01' and server['role'] == 'test'), None)
+        if target is None:
+            raise ValueError('GameServer01 is missing from the packaged test server group.')
+        target = next((server for server in group['servers']
+                       if server['server_id'] == previous and server['role'] == 'test'), target)
+    else:
+        # Production: the sign-in tries this channel's servers in its own order (preferred_group_lobby), so
+        # only a server the player was just on is named.
+        target = next((server for server in group['servers']
+                       if server['server_id'] == previous and server['role'] == 'production'), None)
 
     profile = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter'
     runs = profile / 'unreal-menu-runs'
@@ -74,11 +88,21 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
         f'-ABSLOG={artifact / "Unreal.log"}',
         f'-PhoenixStarterPanels={artifact / "panel-page.txt"}', '-stdout',
     ]
-    os.environ[RECONNECT_SERVER_ENV] = target['server_id']
+    if target is not None:
+        os.environ[RECONNECT_SERVER_ENV] = target['server_id']
     try:
-        if (root / 'RetailMenu/package.json').is_file():
+        if retail:
             from phoenix_retail_start import start
-            return start(root, host)
+            progress = {}
+            try:
+                return start(root, host, progress)
+            except NativeResourceBusy:
+                raise
+            except Exception as exc:
+                if progress.get('game_started'):
+                    raise
+                # Nothing of the game ran, so the Starter can still open the classic launcher and say why.
+                raise MenuNotStarted(' '.join(str(exc).split()) or type(exc).__name__) from exc
         if not executable.is_file() or not (root / MENU_PAK).is_file():
             raise OSError('The packaged Unreal menu is incomplete.')
         result = host(run, command, root, dict(os.environ), artifact)

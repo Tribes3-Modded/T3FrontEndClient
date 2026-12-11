@@ -161,11 +161,25 @@ class BuildClientRelease(unittest.TestCase):
             self.run_release_command(more_args=('--retail-menu-archive', str(menu), '--retail-menu-sha256', digest))
         fetch.assert_not_called()
 
-    def test_stable_command_does_not_download_the_retail_menu(self):
-        with patch.object(bcr, 'urlopen') as fetch:
+    def test_stable_command_downloads_the_same_pinned_retail_menu(self):
+        menu, digest, package = self.retail_fixture()
+        raw = menu.read_bytes()
+        with patch.object(bcr, 'DEV_RETAIL_MENU_SHA256', digest), patch.object(bcr, 'DEV_RETAIL_MENU_BYTES', len(raw)), \
+             patch.object(bcr, 'urlopen', return_value=io.BytesIO(raw)) as fetch:
             self.run_release_command(channel='stable')
-        fetch.assert_not_called()
-        self.assertFalse((self.top / 'out/client/RetailMenu').exists())
+        client = self.top / 'out/client'
+        self.assertEqual(json.loads((client / 'SOURCE-INFO.json').read_bytes())['retail_menu_archive_sha256'], digest)
+        self.assertEqual(json.loads((client / 'RetailMenu/package.json').read_bytes()), package)
+        for name in ('phoenix_unreal_start.py', 'phoenix_retail_start.py', 'phoenix_menu_panels.py'):
+            self.assertTrue((client / name).is_file(), name)
+        self.assertFalse((client / 'Menu').exists())
+        self.assertEqual(fetch.call_args.args[0].full_url, f'https://store.example/files/{digest}')
+
+    def test_a_stable_build_stops_when_the_pinned_retail_menu_cannot_be_had(self):
+        with patch.object(bcr, 'urlopen', side_effect=OSError('not found')), \
+             self.assertRaisesRegex(bcr.ReleaseError, 'Cannot download the pinned retail Phoenix menu'):
+            self.run_release_command(channel='stable')
+        self.assertFalse((self.top / 'out').exists())
 
     def test_server_list_comes_from_the_pinned_server_group_commit(self):
         self.build()
