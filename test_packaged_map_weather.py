@@ -585,6 +585,119 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
           end
                 ''')
 
+    def drawn_scene(self):
+        return '''
+          local row=maps.KatabaticT22026
+          local world={GetAddress=function()return 1 end}
+          local getWorld=function()return world end
+          gs={GetWorld=getWorld,HasAuthority=function()return false end,
+              GetFullName=function()return row.world..'PersistentLevel.GS' end}
+          position={X=100,Y=-185,Z=250}
+          pc={GetWorld=getWorld,IsLocalPlayerController=function()return true end,
+              PlayerCameraManager={GetCameraLocation=function()return position end}}
+          actors={}
+          for i=0,2 do
+            local body={vectors={},opacity={}}
+            function body:GetCollisionEnabled()return 0 end
+            function body:SetVectorParameterValueOnMaterials(name,value)self.vectors[name]=value end
+            function body:SetScalarParameterValueOnMaterials(name,value)
+              assert(name=='WeatherOpacity');self.opacity[#self.opacity+1]=value
+            end
+            local label=i<2 and 'Kata_Weather_0'..i or 'Snow00'
+            local actor={StaticMeshComponent=body,GetWorld=getWorld,moves=0,
+                         GetFullName=function()return 'StaticMeshActor '..row.world..'PersistentLevel.'..label end}
+            function actor:SetActorHiddenInGame(hidden)self.hidden=hidden end
+            function actor:K2_TeleportTo()self.moves=self.moves+1;return true end
+            actors[i+1]=actor
+          end
+          t,nextTick=0,nil
+          function FindAllOf(kind)return kind=='StaticMeshActor' and actors or {} end
+          function FName(name)return name end
+          function StaticFindObject()return {GetTimeSeconds=function()return t end} end
+          function ExecuteInGameThreadWithDelay(_,callback)nextTick=callback end
+          function step(delta)t=t+delta;nextTick() end
+          lines={}
+          scan=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil end,
+                      scope=function()end,report=function(line)assert(not line:find('_ERROR'),line);lines[#lines+1]=line end})
+        '''
+
+    def test_weather_a_map_draws_itself_goes_under_its_own_name(self):
+        # No list of kinds: the map's materials move and mask the weather; the client sets the indoor boxes,
+        # fades indoors and moves nothing.
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        drawn = ('row.weather=nil;row.weather_drawn={kind="leaves",fade_when_camera_inside=true,'
+                 'actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}},'
+                 'exclusions={{center_cm={100,-200,250},half_cm={5,20,30},yaw=90}}};row.objectives=')
+        self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))])
+        self.lua.execute(self.drawn_scene() + '''
+          local row=maps.KatabaticT22026
+          assert(row.weather==nil and row.weather_drawn.kind=='leaves')
+          scan(gs,pc);scan(gs,pc)
+          assert(#lines==1 and lines[1]=='WEATHER_DRAWN_READY|kind=leaves|layers=2|boxes=1|local_cosmetic=true',lines[1])
+          for i=1,2 do
+            local mesh=actors[i].StaticMeshComponent
+            assert(mesh.vectors.WeatherBox1_Center.Y==-200 and mesh.vectors.WeatherBox1_Half.Z==30)
+            assert(math.abs(mesh.vectors.WeatherBox1_Axis.X)<1e-12 and mesh.vectors.WeatherBox1_Axis.Y==1)
+            assert(mesh.vectors.WeatherColor==nil and not actors[i].hidden)
+          end
+          assert(next(actors[3].StaticMeshComponent.vectors)==nil)
+          step(0);step(.25)
+          position={X=115,Y=-200,Z=250};step(.25);step(.25);step(.25)
+          position.Z=281;step(.25);step(.25);step(.25)
+          local expected={1,.5,0,.5,1}
+          for i=1,2 do
+            local opacity=actors[i].StaticMeshComponent.opacity
+            assert(#opacity==#expected)
+            for n,value in ipairs(expected)do assert(opacity[n]==value) end
+            assert(actors[i].moves==0)
+          end
+        ''')
+
+    def test_drawn_weather_runs_beside_the_maps_other_weather_and_goes_with_weather_off(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        drawn = ('row.weather.actors={{actor="Snow00",index=0}};row.weather_drawn={kind="spores_2",'
+                 'actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}}};row.objectives=')
+        adapter = self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))
+        self.lua.globals().maps = self.catalog([adapter])
+        self.lua.execute(self.drawn_scene() + '''
+          scan(gs,pc)
+          assert(lines[1]=='WEATHER_DRAWN_READY|kind=spores_2|layers=2|boxes=0|local_cosmetic=true',lines[1])
+          assert(lines[2]:find('WEATHER_2026_READY|kind=snow',1,true),lines[2])
+          step(.25)
+          assert(actors[3].moves>0 and actors[1].moves==0 and actors[2].moves==0)
+          assert(#actors[1].StaticMeshComponent.opacity==0)
+          -- Weather Off hides the map-drawn layers with the rest.
+          maps.KatabaticT22026.weather_off=true
+          gs.HasAuthority=function()return false end
+          local off=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil end,
+                      scope=function()end,report=function(line)lines[#lines+1]=line end})
+          off(gs,pc)
+          assert(actors[1].hidden and actors[2].hidden and actors[3].hidden)
+        ''')
+
+    def test_drawn_weather_rejects_malformed_values_before_actor_setup(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        good = 'kind="leaves",actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}}'
+        for index, (bad, error) in enumerate((
+                ('kind="two words",actors={{actor="Kata_Weather_00",index=0}}', 'weather_drawn_requires_its_name'),
+                ('actors={{actor="Kata_Weather_00",index=0}}', 'weather_drawn_requires_its_name'),
+                ('kind="leaves",actors={}', 'weather_drawn_actor_contract'),
+                ('kind="leaves",actors={{actor="Kata_Weather_00",index=1}}', 'weather_drawn_actor_identity'),
+                (good + ',fade_when_camera_inside=1', 'weather_camera_fade_requires_boolean'),
+                (good + ',exclusions={{center_cm={0,0,0},half_cm={0,1,1},yaw=0}}',
+                 'weather_exclusion_requires_positive_half_extents'))):
+            with self.subTest(bad=bad):
+                self.run = self.root / f'bad{index}'
+                self.run.mkdir()
+                drawn = f'row.weather=nil;row.weather_drawn={{{bad}}};row.objectives='
+                self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))])
+                self.lua.globals().expected = error
+                self.lua.execute(self.drawn_scene() + '''
+          local ok,why=pcall(scan,gs,pc)
+          assert(not ok and tostring(why):find(expected,1,true),tostring(why))
+          for i=1,3 do assert(next(actors[i].StaticMeshComponent.vectors)==nil and not actors[i].hidden) end
+                ''')
+
     def test_exclusions_reject_malformed_values_before_actor_setup(self):
         self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
         self.lua.execute('''
