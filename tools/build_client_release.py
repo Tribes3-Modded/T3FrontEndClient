@@ -35,6 +35,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from contextlib import ExitStack
 from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Callable, NamedTuple
@@ -49,6 +50,7 @@ from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
 from phoenix_retail_package import read_archive as read_retail_menu  # noqa: E402
 from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
 from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
+from store_address import fallback_open  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
 
 CLIENT = 'Client Files/'
@@ -66,11 +68,11 @@ RETAIL_MENU_SOURCE = {'phoenix_retail_start.py', 'phoenix_retail_package.py', 'b
                       *(f'lua/phoenix_retail_{name}.lua' for name in ('menu', 'scenes', 'showcase', 'scene_art'))}
 MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py', *RETAIL_MENU_SOURCE}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
-# Immutable cooked menu input for the Windows Dev Starter.
+# Reviewed cooked inputs for Windows Dev. The retail widget is the default;
+# the standalone Unreal preview can still be selected explicitly.
+DEV_RETAIL_MENU_SHA256 = '6e1fd4979f388e82154550f777c826d0660c3b490cb379c5adf5227cd9e832e4'
+DEV_RETAIL_MENU_BYTES = 34_709
 DEV_UNREAL_MENU_SHA256 = '5c892010268a145cb9726b187b578caef8f87bc823ae10e9b3755caa5ab36577'
-DEV_UNREAL_MENU_TAG = 'test-v2026.12.07.005'
-DEV_UNREAL_MENU_ASSET = 'Phoenix-Fullscreen-Oasis-Wind-Windows.zip'
-MAX_MENU_ARCHIVE_BYTES = 2 * 1024**3
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
 SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
 ICONS = ('client', 'server', 'editor', 'folder')
@@ -202,29 +204,21 @@ def read_unreal_menu(path, expected_sha):
     return files
 
 
-class PublishedMenuArchive(NamedTuple):
-    tag: str
-    asset: str
-
-
-def read_published_unreal_menu(source):
-    """Stream the reviewed GitHub asset to disk and verify the pin before opening the ZIP."""
-    url = ('https://github.com/Tribes3-Modded/T3FrontEndClient/releases/download/'
-           f'{source.tag}/{source.asset}')
-    request = Request(url, headers={'User-Agent': 'Phoenix-Rising-Release-Builder'})
-    with tempfile.TemporaryDirectory(prefix='phoenix-menu-') as folder:
-        archive = Path(folder) / 'menu.zip'
-        try:
-            with urlopen(request, timeout=60) as response, archive.open('xb') as output:
-                size = 0
-                while chunk := response.read(1 << 20):
-                    size += len(chunk)
-                    if size > MAX_MENU_ARCHIVE_BYTES:
-                        raise ReleaseError('The published Unreal menu ZIP exceeds the GitHub release asset limit.')
-                    output.write(chunk)
-        except (OSError, HTTPException) as exc:
-            raise ReleaseError(f'Cannot download the pinned Unreal menu from {url}: {exc}') from exc
-        return read_unreal_menu(archive, DEV_UNREAL_MENU_SHA256)
+def fetch_retail_menu(store, folder):
+    if not store.startswith('https://'):
+        raise ReleaseError('The content store must use HTTPS.')
+    url = f"{store.rstrip('/')}/files/{DEV_RETAIL_MENU_SHA256}"
+    request = Request(url, headers={'User-Agent': 'Phoenix-Rising-Release-Builder', 'Accept-Encoding': 'identity'})
+    try:
+        with fallback_open(urlopen)(request, timeout=30) as response:
+            raw = response.read(DEV_RETAIL_MENU_BYTES + 1)
+    except (OSError, HTTPException) as exc:
+        raise ReleaseError(f'Cannot download the pinned retail Phoenix menu from {url}: {exc}') from exc
+    if len(raw) != DEV_RETAIL_MENU_BYTES or sha256(raw) != DEV_RETAIL_MENU_SHA256:
+        raise ReleaseError('The downloaded retail Phoenix menu does not match its pinned size and SHA-256.')
+    archive = Path(folder) / 'PhoenixRetailMenu-AirArena-UE5.3.2.zip'
+    archive.write_bytes(raw)
+    return archive, DEV_RETAIL_MENU_SHA256
 
 
 class MenuRelease(NamedTuple):
@@ -384,17 +378,13 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
         if 'python/python.exe' not in files:
             raise ReleaseError('Local Play needs the console Python executable in the pinned Windows Starter base.')
         files.update(read_local_host(local_host, tag))
-    menu_sha = menu_source = menu_asset = None
+    menu_sha = menu_source = None
     if unreal_menu is not None:
         if channel != 'test':
             raise ReleaseError('The Unreal front end is enabled for Windows test releases only.')
         if isinstance(unreal_menu, MenuRelease):
             menu, menu_source = read_release_menu(unreal_menu)
             menu_sha = DEV_UNREAL_MENU_SHA256  # proven by the earlier release's provenance
-        elif isinstance(unreal_menu, PublishedMenuArchive):
-            menu = read_published_unreal_menu(unreal_menu)
-            menu_sha = DEV_UNREAL_MENU_SHA256
-            menu_asset = {'release': unreal_menu.tag, 'asset': unreal_menu.asset}
         else:
             archive, menu_sha = unreal_menu
             menu = read_unreal_menu(archive, menu_sha)
@@ -424,7 +414,6 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
                                              'base_archive_sha256': base_sha,
                                              **({'unreal_menu_archive_sha256': menu_sha} if menu_sha else {}),
                                              **({'unreal_menu_from_release': menu_source} if menu_source else {}),
-                                             **({'unreal_menu_release_asset': menu_asset} if menu_asset else {}),
                                              **({'retail_menu_archive_sha256': retail_menu_sha} if retail_menu_sha else {}),
                                              **({'local_play': {'backend_commit': local_host.backend_commit,
                                                                 'bundle_sha256': local_host.sha256}}
@@ -568,14 +557,16 @@ def main(argv=None):
         unreal_menu = MenuRelease(args.unreal_menu_from_release)
     elif args.unreal_menu_archive:
         unreal_menu = (args.unreal_menu_archive, args.unreal_menu_sha256.lower())
-    elif args.channel == 'test' and retail_menu is None:
-        unreal_menu = PublishedMenuArchive(DEV_UNREAL_MENU_TAG, DEV_UNREAL_MENU_ASSET)
     else:
         unreal_menu = None
     group = (server_group_list(args.server_group_repo, args.server_group_sha, args.channel), args.server_group_sha)
-    report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
-                   group, launcher=compile_launcher if args.launcher_exe else None, unreal_menu=unreal_menu,
-                   local_host=local_host, retail_menu=retail_menu)
+    with ExitStack() as scratch:
+        if args.channel == 'test' and retail_menu is None and unreal_menu is None:
+            folder = scratch.enter_context(tempfile.TemporaryDirectory(prefix='phoenix-retail-menu-'))
+            retail_menu = fetch_retail_menu(args.store, folder)
+        report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
+                       group, launcher=compile_launcher if args.launcher_exe else None, unreal_menu=unreal_menu,
+                       local_host=local_host, retail_menu=retail_menu)
     print(json.dumps(report, indent=1))
 
 

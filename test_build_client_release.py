@@ -69,7 +69,7 @@ class BuildClientRelease(unittest.TestCase):
         return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                          self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
 
-    def test_retail_window_build_includes_the_verified_widgets_without_its_map(self):
+    def retail_fixture(self):
         from phoenix_retail_package import LINEUP, WIDGET, WIDGET_FILES
 
         cook = self.top / 'retail.zip'
@@ -82,6 +82,10 @@ class BuildClientRelease(unittest.TestCase):
             for name, raw in files.items():
                 archive.writestr(name, raw)
         pin = hashlib.sha256(cook.read_bytes()).hexdigest()
+        return cook, pin, package
+
+    def test_retail_window_build_includes_the_verified_widgets_without_its_map(self):
+        cook, pin, package = self.retail_fixture()
         self.build(retail_menu=(cook, pin))
         client = self.top / 'out/client'
         for name in bcr.RETAIL_MENU_SOURCE:
@@ -118,39 +122,50 @@ class BuildClientRelease(unittest.TestCase):
         self.build('without-new-host')
         self.assertFalse((self.top / 'without-new-host/client/local-host').exists())
 
-    def test_windows_dev_command_uses_the_pinned_github_menu_asset(self):
-        output = self.top / 'out'
-        menu = self.top / 'menu.zip'
-        with zipfile.ZipFile(menu, 'w') as archive:
-            for name in bcr.MENU_FILES:
-                archive.writestr(name, b'cooked payload')
-        digest = bcr.file_sha256(menu)
+    def run_release_command(self, channel='test', more_args=()):
         args = [
             '--base', str(self.base), '--base-sha256', self.sha,
-            '--channel', 'test', '--version', '2026.11.30.001', '--source-sha', 'a' * 40,
-            '--store', 'https://store.example', '--output', str(output),
+            '--channel', channel, '--version', '2026.11.30.001', '--source-sha', 'a' * 40,
+            '--store', 'https://store.example/', '--output', str(self.top / 'out'),
             '--server-group-repo', str(self.group_repo), '--server-group-sha', self.group_sha,
         ]
-        clean = {k: v for k, v in os.environ.items() if not k.startswith('PHOENIX_STARTER_UNREAL')}
-        with patch.object(bcr.os, 'environ', clean), patch.object(bcr, 'DEV_UNREAL_MENU_SHA256', digest), \
-             patch.object(bcr, 'urlopen', return_value=io.BytesIO(menu.read_bytes())) as fetch, \
-             patch.object(bcr, 'server_group_list', return_value=self.group_raw), redirect_stdout(io.StringIO()):
-            bcr.main(args)
-        source = json.loads((output / 'client/SOURCE-INFO.json').read_bytes())
-        self.assertEqual(source['unreal_menu_archive_sha256'], digest)
-        self.assertEqual(source['unreal_menu_release_asset'],
-                         {'release': bcr.DEV_UNREAL_MENU_TAG, 'asset': bcr.DEV_UNREAL_MENU_ASSET})
-        self.assertEqual(fetch.call_args.args[0].full_url,
-                         'https://github.com/Tribes3-Modded/T3FrontEndClient/releases/download/'
-                         f'{bcr.DEV_UNREAL_MENU_TAG}/{bcr.DEV_UNREAL_MENU_ASSET}')
-        for name in bcr.MENU_FILES:
-            self.assertEqual((output / 'client' / name).read_bytes(), b'cooked payload')
+        clean = {k: v for k, v in os.environ.items()
+                 if not k.startswith(('PHOENIX_STARTER_UNREAL', 'PHOENIX_STARTER_RETAIL'))}
+        with patch.object(bcr.os, 'environ', clean), patch.object(bcr, 'server_group_list', return_value=self.group_raw), \
+             redirect_stdout(io.StringIO()):
+            bcr.main([*args, *more_args])
 
-    def test_downloaded_menu_pin_is_checked_before_opening_the_zip(self):
-        source = bcr.PublishedMenuArchive(bcr.DEV_UNREAL_MENU_TAG, bcr.DEV_UNREAL_MENU_ASSET)
-        with patch.object(bcr, 'urlopen', return_value=io.BytesIO(b'not the approved payload')), \
-             self.assertRaisesRegex(bcr.ReleaseError, 'pinned SHA-256'):
-            self.build(unreal_menu=source)
+    def test_windows_dev_command_downloads_the_pinned_retail_menu(self):
+        menu, digest, package = self.retail_fixture()
+        raw = menu.read_bytes()
+        with patch.object(bcr, 'DEV_RETAIL_MENU_SHA256', digest), patch.object(bcr, 'DEV_RETAIL_MENU_BYTES', len(raw)), \
+             patch.object(bcr, 'urlopen', return_value=io.BytesIO(raw)) as fetch:
+            self.run_release_command()
+        client = self.top / 'out/client'
+        source = json.loads((client / 'SOURCE-INFO.json').read_bytes())
+        self.assertEqual(source['retail_menu_archive_sha256'], digest)
+        self.assertEqual(json.loads((client / 'RetailMenu/package.json').read_bytes()), package)
+        self.assertFalse((client / 'Menu').exists())
+        self.assertEqual(fetch.call_args.args[0].full_url, f'https://store.example/files/{digest}')
+
+    def test_retail_menu_download_rejects_wrong_size_or_digest_before_building(self):
+        for raw in (b'too short', b'x' * bcr.DEV_RETAIL_MENU_BYTES):
+            with self.subTest(size=len(raw)), patch.object(bcr, 'urlopen', return_value=io.BytesIO(raw)), \
+                 self.assertRaisesRegex(bcr.ReleaseError, 'pinned size and SHA-256'):
+                self.run_release_command()
+        self.assertFalse((self.top / 'out').exists())
+
+    def test_explicit_retail_menu_skips_the_download(self):
+        menu, digest, _ = self.retail_fixture()
+        with patch.object(bcr, 'urlopen') as fetch:
+            self.run_release_command(more_args=('--retail-menu-archive', str(menu), '--retail-menu-sha256', digest))
+        fetch.assert_not_called()
+
+    def test_stable_command_does_not_download_the_retail_menu(self):
+        with patch.object(bcr, 'urlopen') as fetch:
+            self.run_release_command(channel='stable')
+        fetch.assert_not_called()
+        self.assertFalse((self.top / 'out/client/RetailMenu').exists())
 
     def test_server_list_comes_from_the_pinned_server_group_commit(self):
         self.build()
