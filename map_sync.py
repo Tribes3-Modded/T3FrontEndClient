@@ -3,6 +3,7 @@ import gzip
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
+from functools import partial
 import hashlib
 import http.client
 import json
@@ -902,14 +903,16 @@ class MapSync:
                 **({'minimap': minimap_payload(map_id, doc['minimap'])} if 'minimap' in doc else {})}
 
     def import_map_archive(self, path):
-        """Seed the same map cache as a normal download, trusting only the host manifest."""
+        """Seed the normal map and sound caches using host and Store manifests."""
+        from sound_packs import ARCHIVE_CATALOG, archive_pack_versions
+
         if not self.session_enabled:
             raise CommunityError('Connect to a server that supports per-map downloads.')
         try:
             with ZipFile(path) as archive:
                 entries = archive.namelist()
-                if len(entries) > MAX_MERGED_HOST_FILES + 2 or len(entries) != len(set(entries)):
-                    raise ValueError('The map ZIP has too many files or duplicate entries.')
+                if len(entries) > MAX_MERGED_HOST_FILES + 3 or len(entries) != len(set(entries)):
+                    raise ValueError('The ZIP has too many files or duplicate entries.')
                 with archive.open('map-catalog.json') as stream:
                     catalog = json.loads(bounded_read(stream))
                 if not isinstance(catalog, dict):
@@ -920,9 +923,18 @@ class MapSync:
                 if (not isinstance(maps, dict) or not 1 <= len(maps) <= MAX_MAPS
                         or any(not valid_id(name) or not valid_sha(sha) for name, sha in maps.items())):
                     raise ValueError('The map ZIP has an invalid catalog.')
-                return self._import_archive_maps(archive, maps)
+                packs = None
+                if ARCHIVE_CATALOG in entries:
+                    with archive.open(ARCHIVE_CATALOG) as stream:
+                        packs = archive_pack_versions(json.loads(bounded_read(stream)))
+                result = self._import_archive_maps(archive, maps)
+                if packs:
+                    self._import_archive_packs(archive, packs, result)
+                return result
+        except CommunityError:
+            raise
         except (BadZipFile, KeyError, EOFError, RuntimeError, NotImplementedError, zlib.error) as exc:
-            raise ValueError('Choose a readable map ZIP exported by a Phoenix Rising host.') from exc
+            raise ValueError('Choose a readable Phoenix Rising map and sound pack ZIP.') from exc
 
     def _import_archive_maps(self, archive, maps):
         current = {row['id']: row for row in self.map_index() if row['id'] in maps}
@@ -946,6 +958,23 @@ class MapSync:
                 else:
                     result['installed'].append(item['label'])
         return result
+
+    def _import_archive_packs(self, archive, packs, result):
+        from sound_packs import SoundPackCache, SoundPackError, SoundPackSync, index_channel
+
+        try:
+            with self.lock, self._workspace_cache_lock():
+                with self.store_lock:
+                    store = self.pack_store
+                if store is None:
+                    raise SoundPackError('This server does not advertise a content store.')
+                cache = SoundPackCache(self.workspace, index_channel(self.package))
+                sync = SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
+                                     cancelled=self.cancelled, disk_reserve=DISK_RESERVE_BYTES)
+                sync.import_archive(packs, partial(self._import_archive_asset, archive), result)
+        except (SoundPackError, OSError, http.client.HTTPException) as exc:
+            self._check_cancelled()
+            result['rejected'].extend(f'{pack} {version}: {exc}' for pack, version in packs.items())
 
     def sync_map(self, map_id, fingerprint, manifest_hash=None, *, obsolete=None, notice_target=None, archive=None):
         if not valid_id(map_id) or not valid_sha(fingerprint):

@@ -4073,13 +4073,13 @@ class Desktop:
             if not self.map_sync.session_enabled:
                 status.set('Connect to a server that supports per-map downloads first.')
                 return
-            file = filedialog.askopenfilename(parent=panel, title='Install maps from ZIP',
+            file = filedialog.askopenfilename(parent=panel, title='Install maps and sound packs from ZIP',
                                               filetypes=[('ZIP archives', '*.zip')])
             if not file:
                 return
             self.map_archive_busy = True
             button.configure(state='disabled')
-            status.set('Checking the ZIP against this server’s map catalog…')
+            status.set('Checking the ZIP against the server and Store catalogs…')
             self.fetch_map_rows(lambda: self.map_sync.import_map_archive(file), complete)
 
         def complete(result, error):
@@ -4102,7 +4102,7 @@ class Desktop:
                 summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
             status.set('\n'.join(summary))
 
-        button = self.button(panel, 'Install maps from ZIP', choose_archive, False)
+        button = self.button(panel, 'Install maps and sound packs from ZIP', choose_archive, False)
         button.pack(anchor='w', pady=(8, 0))
 
     def add_start_menu_shortcut_setting(self, panel):
