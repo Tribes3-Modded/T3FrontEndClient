@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 from threading import Event, Lock, Thread
 import time
 from uuid import uuid4
@@ -11,6 +12,8 @@ from uuid import uuid4
 from phoenix_retail_package import DIRECTORY, LINEUP, MANIFEST, verify
 
 START_STAGE = re.compile(r'[a-z][a-z-]{0,39}')
+RUNS_KEPT = 5
+OWN_FOLDER_ENV = 'PHOENIX_MENU_OWN_FOLDER'  # =1: the menu stages a game folder of its own each start, as before #394
 _start_origin = None
 
 
@@ -78,6 +81,50 @@ def window_commands(environ=None, *, size=screen_size, emit=print):
 CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
 
 
+def prune_menu_runs(runs, current, *, keep=RUNS_KEPT, emit=print):
+    """Keep the logs of the newest few menu starts and remove the older run folders.
+
+    Nothing removed them before, so they grew by one per start (110 on one PC, Dec 11). The caller holds
+    the native resource gate, so no other menu is using one of them."""
+    runs, current = Path(runs), Path(current)
+    removed = 0
+    try:
+        if runs.is_symlink() or runs.is_junction():
+            return 0
+        older = sorted(((path.stat().st_mtime, path.name) for path in runs.iterdir()
+                        if path != current and re.fullmatch(r'[0-9a-f]{32}', path.name)
+                        and path.is_dir() and not path.is_symlink() and not path.is_junction()), reverse=True)
+    except OSError:
+        return 0
+    for _, name in older[max(keep - 1, 0):]:  # the current start is one of the kept ones
+        try:
+            shutil.rmtree(runs / name)
+            removed += 1
+        except OSError:
+            continue  # A file still open elsewhere; the next start tries again.
+    if removed:
+        emit(f'Menu logs: removed {removed} old run folder(s); the newest {keep} are kept.')
+    return removed
+
+
+def copy_note(lines, game, size):
+    """One plain line when the kept game holds real copies in place of links to the Steam files, or None."""
+    from client_preparation import gigabytes
+
+    mode = next((line.split('|') for line in lines if line.startswith('BULK_STAGE|')), ('', ''))[1]
+    try:
+        counts = json.loads(next(line for line in lines if line.startswith('BULK_STAGE_SUMMARY|')).split('|', 1)[1])
+    except (StopIteration, ValueError):
+        counts = {}
+    if mode == 'private_copy':
+        return (f'This drive cannot link files to the Steam install, so Phoenix Rising keeps one copy of the game '
+                f'({gigabytes(size)}) at {game}. It is made once and reused.')
+    if counts.get('cache_hardlinks') or counts.get('cache_published_bytes'):
+        return (f'The Steam library is on another drive, so Phoenix Rising keeps one copy of the game '
+                f'({gigabytes(size)}) at {counts.get("cache_root")}. It is made once and reused.')
+    return None
+
+
 def _load_package(root):
     directory = (root / DIRECTORY).resolve(strict=True)
 
@@ -113,6 +160,13 @@ def _store_map(root, workspace, map_id):
         revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
         package = verify_package(root, skip_cooked=True)
         overlay, catalog, definitions, objectives = load_overlay(workspace, revision, package)
+        # The map download cache is trimmed only while the kept game's lock is free, and from here on the menu
+        # holds that lock until it closes (#394). So trim it now; the home map just read is the newest and stays.
+        try:
+            sync.cleanup_requested.set()
+            sync.cleanup_cached_maps()
+        except Exception as exc:
+            print(f'The map download cache was not trimmed: {exc}', flush=True)
         selected = custom_definitions(definitions).get(map_id)
         if selected is None or catalog.get(map_id) != row['contentHash']:
             raise ValueError('The verified menu map definition does not match the test catalog.')
@@ -158,6 +212,7 @@ class RetailSession:
     """One owned native window and at most one authenticated match travel."""
 
     fullscreen_default = True
+    stable = None  # the kept game this menu holds, when it runs from it (client_entry adds match maps to it)
 
     def __init__(self, game, profile, exchange, expected):
         self.game, self.profile, self.exchange, self.expected = game, profile, exchange, expected
@@ -244,7 +299,7 @@ class RetailSession:
                 path.unlink(missing_ok=True)
 
 
-def _start_game(root, game, map_package, profile, artifact, exchange, host):
+def _start_game(root, game, map_package, profile, artifact, exchange, host, kept=None):
     from client_support import REL, engine_command_line, save
     from owned_native_session import run_owned_job
 
@@ -257,6 +312,7 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host):
                f'-abslog={artifact / "Unreal.log"}']
     stopped = Event()
     session = RetailSession(game, profile, exchange, engine_command_line(command[1:]))
+    session.stable = kept
 
     def monitor():
         while not stopped.wait(.2):
@@ -292,7 +348,9 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host):
 
 
 def start(root, host):
-    from client_preparation import empty_client_job, remove_staged_game, stage
+    from contextlib import ExitStack
+    from client_preparation import (empty_client_job, lock_stable_game, remove_per_run_games, remove_staged_game,
+                                    stage)
     from client_support import discover_game, verify_game
     from native_resource_gate import native_resources
     from player_profile import ProfileSession, retail_slate_override
@@ -305,8 +363,11 @@ def start(root, host):
     if workspace == source or source in workspace.parents:
         raise ValueError('The retail menu workspace must be outside the Steam installation.')
     workspace.mkdir(parents=True, exist_ok=True)
-    artifact = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter/unreal-menu-runs' / uuid4().hex
+    runs = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter/unreal-menu-runs'
+    artifact = runs / uuid4().hex
     artifact.mkdir(parents=True)
+
+    staging = []
     run = None
     native_started = cleanup_confirmed = False
 
@@ -314,19 +375,51 @@ def start(root, host):
         nonlocal run
         if message.startswith('Session: '):
             run = Path(message.removeprefix('Session: '))
+        if message.startswith(('BULK_STAGE|', 'BULK_STAGE_SUMMARY|')):
+            staging.append(message)
         print(message, flush=True)
 
-    with native_resources(timeout_ms=15000):
+    def staged(kept):
+        staging.clear()
+        stage(root, source, workspace, package, manifest, identities, verification, catalog=catalog,
+              map_overlay=overlay, custom_maps=definitions, objectives_downloaded=objectives, emit=notice,
+              stable=kept, objective_copies=True)
+
+    with native_resources(timeout_ms=15000), ExitStack() as held:
+        start_mark('menu-start')
+        # Under the gate no other menu is running, so old run folders and per-start games are not in use.
+        prune_menu_runs(runs, artifact, emit=notice)
+        remove_per_run_games(workspace, emit=notice)
+        start_mark('old-folders-cleared')
+        package, overlay, catalog, definitions, objectives, map_package = _store_map(root, workspace, map_id)
+        start_mark('signed-in-and-map-checked')
+        manifest, identities, verification = verify_game(source, workspace)
+        start_mark('game-files-checked')
+        # The menu runs the one kept game that classic matches use (#394): the executable's path never changes,
+        # so Windows, the graphics driver and the firewall see one program, and a later start stages only what
+        # changed. The lock is held until the game's Job has ended; a match joined meanwhile only adds its maps
+        # (client_preparation.open_menu_game). Nothing is removed at exit.
+        kept = None
+        if os.environ.get(OWN_FOLDER_ENV) == '1':
+            notice(f'Menu game folder: a folder of its own for this start ({OWN_FOLDER_ENV}=1).')
+        else:
+            try:
+                kept = held.enter_context(lock_stable_game(root, source, workspace))
+                staged(kept)
+            except Exception as exc:
+                # Nothing has started yet, so the way every release before #394 worked is still open.
+                held.close()
+                kept = None
+                notice('Menu game folder: the kept game could not be used, so this start uses a folder of its '
+                       f'own: {" ".join(str(exc).split())}')
         try:
-            start_mark('menu-start')
-            package, overlay, catalog, definitions, objectives, map_package = _store_map(root, workspace, map_id)
-            start_mark('signed-in-and-map-checked')
-            manifest, identities, verification = verify_game(source, workspace)
-            start_mark('game-files-checked')
-            stage(root, source, workspace, package, manifest, identities, verification, catalog=catalog,
-                  map_overlay=overlay, custom_maps=definitions, objectives_downloaded=objectives, emit=notice)
+            if kept is None:
+                staged(None)
             start_mark('game-files-staged')
-            game = run / 'game'
+            game = kept.game if kept is not None else run / 'game'
+            note = copy_note(staging, game, sum(item['bytes'] for item in manifest['files']))
+            if note:
+                notice(note)
             exchange = _stage_home(root, game, artifact, map_package, assets)
             with ProfileSession(mode='/Script/Engine.GameModeBase', workspaces=(workspace,), source_game=source,
                                 package_root=root, bootstrap_map=map_package) as player:
@@ -336,7 +429,8 @@ def start(root, host):
                 native_started = True
                 start_mark('game-starting')
                 try:
-                    result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host)
+                    result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,
+                                                         kept)
                 except Exception:
                     try:
                         receipt = json.loads((artifact / 'native/execution.json').read_bytes())
@@ -356,5 +450,6 @@ def start(root, host):
                 raise OSError(f'The retail Phoenix home exited with code {result["exit_code"]}.')
             return True
         finally:
-            if run is not None and (not native_started or cleanup_confirmed):
+            # A folder of its own is this start's alone, so it goes when the game has. The kept game stays.
+            if kept is None and run is not None and (not native_started or cleanup_confirmed):
                 remove_staged_game(workspace, run)

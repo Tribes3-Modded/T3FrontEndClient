@@ -143,6 +143,9 @@ class CommunityGame:
                   '--prepare-only','--game-dir',str(self.game_source),'--workspace',str(self.workspace)]
             if revision is not None:
                 argv += ['--map-revision', revision]
+            if getattr(self.retail_session, 'stable', None) is not None:
+                # The menu's game is running from the kept game folder; this match only adds its maps (#394).
+                argv.append('--menu-open')
             self.preparation_thread=threading.Thread(target=self._prepare,args=(argv,artifacts),name='client-preparation',daemon=False)
             self.preparation_thread.start()
             return True
@@ -160,6 +163,8 @@ class CommunityGame:
             if log.is_file() and log.stat().st_size>1048576: raise CommunityError('Preparation output exceeded its bound.')
             lines=log.read_text(errors='replace').splitlines() if log.is_file() else []
             descriptors=[line[len('CLIENT_PREPARED|'):]for line in lines if line.startswith('CLIENT_PREPARED|')]
+            for line in lines:
+                if line.startswith('CLIENT_MENU_FALLBACK|'):print(line[:600],flush=True)  # say why in the Starter's own log
             unused = logged_stage(lines)
             with self.lock:
                 if self.preparation_stop_requested:

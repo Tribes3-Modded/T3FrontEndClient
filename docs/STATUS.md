@@ -290,6 +290,27 @@ their digests match. Each preparation refreshes its map inventory and removes
 stale files inside its private game tree. An exclusive lease and owned Job
 receipts keep preparation from changing a running game's files.
 
+The in-game menu runs that same kept game (#394), so one install and channel
+has one `TribesRivals.exe` path for the menu and for classic matches. The menu
+holds the game's lock for its whole session and removes nothing when it closes.
+A match prepared or joined while the menu is open only adds its map files to
+the running game (`client.py --prepare-only --menu-open`): nothing is removed
+or rewritten, and that mode is refused unless another holder has the lock.
+If that cannot be done, the match is prepared in a `client-*` folder of its
+own and linked from there, as before, and the log says why
+(`CLIENT_MENU_FALLBACK`). If the menu cannot use the kept game at start, it
+stages a folder of its own for that start and says why.
+`PHOENIX_MENU_OWN_FOLDER=1` forces that older way.
+Before then every menu start staged a new `client-*/game`, so Windows, the
+graphics driver and the firewall saw a new program each time.
+
+Each menu start, while it holds the native resource gate, removes the
+`client-*/game` folders that earlier menu starts left behind and logs each
+with its size (folders with a match `session.json` are left for the command
+below). It also removes all but the newest 5 `unreal-menu-runs` folders and
+trims the map download cache, which is otherwise trimmed only while the kept
+game's lock is free.
+
 Starter still retires historical per-session `game` folders after confirmed Job
 cleanup. Session logs and saved profiles remain available for troubleshooting
 and settings migration.

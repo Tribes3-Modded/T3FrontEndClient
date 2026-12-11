@@ -706,6 +706,8 @@ def main(argv=None, *, retail_join=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--endpoint')
     parser.add_argument('--prepare-only', action='store_true')
+    # The in-game menu is running its game from the kept game folder: add this match's maps and change nothing else.
+    parser.add_argument('--menu-open', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--prepared')
     parser.add_argument('--prepared-sha256')
     parser.add_argument('--map-revision', help=argparse.SUPPRESS)
@@ -782,6 +784,8 @@ def main(argv=None, *, retail_join=None):
     startup = StartupTiming()
     if bool(args.prepared) != bool(args.prepared_sha256):
         raise ValueError('Prepared client requires its exact descriptor and digest.')
+    if args.menu_open and not args.prepare_only:
+        raise ValueError('Only a preparation can be told that the in-game menu is open.')
     if args.prepare_only and (args.prepared or args.endpoint or args.check):
         raise ValueError('File preparation cannot join a match.')
     if args.map_revision is not None and not args.prepare_only:
@@ -803,10 +807,26 @@ def main(argv=None, *, retail_join=None):
         raise ValueError('The lobby must provide both the selected map and content fingerprint.')
     if args.expected_content_hash is not None and not re.fullmatch('[0-9a-f]{64}',args.expected_content_hash):
         raise ValueError('Invalid expected map content fingerprint.')
-    from client_preparation import lock_stable_game
-    with (nullcontext() if args.check else lock_stable_game(ROOT, source, workspace)) as stable:
+    from client_preparation import lock_stable_game, open_menu_game
+    # One kept game for the menu and for classic matches (#394). The menu holds its lock while its game runs
+    # from it, so a match prepared or joined from the menu only adds its maps to that running game. A menu that
+    # runs a folder of its own (stable is None there) leaves the kept game to the match, as before #394.
+    shared = getattr(retail_join, 'stable', None)
+    menu_open = args.menu_open or shared is not None
+    if args.menu_open:
+        try:
+            shared = open_menu_game(ROOT, source, workspace)
+        except (OSError, ValueError) as exc:
+            menu_fallback(exc)
+    with (nullcontext(shared) if args.check or menu_open else lock_stable_game(ROOT, source, workspace)) as stable:
         return prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings,
-                               retail_join=retail_join)
+                               retail_join=retail_join, menu_open=menu_open)
+
+
+def menu_fallback(reason):
+    # The Starter copies this line into its own log (community_game).
+    print('CLIENT_MENU_FALLBACK|This match is prepared in a folder of its own, not inside the open menu\'s game: '
+          + ' '.join(str(reason).split()), flush=True)
 
 
 def apply_match_weapon_choices(template, args, game, resources):
@@ -857,7 +877,8 @@ def apply_match_weapon_choices(template, args, game, resources):
     return apply_weapon_loadout(template, loadout) if loadout else template
 
 
-def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None):
+def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None,
+                    menu_open=False):
     from client_preparation import CONTRACT, stage, consume
 
     if args.prepared:
@@ -866,7 +887,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         startup_progress('checking_prepared')
         with startup.phase('prepared-validation'):
             prepared=consume(ROOT,source,workspace,args.prepared,args.prepared_sha256,
-                             expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
+                             expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable,
+                             additive=menu_open)
         package=json.loads((ROOT/'package-manifest.json').read_text())
     else:
         startup_progress('verifying_package')
@@ -897,13 +919,25 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             return
         startup_progress('staging_game')
         with startup.phase('client-preparation'):
-            descriptor=stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
-                             custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=stable, minimap=minimap,
+            def staged(slot, additive):
+                return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
+                             custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
-                             sound_packs=installed_sound_packs(workspace, package))
+                             sound_packs=installed_sound_packs(workspace, package), additive=additive)
+            if menu_open and stable is not None:
+                # Anything unexpected while adding maps to the menu's running game must not cost the player the
+                # match: prepare a folder of its own, which the menu links the maps from, as before #394.
+                try:
+                    descriptor=staged(stable, True)
+                except Exception as exc:
+                    menu_fallback(exc)
+                    descriptor=staged(None, False)
+            else:
+                descriptor=staged(stable, False)  # the kept game, or a folder of its own when main() fell back
         if args.prepare_only:return
         prepared=consume(ROOT,source,workspace,descriptor['path'],descriptor['sha256'],
-                         expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
+                         expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable,
+                         additive=menu_open)
     verification=prepared['verification'];run=Path(prepared['run']);game=Path(prepared.get('stable_game', run/'game'))
     private_executable_sha256=prepared['private_executable_sha256']
     contract=package.get('startup_contract')

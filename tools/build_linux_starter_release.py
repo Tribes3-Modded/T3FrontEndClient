@@ -249,9 +249,11 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         'field to type in it. If your desktop says the game is not responding, choose Wait: the menu '
         'comes back by itself. It happens most while you share or record your screen. On GNOME you can '
         'raise the limit with: gsettings set org.gnome.mutter check-alive-timeout 60000\n\n'
-        'Two switches go in front of the Steam launch option, for comparing: PHOENIX_PANEL_ACTIVATES=1 '
+        'Three switches go in front of the Steam launch option, for comparing: PHOENIX_PANEL_ACTIVATES=1 '
         'lets a click give the panels focus, as on Windows. PHOENIX_MENU_BORDERLESS=1 runs the menu in '
-        'a borderless window the size of the screen (not yet tried in game).\n').encode()
+        'a borderless window the size of the screen (not yet tried in game). PHOENIX_MENU_OWN_FOLDER=1 '
+        'gives the menu a game folder of its own on every start, as before 2026.12.11; use it if matches '
+        'will not start from the menu.\n').encode()
     manifest.update(platform=PLATFORM, build_id=f'Phoenix-Rising-Starter-Linux-{tag}',
                     qualification='linux-installer-candidate')
     for key in list(manifest):

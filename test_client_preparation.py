@@ -652,3 +652,319 @@ class StorageCleanupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 remove_staged_game(workspace, outside)
             self.assertTrue((outside / 'game').is_dir())
+
+
+class OneKeptGame(unittest.TestCase):
+    """The in-game menu and classic matches run one kept game, so TribesRivals.exe has one path (#394)."""
+
+    setUp = ClientPreparationTest.setUp
+    inventory = ClientPreparationTest.inventory
+
+    def tearDown(self):
+        self.doCleanups()  # release the game's lock before its folder is removed
+        ClientPreparationTest.tearDown(self)
+
+    HOME = 'Topaz/Content/Community/Home.umap'
+    ARENA = 'Topaz/Content/Community/Maps/Arena.umap'
+
+    def stage(self, kept, lines=None, **options):
+        return stage(self.package, self.source, self.workspace, self.package_manifest, self.original, self.source_ids,
+                     'fixture verified bytes', catalog=self.catalog,
+                     emit=(lambda _: None) if lines is None else lines.append, stable=kept,
+                     cache_factory=lambda p: BulkStageCache(p, filesystem_loader=lambda _: None, emit=lambda _: None),
+                     patches=((4, 'e8621439ff'),), **options)
+
+    def kept_count(self, lines):
+        return next(line for line in lines if line.startswith('CLIENT_PREPARATION_KEPT|')).split('|')[1]
+
+    def match_maps(self):
+        """A match's files as the map store hands them over: one map of its own and one general file."""
+        rows = []
+        for name, raw in (('content/Community/Maps/Arena.umap', b'arena'), ('content/Maps/Other.uasset', b'other')):
+            download = self.workspace / 'map-downloads' / (hashlib.sha256(raw).hexdigest() + '.asset')
+            download.parent.mkdir(exist_ok=True)
+            download.write_bytes(raw)
+            rows.append(({'path': name, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}, None, download))
+        return rows
+
+    def menu_session(self):
+        """The menu took the kept game and its running game has written its own files into it."""
+        kept = self.enterContext(lock_stable_game(self.package, self.source, self.workspace))
+        self.stage(kept, objective_copies=True)
+        for name in (self.HOME, 'Topaz/Binaries/Win64/ue4ss/UE4SS.log'):
+            (kept.game / name).parent.mkdir(parents=True, exist_ok=True)
+            (kept.game / name).write_bytes(b'written by the running menu')
+        return kept
+
+    def test_every_menu_start_runs_the_same_executable_and_restages_only_what_changed(self):
+        lines = []
+        with lock_stable_game(self.package, self.source, self.workspace) as first:
+            self.stage(first, lines, objective_copies=True)
+            executable = first.game / EXECUTABLE
+            stamp = identity(executable)
+            self.assertEqual(self.kept_count(lines), '0/2')
+            # What a session leaves behind: its home map and its Lua.
+            for name in (self.HOME, 'Topaz/Binaries/Win64/ue4ss/Mods/main.lua'):
+                (first.game / name).parent.mkdir(parents=True, exist_ok=True)
+                (first.game / name).write_bytes(b'left by the last session')
+            (first.game / 'Topaz/Content/Paks/original.pak').unlink()
+        self.assertFalse(any(path.name.startswith('client-') for path in self.workspace.iterdir()))
+        lines = []
+        with lock_stable_game(self.package, self.source, self.workspace) as second:
+            self.stage(second, lines, objective_copies=True)
+            self.assertEqual(second.game / EXECUTABLE, executable)
+            self.assertEqual(identity(executable), stamp)  # not rewritten
+            self.assertEqual(self.kept_count(lines), '1/2')  # only the deleted pak was staged again
+            self.assertEqual(sorted(path.relative_to(second.game).as_posix()
+                                    for path in second.game.rglob('*') if path.is_file()),
+                             ['Topaz/Binaries/Win64/TribesRivals.exe', 'Topaz/Binaries/Win64/ue4ss/runtime.dll',
+                              'Topaz/Content/Maps/map.uasset', 'Topaz/Content/Paks/original.pak'])
+
+    def test_a_classic_match_after_the_menu_uses_that_same_executable(self):
+        with lock_stable_game(self.package, self.source, self.workspace) as menu:
+            self.stage(menu, objective_copies=True)
+            executable, stamp = menu.game / EXECUTABLE, identity(menu.game / EXECUTABLE)
+            (menu.game / self.HOME).parent.mkdir(parents=True)
+            (menu.game / self.HOME).write_bytes(b'home')
+        with lock_stable_game(self.package, self.source, self.workspace) as match:
+            descriptor = self.stage(match)
+            self.assertEqual((match.game / EXECUTABLE, identity(match.game / EXECUTABLE)), (executable, stamp))
+            self.assertFalse((match.game / self.HOME).exists())
+            consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'], stable=match)
+
+    def test_a_match_prepared_while_the_menu_is_open_only_adds_its_maps(self):
+        from client_preparation import open_menu_game
+        kept = self.menu_session()
+        before = {path: identity(path) for path in kept.game.rglob('*') if path.is_file()}
+        lines = []
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        if True:
+            descriptor = self.stage(shared, lines, additive=True, map_overlay=self.match_maps())
+            self.assertEqual(shared.game, kept.game)
+            # Nothing the running game has was removed or rewritten, the executable included.
+            self.assertEqual({path: identity(path) for path in before}, before)
+            self.assertEqual((kept.game / self.ARENA).read_bytes(), b'arena')
+            self.assertFalse((kept.game / 'Topaz/Content/Maps/Other.uasset').exists())  # the menu never mounted these
+            self.assertEqual(self.kept_count(lines), '0/1')
+            with self.assertRaisesRegex(ValueError, 'prepared for the open in-game menu'):
+                consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                        stable=shared)  # a classic join cannot use it: the whole game was not checked
+            record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                             stable=shared, additive=True)
+            self.assertEqual(list(record['game_outputs']), [self.ARENA])
+            self.assertEqual(record['stable_game'], str(kept.game))
+            # The same match again finds its map in place.
+            lines = []
+            self.stage(shared, lines, additive=True, map_overlay=self.match_maps())
+            self.assertEqual(self.kept_count(lines), '1/1')
+
+    def test_a_map_that_differs_from_the_one_the_game_has_open_stops_the_join(self):
+        from client_preparation import open_menu_game
+        kept = self.menu_session()
+        (kept.game / self.ARENA).parent.mkdir(parents=True)
+        (kept.game / self.ARENA).write_bytes(b'another revision, open in the game')
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        with self.assertRaisesRegex(ValueError, 'different revision of an open map asset'):
+            self.stage(shared, additive=True, map_overlay=self.match_maps())
+        self.assertEqual((kept.game / self.ARENA).read_bytes(), b'another revision, open in the game')
+
+    def test_a_match_on_a_map_the_game_ships_adds_nothing_and_still_joins(self):
+        from client_preparation import open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        descriptor = self.stage(shared, additive=True)
+        record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                         stable=shared, additive=True)
+        self.assertEqual(record['game_outputs'], {})
+
+    def test_the_next_start_reuses_the_game_files_after_a_match_was_added(self):
+        from client_preparation import open_menu_game
+        kept = self.menu_session()
+        self.stage(open_menu_game(self.package, self.source, self.workspace), additive=True,
+                   map_overlay=self.match_maps())
+        lines = []
+        self.stage(kept, lines, objective_copies=True)  # the next start, same lock for the test
+        self.assertEqual(self.kept_count(lines), '2/2')
+        self.assertFalse((kept.game / self.ARENA).exists())
+        self.assertFalse((kept.game / self.HOME).exists())
+
+    def test_maps_cannot_be_added_unless_a_menu_holds_the_game(self):
+        from client_preparation import open_menu_game
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept)
+        with self.assertRaisesRegex(ValueError, 'not holding the game files'):
+            open_menu_game(self.package, self.source, self.workspace)  # the lock cannot be skipped with no menu open
+        with self.assertRaisesRegex(ValueError, 'only be added to the kept game'):
+            self.stage(None, additive=True)
+
+    def run_client(self, *arguments):
+        """The real client entry point, in this process, on the fixture game."""
+        support_spec = importlib.util.spec_from_file_location(
+            'menu_open_cli_support', Path(__file__).resolve().parent / 'lib/client_support.py')
+        support = importlib.util.module_from_spec(support_spec)
+        support_spec.loader.exec_module(support)
+        support.ROOT = self.package
+        entry = Path(__file__).with_name('client_entry.py')
+        spec = importlib.util.spec_from_file_location('menu_open_cli', entry)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {'client_support': support}):
+            spec.loader.exec_module(module)
+        module.verify_package = lambda: self.package_manifest
+        module.verify_game = lambda source, workspace, force: (self.original, self.source_ids, 'verified fixture')
+        module.discover_game = lambda _: self.source
+        module.installation_options = lambda game, workspace: (game, self.workspace)
+        module.running_image = lambda _: self.fail('A preparation reached the native launch checks.')
+        original_stage = client_preparation.stage
+
+        def fixture_stage(*args, **kwargs):
+            kwargs.update(patches=((4, 'e8621439ff'),), cache_factory=lambda p: BulkStageCache(
+                p, filesystem_loader=lambda _: None, emit=lambda _: None))
+            return original_stage(*args, **kwargs)
+
+        output = io.StringIO()
+        with (patch.object(sys, 'argv', [str(entry), '--prepare-only', '--game-dir', str(self.source),
+                                         '--workspace', str(self.workspace), *arguments]),
+              patch('map_catalog.verified_catalog', return_value=self.catalog),
+              patch.object(client_preparation, 'stage', fixture_stage), redirect_stdout(output)):
+            module.main()
+        self.output = output.getvalue().splitlines()
+        return [json.loads(row[len('CLIENT_PREPARED|'):]) for row in self.output
+                if row.startswith('CLIENT_PREPARED|')]
+
+    def test_the_client_prepares_a_match_inside_the_open_menus_game(self):
+        from client_preparation import open_menu_game
+        kept = self.menu_session()
+        before = {path: identity(path) for path in kept.game.rglob('*') if path.is_file()}
+        with self.assertRaisesRegex(ValueError, 'already preparing or running'):
+            self.run_client()  # a classic preparation is still refused while the menu holds the game
+        descriptor, = self.run_client('--menu-open')
+        self.assertEqual({path: identity(path) for path in before}, before)
+        self.assertEqual(Path(descriptor['path']).parent, kept.lobby)
+        record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                         stable=open_menu_game(self.package, self.source, self.workspace), additive=True)
+        self.assertIs(record['additive'], True)
+        self.assertFalse(any('CLIENT_MENU_FALLBACK' in line for line in self.output))
+
+    def fallback_reason(self):
+        line, = (line for line in self.output if line.startswith('CLIENT_MENU_FALLBACK|'))
+        return line
+
+    def test_a_match_that_cannot_be_added_to_the_menus_game_is_prepared_in_a_folder_of_its_own(self):
+        kept = self.menu_session()
+        before = {path: identity(path) for path in kept.game.rglob('*') if path.is_file()}
+        original_stage = client_preparation.stage
+
+        def stage_that_fails_inside_the_menu(*args, **kwargs):
+            if kwargs.get('additive'):
+                raise OSError('the  disk said\nno')
+            return original_stage(*args, **kwargs)
+
+        with patch.object(client_preparation, 'stage', stage_that_fails_inside_the_menu):
+            descriptor, = self.run_client('--menu-open')
+        self.assertEqual(self.fallback_reason(), "CLIENT_MENU_FALLBACK|This match is prepared in a folder of its own, "
+                         "not inside the open menu's game: the disk said no")
+        run = Path(descriptor['path']).parent
+        self.assertRegex(run.name, '^client-[0-9a-f]{12}$')
+        self.assertEqual({path: identity(path) for path in before}, before)
+        # The join from the menu accepts it and links the maps from that folder, as every release before did.
+        record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                         stable=kept, additive=True)
+        self.assertNotIn('stable_game', record)
+        self.assertEqual((run / 'game/Topaz/Content/Maps/map.uasset').read_bytes(), b'cooked-map')
+
+    def test_the_menu_mode_with_no_menu_holding_the_game_also_prepares_a_folder_of_its_own(self):
+        with lock_stable_game(self.package, self.source, self.workspace) as kept:
+            self.stage(kept)
+        descriptor, = self.run_client('--menu-open')
+        self.assertIn('The in-game menu is not holding the game files.', self.fallback_reason())
+        self.assertRegex(Path(descriptor['path']).parent.name, '^client-[0-9a-f]{12}$')
+
+    def test_a_join_from_the_menu_uses_the_menus_game_and_any_other_join_takes_the_lock(self):
+        from unittest.mock import Mock
+        argv = ['--endpoint', '127.0.0.1:7777', '--prepared', 'prepared.json', '--prepared-sha256', 'a' * 64,
+                '--expected-map', 'Stonehenge', '--expected-content-hash', 'a' * 64]
+        cases = ((SimpleNamespace(artifacts=self.root, stable='the menu\'s game'), 'the menu\'s game', True),
+                 (SimpleNamespace(artifacts=self.root, stable=None), 'locked', False),  # a menu in a folder of its own
+                 (None, 'locked', False))
+        for retail, used, menu_open in cases:
+            with (self.subTest(retail=retail), patch.object(client_entry, 'ROOT', self.package),
+                  patch.object(client_entry, 'installation_options', return_value=(str(self.source), self.workspace)),
+                  patch.object(client_entry, 'discover_game', return_value=self.source),
+                  patch.object(client_entry, 'prepare_or_join', return_value='joined') as join,
+                  patch('client_preparation.open_menu_game', side_effect=AssertionError('no lock test in a join')),
+                  patch('client_preparation.lock_stable_game', Mock(return_value=nullcontext('locked'))) as classic):
+                self.assertEqual(client_entry.main(argv, retail_join=retail), 'joined')
+                self.assertEqual(classic.call_count, 0 if menu_open else 1)
+                self.assertEqual(join.call_args.args[4], used)
+                self.assertIs(join.call_args.kwargs['menu_open'], menu_open)
+        # The fixture game here too: this refusal comes after the game folder is looked up.
+        with (patch.object(client_entry, 'installation_options', return_value=(str(self.source), self.workspace)),
+              patch.object(client_entry, 'discover_game', return_value=self.source),
+              self.assertRaisesRegex(ValueError, 'Only a preparation')):
+            client_entry.main([*argv, '--menu-open'])
+
+    def test_a_classic_start_cannot_take_the_game_while_the_menu_holds_it(self):
+        self.menu_session()
+        with self.assertRaisesRegex(ValueError, 'already preparing or running'):
+            with lock_stable_game(self.package, self.source, self.workspace):
+                self.fail('Two sessions held one game folder.')
+
+    @unittest.skipUnless(os.name == 'nt', 'Uses the Windows rule that a running program cannot be written')
+    def test_the_game_is_left_alone_while_one_is_still_running_from_it(self):
+        import ctypes
+        from ctypes import wintypes
+        with lock_stable_game(self.package, self.source, self.workspace) as first:
+            self.stage(first)
+            leftover = first.game / 'left-by-the-session.txt'
+            leftover.write_bytes(b'still in use')
+        create = ctypes.WinDLL('kernel32', use_last_error=True).CreateFileW
+        create.restype = wintypes.HANDLE
+        create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                           wintypes.DWORD, wintypes.HANDLE)
+        # Read access that denies writers, as the loader holds a running program's file.
+        running = create(str(first.game / EXECUTABLE), 0x80000000, 1, None, 3, 0, None)
+        self.assertNotEqual(running, wintypes.HANDLE(-1).value)
+        try:
+            with self.assertRaisesRegex(ValueError, 'still running from the last session'):
+                with lock_stable_game(self.package, self.source, self.workspace):
+                    self.fail('Staging went ahead under a running game.')
+            self.assertTrue(leftover.is_file())
+        finally:
+            ctypes.WinDLL('kernel32').CloseHandle(wintypes.HANDLE(running))
+        with lock_stable_game(self.package, self.source, self.workspace) as later:
+            self.stage(later)
+        self.assertFalse(leftover.exists())
+
+    def test_games_left_by_earlier_menu_starts_are_removed_with_their_size_and_match_sessions_are_not(self):
+        from client_preparation import remove_per_run_games
+        left, match, other = (self.workspace / name for name in
+                              ('client-0123456789ab', 'client-ba9876543210', 'client-notours'))
+        for run in (left, match, other):
+            (run / 'game/Topaz').mkdir(parents=True)
+            (run / 'game/Topaz/big.pak').write_bytes(b'p' * 60_000_000)
+            (run / 'prepared.json').write_text('{}')
+        os.link(self.source / 'Topaz/Content/Paks/original.pak', left / 'game/Topaz/linked.pak')
+        (match / 'session.json').write_text('{}')
+        (self.workspace / 'client-00000000000a').mkdir()  # already reclaimed
+        lines = []
+        self.assertEqual(remove_per_run_games(self.workspace, lines.append), 1)
+        self.assertFalse((left / 'game').exists())
+        self.assertTrue((left / 'prepared.json').is_file())
+        self.assertTrue((match / 'game/Topaz/big.pak').is_file())
+        self.assertTrue((other / 'game/Topaz/big.pak').is_file())
+        self.assertEqual((self.source / 'Topaz/Content/Paks/original.pak').read_bytes(), b'original-pak')
+        self.assertEqual(lines, [
+            f'Removed an old menu game folder: {left / "game"} (0.1 GB of files, 0.1 GB freed; '
+            'the rest is shared with other folders).',
+            'Removed 1 old menu game folder(s) in all; 0.1 GB freed.'])
+        self.assertEqual(remove_per_run_games(self.workspace, lines.append), 0)
+
+    def test_a_folder_that_cannot_be_removed_is_reported_and_the_start_goes_on(self):
+        from client_preparation import remove_per_run_games
+        for name in ('client-0123456789ab', 'client-ba9876543210'):
+            (self.workspace / name / 'game').mkdir(parents=True)
+        lines = []
+        with patch('client_preparation.remove_staged_game', side_effect=PermissionError('in use')) as remove:
+            self.assertEqual(remove_per_run_games(self.workspace, lines.append), 0)
+        self.assertEqual(remove.call_count, 1)
+        self.assertEqual(lines, ['CLIENT_STORAGE_CLEANUP_DEFERRED|in use'])
