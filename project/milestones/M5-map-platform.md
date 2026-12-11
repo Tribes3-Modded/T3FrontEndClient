@@ -31,6 +31,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #323 Prepare a verified replacement for a legacy community map ID
 - [ ] #244 Map downloads leave the cloud store when it is slow; fall back to the host only when it is down
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
+- [ ] #383 Weather a map draws itself, under its own name: objectives entry weather_drawn (backend #598)
 
 ## Progress log
 
@@ -103,3 +104,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-10: Dec 10: map-download failure text names Phoenix Rising Starter, not python.exe or private networks; program path logged as MAP_HOST_UNREACHABLE (dev/aoakeley). test_map_sync passes; not checked in a live failure.
 - 2026-12-10: Refs #96 and Tribes3-Modded/T3BackEndServer#112. Keep lobby boundary defaults visible while the host cannot apply overrides. Enable controls and preset fields only for a host that advertises support. The Windows Tk fixture covers legacy, disabled, and enabled host responses.
 - 2026-12-10: Refs #96. Close the Starter boundary warning source issue after the paired backend reached test through backend #578. On canonical Starter and backend source, the packaging and Lua HUD checks and all 50 backend boundary and flag checks passed. The live boundary match remains tracked by Tribes3-Modded/T3BackEndServer#112.
+- 2026-12-10: Refs #383 and Tribes3-Modded/T3BackEndServer#598. lua/weather.lua and the objectives loader read a second weather entry, weather_drawn: weather the map's own cooked actors draw, under the map's own name for it (no list of kinds). The client sets the indoor boxes on the materials, fades them while the camera is indoors and hides them for Weather Off; it moves nothing. A client from before this never reads the key. test_packaged_map_weather passes with three new tests; not yet tried in a native client (no map carries the entry until the Map Tool writes it).

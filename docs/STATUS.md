@@ -334,6 +334,21 @@ leaves or enters an exclusion. This also fades visible outdoor weather
 while the camera is indoors. Use the box mask alone to keep snow visible
 outside doors and windows.
 
+A map can also draw its weather itself and declare it under its own name
+with a second entry, `weather_drawn` (#383, with
+Tribes3-Modded/T3BackEndServer#598, whose `docs/MILF_WEATHER.md` is the
+spec): `weather_drawn={kind="leaves",actors={{actor="MyMap_Weather_00",
+index=0}},exclusions={...},fade_when_camera_inside=true}`. `kind` is the
+map's own name for it (letters, digits and underscore, at most 32); there
+is no list of kinds. The actors follow the same rules as in `weather`, and
+their materials move the weather round the camera and mask it indoors on
+their own. The client sets the `WeatherBox` parameters, fades
+`WeatherOpacity` when asked, and hides the actors for Weather Off. It
+moves nothing and sets no density, speed, wind or tint. A map may have
+`weather`, `weather_drawn` or both. A client from before this entry never
+reads it: the weather still shows there, without the indoor fade and
+without Weather Off.
+
 For local lighting, set `lighting={actors={"StormLight"},intensity=2500}`
 with the names of cooked, movable, non-replicated PointLights and the
 intensity in each light's authored units. Use `kind="lighting"` for a
