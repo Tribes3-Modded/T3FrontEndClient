@@ -18,7 +18,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [x] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
-- [ ] #380 Enable the packaged retail Phoenix home in the Windows test Starter
+- [x] #380 Enable the packaged retail Phoenix home in the Windows test Starter
 - [ ] #386 Make the retail Phoenix menu archive available to release builds
 - [ ] #297 Remove unenrolled hosts from the Play server picker
 - [ ] #299 Cancel lobby creation or pending match start and return to the server picker
@@ -149,3 +149,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Refs #394. The in-game menu now runs the one kept game that classic matches use (game-install-<key>/game), so TribesRivals.exe has one path per install and channel and is no longer copied on every menu start (one PC had 64 TRIBES 3 programs in its graphics driver app). The menu holds that game's lock for its session; a match prepared or joined while it is open only adds its map files to the running game. Each start also removes the per-start games earlier Starters left behind (logged with their size), all but the newest 5 unreal-menu-runs folders, and trims the map download cache. If the kept game cannot be used at start, or a match cannot be added to it, that start or that match uses a folder of its own as before and the log says why; PHOENIX_MENU_OWN_FOLDER=1 forces that. Windows and Linux share the code. Checked by unit tests only; not yet run in game on either system.
 - 2026-12-11: Closed #374 after Chris confirmed his review. The Unreal 5.3.2 menu widget, Air Arena scene and retail Starter integration merged in #375, #376 and #381. DMW confirmed the home ran on published Dev .003. The mode-specific join, return and firewall checks remain under #380.
 - 2026-12-11: Refs #382 and Tribes3-Modded/T3BackEndServer#206. Added the shared ranked ladder to Stats when the host advertises it. Show ranked ratings, provisional players, win/loss/draw records and the latest rated server and region while retaining Career and host-local Ranked. Native Windows Tk fixtures verified paging, server labels and public-only navigation. Live rollout remains pending.
+- 2026-12-11: Closed #380 and #394 after Chris confirmed verification. The packaged retail home shipped in Dev .003 from #381 (994e4d9). The kept game path and menu-run cleanup shipped in Dev .009 from #395 (e19a579).
