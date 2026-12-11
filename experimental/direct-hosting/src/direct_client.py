@@ -384,6 +384,7 @@ class DirectClient(CommunityClient):
         self.weapon_finishes_supported = False
         self.pug_supported = False
         self.career_supported = False
+        self.shared_ranked_supported = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -423,6 +424,8 @@ class DirectClient(CommunityClient):
         self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.career_supported = caps.get('careerStats') == 1
+        ranked_version = caps.get('careerRankedStats')
+        self.shared_ranked_supported = self.career_supported and type(ranked_version) is int and ranked_version == 1
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
 
     def armor_suits(self, **data):
@@ -443,6 +446,9 @@ class DirectClient(CommunityClient):
 
     def career(self, **data):
         return self._request('career-stats', data, use_lobby_token=False)
+
+    def shared_ranked(self, **data):
+        return self._request('ranked-career-stats', data, use_lobby_token=False)
 
     def pug(self, action, **data):
         response = self._request('pug-' + action, data, use_lobby_token=False)
@@ -2019,7 +2025,10 @@ class RankedPugPanel:
         self.queue_revision = 0
         self.discord_linked = False
         self.ranked_supported = getattr(lobby, 'pug_supported', True)
-        self.stats_view = 'career' if getattr(lobby, 'career_supported', False) else 'ranked'
+        career_supported = getattr(lobby, 'career_supported', False)
+        shared_ranked = career_supported and getattr(lobby, 'shared_ranked_supported', False)
+        self.stats_view = 'career' if career_supported else 'ranked'
+        self.stats_views = {}
         self.panel = panel = tk.Frame(desktop.root, bg=BG)
         self.stats_panel = stats = tk.Frame(desktop.root, bg=BG)
         if self.ranked_supported:
@@ -2069,15 +2078,25 @@ class RankedPugPanel:
             names.pack(fill='both', expand=True, pady=(5, 0))
             self.teams[side] = names
 
-        if getattr(lobby, 'career_supported', False):
-            if self.ranked_supported:
+        if career_supported:
+            if self.ranked_supported or shared_ranked:
                 views = tk.Frame(stats, bg=BG)
                 views.pack(fill='x', pady=(0, 8))
-                for name, label in (('career', 'Career'), ('ranked', 'Ranked PUG')):
+                tabs = [('career', 'Career')]
+                if shared_ranked:
+                    tabs.append(('shared-ranked', 'Shared ranked'))
+                if self.ranked_supported:
+                    tabs.append(('ranked', 'Host ranked' if shared_ranked else 'Ranked PUG'))
+                for name, label in tabs:
                     desktop.button(views, label, lambda view=name: self.open_stats_view(view), False).pack(
                         side='left', padx=(0, 8))
             self.build_career_view(tk, ttk, stats, BG)
+            self.stats_views['career'] = self.career_stats
+            if shared_ranked:
+                self.build_shared_ranked_view(tk, ttk, stats, BG)
         self.ranked_stats = stats = tk.Frame(stats, bg=BG)
+        if self.ranked_supported:
+            self.stats_views['ranked'] = self.ranked_stats
         if self.stats_view == 'ranked':
             self.ranked_stats.pack(fill='both', expand=True)
         desktop.panel_heading(stats, 'Ranked stats', 26)
@@ -2178,6 +2197,61 @@ class RankedPugPanel:
             ('score', 'Score', 65), ('kills', 'Kills', 52), ('deaths', 'Deaths', 58),
         ), expand=False)
 
+    def build_shared_ranked_view(self, tk, ttk, parent, background):
+        panel = self.stats_views['shared-ranked'] = tk.Frame(parent, bg=background)
+        self.shared_ranked_offset = 0
+        self.shared_ranked_sort = 'rank'
+        self.shared_ranked_message = tk.StringVar()
+        self.ui.panel_heading(panel, 'Shared ranked ladder', 26)
+        controls = tk.Frame(panel, bg=background)
+        controls.pack(fill='x', pady=(8, 6))
+        self.shared_ranked_back = self.ui.button(controls, 'Previous', lambda: self.load_shared_ranked(-25), False)
+        self.shared_ranked_next = self.ui.button(controls, 'Next', lambda: self.load_shared_ranked(25), False)
+        for button in (self.shared_ranked_back, self.shared_ranked_next):
+            button.pack(side='left', padx=(0, 8))
+            button.configure(state='disabled')
+        self.ui.button(controls, 'Refresh', self.load_shared_ranked, False).pack(side='right')
+        self.shared_ranked_table = self.career_tree(tk, ttk, panel, background, (
+            ('rank', 'Rank', 85), ('name', 'Player', 145), ('mu', 'μ', 58), ('sigma', 'σ', 58),
+            ('record', 'W–L–D', 80), ('server', 'Last ranked server', 180),
+        ), expand=True)
+        for column, sort in (('rank', 'rank'), ('mu', 'mu'), ('record', 'wins')):
+            self.shared_ranked_table.heading(column, command=lambda value=sort: self.load_shared_ranked(sort=value))
+        ttk.Label(panel, textvariable=self.shared_ranked_message, wraplength=575).pack(anchor='w', pady=(4, 0))
+
+    def load_shared_ranked(self, change=0, *, sort=None):
+        if 'shared-ranked' in self.pending:
+            return
+        offset = 0 if sort is not None else max(0, self.shared_ranked_offset + change)
+        selected_sort = sort or self.shared_ranked_sort
+        self.submit('shared-ranked', lambda: (
+            offset, selected_sort, self.lobby.shared_ranked(offset=offset, sort=selected_sort)))
+
+    def render_shared_ranked(self, offset, sort, response):
+        try:
+            environment = {'test': 'Dev', 'production': 'Stable'}[response['environment']]
+            rows = []
+            for row in response['players']:
+                region, server = row['region'], row.get('serverName')
+                label = f'{server} ({region})' if server and server != region else region
+                rank = 'Provisional' if row['rank'] is None else row['rank']
+                rows.append((rank, row['name'], f"{row['mu']:.2f}", f"{row['sigma']:.2f}",
+                             f"{row['wins']}–{row['losses']}–{row['draws']}", label))
+            more = response['more']
+            if type(more) is not bool:
+                raise ValueError('Invalid shared ranked page.')
+        except (KeyError, TypeError, ValueError):
+            self.shared_ranked_message.set('The host returned invalid shared ranked stats.')
+            return
+        self.shared_ranked_offset, self.shared_ranked_sort = offset, sort
+        self.shared_ranked_table.delete(*self.shared_ranked_table.get_children())
+        for row in rows:
+            self.shared_ranked_table.insert('', 'end', values=row)
+        self.shared_ranked_back.configure(state='normal' if offset else 'disabled')
+        self.shared_ranked_next.configure(state='normal' if more and offset + 25 <= 99999 else 'disabled')
+        message = f'{environment} ladder' if rows else f'{environment} ladder has no ranked matches yet.'
+        self.shared_ranked_message.set(message)
+
     @staticmethod
     def career_tree(tk, ttk, parent, background, headings, *, expand):
         frame = tk.Frame(parent, bg=background)
@@ -2199,10 +2273,9 @@ class RankedPugPanel:
 
     def open_stats_view(self, view):
         self.stats_view = view
-        self.career_stats.pack_forget()
-        self.ranked_stats.pack_forget()
-        panel = self.career_stats if view == 'career' else self.ranked_stats
-        panel.pack(fill='both', expand=True)
+        for panel in self.stats_views.values():
+            panel.pack_forget()
+        self.stats_views[view].pack(fill='both', expand=True)
         self.open('stats')
 
     def load_career(self, change=0):
@@ -2308,6 +2381,8 @@ class RankedPugPanel:
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
+        elif self.stats_view == 'shared-ranked':
+            self.load_shared_ranked()
         else:
             self.load_stats()
 
@@ -2490,6 +2565,11 @@ class RankedPugPanel:
                         self.career_history_message.set(error)
                     else:
                         self.render_career_history(value)
+                elif kind == 'shared-ranked':
+                    if error:
+                        self.shared_ranked_message.set(error)
+                    else:
+                        self.render_shared_ranked(*value)
                 else:
                     if kind == 'queue' and error is None:
                         self.state = value
