@@ -27,6 +27,17 @@ def identity(path):
     return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
 
+def content_identity(value):
+    """Device, file ID, size and mtime: the parts of identity() that change with the bytes.
+
+    Linux updates an inode's ctime whenever a hard link is added or removed, and every match stages the
+    package's cooked content by hard link, so ctime changes with each match and its cleanup (#573). A
+    ctime-only change keeps the cached digest; a writer that also forges mtime is outside this cache's
+    scope, as the module docstring says.
+    """
+    return value[:4]
+
+
 MAX_PACKAGE_FILES = 20_000
 MAX_MERGED_HOST_FILES = 65_536
 MAX_PACKAGE_MANIFEST_BYTES = 8 * 1024 * 1024
@@ -58,9 +69,9 @@ class VerifiedFileCache:
                     old = (before, retained[0], now - retained[1])
                     self._entries[key] = old
                     self.receipt_hits += 1
-            if (not force and old is not None and old[0] == before
+            if (not force and old is not None and content_identity(old[0]) == content_identity(before)
                     and 0 <= now - old[2] < self.max_age_seconds):
-                if identity(path) != before:
+                if content_identity(identity(path)) != content_identity(before):
                     self._entries.pop(key, None)
                     raise ValueError('File changed during cached digest verification: ' + key)
                 self._entries.move_to_end(key)
@@ -75,14 +86,14 @@ class VerifiedFileCache:
                 opened = os.fstat(stream.fileno())
                 # Windows Python's fstat and stat can expose different ctime
                 # semantics for a newly written file. Device/file ID, size and
-                # mtime establish the opened handle identity; the full five-part
-                # *path stat* identity is still checked before/after and cached.
+                # mtime establish the opened handle identity, and the same four
+                # parts of the path stat are checked before and after hashing.
                 opened_id = (opened.st_dev, opened.st_ino, opened.st_size,
                              opened.st_mtime_ns)
-                if opened_id != before[:4]:
+                if opened_id != content_identity(before):
                     raise ValueError('File changed before hashing: ' + key)
                 result = hashlib.file_digest(stream, 'sha256').hexdigest()
-            if identity(path) != before:
+            if content_identity(identity(path)) != content_identity(before):
                 raise ValueError('File changed while hashing: ' + key)
             self._entries[key] = (before, result, self.clock())
             if self.receipts is not None:
