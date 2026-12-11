@@ -241,7 +241,7 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         'Stable lists production servers. Beta lists test servers. Use Settings to switch channels '
         'once a verified Linux release is available. Keep the same Steam launch option. '
         'Community maps download when needed.\n\n'
-        'A Beta release opens in the in-game menu once the launch option from Steam Setup is saved in '
+        'A release that carries the in-game menu opens in it once the launch option from Steam Setup is saved in '
         'Steam. Steam starts TRIBES 3 for the menu, so keep Steam signed in. If the menu '
         'cannot open, this launcher opens instead and says why. To keep this launcher, start with '
         'PHOENIX_STARTER_CLASSIC=1.\n\n'
