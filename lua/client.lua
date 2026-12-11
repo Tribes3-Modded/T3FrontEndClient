@@ -2307,6 +2307,19 @@ local force_field_styles=function(env)
  -- Inside a field, T2 washed the whole view in the field's colour. The slab's faces can't: its ends and floor sit
  -- behind walls ("inside is still not filled", DeadManWalking, Dec 8), so the camera fade tints the screen instead.
  local styled,inside_of,tintFailed={},nil,false
+ -- A map whose own material stands in for Unreal's tonemapper (an Ascend map: it draws TA's picture) never shows
+ -- the camera's fade, because Unreal mixes that in inside the colour table such a map does not use. Those maps
+ -- carry a parameter collection their material reads (Tribes3MapTool environment_ue5.py, MPC_ViewFade), so the
+ -- fade is set there too, the same colour and amount. Any other map has no collection and needs nothing.
+ local fadedMap,mapFadeFailed
+ local function map_fade(pc,amount,colour)
+  local id=valid(pc) and pc:GetFullName():match('/Game/Maps/Community/([%w_]+)/')
+  if not id then return end
+  local collection=env.object('/Game/Community/'..id..'/Environment/MPC_ViewFade.MPC_ViewFade')
+  if not valid(collection) then return end
+  env.library():SetVectorParameterValue(pc,collection,FName('ViewFade'),{R=colour.R,G=colour.G,B=colour.B,A=amount})
+  return true
+ end
 
  local function map_row(gs)
   local name=gs:GetFullName()
@@ -2390,6 +2403,14 @@ local force_field_styles=function(env)
   if not inside_of then return end
   if valid(inside_of.mesh) then inside_of.mesh:SetVisibility(true,false) end
   if valid(camera) then camera:StopCameraFade() end
+  if fadedMap then
+   local pc=fadedMap
+   fadedMap=nil
+   local ok,why=pcall(map_fade,pc,0,{R=0,G=0,B=0})
+   if not ok and not mapFadeFailed then
+    mapFadeFailed=true;report('FORCE_FIELD_MAP_FADE_FAILED|'..tostring(why):sub(1,300))
+   end
+  end
   inside_of=nil
  end
  local function tint(pc)
@@ -2405,6 +2426,12 @@ local force_field_styles=function(env)
    leave(camera)
    if not found then return end
    camera:SetManualCameraFade(found.amount,found.colour,false)
+   -- The map's own fade never stops the tint: a map it fails on keeps Unreal's, which is all it had before.
+   local ok,set=pcall(map_fade,pc,found.amount,found.colour)
+   if ok and set then fadedMap=pc
+   elseif not ok and not mapFadeFailed then
+    mapFadeFailed=true;report('FORCE_FIELD_MAP_FADE_FAILED|'..tostring(set):sub(1,300))
+   end
    -- The slab's faces would tint a second time, so it hides while the whole view is tinted.
    if valid(found.mesh) then found.mesh:SetVisibility(false,false) end
    inside_of=found
@@ -2636,7 +2663,7 @@ local mirror_field_access=force_field_access({valid=valid,report=report,descript
  find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
 
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
- load=load_community_asset,find=FindAllOf,now=os.clock,
+ load=load_community_asset,find=FindAllOf,object=StaticFindObject,now=os.clock,
  library=function()
   return loaded('/Script/Engine.Default__KismetMaterialLibrary','KismetMaterialLibrary /Script/Engine.Default__KismetMaterialLibrary')
  end})
