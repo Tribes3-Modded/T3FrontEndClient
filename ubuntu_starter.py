@@ -35,12 +35,17 @@ def write_private(path, value):
         json.dump(value, stream)
 
 
-def steam_option():
+def steam_handoff():
+    """The part of the Steam launch option that hands the game to this install."""
     root = ROOT
     if (ROOT/'linux-support.json').is_file() and (ROOT/'linux_release.py').is_file():
         from linux_release import base_folder
         root = base_folder(ROOT)
-    return '/bin/sh ' + shlex.quote(str(root/'Start Community Starter.sh')) + ' --ubuntu-dispatch %command%'
+    return shlex.quote(str(root/'Start Community Starter.sh')) + ' --ubuntu-dispatch'
+
+
+def steam_option():
+    return '/bin/sh ' + steam_handoff() + ' %command%'
 
 
 def steam_snap_common(steam, home):
@@ -98,28 +103,28 @@ def steam_config_roots(steam, home):
             yield steam_home/relative
 
 
-def read_steam_vdf(path):
+def read_steam_vdf(path, *, limit=256 * 1024, depth=16):
     with path.open('rb') as stream:
-        raw = stream.read(256 * 1024 + 1)
-    if len(raw) > 256 * 1024:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError('Steam config is too large.')
     tokens = (match[0] for match in VDF_TOKEN.finditer(raw.decode('utf-8-sig')) if not match[0].startswith('//'))
 
     def string(token):
         return re.sub(r'\\(["\\])', r'\1', token[1:-1]) if token.startswith('"') else token
 
-    def block(depth):
-        if depth > 16:
+    def block(level):
+        if level > depth:
             raise ValueError('Steam config has too many nested blocks.')
         entries = {}
         for key in tokens:
-            if key == '}' and depth:
+            if key == '}' and level:
                 return entries
             value = next(tokens, None)
             if key in ('{', '}') or value in (None, '}'):
                 raise ValueError('Steam config is incomplete.')
-            entries[string(key).casefold()] = block(depth + 1) if value == '{' else string(value)
-        if depth:
+            entries[string(key).casefold()] = block(level + 1) if value == '{' else string(value)
+        if level:
             raise ValueError('Steam config is incomplete.')
         return entries
 
@@ -365,8 +370,10 @@ def open_menu(state, *, launch=subprocess.Popen, run=None):
         from linux_release import active_folder
         if active_folder(ROOT) != ROOT:
             return 'classic', ubuntu_menu.NOT_SAVED_RELEASE
-        shared = join_state(state, steam, Path.home())
-        if not ubuntu_menu.steam_proved(shared):
+        home = Path.home()
+        shared = join_state(state, steam, home)
+        if not (ubuntu_menu.steam_proved(shared) or ubuntu_menu.launch_option_saved(
+                steam_config_roots(steam, home), APP_ID, steam_handoff(), read_steam_vdf)):
             return 'classic', ubuntu_menu.SETUP_FIRST
         if shared != state:
             ubuntu_menu.share_identity(state, shared)

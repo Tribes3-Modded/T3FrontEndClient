@@ -58,12 +58,49 @@ class WhenTheMenuIsAsked(Folder):
                 self.top = Path(other)
                 self.assertFalse(ubuntu_menu.menu_release(self.install(skip=(missing,)), {}))
 
-    def test_steam_is_asked_only_after_a_join_proved_the_launch_option(self):
+    def test_an_earlier_steam_handoff_proves_the_launch_option_for_every_release(self):
         state = self.top / 'state'
         state.mkdir()
         self.assertFalse(ubuntu_menu.steam_proved(state))
-        (state / 'compatdata' / 'pfx').mkdir(parents=True)
+        (state / 'compatdata').mkdir()  # made by the first handoff, in the data folder all releases share
         self.assertTrue(ubuntu_menu.steam_proved(state))
+
+    def saved_option(self, option, *, app='2687970'):
+        """Steam roots holding one account whose settings save ``option`` for ``app``."""
+        config = self.top / 'Steam' / 'userdata' / '42' / 'config' / 'localconfig.vdf'
+        config.parent.mkdir(parents=True)
+        config.touch()
+        settings = {'userlocalconfigstore': {'software': {'valve': {'steam': {'apps': {
+            app: {'launchoptions': option}}}}}}}
+
+        def read_vdf(path, *, limit, depth):
+            self.assertEqual(path, config.resolve())
+            self.assertGreaterEqual(limit, 16 * 1024 * 1024)  # this file is far larger than Steam's small ones
+            return settings
+
+        return [self.top / 'Steam', self.top / 'missing', self.top / 'Steam'], read_vdf
+
+    def test_the_saved_launch_option_is_enough_without_a_first_join(self):
+        handoff = "'/home/pilot/Games/Phoenix Rising/Start Community Starter.sh' --ubuntu-dispatch"
+        for option, expected in ((f'/bin/sh {handoff} %command%', True),
+                                 (f'PROTON_LOG=1 gamemoderun /bin/sh {handoff} %command%', True),
+                                 ("/bin/sh '/old/place/Start Community Starter.sh' --ubuntu-dispatch %command%", False),
+                                 ('-nosplash', False), (None, False)):
+            with self.subTest(option), tempfile.TemporaryDirectory() as other:
+                self.top = Path(other)
+                roots, read_vdf = self.saved_option(option)
+                self.assertIs(ubuntu_menu.launch_option_saved(roots, '2687970', handoff, read_vdf), expected)
+
+    def test_another_games_option_or_an_unreadable_account_proves_nothing(self):
+        handoff = "'/home/pilot/Start Community Starter.sh' --ubuntu-dispatch"
+        roots, read_vdf = self.saved_option(f'/bin/sh {handoff} %command%', app='440')
+        self.assertFalse(ubuntu_menu.launch_option_saved(roots, '2687970', handoff, read_vdf))
+
+        def damaged(_path, **_limits):
+            raise ValueError('Steam config is incomplete.')
+
+        self.assertFalse(ubuntu_menu.launch_option_saved(roots, '2687970', handoff, damaged))
+        self.assertFalse(ubuntu_menu.launch_option_saved([self.top / 'nowhere'], '2687970', handoff, read_vdf))
 
     def test_the_request_names_the_menu_and_a_valid_server_to_reconnect_to(self):
         self.assertEqual(ubuntu_menu.menu_request({}), {'role': 'menu', 'reconnect_server': None})
@@ -394,15 +431,26 @@ class StarterProfile(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'Uses the Linux Starter')
 class NativeStarter(Folder):
-    def open(self, *, release=True, proved=True, active=None, steam='/usr/bin/steam'):
+    def open(self, *, release=True, proved=True, option=None, active=None, steam='/usr/bin/steam'):
         import ubuntu_starter
 
         state = self.top / 'state'
         state.mkdir(mode=0o700)
         if proved:
-            (state / 'compatdata' / 'pfx').mkdir(parents=True)
+            (state / 'compatdata').mkdir()
+        config = self.top / 'Steam' / 'userdata' / '42' / 'config' / 'localconfig.vdf'
+        config.parent.mkdir(parents=True)
+        if option is not None:  # as Steam writes it, among an account's other settings
+            escaped = option.replace('\\', '\\\\').replace('"', '\\"')
+            config.write_text('"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n'
+                              '\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n\t\t\t\t\t"' + ubuntu_starter.APP_ID
+                              + '"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LastPlayed"\t\t"1765400000"\n'
+                              '\t\t\t\t\t\t"LaunchOptions"\t\t"' + escaped + '"\n\t\t\t\t\t}\n\t\t\t\t}\n'
+                              '\t\t\t}\n\t\t}\n\t}\n\t"friends"\n\t{\n\t\t"PersonaName"\t\t"Pilot"\n\t}\n}\n',
+                              encoding='utf-8')
         launch, run = Mock(), Mock(return_value=('closed', None))
         with (patch.object(ubuntu_menu, 'menu_release', return_value=release),
+              patch.object(ubuntu_starter, 'steam_config_roots', return_value=[self.top / 'Steam']),
               patch('linux_release.active_folder', return_value=active or ubuntu_starter.ROOT),
               patch.object(ubuntu_starter.shutil, 'which', return_value=steam)):
             result = ubuntu_starter.open_menu(state, launch=launch, run=run)
@@ -421,6 +469,18 @@ class NativeStarter(Folder):
                          ['/usr/bin/steam', '-applaunch', ubuntu_starter.APP_ID, ubuntu_starter.MARKER + request.name])
         run.assert_called_once_with(ubuntu_starter.ROOT, request)
 
+    def test_the_launch_option_saved_in_steam_opens_the_menu_before_any_game_was_joined(self):
+        import ubuntu_starter
+
+        with patch.object(ubuntu_starter, 'ROOT', Path("/home/pilot/Games/Phoenix's Rising")):
+            option = 'PROTON_LOG=1 ' + ubuntu_starter.steam_option()
+        with patch.object(ubuntu_starter, 'ROOT', Path("/home/pilot/Games/Phoenix's Rising")):
+            result, state, launch, run = self.open(proved=False, option=option, active=Path(
+                "/home/pilot/Games/Phoenix's Rising"))
+        self.assertEqual(result, ('closed', None))
+        launch.assert_called_once()
+        self.assertEqual(len(list((state / 'joins').iterdir())), 1)
+
     def test_a_release_without_the_menu_never_contacts_steam(self):
         result, _state, launch, run = self.open(release=False)
         self.assertIsNone(result)
@@ -430,6 +490,7 @@ class NativeStarter(Folder):
     def test_the_classic_launcher_opens_with_a_reason_when_steam_cannot_be_asked(self):
         for options, reason in (({'steam': None}, ubuntu_menu.NO_STEAM),
                                 ({'proved': False}, ubuntu_menu.SETUP_FIRST),
+                                ({'proved': False, 'option': '-nosplash'}, ubuntu_menu.SETUP_FIRST),
                                 ({'active': Path('/another/release')}, ubuntu_menu.NOT_SAVED_RELEASE)):
             with self.subTest(reason), tempfile.TemporaryDirectory() as other:
                 self.top = Path(other)
