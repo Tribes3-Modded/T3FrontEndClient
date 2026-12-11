@@ -2054,6 +2054,14 @@ class RankedPugPanel:
             self.discord_link = desktop.button(controls, 'Link Discord', self.link_discord, False)
             self.discord_link.pack(side='left')
 
+        self.role_row = tk.Frame(panel, bg=BG)
+        desktop.label(self.role_row, 'Queue role', 11, color=MUTED).pack(side='left', padx=(0, 8))
+        self.selected_role = tk.StringVar(value='Flex')
+        self.role_picker = ttk.Combobox(self.role_row, textvariable=self.selected_role, width=12, state='readonly')
+        self.role_picker.pack(side='left', padx=(0, 8))
+        self.change_role = desktop.button(self.role_row, 'Update queued role', self.join_queue, False)
+        self.change_role.pack(side='left')
+
         self.ballot = tk.Frame(panel, bg=BG)
         self.ballot.pack(fill='x', pady=(0, 14))
         self.votes = []
@@ -2404,11 +2412,14 @@ class RankedPugPanel:
         except (ValueError, RuntimeError) as exc:
             self.status.set(str(exc))
             return
-        self.action('join', name=name)
+        data = {'name': name}
+        if self.state.get('roleOptions'):
+            data['role'] = self.selected_role.get()
+        self.action('join', **data)
 
     def vote(self, index):
         room = self.state.get('room')
-        if room and room['phase'] == 'voting':
+        if room and room['phase'] == 'voting' and index < len(room['options']):
             self.action('vote', room=room['id'], map=room['options'][index]['id'])
 
     def launch_game(self):
@@ -2436,6 +2447,16 @@ class RankedPugPanel:
             self.discord_link.configure(text='Unlink Discord' if self.discord_linked else 'Link Discord',
                                         state='disabled' if busy else 'normal')
         self.join.configure(state='normal' if idle and not (room or queued or busy) else 'disabled')
+        roles = state.get('roleOptions')
+        if roles and not room:
+            values = ('Flex', *roles)
+            if self.selected_role.get() not in values:
+                self.selected_role.set('Flex')
+            self.role_picker.configure(values=values, state='readonly' if idle and not busy else 'disabled')
+            self.change_role.configure(state='normal' if queued and idle and not busy else 'disabled')
+            self.role_row.pack(fill='x', pady=(0, 12))
+        else:
+            self.role_row.pack_forget()
         self.leave.configure(text='Withdraw from match' if room else 'Leave queue',
                              state='normal' if not busy and
                              (queued or (room and room['phase'] != 'playing' and idle)) else 'disabled')
@@ -2444,14 +2465,25 @@ class RankedPugPanel:
             phase = room['phase']
             self.roster.pack(fill='both', expand=True)
             for side, label in self.teams.items():
-                label.configure(text='\n'.join(room[side]))
+                names = room[side]
+                assigned = room.get(side + 'Roles', ())
+                if len(assigned) == len(names):
+                    names = [f'{role} · {name}' for role, name in zip(assigned, names)]
+                label.configure(text='\n'.join(names))
             if phase == 'voting':
                 self.ballot.pack(fill='x', pady=(0, 14), before=self.roster)
-                for button, choice in zip(self.votes, room['options']):
+                for index, button in enumerate(self.votes):
+                    if index >= len(room['options']):
+                        button.grid_remove()
+                        continue
+                    button.grid()
+                    choice = room['options'][index]
                     picked = ' ✓' if room.get('myVote') == choice['id'] else ''
                     button.configure(text=f"{choice['label']}{picked}\n{choice['votes']} votes",
                                      state='normal' if not busy else 'disabled')
                 message = f"Vote for a map · {room['seconds']}s left · You’re on {room['team'].title()}"
+                if room.get('progress'):
+                    message += '\n' + room['progress']
             else:
                 self.ballot.pack_forget()
                 label = self.lobby.map_label(room['map']) or room['map']
@@ -2465,11 +2497,15 @@ class RankedPugPanel:
         else:
             self.ballot.pack_forget()
             self.roster.pack_forget()
-            message = f"{state.get('queuedPlayers', 0)}/14 queued · Random teams · Three-map vote"
+            balance = 'Teams balanced by μ' if state.get('muBalanced') else 'Random teams'
+            message = f"{state.get('queuedPlayers', 0)}/14 queued · {balance} · CTF map vote"
+            if queued and roles:
+                message += f"\nQueued as {state.get('queuedRole') or 'Flex'}."
             if state.get('notice'):
                 message += '\n' + state['notice']
             if self.discord_linked and not queued:
-                message += '\nDiscord linked. Keep this page open and type !add 1 in Discord.'
+                command = '/rolequeue or !add 1' if roles else '!add 1'
+                message += f'\nDiscord linked. Keep this page open and use {command} in Discord.'
         if 'launch' in self.pending:
             message += '\nPreparing your game…'
         self.status.set(message)

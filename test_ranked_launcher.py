@@ -128,6 +128,18 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.player_name_for_action = lambda: 'Test Player'
         panel.join.invoke()
         self.assertEqual(requests.pop(), ('join', {'name': 'Test Player'}))
+        panel.state = {'roleOptions': ['HoF', 'Capper'], 'muBalanced': True}
+        panel.render()
+        self.assertIn('balanced by μ', panel.status.get())
+        panel.selected_role.set('Capper')
+        panel.join.invoke()
+        self.assertEqual(requests.pop(), ('join', {'name': 'Test Player', 'role': 'Capper'}))
+        panel.state.update(queued=True, queuedRole='Capper')
+        panel.render()
+        self.assertIn('Queued as Capper', panel.status.get())
+        panel.selected_role.set('Flex')
+        panel.change_role.invoke()
+        self.assertEqual(requests.pop(), ('join', {'name': 'Test Player', 'role': 'Flex'}))
         room = dict(id='pug', phase='voting', seconds=20, team='red', blue=['Blue']*7, red=['Red']*7,
                     options=[dict(id=m, label=m, votes=0) for m in ('Katabatic', 'Torment', 'Hollow')])
         panel.state = {'room': room}
@@ -136,6 +148,11 @@ class RankedLauncherTests(unittest.TestCase):
         panel.votes[1].invoke()
         self.assertEqual(requests.pop(), ('vote', {'room': 'pug', 'map': 'Torment'}))
         self.assertEqual(panel.launch.cget('state'), 'disabled')
+        room['options'].pop()
+        room['redRoles'] = ['Capper'] * 7
+        panel.render()
+        self.assertFalse(panel.votes[2].grid_info())
+        self.assertIn('Capper · Red', panel.teams['red'].cget('text'))
         room.update(phase='loading', map='Torment', game={'matchId': 'a'*32},
                     progress='Waiting for players — 13/14 players loaded')
         panel.render()
