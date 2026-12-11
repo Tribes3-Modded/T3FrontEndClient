@@ -238,11 +238,13 @@ def valid_label(value):
 
 
 def custom_definitions(value):
-    """Read explicit community identities while reserving retail IDs and other maps' identities."""
+    """Read explicit community identities while reserving retail IDs and other maps' identities.
+
+    A map's identity is its ID and level package. Labels may repeat: a TA "Dangerous Crossing" sits next to the retail
+    one, and the Starter tells them apart by game and ID."""
     if not isinstance(value, dict) or len(value) > MAX_MAPS - len(BY_ID):
         raise ValueError('Invalid custom map definitions.')
     ids = {name.casefold() for name in BY_ID}
-    labels = {item.label.casefold(): name for name, item in BY_ID.items()}
     packages = {item.package.casefold(): name for name, item in BY_ID.items()}
     result = {}
     for name, row in value.items():
@@ -250,7 +252,6 @@ def custom_definitions(value):
         if (not valid_id(name) or (name.casefold() in ids and (builtin is None or builtin.native))
                 or not isinstance(row, dict)
                 or set(row) != {'label', 'asset_group', 'level'} or not valid_label(row['label'])
-                or labels.get(row['label'].casefold(), name) != name
                 or any(not isinstance(row[key], str) or not ASSET_NAME.fullmatch(row[key])
                        for key in ('asset_group', 'level'))):
             raise ValueError('Invalid or duplicate custom map identity.')
@@ -258,7 +259,6 @@ def custom_definitions(value):
         if packages.get(definition.package.casefold(), name) != name:
             raise ValueError('Duplicate custom level package.')
         ids.add(name.casefold())
-        labels[definition.label.casefold()] = name
         packages[definition.package.casefold()] = name
         result[name] = definition
     return result
@@ -336,15 +336,14 @@ def options(ids, definitions=BY_ID):
 def read_options(items, *, dynamic=False):
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_MAPS:
         raise ValueError('Invalid lobby map list.')
-    names, labels = set(), set()
+    names = set()  # IDs are unique; labels may repeat across games
     for row in items:
         if (not isinstance(row, dict) or set(row) != {'id', 'label'} or not valid_id(row['id'])
-                or not valid_label(row['label']) or row['id'].casefold() in names or row['label'].casefold() in labels
+                or not valid_label(row['label']) or row['id'].casefold() in names
                 or (row['id'] in BY_ID and row['label'] != BY_ID[row['id']].label)
                 or (not dynamic and row['id'] not in BY_ID)):
             raise ValueError('Invalid lobby map option.')
         names.add(row['id'].casefold())
-        labels.add(row['label'].casefold())
     return {row['id']: row['label'] for row in items}
 
 

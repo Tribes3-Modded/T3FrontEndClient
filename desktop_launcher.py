@@ -2109,8 +2109,10 @@ class Desktop:
         for identity, choice in self.map_picker_labels.items():
             if choice == label:
                 return identity
-        # Earlier Starter drafts retain the catalog label, including across release switches.
-        return next((item['id'] for item in self.map_options if item['label'] == label), None)
+        # Earlier Starter drafts retain the catalog label, including across release switches. Labels may repeat
+        # across games: an ambiguous label picks nothing rather than the wrong map.
+        matches = [item['id'] for item in self.map_options if item['label'] == label]
+        return matches[0] if len(matches) == 1 else None
 
     def choose_map(self):
         if self.room is None or self.pending_mode_change is not None:
