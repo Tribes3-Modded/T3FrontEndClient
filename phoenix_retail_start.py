@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from phoenix_retail_package import DIRECTORY, LINEUP, MANIFEST, verify
 
+CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
+
 
 def _load_package(root):
     directory = (root / DIRECTORY).resolve(strict=True)
@@ -181,7 +183,7 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host):
     from client_support import REL, engine_command_line, save
     from owned_native_session import run_owned_job
 
-    cancel = artifact / 'cancel.json'
+    cancel = artifact / CANCEL
     quit_requested = Event()
     command = [str(game / REL / 'TribesRivals.exe'), f'{map_package}?game=/Script/Engine.GameModeBase',
                '-offline', '-httpproxy=127.0.0.1:1', '-DefaultPlatformService=NULL', '-nosteam', '-noSteamV2', '-noeos',

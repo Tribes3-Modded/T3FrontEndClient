@@ -1,4 +1,5 @@
-"""Native Ubuntu lobby UI. Steam is contacted only for a requested game."""
+"""Native Ubuntu lobby UI. Steam is contacted only for a requested game, or to open a test release's
+in-game menu (ubuntu_menu), which is the game itself."""
 import argparse
 from base64 import b64encode
 from contextlib import nullcontext
@@ -349,6 +350,42 @@ class GameHandoff:
                 self._cancel()
 
 
+def open_menu(state, *, launch=subprocess.Popen, run=None):
+    """Start a test release in the in-game menu, as the Windows Starter does (ubuntu_menu).
+
+    Returns None when this launch has no menu, ('closed', None) after the menu ran, or ('classic', reason)
+    when it could not start: the classic launcher opens and shows the reason."""
+    import ubuntu_menu
+    if not ubuntu_menu.menu_release(ROOT):
+        return None
+    steam = shutil.which('steam')
+    if steam is None:
+        return 'classic', ubuntu_menu.NO_STEAM
+    try:
+        from linux_release import active_folder
+        if active_folder(ROOT) != ROOT:
+            return 'classic', ubuntu_menu.NOT_SAVED_RELEASE
+        shared = join_state(state, steam, Path.home())
+        if not ubuntu_menu.steam_proved(shared):
+            return 'classic', ubuntu_menu.SETUP_FIRST
+        if shared != state:
+            ubuntu_menu.share_identity(state, shared)
+        identifier = uuid.uuid4().hex
+        request = shared/'joins'/identifier
+        request.mkdir(mode=0o700, parents=True)
+        write_private(request/'request.json', ubuntu_menu.menu_request())
+        try:
+            launch([steam, '-applaunch', APP_ID, MARKER+identifier],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            (request/'request.json').unlink(missing_ok=True)
+            request.rmdir()
+            raise
+    except (OSError, ValueError) as exc:
+        return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
+    return (run or ubuntu_menu.run_native)(ROOT, request)
+
+
 def dispatch(command):
     """Preserve ordinary Steam Play. Consume a short-lived local Join Game request once."""
     if command[:1] == ['--']:
@@ -403,7 +440,7 @@ def dispatch(command):
 
 
 def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None, browser=False,
-                 window_state=None):
+                 window_state=None, notice=None):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     from desktop_launcher import BG, MUTED, TEXT, Desktop, starter_version
@@ -790,6 +827,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             app.show_panel('live')
 
     app.schedule_ui(None, app.offer_retail_import, storage, check_retail_import, import_first_launch_settings)
+    if notice:  # why the in-game menu did not open; this window is the fallback
+        app.show_release_progress(notice)
     if on_ready is not None:
         window.update_idletasks()
         on_ready()
@@ -840,6 +879,15 @@ def main(args=None, *, owned_state=None, on_ready=None):
         from code_sets import running_release
         versioned = running_release(ROOT) is not None
         selected, browser = None, False
+        notice = None
+        if versioned and not parsed.check_lobby:
+            menu = open_menu(state)
+            if menu is not None:
+                if menu[0] == 'closed':
+                    return 0  # ubuntu_startup restarts into a release selected from the menu
+                if menu[1]:
+                    notice = 'Classic launcher: ' + menu[1]
+                    print(f'Phoenix Rising Starter: {menu[1]}', file=sys.stderr)
         if versioned:
             report = direct_client.ConnectReport()
             try:
@@ -882,7 +930,8 @@ def main(args=None, *, owned_state=None, on_ready=None):
                     if needs_probe:
                         lobby.capabilities()
                     next_server = show_starter(lobby,state,on_ready,coordinator=coordinator,
-                                               selected=selected,browser=browser,window_state=window_state)
+                                               selected=selected,browser=browser,window_state=window_state,
+                                               notice=notice)
                 finally:
                     if lobby is not coordinator:
                         lobby.close()
@@ -892,7 +941,7 @@ def main(args=None, *, owned_state=None, on_ready=None):
                 lobby = direct_client.DirectClient(connection, ssl_context=coordinator.context)
                 lobby.apply_direct_capabilities(window_state.pop('capabilities'))
                 needs_probe = False
-                on_ready, browser = None, True
+                on_ready, browser, notice = None, True, None
         finally:
             coordinator.close()
     return 0
