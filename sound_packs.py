@@ -479,11 +479,17 @@ class SoundPackSync:
             self._check()
             installed = self.cache.installed(pack_id, full=True)
             item = released.get(pack_id)
-            installed_version = _version_key(installed[0]['version']) if installed else None
-            if installed_version is not None and (
-                    installed_version > _version_key(version) or
-                    item is not None and installed[0]['manifestSha256'] == item['manifestSha256']
-                    and installed[0]['version'] == version):
+            # Damaged assets invalidate the installation, but do not erase the channel's selection.
+            selected = installed[0] if installed else self.cache.selection(pack_id)
+            if selected and _version_key(selected['version']) > _version_key(version):
+                if installed:
+                    result['skipped'].append(f"{pack_id} {selected['version']}")
+                else:
+                    result['rejected'].append(
+                        f"{pack_id} {version}: The newer selection {selected['version']} needs repair. "
+                        "Use a matching ZIP or sync from the store.")
+            elif (installed and item is not None and installed[0]['manifestSha256'] == item['manifestSha256']
+                  and installed[0]['version'] == version):
                 result['skipped'].append(f"{pack_id} {installed[0]['version']}")
             elif item is None or item['version'] != version:
                 result['rejected'].append(f'{pack_id} {version}: This version is not listed for the current channel.')
