@@ -4237,7 +4237,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 panels.embed(window, parent)
         map_sync=MapSync(lobby,root,workspace)
         factory=lambda current:DirectGame(current,root,source,workspace,workspace/'direct-desktop-control',
-                                          map_sync=map_sync,weapon_state=local)
+                                          map_sync=map_sync,weapon_state=local,
+                                          retail_session=getattr(embedded[0], 'retail_session', None) if embedded else None)
         gui=DirectDesktop(window,lobby,factory,
                           steam_name_loader=lambda:read_steam_name(source,root/'base-game-manifest.json'),
                           map_sync=map_sync, release_server_id=selected[1][0] if selected and selected[1] else None)

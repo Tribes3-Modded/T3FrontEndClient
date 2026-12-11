@@ -140,6 +140,7 @@ class PanelWindow:
         self.hwnd = None
         self.parent = None
         self.restart = None
+        self.retail_session = None
         self.page = None
         self.placement = None
         self.published = {}
@@ -306,6 +307,13 @@ class PanelWindow:
                 return
             page = requested_page(self.request)
             if page is not None:
+                if page == 'match':
+                    if getattr(self, 'retail_session', None) is not None and self.page != page:
+                        self.moves.put((self.hwnd, None))
+                        self.placement = None
+                        self.page = page
+                    desktop.schedule_ui(100, poll)
+                    return
                 if page == 'home':
                     desktop.show_fullscreen_scene()
                 elif page != self.page:
@@ -334,27 +342,29 @@ def requested_page(path):
         page = data.decode('ascii').removesuffix('\n')
     except (OSError, UnicodeError):
         return None
-    return page if data.endswith(b'\n') and page in PAGES else None
+    return page if data.endswith(b'\n') and (page in PAGES or page == 'match') else None
 
 
-def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_workdir=None):
+def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_workdir=None, retail_session=None):
     """Run an owned Unreal menu while Tk processes the live panels."""
     if menu_workdir is None:
         menu_workdir = root / 'Menu'
     stopped = Event()
     outcome = []
     request = artifact / 'panel-page.txt'
-    result_path = artifact / 'execution.json'
+    owner = artifact / 'native' if retail_session is not None else artifact
+    result_path = owner / 'execution.json'
 
     def supervise():
         try:
-            outcome.append(run(command, menu_workdir, environment, artifact))
+            outcome.append(run(command, menu_workdir, environment, owner))
         except Exception as error:
             outcome.append(error)
         finally:
             stopped.set()
 
     panels = PanelWindow(request, stopped, packaged_armor_suits(root))
+    panels.retail_session = retail_session
     worker = Thread(target=supervise, name='Phoenix menu supervisor')
     panels.positioner.start()
     worker.start()

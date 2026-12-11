@@ -704,7 +704,7 @@ end
 """
 
 
-def main():
+def main(argv=None, *, retail_join=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--endpoint')
     parser.add_argument('--prepare-only', action='store_true')
@@ -735,7 +735,7 @@ def main():
     parser.add_argument('--rehash', action='store_true')
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--seconds', type=float, help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.weapon_loadout is not None:
         from player_profile import validated_weapon_loadout
         if args.spectate or args.prepare_only or args.check:
@@ -749,7 +749,7 @@ def main():
         raise ValueError('A champion finish requires a selected champion weapon library.')
     args.weapon_finishes = None
     if args.weapon_finish_match is not None:
-        execution = os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
+        execution = str(retail_join.artifacts / 'owner/execution.json') if retail_join is not None else os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
         if (args.prepare_only or args.check or not execution
                 or re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
                 or args.spectate and args.weapon_finish_match != args.match_id):
@@ -807,7 +807,8 @@ def main():
         raise ValueError('Invalid expected map content fingerprint.')
     from client_preparation import lock_stable_game
     with (nullcontext() if args.check else lock_stable_game(ROOT, source, workspace)) as stable:
-        prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings)
+        return prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings,
+                               retail_join=retail_join)
 
 
 def apply_match_weapon_choices(template, args, game, resources):
@@ -858,7 +859,7 @@ def apply_match_weapon_choices(template, args, game, resources):
     return apply_weapon_loadout(template, loadout) if loadout else template
 
 
-def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings):
+def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None):
     from client_preparation import CONTRACT, stage, consume
 
     if args.prepared:
@@ -916,6 +917,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise ValueError('This client does not support the native spectator contract. Update the community client.')
     policy=json.loads((ROOT/'connection-policy.json').read_text(encoding='utf-8'))
     destination=validate_destination(args.endpoint,policy,test_source=args.test_source)
+    if retail_join is not None:
+        if not args.prepared or args.headless or args.test_source:
+            raise ValueError('The retail home requires a prepared Windows match.')
+        retail_join.mount_match(game, prepared['game_outputs'])
+        game = retail_join.game
     if not running_image('steam.exe'):
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
@@ -940,9 +946,10 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             minimap=prepared.get('map_minimap'),
                                             sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility)
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
-    with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
-                        diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
-                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
+    with (nullcontext(retail_join) if retail_join is not None else
+          ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
+                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
+                         bootstrap_map=selected_bootstrap)) as player_profile, ExitStack() as resources:
         template = apply_match_weapon_choices(template, args, game, resources)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
@@ -1008,10 +1015,16 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                     soundtrack = f'{{directory={session},routes={{{keys}}}}}'
             template = template.replace('@@MAP_SOUNDTRACK@@', soundtrack)
         weather_module = weather_runtime_path(ROOT, run, package)
-        for key, value in dict(EXPECTED=engine_command_line(argv[2:]), OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
+        if retail_join is not None:
+            template = (template.replace('local joined=false', 'local joined=true', 1)
+                        .replace('local externalTravel=false', 'local externalTravel=true', 1))
+        expected = retail_join.expected if retail_join is not None else engine_command_line(argv[2:])
+        for key, value in dict(EXPECTED=expected, OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
             template = template.replace('@@' + key + '@@', json.dumps(value, ensure_ascii=False))
         if '@@' in template:
             raise RuntimeError('Incomplete client runtime template.')
+        if retail_join is not None:
+            return retail_join.travel(destination, template, run, spectate=args.spectate)
         write_launcher_script(binary, template)
         save(run / 'session.json', dict(build=package['build_id'], capability='join-only',
                                        role='spectator' if args.spectate else 'player', match_id=args.match_id, watch_id=args.watch_id,

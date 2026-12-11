@@ -11,6 +11,7 @@ local spectatorRuntime=nil
 local nativeSpectatorPresentation
 local MODE="BlueprintGeneratedClass /Game/Topaz/Game/BP_TopazGameMode_CTF_Persistent_BotBackfill.BP_TopazGameMode_CTF_Persistent_BotBackfill_C"
 local joined=false
+local externalTravel=false
 local nextHandle=nil
 local stopped=false
 local records={}
@@ -5048,7 +5049,7 @@ local thirdPersonSki=(function()
 end)()
 
 local function client_tick(sys)
-    if joined and os.time()-lastJoin>=30 then
+    if not externalTravel and joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
         if #modes==1 and valid(modes[1]) and modes[1]:GetFullName():find('/Game/Maps/Active/Drydock/Arena_Drydock_P.Arena_Drydock_P:',1,true) and sys:IsStandalone(modes[1]) then
             joined=false;report('RECONNECTING_TO_FIXED_SERVER')

@@ -37,12 +37,13 @@ def _cancelled_job_receipt(error, argv, artifacts):
 
 class CommunityGame:
     def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
-                 map_sync=None, flag_marker_size=None, weapon_state=None):
+                 map_sync=None, flag_marker_size=None, weapon_state=None, retail_session=None):
         self.lobby = lobby
         self.catalog_loader = catalog_loader
         self.map_sync = map_sync
         self.flag_marker_size = flag_marker_size
         self.weapon_state = weapon_state
+        self.retail_session = retail_session
         self.package = Path(package).resolve(strict=True)
         self.game_source = Path(game_source).resolve(strict=True)
         self.workspace = Path(workspace).resolve()
@@ -527,6 +528,25 @@ class CommunityGame:
                 threading.Thread(target=self._poll_weapon_finishes,
                                  args=(stop_finishes, artifacts, match_id, self.watch_id, finish),
                                  name='match-weapon-finishes', daemon=True).start()
+            if self.retail_session is not None:
+                if '--prepared' not in argv:
+                    raise CommunityError('Retail home requires the verified preparation contract.')
+                retire = Path(argv[argv.index('--prepared') + 1]).parent
+                self.run = staged_session(self.workspace, retire, package=self.package)
+                try:
+                    outcome = self.retail_session.join(argv[4:], artifacts)
+                    with self.lock:
+                        self.status = ('failed' if self.failure_reason else
+                                       'finished' if self.scoreboard_return else outcome)
+                except (CommunityError, OSError, ValueError, RuntimeError) as error:
+                    with self.lock:
+                        self.status, self.error = 'failed', str(error)
+                try:
+                    self._release_watch()
+                except (CommunityError, OSError, ValueError) as error:
+                    with self.lock:
+                        self.error = 'Spectator admission release will be retried: ' + str(error)
+                return
             recovered_cancellation = False
             try:
                 result = self.owner.run_owned_job(argv, self.package, env, owner,

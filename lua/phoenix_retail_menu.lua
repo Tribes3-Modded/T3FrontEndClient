@@ -61,6 +61,8 @@ local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=
 local lastError, drawAttempts, inputChecks = nil, 0, 0
 local viewportWidth, viewportHeight, viewportScale
 local readyToLoadAfter = 0
+local retailMatch, lastRetailMatch
+local keyHandlers = {}
 
 local function select_page(page)
     if not STARTER_PANELS then return end
@@ -148,6 +150,100 @@ local function open_menu(pc)
     gameplay:OpenLevel(pc, FName(MENU_MAP), true, MENU_MODE)
 end
 
+local function write_match_state(match, state)
+    local path = EXCHANGE .. "/match-" .. match.id .. ".txt"
+    local pending = assert(io.open(path .. ".tmp", "wb"))
+    pending:write(state, "\n")
+    pending:close()
+    os.remove(path)
+    assert(os.rename(path .. ".tmp", path))
+end
+
+local function install_match_runtime(match)
+    local env = setmetatable({}, {__index=_G})
+    local hooks = {}
+    local function owned(callback)
+        if not callback then return nil end
+        return function(...)
+            if retailMatch == match then return callback(...) end
+        end
+    end
+    env.RegisterHook = function(path, before, after)
+        local pre, post
+        if after then pre, post = RegisterHook(path, owned(before), owned(after))
+        else pre, post = RegisterHook(path, owned(before)) end
+        hooks[#hooks+1] = {path, pre, post}
+        return pre, post
+    end
+    env.RegisterKeyBind = function(key, callback)
+        if not keyHandlers[key] then
+            RegisterKeyBind(key, function(...)
+                local handler = keyHandlers[key]
+                if handler then return handler(...) end
+            end)
+        end
+        keyHandlers[key] = owned(callback)
+    end
+    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
+    env.ExecuteInGameThreadWithDelay = function(delay, callback)
+        return ExecuteInGameThreadWithDelay(delay, owned(callback))
+    end
+    env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
+    match.cleanup = function()
+        for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
+    end
+    assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
+end
+
+local function finish_retail_match(state)
+    local match = retailMatch
+    retailMatch, networkWorld, departure = nil, false, nil
+    if match.cleanup then match.cleanup() end
+    write_match_state(match, state)
+    report("RETAIL_MATCH_" .. state)
+end
+
+local function check_retail_match(pc, standalone)
+    if retailMatch then
+        if standalone and (retailMatch.connected or retailMatch.returning) then
+            finish_retail_match("RETURNED")
+        elseif not standalone and not retailMatch.connected then
+            retailMatch.connected = true
+            write_match_state(retailMatch, "PLAYING")
+            report("RETAIL_MATCH_ENTERED")
+        elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
+            finish_retail_match("FAILED")
+        end
+    end
+    if retailMatch then
+        if not retailMatch.returning and read("match-cancel.txt") == retailMatch.id .. "\n" then
+            retailMatch.returning = true
+            open_menu(pc)
+        end
+        return
+    end
+    if not standalone or not valid(menu) then return end
+    local request = read("match-request.txt")
+    local id, target, spectator
+    if request then id, target, spectator = request:match("^([a-f0-9]+)|(127%.0%.0%.1:%d+)|([01])\n$") end
+    if not id or #id ~= 32 or id == lastRetailMatch then return end
+    lastRetailMatch = id
+    retailMatch = {id=id, started=os.time()}
+    local ok, error = pcall(install_match_runtime, retailMatch)
+    if not ok then
+        report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(error))
+        finish_retail_match("FAILED")
+        return
+    end
+    select_page("match")
+    widgets:SetInputMode_GameOnly(pc, false)
+    pc.bShowMouseCursor = false
+    menu:RemoveFromParent()
+    menu, departure = nil, os.time()
+    report("RETAIL_MATCH_TRAVEL_REQUESTED")
+    gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
+end
+
 local function tick()
     system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
@@ -174,6 +270,8 @@ local function tick()
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
     end
+    check_retail_match(pc, standalone)
+    if retailMatch then return end
     if not standalone then
         if not networkWorld then report("MATCH_WORLD_ENTERED") end
         networkWorld, pendingJoin, departure = true, nil, nil

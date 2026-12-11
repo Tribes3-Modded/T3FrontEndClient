@@ -54,9 +54,6 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
     release = read_release_file((root / 'RELEASE.json').read_bytes())
     if release['channel'] != 'test':
         return False
-    executable = root / MENU_EXECUTABLE
-    if not executable.is_file() or not (root / MENU_PAK).is_file():
-        raise OSError('The packaged Unreal menu is incomplete.')
     group = load((root / SERVER_GROUP_PATH).read_bytes())
     target = next((server for server in group['servers']
                    if server['id'] == 'gameserver01' and server['role'] == 'test'), None)
@@ -70,6 +67,7 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
     runs = profile / 'unreal-menu-runs'
     runs.mkdir(parents=True, exist_ok=True)
     artifact = runs / uuid4().hex
+    executable = root / MENU_EXECUTABLE
     command = [
         str(executable), f'{LOBBY}?game={MODE}', '-PhoenixFrontEnd', '-NoSplash', '-NoSound',
         '-fullscreen', '-dx11', '-NoVSync', '-ExecCmds=t.MaxFPS 30',
@@ -78,6 +76,11 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
     ]
     os.environ[RECONNECT_SERVER_ENV] = target['server_id']
     try:
+        if (root / 'RetailMenu/package.json').is_file():
+            from phoenix_retail_start import start
+            return start(root, host)
+        if not executable.is_file() or not (root / MENU_PAK).is_file():
+            raise OSError('The packaged Unreal menu is incomplete.')
         result = host(run, command, root, dict(os.environ), artifact)
     finally:
         if previous is None:

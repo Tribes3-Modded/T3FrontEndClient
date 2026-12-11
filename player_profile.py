@@ -557,6 +557,31 @@ def update_bootstrap(profile, control, mode, *, map_name='/Game/Maps/Active/Dryd
         _atomic(path, updated)
 
 
+def retail_slate_override(profile):
+    """Apply the UE 5.3 widget workaround while the caller owns the profile lease."""
+    path = _child(profile, 'Saved/Config/Windows/Engine.ini')
+    original = _read(path, INI_LIMIT)
+    text, _ = _ini(original)
+    newline = '\r\n' if '\r\n' in text else '\n'
+    separator = '' if not text or text.endswith(('\r', '\n')) else newline
+    override = newline.join(('[SystemSettings]', 'Slate.EnableGlobalInvalidation=0', ''))
+    updated = _encode_ini(text + separator + override, original)
+    _atomic(path, updated)
+
+    def restore():
+        raw = _read(path, INI_LIMIT)
+        if raw == updated:
+            _atomic(path, original)
+            return
+        # Keep settings written by the game while it was running.
+        current, _ = _ini(raw)
+        start = current.rfind(override)
+        if start != -1:
+            _atomic(path, _encode_ini(current[:start] + current[start + len(override):], raw))
+
+    return restore
+
+
 def _json(path, limit):
     def unique(pairs):
         result = {}

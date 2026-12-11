@@ -33,13 +33,28 @@ Copy-Item -LiteralPath './Content/Community/PhoenixMenu/WBP_PhoenixMenu.uasset' 
 
 The generated class is `/Game/Community/PhoenixMenu/WBP_PhoenixMenu.WBP_PhoenixMenu_C`. `SetStatus(String)` updates connection text. `SetLobbies(String)` accepts one `id|name|map|players` row per line. `SetProgress(Float, String)` accepts a fraction from zero to one and a status string.
 
-Lua reads and clears `PendingRequest`. The buttons emit `REFRESH`, `JOIN|id`, `MODE|x`, `PAGE|name`, or `QUIT`. Lua owns the viewport, cursor and input state. The Starter owns network requests, travel coordination and game exit. This project does not install a bridge or select a new default launcher.
+Lua reads and clears `PendingRequest`. The buttons emit `REFRESH`, `JOIN|id`, `MODE|x`, `PAGE|name`, or `QUIT`. Lua owns the viewport, cursor and input state. The Starter owns network requests, travel coordination and game exit.
 
-## Fullscreen home preview
+## Windows test release
+
+Build the UE 5.3.2 widget ZIP as above and supply the matching generated
+`local-armor-lineup.lua` used for the retail showcase. Create the build input
+and pin its SHA-256 before running the normal test release build.
+
+```powershell
+python tools/phoenix_menu_authoring/package_retail_menu.py --widget <widget.zip> --lineup <local-armor-lineup.lua> --map DMW_Airarena_TA --output <retail-menu.zip>
+$env:PHOENIX_STARTER_RETAIL_ARCHIVE = (Resolve-Path -LiteralPath '<retail-menu.zip>').Path
+$env:PHOENIX_STARTER_RETAIL_SHA256 = (Get-FileHash -LiteralPath $env:PHOENIX_STARTER_RETAIL_ARCHIVE -Algorithm SHA256).Hash
+```
+
+A Windows test release built with these inputs starts an owned retail
+`TribesRivals.exe` process. The Starter downloads the exact menu-map revision
+advertised by GameServer01 through the existing content-store cache. The build
+bundles the cooked widget, armor lineup and Lua together. Keep cooked assets
+outside Git. `PHOENIX_STARTER_CLASSIC=1` opens the Windows desktop fallback.
 
 The retail bridge in [lua/phoenix_retail_menu.lua](../../lua/phoenix_retail_menu.lua)
-is an opt-in module for an owned local game session. It instantiates the cooked
-widget in the retail viewport. The existing Starter panel host handles Play, Maps,
+instantiates the cooked widget in the retail viewport. The Starter panel host handles Play, Maps,
 About, Public CTF, Stats, Armor, Weapons, Settings, and the related network calls.
 The bridge writes the selected page to the same panel file used by the existing
 fullscreen client. Selecting an already open page returns to the home scene.
@@ -64,6 +79,4 @@ Armor, drag a suit left or right to rotate it independently.
 
 The local armor catalog provides the body, four armor segments, jetpack, dye,
 and texture references for each suit. Keep the catalog, map, cooked output,
-per-install paths, and player state outside Git. This is a local candidate
-under issue #374. The normal Starter entry point still uses its current release
-path.
+per-install paths, and player state outside Git.
