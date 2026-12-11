@@ -241,10 +241,17 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         'Stable lists production servers. Beta lists test servers. Use Settings to switch channels '
         'once a verified Linux release is available. Keep the same Steam launch option. '
         'Community maps download when needed.\n\n'
-        'A Beta release opens in the in-game menu once Steam Setup is done and you have joined one game '
-        'from this launcher. Steam starts TRIBES 3 for the menu, so keep Steam signed in. If the menu '
+        'A Beta release opens in the in-game menu once the launch option from Steam Setup is saved in '
+        'Steam. Steam starts TRIBES 3 for the menu, so keep Steam signed in. If the menu '
         'cannot open, this launcher opens instead and says why. To keep this launcher, start with '
-        'PHOENIX_STARTER_CLASSIC=1.\n').encode()
+        'PHOENIX_STARTER_CLASSIC=1.\n\n'
+        'In the in-game menu the game keeps keyboard focus while you click in the panels; click a text '
+        'field to type in it. If your desktop says the game is not responding, choose Wait: the menu '
+        'comes back by itself. It happens most while you share or record your screen. On GNOME you can '
+        'raise the limit with: gsettings set org.gnome.mutter check-alive-timeout 60000\n\n'
+        'Two switches go in front of the Steam launch option, for comparing: PHOENIX_PANEL_ACTIVATES=1 '
+        'lets a click give the panels focus, as on Windows. PHOENIX_MENU_BORDERLESS=1 runs the menu in '
+        'a borderless window the size of the screen (not yet tried in game).\n').encode()
     manifest.update(platform=PLATFORM, build_id=f'Phoenix-Rising-Starter-Linux-{tag}',
                     qualification='linux-installer-candidate')
     for key in list(manifest):

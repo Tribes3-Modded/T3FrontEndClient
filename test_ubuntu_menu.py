@@ -438,6 +438,23 @@ class StartTimes(Folder):
             self.mark('menu-start', 100050.0, earlier=(('starter-opened', None), ('asked-steam', True)))
         self.assertEqual([line.split('|')[1] for line in self.lines], ['steam-handed-over', 'menu-start'])
 
+    def test_the_borderless_switch_asks_for_a_window_the_size_of_the_screen(self):
+        said = []
+        emit = lambda line, **_: said.append(line)
+        commands = self.start.window_commands
+        self.assertEqual(commands({}, size=lambda: (1920, 1080), emit=emit), '')  # the default is unchanged
+        self.assertEqual(commands({'PHOENIX_MENU_BORDERLESS': '0'}, size=lambda: (1920, 1080), emit=emit), '')
+        self.assertEqual(said, [])
+        on = {'PHOENIX_MENU_BORDERLESS': '1'}
+        self.assertEqual(commands(on, size=lambda: (2560, 1440), emit=emit), ',r.SetRes 2560x1440wf')
+        self.assertEqual(said, ['Menu window: borderless 2560x1440 (PHOENIX_MENU_BORDERLESS=1).'])
+        self.assertEqual(commands(on, size=lambda: (0, 0), emit=emit), '')  # no screen size: leave the start alone
+
+        def unknown():
+            raise OSError('no display')
+
+        self.assertEqual(commands(on, size=unknown, emit=emit), '')
+
     def test_a_log_that_cannot_be_written_never_stops_the_start(self):
         def full(_line):
             raise OSError('No space left on device')

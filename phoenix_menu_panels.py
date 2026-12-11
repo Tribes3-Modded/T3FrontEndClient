@@ -2,6 +2,7 @@
 import ctypes as C
 from ctypes import wintypes as W
 import json
+import os
 import re
 import struct
 from queue import SimpleQueue
@@ -124,6 +125,10 @@ def model_bytes(model):
 
 GWL_EXSTYLE = -20
 GWLP_HWNDPARENT = -8
+GWLP_WNDPROC = -4
+WM_ACTIVATE = 0x0006
+WM_MOUSEACTIVATE = 0x0021
+MA_NOACTIVATE = 3
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
 WS_EX_NOACTIVATE = 0x08000000
@@ -132,7 +137,38 @@ SW_HIDE = 0
 SWP_SHOW_FRAME = 0x4000 | 0x0040 | 0x0020 | 0x0010
 
 
+# Linux (Steam Proton): a click on the panels must not take focus from the fullscreen game. Each focus move
+# between the two windows makes the desktop check that the game still answers, and a busy desktop then
+# reports "not responding" (GNOME, Dec 11). PHOENIX_PANEL_ACTIVATES=1 restores the Windows behaviour.
+PANEL_ACTIVATES_ENV = 'PHOENIX_PANEL_ACTIVATES'
+TEXT_ENTRY_CLASSES = frozenset(('Entry', 'TEntry', 'Spinbox', 'TSpinbox', 'Text', 'TCombobox'))
+
+
+def under_wine():
+    try:
+        return hasattr(C.WinDLL('ntdll'), 'wine_get_version')
+    except (AttributeError, OSError):
+        return False
+
+
+def game_keeps_focus(environ=None, *, wine=None):
+    environ = os.environ if environ is None else environ
+    return (under_wine() if wine is None else wine) and environ.get(PANEL_ACTIVATES_ENV) != '1'
+
+
+def takes_typing(widget):
+    """True for a control the player types into, as it stands now (a read-only choice list does not count)."""
+    try:
+        return widget.winfo_class() in TEXT_ENTRY_CLASSES and str(widget.cget('state')) == 'normal'
+    except Exception:  # noqa: BLE001 - a destroyed widget or a menu's name string is not a text field
+        return False
+
+
 class PanelWindow:
+    keeps_focus = False  # Linux: the game stays the active window (game_keeps_focus)
+    typing = False       # ...except while the player types in a text field
+    guards = ()
+
     def __init__(self, request, stopped, cooked_suits):
         self.request = request
         self.status_file = request.with_name('panel-status.txt')
@@ -168,6 +204,8 @@ class PanelWindow:
             'ShowWindowAsync': (W.BOOL, W.HWND, C.c_int),
             'PostMessageW': (W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM),
             'SetWindowPos': (W.BOOL, W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT),
+            'CallWindowProcW': (W.LPARAM, C.c_void_p, W.HWND, W.UINT, W.WPARAM, W.LPARAM),
+            'SetForegroundWindow': (W.BOOL, W.HWND),
         }
         for name, (result, *parameters) in signature.items():
             function = getattr(self.user, name)
@@ -207,16 +245,70 @@ class PanelWindow:
             raise OSError('The community panel window was not created.')
         # DXGI's fullscreen swap chain can paint over HWND children. An owned surface
         # composites above the game without a title bar, taskbar button or Alt+Tab entry.
+        self.keeps_focus = game_keeps_focus()
         style = self.user.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        self.user.SetWindowLongW(hwnd, GWL_EXSTYLE,
-                                 (style & ~(WS_EX_APPWINDOW | WS_EX_NOACTIVATE)) | WS_EX_TOOLWINDOW)
+        style = (style & ~(WS_EX_APPWINDOW | WS_EX_NOACTIVATE)) | WS_EX_TOOLWINDOW
+        self.user.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE if self.keeps_focus else style)
         self.user.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, parent)
         if self.user.GetParent(hwnd) != parent:
             raise OSError('The community panel could not attach to the fullscreen launcher.')
         self.hwnd = hwnd
         self.parent = parent
         self.user.ShowWindowAsync(hwnd, SW_HIDE)
+        if self.keeps_focus and self.guard_activation(hwnd):
+            root.bind_all('<ButtonPress-1>', self.clicked, add='+')
+            print('Community panels: the game keeps focus; a text field takes it while you type.', flush=True)
+        elif self.keeps_focus:
+            # The panels still open; a click gives them focus, as before this guard existed.
+            self.keeps_focus = False
+            self.user.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+            print('Community panels: could not keep the game focused; a click gives the panels focus.', flush=True)
         root._phoenix_embedded = self
+
+    def guard_activation(self, hwnd):
+        """Answer a click's "activate this window?" with no, unless the player is typing in the panel.
+
+        Wine activates a clicked window whatever its style says, so the panel's own window procedure
+        has to refuse. Everything else goes to Tk's procedure unchanged."""
+        previous = None
+
+        @C.WINFUNCTYPE(W.LPARAM, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+        def guarded(window, message, wparam, lparam):
+            if message == WM_MOUSEACTIVATE and not self.typing:
+                return MA_NOACTIVATE
+            if message == WM_ACTIVATE and not wparam & 0xFFFF:
+                self.typing = False  # the player clicked the game: poll() puts the style back
+            return self.user.CallWindowProcW(previous, window, message, wparam, lparam)
+
+        self.guards = (*self.guards, guarded)  # the window calls it for as long as it lives
+        previous = self.user.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, C.cast(guarded, C.c_void_p).value)
+        return bool(previous)
+
+    def clicked(self, event):
+        wanted = takes_typing(event.widget)
+        if wanted and not self.typing:
+            self.take_keys(event.widget)
+        elif not wanted and self.typing:
+            self.return_keys()
+
+    def take_keys(self, widget):
+        """Make the panel the active window so the keyboard reaches a text field."""
+        if not self.keeps_focus:
+            return
+        self.typing = True
+        self.allow_activation(True)
+        widget.focus_force()
+
+    def return_keys(self):
+        self.typing = False
+        self.allow_activation(False)
+        self.user.SetForegroundWindow(self.parent)
+
+    def allow_activation(self, allowed):
+        style = self.user.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
+        wanted = style & ~WS_EX_NOACTIVATE if allowed else style | WS_EX_NOACTIVATE
+        if wanted != style:
+            self.user.SetWindowLongW(self.hwnd, GWL_EXSTYLE, wanted)
 
     def move_surface(self):
         # SetWindowPos can synchronously re-enter Tk if called from a Tk callback.
@@ -306,6 +398,8 @@ class PanelWindow:
             if self.stopped.is_set() or not self.user.IsWindow(parent):
                 desktop.close()
                 return
+            if self.keeps_focus and not self.typing:
+                self.allow_activation(False)
             page = requested_page(self.request)
             if page is not None:
                 if page == 'match':
@@ -325,6 +419,7 @@ class PanelWindow:
                             desktop.set_entry_open(True)
                             if page == 'code':
                                 desktop.code_entry.focus_set()
+                                self.take_keys(desktop.code_entry)  # Linux: the player asked to type a code
                     else:
                         desktop.set_play_entry_mode(None)
                         navigate(desktop, page)
