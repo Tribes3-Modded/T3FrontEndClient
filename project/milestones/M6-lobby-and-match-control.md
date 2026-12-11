@@ -19,6 +19,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [ ] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
 - [ ] #380 Enable the packaged retail Phoenix home in the Windows test Starter
+- [ ] #386 Make the retail Phoenix menu archive available to release builds
 - [ ] #297 Remove unenrolled hosts from the Play server picker
 - [ ] #299 Cancel lobby creation or pending match start and return to the server picker
 - [ ] #306 Leave an active network lobby when quitting the Starter
@@ -139,3 +140,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-10: Refs #374. Air Arena rendered all three front-facing armor suits in the retail fullscreen preview after moving the camera along the Team A walkway. Camera height now follows the lineup floor. A downward tilt moves the suits and their boots higher in the frame; the exact final camera is in native verification.
 - 2026-12-10: Refs #374 and draft PR #376. The native Air Arena render showed the first pitch offset moved the suits lower. Reversed the offset using the observed in-game camera response. Verification is in progress.
 - 2026-12-10: Refs #380 on dev/t24085. Start the retail Phoenix home from a checksum-pinned Windows test package. Stage Air Arena through the existing map store and route match travel through the Starter admission proxy. The packaged home opened in TribesRivals.exe with all three suits; Play, Home, rotation and Exit produced native events. GameServer01 CTF and Arena join-and-return qualification remains open.
+- 2026-12-10: Refs #386 on dev/t24085. Pin the reviewed Air Arena retail menu in the content store and fetch it by SHA-256 for Windows test builds. The store readback matched the handoff archive, and the published .003 file inventory matches its four entries. Native join and return are tracked separately.
