@@ -19,3 +19,12 @@ Use a feature branch for a fix, commit its focused tests and validation scope, a
 The original Steam installation, verified host/client content packages, portable Python/Tk runtime, UE4SS binaries, cooked map payloads, TLS keys and populated configuration stay outside Git. Existing builders consume explicitly supplied verified package paths and SHA-256 manifests. Some historical default paths still refer to the research workstation; provide explicit --source/--output paths. The Windows desktop builder also expects its external runtime-sources prerequisites. This is a source baseline, not a fresh game installation or a claim that a clone alone can launch a match.
 
 The backend builder requires both an external host package and matching frontend package. Matching cooked-map fingerprints, protocol versions and native qualification are release requirements. GitHub source checks do not deploy either component.
+
+## Map boundaries
+
+The proposed `boundary_layer` geometry and its authoring validator are described in the
+[backend boundary contract](https://github.com/Tribes3-Modded/T3BackEndServer/blob/test/docs/BOUNDARY_LAYER.md#geometry-map-data).
+The Starter displays match warnings from the host and uses the advertised
+`boundaryDefault` and `boundaryOverridesEnabled` fields for lobby controls.
+The draft review and override qualification are tracked separately.
+[Backend #111](https://github.com/Tribes3-Modded/T3BackEndServer/issues/111) · [Starter #97](https://github.com/Tribes3-Modded/T3FrontEndClient/issues/97)
