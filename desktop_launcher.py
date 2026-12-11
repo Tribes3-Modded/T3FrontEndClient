@@ -34,7 +34,8 @@ from community_transport import (
 )
 from community_maps import BY_ID, LEGACY_MAPS, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
+from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
+                               MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
 try:
     import map_details  # map credits and details (#273)
@@ -768,6 +769,7 @@ class Desktop:
         self.steam_lookup_at = 0
         self.steam_retry_handle = None
         self.map_sync = map_sync
+        self.map_archive_busy = False
         self.maps_panel = None
         self.map_selection_help_path = name_settings / 'map-selection-help.json'
         self.map_selection_help_seen = self.map_selection_help_path.is_file()
@@ -3196,10 +3198,13 @@ class Desktop:
         table = tk.Frame(panel, bg=PANEL, padx=12, pady=12)
         table.pack(fill='both', expand=True, pady=(8, 12))
         columns = (('name', 'Map', 170), ('game', 'Game', 52), ('source', 'Source version', 104),
-                   ('version', 'Version', 112), ('size', 'Size', 72), ('status', 'Local status', 112))
+                   ('version', 'Server version', 112), ('store', 'Store version', 156),
+                   ('server', 'Server status', 148), ('size', 'Size', 72), ('status', 'Local status', 130))
         self.map_sort = None
         self.map_columns = {}
         self.map_columns_block = self.map_listing_block = None
+        self.map_store_catalog = self.map_store_columns_block = None
+        self.map_store_catalog_busy = False
         self.map_listing = {}
         self.map_headings = {key:title for key,title,_ in columns}
         self.maps_table = ttk.Treeview(table, columns=tuple(self.map_headings),
@@ -3209,17 +3214,13 @@ class Desktop:
             self.maps_table.column(key, width=width, minwidth=width-12)
         scrollbar = ttk.Scrollbar(table, orient='vertical', command=self.maps_table.yview)
         self.maps_table.configure(yscrollcommand=scrollbar.set)
-        if self.embedded:
-            horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.maps_table.xview)
-            horizontal.grid(row=1, column=0, sticky='ew')
-            self.maps_table.configure(xscrollcommand=lambda first, last: self.table_scrollbar(horizontal, first, last))
-            scrollbar.grid(row=0, column=1, sticky='ns')
-            self.maps_table.grid(row=0, column=0, sticky='nsew')
-            table.columnconfigure(0, weight=1)
-            table.rowconfigure(0, weight=1)
-        else:
-            scrollbar.pack(side='right', fill='y')
-            self.maps_table.pack(side='left', fill='both', expand=True)
+        horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.maps_table.xview)
+        horizontal.grid(row=1, column=0, sticky='ew')
+        self.maps_table.configure(xscrollcommand=lambda first, last: self.table_scrollbar(horizontal, first, last))
+        scrollbar.grid(row=0, column=1, sticky='ns')
+        self.maps_table.grid(row=0, column=0, sticky='nsew')
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
         self.maps_table.bind('<<TreeviewSelect>>', lambda _event: self.render_map_controls())
         self.maps_table.bind('<Control-a>', self.select_all_maps)
         self.maps_table.bind('<Control-A>', self.select_all_maps)
@@ -3433,11 +3434,16 @@ class Desktop:
 
     def map_row_columns(self, row):
         if map_details is None:
-            return {'name': row['label'], 'game': row.get('gameTag', ''), 'source_version': '', 'version': ''}
+            return {'name': row['label'], 'game': row.get('gameTag', ''), 'source_version': '', 'version': '',
+                    'store': '', 'server': ''}
         block = self.caps.get('mapListing')
         if block is not self.map_listing_block:
             self.map_listing_block, self.map_listing = block, map_details.listings(self.caps)
-        return map_details.map_columns(row, self.map_listing.get(row['id'].casefold()))
+        listing = self.map_listing.get(row['id'].casefold()) if not row.get('store_only') else None
+        columns = map_details.map_columns(row, listing)
+        columns['store'], columns['server'] = map_details.store_map_columns(
+            row, columns['version'], self.map_store_catalog)
+        return columns
 
     def order_maps(self):
         column, descending = self.map_sort or ('name', False)
@@ -3445,7 +3451,10 @@ class Desktop:
         def key(identity):
             if map_details is None:
                 return self.map_columns[identity]['name'].casefold()
-            return map_details.sort_key(column, self.map_rows[identity], self.map_columns[identity], descending)
+            row = self.map_rows[identity]
+            if column == 'status':
+                row = dict(row, state=self.map_local_status(row))
+            return map_details.sort_key(column, row, self.map_columns[identity], descending)
         shown = []
         for identity in self.map_rows:
             if not self.maps_table.exists(identity):
@@ -3470,6 +3479,7 @@ class Desktop:
     def can_queue_map(self, row):
         # Capability rows are placeholders until the verified per-map index arrives.
         return (self.map_index_rows is not None
+                and not row.get('store_only')
                 and row['state'] in ('Checking…', 'Not downloaded', 'Update available'))
 
     def render_map_controls(self):
@@ -3492,6 +3502,8 @@ class Desktop:
                 summary += f' · Checking {checking}'
             elif queued.intersection(selected):
                 summary += ' · Already in queue'
+            elif all(row.get('store_only') for row in rows):
+                summary += ' · No verified server download'
             elif not new:
                 summary += ' · No download needed'
         self.map_selection_notice.set(summary)
@@ -3518,6 +3530,7 @@ class Desktop:
             progress = self.map_sync.progress if self.map_sync.notice_target == row['id'] else None
             detail = f' · {progress[0]:,}/{progress[1]:,} files' if progress and progress[1] else ''
             action = 'Cancelling' if cancelled.is_set() else 'Downloading'
+            self.update_map_local_status(row['id'])
             self.map_queue_notice.set(f'{action} {row["label"]}{detail} · '
                                       f'{self.map_queue_done}/{self.map_queue_total} maps processed')
         elif self.map_queue_total:
@@ -3528,12 +3541,32 @@ class Desktop:
                 summary += '\n' + self.map_queue_errors[-1]
             self.map_queue_notice.set(summary)
 
+    def map_local_status(self, row):
+        if self.map_active is not None:
+            active, cancelled = self.map_active
+            if (active['id'], active.get('manifestHash')) == (row['id'], row.get('manifestHash')):
+                return 'Cancelling…' if cancelled.is_set() else 'Downloading…'
+        return row['state']
+
+    def update_map_local_status(self, identity):
+        if identity in self.map_rows and self.maps_table.exists(identity):
+            status = self.map_local_status(self.map_rows[identity])
+            if self.maps_table.set(identity, 'status') != status:
+                self.maps_table.set(identity, 'status', status)
+                if self.map_sort and self.map_sort[0] == 'status':
+                    self.order_maps()
+
     def render_map_rows(self, rows):
+        if map_details is not None:
+            rows = map_details.store_map_rows(rows, self.map_store_catalog)
         updated = {row['id']: row for row in rows}
         block = self.caps.get('mapListing')
-        if updated == self.map_rows and block is self.map_columns_block:
+        catalog = self.map_store_catalog
+        if updated == self.map_rows and block is self.map_columns_block and catalog == self.map_store_columns_block:
             return
         self.map_columns_block = block
+        self.map_store_columns_block = catalog
+        self.map_headings['store'] = f"Store ({catalog['channel']})" if catalog is not None else 'Store version'
         selected = self.maps_table.selection()
         focus = self.maps_table.focus()
         scroll = self.maps_table.yview()[0]
@@ -3550,7 +3583,8 @@ class Desktop:
             columns = self.map_columns[identity]
             self.maps_table.insert('', 'end', iid=identity,
                                    values=(columns['name'], columns['game'], columns['source_version'],
-                                           columns['version'], size, row['state']))
+                                           columns['version'], columns['store'], columns['server'], size,
+                                           self.map_local_status(row)))
         self.order_maps()
         self.maps_table.selection_set(tuple(identity for identity in selected if identity in updated))
         if focus in updated:
@@ -3610,6 +3644,7 @@ class Desktop:
             return
         self.map_state_retry = None
         self.refresh_lobby_map_catalog()
+        self.refresh_map_store_catalog()
         self.map_index_busy = True
         if not self.map_rows:
             self.maps_notice.set('Checking map catalog…')
@@ -3634,6 +3669,25 @@ class Desktop:
 
         self.fetch_map_rows(self.map_sync.refresh_map_index, loaded)
         self.render_map_controls()
+
+    def refresh_map_store_catalog(self):
+        if (map_details is None or self.map_store_catalog_busy
+                or self.caps.get(MAP_STORE_CATALOG_CAPABILITY) != MAP_STORE_CATALOG_VERSION):
+            return
+        self.map_store_catalog_busy = True
+
+        def loaded(catalog, error):
+            self.map_store_catalog_busy = False
+            if self.closing:
+                return
+            if error is not None:
+                previous = self.map_store_catalog
+                if previous is not None:
+                    catalog = dict(previous, stale=True)
+            self.map_store_catalog = catalog
+            self.render_map_rows(list(self.map_rows.values()))
+
+        self.fetch_map_rows(self.map_sync.map_store_catalog, loaded)
 
     def refresh_map_states(self):
         index = self.map_index_rows
@@ -3665,9 +3719,7 @@ class Desktop:
             identity = row['id']
             if row != self.map_rows.get(identity) and self.maps_table.exists(identity):
                 self.map_rows[identity] = row
-                self.maps_table.set(identity, 'status', row['state'])
-                if self.map_sort and self.map_sort[0] == 'status':
-                    self.order_maps()
+                self.update_map_local_status(identity)
 
         def report_row(row):
             self.access_messages.put(lambda: show_row(row))
@@ -3727,6 +3779,7 @@ class Desktop:
 
         def complete(_, error):
             self.map_active = None
+            self.update_map_local_status(row['id'])
             self.map_queue_done += 1
             if error:
                 if cancelled.is_set():
@@ -4002,6 +4055,8 @@ class Desktop:
         self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
         self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
                     False).pack(anchor='w', pady=(8, 0))
+        if self.map_sync is not None:
+            self.add_map_archive_setting(game, status)
         tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
         self.add_flag_marker_size_setting(game)
@@ -4009,6 +4064,46 @@ class Desktop:
             anchor='w', pady=(12, 0))
         if not self.embedded:
             window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_map_archive_setting(self, panel, status):
+        def choose_archive():
+            if self.map_archive_busy:
+                status.set('A map ZIP import is already running.')
+                return
+            if not self.map_sync.session_enabled:
+                status.set('Connect to a server that supports per-map downloads first.')
+                return
+            file = filedialog.askopenfilename(parent=panel, title='Install maps and sound packs from ZIP',
+                                              filetypes=[('ZIP archives', '*.zip')])
+            if not file:
+                return
+            self.map_archive_busy = True
+            button.configure(state='disabled')
+            status.set('Checking the ZIP against the server and Store catalogs…')
+            self.fetch_map_rows(lambda: self.map_sync.import_map_archive(file), complete)
+
+        def complete(result, error):
+            self.map_archive_busy = False
+            if self.closing:
+                return
+            self.map_state_version = None
+            self.refresh_map_states()
+            if not button.winfo_exists():
+                return
+            button.configure(state='normal')
+            if error:
+                status.set(error)
+                return
+            summary = []
+            for category, entries in result.items():
+                label = category.capitalize()
+                names = ', '.join(entries[:3])
+                more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
+                summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
+            status.set('\n'.join(summary))
+
+        button = self.button(panel, 'Install maps and sound packs from ZIP', choose_archive, False)
+        button.pack(anchor='w', pady=(8, 0))
 
     def add_start_menu_shortcut_setting(self, panel):
         if sys.platform != 'win32' or self.native_releases() is not None:  # not for Linux inside Proton

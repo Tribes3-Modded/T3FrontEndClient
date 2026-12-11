@@ -188,6 +188,46 @@ def is_store_version(text):
     return bool(map_info.STORE_VERSION.fullmatch(text))
 
 
+STORE_HOST_STATUS = {'unreleased': 'Not released', 'unsupported': 'Host cannot install',
+                     'waiting': 'Map in use', 'synced': 'Awaiting verified catalog', 'pending': 'Awaiting sync'}
+STORE_REFUSAL_STATUS = {'storage': 'Refused · storage error', 'invalid': 'Refused · invalid release',
+                        'install': 'Refused · install failed'}
+
+
+def store_map_rows(rows, catalog):
+    """Add display rows without changing the verified download or lobby catalog."""
+    verified_rows = [row for row in rows if not row.get('store_only')]
+    if catalog is None:
+        return verified_rows
+    present = {row['id'].casefold() for row in verified_rows}
+    for identity, entry in catalog['entries'].items():
+        if identity not in present:
+            verified_rows.append({'id': entry['id'], 'label': entry['id'], 'store_only': True,
+                                  'state': 'Unavailable from host', 'removable': False})
+    return verified_rows
+
+
+def store_map_columns(row, server_version, catalog):
+    installed = 'Installed' if row.get('manifestHash') else ''
+    if catalog is None:
+        return '', installed
+    entry = catalog['entries'].get(row['id'].casefold())
+    if entry is None:
+        return ('Local only' if installed and not catalog['stale'] else ''), installed
+    version = entry['version']
+    if catalog['stale']:
+        return f'{version} · last seen', installed or 'Unknown'
+    status = entry['status']
+    if status == 'unreleased':
+        return f'{version} · listed only', installed or STORE_HOST_STATUS[status]
+    released = f'{version} · released'
+    if status == 'refused':
+        return released, STORE_REFUSAL_STATUS[entry['reason']]
+    if installed and version == server_version and status in ('synced', 'pending'):
+        return released, installed
+    return released, STORE_HOST_STATUS[status]
+
+
 def map_columns(row, listing=None):
     """The Maps panel's columns for one map row: {name, game, source_version, version}.
 
@@ -264,7 +304,8 @@ def matches(query, row, columns):
     return any(query in text.casefold() for text in (columns['name'], row.get('id', ''), row.get('label', '')))
 
 
-SORT_FIELDS = {'name': 'name', 'game': 'game', 'source': 'source_version', 'version': 'version'}
+SORT_FIELDS = {'name': 'name', 'game': 'game', 'source': 'source_version',
+               'version': 'version', 'store': 'store', 'server': 'server'}
 
 
 def sort_key(column, row, columns, descending=False):

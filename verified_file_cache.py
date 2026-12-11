@@ -28,13 +28,7 @@ def identity(path):
 
 
 def content_identity(value):
-    """Device, file ID, size and mtime: the parts of identity() that change with the bytes.
-
-    Linux updates an inode's ctime whenever a hard link is added or removed, and every match stages the
-    package's cooked content by hard link, so ctime changes with each match and its cleanup (#573). A
-    ctime-only change keeps the cached digest; a writer that also forges mtime is outside this cache's
-    scope, as the module docstring says.
-    """
+    """Identity fields that also agree between stat and fstat on Windows."""
     return value[:4]
 
 
@@ -69,32 +63,39 @@ class VerifiedFileCache:
                     old = (before, retained[0], now - retained[1])
                     self._entries[key] = old
                     self.receipt_hits += 1
-            if (not force and old is not None and content_identity(old[0]) == content_identity(before)
+            if (not force and old is not None and old[0] == before
                     and 0 <= now - old[2] < self.max_age_seconds):
-                if content_identity(identity(path)) != content_identity(before):
+                current = identity(path)
+                if content_identity(current) != content_identity(before):
                     self._entries.pop(key, None)
                     raise ValueError('File changed during cached digest verification: ' + key)
-                self._entries.move_to_end(key)
-                while len(self._entries) > self.max_entries:
-                    self._entries.popitem(last=False)
-                self.hits += 1
-                return old[1]
+                if current == before:
+                    self._entries.move_to_end(key)
+                    while len(self._entries) > self.max_entries:
+                        self._entries.popitem(last=False)
+                    self.hits += 1
+                    return old[1]
+                before = current
             self._entries.pop(key, None)
-            with path.open('rb') as stream:
-                # Verify the open handle too; a path replacement between stat
-                # and open must never publish a digest for the prior identity.
-                opened = os.fstat(stream.fileno())
-                # Windows Python's fstat and stat can expose different ctime
-                # semantics for a newly written file. Device/file ID, size and
-                # mtime establish the opened handle identity, and the same four
-                # parts of the path stat are checked before and after hashing.
-                opened_id = (opened.st_dev, opened.st_ino, opened.st_size,
-                             opened.st_mtime_ns)
-                if opened_id != content_identity(before):
-                    raise ValueError('File changed before hashing: ' + key)
-                result = hashlib.file_digest(stream, 'sha256').hexdigest()
-            if content_identity(identity(path)) != content_identity(before):
-                raise ValueError('File changed while hashing: ' + key)
+            for attempt in range(2):
+                with path.open('rb') as stream:
+                    # Windows stat and fstat can disagree about ctime. Check
+                    # the open handle here and the complete path identity below.
+                    opened = os.fstat(stream.fileno())
+                    opened_id = (opened.st_dev, opened.st_ino, opened.st_size,
+                                 opened.st_mtime_ns)
+                    if opened_id != content_identity(before):
+                        raise ValueError('File changed before hashing: ' + key)
+                    result = hashlib.file_digest(stream, 'sha256').hexdigest()
+                after = identity(path)
+                if after == before:
+                    break
+                if attempt or content_identity(after) != content_identity(before):
+                    raise ValueError('File changed while hashing: ' + key)
+                # A Linux hard link can change ctime without changing the
+                # bytes. A write with the original mtime can look the same.
+                # Read once more under the new identity before caching it.
+                before = after
             self._entries[key] = (before, result, self.clock())
             if self.receipts is not None:
                 self.receipts.put(path, before, result)

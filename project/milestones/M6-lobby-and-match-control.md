@@ -17,8 +17,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
-- [ ] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
-- [ ] #380 Enable the packaged retail Phoenix home in the Windows test Starter
+- [x] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
+- [x] #380 Enable the packaged retail Phoenix home in the Windows test Starter
 - [ ] #386 Make the retail Phoenix menu archive available to release builds
 - [ ] #297 Remove unenrolled hosts from the Play server picker
 - [ ] #299 Cancel lobby creation or pending match start and return to the server picker
@@ -33,6 +33,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #335 Browse armor suits with the arrow keys
 
 - [ ] #148 Link Starter ranked PUG to Discord queue joins (paired with backend #183)
+- [x] #382 Show the shared ranked ladder in Starter Stats (paired with backend #206)
 - [ ] #46 Mutators (master): per-lobby match mutators and per-player HUD options
 - [ ] #243 Remember host lobby mutators between lobbies and Starter restarts
 - [ ] #47 Allow mouse buttons as keybinds for proximity voice chat
@@ -147,3 +148,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Linux in-game menu: the game now keeps focus when the panels are clicked (the panel becomes the active window only while a text field is used), because each focus move made GNOME report the game as not responding on DMW's tester. PHOENIX_PANEL_ACTIVATES=1 restores the old way; PHOENIX_MENU_BORDERLESS=1 is a comparison switch. Not yet run under Proton.
 - 2026-12-11: Refs #394. The in-game menu now runs the one kept game that classic matches use (game-install-<key>/game), so TribesRivals.exe has one path per install and channel and is no longer copied on every menu start (one PC had 64 TRIBES 3 programs in its graphics driver app). The menu holds that game's lock for its session; a match prepared or joined while it is open only adds its map files to the running game. Each start also removes the per-start games earlier Starters left behind (logged with their size), all but the newest 5 unreal-menu-runs folders, and trims the map download cache. If the kept game cannot be used at start, or a match cannot be added to it, that start or that match uses a folder of its own as before and the log says why; PHOENIX_MENU_OWN_FOLDER=1 forces that. Windows and Linux share the code. Checked by unit tests only; not yet run in game on either system.
 - 2026-12-11: Windows Starter shows a small "Starting Phoenix Rising" window with a moving bar from the moment it is started until the game has a window (starting_popup.py, a process of its own). It closes itself when the game or the Starter shows a window, when the Starter has gone, when told, and always after 180 s; it is created so it can never be activated. PHOENIX_START_POPUP=0 turns it off. Not shown on Linux, whose native Starter window already reports progress. Checked by unit tests and by a live run of the window alone on Windows; not yet seen in a real Starter start.
+- 2026-12-11: Closed #374 after Chris confirmed his review. The Unreal 5.3.2 menu widget, Air Arena scene and retail Starter integration merged in #375, #376 and #381. DMW confirmed the home ran on published Dev .003. The mode-specific join, return and firewall checks remain under #380.
+- 2026-12-11: Refs #382 and Tribes3-Modded/T3BackEndServer#206. Added the shared ranked ladder to Stats when the host advertises it. Show ranked ratings, provisional players, win/loss/draw records and the latest rated server and region while retaining Career and host-local Ranked. Native Windows Tk fixtures verified paging, server labels and public-only navigation. Live rollout remains pending.
+- 2026-12-11: Closed #380 and #394 after Chris confirmed verification. The packaged retail home shipped in Dev .003 from #381 (994e4d9). The kept game path and menu-run cleanup shipped in Dev .009 from #395 (e19a579).
+- 2026-12-11: Closed #382 after verifying Starter #399 and paired backend #616 on canonical test. The ranked Stats and Worker fixtures passed. Worker migration, deployment and player verification remain in backend #206.
+- 2026-12-11: Refs #97 and Tribes3-Modded/T3BackEndServer#111. Link the format 1 boundary authoring candidate and document how the Starter consumes the current host boundary announcements. The client still uses host match events and advertised lobby capability fields.

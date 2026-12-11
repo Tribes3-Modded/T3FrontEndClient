@@ -738,6 +738,62 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=1)
 
+    def test_maps_store_entries_display_without_becoming_lobby_or_download_options(self):
+        from map_sync_contract import map_store_catalog
+
+        sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
+        installed = {'id': 'Stonehenge', 'label': 'Stonehenge', 'bytes': 1,
+                     'manifestHash': 'a' * 64, 'contentHash': 'b' * 64}
+        local = dict(installed, id='OtherMap', label='Other Map')
+        sync.refresh_map_index.return_value = [installed, local]
+        sync.local_maps.side_effect = lambda rows, *, on_row: [
+            dict(row, state='Downloaded' if row is local else 'Not downloaded', removable=row is local)
+            for row in rows
+        ]
+        older, newer = '2026.12.06.001', '2026.12.06.002'
+        sync.map_store_catalog.return_value = map_store_catalog({
+            'format': 1, 'channel': 'test', 'stale': False, 'items': [
+                {'id': 'stonehenge', 'version': newer, 'status': 'refused', 'reason': 'invalid'},
+                {'id': 'FutureMap', 'version': newer, 'status': 'pending'},
+                {'id': 'ListedMap', 'version': newer, 'status': 'unreleased'},
+            ],
+        })
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {'mapFileSync': 2, 'mapSessionSync': 3, 'mapStoreCatalog': 1,
+                                      'maps': [{'id': 'Stonehenge', 'label': 'Stonehenge'}],
+                                      'mapListingVersion': 1, 'mapListing': {'Stonehenge': {'name': 'Stonehenge',
+                                          'game': 'T2', 'source_version': None, 'version': older}}}
+        root = tk.Tk()
+        root.withdraw()
+        app = Desktop(root, lobby, lambda _: FakeGame(), map_sync=sync)
+        try:
+            app.show_panel('maps')
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                root.update()
+                if (app.map_store_catalog is not None and app.map_rows.get('OtherMap', {}).get('state') == 'Downloaded'):
+                    break
+                time.sleep(.01)
+            table = app.maps_table
+            self.assertEqual(table.heading('store', 'text'), 'Store (test)')
+            self.assertEqual(table.set('Stonehenge', 'version'), older)
+            self.assertEqual(table.set('Stonehenge', 'store'), f'{newer} · released')
+            self.assertEqual(table.set('Stonehenge', 'server'), 'Refused · invalid release')
+            self.assertEqual(table.set('OtherMap', 'store'), 'Local only')
+            self.assertEqual(table.set('OtherMap', 'status'), 'Downloaded')
+            self.assertEqual(table.set('FutureMap', 'server'), 'Awaiting sync')
+            self.assertEqual(table.set('ListedMap', 'store'), f'{newer} · listed only')
+            self.assertEqual(app.map_index_rows, [installed, local])
+            table.selection_set('FutureMap')
+            root.update()
+            self.assertEqual(str(app.map_download.cget('state')), 'disabled')
+            app.queue_selected_maps()
+            sync.sync_map.assert_not_called()
+            self.assertNotIn('FutureMap', repr(app.caps['maps']))
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_map_selection_help_opens_once_and_can_be_reopened(self):
         profile = Path(self.enterContext(TemporaryDirectory()))
 
@@ -1473,6 +1529,38 @@ class DesktopTest(unittest.TestCase):
                 app.render(dict(room, waitForAllPlayers=True))
                 self.assertTrue(app.wait_for_all_players.get())
                 self.assertEqual(app.wait_for_all_toggle.cget('state'), 'disabled')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    def test_fullscreen_settings_import_map_zip_updates_map_status(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        sync = Mock(session_enabled=True, cancelled=Event(), cleanup_requested=Event(), status='', progress=None)
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame(), map_sync=sync)
+        try:
+            app.show_settings()
+            panel = app.settings_window._phoenix_game_settings
+            button = next(widget for widget in panel.winfo_children()
+                          if isinstance(widget, tk.Button) and
+                          widget.cget('text') == 'Install maps and sound packs from ZIP')
+            with (patch('desktop_launcher.filedialog.askopenfilename', return_value='Download.zip'),
+                  patch.object(app, 'fetch_map_rows') as fetch,
+                  patch.object(app, 'refresh_map_states') as refresh):
+                button.invoke()
+                self.assertEqual(button.cget('state'), 'disabled')
+                work, complete = fetch.call_args.args
+                sync.import_map_archive.return_value = {'installed': ['Stonehenge'], 'skipped': [], 'rejected': []}
+                complete(work(), None)
+                sync.import_map_archive.assert_called_once_with('Download.zip')
+                refresh.assert_called_once_with()
+                self.assertIsNone(app.map_state_version)
+                self.assertEqual(button.cget('state'), 'normal')
+                self.assertTrue(any(
+                    'Installed (1)' in root.getvar(widget.cget('textvariable'))
+                    for widget in panel.winfo_children()
+                    if isinstance(widget, tk.Label) and widget.cget('textvariable')))
         finally:
             app.close()
             app.close_worker.join(2)
