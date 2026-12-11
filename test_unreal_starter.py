@@ -195,6 +195,121 @@ class UnrealStarter(unittest.TestCase):
         }), encoding='utf-8')
         self.assertEqual(packaged_armor_suits(self.root), {('Light', 'bloodtiger')})
 
+    def test_on_linux_the_game_keeps_focus_unless_the_switch_restores_the_windows_way(self):
+        from phoenix_menu_panels import game_keeps_focus
+
+        self.assertTrue(game_keeps_focus({}, wine=True))
+        self.assertFalse(game_keeps_focus({'PHOENIX_PANEL_ACTIVATES': '1'}, wine=True))
+        self.assertTrue(game_keeps_focus({'PHOENIX_PANEL_ACTIVATES': '0'}, wine=True))
+        self.assertFalse(game_keeps_focus({}, wine=False))  # Windows is unchanged
+
+    def test_only_a_field_the_player_can_type_in_takes_the_keyboard(self):
+        from phoenix_menu_panels import takes_typing
+
+        def widget(kind, state):
+            return SimpleNamespace(winfo_class=lambda: kind, cget=lambda _option: state)
+
+        for kind in ('Entry', 'TEntry', 'TSpinbox', 'Text'):
+            self.assertTrue(takes_typing(widget(kind, 'normal')), kind)
+        for kind, state in (('TCombobox', 'readonly'), ('Entry', 'disabled'), ('Treeview', 'normal'),
+                            ('TButton', 'normal')):
+            self.assertFalse(takes_typing(widget(kind, state)), kind)
+        self.assertFalse(takes_typing('.popdown.f.l'))  # Tk hands over a name for a window it made itself
+
+    @unittest.skipUnless(os.name == 'nt', 'Uses a real Windows window procedure')
+    def test_a_click_does_not_activate_the_panel_until_the_player_types(self):
+        import ctypes
+        from ctypes import wintypes
+        import tkinter as tk
+        from phoenix_menu_panels import MA_NOACTIVATE, WM_ACTIVATE, WM_MOUSEACTIVATE
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        root.update_idletasks()
+        panels = PanelWindow(self.root / 'panel-page.txt', Mock(), set())
+        hwnd = panels.user.GetParent(root.winfo_id())
+        panels.hwnd, panels.parent, panels.keeps_focus = hwnd, hwnd, True
+        self.assertTrue(panels.guard_activation(hwnd))
+        send = panels.user.SendMessageW
+        send.restype, send.argtypes = wintypes.LPARAM, (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        click = 1 | 0x0201 << 16  # in the client area, left button down
+        self.assertEqual(send(hwnd, WM_MOUSEACTIVATE, hwnd, click), MA_NOACTIVATE)
+        panels.typing = True
+        self.assertNotEqual(send(hwnd, WM_MOUSEACTIVATE, hwnd, click), MA_NOACTIVATE)  # Tk's own answer
+        send(hwnd, WM_ACTIVATE, 0, 0)  # the player clicked the game
+        self.assertFalse(panels.typing)
+        self.assertEqual(send(hwnd, WM_MOUSEACTIVATE, hwnd, click), MA_NOACTIVATE)
+        root.update()  # Tk still gets every other message
+        self.assertTrue(ctypes.windll.user32.IsWindow(hwnd))
+        # The real case: the click arrives from the system while Tk's own loop is running.
+        answers = []
+
+        def from_outside():
+            answers.append(send(hwnd, WM_MOUSEACTIVATE, hwnd, click))
+            root.after(0, root.quit)
+
+        from threading import Thread
+        outside = Thread(target=from_outside)
+        root.after(50, outside.start)
+        root.after(5000, root.quit)
+        root.mainloop()
+        outside.join(5)
+        self.assertEqual(answers, [MA_NOACTIVATE])
+
+    @unittest.skipUnless(os.name == 'nt', 'Uses real Windows windows')
+    def test_the_embedded_panel_is_guarded_on_linux_and_left_alone_on_windows(self):
+        from ctypes import wintypes
+        import tkinter as tk
+        import phoenix_menu_panels
+        from phoenix_menu_panels import GWL_EXSTYLE, MA_NOACTIVATE, WM_MOUSEACTIVATE, WS_EX_NOACTIVATE
+
+        for linux in (True, False):
+            with self.subTest(linux=linux):
+                game = tk.Tk()  # stands in for the game's window
+                self.addCleanup(game.destroy)
+                game.geometry('960x620')
+                game.update()
+                root = tk.Toplevel(game)
+                panels = PanelWindow(self.root / 'panel-page.txt', Mock(), set())
+                parent = panels.user.GetParent(game.winfo_id())
+                with (patch.object(phoenix_menu_panels, 'game_keeps_focus', return_value=linux),
+                      patch('builtins.print')):
+                    panels.embed(root, parent)
+                send = panels.user.SendMessageW
+                send.restype = wintypes.LPARAM
+                send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+                answer = send(panels.hwnd, WM_MOUSEACTIVATE, panels.hwnd, 1 | 0x0201 << 16)
+                guarded = bool(panels.user.GetWindowLongW(panels.hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE)
+                self.assertEqual((panels.keeps_focus, guarded, answer == MA_NOACTIVATE), (linux, linux, linux))
+
+    def test_a_text_field_takes_the_keyboard_and_any_other_click_gives_it_back(self):
+        from phoenix_menu_panels import WS_EX_NOACTIVATE
+
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.user, panels.hwnd, panels.parent, panels.keeps_focus = Mock(), 7, 42, True
+        style = {'value': 0x80 | WS_EX_NOACTIVATE}
+        panels.user.GetWindowLongW.side_effect = lambda *_: style['value']
+        panels.user.SetWindowLongW.side_effect = lambda _hwnd, _index, value: style.update(value=value)
+        field = Mock(winfo_class=lambda: 'Entry', cget=lambda _option: 'normal')
+        row = Mock(winfo_class=lambda: 'Treeview', cget=lambda _option: 'normal')
+
+        panels.clicked(SimpleNamespace(widget=row))  # browsing never touches focus
+        field.focus_force.assert_not_called()
+        panels.user.SetForegroundWindow.assert_not_called()
+
+        panels.clicked(SimpleNamespace(widget=field))
+        self.assertTrue(panels.typing)
+        self.assertFalse(style['value'] & WS_EX_NOACTIVATE)
+        field.focus_force.assert_called_once_with()
+        panels.clicked(SimpleNamespace(widget=field))  # a second click in the field changes nothing
+        field.focus_force.assert_called_once_with()
+
+        panels.clicked(SimpleNamespace(widget=row))
+        self.assertFalse(panels.typing)
+        self.assertTrue(style['value'] & WS_EX_NOACTIVATE)
+        panels.user.SetForegroundWindow.assert_called_once_with(42)  # the game
+
     def test_armor_marker_keeps_each_class_and_preserves_preview_data(self):
         panels = PanelWindow.__new__(PanelWindow)
         panels.armory = self.root / 'armory'

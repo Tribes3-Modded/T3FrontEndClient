@@ -47,6 +47,34 @@ def start_mark(stage, *, earlier=(), clock=time.time, emit=None):
         pass  # the times are for reading afterwards; a start never fails over one
 
 
+BORDERLESS_ENV = 'PHOENIX_MENU_BORDERLESS'
+
+
+def screen_size():
+    import ctypes
+
+    metrics = ctypes.windll.user32.GetSystemMetrics
+    return metrics(0), metrics(1)
+
+
+def window_commands(environ=None, *, size=screen_size, emit=print):
+    """Extra console commands for the menu's window. PHOENIX_MENU_BORDERLESS=1 asks the engine for a
+    borderless window the size of the screen in place of exclusive fullscreen.
+
+    A comparison switch for Linux testers (Dec 11): it is off unless set, and not yet tried in game."""
+    environ = os.environ if environ is None else environ
+    if environ.get(BORDERLESS_ENV) != '1':
+        return ''
+    try:
+        width, height = size()
+    except (AttributeError, OSError, ValueError):
+        return ''
+    if type(width) is not int or type(height) is not int or not (640 <= width <= 16384 and 480 <= height <= 16384):
+        return ''
+    emit(f'Menu window: borderless {width}x{height} ({BORDERLESS_ENV}=1).', flush=True)
+    return f',r.SetRes {width}x{height}wf'
+
+
 CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
 
 
@@ -225,7 +253,7 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host):
     command = [str(game / REL / 'TribesRivals.exe'), f'{map_package}?game=/Script/Engine.GameModeBase',
                '-offline', '-httpproxy=127.0.0.1:1', '-DefaultPlatformService=NULL', '-nosteam', '-noSteamV2', '-noeos',
                '-Port=0', '-MULTIHOME=127.0.0.1', '-NoSplash', '-NoStartupMovies', '-fullscreen', '-d3d11', '-NoVSync',
-               '-ExecCmds=t.MaxFPS 30,r.ScreenPercentage 55', f'-UserDir={profile}',
+               '-ExecCmds=t.MaxFPS 30,r.ScreenPercentage 55' + window_commands(), f'-UserDir={profile}',
                f'-abslog={artifact / "Unreal.log"}']
     stopped = Event()
     session = RetailSession(game, profile, exchange, engine_command_line(command[1:]))
