@@ -37,7 +37,11 @@ def packaged_map_ids(bundle):
     except ValueError as exc: raise CompatibilityError(str(exc)) from exc
 
 
-def inventory(bundle, *, manifest_reader=read_package_manifest):
+def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
+    """Check the whole inventory; hash every map's files, or with only=<map id> just that map's and the base's.
+
+    Starting a match needs only the selected map, and hashing all of a large package can outlast the
+    Starter's start request on a small host. Every other file is still checked for presence and size."""
     root,manifest=manifest_reader(bundle)
     items=manifest.get('files')
     limit = MAX_PACKAGE_FILES if manifest_reader is read_package_manifest else MAX_MERGED_HOST_FILES
@@ -48,6 +52,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest):
         shared_content=declared_shared_content(manifest,definitions)
         map_shared=declared_map_shared(manifest,definitions)
     except ValueError as exc: raise CompatibilityError(str(exc)) from exc
+    if only is not None and only not in definitions: raise CompatibilityError('Map is not in the package: '+str(only))
     runtime=manifest.get('map_runtime')
     if runtime is None:
         runtime={name:[] for name in maps}
@@ -92,6 +97,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest):
         target=root.joinpath(*rel.parts).resolve(strict=True)
         if root not in target.parents or not target.is_file() or target.stat().st_size!=length:
             raise CompatibilityError('Missing, escaped, or changed content: '+path)
+        if only is not None and owners and only not in owners: continue
         actual=verified_digest(target)
         if actual!=digest: raise CompatibilityError('Content digest mismatch: '+path)
         if not owners: base=digest
@@ -125,7 +131,8 @@ def inventory(bundle, *, manifest_reader=read_package_manifest):
     if actual_content != expected_content:
         raise CompatibilityError('Staged content differs from the package inventory.')
     if base is None: raise CompatibilityError('Base-game manifest is missing.')
-    for name in maps:
+    if only is not None: groups={only:groups[only]}
+    for name in groups:
         paths=groups[name]
         definition=definitions[name]
         if definition.native:
