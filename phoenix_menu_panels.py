@@ -141,6 +141,7 @@ class PanelWindow:
         self.parent = None
         self.restart = None
         self.retail_session = None
+        self.releases = None  # Linux: the native Starter installs releases (ubuntu_menu.ProtonMenu)
         self.page = None
         self.placement = None
         self.published = {}
@@ -345,8 +346,12 @@ def requested_page(path):
     return page if data.endswith(b'\n') and (page in PAGES or page == 'match') else None
 
 
-def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_workdir=None, retail_session=None):
-    """Run an owned Unreal menu while Tk processes the live panels."""
+def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_workdir=None, retail_session=None,
+                          releases=None):
+    """Run an owned Unreal menu while Tk processes the live panels.
+
+    ``releases`` is given only by the Linux Starter, whose menu runs inside Proton: the Starter desktop asks
+    it for a release switch, and it is told to restart instead of the Windows release launcher."""
     if menu_workdir is None:
         menu_workdir = root / 'Menu'
     stopped = Event()
@@ -365,6 +370,7 @@ def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_wor
 
     panels = PanelWindow(request, stopped, packaged_armor_suits(root))
     panels.retail_session = retail_session
+    panels.releases = releases
     worker = Thread(target=supervise, name='Phoenix menu supervisor')
     panels.positioner.start()
     worker.start()
@@ -404,7 +410,10 @@ def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_wor
     if isinstance(result, Exception):
         raise result
     if panels.restart is not None and result['status'] == 'terminal' and result['exit_code'] == 0:
-        from release_installs import launch_install
         folder, server = panels.restart
-        launch_install(folder, reconnect_server=server)
+        if releases is not None:
+            releases.restart(folder, reconnect_server=server)
+        else:
+            from release_installs import launch_install
+            launch_install(folder, reconnect_server=server)
     return result

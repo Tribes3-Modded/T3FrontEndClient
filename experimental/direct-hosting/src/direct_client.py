@@ -2751,7 +2751,11 @@ def connect_regional(coordinator, ident, endpoint):
 
 
 def starter_profile():
-    return pathlib.Path(os.environ.get('LOCALAPPDATA', pathlib.Path.home())) / 'Tribes3DirectStarter'
+    try:  # the native profile when the Linux Starter runs the menu inside Proton
+        from release_installs import starter_profile as profile
+    except ImportError:  # a package from before the Linux in-game menu
+        return pathlib.Path(os.environ.get('LOCALAPPDATA', pathlib.Path.home())) / 'Tribes3DirectStarter'
+    return profile()
 
 
 class GroupCertificateError(CommunityConnectionError):
@@ -3870,7 +3874,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
     from map_sync import MapSync
     from release_installs import STARTER_PAGE_ENV, certificate_failure_message
     from steam_identity import read_steam_name
-    local=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()))/'Tribes3DirectStarter'
+    local=starter_profile()
     local.mkdir(parents=True,exist_ok=True);saved=local/'connection.json'
     window_state = {} if window_state is None else window_state
     embedded = window_state.get('embedded')

@@ -22,7 +22,7 @@ CLIENT_MANIFEST = 'linux-client-manifest.json'
 ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Linux.run', 'test': 'Phoenix-Rising-Starter-Linux-Dev.run'}
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 LINUX_MODULES = ('linux_launcher.py', 'linux_bootstrap.pyw', 'ubuntu_startup.py',
-                 'ubuntu_starter.py', 'ubuntu_join_worker.py', 'linux_release.py',
+                 'ubuntu_starter.py', 'ubuntu_join_worker.py', 'ubuntu_menu.py', 'linux_release.py',
                  'desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py',
                  'store_address.py')
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -240,7 +240,11 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         'into Properties > General > Launch Options, including %command%. Return to Starter to join.\n\n'
         'Stable lists production servers. Beta lists test servers. Use Settings to switch channels '
         'once a verified Linux release is available. Keep the same Steam launch option. '
-        'Community maps download when needed.\n').encode()
+        'Community maps download when needed.\n\n'
+        'A Beta release opens in the in-game menu once Steam Setup is done and you have joined one game '
+        'from this launcher. Steam starts TRIBES 3 for the menu, so keep Steam signed in. If the menu '
+        'cannot open, this launcher opens instead and says why. To keep this launcher, start with '
+        'PHOENIX_STARTER_CLASSIC=1.\n').encode()
     manifest.update(platform=PLATFORM, build_id=f'Phoenix-Rising-Starter-Linux-{tag}',
                     qualification='linux-installer-candidate')
     for key in list(manifest):
