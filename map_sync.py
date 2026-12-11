@@ -1011,9 +1011,19 @@ class MapSync:
             raise ValueError('The released Store map manifest failed verification.')
         return json.loads(raw)
 
+    def _content_release(self):
+        """Use the running Starter's release for both map and sound pack compatibility."""
+        from release_contract import RELEASE_FILE, read_release_file
+
+        try:
+            release = read_release_file((self.package / RELEASE_FILE).read_bytes())
+        except (OSError, ValueError):
+            return 'stable', None
+        return release['channel'], release['version']
+
     def _preload_archive_maps(self, archive, deferred, result):
         from release_channel import content_index
-        from release_contract import RELEASE_FILE, read_release_file, version_key
+        from release_contract import version_key
 
         with self.store_lock:
             store = self.pack_store
@@ -1021,13 +1031,10 @@ class MapSync:
         if store is not None:
             url, prefix = store
             base = url + '/' + (prefix + '/' if prefix else '')
-            try:
-                release = read_release_file((self.package / RELEASE_FILE).read_bytes())
-            except (OSError, ValueError):
-                release = {'channel': 'stable', 'client': None}
-            index_key = content_index(release['channel'])
-            channel = 'test' if release['channel'] == 'test' else 'production'
-            client_version = version_key(release['version']) if release['client'] is not None else None
+            release_channel, version = self._content_release()
+            index_key = content_index(release_channel)
+            channel = 'test' if release_channel == 'test' else 'production'
+            client_version = version_key(version) if version is not None else None
             try:
                 index = self._store_map_document(base, index_key)
                 if (not isinstance(index, dict) or type(index.get('format')) is not int
@@ -1105,8 +1112,17 @@ class MapSync:
             finally:
                 self.progress = None
 
+    def _sound_pack_sync(self, store):
+        from sound_packs import INDEX_CHANNELS, SoundPackCache, SoundPackSync
+
+        channel, version = self._content_release()
+        cache = SoundPackCache(self.workspace, INDEX_CHANNELS[channel])
+        return SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
+                             cancelled=self.cancelled, client_version=version,
+                             disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
+
     def _import_archive_packs(self, archive, packs, result):
-        from sound_packs import SoundPackCache, SoundPackError, SoundPackSync, index_channel
+        from sound_packs import SoundPackError
 
         try:
             with self.lock, self._workspace_cache_lock():
@@ -1114,9 +1130,7 @@ class MapSync:
                     store = self.pack_store
                 if store is None:
                     raise SoundPackError('This server does not advertise a content store.')
-                cache = SoundPackCache(self.workspace, index_channel(self.package))
-                sync = SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
-                                     cancelled=self.cancelled, disk_reserve=DISK_RESERVE_BYTES)
+                sync = self._sound_pack_sync(store)
                 sync.import_archive(packs, partial(self._import_archive_asset, archive), result)
         except (SoundPackError, OSError, http.client.HTTPException) as exc:
             self._check_cancelled()
@@ -1191,7 +1205,7 @@ class MapSync:
         if row is None or store is None:
             return None
         try:
-            from sound_packs import SoundPackCache, SoundPackSync, index_channel, requested_set
+            from sound_packs import requested_set
             path = self.session_path(row['sha256'] + '.asset') if sources[name] is None else self.package / sources[name]
             with path.open('rb') as stream:
                 raw = stream.read(row['bytes'] + 1)
@@ -1201,11 +1215,7 @@ class MapSync:
             if sound_set is None:
                 return None
             self.status = f'Checking {sound_set} sound packs…'
-            cache = SoundPackCache(self.workspace, index_channel(self.package))
-            sync = SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
-                                 cancelled=self.cancelled,
-                                 disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
-            return sync.sync(sound_set)
+            return self._sound_pack_sync(store).sync(sound_set)
         except Exception as exc:  # noqa: BLE001 - a pack failure only means retail T3 sounds
             print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
             return None
