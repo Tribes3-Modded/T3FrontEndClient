@@ -53,8 +53,12 @@ class WhenTheMenuIsAsked(Folder):
     def test_a_test_release_with_the_retail_menu_starts_in_it(self):
         self.assertTrue(ubuntu_menu.menu_release(self.install(), {}))
 
-    def test_stable_the_classic_option_and_a_page_handoff_keep_the_classic_launcher(self):
-        self.assertFalse(ubuntu_menu.menu_release(self.install('stable'), {}))
+    def test_a_stable_release_with_the_retail_menu_starts_in_it_too(self):
+        self.assertTrue(ubuntu_menu.menu_release(self.install('stable'), {}))
+        (self.install('stable') / 'RetailMenu/package.json').unlink()
+        self.assertFalse(ubuntu_menu.menu_release(self.install('stable', skip=('RetailMenu/package.json',)), {}))
+
+    def test_the_classic_option_and_a_page_handoff_keep_the_classic_launcher(self):
         root = self.install()
         self.assertFalse(ubuntu_menu.menu_release(root, {ubuntu_menu.CLASSIC_ENV: '1'}))
         self.assertFalse(ubuntu_menu.menu_release(root, {STARTER_PAGE_ENV: 'maps'}))

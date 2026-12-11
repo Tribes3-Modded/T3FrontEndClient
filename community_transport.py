@@ -275,16 +275,14 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
 def read_server_map_options(items):
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_MAPS:
         raise ValueError('Invalid lobby map list.')
-    labels, ids, names = {}, set(), set()
+    labels, ids = {}, set()  # IDs are unique; labels may repeat across games
     for item in items:
         if not isinstance(item, dict) or set(item) != {'id', 'label'}:
             raise ValueError('Invalid lobby map option.')
         name, label = item['id'], item['label']
-        if (not valid_id(name) or name.casefold() in ids
-                or not valid_label(label) or label.casefold() in names):
+        if not valid_id(name) or name.casefold() in ids or not valid_label(label):
             raise ValueError('Invalid or duplicate server map option.')
         ids.add(name.casefold())
-        names.add(label.casefold())
         labels[name] = label
     return labels
 

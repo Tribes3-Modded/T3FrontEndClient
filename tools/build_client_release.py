@@ -391,9 +391,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
             menu = read_unreal_menu(archive, menu_sha)
         files.update(menu)
     retail_menu_sha = None
-    if retail_menu is not None:
-        if channel != 'test':
-            raise ReleaseError('The retail Phoenix menu is enabled only for Windows test releases.')
+    if retail_menu is not None:  # stable and test releases both carry the in-game menu
         archive, retail_menu_sha = retail_menu
         try:
             files.update(read_retail_menu(archive, retail_menu_sha))
@@ -551,8 +549,6 @@ def main(argv=None):
         parser.error('The Unreal playtest ZIP can only be included in a Windows test release.')
     if bool(args.retail_menu_archive) != bool(args.retail_menu_sha256):
         parser.error('Supply both the retail Phoenix menu ZIP and its SHA-256.')
-    if args.retail_menu_archive and args.channel != 'test':
-        parser.error('The retail Phoenix menu ZIP requires a Windows test release.')
     retail_menu = (args.retail_menu_archive, args.retail_menu_sha256.lower()) if args.retail_menu_archive else None
     if args.unreal_menu_from_release:
         unreal_menu = MenuRelease(args.unreal_menu_from_release)
@@ -562,7 +558,8 @@ def main(argv=None):
         unreal_menu = None
     group = (server_group_list(args.server_group_repo, args.server_group_sha, args.channel), args.server_group_sha)
     with ExitStack() as scratch:
-        if args.channel == 'test' and retail_menu is None and unreal_menu is None:
+        # Every release, stable or test, ships the pinned in-game menu; without it the build stops.
+        if retail_menu is None and unreal_menu is None:
             folder = scratch.enter_context(tempfile.TemporaryDirectory(prefix='phoenix-retail-menu-'))
             retail_menu = fetch_retail_menu(args.store, folder)
         report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,

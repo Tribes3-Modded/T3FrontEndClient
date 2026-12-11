@@ -1171,10 +1171,12 @@ class MapSyncTest(unittest.TestCase):
                             ('NewMap', '../Unsafe'), ('NewMap', 'foo?listen')):
             with self.subTest(name=name, level=level), self.assertRaises(ValueError):
                 custom_definitions({name: {'label': 'New Map', 'asset_group': 'NewMap', 'level': level}})
-        for row in ({'label': 'Damnation', 'asset_group': 'NewMap', 'level': 'Arena_New_P'},
-                    {'label': 'Stonehenge', 'asset_group': 'Damnation', 'level': 'Arena_Damnation_P'}):
-            with self.subTest(row=row), self.assertRaises(ValueError):
-                custom_definitions({'Stonehenge': row})
+        # Another game's map may reuse a built-in label (identity is the ID and level package), never its package.
+        row = {'label': 'Damnation', 'asset_group': 'NewMap', 'level': 'Arena_New_P'}
+        self.assertEqual(custom_definitions({'Stonehenge': row})['Stonehenge'].label, 'Damnation')
+        with self.assertRaises(ValueError):
+            custom_definitions({'Stonehenge': {'label': 'Stonehenge', 'asset_group': 'Damnation',
+                                               'level': 'Arena_Damnation_P'}})
 
     def test_verified_community_replacement_uses_the_same_map_id_and_new_world(self):
         name = 'Stonehenge'
