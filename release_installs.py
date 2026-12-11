@@ -536,6 +536,7 @@ ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
 RECONNECT_SERVER_ENV = 'PHOENIX_STARTER_RECONNECT_SERVER'
 STARTER_PAGE_ENV = 'PHOENIX_STARTER_OPEN_PAGE'
 STARTER_PROFILE_ENV = 'PHOENIX_STARTER_PROFILE'
+START_TIMES_ENV = 'PHOENIX_START_TIMES'  # the Linux Starter's own start times, for the launch log (start_mark)
 
 
 def starter_profile():
