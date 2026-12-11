@@ -1,10 +1,12 @@
-"""The Stable/Beta switch (#154): channel choice, server filtering and content index selection."""
+"""The Stable/Beta switch (#154): channel choice, shortcuts, server filtering and content index selection."""
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import release_channel as rc
@@ -305,6 +307,119 @@ class Switching(unittest.TestCase):
         self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, None))
 
 
+class ShortcutChannel(unittest.TestCase):
+    """The Stable and Test shortcuts pick a channel for one launch; the saved choice is never changed."""
+    add_release = Switching.add_release
+    switch_release = Switching.switch_release
+    tearDown = Switching.tearDown
+
+    def setUp(self):
+        Switching.setUp(self)
+        self.addCleanup(os.environ.pop, rc.LAUNCH_ENV, None)
+        os.environ.pop(rc.LAUNCH_ENV, None)
+
+    def test_the_argument_is_read_in_both_spellings_and_the_rest_kept(self):
+        self.assertEqual(rc.channel_argument([]), (None, []))
+        self.assertEqual(rc.channel_argument(['--channel', 'test']), ('test', []))
+        self.assertEqual(rc.channel_argument(['x', '--channel=stable', 'y']), ('stable', ['x', 'y']))
+        for bad in (['--channel'], ['--channel', 'beta'], ['--channel=production']):
+            with self.assertRaises(ValueError):
+                rc.channel_argument(bad)
+
+    def test_an_installed_channel_starts_for_this_launch_only(self):
+        folder = self.add_release(BETA_TAG)
+        ri.select(self.base, None, channel='stable')
+        self.assertEqual(rc.shortcut_folder(self.base, 'test'), folder)
+        self.assertEqual(rc.chosen(self.base), 'test')  # this launch follows test servers
+        self.assertTrue(rc.follows(self.base, NEWER_BETA))
+        self.assertFalse(rc.follows(self.base, ri.STABLE))
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))  # unchanged
+        os.environ.pop(rc.LAUNCH_ENV)  # the next launch without the shortcut
+        self.assertEqual(rc.chosen(self.base), 'stable')
+        self.assertEqual(self.calls, [])  # an installed channel downloads nothing
+
+    def test_the_stable_shortcut_starts_the_base_install_while_beta_is_saved(self):
+        self.add_release(BETA_TAG)
+        ri.select(self.base, BETA_TAG, channel='test')
+        self.assertEqual(rc.shortcut_folder(self.base, 'stable'), self.base.resolve())
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, 'test'))
+
+    def test_a_channel_not_installed_yet_installs_without_saving(self):
+        self.assertIsNone(rc.shortcut_folder(self.base, 'test'))
+        self.assertEqual(rc.launch_request(self.base), 'test')
+        folder = rc.switch(self.base, 'test', listing=lambda: NewestRelease.RELEASES,
+                           switch_release=self.switch_release, save=False)
+        self.assertEqual(folder.name, BETA_TAG)
+        self.assertEqual(os.environ[rc.LAUNCH_ENV], 'test')
+
+    def test_server_switches_during_a_shortcut_launch_are_not_saved(self):
+        self.add_release(BETA_TAG)
+        ri.select(self.base, None, channel='stable')
+        os.environ[rc.LAUNCH_ENV] = 'test'
+        record = json.dumps({'tag': NEWER_BETA}).encode()
+        with unittest.mock.patch('release_installs.install', return_value=self.top / 'x') as install:
+            ri.switch_release(self.base, NEWER_BETA, fetch_record=lambda _tag: record)
+        install.assert_called_once()
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (None, 'stable'))
+
+    def test_choosing_in_settings_saves_and_ends_the_launch_only_channel(self):
+        self.add_release(BETA_TAG)
+        os.environ[rc.LAUNCH_ENV] = 'test'
+        rc.switch(self.base, 'test', listing=lambda: NewestRelease.RELEASES, switch_release=self.switch_release)
+        self.assertNotIn(rc.LAUNCH_ENV, os.environ)
+        self.assertEqual((ri.selected(self.base), ri.selected_channel(self.base)), (BETA_TAG, 'test'))
+
+    def test_the_saved_choice_survives_a_restart(self):
+        self.add_release(BETA_TAG)
+        rc.switch(self.base, 'test', listing=lambda: NewestRelease.RELEASES, switch_release=self.switch_release)
+        # A restart reads the choice from release-selection.json again; nothing is kept in memory.
+        self.assertTrue((self.top / ri.SELECTION).is_file())
+        self.assertEqual(ri.chosen_install(self.base).name, BETA_TAG)
+        self.assertEqual(rc.chosen(self.base), 'test')
+
+    def test_no_install_is_requested_for_the_running_channel_or_an_unreleased_build(self):
+        os.environ[rc.LAUNCH_ENV] = 'stable'
+        self.assertIsNone(rc.launch_request(self.base))
+        os.environ[rc.LAUNCH_ENV] = 'nonsense'
+        self.assertIsNone(rc.launch_request(self.base))
+        os.environ.pop(rc.LAUNCH_ENV)
+        (self.base / RELEASE_FILE).unlink()
+        self.assertIsNone(rc.shortcut_folder(self.base, 'test'))
+        self.assertNotIn(rc.LAUNCH_ENV, os.environ)
+
+    def test_a_damaged_release_is_never_started_by_a_shortcut(self):
+        folder = self.add_release(BETA_TAG)
+        (folder / RELEASE_FILE).write_bytes(b'{}')
+        self.assertIsNone(rc.shortcut_folder(self.base, 'test'))
+
+    def test_the_starter_logs_its_channel_and_installs_a_missing_one_without_saving(self):
+        from unittest.mock import Mock, patch
+        from desktop_launcher import Desktop
+        app = Mock(closing=False)
+        app.start_release_switch.return_value = True
+        app.install_shortcut_channel = Desktop.install_shortcut_channel.__get__(app)
+        with (patch('release_channel.launch_channel', return_value='test'),
+              patch('release_channel.chosen', return_value='stable'),
+              patch('release_channel.launch_request', return_value='test'),
+              patch('desktop_launcher.starter_version', return_value='Release 2026.12.02.002'),
+              patch('builtins.print') as log):
+            Desktop.follow_launch_channel(app)
+        self.assertEqual(log.call_args.args[0], 'Starter channel: Stable (production servers, Beta shortcut, '
+                                                'this launch only); Release 2026.12.02.002')
+        name, install = app.start_release_switch.call_args.args
+        self.assertEqual(name, 'the newest Beta release')
+        with patch('release_channel.switch', return_value=Path('folder')) as switch:
+            self.assertEqual(install('report'), Path('folder'))
+        self.assertEqual(switch.call_args.kwargs['save'], False)
+        app.start_release_switch.reset_mock()
+        with (patch('release_channel.launch_channel', return_value=None),
+              patch('release_channel.chosen', return_value='stable'),
+              patch('release_channel.launch_request', return_value=None), patch('builtins.print') as log):
+            Desktop.follow_launch_channel(app)
+        self.assertIn('saved choice', log.call_args.args[0])
+        app.start_release_switch.assert_not_called()
+
+
 class ServerOffers(unittest.TestCase):
     """A connected server's release is offered only within the chosen channel (#154)."""
 
@@ -360,7 +475,8 @@ class ReleaseChannelSetting(unittest.TestCase):
     def desktop(self):
         from unittest.mock import Mock
         from desktop_launcher import Desktop
-        app = Mock(room=None, controls_busy=False, game_status='idle', closing=False)
+        app = Mock(room=None, controls_busy=False, game_status='idle', closing=False, embedded=False)
+        app.native_releases = Desktop.native_releases.__get__(app)
         app.label = lambda *args, **kwargs: Desktop.label(app, *args, **kwargs)
         app.button = lambda *args, **kwargs: Desktop.button(app, *args, **kwargs)
         app.install_release_channel = Desktop.install_release_channel.__get__(app)
@@ -388,6 +504,22 @@ class ReleaseChannelSetting(unittest.TestCase):
             self.assertEqual(name, 'the newest Beta release')
             self.assertEqual(install('report'), Path('folder'))
             self.assertEqual(switch.call_args.args[1], 'test')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows Start menu shortcuts')
+    def test_settings_create_start_menu_shortcuts_only_when_clicked(self):
+        import tkinter as tk
+        from unittest.mock import patch
+        Desktop, app = self.desktop()
+        shortcuts = [Path('Phoenix Rising.lnk'), Path('Phoenix Rising (Test).lnk')]
+        with patch('release_installs.built_as_release', return_value=True), \
+                patch('starter_shortcut.create_start_menu_shortcuts', return_value=shortcuts) as create:
+            Desktop.add_start_menu_shortcut_setting(app, self.window)
+            create.assert_not_called()
+            button = next(w for w in self.widgets() if isinstance(w, tk.Button))
+            self.assertEqual(button.cget('text'), 'Create Start menu shortcuts')
+            button.invoke()
+            create.assert_called_once()
+        self.assertIn('Created Start menu shortcuts for Phoenix Rising, Phoenix Rising (Test).', self.texts())
 
     def test_no_switch_from_a_lobby_or_without_a_release(self):
         import tkinter as tk

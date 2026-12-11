@@ -14,15 +14,17 @@ this change kept only that per-channel file, written after verification; it stil
 files into the session's ``Topaz/Content`` and ``pack.json`` beside the session as ``sound-packs/<id>/pack.json``,
 where the sound catalog finds it.
 
-Nothing here may block a join: any missing, unreleased or failed pack leaves the map on retail T3 sounds.
+Nothing here may block a join: a missing, unreleased or failed pack uses retail T3 sounds for its category.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+from tempfile import TemporaryDirectory
 import threading
 import time
 import urllib.error
@@ -31,6 +33,7 @@ import uuid
 
 SOURCE_SETS = ('T1', 'T2', 'TV', 'TA')
 PACK_TYPES = ('ENV', 'MUS')
+ARCHIVE_CATALOG = 'sound-pack-catalog.json'
 INDEX_CHANNELS = {'stable': 'production', 'test': 'test'}
 AGENT = 'T3-Community-Starter/sound-packs'  # r2.dev refuses Python's default User-Agent
 TIMEOUT = 15
@@ -83,6 +86,19 @@ def _version_key(value):
     if not isinstance(value, str) or not VERSION.fullmatch(value):
         raise SoundPackError(f'Invalid version {value!r}.')
     return tuple(int(part) for part in value.split('.'))
+
+
+def archive_pack_versions(document):
+    """Read the ZIP's inventory of offered pack versions, before checking the Store."""
+    supported = {pack for sound_set in SOURCE_SETS for pack in pack_ids(sound_set)}
+    if (not isinstance(document, dict) or set(document) != {'format', 'soundpacks'}
+            or type(document['format']) is not int or document['format'] != 1
+            or not isinstance(packs := document['soundpacks'], dict) or not packs
+            or not packs.keys() <= supported):
+        raise SoundPackError('The ZIP has an invalid sound pack catalog.')
+    for version in packs.values():
+        _version_key(version)
+    return packs
 
 
 def _safe_path(path):
@@ -171,7 +187,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def default_opener():
-    return urllib.request.build_opener(_NoRedirect).open
+    from store_address import fallback_open
+    return fallback_open(urllib.request.build_opener(_NoRedirect).open)  # custom domain, then r2.dev (#277)
 
 
 class SoundPackCache:
@@ -434,35 +451,102 @@ class SoundPackSync:
         _, index = self._document(f'index/{channel}.json', MAX_INDEX)
         items = select_items(index, channel, sound_set, client_version=self.client_version)
         installed = {}
+        first_error = None
         for item in items:
-            # The exact manifest this index wants, verified by any channel, is reused as it is.
-            current = self.cache.installed(item['id'], full=True, manifest_sha=item['manifestSha256'])
-            if current is not None:
-                selected = self.cache.selection(item['id'])
-                if selected is None or selected['manifestSha256'] != item['manifestSha256']:
-                    self.cache.select(item)
-                    self.emit(f'SOUND_PACK_REUSED|id={item["id"]}|version={item["version"]}|channel={channel}')
+            try:
+                self._check()
+                self._sync_pack(item)
+            except (SoundPackError, OSError, HTTPException) as exc:
+                if self.cancelled.is_set():
+                    raise
+                if first_error is None:
+                    first_error = exc
+                self.emit(f'SOUND_PACK_UNAVAILABLE|id={item["id"]}|channel={channel}|reason={exc}')
+            else:
                 installed[item['id']] = item['version']
-                continue
-            raw, manifest = self._document(item['manifest'], MAX_MANIFEST, item['manifestSha256'])
-            rows = manifest_rows(manifest, item)
-            unique = {row['sha256']: row for row in rows.values()}
-            missing = [row for row in unique.values() if not self.cache._matches(self.cache.file(row['sha256']), row)]
-            if self.disk_reserve is not None and missing:
-                free = shutil.disk_usage(self.cache.root.parent).free
-                if free < self.disk_reserve + sum(row['bytes'] for row in missing):
-                    raise SoundPackError('Not enough free space on the game workspace drive for sound packs.')
+        if not installed and first_error is not None:
+            raise first_error
+        return installed
+
+    def import_archive(self, offered, import_asset, result):
+        """Use the channel's released manifests to verify locally supplied payloads."""
+        channel = self.cache.channel
+        _, index = self._document(f'index/{channel}.json', MAX_INDEX)
+        source_sets = {pack.split('-', 1)[0] for pack in offered}
+        released = {item['id']: item for sound_set in source_sets for item in
+                    select_items(index, channel, sound_set, client_version=self.client_version)}
+        for pack_id, version in offered.items():
+            self._check()
+            installed = self.cache.installed(pack_id, full=True)
+            item = released.get(pack_id)
+            installed_version = _version_key(installed[0]['version']) if installed else None
+            if installed_version is not None and (
+                    installed_version > _version_key(version) or
+                    item is not None and installed[0]['manifestSha256'] == item['manifestSha256']
+                    and installed[0]['version'] == version):
+                result['skipped'].append(f"{pack_id} {installed[0]['version']}")
+            elif item is None or item['version'] != version:
+                result['rejected'].append(f'{pack_id} {version}: This version is not listed for the current channel.')
+            else:
+                try:
+                    self._sync_pack(item, import_asset=import_asset)
+                except (SoundPackError, OSError, HTTPException) as exc:
+                    self._check()
+                    result['rejected'].append(f'{pack_id} {version}: {exc}')
+                else:
+                    result['installed'].append(f'{pack_id} {version}')
+
+    def _stage_archive_assets(self, missing, descriptor, pack_id, import_asset):
+        self.cache.root.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='.zip-import-', dir=self.cache.root) as folder:
+            staged = {}
+            for row in missing:
+                self._check()
+                path = Path(folder) / row['sha256']
+                if not import_asset(row, path, check=self._check):
+                    raise SoundPackError('A required sound file is missing from the ZIP or failed verification.')
+                staged[row['sha256']] = path
+            with staged.get(descriptor, self.cache.file(descriptor)).open('rb') as stream:
+                _check_pack_json(stream.read(MAX_PACK_JSON + 1), pack_id)
+            self._check()
+            for sha, path in staged.items():
+                target = self.cache.file(sha)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(path, target)
+        return len(missing)
+
+    def _sync_pack(self, item, *, import_asset=None):
+        channel = self.cache.channel
+        # An exact manifest verified by any channel is reused as it is.
+        current = self.cache.installed(item['id'], full=True, manifest_sha=item['manifestSha256'])
+        if current is not None:
+            selected = self.cache.selection(item['id'])
+            if selected is None or selected['manifestSha256'] != item['manifestSha256']:
+                self.cache.select(item)
+                self.emit(f'SOUND_PACK_REUSED|id={item["id"]}|version={item["version"]}|channel={channel}')
+            return
+        raw, manifest = self._document(item['manifest'], MAX_MANIFEST, item['manifestSha256'])
+        rows = manifest_rows(manifest, item)
+        unique = {row['sha256']: row for row in rows.values()}
+        missing = [row for row in unique.values() if not self.cache._matches(self.cache.file(row['sha256']), row)]
+        if self.disk_reserve is not None and missing:
+            free = shutil.disk_usage(self.cache.root.parent).free
+            if free < self.disk_reserve + sum(row['bytes'] for row in missing):
+                raise SoundPackError('Not enough free space on the game workspace drive for sound packs.')
+        descriptor = rows['pack.json']['sha256']
+        if import_asset is not None:
+            fetched = self._stage_archive_assets(missing, descriptor, item['id'], import_asset)
+        else:
             with ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix='sound-pack') as pool:
                 fetched = sum(pool.map(self._download, missing))
             self._check()
-            with self.cache.file(rows['pack.json']['sha256']).open('rb') as stream:
+            with self.cache.file(descriptor).open('rb') as stream:
                 _check_pack_json(stream.read(MAX_PACK_JSON + 1), item['id'])
-            self.cache.store_manifest(item['manifestSha256'], raw)
-            self.cache.store_receipt(item)
-            installed[item['id']] = item['version']
-            self.emit(f'SOUND_PACK_INSTALLED|id={item["id"]}|version={item["version"]}|channel={channel}'
-                      f'|downloaded={fetched}|files={len(unique)}')
-        return installed
+        self.cache.store_manifest(item['manifestSha256'], raw)
+        self.cache.store_receipt(item)
+        source = 'downloaded' if import_asset is None else 'imported'
+        self.emit(f'SOUND_PACK_INSTALLED|id={item["id"]}|version={item["version"]}|channel={channel}'
+                  f'|{source}={fetched}|files={len(unique)}')
 
 
 def stage_rows(cache, sound_sets=SOURCE_SETS, *, bundled=()):

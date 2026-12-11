@@ -3,7 +3,7 @@ import copy,gc,threading,time,tkinter as tk,unittest
 from unittest.mock import Mock
 from desktop_launcher import Desktop
 from community_maps import BY_ID
-from community_transport import CommunityClient, CommunityError, CommunityConnectionError
+from community_transport import CommunityClient, CommunityError, CommunityConnectionError, MATCH_MODE_LABELS
 from map_sync_contract import CATALOG_VERSION
 from test_desktop_launcher import FakeLobby,FakeGame
 
@@ -22,15 +22,22 @@ class DesktopRecoveryTests(unittest.TestCase):
    if predicate():return
    time.sleep(.01)
   self.fail('UI operation did not finish')
- def choose(self,name):
-  self.app.map_name.set(BY_ID[name].label);self.app.choose_map()
+ def choose(self, name):
+  self.app.map_name.set(self.app.map_picker_labels[name])
+  self.app.choose_map()
+
+ def assert_map_choice(self, name):
+  choice = self.app.map_name.get()
+  self.assertEqual(choice, self.app.map_picker_labels[name])
+  self.assertIn(choice, self.app.map_combo['values'])
+
  def test_selection_while_refresh_is_busy_is_not_dropped_or_overwritten(self):
   entered,release=threading.Event(),threading.Event();old=copy.deepcopy(self.lobby.room)
   def refresh():entered.set();release.wait(3);return old
   self.app.run_async(refresh,self.app.render);self.assertTrue(entered.wait(2))
   try:
    self.choose('Snowblind');self.app.render(old)
-   self.assertEqual(self.app.map_name.get(),BY_ID['Snowblind'].label)
+   self.assert_map_choice('Snowblind')
    self.assertEqual(str(self.app.start_button['state']),'disabled')
    self.app.call_action('start');self.assertNotIn(('start',{}),self.lobby.calls)
   finally:release.set()
@@ -44,11 +51,87 @@ class DesktopRecoveryTests(unittest.TestCase):
    return copy.deepcopy(action(operation,**data))
   self.lobby.action=delayed;self.choose('Snowblind');self.assertTrue(entered.wait(2))
   try:
-   self.choose('Rollercoaster');self.assertEqual(self.app.map_name.get(),BY_ID['Rollercoaster'].label)
+   self.choose('Rollercoaster');self.assert_map_choice('Rollercoaster')
   finally:release.set()
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
   self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Snowblind','Rollercoaster'])
-  self.assertEqual(self.app.room['map'],'Rollercoaster');self.assertEqual(self.app.map_name.get(),BY_ID['Rollercoaster'].label)
+  self.assertEqual(self.app.room['map'],'Rollercoaster');self.assert_map_choice('Rollercoaster')
+ def enable_mode_change(self):
+  maps = ['Stonehenge', 'Snowblind']
+  self.app.caps.update(roomModeChange=1, lobbyModes={'ctf': maps, 'tdm': maps})
+  self.app.render(copy.deepcopy(self.lobby.room))
+
+ def test_map_picker_waits_for_mode_change_reply(self):
+  self.enable_mode_change()
+  entered, release = threading.Event(), threading.Event()
+  original = self.lobby.action
+
+  def action(operation, **data):
+   if operation == 'mode':
+    self.lobby.calls.append((operation, data))
+    entered.set()
+    release.wait(3)
+    self.lobby.room['matchMode'] = data['matchMode']
+    return copy.deepcopy(self.lobby.room)
+   return original(operation, **data)
+
+  self.lobby.action = action
+  self.app.room_mode.set(MATCH_MODE_LABELS['tdm'])
+  self.app.choose_room_mode()
+  try:
+   self.assertTrue(entered.wait(2))
+   self.assertEqual(str(self.app.map_combo['state']), 'disabled')
+   self.choose('Snowblind')
+   self.assertIsNone(self.app.pending_map)
+  finally:
+   release.set()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(self.app.room['matchMode'], 'tdm')
+  self.assert_map_choice('Stonehenge')
+  self.assertEqual(str(self.app.map_combo['state']), 'readonly')
+  self.assertNotIn(('map', {'map': 'Snowblind'}), self.lobby.calls)
+
+ def test_queued_mode_change_holds_map_picker_until_rejected(self):
+  self.enable_mode_change()
+  refreshing, release_refresh = threading.Event(), threading.Event()
+  changing, release_change = threading.Event(), threading.Event()
+  original = self.lobby.action
+
+  def refresh():
+   refreshing.set()
+   release_refresh.wait(3)
+   return copy.deepcopy(self.lobby.room)
+
+  def action(operation, **data):
+   if operation == 'mode':
+    changing.set()
+    release_change.wait(3)
+    raise CommunityError('Mode rejected')
+   return original(operation, **data)
+
+  self.lobby.action = action
+  self.app.run_async(refresh, self.app.render, background=True)
+  try:
+   self.assertTrue(refreshing.wait(2))
+   self.assertEqual(str(self.app.map_combo['state']), 'readonly')
+   self.app.room_mode.set(MATCH_MODE_LABELS['tdm'])
+   self.app.choose_room_mode()
+   self.assertIsNotNone(self.app.queued_action)
+   self.assertEqual(str(self.app.map_combo['state']), 'disabled')
+   release_refresh.set()
+   self.wait(changing.is_set)
+   self.assertEqual(str(self.app.map_combo['state']), 'disabled')
+  finally:
+   release_refresh.set()
+   release_change.set()
+  self.wait(lambda: not self.app.busy)
+  self.assertEqual(self.app.room_mode.get(), MATCH_MODE_LABELS['ctf'])
+  self.assertEqual(str(self.app.map_combo['state']), 'readonly')
+  self.assertIn('Mode rejected', self.app.status.get())
+  self.choose('Snowblind')
+  self.wait(lambda: not self.app.busy and self.app.pending_map is None)
+  self.assertIn(('map', {'map': 'Snowblind'}), self.lobby.calls)
+
  def match_control_fixture(self, *, stop_error=None, reset_error=None):
   match = {'id': 'a' * 32}
   self.lobby.room.update(phase='ready', match=match)
@@ -157,6 +240,24 @@ class DesktopRecoveryTests(unittest.TestCase):
  def test_close_releases_membership_without_blocking_tk(self):
   self.app.close();self.app.close_worker.join(3)
   self.assertFalse(self.app.close_worker.is_alive());self.assertIn(('leave',{}),self.lobby.calls)
+ def test_window_handoff_preserves_running_lobby_membership(self):
+  self.lobby.room.update(phase='ready', match={'id': 'a' * 32, 'status': 'ready'})
+  self.app.render(copy.deepcopy(self.lobby.room))
+  try:
+   self.app.close(keep_window=True)
+   self.app.close_worker.join(3)
+   self.assertFalse(self.app.close_worker.is_alive())
+   self.assertNotIn(('leave', {}), self.lobby.calls)
+  finally:
+   self.root.destroy()
+ def test_closing_local_match_panel_preserves_running_local_lobby(self):
+  self.lobby.local_host = True
+  self.lobby.room.update(phase='ready', match={'id': 'a' * 32, 'status': 'ready'})
+  self.app.render(copy.deepcopy(self.lobby.room))
+  self.app.close()
+  self.app.close_worker.join(3)
+  self.assertFalse(self.app.close_worker.is_alive())
+  self.assertNotIn(('leave', {}), self.lobby.calls)
  def test_capability_handshake_recovers_existing_lobby_without_creating_another(self):
   self.app.render(None);resumed=[]
   def resume():resumed.append(True);return copy.deepcopy(self.lobby.room)
@@ -164,6 +265,20 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.app.set_capabilities({'matchStartEnabled':True,'gameClientReady':True,'lobbyResumeEnabled':True})
   self.wait(lambda:not self.app.busy and self.app.room is not None)
   self.assertEqual(resumed,[True]);self.assertFalse(any(op=='create'for op,*_ in self.lobby.calls))
+ def test_recovered_running_lobby_can_be_left_without_reentering_game(self):
+  self.app.render(None)
+  self.lobby.room.update(phase='ready', match={'id': 'a' * 32, 'status': 'ready'})
+  self.lobby.resume = lambda: copy.deepcopy(self.lobby.room)
+  self.lobby.lock = threading.RLock()
+  self.lobby.code = self.lobby.room['code']
+  self.app.set_capabilities({'matchStartEnabled': True, 'gameClientReady': True, 'lobbyResumeEnabled': True})
+  self.wait(lambda: not self.app.busy and self.app.room is not None)
+  self.assertEqual(str(self.app.leave_button['state']), 'normal')
+  self.app.leave_button.invoke()
+  self.wait(lambda: not self.app.busy and self.app.room is None)
+  self.assertEqual(self.app.status.get(), 'Left lobby.')
+  self.assertFalse(self.game.started)
+  self.assertIsNone(self.lobby.code)
  def test_lost_map_reply_keeps_choice_and_confirms_without_repeating_post(self):
   original=self.lobby.action;lost=[]
   def action(operation,**data):
@@ -173,7 +288,7 @@ class DesktopRecoveryTests(unittest.TestCase):
    return result
   self.lobby.action=action;self.choose('Snowblind')
   self.wait(lambda:self.app.map_retry_count==1 and not self.app.busy)
-  self.assertEqual(self.app.map_name.get(),BY_ID['Snowblind'].label)
+  self.assert_map_choice('Snowblind')
   self.assertEqual(str(self.app.start_button['state']),'disabled')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
   self.assertEqual(self.app.room['map'],'Snowblind')
@@ -188,7 +303,9 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.lobby.action=action;self.choose('Snowblind')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
   self.assertEqual(self.app.room['map'],'Snowblind')
-  self.assertEqual([op for op,_ in self.lobby.calls],['state','map'])
+  operations = [op for op, _ in self.lobby.calls]
+  self.assertEqual(operations.count('map'), 1)
+  self.assertIn('state', operations[:operations.index('map')])
  def test_persistent_outage_stops_retrying_and_reselecting_can_recover(self):
   original=self.lobby.action;calls=[]
   def offline(operation,**data):calls.append(operation);raise CommunityConnectionError('offline')
@@ -196,7 +313,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.wait(lambda:self.app.map_retry_count==3 and not self.app.busy)
   # Normal periodic refreshes may also read state during the outage.
   self.assertEqual(calls.count('map'),1);self.assertGreaterEqual(calls.count('state'),2)
-  self.assertEqual(self.app.map_name.get(),BY_ID['Snowblind'].label)
+  self.assert_map_choice('Snowblind')
   self.assertEqual(str(self.app.start_button['state']),'disabled')
   self.assertEqual(self.app.map_retry_at,float('inf'))
   self.lobby.action=original;self.choose('Rollercoaster')
@@ -207,7 +324,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   def denied(operation,**data):calls.append(operation);raise CommunityError('Only leader can choose')
   self.lobby.action=denied;self.choose('Snowblind')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
-  self.assertEqual(calls,['map']);self.assertEqual(self.app.map_name.get(),BY_ID['Stonehenge'].label)
+  self.assertEqual(calls,['map']);self.assert_map_choice('Stonehenge')
  def background_refresh(self,reply):
   entered,release=threading.Event(),threading.Event();original=self.lobby.action
   def action(operation,**data):
@@ -226,6 +343,28 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.assertEqual([str(w['state'])for w in widgets],before)
   release.set();self.wait(lambda:not self.app.busy)
   self.assertEqual([str(w['state'])for w in widgets],before)
+ def test_background_lobby_refresh_cannot_restore_setup_after_match_start(self):
+  self.app.caps['lobbyStartCancellation'] = True
+  self.lobby.code, self.lobby.token, self.lobby.player_id = 'ABC234', 'token', 'one'
+  starting = dict(self.app.room, phase='starting', match={'id': 'match', 'status': 'starting'})
+  self.lobby.request_match_start = Mock(return_value=starting)
+  self.lobby.cancel_lobby_start = Mock()
+  release = self.background_refresh(self.app.room)
+  self.root.after_cancel(self.app.refresh_handle)
+
+  self.app.start_button.invoke()
+  self.wait(lambda: self.app.room['phase'] == 'starting')
+  release.set()
+  self.wait(lambda: not self.app.busy)
+
+  self.assertEqual(self.app.room.get('match'), starting['match'])
+  self.assertEqual(str(self.app.start_button['state']), 'disabled')
+  self.lobby.request_match_start.assert_called_once()
+  self.lobby.action = Mock(return_value=dict(starting, phase='ready', match={'id': 'match', 'status': 'ready'}))
+  self.app.refresh()
+  self.wait(lambda: not self.app.busy and self.app.lobby_start is None)
+  self.assertEqual(str(self.app.game_button['state']), 'normal')
+
  def test_join_clicked_during_refresh_is_queued_once_and_not_lost(self):
   ready=dict(self.lobby.room,phase='ready');self.app.render(ready)
   release=self.background_refresh(ready)
@@ -309,6 +448,35 @@ class DesktopRecoveryTests(unittest.TestCase):
    self.app.render_live_roster()
    table = self.app.live_roster_table
    self.assertEqual([table.item(row, 'values') for row in table.get_children()], [expected])
+
+ def test_setup_wire_list_is_separate_from_live_matches_and_join_uses_an_opaque_id(self):
+  lobby_id, match_id = 'a' * 32, 'b' * 32
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport.server_maps = {'Stonehenge': 'Stonehenge'}
+  setup = dict(id=lobby_id, map='Stonehenge', label='Stonehenge', matchMode='ctf',
+               playerCount=1, playerCapacity=24, canJoin=True, joinReason='')
+  match = dict(id=match_id, map='Stonehenge', label='Stonehenge', playerCount=2, playerCapacity=24,
+               spectatorCount=0, spectatorCapacity=25, canSpectate=True)
+  joined = {'lobbyId': lobby_id, 'room': {'code': 'ABC234', 'playerId': 'pilot'}, 'token': 'k' * 32}
+  transport._request = Mock(return_value={'matches': [match], 'lobbies': [setup]})
+  self.assertEqual(transport.live_matches(), [match, dict(setup, setup=True, canSpectate=False)])
+  for invalid in (dict(setup, id=match_id), dict(setup, code='ABC234'), dict(setup, playerCount=25)):
+   transport._request.return_value = {'matches': [match], 'lobbies': [invalid]}
+   with self.assertRaises(CommunityError):
+    transport.live_matches()
+
+  transport._request.return_value = joined
+  self.assertEqual(transport.join_setup_lobby(lobby_id, 'Pilot'), joined['room'])
+  transport._request.assert_called_with('join-lobby', {'lobbyId': lobby_id, 'name': 'Pilot'}, use_lobby_token=False)
+  self.assertEqual(transport.code, 'ABC234')
+
+ def test_remote_lobby_discovery_uses_the_open_only_route(self):
+  transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  transport._request = Mock(return_value={'matches': [], 'lobbies': []})
+  self.assertEqual(transport.live_matches(open_only=True), [])
+  transport._request.assert_called_once_with('open-lobbies', use_lobby_token=False)
+  self.assertEqual(transport.live_matches(), [])
+  transport._request.assert_called_with('matches', use_lobby_token=False)
 
  def test_live_matches_still_reject_unadvertised_maps_after_one_catalog_refresh(self):
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})

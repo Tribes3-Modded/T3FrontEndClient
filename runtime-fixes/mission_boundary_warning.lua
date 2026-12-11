@@ -7,6 +7,7 @@ return function(env)
  local max_vertices=32
  local out_of_bounds='OUT OF BOUNDS  ·  RETURN TO THE PLAY AREA'
  local flag_grace='RETURN TO THE FLAG AREA  ·  FLAG RETURN TIMER ACTIVE'
+ local player_grace_format='OUT OF BOUNDS  ·  RETURN WITHIN %d s'
  local flag_messages={
   t3flagboundarydrop='FLAG DROPPED AT THE MISSION BOUNDARY',
   t3flagboundaryreturn='FLAG RETURNED HOME  ·  OUT OF BOUNDS',
@@ -202,6 +203,7 @@ return function(env)
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
+   row.player_grace=nil
    if ps.r_bDead==true then row.character,row.entered=nil,nil end
    detach(row);return true
   end
@@ -238,12 +240,18 @@ return function(env)
    end
   end
   if row.grace then warning=flag_grace end
+  local player_grace=row.player_grace
+  if player_grace then
+   local seconds=math.ceil(player_grace.expires-now())
+   if seconds>0 and same(player_grace.pawn,pawn) then warning=player_grace_format:format(seconds)
+   else row.player_grace=nil end
+  end
   local notice=row.notice
   if notice and now()<notice.expires then warning=notice.text else row.notice=nil end
   if warning then show(row,warning) else detach(row)end
   return true
  end
- local function hook_flag_notices(world)
+ local function hook_notices(world,zone)
   local found=false
   for _,marker in ipairs(FindAllOf('TargetPoint') or {})do
    if valid(marker) and same(marker:GetWorld(),world)
@@ -251,21 +259,37 @@ return function(env)
     found=true;break
    end
   end
-  if not found then return false end
+  if not found and not zone then return false end
   if not hook_attempted then
    hook_attempted=true
    local installed,why=pcall(function()
     local path='/Script/Engine.PlayerController:ClientMessage'
     signature(path,{{'S','StrProperty',0},{'Type','NameProperty',16},{'MsgLifeTime','FloatProperty',24}})
-    local pre,post=RegisterHook(path,function()end,function(context,_,kind)
+    local pre,post=RegisterHook(path,function()end,function(context,message,kind)
      local row=state
-     if not row or not row.flag_notices then return end
+     if not row then return end
      local ok,problem=pcall(function()
       scope()
       local pc=context:get()
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
+      if tag=='t3boundaryplayer' then
+       if not row.zone then return end
+       local text=message:get()
+       if type(text)~='string' then text=text:ToString() end
+       if text=='Back in the play area.' then
+        row.player_grace=nil
+       else
+        -- The host sends rounded seconds in its legacy ClientMessage text.
+        local seconds=tonumber(text:match('^OUT OF BOUNDS  ·  RETURN WITHIN (%d%d?) s$'))
+        if seconds and seconds>=1 and seconds<=60 and valid(pc.Pawn) and row.ps.r_bDead~=true then
+         row.player_grace={pawn=pc.Pawn,expires=now()+seconds}
+        end
+       end
+       return
+      end
+      if not row.flag_notices then return end
       local text=flag_messages[tag]
       if text then
        row.grace=nil
@@ -286,7 +310,7 @@ return function(env)
    end)
    if not installed then report('MISSION_FLAG_LIMIT_HUD_UNAVAILABLE|'..tostring(why):sub(1,260)) end
   end
-  return true
+  return found
  end
  local function schedule(row)
   local handle=ExecuteInGameThreadWithDelay(100,function()
@@ -308,10 +332,10 @@ return function(env)
   state={pc=pc,ps=ps,world=world}
   local ok,why=pcall(function()
    scope()
-   state.flag_notices=hook_flag_notices(world)
    local read,zone=pcall(read_zone,world)
    if read then state.zone=zone
    else report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(zone):sub(1,300))end
+   state.flag_notices=hook_notices(world,state.zone)
    if state.zone or state.flag_notices then schedule(state)end
    if state.zone then report('MISSION_BOUNDARY_WARNING_READY')end
   end)

@@ -368,7 +368,7 @@ def write_launcher_script(binary, template):
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
                           weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
-                          sound_packs=None):
+                          sound_packs=None, minimap_visibility=None):
     """Extend the map catalog with descriptors verified during map preparation."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
@@ -379,8 +379,10 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         generated = run / 'public-maps.lua'
         bundled = root / 'lua/community_maps.lua'
         lines = [f'local maps=assert(loadfile({json.dumps(bundled.as_posix(), ensure_ascii=False)}))()']
-        for key in sorted(definitions.keys() - BY_ID.keys()):
+        for key in sorted(definitions):
             definition = definitions[key]
+            if key in BY_ID and definition.package == BY_ID[key].package:
+                continue
             world = f'{definition.package}.{definition.level}:'
             lines.append(f'maps[{json.dumps(key)}]={{name={json.dumps(key)},package={json.dumps(definition.package)},'
                          f'world={json.dumps(world)},native=true,'
@@ -433,6 +435,14 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         if selected is None or public:
             raise ValueError('The weather override requires a verified private match map.')
         calls.append(f'assert(maps[{json.dumps(selected.id)}]).weather_off=true')
+    if minimap_visibility is not None:
+        if selected is None or public:
+            raise ValueError('The minimap override requires a verified private match map.')
+        sensorless = 'row.radars_per_team==0'
+        if minimap_visibility == 'hidden':
+            sensorless += ' or row.radars_per_team==nil'
+        calls.append(f'do local row=assert(maps[{json.dumps(selected.id)}]); '
+                     f'if {sensorless} then row.match_hide_minimap=true end end')
     if minimap is not None and selected is not None:
         entry = minimap_payload(selected.id, minimap)
         settings = entry['settings'].copy()
@@ -562,6 +572,43 @@ local function apply_pack(id, authored)
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
 end
 
+local function apply_turret_count(row,layout)
+ local count=type(layout)=='table' and layout.turrets_per_team
+ if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+end
+
+local function apply_force_fields(row,layout)
+ if type(layout)~='table' or type(layout.power_groups)~='table' then return end
+ local gates=layout.powered_shields
+ if type(gates)~='table' or #gates==0 or #gates>32 then return end
+ local function in_range(value,minimum,maximum)
+  return type(value)=='number' and value>=minimum and value<=maximum
+ end
+ local modes={team=true,all=true,enemy=true,none=true}
+ local has_access_type=false
+ for index in pairs(gates) do
+  if math.type(index)~='integer' or index<1 or index>#gates then return end
+ end
+ for index=1,#gates do
+  local gate=gates[index]
+  if type(gate)~='table' or (gate.team~=1 and gate.team~=2)
+      or type(gate.power_group)~='string' or layout.power_groups[gate.power_group]==nil
+      or not in_range(gate.yaw_degrees,-360,360)
+      or (gate.passable~=nil and modes[gate.passable]~=true) then return end
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or #point~=3 or type(half)~='table' or #half~=2
+      or not in_range(point[1],-2e6,2e6) or not in_range(point[2],-2e6,2e6)
+      or not in_range(point[3],-2e6,2e6) or not in_range(half[1],0,1000) or half[1]==0
+      or not in_range(half[2],0,1000) or half[2]==0 then return end
+  has_access_type=has_access_type or gate.passable~=nil
+ end
+ if has_access_type then
+  row.force_fields=gates
+  -- The host's own rows, kept apart from a source-game style's force_fields: client.lua mirrors who may pass.
+  row.shield_access=gates
+ end
+end
+
 local function apply_weather(id,path)
  local row=assert(maps[id],'weather_catalog_map_missing')
  local env={assert=assert,type=type,ipairs=ipairs,pairs=pairs,setmetatable=setmetatable,
@@ -569,6 +616,13 @@ local function apply_weather(id,path)
  local adapter, metadata=assert(loadfile(path,'t',env))()
  if type(adapter)=='function' and type(metadata)=='table' then adapter=metadata end
  if type(adapter)~='table' then return end
+ -- Map Tool equipment layouts bind to a world identity, including for author-named maps.
+ local editor=adapter.editor_layout
+ if type(editor)=='table' and editor.format==1 and editor.map_id==id
+     and editor.package==row.package and editor.world==row.world then
+  apply_turret_count(row,editor.layout)
+  apply_force_fields(row,editor.layout)
+ end
  -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
  -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
  local draft
@@ -582,7 +636,8 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.liquids~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+ elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
+     or adapter.weather_drawn~=nil or (draft and draft.weather_drawn~=nil) or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (id:match('^DraftT2%d%d%d$') and adapter.layout.turrets_per_team~=nil)))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -591,7 +646,8 @@ local function apply_weather(id,path)
   layout=authored.layout
  else return end
  if draft then
-  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music'}) do
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones',
+                   'force_field_source','force_fields','weather_drawn'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
  end
@@ -603,14 +659,16 @@ local function apply_weather(id,path)
  row.radars_per_team=radars
  row.hide_minimap=hide
  if id:match('^DraftT2%d%d%d$') and type(layout)=='table' then
-  local count=layout.turrets_per_team
-  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
+  apply_turret_count(row,layout)
  end
  if authored.weather~=nil then
   assert(authored.weather==false or type(authored.weather)=='table','weather_catalog_config_required')
   row.weather=authored.weather or nil
   row.weather_authored=true
  end
+ -- Weather the map draws itself, under its own name (lua/weather.lua checks it in game). A map may have this,
+ -- the weather above, or both.
+ row.weather_drawn=authored.weather_drawn
  if authored.liquids~=nil then
   if type(authored.liquids)=='table' then
    row.liquids=authored.liquids
@@ -618,6 +676,13 @@ local function apply_weather(id,path)
   else
    print('Map objectives ignored invalid liquids for '..id)
   end
+ end
+ -- TA conduits (T3BackEndServer#376): runtime-fixes/lift_zones.lua validates the rows in game.
+ if type(authored.lift_zones)=='table' then row.lift_zones=authored.lift_zones end
+ -- Source-game force-field styles (T3BackEndServer#338): client.lua checks each row before drawing it.
+ if type(authored.force_field_source)=='string' and type(authored.force_fields)=='table' then
+  row.force_field_source=authored.force_field_source
+  row.force_fields=authored.force_fields
  end
  if authored.emergency_lighting~=nil then
   assert(type(authored.emergency_lighting)=='boolean','emergency_lighting_setting_required')
@@ -637,10 +702,12 @@ end
 """
 
 
-def main():
+def main(argv=None, *, retail_join=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--endpoint')
     parser.add_argument('--prepare-only', action='store_true')
+    # The in-game menu is running its game from the kept game folder: add this match's maps and change nothing else.
+    parser.add_argument('--menu-open', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--prepared')
     parser.add_argument('--prepared-sha256')
     parser.add_argument('--map-revision', help=argparse.SUPPRESS)
@@ -650,6 +717,7 @@ def main():
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
     parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
+    parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
@@ -657,6 +725,7 @@ def main():
     parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--no-boundary-warning', action='store_true')
+    parser.add_argument('--minimap-visibility', choices=('hidden', 'hidden_if_sensorless'), help=argparse.SUPPRESS)
     parser.add_argument('--match-id')
     parser.add_argument('--watch-id')
     parser.add_argument('--test-source', choices=ISOLATED_TEST_SOURCES, help=argparse.SUPPRESS)
@@ -666,7 +735,7 @@ def main():
     parser.add_argument('--rehash', action='store_true')
     parser.add_argument('--headless', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--seconds', type=float, help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.weapon_loadout is not None:
         from player_profile import validated_weapon_loadout
         if args.spectate or args.prepare_only or args.check:
@@ -680,7 +749,7 @@ def main():
         raise ValueError('A champion finish requires a selected champion weapon library.')
     args.weapon_finishes = None
     if args.weapon_finish_match is not None:
-        execution = os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
+        execution = str(retail_join.artifacts / 'owner/execution.json') if retail_join is not None else os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
         if (args.prepare_only or args.check or not execution
                 or re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
                 or args.spectate and args.weapon_finish_match != args.match_id):
@@ -715,6 +784,8 @@ def main():
     startup = StartupTiming()
     if bool(args.prepared) != bool(args.prepared_sha256):
         raise ValueError('Prepared client requires its exact descriptor and digest.')
+    if args.menu_open and not args.prepare_only:
+        raise ValueError('Only a preparation can be told that the in-game menu is open.')
     if args.prepare_only and (args.prepared or args.endpoint or args.check):
         raise ValueError('File preparation cannot join a match.')
     if args.map_revision is not None and not args.prepare_only:
@@ -736,9 +807,26 @@ def main():
         raise ValueError('The lobby must provide both the selected map and content fingerprint.')
     if args.expected_content_hash is not None and not re.fullmatch('[0-9a-f]{64}',args.expected_content_hash):
         raise ValueError('Invalid expected map content fingerprint.')
-    from client_preparation import lock_stable_game
-    with (nullcontext() if args.check else lock_stable_game(ROOT, source, workspace)) as stable:
-        prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings)
+    from client_preparation import lock_stable_game, open_menu_game
+    # One kept game for the menu and for classic matches (#394). The menu holds its lock while its game runs
+    # from it, so a match prepared or joined from the menu only adds its maps to that running game. A menu that
+    # runs a folder of its own (stable is None there) leaves the kept game to the match, as before #394.
+    shared = getattr(retail_join, 'stable', None)
+    menu_open = args.menu_open or shared is not None
+    if args.menu_open:
+        try:
+            shared = open_menu_game(ROOT, source, workspace)
+        except (OSError, ValueError) as exc:
+            menu_fallback(exc)
+    with (nullcontext(shared) if args.check or menu_open else lock_stable_game(ROOT, source, workspace)) as stable:
+        return prepare_or_join(args, source, workspace, startup, stable, projectile_settings=projectile_settings,
+                               retail_join=retail_join, menu_open=menu_open)
+
+
+def menu_fallback(reason):
+    # The Starter copies this line into its own log (community_game).
+    print('CLIENT_MENU_FALLBACK|This match is prepared in a folder of its own, not inside the open menu\'s game: '
+          + ' '.join(str(reason).split()), flush=True)
 
 
 def apply_match_weapon_choices(template, args, game, resources):
@@ -789,7 +877,8 @@ def apply_match_weapon_choices(template, args, game, resources):
     return apply_weapon_loadout(template, loadout) if loadout else template
 
 
-def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings):
+def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None,
+                    menu_open=False):
     from client_preparation import CONTRACT, stage, consume
 
     if args.prepared:
@@ -798,7 +887,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         startup_progress('checking_prepared')
         with startup.phase('prepared-validation'):
             prepared=consume(ROOT,source,workspace,args.prepared,args.prepared_sha256,
-                             expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
+                             expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable,
+                             additive=menu_open)
         package=json.loads((ROOT/'package-manifest.json').read_text())
     else:
         startup_progress('verifying_package')
@@ -829,13 +919,25 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             return
         startup_progress('staging_game')
         with startup.phase('client-preparation'):
-            descriptor=stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
-                             custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=stable, minimap=minimap,
+            def staged(slot, additive):
+                return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
+                             custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
-                             sound_packs=installed_sound_packs(workspace, package))
+                             sound_packs=installed_sound_packs(workspace, package), additive=additive)
+            if menu_open and stable is not None:
+                # Anything unexpected while adding maps to the menu's running game must not cost the player the
+                # match: prepare a folder of its own, which the menu links the maps from, as before #394.
+                try:
+                    descriptor=staged(stable, True)
+                except Exception as exc:
+                    menu_fallback(exc)
+                    descriptor=staged(None, False)
+            else:
+                descriptor=staged(stable, False)  # the kept game, or a folder of its own when main() fell back
         if args.prepare_only:return
         prepared=consume(ROOT,source,workspace,descriptor['path'],descriptor['sha256'],
-                         expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable)
+                         expected_map=args.expected_map,expected_content_hash=args.expected_content_hash,stable=stable,
+                         additive=menu_open)
     verification=prepared['verification'];run=Path(prepared['run']);game=Path(prepared.get('stable_game', run/'game'))
     private_executable_sha256=prepared['private_executable_sha256']
     contract=package.get('startup_contract')
@@ -847,6 +949,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise ValueError('This client does not support the native spectator contract. Update the community client.')
     policy=json.loads((ROOT/'connection-policy.json').read_text(encoding='utf-8'))
     destination=validate_destination(args.endpoint,policy,test_source=args.test_source)
+    if retail_join is not None:
+        if not args.prepared or args.headless or args.test_source:
+            raise ValueError('The retail home requires a prepared Windows match.')
+        retail_join.mount_match(game, prepared['game_outputs'])
+        game = retail_join.game
     if not running_image('steam.exe'):
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
@@ -869,11 +976,12 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
                                             minimap=prepared.get('map_minimap'),
-                                            sound_packs=prepared.get('sound_packs'))
+                                            sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility)
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
-    with ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
-                        diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
-                        bootstrap_map=selected_bootstrap) as player_profile, ExitStack() as resources:
+    with (nullcontext(retail_join) if retail_join is not None else
+          ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
+                         diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
+                         bootstrap_map=selected_bootstrap)) as player_profile, ExitStack() as resources:
         template = apply_match_weapon_choices(template, args, game, resources)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)
@@ -899,9 +1007,19 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if not water_runtime.is_file():
                 raise ValueError('The Damnation water runtime is incomplete. Update the community client.')
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
+        if '@@LIFT_ZONES@@' in template:
+            # TA conduits (T3BackEndServer#376). A package without the shared module plays without them.
+            lift_runtime = ROOT / 'runtime-fixes/lift_zones.lua'
+            template = template.replace('@@LIFT_ZONES@@', json.dumps(lift_runtime.as_posix(), ensure_ascii=False)
+                                        if lift_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        server_label = getattr(args, 'match_server_label', None)
+        if (not args.headless and isinstance(server_label, str) and server_label.strip()
+                and len(server_label) <= 160 and server_label.isprintable()):
+            label_literal = json.dumps(server_label.strip(), ensure_ascii=False)
+            template = template.replace('local matchServerLabel=nil\n', f'local matchServerLabel={label_literal}\n', 1)
         if args.show_flag_indicators:
-            default_size = 'local markerScale=0.25\n'
+            default_size = 'local markerScale=1.0\n'
             size = (args.flag_marker_size or load_flag_marker_size()) / 4
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
         if args.no_boundary_warning:
@@ -929,10 +1047,16 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                     soundtrack = f'{{directory={session},routes={{{keys}}}}}'
             template = template.replace('@@MAP_SOUNDTRACK@@', soundtrack)
         weather_module = weather_runtime_path(ROOT, run, package)
-        for key, value in dict(EXPECTED=engine_command_line(argv[2:]), OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
+        if retail_join is not None:
+            template = (template.replace('local joined=false', 'local joined=true', 1)
+                        .replace('local externalTravel=false', 'local externalTravel=true', 1))
+        expected = retail_join.expected if retail_join is not None else engine_command_line(argv[2:])
+        for key, value in dict(EXPECTED=expected, OUTPUT=(run / 'events.txt').as_posix(), DESTINATION=destination, FLAG_MARKERS=(ROOT / 'lua/flag_markers.lua').as_posix(), FLAG_PROJECTION=(ROOT / 'lua/flag_projection.lua').as_posix(), JETPACK_INPUT=(ROOT / 'lua/jetpack_input.lua').as_posix(), GEOMETRY=(ROOT/'lua/geometry_runtime.lua').as_posix(), LEVEL_SETTINGS=(ROOT/'lua/level_settings.lua').as_posix(), MAP_DEFINITIONS=map_definitions.as_posix(), SNOWBLIND_WEATHER=weather_module.as_posix(), SPECTATOR_ROLE='spectator' if args.spectate else 'player', SPECTATOR_RUNTIME=(ROOT/'lua/spectator_client.lua').as_posix(), SPECTATOR_MATERIAL_RUNTIME=(ROOT/'lua/spectator_materials.lua').as_posix(), MATCH_LEASE=args.match_id or '', WATCH_ID=args.watch_id or '').items():
             template = template.replace('@@' + key + '@@', json.dumps(value, ensure_ascii=False))
         if '@@' in template:
             raise RuntimeError('Incomplete client runtime template.')
+        if retail_join is not None:
+            return retail_join.travel(destination, template, run, spectate=args.spectate)
         write_launcher_script(binary, template)
         save(run / 'session.json', dict(build=package['build_id'], capability='join-only',
                                        role='spectator' if args.spectate else 'player', match_id=args.match_id, watch_id=args.watch_id,

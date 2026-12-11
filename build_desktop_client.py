@@ -153,9 +153,10 @@ def main():
         dest = OUTPUT.joinpath(*PurePosixPath(name).parts)
         dest.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(source,dest)
-    for name in ('server_access.py','server_access_contract.py','desktop_launcher.py','boundary_controls.py','community_transport.py','community_game.py','map_catalog.py','compare_map_packages.py','community_maps.py','steam_identity.py','player_names.py','runtime_health.py','startup_progress.py','community_starter.pyw','verified_file_cache.py','startup_timing.py','startup_paths.py','bulk_asset_cache.py','client_preparation.py','client_bootstrap.py','bulk_verification_receipts.py','map_sync.py','map_sync_contract.py',
+    for name in ('server_access.py','server_access_contract.py','desktop_launcher.py','boundary_controls.py','community_transport.py','community_game.py','map_catalog.py','compare_map_packages.py','community_maps.py','steam_identity.py','player_names.py','runtime_health.py','startup_progress.py','community_starter.pyw','verified_file_cache.py','startup_timing.py','startup_paths.py','bulk_asset_cache.py','client_preparation.py','client_bootstrap.py','bulk_verification_receipts.py','map_sync.py','map_sync_contract.py','store_transfer.py','store_transfer.py',
                  # Version awareness and the server group (T3BackEndServer#190, #205):
-                 'release_contract.py','code_sets.py','release_installs.py','release_channel.py','sound_packs.py','player_identity.py','server_group.py'):
+                 'release_contract.py','code_sets.py','release_installs.py','release_channel.py','sound_packs.py','player_identity.py','server_group.py','store_address.py',
+                 'map_info.py','map_details.py','CREDITS.md'):  # map credits (#273)
         shutil.copyfile(ROOT/name,OUTPUT/name)
     for name in ('starter_tls.py', 'third_party/certifi/ca-bundle.crt', 'third_party/certifi/LICENSE'):
         target = OUTPUT / name
@@ -172,6 +173,7 @@ def main():
     projectile_runtime = OUTPUT/'runtime-fixes/projectile_inheritance.lua'
     projectile_runtime.parent.mkdir(exist_ok=True)
     shutil.copyfile(ROOT/'runtime-fixes/projectile_inheritance.lua', projectile_runtime)
+    shutil.copyfile(ROOT/'runtime-fixes/lift_zones.lua', OUTPUT/'runtime-fixes/lift_zones.lua')
     shutil.copyfile(ROOT/'map_soundtracks.py', OUTPUT/'map_soundtracks.py')
     copy_spectator_runtime(manifest, OUTPUT)
     shutil.copyfile(ROOT/'player_profile.py', OUTPUT/'player_profile.py')

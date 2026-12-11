@@ -22,8 +22,9 @@ CLIENT_MANIFEST = 'linux-client-manifest.json'
 ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Linux.run', 'test': 'Phoenix-Rising-Starter-Linux-Dev.run'}
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 LINUX_MODULES = ('linux_launcher.py', 'linux_bootstrap.pyw', 'ubuntu_startup.py',
-                 'ubuntu_starter.py', 'ubuntu_join_worker.py', 'linux_release.py',
-                 'desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py')
+                 'ubuntu_starter.py', 'ubuntu_join_worker.py', 'ubuntu_menu.py', 'linux_release.py',
+                 'desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py',
+                 'store_address.py')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
@@ -215,6 +216,7 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
     verified(windows, windows_sha256)
     verified(runtime_path, runtime_sha256)
     payload, manifest, release = source_package(windows, source_sha)
+    payload = {name: data for name, data in payload.items() if not name.startswith(('Menu/', 'local-host/'))}
     tag = release['client']
     runtime = runtime_path.read_bytes()
     # Keep the Linux updater and the shared launcher modules it calls at the same revision.
@@ -238,7 +240,20 @@ def build(windows, windows_sha256, runtime_path, runtime_sha256, source_sha, out
         'into Properties > General > Launch Options, including %command%. Return to Starter to join.\n\n'
         'Stable lists production servers. Beta lists test servers. Use Settings to switch channels '
         'once a verified Linux release is available. Keep the same Steam launch option. '
-        'Community maps download when needed.\n').encode()
+        'Community maps download when needed.\n\n'
+        'A release that carries the in-game menu opens in it once the launch option from Steam Setup is saved in '
+        'Steam. Steam starts TRIBES 3 for the menu, so keep Steam signed in. If the menu '
+        'cannot open, this launcher opens instead and says why. To keep this launcher, start with '
+        'PHOENIX_STARTER_CLASSIC=1.\n\n'
+        'In the in-game menu the game keeps keyboard focus while you click in the panels; click a text '
+        'field to type in it. If your desktop says the game is not responding, choose Wait: the menu '
+        'comes back by itself. It happens most while you share or record your screen. On GNOME you can '
+        'raise the limit with: gsettings set org.gnome.mutter check-alive-timeout 60000\n\n'
+        'Three switches go in front of the Steam launch option, for comparing: PHOENIX_PANEL_ACTIVATES=1 '
+        'lets a click give the panels focus, as on Windows. PHOENIX_MENU_BORDERLESS=1 runs the menu in '
+        'a borderless window the size of the screen (not yet tried in game). PHOENIX_MENU_OWN_FOLDER=1 '
+        'gives the menu a game folder of its own on every start, as before 2026.12.11; use it if matches '
+        'will not start from the menu.\n').encode()
     manifest.update(platform=PLATFORM, build_id=f'Phoenix-Rising-Starter-Linux-{tag}',
                     qualification='linux-installer-candidate')
     for key in list(manifest):

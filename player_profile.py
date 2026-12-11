@@ -37,6 +37,7 @@ RETAIL_INPUT_SECTION = '/Script/Valhalla.ValPlayerInput'
 RETAIL_INPUT_KEYS = {'customactionkeymappings', 'savedsettingsconfig'}
 RETAIL_PROMPT_FILE = 'retail-import-prompt.json'
 FLAG_MARKER_SIZE_FILE = 'flag-marker-size.json'
+DEFAULT_FLAG_MARKER_SIZE = 4
 
 # The signed builder embeds the remaining Starter skin artwork here.
 STARTER_SKIN_ART = {}
@@ -453,8 +454,8 @@ def load_flag_marker_size():
     try:
         size = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
     except (OSError, ValueError):
-        return 1
-    return size if type(size) is int and 1 <= size <= 4 else 1
+        return DEFAULT_FLAG_MARKER_SIZE
+    return size if type(size) is int and 1 <= size <= 4 else DEFAULT_FLAG_MARKER_SIZE
 
 
 def save_flag_marker_size(size):
@@ -554,6 +555,31 @@ def update_bootstrap(profile, control, mode, *, map_name='/Game/Maps/Active/Dryd
             if _read(path, INI_LIMIT) != raw:
                 raise ProfileError('Engine preferences changed during bootstrap merge; original retained.')
         _atomic(path, updated)
+
+
+def retail_slate_override(profile):
+    """Apply the UE 5.3 widget workaround while the caller owns the profile lease."""
+    path = _child(profile, 'Saved/Config/Windows/Engine.ini')
+    original = _read(path, INI_LIMIT)
+    text, _ = _ini(original)
+    newline = '\r\n' if '\r\n' in text else '\n'
+    separator = '' if not text or text.endswith(('\r', '\n')) else newline
+    override = newline.join(('[SystemSettings]', 'Slate.EnableGlobalInvalidation=0', ''))
+    updated = _encode_ini(text + separator + override, original)
+    _atomic(path, updated)
+
+    def restore():
+        raw = _read(path, INI_LIMIT)
+        if raw == updated:
+            _atomic(path, original)
+            return
+        # Keep settings written by the game while it was running.
+        current, _ = _ini(raw)
+        start = current.rfind(override)
+        if start != -1:
+            _atomic(path, _encode_ini(current[:start] + current[start + len(override):], raw))
+
+    return restore
 
 
 def _json(path, limit):

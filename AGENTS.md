@@ -20,8 +20,12 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
 
 How it is enforced:
-- **T3FrontEndClient and Tribes3MapTool** (public): GitHub rulesets with no bypass. "Protect main and production" requires a pull request with one code-owner approval from `T3-Mod-Admins` by someone other than the last pusher. "Protect test" requires a pull request with no approval.
-- **T3BackEndServer, T3DevKit and T3ServerGroup** (private on the free plan, where GitHub cannot enforce rulesets): `tools/agent_commit_guard.py` blocks agent commits on, and pushes to, the three shared branches. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
+- **All five repositories:** GitHub rulesets with no bypass. The private three have them too since Dec 7, when the organization moved to a paid GitHub plan.
+  - "Protect main and production" requires a pull request with one approval from `T3-Mod-Admins` by someone other than the last pusher. In T3DevKit it requires a pull request with no approval, because an admin may approve and merge their own there (GitHub never lets an author approve their own pull request).
+  - "Protect test" requires a pull request with no approval.
+  - "Keep every branch" and "Keep developer branches" block branch deletion.
+  - If GitHub rejects a push, merge or deletion, stop and report it. Never use an admin override or change a ruleset to get past one.
+- **T3BackEndServer, T3DevKit and T3ServerGroup** also run `tools/agent_commit_guard.py`, which blocks agent commits on, and pushes to, the three shared branches before they reach GitHub. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
 - **Everyone else**, including people and agents in tools without hooks (Codex, Copilot), follows the same rules by instruction.
 
 ## Rollout
@@ -66,8 +70,8 @@ The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch 
 2. **Work on your developer branch.** Don't create issue, feature, chore or maintenance branches, and don't stack PRs. A developer branch carries one review scope at a time. Before reusing it, check that its previous PR reached `test`, then fast-forward or merge current `test` into it.
 3. **Never delete a branch.** Don't use `git push --delete` or `-d`, `git push <remote> :<branch>`, `gh pr merge --delete-branch` or `-d`, a GitHub API ref delete, or the web UI's delete button.
    - **Merged PRs:** GitHub's "Automatically delete head branches" is off in all five repositories.
-   - **Public repositories:** T3FrontEndClient and Tribes3MapTool have a "Keep every branch" ruleset (no deletion, no bypass).
-   - **Private repositories:** in T3BackEndServer, T3DevKit and T3ServerGroup, `tools/agent_commit_guard.py` blocks those commands for agents. People follow the rule by hand.
+   - **All five repositories:** a "Keep every branch" ruleset (no deletion, no bypass).
+   - **T3BackEndServer, T3DevKit and T3ServerGroup:** `tools/agent_commit_guard.py` also blocks those commands for agents before they reach GitHub.
 4. **Any other branch is an accident to account for, not to remove.** Report it on T3BackEndServer#177 or the related issue with:
    - its name and latest tip;
    - its author;
@@ -156,6 +160,7 @@ Steps for any agent before committing:
 3. **Name the milestone in every commit** with a `Milestone: M6` trailer (`Milestone: M6, M8` for several, `Milestone: none` for work outside every milestone, such as a typo fix). The commit-msg hook rejects commits without it. Work on your `dev/<github-login>` branch and put `Refs: #N` in each commit for the issue when one applies.
 4. **Update the issues too, when there are any.** The milestone file's issue line and the issue itself are updated together, and every open issue belongs to exactly one milestone. Run `python tools/project_milestones.py audit` to find open issues in no milestone and ticks that disagree with GitHub.
 5. **New work, new milestone.** When work fits no milestone, add `project/milestones/M<next>-short-name.md` in the same shape and a row to the table in `project/README.md`, and say so to the user. If the backend has the same kind of work, use its milestone ID instead.
+6. **Mirror it to GitHub.** The files are the source of truth; GitHub shows the same plan as [milestones](https://github.com/Tribes3-Modded/T3FrontEndClient/milestones) (one per file, `M8 - Title`). After every change to a milestone file (new issue, tick, status, new milestone), run `python tools/project_milestones.py sync-github` so each GitHub milestone and each listed issue's milestone match. It is safe to rerun, and `--dry-run` shows what it would do. The client has no Project board of its own; `--project "<title>"` also adds the listed issues to a named board. If you cannot run it (no `gh`, no access), say so to the user so someone else does.
 
 **Merging milestone files.** `python tools/install_git_hooks.py` registers a merge driver (`tools/merge_milestone_file.py`, selected in `.gitattributes`) that keeps both sides' log lines in date order, the later `Updated` date and one line per issue. A real disagreement, such as two different `Status` values, stays a conflict for a person to decide. GitHub's web conflict editor does not run the driver, so resolve milestone conflicts in a local checkout. Never pick one side's progress log.
 

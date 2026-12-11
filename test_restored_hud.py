@@ -211,7 +211,7 @@ class FlagHudTest(unittest.TestCase):
     def run_lua(self, checks):
         source = SOURCE.read_text(encoding='utf-8')
         start = source.index('local function flag_hud_holder')
-        end = source.index('local function flag_marker_projection', start)
+        end = source.index('local function enabled_flag_markers', start)
         block = source[start:end].replace('local ctfFlagHud=', 'local hud=', 1)
         self.assertTrue(LuaRuntime().execute(FIXTURE + block + checks))
 

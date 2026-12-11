@@ -5,8 +5,9 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE/'src'), str(HERE.parents[1])]
@@ -71,6 +72,23 @@ class LocalPlayClientTest(unittest.TestCase):
             with self.assertRaisesRegex(CommunityError, 'remote host is unavailable'):
                 OfflineLobby().capabilities()
             network.assert_not_called()
+
+    def test_local_start_retries_while_the_windows_status_file_is_replaced(self):
+        session = LocalHostSession(self.base, self.base, self.base/'workspace')
+        finish = threading.Event()
+        with (patch.object(LocalHostSession, 'available', new_callable=PropertyMock, return_value=True),
+              patch.object(session, 'verify_runtime', return_value=(set(), [])),
+              patch('owned_native_session.run_owned_job', side_effect=lambda *args, **kwargs: finish.wait(4)),
+              patch('direct_client.read_json', side_effect=[FileNotFoundError(), PermissionError(), {'status': 'ready'}]),
+              patch('direct_client.LocalDirectClient') as connection):
+            try:
+                client, caps = session.start()
+                self.assertIs(client, connection.return_value)
+                self.assertIs(caps, client.capabilities.return_value)
+            finally:
+                finish.set()
+                if session.thread is not None:
+                    session.thread.join(5)
 
     def test_local_join_uses_the_direct_game_control_folder(self):
         # The client only accepts game Jobs under desktop-control or direct-desktop-control;

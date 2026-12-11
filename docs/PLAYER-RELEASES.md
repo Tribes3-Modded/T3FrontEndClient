@@ -22,6 +22,12 @@ The r5 ZIP was built before these repositories were created. Its embedded `RELEA
 
 Later releases should record the exact source commits used to build their packages. Update shared runtime/catalog files and both repositories' shared-contracts.json together. Verify all selected map hashes against the target server again for each release. Keep download links pinned to a verified release rather than an unverified development branch.
 
+## Install maps and sound packs from a ZIP
+
+Connect to the server you plan to play on, then choose **Settings → Install maps and sound packs from ZIP**. Keep the ZIP intact. Starter checks maps against the connected server's manifests and sound packs against the current channel's Store manifests. It saves the verified files in the usual caches and refreshes the Maps page. Use **Maps → Download selected** to get a map version missing from the ZIP. Sound packs missing from the ZIP still download normally when a map requests them.
+
+The picker accepts existing host exports with `map-catalog.json` and hash-named `map-downloads/<sha256>.asset` entries. A combined ZIP also includes `sound-pack-catalog.json`, for example `{"format":1,"soundpacks":{"T2-ENV":"2026.12.11.001"}}`. Put each pack file, including `pack.json`, in the same hash-named directory. The archive catalog only names the offered pack versions. The Store index and its pinned manifests supply the expected file hashes. Locally installed versions are retained when a different release is offered.
+
 ## Building a current complete release
 
 `tools/build_player_release.py` takes an externally retained base archive and its exact SHA256, a fresh verified server catalog, the paired backend checkout, and a fresh output directory outside the source checkout. It retains cooked content, map-fingerprint runtime and bundled binary bytes from the verified base. Canonical client source overlays and updated instructions are inventoried; `SOURCE-INFO.json` records their hashes and exact source commits. Both selected checkouts must be clean and committed before building, and remain unchanged during the build.

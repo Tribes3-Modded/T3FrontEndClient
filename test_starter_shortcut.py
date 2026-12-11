@@ -1,5 +1,8 @@
-"""The desktop shortcut offer: once per release-built install, a Windows .lnk with the v3 icon (#166)."""
+"""The desktop shortcut offer: once per release-built install, Windows .lnk files with the v3 icon (#166).
+
+A base Starter that understands --channel gets two: Stable and Test (#154)."""
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +45,31 @@ class StarterShortcut(unittest.TestCase):
         (self.root / 'RELEASE.json').unlink()
         self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
 
+    @unittest.skipUnless(os.name == 'nt', 'Explorer folder icons are Windows-only')
+    def test_install_folder_icon_is_relative_and_idempotent(self):
+        (self.root / sc.FOLDER_ICON).write_bytes(b'folder icon')
+        self.assertTrue(sc.apply_install_folder_icon(self.root))
+        ini = self.root / 'desktop.ini'
+        contents = ini.read_text(encoding='utf-16')
+        self.assertIn('IconResource=branding\\icons\\phoenix_rising_folder_v3.ico,0', contents)
+        ini_attrs = ini.stat().st_file_attributes
+        self.assertTrue(ini_attrs & stat.FILE_ATTRIBUTE_HIDDEN)
+        self.assertTrue(ini_attrs & stat.FILE_ATTRIBUTE_SYSTEM)
+        self.assertTrue(self.root.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        last_write = ini.stat().st_mtime_ns
+        self.assertTrue(sc.apply_install_folder_icon(self.root))
+        self.assertEqual(ini.stat().st_mtime_ns, last_write)
+        self.assertFalse((self.root.parent / 'desktop.ini').exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Explorer folder icons are Windows-only')
+    def test_install_folder_icon_preserves_player_configuration(self):
+        (self.root / sc.FOLDER_ICON).write_bytes(b'folder icon')
+        ini = self.root / 'desktop.ini'
+        ini.write_bytes(b'user customization')
+        self.assertFalse(sc.apply_install_folder_icon(self.root))
+        self.assertEqual(ini.read_bytes(), b'user customization')
+        self.assertFalse(self.root.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+
     def test_shortcut_starts_this_installs_python_with_the_v3_icon(self):
         calls = []
 
@@ -62,6 +90,89 @@ class StarterShortcut(unittest.TestCase):
     def test_a_failed_shortcut_is_reported(self):
         with self.assertRaises(OSError):
             sc.create(self.root, self.desktop, run=lambda *a, **k: mock.Mock(returncode=1, stderr='denied'))
+
+
+class StableAndTestShortcuts(StarterShortcut):
+    """One install, two shortcuts: "Phoenix Rising" on Stable and "Phoenix Rising (Test)" on Beta."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / sc.ENTRY).write_text('from release_channel import channel_argument, prefer\n', encoding='utf-8')
+
+    def run_powershell(self, calls):
+        def run(args, env, **kw):
+            calls.append(env)
+            Path(env['T3_LINK']).write_bytes(b'lnk')
+            return mock.Mock(returncode=0, stderr='')
+        return run
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Start menu shortcuts')
+    def test_start_menu_shortcuts_use_the_base_install_and_approved_icon(self):
+        runtime = self.root.parent / 'releases' / 'test-v2026.11.30.006'
+        runtime.mkdir(parents=True)
+        (runtime / 'RELEASE.json').write_bytes(release_file('test', '2026.11.30.006'))
+        programs = self.desktop.parent / 'Redirected Programs'
+        calls = []
+        links = sc.create_start_menu_shortcuts(runtime, programs=programs, run=self.run_powershell(calls))
+        self.assertEqual(links, [programs / 'Phoenix Rising' / sc.SHORTCUTS[channel]
+                                 for channel in ('stable', 'test')])
+        self.assertEqual([env['T3_ARGUMENTS'] for env in calls],
+                         [f'-B "{self.root / sc.ENTRY}" --channel {channel}' for channel in ('stable', 'test')])
+        self.assertEqual({env['T3_ICON'] for env in calls}, {str(self.root / sc.ICON)})
+        self.assertEqual(list(self.desktop.iterdir()), [])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Start menu shortcuts')
+    def test_start_menu_reports_a_shell_timeout_for_retry(self):
+        programs = self.desktop.parent / 'Programs'
+        timed_out = mock.Mock(side_effect=sc.subprocess.TimeoutExpired('powershell', 30))
+        with self.assertRaisesRegex(OSError, 'did not finish creating the Start menu shortcuts'):
+            sc.create_start_menu_shortcuts(self.root, programs=programs, run=timed_out)
+
+    def test_both_shortcuts_start_the_base_install_on_their_own_channel(self):
+        calls = []
+        links = sc.create_all(self.root, self.desktop, run=self.run_powershell(calls))
+        self.assertEqual(links, [self.desktop / 'Phoenix Rising.lnk', self.desktop / 'Phoenix Rising (Test).lnk'])
+        entry = self.root / 'clan_wars_windows.pyw'
+        self.assertEqual([env['T3_ARGUMENTS'] for env in calls],
+                         [f'-B "{entry}" --channel stable', f'-B "{entry}" --channel test'])
+        self.assertEqual({env['T3_TARGET'] for env in calls}, {str(self.root / 'python' / 'pythonw.exe')})
+        self.assertEqual({env['T3_ICON'] for env in calls}, {str(self.root / sc.ICON)})
+        self.assertIn('test servers', calls[1]['T3_DESCRIPTION'])
+
+    def test_a_release_makes_shortcuts_that_point_at_the_base_install(self):
+        copy = self.root.parent / 'releases' / 'test-v2026.12.04.011'
+        copy.mkdir(parents=True)
+        (copy / 'RELEASE.json').write_bytes(release_file('test', '2026.12.04.011'))
+        (copy / sc.ENTRY).write_text('', encoding='utf-8')
+        calls = []
+        sc.create_all(copy, self.desktop, run=self.run_powershell(calls))
+        self.assertTrue(all(env['T3_FOLDER'] == str(self.root) for env in calls))
+
+    @mock.patch.object(sc.os, 'name', 'nt')
+    def test_offered_while_either_shortcut_is_missing_and_once_per_install(self):
+        (self.desktop / sc.NAME).write_bytes(b'lnk')  # the single shortcut from before
+        self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
+        (self.desktop / sc.SHORTCUTS['test']).write_bytes(b'lnk')
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+        (self.desktop / sc.SHORTCUTS['test']).unlink()
+        sc.remember(self.root, self.profile, False)
+        self.assertFalse(sc.should_offer(self.root, self.profile, self.desktop))
+
+    @mock.patch.object(sc.os, 'name', 'nt')
+    def test_an_earlier_no_to_the_single_shortcut_still_gets_the_pair_offered_once(self):
+        (self.root / sc.ENTRY).write_text('', encoding='utf-8')  # an older base: one shortcut
+        sc.remember(self.root, self.profile, False)
+        self.assertEqual(sc.channels(self.root), (None,))
+        (self.root / sc.ENTRY).write_text('channel_argument', encoding='utf-8')
+        self.assertEqual(sc.channels(self.root), ('stable', 'test'))
+        self.assertTrue(sc.should_offer(self.root, self.profile, self.desktop))
+
+    def test_not_offered_for_older_packages_release_copies_or_an_existing_shortcut(self):
+        pass  # replaced above: a base that understands --channel is offered from its releases too
+
+    def test_an_invalid_channel_is_refused(self):
+        with self.assertRaises(ValueError):
+            sc.create(self.root, self.desktop, channel='beta', run=self.run_powershell([]))
 
 
 if __name__ == '__main__':

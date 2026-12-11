@@ -1,25 +1,37 @@
 {
   "format": 1,
-  "paired_repository": "T24085/T3BackEndServer",
+  "paired_repository": "Tribes3-Modded/T3BackEndServer",
   "files": {
-    "community_maps.py": "08eabd7d6af3d49383d6529ef7d741d71043b50dcbb3a77b0614f55214a4af6d",
+    "community_maps.py": "9d5fd5187f6f2e75b3e4380f17a31a29b7a2faad8bb0cdfa5e0f3eadeb28b9ce",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
-    "community_transport.py": "fb49eb04bb405e79ba9435406d2eaf6cf14c7b86371617de04c4a2b67b1a7d6f",
-    "compare_map_packages.py": "6c484cd9e26e680dd3f3adb5bc079386e3c82f38126237cf04177445603addfa",
-    "map_catalog.py": "e3d5544be8ee18d23a87e8b128a699f64fa928fd7f3dee1b2d56a86e01bd97f1",
+    "community_transport.py": "63384e9740599104c5becafda4db36c59358fa0c9fa36c7e4ce0d4220bf360c7",
+    "compare_map_packages.py": "b518d085f3515ffe32320bee5fb4c524e5c2f7acee185fe24e04f6970044c620",
+    "map_catalog.py": "6e38203be5f274dcbbd75cd8a939cdf4d323f3066d6745a3bf8b55b15280c464",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",
     "runtime_health.py": "ed278ba3c83a562d741e460cbc17aa272f65336bf6331bf7a817e37f4c01b3ef",
-    "verified_file_cache.py": "6161be82a4f5552d05d228b113c51e03019dbda258a3505c64424c93cb433e8f",
+    "verified_file_cache.py": "a8cef235519773f38666b505a999aabfcdccb35a8fcb81c659aadb190b66d2d0",
     "bulk_verification_receipts.py": "5cc957b393b036755527352abb42a0479184673ea888070d2aee30ebbf514be2",
     "dynamic_destination.py": "e3a94c755b1f3b6d9650752714c37e70874443a606533e670b1095c90cc58cba",
-    "experimental/direct-hosting/src/direct_network.py": "b97ed3238ae3f661fd3c172d0f4b3500872b2f117d4e55990b5d409ce253a934",
+    "experimental/direct-hosting/src/direct_network.py": "edbf590c2bfcf5291394056092c5da6766f4878af5d9835e02aa1313d889f79e",
     "tools/apply_lobby_recovery_update.py": "7b1acd94cc25c80948b66789befc289df3ff880c69dcb7abfcdcb08b1fe76068",
     "server_access_contract.py": "62155a3c7e5d8a314c4e7928e0ddee92cb0d6417d72253d305dd996deec84e1a",
-    "map_sync_contract.py": "e8c1f83c6301b76799efc4fbaffa139675ae87a7a1c56d209f0c827975df6c11",
+    "map_sync_contract.py": "f0cda1baa7e5fc3eb50e7fbba4c6be0998cff02450bb273d50e56846b9281424",
     "direct_update_contract.py": "aae5eab1484756bc80a2e3e90bcbdd43f80f5fdf121e9a9fb80b45f282e4acbc",
-    "release_contract.py": "aa7c8617160e00091ade46563508d17b95c9259e42b35c1837328b931459cab4",
+    "release_contract.py": "cb47cfdb59df45511b63840d80bf773f0a0a4c2ab78af01032f3597e62eaa4a9",
     "player_identity.py": "3afca42a3155023caf03964af817d12aae95b9745fcbf1bf6d68b9814b4178d5",
     "server_group.py": "e5c87cde9d8333d54410385bb037790498921976a249d6a24cc55c3f979a44a6",
-    "servers/server-group.json": "ad653965d27aa9f3a3cf8d82d118c744c9e68c143f84d557e669d2f9e9a5e003"
+    "servers/server-group.json": "d0c4419030067ab620f279475ea4860c3b91d75aadccd785cc1dde49adb6d236",
+    "runtime-fixes/lift_zones.lua": "c5dbe53b143a485224e017a485e4aa51db3cbac22427a6267fa4b3a8e99d9fad",
+    "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
+    "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746"
+  },
+  "map_runtime": {
+    "lua/community_maps.lua": "55d953edf12b169aa54350dd88bc383abd73339b7803390e0ae863a40837825b",
+    "lua/flag_markers.lua": "38b30a081d95246f69212179ad7caa9536856dcb2851832821970d7b258a6d0c",
+    "lua/flag_projection.lua": "5320a23dcfd989f00fbeadec4b12025a6da8cb7ca550ab0ccd3d7f5f252e72c4",
+    "lua/geometry_runtime.lua": "6423ac9babe6f122f44e49c82a917cc7ec68267e4c765fe73f4f404abeb1be89",
+    "lua/jetpack_input.lua": "b486d30c14e71afed59a3395602ea524077b612afa9921f45fcc60352dc0c701",
+    "lua/level_settings.lua": "f929269f8d74b822f83cb9c8938b43ca03fc7a82250660b9fa1a60ed89fda766",
+    "lua/snowblind_weather.lua": "1e65d160c201fc7ff26b56266ab2c13b5741a5dd277d4d15e7959126004df217"
   }
 }

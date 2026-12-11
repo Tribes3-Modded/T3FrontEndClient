@@ -18,6 +18,7 @@ with redirects limited to GitHub's own hosts. It pins the content store address,
 and SHA-256, and every downloaded file is checked against it, so files from the store are only ever trusted
 through hashes that came from GitHub.
 """
+import gzip
 import hashlib
 import json
 import os
@@ -25,11 +26,14 @@ import re
 import shutil
 import ssl
 import subprocess
+import threading
 import time
 import urllib.parse
 import uuid
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import URLError
+from zlib import error as DeflateError
 
 from release_contract import CHANNELS, RELEASE_FILE, parse_tag, read_release_file
 
@@ -41,6 +45,8 @@ INSTALL_CHANNEL = 'windows-install-v1'
 MAX_RECORD = 16384
 MAX_MANIFEST = 16 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
+DOWNLOAD_WORKERS = 6  # release files fetched at once (T3BackEndServer#277)
+PARALLEL_MAX_FILE = 64 * 1024 * 1024  # larger files are fetched one at a time: each is held in memory
 MAX_FILES = 50000
 MAX_LIFETIME = 3650 * 86400
 RESERVE_BYTES = 1024 ** 3
@@ -303,14 +309,7 @@ def install_into(top, tag, *, fetch_record, fetch, reserve_bytes=RESERVE_BYTES, 
     need = sum(missing.values())
     if shutil.disk_usage(top).free < need + reserve_bytes:
         raise InstallError(f'Not enough disk space for {tag}: {need >> 20} MiB needed.')
-    for done, (sha, size) in enumerate(missing.items(), 1):
-        # The record's store address includes any key prefix, so files are always at <store>/files/<sha>.
-        data = fetch(f'{base}/files/{sha}', size)
-        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
-            raise InstallError(f'A {tag} file failed its hash check.')
-        store_object(objects, sha, data)
-        if progress is not None:
-            progress(done, len(missing))
+    _fetch_objects(missing, base, objects, tag, fetch, progress)
     if existing:
         release_row = next((row for row in needed if row['path'] == RELEASE_FILE), None)
         release_file = objects / release_row['sha256'] if release_row else target / RELEASE_FILE
@@ -408,7 +407,7 @@ def base_folder(root):
 AGENT = 'T3-Community-Starter/releases'  # r2.dev refuses Python's default User-Agent
 
 
-def _get(url, limit, *, github):
+def _get(url, limit, *, github, accept_gzip=False):
     import urllib.request
     from starter_update import GitHubRedirect
 
@@ -418,9 +417,18 @@ def _get(url, limit, *, github):
 
     from starter_tls import StarterHTTPSHandler
     opener = urllib.request.build_opener(GitHubRedirect() if github else NoRedirect(), StarterHTTPSHandler())
+    headers = {'User-Agent': AGENT}
+    if accept_gzip:
+        headers['Accept-Encoding'] = 'gzip'
     try:
-        with opener.open(urllib.request.Request(url, headers={'User-Agent': AGENT}), timeout=60) as response:
-            data = response.read(limit + 1)
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as response:
+            if accept_gzip and response.headers.get('Content-Encoding', '').lower() == 'gzip':
+                with gzip.GzipFile(fileobj=response) as decoded:
+                    data = decoded.read(limit + 1)
+            else:
+                data = response.read(limit + 1)
+    except (IncompleteRead, EOFError, gzip.BadGzipFile, DeflateError) as exc:
+        raise OSError('The release download ended with an incomplete or invalid response.') from exc
     except OSError as exc:
         message = certificate_failure_message(exc)
         if message is not None:
@@ -438,8 +446,50 @@ def github_record(tag):
     return _get(url, MAX_RECORD, github=True)
 
 
+def _fetch_objects(missing, base, objects, tag, fetch, progress):
+    """Fetch and store every missing object, DOWNLOAD_WORKERS at a time for files up to PARALLEL_MAX_FILE; larger
+    files follow one at a time, since each is held in memory while it is checked (T3BackEndServer#277)."""
+    from concurrent.futures import ThreadPoolExecutor
+    lock, done = threading.Lock(), [0]
+
+    def one(sha, size):
+        # The record's store address includes any key prefix, so files are always at <store>/files/<sha>.
+        data = fetch(f'{base}/files/{sha}', size)
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+            raise InstallError(f'A {tag} file failed its hash check.')
+        store_object(objects, sha, data)
+        with lock:
+            done[0] += 1
+            count = done[0]
+        if progress is not None:
+            progress(count, len(missing))
+
+    small = [(sha, size) for sha, size in missing.items() if size <= PARALLEL_MAX_FILE]
+    if small:
+        with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, len(small)), thread_name_prefix='release') as pool:
+            futures = [pool.submit(one, sha, size) for sha, size in small]
+            try:
+                for future in futures:
+                    future.result()
+            except BaseException:
+                for future in futures:
+                    future.cancel()  # files not started yet are skipped; the ones running finish or fail
+                raise
+    for sha, size in missing.items():
+        if size > PARALLEL_MAX_FILE:
+            one(sha, size)
+
+
 def store_fetch(url, limit):
-    return _get(url, limit, github=False)
+    """Read the store through its cached custom domain, then r2.dev if that fails (T3BackEndServer#277)."""
+    from store_address import candidates
+    addresses = candidates(url)
+    for address in addresses[:-1]:
+        try:
+            return _get(address, limit, github=False)
+        except (OSError, InstallError):
+            pass
+    return _get(addresses[-1], limit, github=False)
 
 
 STABLE = 'stable'
@@ -453,7 +503,12 @@ def record_tag(raw):
 
 
 def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetch, progress=None):
-    """Install (only what is missing) and select the release a server needs; return the folder to start."""
+    """Install (only what is missing) and select the release a server needs; return the folder to start.
+
+    During a shortcut's launch-only channel nothing is selected: the folder starts directly, and a launch
+    without the shortcut still opens the saved release."""
+    from release_channel import launch_channel
+    keep = launch_channel() is not None
     base = base_folder(root)
     if needed == STABLE:
         raw = fetch_record(STABLE)
@@ -464,19 +519,36 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
         except (OSError, ValueError):
             pass
         if base_release is not None and base_release['client'] == tag:
-            select(root, None)  # the base install already is the newest stable
+            if not keep:
+                select(root, None)  # the base install already is the newest stable
             return base
         fetch_record = lambda wanted: raw  # noqa: E731 - reuse the record just checked
     else:
         tag = needed
     folder = install(root, tag, fetch_record=fetch_record, fetch=fetch, progress=progress)
-    select(root, tag)
+    if not keep:
+        select(root, tag)
     return folder
 
 
 # The Direct Starter (clan_wars_windows.pyw) and the older Community Starter (community_starter.pyw).
 ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
 RECONNECT_SERVER_ENV = 'PHOENIX_STARTER_RECONNECT_SERVER'
+STARTER_PAGE_ENV = 'PHOENIX_STARTER_OPEN_PAGE'
+STARTER_PROFILE_ENV = 'PHOENIX_STARTER_PROFILE'
+START_TIMES_ENV = 'PHOENIX_START_TIMES'  # the Linux Starter's own start times, for the launch log (start_mark)
+
+
+def starter_profile():
+    """The Starter's own profile folder: the player's key and saved choices.
+
+    On Linux the in-game menu runs this Windows code inside Steam Proton, where LOCALAPPDATA is a folder of
+    the Proton prefix. The Linux Starter names its native profile here (ubuntu_menu), so the player keeps one
+    key and one set of choices in the menu and in the classic launcher."""
+    explicit = os.environ.get(STARTER_PROFILE_ENV)
+    if explicit and Path(explicit).is_absolute():
+        return Path(explicit)
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter'
 
 
 def entry_script(folder):

@@ -30,6 +30,9 @@ REL=EXECUTABLE.parent
 PATCHES=((0x1a8b909,'e8621439ff'),(0x1a8b933,'e8381439ff'),
          (0x1a8b95d,'e80e1439ff'),(0x1a8b987,'e8e41339ff'))
 
+ADDITIVE_CONTENT=('content/Community/','content/Maps/Community/')  # what a running menu game mounts for a match
+
+
 def digest(path):
  with Path(path).open('rb')as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 
@@ -214,27 +217,47 @@ def _desktop_job_name(workspace, path):
         raise ValueError('Unexpected desktop Job location.')
     return desktop_game_job_name(attempt.name)
 
-def _desktop_argv_matches(workspace, package, argv):
-    return (len(argv) >= 4 and Path(argv[0]) == package/'python/python.exe'
-            and Path(argv[3]) == package/'client.py' and '--workspace' in argv[:-1]
+def _same_install(package, other):
+    """Whether `other` is a code set of the same install as `package`: its base ``Client Files`` or any
+    ``releases/<tag>``. Since #228 they all share one game slot, so any of them may have reserved it."""
+    def base(path):
+        path = Path(path)
+        return path.parent.parent if path.parent.name.casefold() == RELEASES_FOLDER else path.parent
+    return os.path.normcase(str(base(other))) == os.path.normcase(str(base(package)))
+
+
+def _desktop_argv_matches(workspace, package, argv, *, any_release=False):
+    if len(argv) < 4:
+        return False
+    # The wrapper is <code set>/python/python.exe running <code set>/client.py for this workspace.
+    owner = Path(argv[0]).parent.parent if any_release else package
+    if any_release and (Path(argv[0]).name.casefold() != 'python.exe' or not _same_install(package, owner)):
+        return False
+    return (Path(argv[0]) == owner/'python/python.exe'
+            and Path(argv[3]) == owner/'client.py' and '--workspace' in argv[:-1]
             and Path(argv[argv.index('--workspace')+1]) == workspace)
 
 
-def _desktop_job(workspace, package, path):
+def _desktop_job(workspace, package, path, *, any_release=False):
     _desktop_job_name(workspace, path)
     receipt = _read_json(path, 65536)
-    if (Path(receipt['cwd']) != package or not _desktop_argv_matches(workspace, package, receipt['argv'])
+    owner = Path(receipt['cwd'])
+    if ((owner != package if not any_release else not _same_install(package, owner))
+            or not _desktop_argv_matches(workspace, owner if any_release else package, receipt['argv'])
             or receipt.get('assigned_suspended') is not True):
         raise ValueError('Unexpected desktop Job binding.')
     return receipt
 
-def _desktop_job_empty(workspace, package, desktop):
-    if desktop is None or not _desktop_argv_matches(workspace, package, desktop['argv']):
+def _desktop_job_empty(workspace, package, desktop, *, any_release=False):
+    # #263, #261: in the shared slot (#228), a reservation left by an earlier release of this install (the
+    # player stopped the game, then the Starter updated) is cleared by that release's own Job evidence
+    # (any_release). A per-release legacy slot only accepts its own release's Job.
+    if desktop is None or not _desktop_argv_matches(workspace, package, desktop['argv'], any_release=any_release):
         return False
     path = Path(desktop['path'])
     name = _desktop_job_name(workspace, path)
     try:
-        receipt = _desktop_job(workspace, package, path)
+        receipt = _desktop_job(workspace, package, path, any_release=any_release)
         if receipt['pid'] == desktop['pid'] and receipt['argv'] == desktop['argv'] and _terminal_job_empty(receipt):
             return True
     except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -259,6 +282,18 @@ class StableGame:
                for path in (self.slot, self.lobby) for boundary in (root, source)):
             raise ValueError('Stable client files must be outside the Starter package and original game.')
 
+    def check_not_running(self):
+        """A Starter that was closed by force can leave its game running with the lock released.
+        Windows and Wine refuse write access to a running program's file, so that is the test."""
+        try:
+            with (self.game/EXECUTABLE).open('r+b'):
+                pass
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise ValueError('TRIBES 3 is still running from the last session. Close it, then start '
+                             'again.') from exc
+
     def check_idle(self):
         if not os.path.lexists(self.native):
             return
@@ -273,7 +308,8 @@ class StableGame:
             if os.path.lexists(run):
                 staged_session(self.workspace, run, package=self.package)
                 inner_done = _native_job_empty(run, self.game, pending['argv'])
-            if inner_done or _desktop_job_empty(self.workspace, self.package, pending.get('desktop')):
+            if inner_done or _desktop_job_empty(self.workspace, self.package, pending.get('desktop'),
+                                                any_release=True):
                 self.native.unlink()
                 return
         except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -346,10 +382,30 @@ def lock_stable_game(root, source, workspace):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise ValueError('This Starter installation is already preparing or running the game.') from exc
+        stable.check_not_running()
         stable.check_idle()
         _plain_directory(stable.game)
         retire_legacy_slots(root, workspace, keep=stable.slot)
         yield stable
+
+
+def open_menu_game(root, source, workspace):
+    """The kept game while the in-game menu holds its lock and its game is running from it (#394).
+
+    The menu and classic matches share the one kept game, so there is one TribesRivals.exe path per
+    install and channel. While the menu is open a match can only add its map files (stage and consume
+    with additive=True): nothing is removed or rewritten under the running game. This refuses to work
+    unless another holder has the lock, so it cannot be used to skip the lock when no menu is open.
+    A caller that is refused prepares the match in a folder of its own, as before #394."""
+    root, source, workspace = (Path(value).resolve(strict=True) for value in (root, source, workspace))
+    stable = StableGame(root, source, workspace)
+    lock = _member(stable.slot, 'game.lock')
+    handle = _try_lock(lock)
+    if handle is not None:
+        handle.close()
+        raise ValueError('The in-game menu is not holding the game files. Start the menu again.')
+    _member(stable.slot, 'game')
+    return stable
 
 
 def _try_lock(path):
@@ -532,8 +588,15 @@ def _stage_executable(source, target, original_sha, patches, stable):
 
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
-          objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=()):
- """Stage the verified inventory while the caller owns any stable slot."""
+          objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=(),
+          objective_copies=False,additive=False):
+ """Stage the verified inventory while the caller owns any stable slot.
+
+ additive=True is for a match prepared while the in-game menu runs its game from the slot
+ (open_menu_game): only the match's map files are added. Nothing is removed, the executable and the
+ game's own files are not touched, and a file that is already there must have the same bytes.
+ objective_copies=True keeps downloaded map objectives beside the session, as the menu's home map does."""
+ if additive and not stable:raise ValueError('Maps can only be added to the kept game.')
  root=Path(root).resolve(strict=True);source=Path(source).resolve(strict=True);workspace=Path(workspace).resolve(strict=True)
  if workspace==source or source in workspace.parents:raise ValueError('Client workspace must be outside the original game.')
  package_path=root/'package-manifest.json'
@@ -546,13 +609,21 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  source_ids={entry['path']:list(original_identities[entry['path']])for entry in original['files']}
  _check_stamps(source,source_ids)
  prior={}
+ objective_cache=not objective_copies
  if stable:
-  stable.check_idle()
   run,game=stable.lobby,stable.game
-  existing=_game_files(game)
-  if os.path.lexists(stable.ready):
-   prior=_read_json(stable.ready).get('bulk',{})
-   stable.ready.unlink()  # Any partial update invalidates every previous descriptor.
+  if additive:
+   existing={}
+   if os.path.lexists(stable.ready):
+    prior=_read_json(stable.ready).get('bulk',{})
+    # No earlier descriptor stays valid. The record of unchanged game files does: nothing here rewrites one.
+    _replace_file(stable.ready,lambda temp:_write(temp,{'bulk':prior}))
+  else:
+   stable.check_idle()
+   existing=_game_files(game)
+   if os.path.lexists(stable.ready):
+    prior=_read_json(stable.ready).get('bulk',{})
+    stable.ready.unlink()  # Any partial update invalidates every previous descriptor.
   if os.path.lexists(run):
    shutil.rmtree(staged_session(workspace,run,package=root))
   run.mkdir()
@@ -567,13 +638,14 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  for item in original['files']:
   rel=_relative(item['path']);src=_member(source,item['path']);dst=game/rel
   if list(identity(src))!=source_ids[item['path']]:raise ValueError('Original changed during client preparation.')
+  if additive:continue
   dst.parent.mkdir(parents=True,exist_ok=True)
   if rel!=EXECUTABLE:jobs.append((src,dst,item['sha256'],item['bytes'],source_ids[item['path']]))
  for item in package['files']:
   name=item['path']
   if name.startswith('runtime/'):
-   runtimes.append((_member(root,name),game/REL/_relative(name[len('runtime/'):]),item['sha256']))
-  elif name.startswith('content/') and map_overlay is None:
+   if not additive:runtimes.append((_member(root,name),game/REL/_relative(name[len('runtime/'):]),item['sha256']))
+  elif name.startswith(ADDITIVE_CONTENT if additive else 'content/') and map_overlay is None:
    jobs.append((_member(root,name),game/'Topaz/Content'/_relative(name[len('content/'):]),item['sha256'],item['bytes'],None))
  map_objectives=[]
  if minimap is not None:
@@ -597,7 +669,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
     continue
    src=_member(root,bundled) if bundled is not None else _member(workspace,download.relative_to(workspace).as_posix())
    if name.startswith('lua/'):
-    if stable:
+    if stable and objective_cache:
      from map_sync import cache_path
      expected=cache_path(workspace,item['sha256']+'.asset',session=session_map_cache)
      if bundled is not None or src!=expected:
@@ -610,6 +682,8 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
       raise ValueError('Prepared map objectives differ: '+name)
     map_objectives.append(item)
     continue
+   # A running menu game takes a match's map files and nothing else, as its mount step always did.
+   if additive and not name.startswith(ADDITIVE_CONTENT):continue
    jobs.append((src,game/'Topaz/Content'/_relative(name[len('content/'):]),item['sha256'],item['bytes'],None))
  # Downloaded sound packs (T3BackEndServer#117): cooked files beside the game content, each pack.json beside
  # the session for the sound catalog. A pack never displaces a packaged or map file.
@@ -632,14 +706,18 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
    staged_packs.append(dict(item))
   else:raise ValueError('Unexpected sound pack file: '+name)
  exe=game/EXECUTABLE
- required=[exe,*[job[1] for job in jobs],*[job[1] for job in runtimes]]
+ required=[*(() if additive else (exe,)),*[job[1] for job in jobs],*[job[1] for job in runtimes]]
  wanted={os.path.normcase(str(path)) for path in required}
  if len(required)!=len(wanted):raise ValueError('Game preparation inventories overlap.')
  if stable:
   # Remove only unexpected files in the owned game tree, including prior per-run Lua.
   for path in existing.values():
    if os.path.normcase(str(path)) not in wanted:path.unlink()
- exe_sha=_stage_executable(_member(source,EXECUTABLE.as_posix()),exe,original['executable_sha256'],patches,stable)
+ if additive:
+  # The menu staged and verified this executable when it took the slot; it is running now.
+  exe_sha=_patched_digest(_member(source,EXECUTABLE.as_posix()),original['executable_sha256'],patches)
+ else:
+  exe_sha=_stage_executable(_member(source,EXECUTABLE.as_posix()),exe,original['executable_sha256'],patches,stable)
  for src,dst,expected in runtimes:
   dst.parent.mkdir(parents=True,exist_ok=True)
   if stable and dst.is_file() and dst.stat().st_nlink==1 and digest(dst)==expected:continue
@@ -651,7 +729,10 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  def stage_bulk(job):
   src,dst,expected,size,source_identity=job
   name=dst.relative_to(game).as_posix()
-  if stable and dst.is_file() and prior.get(name)==[expected,list(identity(dst))]:return
+  if stable and dst.is_file() and prior.get(name)==[expected,list(identity(dst))]:return True
+  if additive and os.path.lexists(dst):
+   if _member(game,name).is_file() and digest(dst)==expected:return True
+   raise ValueError('This match uses a different revision of an open map asset. Restart Starter before joining.')
   def populate(path):
    cache.stage(src,path,expected_sha256=expected,expected_bytes=size,expected_source_identity=source_identity)
   if stable:
@@ -662,14 +743,22 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  # error) before the original input/output guards can publish a descriptor.
  emit('CLIENT_PREPARATION_PROGRESS|0/'+str(len(jobs)))
  with ThreadPoolExecutor(max_workers=4,thread_name_prefix='client-file-stage')as pool:
-  for done,_ in enumerate(pool.map(stage_bulk,jobs),1):
+  kept_files=0
+  for done,kept in enumerate(pool.map(stage_bulk,jobs),1):
+   kept_files+=bool(kept)
    if done%128==0 or done==len(jobs):emit('CLIENT_PREPARATION_PROGRESS|'+str(done)+'/'+str(len(jobs)))
+ if stable:emit('CLIENT_PREPARATION_KEPT|'+str(kept_files)+'/'+str(len(jobs))+'|'+str(game))
  _check_stamps(root,package_ids);_check_stamps(source,source_ids)
  if digest(package_path)!=package_sha:raise ValueError('Package manifest changed during client preparation.')
- output_names=sorted(_game_files(game))
- if {os.path.normcase(str(game/name)) for name in output_names}!=wanted:
-  raise ValueError('Prepared game file inventory changed.')
- outputs=_stamps(game,output_names)
+ if additive:
+  # The running game writes its own files here, so only this match's files are recorded and checked.
+  output_names=sorted(job[1].relative_to(game).as_posix() for job in jobs)
+ else:
+  output_names=sorted(_game_files(game))
+  if {os.path.normcase(str(game/name)) for name in output_names}!=wanted:
+   raise ValueError('Prepared game file inventory changed.')
+ # A match on a map that ships with the game adds no files to the menu's running game.
+ outputs=_stamps(game,output_names) if output_names or not additive else {}
  record={'format':1,'contract':CONTRACT,'created_at':time.time(),'root':str(root),'source':str(source),'workspace':str(workspace),
          'run':str(run),'package_manifest_sha256':package_sha,'package_inputs':package_ids,'source_inputs':source_ids,
          'game_outputs':outputs,'catalog':catalog,'verification':verification,'private_executable_sha256':exe_sha,
@@ -681,7 +770,8 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  if stable:
   record['stable_game']=str(game)
   record['generation']=uuid.uuid4().hex
-  if objectives_downloaded:
+  if additive:record['additive']=True
+  if objectives_downloaded and objective_cache:
    record['map_objective_cache']=True
    if session_map_cache:record['map_objective_session_cache']=True
  path=run/'prepared.json'
@@ -689,6 +779,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  sha=digest(path)
  if stable:
   bulk={dst.relative_to(game).as_posix():[expected,outputs[dst.relative_to(game).as_posix()]]for _,dst,expected,_,_ in jobs}
+  if additive:bulk={**prior,**bulk}
   _replace_file(stable.ready,lambda temp:_write(temp,{'run':str(run),'bulk':bulk,'descriptor_sha256':sha}))
  emit('BULK_STAGE_SUMMARY|'+json.dumps(cache.snapshot(),separators=(',',':')))
  result={'path':str(path),'sha256':sha}
@@ -734,6 +825,61 @@ def remove_staged_game(workspace, run):
     (run / 'minimap.png').unlink(missing_ok=True)
 
 
+def _folder_bytes(folder):
+    """(bytes in files, bytes only this folder holds). A file linked from elsewhere frees nothing."""
+    total = own = 0
+    for directory, _, files in os.walk(folder):
+        for name in files:
+            try:
+                info = os.lstat(os.path.join(directory, name))
+            except OSError:
+                continue
+            total += info.st_size
+            if info.st_nlink == 1:
+                own += info.st_size
+    return total, own
+
+
+def gigabytes(count):
+    return f'{count / 1e9:.1f} GB' if count >= 5e7 else f'{count / 1e6:.0f} MB'
+
+
+def remove_per_run_games(workspace, emit=print):
+    """Reclaim the games that earlier Starters staged once per menu start (client-<id>/game, #394).
+
+    Only the in-game menu staged that way, and every menu holds the native resource gate while its game
+    runs. The caller holds that gate, so none of these is in use. A folder with a session record belongs
+    to a classic match and is left for tools/cleanup_client_sessions.py. Each removal is logged with its
+    size. Returns the number removed."""
+    workspace = Path(workspace).resolve(strict=True)
+    removed = freed = 0
+    try:
+        runs = sorted(path for path in workspace.iterdir() if re.fullmatch(r'client-[0-9a-f]{12}', path.name))
+    except OSError:
+        return 0
+    for run in runs:
+        try:
+            game = run/'game'
+            if not os.path.lexists(game) or os.path.lexists(run/'session.json'):
+                continue
+            staged_session(workspace, run)
+            if game.is_symlink() or game.is_junction():
+                continue
+            total, own = _folder_bytes(game)
+            remove_staged_game(workspace, run)
+            removed += 1
+            freed += own
+            emit(f'Removed an old menu game folder: {game} ({gigabytes(total)} of files, {gigabytes(own)} freed'
+                 + ('; the rest is shared with other folders).' if own < total else ').'))
+        except (OSError, ValueError) as exc:
+            # One locked folder ends this pass, so a start never waits on more than one. The next start retries.
+            emit(f'CLIENT_STORAGE_CLEANUP_DEFERRED|{exc}')
+            break
+    if removed:
+        emit(f'Removed {removed} old menu game folder(s) in all; {gigabytes(freed)} freed.')
+    return removed
+
+
 def logged_stage(lines):
     """Return the one explicit run announced by an owned launch or preparer."""
     runs = {line[len('Session: '):] for line in lines if line.startswith('Session: ')}
@@ -747,8 +893,12 @@ def empty_client_job(result):
     return type(active) is int and active == 0
 
 
-def consume(root,source,workspace,descriptor,expected_sha,*,expected_map=None,expected_content_hash=None,clock=time.time,stable=None):
- """Freshly validate a completed stage and claim it once before profile/native use."""
+def consume(root,source,workspace,descriptor,expected_sha,*,expected_map=None,expected_content_hash=None,clock=time.time,stable=None,
+            additive=False):
+ """Freshly validate a completed stage and claim it once before profile/native use.
+
+ additive=True also accepts a preparation that added a match's maps to the menu's running game, and
+ checks those files alone. Without it such a preparation is refused: its game inventory was not checked."""
  root=Path(root).resolve(strict=True);source=Path(source).resolve(strict=True);workspace=Path(workspace).resolve(strict=True)
  path=Path(descriptor).absolute()
  if path.name!='prepared.json':
@@ -776,9 +926,14 @@ def consume(root,source,workspace,descriptor,expected_sha,*,expected_map=None,ex
    raise ValueError('Prepared stable game was replaced; prepare the client again.')
   game=stable.game
  else:game=path.parent/'game'
- _check_stamps(game,record['game_outputs'])
- actual=set(_game_files(game))
- if actual!=set(record['game_outputs']):raise ValueError('Prepared game file inventory changed.')
+ added=record.get('additive') is True
+ if added and not (additive and 'stable_game' in record):
+  raise ValueError('This match was prepared for the open in-game menu; prepare it again.')
+ # A match on a map that ships with the game adds no files to the menu's running game.
+ if record['game_outputs'] or not added:_check_stamps(game,record['game_outputs'])
+ if not added:
+  actual=set(_game_files(game))
+  if actual!=set(record['game_outputs']):raise ValueError('Prepared game file inventory changed.')
  if expected_map is not None and record['catalog'].get(expected_map)!=expected_content_hash:
   raise ValueError('Your map files do not match this match. Update the community client.')
  # Winning the exclusive file is the capability transfer. Any failed join after

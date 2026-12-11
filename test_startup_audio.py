@@ -12,12 +12,17 @@ class StartupAudioTest(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime()
         match = SOURCE[SOURCE.index('local function same_object('):].split('\nend', 1)[0] + '\nend'
+        score_bar = SOURCE[SOURCE.index('local function reconcile_score_bar('):
+                           SOURCE.index('local function prune_generator_icons(')]
+        server_label = SOURCE[SOURCE.index('local matchServerLabel=nil'):
+                              SOURCE.index('local function refresh_ctf_score_bar(')]
         sound = SOURCE[SOURCE.index('local apply_saved_sound_settings='):SOURCE.index('local update_match_music=')]
         tick = SOURCE[SOURCE.index('local function client_tick('):SOURCE.index('\nlocal schedule\n')]
         tick = (tick.replace('@@SPECTATOR_RUNTIME@@', '"spectator fixture"')
                 .replace('@@SPECTATOR_MATERIAL_RUNTIME@@', '"materials fixture"'))
         self.runtime = self.lua.execute('''
 local function update_match_music() end
+local scoreBarErrors = {}
 local observations = {calls=0, applied=0, joined=0, events={}, order={}, fail=false, master=1, levels={}}
 local function object(world)
     return {
@@ -108,10 +113,10 @@ local function noop() end
 local configure_perimeter = noop
 local configure_geometry, configure_community_lighting, configure_stock_clouds = noop, noop, noop
 local configure_weather, configure_base_lighting, configure_water = noop, noop, noop
-local configure_draft_interior_lighting = noop
+local configure_draft_interior_lighting, configure_force_field_colors = noop, noop
 local spectatorRuntime = {tick=noop}
 local sys = {IsStandalone=function() return true end}
-''' + match + '\n' + sound + '\n' + tick + '''
+''' + match + '\n' + score_bar + server_label + sound + '\n' + tick + '''
 return {
     tick=function() client_tick(sys) end,
     travel=travel,

@@ -104,6 +104,8 @@ class CommunityGameTest(unittest.TestCase):
     def test_only_fresh_lobby_endpoint_and_owned_stop(self):
         event = threading.Event()
         captured = {}
+        self.lobby.match_server_label = 'Palo Alto (US West)'
+        self.lobby.announced_server_label = 'Old name (US West)'
         def run(argv, cwd, env, artifacts, budget, cancellation_path):
             captured['argv'] = argv
             event.wait(5)
@@ -117,6 +119,7 @@ class CommunityGameTest(unittest.TestCase):
         event.set()
         self.assertEqual(self.game.wait(5)['status'], 'stopped')
         self.assertIn('100.80.168.96:18818', captured['argv'])
+        self.assertIn('--match-server-label=Palo Alto (US West)', captured['argv'])
         self.assertNotIn('-server', captured['argv'])
 
     def test_projectile_settings_launch_uses_the_authenticated_host_response(self):
@@ -184,6 +187,43 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('Join game', state['error'])
         self.assertTrue((game.current_artifacts / 'stop.json').is_file())
         self.assertEqual(self.lobby.calls, 0)
+
+    def test_cancel_permission_error_preserves_disconnect_only_after_verified_cleanup(self):
+        game = self.game
+        argv = ['client.py', '--join']
+        reason = 'Disconnected from the match. Use Join game to reconnect.'
+        cases = (
+            ('failed', {'job_active_processes_after_cleanup': 0}, True, 'stop.json', reason),
+            ('stopped', {'job_active_processes_after_cleanup': 0}, True, 'stop.json', None),
+            ('quarantined', {'job_active_processes_after_cleanup': 1}, True, 'stop.json', reason),
+            ('quarantined', {'job_active_processes_at_parent_exit': 0}, True, 'stop.json', reason),
+            ('quarantined', {'job_active_processes_after_cleanup': 0, 'argv': ['unrelated']}, True,
+             'stop.json', reason),
+            ('quarantined', {'job_active_processes_after_cleanup': 0}, False, 'stop.json', reason),
+            ('quarantined', {'job_active_processes_after_cleanup': 0}, True, 'unrelated.json', reason),
+        )
+        for index, (status, evidence, requested, filename, failure) in enumerate(cases):
+            with self.subTest(status=status, evidence=evidence, requested=requested, filename=filename):
+                artifacts = game.artifacts / f'cancel-{index}'
+
+                def run(_argv, _cwd, _env, owner, **_options):
+                    owner.mkdir(parents=True)
+                    receipt = dict(status='supervisor_error', assigned_suspended=True, argv=argv)
+                    receipt.update(evidence)
+                    (owner / 'execution.json').write_text(json.dumps(receipt), encoding='utf-8')
+                    raise PermissionError(13, 'Permission denied', str(artifacts / filename))
+
+                game.owner.run_owned_job = run
+                game.status, game.error = 'stopping', None
+                game.failure_reason = failure
+                game.stop_requested = failure is None
+                game.cancellation_written = requested
+                game._run(argv, artifacts)
+                self.assertEqual(game.status, status)
+                if status == 'quarantined':
+                    self.assertIn('cleanup failed', game.error)
+                else:
+                    self.assertEqual(game.error, failure)
 
     def test_ranked_game_uses_the_fixed_room_target_and_owned_stop(self):
         metadata = {'map': 'Stonehenge', 'matchId': 'a'*32, 'contentHash': 'a'*64}
@@ -387,6 +427,40 @@ class CommunityGameTest(unittest.TestCase):
         self.game.wait(5)
         self.assertEqual(json.loads(argv[argv.index('--weapon-loadout')+1]), choice)
         self.assertEqual(Path(argv[argv.index('--weapon-library')+1]), library)
+
+    def test_player_and_spectator_targets_validate_host_minimap_policy(self):
+        from community_transport import CommunityClient
+
+        client = CommunityClient('community.test', 18443, '100.101.0.1', {})
+        match = {'id': 'a' * 32, 'map': 'Stonehenge', 'contentHash': 'b' * 64,
+                 'address': '100.80.168.96', 'port': 18818, 'role': 'spectator'}
+        with patch('community_transport.destination', return_value=self.lobby.endpoint):
+            for observer in (False, True):
+                with self.subTest(observer=observer):
+                    legacy = client._validated_target(match, 'Stonehenge', spectator=observer)
+                    self.assertNotIn('minimapVisibility', legacy)
+                    hidden = client._validated_target(dict(match, minimapVisibility='hidden'), 'Stonehenge',
+                                                      spectator=observer)
+                    self.assertEqual(hidden['minimapVisibility'], 'hidden')
+                    with self.assertRaisesRegex(CommunityError, 'Invalid match minimap policy'):
+                        client._validated_target(dict(match, minimapVisibility='yes'), 'Stonehenge',
+                                                 spectator=observer)
+
+    def test_host_minimap_policy_reaches_the_game_client(self):
+        manifest = self.game.package / 'package-manifest.json'
+        manifest.write_text(json.dumps({'startup_contract': 'verified-child-map-v1'}))
+        target = dict(self.lobby.match_target(), minimapVisibility='hidden_if_sensorless')
+        self.lobby.match_target = lambda: dict(target)
+        captured = []
+
+        def run(argv, *args, **kwargs):
+            captured.extend(argv)
+            return {'status': 'terminal', 'exit_code': 1, 'job_active_processes_after_cleanup': 0}
+
+        self.game.owner.run_owned_job = run
+        self.game.start()
+        self.game.wait(3)
+        self.assertEqual(captured[captured.index('--minimap-visibility') + 1], 'hidden_if_sensorless')
 
     def test_lobby_boundary_warning_off_reaches_the_game_client(self):
         import json

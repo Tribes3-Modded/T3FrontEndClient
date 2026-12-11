@@ -68,9 +68,6 @@ def status(directory, phase, *, error=None, progress=None, watch_released=False)
 
 
 def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, context):
-    from direct_client import DirectClient, DirectGame
-    from map_sync import MapSync
-
     request_path = directory/'claimed.json'
     info = request_path.stat()
     if info.st_size > 32768:
@@ -83,9 +80,16 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         status(directory,'stopped')
         return 0
     role = request['role']
+    if role == 'menu':  # a test release starts in the in-game menu instead of the classic launcher
+        from ubuntu_menu import serve_menu
+        return serve_menu(directory, package, game_dir, workspace, request)
+    from direct_client import DirectClient, DirectGame
+    from map_sync import MapSync
+    from player_profile import DEFAULT_FLAG_MARKER_SIZE
+
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
-    flag_marker_size = request.get('flag_marker_size', 1)
+    flag_marker_size = request.get('flag_marker_size', DEFAULT_FLAG_MARKER_SIZE)
     if type(flag_marker_size) is not int or not 1 <= flag_marker_size <= 4:
         raise ValueError('Invalid flag marker size in Clan Wars handoff.')
     public = role == 'public'
@@ -120,6 +124,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
             lobby._watch_tokens[watch_id] = token
         caps = lobby.capabilities()
         lobby.code, lobby.token, lobby.player_id = request['code'], request['token'], request['player']
+        lobby.match_server_label = request.get('match_server_label')
         state = directory.parent.parent
         voice_path = state/VOICE_FILE
         if (state/IMPORT_FILE).is_file():

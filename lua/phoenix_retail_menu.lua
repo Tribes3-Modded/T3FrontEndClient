@@ -1,0 +1,461 @@
+-- Loads the cooked Phoenix menu in a private Windows client.
+local EVENTS = @@EVENTS@@
+local EXCHANGE = @@EXCHANGE@@
+local MENU_MAP = @@MAP@@
+local MENU_WORLD = MENU_MAP:match("/([^/]+)$")
+local MENU_PACKAGE = "/Game/Community/PhoenixMenu/WBP_PhoenixMenu"
+local MENU_ASSET = MENU_PACKAGE .. ".WBP_PhoenixMenu"
+local MENU_CLASS = MENU_ASSET .. "_C"
+local STARTER_PANELS = @@STARTER_PANELS@@
+local LOGO = @@LOGO@@
+local SHOWCASE = @@SHOWCASE@@
+local SCENES = @@SCENES@@
+local SCENE_ART = @@SCENE_ART@@
+local LINEUP = @@LINEUP@@
+local MENU_MODE = "game=/Script/Engine.GameModeBase"
+
+local function report(message)
+    local file = io.open(EVENTS, "ab")
+    if file then
+        file:write(message:gsub("[\r\n]", " "):sub(1, 400), "\n")
+        file:close()
+    end
+end
+
+local function read(name)
+    local file = io.open(EXCHANGE .. "/" .. name, "rb")
+    if not file then return nil end
+    local contents = file:read(65536)
+    file:close()
+    return contents
+end
+
+local requestNumber = 0
+local function send(action, argument)
+    requestNumber = requestNumber + 1
+    local name = EXCHANGE .. "/request-" .. requestNumber .. ".txt"
+    local file = assert(io.open(name .. ".tmp", "wb"))
+    file:write(action, "|", argument or "", "\n")
+    file:close()
+    assert(os.rename(name .. ".tmp", name))
+    report("REQUEST|" .. action)
+    return tostring(requestNumber)
+end
+
+local function valid(obj)
+    return obj and obj.IsValid and obj:IsValid()
+end
+
+local function string_value(value)
+    if type(value) == "string" then return value end
+    if value and value.ToString then return value:ToString() end
+    return ""
+end
+
+local system, gameplay, widgets, layout
+local menu, worldKey, networkWorld, drawn, settled
+local lastState, lastReply, pendingJoin, departure
+local activePage
+local showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll
+local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
+local lastError, drawAttempts, inputChecks = nil, 0, 0
+local viewportWidth, viewportHeight, viewportScale
+local readyToLoadAfter = 0
+local retailMatch, lastRetailMatch
+local keyHandlers = {}
+
+local function select_page(page)
+    if not STARTER_PANELS then return end
+    if page == activePage then page = "home" end
+    local path = STARTER_PANELS .. "/panel-page.txt"
+    local pending = path .. ".tmp"
+    local file = assert(io.open(pending, "wb"))
+    file:write(page, "\n")
+    file:close()
+    os.remove(path)
+    assert(os.rename(pending, path))
+    activePage = page
+    menu.LineupLabels:SetVisibility((page == "home" or page == "armor") and 4 or 2)
+    report("MENU_PAGE|" .. page)
+end
+
+local function load_menu_class()
+    local class = StaticFindObject(MENU_CLASS)
+    if valid(class) then return class end
+
+    -- Loose community content is missing from the game's cooked asset registry.
+    local helpers = StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+    assert(valid(helpers), "Asset registry helpers unavailable")
+    local registry = helpers:GetAssetRegistry()
+    assert(valid(registry), "Asset registry unavailable")
+    registry:ScanFilesSynchronous({MENU_PACKAGE .. ".uasset"}, false)
+
+    local asset, registered = LoadAsset(MENU_CLASS)
+    if valid(asset) then return asset end
+    local blueprint, blueprintRegistered = LoadAsset(MENU_ASSET)
+    class = StaticFindObject(MENU_CLASS)
+    if not valid(class) and valid(blueprint) then class = blueprint.GeneratedClass end
+    assert(valid(class), "Cooked widget load failed. Class registered=" .. tostring(registered)
+        .. " asset registered=" .. tostring(blueprintRegistered))
+    return class
+end
+
+local function redraw()
+    local function invalidate(component)
+        if valid(component) then component:InvalidateLayoutAndVolatility() end
+    end
+    pcall(invalidate, menu)
+    pcall(function()
+        local tree = menu.WidgetTree
+        if valid(tree) then invalidate(tree.RootWidget) end
+        invalidate(menu.MenuStatus)
+        invalidate(menu.LobbyRows)
+    end)
+    pcall(function() menu:ForceLayoutPrepass() end)
+end
+
+local function update_viewport(pc)
+    local size = layout:GetViewportSize(pc)
+    local scale = layout:GetViewportScale(pc)
+    if size.X <= 0 or size.Y <= 0 or scale <= 0 then return end
+    if size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then return end
+
+    menu:SetDesiredSizeInViewport({X=size.X/scale,Y=size.Y/scale})
+    menu:SetPositionInViewport({X=0,Y=0}, false)
+    viewportWidth, viewportHeight, viewportScale = size.X, size.Y, scale
+    redraw()
+    report(string.format("VIEWPORT_SIZE|%.0fx%.0f|scale=%.2f", size.X, size.Y, scale))
+end
+
+local function focus_menu(pc)
+    local hidden = pc.bShowMouseCursor ~= true
+    if hidden then pc.bShowMouseCursor = true end
+    inputChecks = inputChecks + 1
+    if hidden or inputChecks == 1 then
+        local ok, reason = pcall(function()
+            local entry = menu.MatchId
+            local target = valid(entry) and entry or menu
+            if rotateShowcase then
+                widgets:SetInputMode_GameAndUIEx(pc, target, 0, false, true)
+            else
+                widgets:SetInputMode_UIOnlyEx(pc, target, 0, false)
+            end
+        end)
+        if not ok then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
+    end
+end
+
+local function open_menu(pc)
+    menu = nil
+    gameplay:OpenLevel(pc, FName(MENU_MAP), true, MENU_MODE)
+end
+
+local function write_match_state(match, state)
+    local path = EXCHANGE .. "/match-" .. match.id .. ".txt"
+    local pending = assert(io.open(path .. ".tmp", "wb"))
+    pending:write(state, "\n")
+    pending:close()
+    os.remove(path)
+    assert(os.rename(path .. ".tmp", path))
+end
+
+local function install_match_runtime(match)
+    local env = setmetatable({}, {__index=_G})
+    local hooks = {}
+    local function owned(callback)
+        if not callback then return nil end
+        return function(...)
+            if retailMatch == match then return callback(...) end
+        end
+    end
+    env.RegisterHook = function(path, before, after)
+        local pre, post
+        if after then pre, post = RegisterHook(path, owned(before), owned(after))
+        else pre, post = RegisterHook(path, owned(before)) end
+        hooks[#hooks+1] = {path, pre, post}
+        return pre, post
+    end
+    env.RegisterKeyBind = function(key, callback)
+        if not keyHandlers[key] then
+            RegisterKeyBind(key, function(...)
+                local handler = keyHandlers[key]
+                if handler then return handler(...) end
+            end)
+        end
+        keyHandlers[key] = owned(callback)
+    end
+    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
+    env.ExecuteInGameThreadWithDelay = function(delay, callback)
+        return ExecuteInGameThreadWithDelay(delay, owned(callback))
+    end
+    env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
+    match.cleanup = function()
+        for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
+    end
+    assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
+end
+
+local function finish_retail_match(state)
+    local match = retailMatch
+    retailMatch, networkWorld, departure = nil, false, nil
+    if match.cleanup then match.cleanup() end
+    write_match_state(match, state)
+    report("RETAIL_MATCH_" .. state)
+end
+
+local function check_retail_match(pc, standalone)
+    if retailMatch then
+        if standalone and (retailMatch.connected or retailMatch.returning) then
+            finish_retail_match("RETURNED")
+        elseif not standalone and not retailMatch.connected then
+            retailMatch.connected = true
+            write_match_state(retailMatch, "PLAYING")
+            report("RETAIL_MATCH_ENTERED")
+        elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
+            finish_retail_match("FAILED")
+        end
+    end
+    if retailMatch then
+        if not retailMatch.returning and read("match-cancel.txt") == retailMatch.id .. "\n" then
+            retailMatch.returning = true
+            open_menu(pc)
+        end
+        return
+    end
+    if not standalone or not valid(menu) then return end
+    local request = read("match-request.txt")
+    local id, target, spectator
+    if request then id, target, spectator = request:match("^([a-f0-9]+)|(127%.0%.0%.1:%d+)|([01])\n$") end
+    if not id or #id ~= 32 or id == lastRetailMatch then return end
+    lastRetailMatch = id
+    retailMatch = {id=id, started=os.time()}
+    local ok, error = pcall(install_match_runtime, retailMatch)
+    if not ok then
+        report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(error))
+        finish_retail_match("FAILED")
+        return
+    end
+    select_page("match")
+    widgets:SetInputMode_GameOnly(pc, false)
+    pc.bShowMouseCursor = false
+    menu:RemoveFromParent()
+    menu, departure = nil, os.time()
+    report("RETAIL_MATCH_TRAVEL_REQUESTED")
+    gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
+end
+
+local function tick()
+    system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+    layout = layout or StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+    if not (valid(system) and valid(gameplay) and valid(widgets) and valid(layout)) then return end
+    local pc
+    for _, controller in ipairs(FindAllOf("PlayerController") or {}) do
+        if valid(controller) and controller:IsLocalPlayerController() then
+            pc = controller
+            break
+        end
+    end
+    if not pc then return end
+    local world = pc:GetWorld()
+    if not valid(world) then return end
+    local name = world:GetFullName()
+    local key = name .. "@" .. tostring(world:GetAddress())
+    local standalone = system:IsStandalone(pc)
+    if key ~= worldKey then
+        worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
+        drawAttempts, inputChecks = 0, 0
+        showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
+    end
+    check_retail_match(pc, standalone)
+    if retailMatch then return end
+    if not standalone then
+        if not networkWorld then report("MATCH_WORLD_ENTERED") end
+        networkWorld, pendingJoin, departure = true, nil, nil
+        return
+    end
+    if networkWorld then
+        networkWorld = false
+        send("LEAVE")
+        report("RETURNED_TO_STANDALONE")
+    end
+    if departure and os.time() - departure > 35 then
+        departure = nil
+        pendingJoin = nil
+        send("LEAVE")
+        report("TRAVEL_TIMEOUT")
+    end
+    if departure then return end
+    if not name:find(MENU_WORLD, 1, true) then
+        if os.time() >= readyToLoadAfter then
+            readyToLoadAfter = os.time() + 8
+            open_menu(pc)
+        end
+        return
+    end
+    if not valid(menu) then
+        local size = layout:GetViewportSize(pc)
+        if size.X * size.Y <= 0 then return end
+        settled = (settled or 0) + 1
+        if settled < 4 or os.time() < readyToLoadAfter then return end
+        readyToLoadAfter = os.time() + 4
+        local class = load_menu_class()
+        local candidate = widgets:Create(pc, class, pc)
+        assert(valid(candidate), "Couldn't create cooked widget")
+        local tree = candidate.WidgetTree
+        assert(valid(tree) and valid(tree.RootWidget), "Cooked widget is missing its root")
+        local originalRoot = tree.RootWidget
+        local canvasClass = StaticFindObject("/Script/UMG.CanvasPanel")
+        assert(valid(canvasClass), "Canvas panel class unavailable")
+        local canvas = StaticConstructObject(canvasClass, tree, FName("PhoenixPreviewCanvas"))
+        assert(valid(canvas), "Could not create the viewport canvas")
+        local slot = canvas:AddChildToCanvas(originalRoot)
+        assert(valid(slot), "Could not attach the cooked panel")
+        slot:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        tree.RootWidget = canvas
+        candidate:AddToViewport(100)
+        menu = candidate
+        if LOGO and valid(menu.HomeLogoImage) then
+            local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+            if valid(rendering) then
+                local texture = rendering:ImportFileAsTexture2D(pc, LOGO)
+                if valid(texture) then
+                    menu.HomeLogoImage:SetBrushFromTexture(texture, false)
+                    menu.HomeLogoImage:SetDesiredSizeOverride({X=140,Y=140})
+                    menu.HomeLogoImage.Slot:SetHorizontalAlignment(1)
+                    menu.HomeLogoImage:SetVisibility(4)
+                    menu.HomeLogo:SetVisibility(2)
+                end
+            end
+        end
+        activePage = nil
+        if SHOWCASE and LINEUP and not showcaseStarted then
+            showcaseStarted = true
+            if SCENE_ART then
+                local artOk, artError = pcall(function()
+                    assert(loadfile(SCENE_ART))().apply(world, report)
+                end)
+                if not artOk then report("OASIS_ART_ERROR|" .. tostring(artError)) end
+            end
+            local ok, reason = pcall(function()
+                local lineup = assert(loadfile(LINEUP))()
+                local scene = SCENES and assert(loadfile(SCENES))()[MENU_MAP]
+                updateShowcase, rotateShowcase = assert(loadfile(SHOWCASE))().start(world, pc, lineup, report, scene)
+            end)
+            if not ok then report("ARMOR_SHOWCASE_ERROR|" .. tostring(reason)) end
+        end
+        if STARTER_PANELS then
+            select_page("home")
+        elseif valid(menu.Backdrop) then
+            menu.Backdrop:SetVisibility(0)
+        end
+        report("WIDGET_ADDED|" .. MENU_CLASS)
+        redraw()
+    end
+
+    update_viewport(pc)
+    focus_menu(pc)
+    if rotateShowcase and viewportWidth then
+        rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
+    end
+    if updateShowcase and os.time() >= nextShowcasePoll then
+        nextShowcasePoll = os.time() + 1
+        updateShowcase(STARTER_PANELS and STARTER_PANELS .. "/armory", menu.LineupLabels)
+    end
+    drawAttempts = drawAttempts + 1
+    if drawAttempts <= 20 or not drawn and drawAttempts % 30 == 0 then redraw() end
+    if drawAttempts == 15 or drawAttempts == 60 then
+        local desired = menu:GetDesiredSize()
+        report("MENU_VIEWPORT|attached=" .. tostring(menu:IsInViewport()) .. "|visible=" .. tostring(menu:IsVisible())
+            .. string.format("|desired=%.0fx%.0f", desired.X, desired.Y))
+    end
+    if not drawn and menu:IsInViewport() then
+        local geometry = menu:GetCachedGeometry()
+        local mathlib = StaticFindObject("/Script/UMG.Default__SlateBlueprintLibrary")
+        if valid(mathlib) then
+            local size = mathlib:GetLocalSize(geometry)
+            if size.X * size.Y > 0 then
+                drawn = true
+                report(string.format("MENU_DRAWN|%.0fx%.0f", size.X, size.Y))
+            end
+        end
+    end
+
+    local state = read("menu-state.txt")
+    if state and state ~= lastState then
+        local status, rows = "", {}
+        for line in state:gmatch("[^\r\n]+") do
+            if line:sub(1, 7) == "STATUS|" then status = line:sub(8) end
+            if line:sub(1, 6) == "LOBBY|" then rows[#rows + 1] = line:sub(7) end
+        end
+        menu:SetStatus(status)
+        menu:SetLobbies(table.concat(rows, "\n"))
+        lastState = state
+        redraw()
+        report("MENU_STATE_APPLIED|" .. #rows)
+    end
+
+    local request = menu.PendingRequest
+    local command = string_value(request)
+    if command ~= "" then
+        menu.PendingRequest = ""
+        assert(string_value(menu.PendingRequest) == "", "Widget request was not cleared")
+        local action, argument = command:match("^([A-Z]+)|?(.*)$")
+        if action == "PAGE" and pages[argument] then
+            select_page(argument)
+        elseif action == "QUIT" or action == "REFRESH" or action == "MODE" then
+            send(action, argument)
+        elseif action == "JOIN" and not pendingJoin then
+            if argument:match("^[%w_%-]+$") then
+                pendingJoin = send(action, argument)
+                menu:SetProgress(0.1, "Requesting a seat")
+            else
+                menu:SetStatus("Enter the match ID shown in the list.")
+            end
+        end
+    end
+
+    local reply = read("join-ready.txt")
+    if reply and reply ~= lastReply then
+        lastReply = reply
+        local kind, nonce, detail = reply:match("^([A-Z]+)|(%d+)|([^\r\n]*)")
+        if nonce and nonce == pendingJoin then
+            if kind == "PROGRESS" then
+                menu:SetProgress(0.5, detail)
+                redraw()
+            elseif kind == "FAILED" then
+                pendingJoin = nil
+                menu:SetProgress(0.0, detail)
+                redraw()
+            elseif kind == "READY" and detail:match("^127%.0%.0%.1:%d+$") then
+                menu:SetProgress(1.0, "Connecting to the match")
+                widgets:SetInputMode_GameOnly(pc, false)
+                pc.bShowMouseCursor = false
+                menu:RemoveFromParent()
+                menu, departure = nil, os.time()
+                report("MATCH_TRAVEL_REQUESTED")
+                gameplay:OpenLevel(pc, FName(detail), true, "")
+            end
+        end
+    end
+end
+
+local function schedule()
+    ExecuteInGameThreadWithDelay(rotateShowcase and 40 or 80, function()
+        local ok, error = pcall(tick)
+        if not ok and error ~= lastError then
+            lastError = error
+            report("MENU_ERROR|" .. tostring(error))
+        elseif ok then
+            lastError = nil
+        end
+        schedule()
+    end)
+end
+
+report("BRIDGE_LOADED")
+schedule()

@@ -125,6 +125,22 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertIsNone(kata.objectives)
                 self.assertEqual(maps[BLIZZARD.id].weather.kind, 'snow')
 
+    def test_replaced_community_world_reaches_the_private_and_public_runtime(self):
+        name = 'Stonehenge'
+        selected = MapDefinition(name, name, 'StonehengeNew', 'Arena_Stonehenge_New_P')
+        world = f'{selected.package}.{selected.level}:'
+        row = self.add_adapter(DESCRIPTOR, selected)
+        for public in (False, True):
+            with self.subTest(public=public):
+                self.run = self.root / f'replacement-{public}'
+                self.run.mkdir()
+                path = write_map_definitions(self.root, self.run, {name: selected}, selected,
+                                             {'files': [row]}, public=public)
+                data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
+                self.assertEqual(data.package, selected.package)
+                self.assertEqual(data.world, world)
+                self.assertEqual(data.weather.kind, 'snow')
+
     def test_minimap_config_loads_verified_png_and_falls_back_when_it_changes(self):
         png = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2sAAAAASUVORK5CYII=')
         picture = {'path':f'lua/{KATA.id}/map.png','bytes':len(png),'sha256':hashlib.sha256(png).hexdigest()}
@@ -159,6 +175,26 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertEqual(maps[KATA.id].radars_per_team, 0)
                 self.assertTrue(maps[KATA.id].hide_minimap)
                 self.assertIsNone(maps[BLIZZARD.id].hide_minimap)
+
+    def test_match_minimap_override_changes_only_the_selected_sensorless_map(self):
+        cases = ((0, 'hidden', True), (1, 'hidden', None), (None, 'hidden', True),
+                 (0, 'hidden_if_sensorless', True), (1, 'hidden_if_sensorless', None),
+                 (None, 'hidden_if_sensorless', None))
+        for index, (radars, visibility, expected) in enumerate(cases):
+            with self.subTest(radars=radars, visibility=visibility):
+                self.run = self.root / str(index)
+                self.run.mkdir()
+                rows = []
+                if radars is not None:
+                    rows.append(self.add_adapter(
+                        f'return {{descriptor=function(row) row.base_layout={{radars_per_team={radars}}};'
+                        'return row end}'))
+                catalog = write_map_definitions(self.root, self.run, self.definitions, KATA,
+                                                {'files': rows}, minimap_visibility=visibility)
+                maps = self.lua.execute(catalog.read_text(encoding='utf-8'))
+                self.assertEqual(maps[KATA.id].match_hide_minimap, expected)
+                self.assertIsNone(maps[KATA.id].hide_minimap)
+                self.assertIsNone(maps[BLIZZARD.id].match_hide_minimap)
 
     def test_private_and_public_catalogs_keep_authored_radar_counts(self):
         for public in (False, True):
@@ -198,7 +234,143 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         self.assertEqual(data.radars_per_team, 1)
         self.assertEqual(data.turrets_per_team, 2)
 
-    def test_draft_keeps_its_top_level_liquids_and_music_beside_editor_layout(self):
+    def test_verified_force_field_layout_colors_only_matching_remote_fields(self):
+        world = f'{KATA.package}.{KATA.level}:'
+        adapter = self.add_adapter(f'''return {{editor_layout={{format=1,map_id={KATA.id!r},
+            package={KATA.package!r},world={world!r},layout={{
+                power_groups={{T2Group1={{mode='always'}}}}, powered_shields={{
+                    {{team=1,power_group='T2Group1',passable='team',position_cm={{0,0,0}},half_size_cm={{100,160}},yaw_degrees=0}},
+                    {{team=1,power_group='T2Group1',passable='all',position_cm={{200,0,0}},half_size_cm={{100,160}},yaw_degrees=0}},
+                    {{team=1,power_group='T2Group1',passable='enemy',position_cm={{400,0,0}},half_size_cm={{100,160}},yaw_degrees=0}},
+                    {{team=1,power_group='T2Group1',passable='none',position_cm={{600,0,0}},half_size_cm={{100,160}},yaw_degrees=180,on_power_loss='weaken'}},
+                    {{team=1,power_group='T2Group1',position_cm={{800,0,0}},half_size_cm={{100,160}},yaw_degrees=0}}
+                }}
+            }} }} }}''')
+        maps = self.catalog([adapter], public=True)
+        self.assertEqual(maps[KATA.id].force_fields[4].passable, 'none')
+        self.assertIsNone(maps[BLIZZARD.id].force_fields)
+        # The host's rows stay for the client's access mirror even when a source-game style replaces force_fields.
+        self.assertEqual(maps[KATA.id].shield_access[2].passable, 'all')
+        self.assertIsNone(maps[BLIZZARD.id].shield_access)
+        self.lua.globals().mapDefinitions = maps
+        self.lua.globals().fieldWorldPrefix = world
+        self.lua.execute('''
+            function valid(object) return object ~= nil end
+            function FName(value) return value end
+            function report(message) error(message) end
+            local function object()
+                return {GetAddress=function(self) return self end}
+            end
+            local world, other_world = object(), object()
+            gs = object()
+            function gs:GetWorld() return world end
+            function gs:GetFullName() return 'GameState ' .. fieldWorldPrefix .. 'PersistentLevel.State' end
+            function shield(x, z, rotation, height)
+                local actor, material, mesh = object(), object(), object()
+                actor.ForceFieldMesh, actor.CachedMID = mesh, material
+                function actor:GetClass()
+                    return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/ForceField/BP_Deployed_ForceField.BP_Deployed_ForceField_C' end}
+                end
+                function actor:GetWorld() return self.world or world end
+                function actor:HasAuthority() return self.authority end
+                function actor:GetOwner() return self.owner end
+                function actor:GetInstigator() return self.instigator end
+                function actor:GetTeamId() return self.team or 1 end
+                function actor:K2_GetActorLocation() return {X=x,Y=0,Z=z} end
+                function actor:K2_GetActorRotation() return {Pitch=0,Roll=0,Yaw=rotation} end
+                function actor:GetActorScale3D() return {X=1,Y=.5,Z=height} end
+                function mesh:GetOwner() return actor end
+                function mesh:GetMaterial(index) assert(index==0); return material end
+                material.color, material.writes = {R=.07,G=.08,B=.09,A=.75}, 0
+                function material:K2_GetVectorParameterValue(name) assert(name=='Outline_Color'); return self.color end
+                function material:SetVectorParameterValue(name, color)
+                    assert(name=='Outline_Color')
+                    self.writes, self.color = self.writes+1, color
+                end
+                return actor
+            end
+            actors = {shield(0,-143,0,1), shield(200,-143,0,1), shield(400,-143,0,1),
+                      shield(600,-151.5,-180,.5), shield(800,-143,0,1), shield(0,-143,0,1),
+                      shield(200,-143,0,1), shield(400,-143,0,1), shield(0,-143,90,1),
+                      shield(600,-143,180,1), shield(0,-143,0,1), shield(0,-143,0,1)}
+            actors[6].owner = object()
+            actors[7].world = other_world
+            actors[8].team = 2
+            actors[10].authority = true
+            actors[11].instigator = object()
+            actors[12].CachedMID = nil
+            function FindAllOf(class) assert(class=='BP_Deployed_ForceField_C'); return actors end
+        ''')
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = source.index('local configure_force_field_colors=') + len('local configure_force_field_colors=')
+        finish = source.index('\nlocal allowedMaps=', start)
+        color_fields = self.lua.execute('return ' + source[start:finish])
+        game_state = self.lua.globals().gs
+        color_fields(game_state)
+        color_fields(game_state)
+        actors = self.lua.globals().actors
+        expected = ((.28, .89, .31), (1, .4, 0), (.55, .55, .55), (0, .55, .99))
+        for index, rgb in enumerate(expected, 1):
+            material = actors[index].CachedMID
+            self.assertEqual((material.color.R, material.color.G, material.color.B), rgb)
+            self.assertEqual(material.color.A, .75)
+            self.assertEqual(material.writes, 1)
+        for index in range(5, 12):
+            self.assertEqual(actors[index].CachedMID.writes, 0)
+
+        self.lua.execute('''
+            actors[1].CachedMID.color.R = .07
+            fieldWorldPrefix = '/Game/Nonmatching.World:'
+        ''')
+        color_fields(game_state)
+        self.assertEqual(actors[1].CachedMID.writes, 2)
+        other_state = self.lua.eval('''{GetAddress=function(self) return self end,
+            GetFullName=gs.GetFullName,GetWorld=gs.GetWorld}''')
+        actors[1].CachedMID.color.R = .07
+        color_fields(other_state)
+        self.assertEqual(actors[1].CachedMID.writes, 2)
+
+    def test_unverified_or_legacy_force_field_layout_does_not_color_runtime_fields(self):
+        world = f'{KATA.package}.{KATA.level}:'
+        cases = ((world, '{}', "passable='all',"),
+                 (world, '{T2Group1={}}', ''),
+                 ('WrongWorld:', '{T2Group1={}}', "passable='all',"),
+                 (world, '{T2Group1={}}', "passable='invalid',"))
+        for index, (editor_world, group, access) in enumerate(cases):
+            with self.subTest(editor_world=editor_world, group=group, access=access):
+                self.run = self.root / f'field-layout-{index}'
+                self.run.mkdir()
+                adapter = self.add_adapter(f'''return {{editor_layout={{format=1,map_id={KATA.id!r},
+                  package={KATA.package!r},world={editor_world!r},layout={{
+                    power_groups={group}, powered_shields={{{{team=1,power_group='T2Group1',{access}
+                         position_cm={{0,0,0}},half_size_cm={{100,160}},yaw_degrees=0}}}}
+                  }} }} }}''')
+                self.assertIsNone(self.catalog([adapter])[KATA.id].force_fields)
+
+    def test_author_named_map_uses_only_its_own_valid_turret_layout(self):
+        name = 'DMW_Confusco_T2'
+        map_definition = MapDefinition(name, 'Confusco', name, f'Arena_{name}_P')
+        self.definitions[name] = map_definition
+        world = f'{map_definition.package}.{map_definition.level}:'
+        for index, (map_id, package, layout_world, count, expected) in enumerate((
+                (name, map_definition.package, world, '3', 3),
+                (name, map_definition.package, world, '11', None),
+                ('AnotherMap', map_definition.package, world, '3', None),
+                (name, '/Game/Maps/Community/AnotherMap/Level', world, '3', None),
+                (name, map_definition.package, 'AnotherLevel:', '3', None),
+        )):
+            with self.subTest(map_id=map_id, package=package, world=layout_world, count=count):
+                self.run = self.root / f'named-map-{index}'
+                self.run.mkdir()
+                source = f'''return setmetatable({{editor_layout={{format=1,map_id={map_id!r},
+                  package={package!r},world={layout_world!r},layout={{turrets_per_team={count}}}}}}},
+                  {{__call=function() return nil end}})'''
+                row = self.add_adapter(source, map_definition)
+                path = write_map_definitions(self.root, self.run, self.definitions, map_definition, {'files': [row]})
+                data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
+                self.assertEqual(data.turrets_per_team, expected)
+
+    def test_draft_keeps_its_top_level_liquids_music_and_weather_beside_editor_layout(self):
         # Quagmire T2 v004 (DraftT2047, Dec 2): the Map Tool writes sound_set, liquids and music at the top level
         # and the layout in editor_layout; reading only editor_layout lost the T2 sounds and every splash.
         draft = MapDefinition('DraftT2047', 'Converted', 'DraftT2047', 'Arena_DraftT2047_P')
@@ -209,6 +381,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
             with self.subTest(layout=layout.split('=')[0]):
                 source = f'''return setmetatable({{format=1,map_id={draft.id!r},package={draft.package!r},
                   world={world!r},sound_set="T2",music={{track="t2-lush"}},
+                  weather_drawn={{kind="leaves",actors={{{{actor="DraftT2047_Weather_00",index=0}}}}}},
                   liquids={{{{id="liquid1",splash_pool_tag="T3HazardSplash"}}}},
                   editor_layout={{format=1,map_id={draft.id!r},package={draft.package!r},world={world!r},
                     {layout}}} }}, {{__call=function() return nil end}})'''
@@ -221,6 +394,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertEqual(data.liquids[1].splash_pool_tag, 'T3HazardSplash')
                 self.assertEqual(data.turrets_per_team, 2)
                 self.assertEqual(data.music_route, 't2_lush')
+                self.assertEqual(data.weather_drawn.kind, 'leaves')
 
     def test_downloaded_objectives_override_bundled_and_signed_runtime_is_independent(self):
         module = (ROOT / 'lua/weather.lua').read_bytes()
@@ -411,6 +585,137 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
           else
             assert(#active.opacity==0)
           end
+                ''')
+
+    def drawn_scene(self):
+        return '''
+          local row=maps.KatabaticT22026
+          local world={GetAddress=function()return 1 end}
+          local getWorld=function()return world end
+          gs={GetWorld=getWorld,HasAuthority=function()return false end,
+              GetFullName=function()return row.world..'PersistentLevel.GS' end}
+          position={X=100,Y=-185,Z=250}
+          pc={GetWorld=getWorld,IsLocalPlayerController=function()return true end,
+              PlayerCameraManager={GetCameraLocation=function()return position end}}
+          actors={}
+          for i=0,2 do
+            local body={vectors={},opacity={}}
+            function body:GetCollisionEnabled()return 0 end
+            function body:SetVectorParameterValueOnMaterials(name,value)self.vectors[name]=value end
+            function body:SetScalarParameterValueOnMaterials(name,value)
+              assert(name=='WeatherOpacity');self.opacity[#self.opacity+1]=value
+            end
+            local label=i<2 and 'Kata_Weather_0'..i or 'Snow00'
+            local actor={StaticMeshComponent=body,GetWorld=getWorld,moves=0,
+                         GetFullName=function()return 'StaticMeshActor '..row.world..'PersistentLevel.'..label end}
+            function actor:SetActorHiddenInGame(hidden)self.hidden=hidden end
+            function actor:K2_TeleportTo()self.moves=self.moves+1;return true end
+            actors[i+1]=actor
+          end
+          t,nextTick=0,nil
+          function FindAllOf(kind)return kind=='StaticMeshActor' and actors or {} end
+          function FName(name)return name end
+          function StaticFindObject()return {GetTimeSeconds=function()return t end} end
+          function ExecuteInGameThreadWithDelay(_,callback)nextTick=callback end
+          function step(delta)t=t+delta;nextTick() end
+          lines={}
+          scan=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil end,
+                      scope=function()end,report=function(line)lines[#lines+1]=line end})
+        '''
+
+    def test_weather_a_map_draws_itself_goes_under_its_own_name(self):
+        # No list of kinds: the map's materials move and mask the weather; the client sets the indoor boxes,
+        # fades indoors and moves nothing.
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        drawn = ('row.weather=nil;row.weather_drawn={kind="leaves",fade_when_camera_inside=true,'
+                 'actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}},'
+                 'exclusions={{center_cm={100,-200,250},half_cm={5,20,30},yaw=90}}};row.objectives=')
+        self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))])
+        self.lua.execute(self.drawn_scene() + '''
+          local row=maps.KatabaticT22026
+          assert(row.weather==nil and row.weather_drawn.kind=='leaves')
+          scan(gs,pc);scan(gs,pc)
+          assert(#lines==1 and lines[1]=='WEATHER_DRAWN_READY|kind=leaves|layers=2|boxes=1|local_cosmetic=true',lines[1])
+          for i=1,2 do
+            local mesh=actors[i].StaticMeshComponent
+            assert(mesh.vectors.WeatherBox1_Center.Y==-200 and mesh.vectors.WeatherBox1_Half.Z==30)
+            assert(math.abs(mesh.vectors.WeatherBox1_Axis.X)<1e-12 and mesh.vectors.WeatherBox1_Axis.Y==1)
+            assert(mesh.vectors.WeatherColor==nil and not actors[i].hidden)
+          end
+          assert(next(actors[3].StaticMeshComponent.vectors)==nil)
+          step(0);step(.25)
+          position={X=115,Y=-200,Z=250};step(.25);step(.25);step(.25)
+          position.Z=281;step(.25);step(.25);step(.25)
+          local expected={1,.5,0,.5,1}
+          for i=1,2 do
+            local opacity=actors[i].StaticMeshComponent.opacity
+            assert(#opacity==#expected)
+            for n,value in ipairs(expected)do assert(opacity[n]==value) end
+            assert(actors[i].moves==0)
+          end
+        ''')
+
+    def test_drawn_weather_runs_beside_the_maps_other_weather_and_goes_with_weather_off(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        drawn = ('row.weather.actors={{actor="Snow00",index=0}};row.weather_drawn={kind="spores_2",'
+                 'actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}}};row.objectives=')
+        adapter = self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))
+        self.lua.globals().maps = self.catalog([adapter])
+        self.lua.execute(self.drawn_scene() + '''
+          scan(gs,pc)
+          assert(lines[1]=='WEATHER_DRAWN_READY|kind=spores_2|layers=2|boxes=0|local_cosmetic=true',lines[1])
+          assert(lines[2]:find('WEATHER_2026_READY|kind=snow',1,true),lines[2])
+          step(.25)
+          assert(actors[3].moves>0 and actors[1].moves==0 and actors[2].moves==0)
+          assert(#actors[1].StaticMeshComponent.opacity==0)
+          -- Weather Off hides the map-drawn layers with the rest.
+          maps.KatabaticT22026.weather_off=true
+          gs.HasAuthority=function()return false end
+          local off=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil end,
+                      scope=function()end,report=function(line)lines[#lines+1]=line end})
+          off(gs,pc)
+          assert(actors[1].hidden and actors[2].hidden and actors[3].hidden)
+        ''')
+
+    def test_bad_drawn_weather_still_starts_the_maps_legacy_weather(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        for drawn in ('{kind="two words",actors={{actor="Kata_Weather_00",index=0}}}', 'true'):
+            with self.subTest(drawn=drawn):
+                self.run = self.root / ('bad-type' if drawn == 'true' else 'bad-kind')
+                self.run.mkdir()
+                fields = f'row.weather.actors={{{{actor="Snow00",index=0}}}};row.weather.density=1;row.weather_drawn={drawn};row.objectives='
+                self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', fields))])
+                self.lua.execute(self.drawn_scene() + '''
+          scan(gs,pc);scan(gs,pc)
+          assert(#lines==2 and lines[1]:find('WEATHER_DRAWN_ERROR',1,true))
+          assert(lines[2]:find('WEATHER_2026_READY|kind=snow',1,true))
+          step(0)
+          assert(actors[1].moves==0 and actors[2].moves==0 and actors[3].moves==1)
+                ''')
+
+    def test_drawn_weather_rejects_malformed_values_before_actor_setup(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        good = 'kind="leaves",actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}}'
+        for index, (bad, error) in enumerate((
+                ('kind="two words",actors={{actor="Kata_Weather_00",index=0}}', 'weather_drawn_requires_its_name'),
+                ('actors={{actor="Kata_Weather_00",index=0}}', 'weather_drawn_requires_its_name'),
+                ('kind="leaves",actors={}', 'weather_drawn_actor_contract'),
+                ('kind="leaves",actors={{actor="Kata_Weather_00",index=0},[3]={actor="Kata_Weather_01",index=2}}',
+                 'weather_drawn_actor_contract'),
+                ('kind="leaves",actors={{actor="Kata_Weather_00",index=1}}', 'weather_drawn_actor_identity'),
+                (good + ',fade_when_camera_inside=1', 'weather_camera_fade_requires_boolean'),
+                (good + ',exclusions={{center_cm={0,0,0},half_cm={0,1,1},yaw=0}}',
+                 'weather_exclusion_requires_positive_half_extents'))):
+            with self.subTest(bad=bad):
+                self.run = self.root / f'bad{index}'
+                self.run.mkdir()
+                drawn = f'row.weather=nil;row.weather_drawn={{{bad}}};row.objectives='
+                self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))])
+                self.lua.globals().expected = error
+                self.lua.execute(self.drawn_scene() + '''
+          scan(gs,pc);scan(gs,pc)
+          assert(#lines==1 and lines[1]:find('WEATHER_DRAWN_ERROR',1,true) and lines[1]:find(expected,1,true))
+          for i=1,3 do assert(next(actors[i].StaticMeshComponent.vectors)==nil and not actors[i].hidden) end
                 ''')
 
     def test_exclusions_reject_malformed_values_before_actor_setup(self):

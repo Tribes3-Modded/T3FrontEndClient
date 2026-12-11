@@ -6,21 +6,119 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent/'experimental/direct-hosting/src'))
-from direct_client import RankedPugPanel
+from direct_client import DirectClient, RankedPugPanel
 from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_public_only_stats_show_cross_server_career_without_a_ranked_queue(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        history_requests = []
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
+                                  game_status='idle', controls_busy=False, play_actions=tk.Frame(root),
+                                  sidebar=tk.Frame(root), show_panel=lambda _: None, schedule_ui=root.after)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        lobby = SimpleNamespace(pug_supported=False, career_supported=True, map_label=lambda key: key,
+                                career=lambda **data: history_requests.append(data))
+        panel = RankedPugPanel(tk, desktop, lobby)
+        panel.submit = lambda kind, request: request()
+        self.assertFalse(desktop.play_actions.winfo_children())
+        self.assertNotIn('shared-ranked', panel.stats_views)
+        self.assertEqual(panel.stats_view, 'career')
+        panel.open('stats')
+        self.assertEqual(history_requests.pop(), {'offset': 0})
+        player = 'k_' + 'a' * 32
+        panel.render_career(0, {'more': True, 'players': [
+            dict(playerId=player, name='Pilot', matches=2, kills=10, deaths=4, assists=1,
+                 captures=2, returns=0, flagGrabs=3, flagHeldSeconds=65),
+        ]})
+        self.assertEqual(panel.career_table.set(player, 'flagHeldSeconds'), '1:05')
+        self.assertEqual(panel.career_table.set(player, 'kills'), '10')
+        panel.career_table.selection_set(player)
+        panel.load_career_history()
+        self.assertEqual(history_requests.pop(), {'profile': player})
+        panel.render_career_history({'playerId': player, 'trackedMatches': 1,
+                                      'opponents': [{'kind': 'killedBy', 'name': 'Rival', 'count': 2}], 'modes': [
+            dict(kind='public', matches=1), dict(kind='private', matches=1),
+        ], 'recent': [
+            dict(map='Drydock', region='Atlanta', kind='public', blue=3, red=1, stats={'kills': 6, 'deaths': 2}),
+            dict(map='Torment', region='Tokyo', kind='private', blue=1, red=2, stats={'kills': 4, 'deaths': 2}),
+        ]})
+        self.assertEqual([panel.career_history.set(item, 'region') for item in panel.career_history.get_children()],
+                         ['Atlanta', 'Tokyo'])
+        self.assertIn('Killed by · Rival ×2', panel.career_opponents.get())
+        panel.career_next.invoke()
+        self.assertEqual(history_requests.pop(), {'offset': 25})
+
+    def test_shared_ranking_is_an_additive_stats_view_available_to_public_guests(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        requests = []
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
+                                  game_status='idle', controls_busy=False, play_actions=tk.Frame(root),
+                                  sidebar=tk.Frame(root), show_panel=lambda _: None, schedule_ui=root.after)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        lobby = SimpleNamespace(pug_supported=False, career_supported=True, shared_ranked_supported=True,
+                                shared_ranked=lambda **data: requests.append(data))
+        panel = RankedPugPanel(tk, desktop, lobby)
+        panel.submit = lambda kind, request: request()
+        self.assertFalse(desktop.play_actions.winfo_children())
+        self.assertEqual(set(panel.stats_views), {'career', 'shared-ranked'})
+        panel.open_stats_view('shared-ranked')
+        self.assertEqual(requests.pop(), {'offset': 0, 'sort': 'rank'})
+        panel.render_shared_ranked(0, 'rank', {'environment': 'test', 'more': True, 'players': [
+            dict(name='Pilot', rank=1, mu=32.4, sigma=4.3, wins=2, losses=1, draws=0,
+                 serverName='GameServer01', region='Dev East'),
+            dict(name='Rookie', rank=None, mu=25, sigma=8.1, wins=0, losses=0, draws=1,
+                 serverName=None, region='Dev West'),
+        ]})
+        tree = panel.shared_ranked_table
+        first, second = tree.get_children()
+        self.assertEqual(tree.set(first, 'server'), 'GameServer01 (Dev East)')
+        self.assertEqual(tree.set(first, 'mu'), '32.40')
+        self.assertEqual(tree.set(second, 'rank'), 'Provisional')
+        self.assertEqual(tree.set(second, 'server'), 'Dev West')
+        self.assertEqual(panel.shared_ranked_message.get(), 'Dev ladder')
+        panel.shared_ranked_next.invoke()
+        self.assertEqual(requests.pop(), {'offset': 25, 'sort': 'rank'})
+        panel.load_shared_ranked(sort='wins')
+        self.assertEqual(requests.pop(), {'offset': 0, 'sort': 'wins'})
+        panel.render_shared_ranked(0, 'rank', {'environment': 'invalid', 'players': []})
+        self.assertEqual(tree.get_children(), (first, second))
+        self.assertIn('invalid', panel.shared_ranked_message.get())
+
+    def test_shared_ranked_capability_is_versioned_and_requests_need_no_lobby_token(self):
+        client = DirectClient.__new__(DirectClient)
+        client.apply_direct_capabilities({'careerStats': 1})
+        self.assertFalse(client.shared_ranked_supported)
+        client.apply_direct_capabilities({'careerStats': 1, 'careerRankedStats': True})
+        self.assertFalse(client.shared_ranked_supported)
+        client.apply_direct_capabilities({'careerStats': 1, 'careerRankedStats': 1, 'rankedPug': 1,
+                                          'publicCTF': True, 'publicOnly': True})
+        self.assertTrue(client.shared_ranked_supported)
+        self.assertFalse(client.pug_supported)
+        with patch.object(client, '_request', return_value={'players': []}) as request:
+            self.assertEqual(client.shared_ranked(offset=0), {'players': []})
+        request.assert_called_once_with('ranked-career-stats', {'offset': 0}, use_lobby_token=False)
+
     def test_play_queue_ballot_loading_and_profile_controls(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
         root.withdraw()
         navigated, requests = [], []
-        desktop = SimpleNamespace(root=root, closing=False, current_panel='pug', game_status='idle',
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
                                   show_panel=navigated.append)
         desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         panel = RankedPugPanel(tk, desktop, SimpleNamespace(map_label=lambda key: key))
         panel.action = lambda action, **params: requests.append((action, params))
@@ -56,11 +154,12 @@ class RankedLauncherTests(unittest.TestCase):
         root = tk.Tk()
         self.addCleanup(root.destroy)
         root.withdraw()
-        desktop = SimpleNamespace(root=root, closing=False, current_panel='pug', game_status='idle',
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
                                   show_panel=lambda _: None, player_name_for_action=lambda: 'Linked Player')
         desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         requests = []
         lobby = SimpleNamespace(pug_discord_supported=True, map_label=lambda key: key,

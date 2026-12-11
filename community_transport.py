@@ -14,6 +14,22 @@ import threading
 from dynamic_destination import destination,isolated_source
 from community_maps import BY_ID, MAX_MAPS, valid_id, valid_label
 try:
+    from community_maps import CAPTURE_THE_FLAG, MATCH_MODE_LABELS, TEAM_DEATHMATCH
+except ImportError:  # Legacy signed updates retain the installed map module.
+    CAPTURE_THE_FLAG, TEAM_DEATHMATCH = 'ctf', 'tdm'
+    MATCH_MODE_LABELS = {CAPTURE_THE_FLAG: 'Capture the Flag', TEAM_DEATHMATCH: 'Team Deathmatch',
+                         'ta_arena': 'Arena (Tribes: Ascend)'}
+# Match lists accept any well-formed mode code, so a server mode this client doesn't know never hides the list (M10).
+LISTED_MODE = re.compile(r'[a-z][a-z0-9_]{0,15}')
+# Short names and score units for the Starter's lobby lists; an unknown mode shows its code.
+MODE_SHORT_LABELS = {CAPTURE_THE_FLAG: 'CTF', TEAM_DEATHMATCH: 'TDM', 'ta_arena': 'Arena'}
+MODE_SCORE_UNITS = {CAPTURE_THE_FLAG: 'caps', TEAM_DEATHMATCH: 'kills', 'ta_arena': 'unused'}
+
+
+def mode_code(label):
+    """The mode code for a picker label; Capture the Flag when none matches."""
+    return next((code for code, text in MATCH_MODE_LABELS.items() if text == label), CAPTURE_THE_FLAG)
+try:
     from community_maps import validated_boundary
 except ImportError:  # Starter updates replace this file but not community_maps.py; the host validates instead.
     def validated_boundary(value):
@@ -26,6 +42,8 @@ from player_names import display_name
 MAX_LOBBY_BOTS = 12
 PRIVATE_ADMISSION_HEADER = 'X-T3-Private-Join'
 MATCH_ROSTER_HEADER = 'X-T3-Match-Rosters'
+SETUP_LOBBIES_HEADER = 'X-T3-Setup-Lobbies'
+OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
 
@@ -257,16 +275,14 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
 def read_server_map_options(items):
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_MAPS:
         raise ValueError('Invalid lobby map list.')
-    labels, ids, names = {}, set(), set()
+    labels, ids = {}, set()  # IDs are unique; labels may repeat across games
     for item in items:
         if not isinstance(item, dict) or set(item) != {'id', 'label'}:
             raise ValueError('Invalid lobby map option.')
         name, label = item['id'], item['label']
-        if (not valid_id(name) or name.casefold() in ids
-                or not valid_label(label) or label.casefold() in names):
+        if not valid_id(name) or name.casefold() in ids or not valid_label(label):
             raise ValueError('Invalid or duplicate server map option.')
         ids.add(name.casefold())
-        names.add(label.casefold())
         labels[name] = label
     return labels
 
@@ -310,11 +326,11 @@ class CommunityClient:
     def request_headers(self):
         return {'Host': self.authority, 'Accept': 'application/json',
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',
-                MATCH_ROSTER_HEADER: '1',
+                MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
                 WEATHER_HEADER: '1'}
 
-    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True):
+    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None):
         headers = self.request_headers()
         method, body = 'GET', None
         if data is not None:
@@ -323,7 +339,9 @@ class CommunityClient:
             if len(body) > 4096:
                 raise CommunityError('Request is too large.')
             headers.update({'Content-Type':'application/json', 'Origin':self.origin})
-            if self.token and use_lobby_token:
+            if lobby_token is not None:
+                headers['X-Lobby-Token'] = lobby_token
+            elif self.token and use_lobby_token:
                 headers['X-Lobby-Token'] = self.token
             if spectator_token is not None:
                 headers['X-Spectator-Token']=spectator_token
@@ -378,7 +396,22 @@ class CommunityClient:
             return self.server_maps.get(name)
         return BY_ID[name].label if name in BY_ID else None
 
-    def create(self, name, *, locked=None, map_id=None):
+    @staticmethod
+    def _create_payload(name, *, locked=None, map_id=None, mode=None):
+        data = {'name': name}
+        if locked is not None:
+            if type(locked) is not bool:
+                raise CommunityError('Choose whether to lock the lobby.')
+            data['locked'] = locked
+        if map_id is not None:
+            data['map'] = map_id
+        if mode is not None:
+            if not isinstance(mode, str) or mode not in MATCH_MODE_LABELS:
+                raise CommunityError('Choose an available match mode.')
+            data['mode'] = mode
+        return data
+
+    def create(self, name, *, locked=None, map_id=None, mode=None):
         with self.lock:
             if self.code is not None:
                 try:
@@ -386,14 +419,44 @@ class CommunityClient:
                 except CommunityError as exc:
                     if exc.code not in ('lobby_missing', 'session_invalid'):
                         raise
-            data = {'name':name}
-            if locked is not None:
-                if type(locked) is not bool:
-                    raise CommunityError('Choose whether to lock the lobby.')
-                data['locked'] = locked
-            if map_id is not None:
-                data['map'] = map_id
+            data = self._create_payload(name, locked=locked, map_id=map_id, mode=mode)
             return self._remember(self._request('create', data))
+
+    def request_lobby_creation(self, name, request_id, **options):
+        # A cancelled or stale response must never install a lobby session.
+        data = self._create_payload(name, **options)
+        return self._request('create', dict(data, createRequestId=request_id), use_lobby_token=False)
+
+    def accept_lobby_creation(self, response):
+        return self._remember(response)
+
+    def request_match_start(self, request_id, seat):
+        code, token, player_id = seat
+        if not code or not token or not player_id:
+            raise CommunityError('No valid lobby action is available.')
+        result = self._request('start', {'code': code, 'startRequestId': request_id}, lobby_token=token)
+        return self._action_room(result, code, player_id)
+
+    def cancel_lobby_start(self, request_id, seat=None):
+        # Use an independent connection and the original seat. The request
+        # being cancelled may still be waiting for a network response.
+        if seat is None:
+            result = self._request('cancel-create', {'createRequestId': request_id}, use_lobby_token=False)
+            if result.get('cancelled') is True:
+                return
+        else:
+            code, token, _ = seat
+            if not code or not token:
+                raise CommunityError('No valid lobby action is available.')
+            try:
+                result = self._request('leave', {'code': code, 'cancelStart': request_id}, lobby_token=token)
+            except CommunityError as exc:
+                if exc.code in ('lobby_missing', 'session_invalid'):
+                    return
+                raise
+            if result.get('left') is True:
+                return
+        raise CommunityError('Invalid lobby cancellation response.')
 
     def join(self, code, name):
         with self.lock:
@@ -420,6 +483,15 @@ class CommunityClient:
                 raise CommunityError('The selected match was replaced. Refresh and try again.')
             return self._remember(response)
 
+    def join_setup_lobby(self, lobby_id, name):
+        if not isinstance(lobby_id, str) or re.fullmatch('[0-9a-f]{32}', lobby_id) is None:
+            raise CommunityError('Select an open setup lobby.')
+        with self.lock:
+            response = self._request('join-lobby', {'lobbyId': lobby_id, 'name': name}, use_lobby_token=False)
+            if response.get('lobbyId') != lobby_id:
+                raise CommunityError('The selected lobby changed. Refresh Play and try again.')
+            return self._remember(response)
+
     def resume(self):
         """Recover only this freshly verified device's existing membership."""
         with self.lock:
@@ -441,7 +513,7 @@ class CommunityClient:
 
     def action(self, operation, **data):
         with self.lock:
-            if self.code is None or operation not in ('state', 'team', 'map', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules'):
+            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules'):
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
@@ -466,10 +538,14 @@ class CommunityClient:
                     raise CommunityError('Invalid leave response.')
                 self.code = self.token = self.player_id = None
                 return None
-            room = result.get('room')
-            if not isinstance(room, dict) or room.get('code') != self.code or room.get('playerId') != self.player_id:
-                raise CommunityError('Lobby response does not match this session.')
-            return room
+            return self._action_room(result, self.code, self.player_id)
+
+    @staticmethod
+    def _action_room(result, code, player_id):
+        room = result.get('room')
+        if not isinstance(room, dict) or room.get('code') != code or room.get('playerId') != player_id:
+            raise CommunityError('Lobby response does not match this session.')
+        return room
 
     def match_endpoint(self):
         """Read a fresh server state and validate its allocated game endpoint."""
@@ -508,6 +584,10 @@ class CommunityClient:
         pattern=r'[0-9a-f]{32}' if spectator else r'[A-Za-z0-9_-]{1,64}'
         if not isinstance(match_id,str) or not re.fullmatch(pattern,match_id):
             raise CommunityError('The server did not provide a valid match identity.')
+        if self.map_label(name) is None and self.server_maps is not None and isinstance(name,str):
+            # The host added this map after this Starter read its catalog (atl1, Dec 4): read it again
+            # once, as the live match list does, instead of failing every retry until a restart.
+            self.capabilities()
         if self.map_label(name) is None or not isinstance(fingerprint,str) or not re.fullmatch(r'[0-9a-f]{64}',fingerprint):
             raise CommunityError('The server did not provide a valid map version.')
         if spectator and match.get('role')!='spectator':
@@ -534,6 +614,10 @@ class CommunityClient:
             if type(match['weather']) is not bool:
                 raise CommunityError('Invalid match weather policy.')
             target['weather'] = match['weather']
+        if 'minimapVisibility' in match:
+            if match['minimapVisibility'] not in ('hidden', 'hidden_if_sensorless'):
+                raise CommunityError('Invalid match minimap policy.')
+            target['minimapVisibility'] = match['minimapVisibility']
         if match.get('boundary') is not None:
             try:
                 target['boundary'] = validated_boundary(match['boundary'])
@@ -542,14 +626,19 @@ class CommunityClient:
         if spectator:target['role']='spectator'
         return target
 
-    def live_matches(self):
+    def live_matches(self, *, open_only=False):
+        route = OPEN_LOBBIES_ROUTE if open_only else 'matches'
         with self.lock:
-            value=self._request('matches',use_lobby_token=False)
+            value=self._request(route,use_lobby_token=False)
             matches=value.get('matches')
             if not isinstance(matches,list):raise CommunityError('Invalid live match list.')
             rosters = value.get('matchRosters', {})
             if not isinstance(rosters, dict):
                 raise CommunityError('Invalid live match rosters.')
+            modes = value.get('matchModes', {})
+            if not isinstance(modes, dict) or any(not isinstance(mode, str) or LISTED_MODE.fullmatch(mode) is None
+                                                  for mode in modes.values()):
+                raise CommunityError('Invalid live match modes.')
             limits = value.get('matchLimits', {})
             if not isinstance(limits, dict):
                 raise CommunityError('Invalid live match limits.')
@@ -582,7 +671,11 @@ class CommunityClient:
                 raise CommunityError('Invalid live match rosters.')
             if not limits.keys() <= seen:
                 raise CommunityError('Invalid live match limits.')
+            if not modes.keys() <= seen:
+                raise CommunityError('Invalid live match modes.')
             for item in result:
+                if item['id'] in modes:
+                    item['matchMode'] = modes[item['id']]
                 roster = rosters.get(item['id'])
                 if item['id'] in rosters:
                     if (not isinstance(roster, list) or len(roster) != item['playerCount']
@@ -598,6 +691,22 @@ class CommunityClient:
                         item['matchLimits'] = validated_match_limits(limits[item['id']])
                     except ValueError as exc:
                         raise CommunityError(str(exc)) from exc
+            lobbies = value.get('lobbies', [])
+            if not isinstance(lobbies, list) or len(lobbies) > 128:
+                raise CommunityError('Invalid setup lobby list.')
+            setup_fields = {'id', 'map', 'label', 'matchMode', 'playerCount', 'playerCapacity', 'canJoin', 'joinReason'}
+            for item in lobbies:
+                if (not isinstance(item, dict) or item.keys() != setup_fields
+                        or not isinstance(item['id'], str) or re.fullmatch('[0-9a-f]{32}', item['id']) is None
+                        or item['id'] in seen or not valid_id(item['map']) or not valid_label(item['label'])
+                        or not isinstance(item['matchMode'], str) or LISTED_MODE.fullmatch(item['matchMode']) is None
+                        or type(item['playerCount']) is not int or type(item['playerCapacity']) is not int
+                        or not 1 <= item['playerCount'] <= item['playerCapacity'] <= 24
+                        or type(item['canJoin']) is not bool or not isinstance(item['joinReason'], str)
+                        or len(item['joinReason']) > 160 or item['canJoin'] == bool(item['joinReason'])):
+                    raise CommunityError('Invalid setup lobby list.')
+                seen.add(item['id'])
+                result.append(dict(item, setup=True, canSpectate=False))
             # A host can change its catalog between the handshake and the live match list.
             # Refresh only after validating the response shape, counts and roster fields.
             def catalog_matches():

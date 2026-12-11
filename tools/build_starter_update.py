@@ -1,12 +1,14 @@
 """Build a signed, cumulative Community Starter index and its content-addressed files."""
 import argparse
 from base64 import b64decode, b64encode, b85encode
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 import zlib
 
 
@@ -76,14 +78,28 @@ def skin_art(root, names):
     return artwork
 
 
-def bundled_launcher_art(raw, root):
-    names = ('phoenix-world.png', 'phoenix-icon.png', 'phoenix-emblem.png',
-             'blood-eagle-world.png', 'blood-eagle-emblem.png')
+# The launcher's artwork rides in two allowlisted modules whose code rarely changes, not in desktop_launcher.py
+# (#345): the launcher stays far under MAX_FILE, every installed updater already accepts both paths, and the
+# Starter skips a file whose bytes and sha256 it already has, so a launcher-only update downloads only the
+# launcher. Packing is deterministic (fixed order, base85, zlib level 9), so unchanged art gives the same bytes.
+LAUNCHER_ART = ('phoenix-world.png', 'phoenix-icon.png', 'phoenix-emblem.png', 'blood-eagle-world.png')
+ART_CARRIER = 'startup_paths.py'
+ICON_CARRIER = 'startup_timing.py'
+LAUNCHER_CARRIERS = (ART_CARRIER, ICON_CARRIER)
+# Warn while a signed file still fits, so the next change does not find the limit first.
+WARN_FRACTION = 0.9
+
+
+def launcher_icon(root):
     icon = root / 'branding' / 'phoenix.ico'
     if icon.resolve(strict=True) != icon:
         raise ValueError('Linked Starter icon is not permitted.')
-    raw = replace_slot(raw, 'PHOENIX_ART = {}', skin_art(root, names))
-    return replace_slot(raw, "PHOENIX_ICON_DEFLATE = b''", b85encode(zlib.compress(icon.read_bytes(), 9)))
+    return b85encode(zlib.compress(icon.read_bytes(), 9))
+
+
+def with_launcher_carriers(paths):
+    """A launcher update also carries its artwork modules; unchanged ones are not downloaded again."""
+    return set(paths) | set(LAUNCHER_CARRIERS) if 'desktop_launcher.py' in paths else set(paths)
 
 
 def bundled_armor_viewport(raw, root):
@@ -98,6 +114,20 @@ def bundled_armor_viewport(raw, root):
     raw = raw.replace(marker, viewport.read_bytes().rstrip(b'\n'), 1)
     catalog = {tuple(key.split('/', 1)): value for key, value in json.loads(models.read_bytes()).items()}
     return replace_slot(raw, 'ARMOR_MODEL_BLOBS = {}', catalog)
+
+
+def signed_launcher_payload(raw, root):
+    bundled = bundled_boundary_launcher(raw, root)
+    if len(bundled) <= MAX_FILE:
+        return bundled
+    # The existing signed updater accepts at most 1 MiB. Strip comments from
+    # the bundled copy while keeping source line numbers and encoding declarations.
+    lines = bundled.decode('utf-8').split('\n')
+    for token in tokenize.tokenize(io.BytesIO(bundled).readline):
+        row, column = token.start
+        if token.type == tokenize.COMMENT and row > 2:
+            lines[row - 1] = lines[row - 1][:column].rstrip()
+    return '\n'.join(lines).encode('utf-8')
 
 
 def source_payload(root, name, *, windows_revision=None):
@@ -116,9 +146,14 @@ def source_payload(root, name, *, windows_revision=None):
         raw = bundled_client_entry(raw, weather.read_bytes())
         raw = soundtrack_entry(raw, root)
     if name == 'desktop_launcher.py':
-        raw = bundled_launcher_art(bundled_boundary_launcher(raw, root), root)
+        raw = signed_launcher_payload(raw, root)
+    if name == ART_CARRIER:
+        raw = replace_slot(raw, 'LAUNCHER_ART = {}', skin_art(root, LAUNCHER_ART))
+    if name == ICON_CARRIER:
+        raw = replace_slot(raw, "LAUNCHER_ICON_DEFLATE = b''", launcher_icon(root))
     if name == 'player_profile.py':
-        names = ('blood-eagle-2-world.png', 'blood-eagle-2-emblem.png',
+        # The launcher already reads artwork from this paired update file.
+        names = ('blood-eagle-emblem.png', 'blood-eagle-2-world.png', 'blood-eagle-2-emblem.png',
                  'diamond-sword-world.png', 'diamond-sword-emblem.png')
         raw = replace_slot(raw, 'STARTER_SKIN_ART = {}', skin_art(root, names))
     if name == 'direct_client.py':
@@ -208,9 +243,13 @@ def bridge_payloads(previous, folder, root):
     return result
 
 
-def add_payload(name, raw, files, payloads, *, channel):
+def add_payload(name, raw, files, payloads, *, channel, log=print):
     if not 0 < len(raw) <= MAX_FILE:
-        raise ValueError('Unsupported Starter update file size: ' + name)
+        raise ValueError(f'Unsupported Starter update file size: {name} is {len(raw):,} bytes '
+                         f'(signed files are 1 to {MAX_FILE:,} bytes).')
+    if len(raw) > WARN_FRACTION * MAX_FILE:
+        log(f'warning: {name} is {len(raw):,} bytes, {len(raw) / MAX_FILE:.0%} of the {MAX_FILE:,}-byte signed '
+            f'file limit; move embedded data out before it grows further.')
     if name.endswith(('.py', '.pyw')):
         compile(raw, name, 'exec')
     digest = sha(raw)
@@ -274,6 +313,7 @@ def main():
         paths.update(match_runtime_dependencies)
     if paths & {'client.py', 'lua/client.lua'}:
         paths.update(('client.py', 'lua/client.lua'))
+    paths = with_launcher_carriers(paths)
     if not paths or not paths <= UPDATE_CHANNELS[args.channel][1]:
         raise ValueError('Select existing supported Starter package files.')
     files, payloads = {}, {}

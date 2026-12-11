@@ -20,6 +20,7 @@ syncs from its own channel's index (T3BackEndServer content_index.py). Listing o
 what makes a Beta Starter get ``index/test.json`` content and a Stable one ``index/production.json``.
 """
 import json
+import os
 from pathlib import Path
 
 from release_contract import CHANNELS, CLIENT_REPOSITORY, RELEASE_FILE, parse_tag, read_release_file, version_key
@@ -35,6 +36,9 @@ DESCRIPTIONS = {
 }
 RELEASES_API = f'https://api.github.com/repos/{CLIENT_REPOSITORY}/releases?per_page=50'
 MAX_LISTING = 8 * 1024 * 1024
+
+
+LAUNCH_ENV = 'PHOENIX_STARTER_CHANNEL'  # a shortcut's --channel, for one launch and its restarts
 
 
 def checked(channel):
@@ -109,10 +113,9 @@ def newest_tag(channel, listing):
 
 
 def github_listing():
-    """GitHub's list of the client's releases. Only tag names are taken from it: every file a switch installs
-    is still checked against the install record of that tag's own GitHub release."""
+    """Read release discovery metadata. Install records still verify every file a switch installs."""
     from release_installs import _get
-    return _get(RELEASES_API, MAX_LISTING, github=True)
+    return _get(RELEASES_API, MAX_LISTING, github=True, accept_gzip=True)
 
 
 def needed_release(channel, *, listing=github_listing):
@@ -129,7 +132,8 @@ def needed_release(channel, *, listing=github_listing):
 
 
 def chosen(root):
-    """The channel the player chose, else the running release's channel; None for an unreleased build."""
+    """This launch's shortcut channel, else the channel the player chose, else the running release's channel;
+    None for an unreleased build."""
     running = current(root)
     if running is None:
         return None
@@ -137,7 +141,7 @@ def chosen(root):
         return running  # Linux's selected release determines its active channel.
     from release_installs import selected_channel
     try:
-        return selected_channel(root) or running
+        return launch_channel() or selected_channel(root) or running
     except Exception:  # noqa: BLE001 - a damaged install still has the running channel
         return running
 
@@ -202,40 +206,95 @@ def _ready(root, tag, folder):
     return folder == base_folder(root) or _installed_release_is_intact(folder, tag)
 
 
-def _use(root, tag, folder, channel):
+def _use(root, tag, folder, channel, save=True):
     from release_installs import base_folder, select
-    select(root, None if Path(folder).resolve() == base_folder(root) else tag, channel=channel)
+    if save:
+        select(root, None if Path(folder).resolve() == base_folder(root) else tag, channel=channel)
     return folder
 
 
-def switch(root, channel, *, listing=github_listing, switch_release=None, progress=None):
+def newest_ready(root, channel):
+    """(tag, folder) of the newest installed release of a channel that can start as it is, or None."""
+    candidates = [candidate for candidate in _installed_candidates(root) if parse_tag(candidate[0])[0] == channel]
+    candidates.sort(key=lambda candidate: version_key(parse_tag(candidate[0])[1]), reverse=True)
+    return next((candidate for candidate in candidates if _ready(root, *candidate)), None)
+
+
+def channel_argument(args):
+    """Split a shortcut's ``--channel stable|test`` (or ``--channel=test``) from the other arguments.
+
+    Returns (channel or None, the other arguments). A bad value raises ValueError."""
+    args, rest, channel = list(args), [], None
+    while args:
+        item = args.pop(0)
+        if item == '--channel':
+            if not args:
+                raise ValueError('--channel needs stable or test.')
+            channel = checked(args.pop(0))
+        elif item.startswith('--channel='):
+            channel = checked(item.partition('=')[2])
+        else:
+            rest.append(item)
+    return channel, rest
+
+
+def launch_channel():
+    """The channel a shortcut chose for this launch (``--channel``), or None. It is never saved."""
+    channel = os.environ.get(LAUNCH_ENV)
+    return channel if channel in CHANNELS else None
+
+
+def shortcut_folder(root, channel):
+    """A shortcut's ``--channel``, for this launch only: the folder of that channel's newest intact release.
+
+    The channel goes to this launch and its restarts in ``LAUNCH_ENV`` (``chosen`` reads it first), and the
+    saved Stable/Beta choice is left alone, so a launch without the argument behaves as before. None means
+    the channel has no release here yet: the saved release starts and installs it with progress, still
+    without saving it (the Starter window's ``follow_launch_channel``). A build without RELEASE.json has no
+    channel: None, and nothing changes."""
+    checked(channel)
+    if current(root) is None:
+        return None
+    os.environ[LAUNCH_ENV] = channel
+    local = newest_ready(root, channel)
+    return None if local is None else Path(local[1])
+
+
+def launch_request(root):
+    """The shortcut's channel when this Starter runs another one and must install it first, else None."""
+    channel = launch_channel()
+    return None if current(root) in (None, channel) else channel
+
+
+def switch(root, channel, *, listing=github_listing, switch_release=None, progress=None, save=True):
     """Choose a channel and return the folder of its newest release to start.
 
     Install or repair the published release when it is newer than the usable local copy. If the listing
     or download fails, use the newest intact installed release in the chosen channel. Save the choice
-    once a release is ready.
+    once a release is ready. The Settings choice also ends a shortcut's launch-only channel. ``save=False``
+    (a shortcut's channel that was not installed) installs without changing the saved choice.
     """
+    if save:
+        os.environ.pop(LAUNCH_ENV, None)
     if switch_release is None:
         from release_installs import switch_release
-    checked(channel)
-    candidates = [candidate for candidate in _installed_candidates(root) if parse_tag(candidate[0])[0] == channel]
-    candidates.sort(key=lambda candidate: version_key(parse_tag(candidate[0])[1]), reverse=True)
-    local = next((candidate for candidate in candidates if _ready(root, *candidate)), None)
+    local = newest_ready(root, checked(channel))
     try:
         needed = needed_release(channel, listing=listing)
     except (OSError, ValueError):
         if local is None:
             raise
-        return _use(root, *local, channel)
+        return _use(root, *local, channel, save)
     published = parse_tag(needed)
     if local is not None and published and version_key(parse_tag(local[0])[1]) >= version_key(published[1]):
-        return _use(root, *local, channel)
+        return _use(root, *local, channel, save)
     try:
         folder = switch_release(root, needed, progress=progress)  # also repairs a damaged install
     except Exception:
         if local is None:
             raise
-        return _use(root, *local, channel)
-    from release_installs import select, selected
-    select(root, selected(root), channel=channel)
+        return _use(root, *local, channel, save)
+    if save:
+        from release_installs import select, selected
+        select(root, selected(root), channel=channel)
     return folder

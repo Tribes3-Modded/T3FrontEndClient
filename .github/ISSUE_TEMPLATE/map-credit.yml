@@ -1,0 +1,37 @@
+name: Map credit or removal request
+description: You made a map in Phoenix Rising and want its credit changed or the map removed.
+title: "Map credit: <map name>"
+labels: ["map credit"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for making this map. Tell us what you would like and we will change it.
+        This page is public: please don't post private contact details here.
+  - type: input
+    id: map
+    attributes:
+      label: Map name
+      description: As it appears in the map list or in CREDITS.md.
+    validations:
+      required: true
+  - type: dropdown
+    id: request
+    attributes:
+      label: What would you like?
+      options:
+        - Credit me (or change the credit)
+        - Remove the map
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: credit
+    attributes:
+      label: The credit to show
+      description: For example "NecroBones". Leave it empty for a removal.
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything that helps us check
+      description: For example the original map pack or download page, or where you are known by this name.

@@ -290,6 +290,27 @@ their digests match. Each preparation refreshes its map inventory and removes
 stale files inside its private game tree. An exclusive lease and owned Job
 receipts keep preparation from changing a running game's files.
 
+The in-game menu runs that same kept game (#394), so one install and channel
+has one `TribesRivals.exe` path for the menu and for classic matches. The menu
+holds the game's lock for its whole session and removes nothing when it closes.
+A match prepared or joined while the menu is open only adds its map files to
+the running game (`client.py --prepare-only --menu-open`): nothing is removed
+or rewritten, and that mode is refused unless another holder has the lock.
+If that cannot be done, the match is prepared in a `client-*` folder of its
+own and linked from there, as before, and the log says why
+(`CLIENT_MENU_FALLBACK`). If the menu cannot use the kept game at start, it
+stages a folder of its own for that start and says why.
+`PHOENIX_MENU_OWN_FOLDER=1` forces that older way.
+Before then every menu start staged a new `client-*/game`, so Windows, the
+graphics driver and the firewall saw a new program each time.
+
+Each menu start, while it holds the native resource gate, removes the
+`client-*/game` folders that earlier menu starts left behind and logs each
+with its size (folders with a match `session.json` are left for the command
+below). It also removes all but the newest 5 `unreal-menu-runs` folders and
+trims the map download cache, which is otherwise trimmed only while the kept
+game's lock is free.
+
 Starter still retires historical per-session `game` folders after confirmed Job
 cleanup. Session logs and saved profiles remain available for troubleshooting
 and settings migration.
@@ -333,6 +354,21 @@ The client fades between `1` and `0` in about half a second as the camera
 leaves or enters an exclusion. This also fades visible outdoor weather
 while the camera is indoors. Use the box mask alone to keep snow visible
 outside doors and windows.
+
+A map can also draw its weather itself and declare it under its own name
+with a second entry, `weather_drawn` (#383, with
+Tribes3-Modded/T3BackEndServer#598, whose `docs/MILF_WEATHER.md` is the
+spec): `weather_drawn={kind="leaves",actors={{actor="MyMap_Weather_00",
+index=0}},exclusions={...},fade_when_camera_inside=true}`. `kind` is the
+map's own name for it (letters, digits and underscore, at most 32); there
+is no list of kinds. The actors follow the same rules as in `weather`, and
+their materials move the weather round the camera and mask it indoors on
+their own. The client sets the `WeatherBox` parameters, fades
+`WeatherOpacity` when asked, and hides the actors for Weather Off. It
+moves nothing and sets no density, speed, wind or tint. A map may have
+`weather`, `weather_drawn` or both. A client from before this entry never
+reads it: the weather still shows there, without the indoor fade and
+without Weather Off.
 
 For local lighting, set `lighting={actors={"StormLight"},intensity=2500}`
 with the names of cooked, movable, non-replicated PointLights and the

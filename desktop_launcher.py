@@ -1,6 +1,7 @@
 """Development-only Community Starter lobby and owned game launcher."""
 from array import array
 from collections import deque
+from dataclasses import dataclass, field
 from operator import itemgetter
 import base64
 import zlib
@@ -13,6 +14,7 @@ import logging
 from pathlib import Path
 import queue
 import re
+import secrets
 import sys
 import threading
 import time
@@ -26,13 +28,90 @@ from startup_paths import installation_options, local_directory
 from player_names import display_name
 from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
-    DEFAULT_MATCH_LIMITS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES, MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT,
-    decode_match_rule_preset, validated_match_result, validated_match_rule_preset,
+    CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
+    MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
+    decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
-from community_maps import BY_ID, options, read_options, LEGACY_MAPS
+from community_maps import BY_ID, LEGACY_MAPS, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from map_sync_contract import CATALOG_VERSION, CONTENT_STORE_CAPABILITY, SESSION_VERSION, valid_sha
+from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
+                               MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
+try:
+    import map_details  # map credits and details (#273)
+except ImportError:  # an install from before map credits: maps list and launch as before
+    map_details = None
+
+LAST_LOBBY_RULES = 'last-lobby-rules.json'
+LAST_LOBBY_ACCESS = 'last-lobby-access.json'
+DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
+DEFAULT_TDM_LIMITS = {'scoreLimit': 25, 'matchMinutes': 10}
+
+
+def read_lobby_preferences(path):
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_RULE_PRESET_BYTES + 1)
+        value = json.loads(raw) if len(raw) <= MAX_RULE_PRESET_BYTES else None
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def lobby_rule_snapshot(room, caps, *, defaults=False):
+    """Return the v1 fields this room can accept, with confirmed or default values."""
+    preset = {'version': 1}
+    tdm = room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG
+    if type(room.get('weatherDefault')) is bool:
+        preset['weather'] = None if defaults else room.get('weather')
+    if room.get('boundaryOverridesEnabled') is True and not tdm:
+        preset['boundary'] = None if defaults else room.get('boundary')
+    if caps.get('matchRulesEnabled') is True:
+        rules = {'botCount'}
+        if not tdm:
+            rules.add('flagIndicators')
+            definition = BY_ID.get(room.get('map'))
+            if definition and definition.native:
+                rules.add('retailCapturePoint')
+        if caps.get('fallDamageEnabled') is True:
+            rules.add('fallDamage')
+        settings = DEFAULT_LOBBY_RULES if defaults else {**DEFAULT_LOBBY_RULES, **room.get('rules', {})}
+        preset['rules'] = {key: settings[key] for key in sorted(rules)}
+    if caps.get('matchLimitsEnabled') is True:
+        limits = DEFAULT_TDM_LIMITS if tdm else DEFAULT_MATCH_LIMITS
+        preset['matchLimits'] = limits if defaults else room.get('matchLimits', limits)
+    if caps.get('waitForAllPlayersEnabled') is True and type(room.get('waitForAllPlayers')) is bool:
+        preset['waitForAllPlayers'] = False if defaults else room['waitForAllPlayers']
+    return preset
+
+
+def filter_lobby_rules(preferences, supported):
+    if type(preferences.get('version')) is not int or preferences['version'] != 1:
+        return {'version': 1}
+    preset = {'version': 1}
+    for key in supported.keys() - {'version'}:
+        if key == 'rules' or key not in preferences:
+            continue
+        try:
+            preset.update(validated_match_rule_preset({'version': 1, key: preferences[key]}))
+        except ValueError:
+            continue
+    rules = preferences.get('rules')
+    if isinstance(rules, dict):
+        for rule in supported.get('rules', {}).keys() & rules.keys():
+            try:
+                value = validated_match_rule_preset({'version': 1, 'rules': {rule: rules[rule]}})
+            except ValueError:
+                continue
+            preset.setdefault('rules', {}).update(value['rules'])
+    return preset
+
+
+def lobby_setup_leader(room):
+    return (room is not None and room.get('phase') == 'setup'
+            and any(player.get('id') == room.get('playerId') and player.get('leader') is True
+                    for player in room.get('players', ())))
+
 
 def normalize_lobby_code(value):
     value = re.sub(r'^lobby\s+code\s*:\s*', '', value.strip(), flags=re.IGNORECASE)
@@ -65,6 +144,58 @@ APP_TITLE = 'Tribes 3 Mod Community Edition: Phoenix Rising'
 NOTICE_MS = 10000
 TEAM_NAMES = {'blue': 'Children of The Phoenix', 'red': 'Diamond Sword'}
 BG, PANEL, TEXT, MUTED, ACCENT = '#0a111b', '#132335', '#eff7ff', '#9fb3c6', '#4be4c1'
+# The approved credits statement (#273); the same text opens CREDITS.md (tools/credits_statement.md).
+CREDITS_STATEMENT = (
+    'Phoenix Rising is a free, non-commercial community project made by players. It is not affiliated with or '
+    'endorsed by Hi-Rez Studios, Dynamix or any other rights holder, and nothing in it is sold.',
+    'The community maps listed below were made by Tribes and Tribes 2 players and shared freely with the '
+    'community, most of them as freeware map packs. We have converted them so they can still be played, and each '
+    "one keeps its original author's credit as the original files give it. Maps from the retail games are "
+    'credited to their studio in the game itself and are not listed here.',
+    'Are you one of these authors? If your credit is wrong or missing, or you would like your map taken out, '
+    'tell us through the map credit form and we will fix it. Maps whose author we could not find are marked '
+    '"Author unknown, contact us to claim credit."',
+)
+CREDITS_URL = 'https://github.com/Tribes3-Modded/T3FrontEndClient/blob/test/CREDITS.md'
+MAP_CREDIT_FORM_URL = 'https://github.com/Tribes3-Modded/T3FrontEndClient/issues/new?template=map-credit.yml'
+RETAIL_MAP_STUDIOS = (
+    ('Starsiege: Tribes and Tribes 2', 'Dynamix'),
+    ('Tribes: Vengeance', 'Irrational Games'),
+    ('Tribes: Ascend', 'Hi-Rez Studios'),
+    ('TRIBES 3: Rivals', 'Prophecy Games'),
+)
+
+
+def map_credit_directory(archive, catalog, caps):
+    """Use the bundled archive and the host's validated map credits."""
+    try:
+        lines = archive.read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeError):
+        lines = ()
+    rows = []
+    game = None
+    for line in lines:
+        if line.startswith('## '):
+            heading = re.fullmatch(r'## (.+) community maps \(\d+\)', line)
+            game = heading[1] if heading else None
+        if not game or not line.startswith('| ') or not line.endswith(' |'):
+            continue
+        cells = [cell.strip().replace(r'\|', '|') for cell in re.split(r'(?<!\\)\|', line[1:-1])]
+        if len(cells) == 3 and cells[0] != 'Map':
+            name, author, pack = cells
+            rows.append((name, author, f'{game} · {pack}'))
+
+    summaries = map_details.summaries(caps) if map_details is not None else {}
+    for item in catalog:
+        credit = summaries.get(item['id'].casefold(), {})
+        if 'credit' in credit:
+            author = credit.get('author') or credit['credit']
+            if credit['kind'] == 'studio' and author == 'Hi-Rez Studios (Tribes: Vengeance)':
+                author = 'Irrational Games (Tribes: Vengeance)'
+            rows.append((item['label'], author, 'Current server'))
+    return rows
+
+
 SCOREBOARD_COLUMNS = (
     ('name', 'Player', 165),
     ('team', 'Team', 64),
@@ -93,24 +224,29 @@ SKIN_COLORS = {
     ))),
 }
 SKIN_COLORS['blood-eagle-2'] = SKIN_COLORS['blood-eagle']
+FULLSCREEN_PHOENIX_COLORS = dict(zip(BASE_COLORS, (
+    '#231f1c', '#2b2622', '#d9c9b6', '#ffc477', '#231f1c', '#3c342c', '#43392e', '#28231f',
+    '#65513a', '#342b24', '#ac9b87', '#332c26', '#ffda9e', '#9a4d2b', '#7a3c25',
+)))
 SKIN_COLOR_OPTIONS = ('background', 'foreground', 'activebackground', 'activeforeground',
                       'disabledforeground', 'readonlybackground', 'insertbackground',
                       'selectbackground', 'selectforeground', 'selectcolor', 'highlightbackground',
                       'highlightcolor')
 
 
-# The signed updater distributes inventoried modules. Its build embeds the artwork here.
-PHOENIX_ART = {}
-
-
-# Lossless storage keeps the shipped Windows icon within the signed file limit.
-PHOENIX_ICON_DEFLATE = b''
-
 def art_bytes(name):
-    if name == "phoenix.ico" and PHOENIX_ICON_DEFLATE:
-        return zlib.decompress(base64.b85decode(PHOENIX_ICON_DEFLATE))
-    if name in PHOENIX_ART:
-        return base64.b85decode(PHOENIX_ART[name])
+    # The signed updater embeds the artwork in small allowlisted modules beside this one (#345):
+    # startup_paths.LAUNCHER_ART, startup_timing.LAUNCHER_ICON_DEFLATE and player_profile.STARTER_SKIN_ART.
+    # Kept out of this file, so a launcher change downloads only the launcher, well under the 1 MiB file limit.
+    import startup_paths
+    import startup_timing
+
+    icon = getattr(startup_timing, 'LAUNCHER_ICON_DEFLATE', b'')
+    if name == "phoenix.ico" and icon:
+        return zlib.decompress(base64.b85decode(icon))
+    embedded = getattr(startup_paths, 'LAUNCHER_ART', {}).get(name)
+    if embedded is not None:
+        return base64.b85decode(embedded)
     import player_profile
 
     embedded = getattr(player_profile, 'STARTER_SKIN_ART', {}).get(name)
@@ -153,16 +289,205 @@ def maximize_window(root):
         root.attributes('-zoomed', True)
 
 
+# The Starter window remembers its size, position and maximized state between sessions (#248, #142).
+WINDOW_SETTINGS_FILE = 'starter-window.json'
+DEFAULT_WINDOW_SIZE = (1030, 800)
+MINIMUM_WINDOW_SIZE = (850, 570)
+_GEOMETRY = re.compile(r'^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$')  # Tk reports x and y as +N or +-N
+
+
+def parse_geometry(text):
+    """(width, height, x, y) from a Tk geometry string such as '1030x800+12+-4', or None."""
+    match = _GEOMETRY.match(str(text).strip())
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def parse_window_settings(value):
+    """The saved window as {'width', 'height', 'x', 'y', 'maximized'}, or None when it is missing or invalid."""
+    if not isinstance(value, dict) or value.get('format') != 1:
+        return None
+    numbers = [value.get(key) for key in ('width', 'height', 'x', 'y')]
+    if any(type(number) is not int for number in numbers) or type(value.get('maximized')) is not bool:
+        return None
+    width, height, x, y = numbers
+    if not (1 <= width <= 32000 and 1 <= height <= 32000 and abs(x) <= 64000 and abs(y) <= 64000):
+        return None
+    return {'width': width, 'height': height, 'x': x, 'y': y, 'maximized': value['maximized']}
+
+
+def window_placement(saved, screens, *, default=DEFAULT_WINDOW_SIZE, minimum=MINIMUM_WINDOW_SIZE):
+    """Where to open the Starter: (width, height, x, y), or None to keep the first-launch default.
+
+    `screens` lists each monitor's usable area as ((x, y, width, height), is_primary). A window on no screen
+    opens at the default size centered on the primary screen; one partly off its screen is moved fully on."""
+    if saved is None or not screens:
+        return None
+    width, height = max(saved['width'], minimum[0]), max(saved['height'], minimum[1])
+    x, y = saved['x'], saved['y']
+
+    def overlap(area):
+        sx, sy, sw, sh = area
+        return max(0, min(x + width, sx + sw) - max(x, sx)) * max(0, min(y + height, sy + sh) - max(y, sy))
+    area, _primary = max(screens, key=lambda screen: overlap(screen[0]))
+    if overlap(area) == 0:
+        area = next((screen for screen, primary in screens if primary), screens[0][0])
+        width, height = default
+        x, y = area[0] + (area[2] - width) // 2, area[1] + (area[3] - height) // 2
+    sx, sy, sw, sh = area
+    # Fit the screen, but never below the declared minimum; then pull the window fully onto it.
+    width, height = max(min(width, sw), minimum[0]), max(min(height, sh), minimum[1])
+    x = max(sx, min(x, sx + sw - width))
+    y = max(sy, min(y, sy + sh - height))
+    return width, height, x, y
+
+
+def read_window_settings(path):
+    try:
+        return parse_window_settings(json.loads(Path(path).read_text(encoding='utf-8')))
+    except (OSError, ValueError):
+        return None
+
+
+def write_window_settings(path, geometry, maximized):
+    """Save the last normal (not maximized) geometry and whether the window was maximized."""
+    if geometry is None:
+        return
+    width, height, x, y = geometry
+    value = {'format': 1, 'width': width, 'height': height, 'x': x, 'y': y, 'maximized': bool(maximized)}
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        save_json(Path(path), value)
+    except OSError as exc:
+        logging.getLogger(__name__).info('Could not save the Starter window position: %s', exc)
+
+
+def window_maximized(root):
+    try:
+        if root.tk.call('tk', 'windowingsystem') == 'x11':
+            return bool(root.attributes('-zoomed'))
+        return root.state() == 'zoomed'
+    except tk.TclError:
+        return False
+
+
+def monitor_work_areas(root):
+    """Each monitor's usable area (without the taskbar) as ((x, y, width, height), is_primary)."""
+    if sys.platform == 'win32':
+        try:
+            import ctypes as C
+            from ctypes import wintypes as W
+
+            class MonitorInfo(C.Structure):
+                _fields_ = [('cbSize', W.DWORD), ('rcMonitor', W.RECT), ('rcWork', W.RECT), ('dwFlags', W.DWORD)]
+            user32 = C.windll.user32
+            user32.GetMonitorInfoW.argtypes = [W.HMONITOR, C.POINTER(MonitorInfo)]
+            areas = []
+
+            def found(monitor, _dc, _rect, _data):
+                info = MonitorInfo()
+                info.cbSize = C.sizeof(MonitorInfo)
+                if user32.GetMonitorInfoW(monitor, C.byref(info)):
+                    work = info.rcWork
+                    areas.append(((work.left, work.top, work.right - work.left, work.bottom - work.top),
+                                  bool(info.dwFlags & 1)))  # MONITORINFOF_PRIMARY
+                return True
+            callback = C.WINFUNCTYPE(W.BOOL, W.HMONITOR, W.HDC, C.POINTER(W.RECT), W.LPARAM)(found)
+            user32.EnumDisplayMonitors(None, None, callback, 0)
+            if areas:
+                return areas
+        except (AttributeError, OSError):
+            pass
+    # Tk reports one screen; on X11 it spans every monitor of the display.
+    return [((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()), True)]
+
+
+def uses_wslg_display(root):
+    if sys.platform != 'linux' or root.tk.call('tk', 'windowingsystem') != 'x11':
+        return False
+    display = re.fullmatch(r'(?:unix)?:([0-9]+)(?:\.[0-9]+)?', root.winfo_screen())
+    if display is None:
+        return False
+    socket = 'X' + display.group(1)
+    try:
+        return (Path('/tmp/.X11-unix') / socket).samefile(Path('/mnt/wslg/.X11-unix') / socket)
+    except OSError:
+        return False
+
+
+def finish_wslg_window_placement(root, placement, maximized, schedule):
+    # WSLg's Xwayland placement can subtract the 32 px shadow for a requested move (microsoft/wslg#1526).
+    # Verify the displacement first so corrected WSLg versions and window-manager moves are left alone.
+    width, height, x, y = placement
+    if parse_geometry(root.geometry()) == (width, height, x - 32, y - 32):
+        root.geometry(f'+{x + 32}+{y + 32}')
+        if maximized:
+            # Xwayland must apply the move before it records the normal bounds for maximize.
+            schedule(250, maximize_window, root)
+    elif maximized:
+        maximize_window(root)
+
+
+def place_starter_window(root, settings_path, schedule):
+    """Open where the player left the Starter last time, or at the first-launch default."""
+    root.minsize(*MINIMUM_WINDOW_SIZE)
+    saved = read_window_settings(settings_path)
+    placement = window_placement(saved, monitor_work_areas(root)) if saved is not None else None
+    if placement is None:
+        root.geometry('{}x{}'.format(*DEFAULT_WINDOW_SIZE))
+        root._starter_normal_geometry = None
+        maximize_window(root)
+    else:
+        root.geometry('{}x{}+{}+{}'.format(*placement))
+        root._starter_normal_geometry = placement
+        if uses_wslg_display(root):
+            # Let the Xwayland window manager acknowledge the initial move before measuring it or maximizing.
+            schedule(250, finish_wslg_window_placement, root, placement, saved['maximized'], schedule)
+        elif saved['maximized']:
+            maximize_window(root)  # un-maximizing returns to the saved normal size and place
+
+
+def track_starter_window(root):
+    """Keep the last normal (not maximized) geometry, so a maximized window is saved with the size it
+    restores to. Re-attached for each Desktop: before Python 3.13, unbind(sequence, funcid) elsewhere (the
+    backdrop's close) removed every <Configure> binding on the root."""
+    binding = getattr(root, '_starter_geometry_binding', None)
+    if binding is not None and binding in root.bind('<Configure>'):
+        return
+
+    def remember(event):
+        if event.widget is root and root.state() == 'normal' and not window_maximized(root):
+            geometry = parse_geometry(root.geometry())
+            if geometry is not None and geometry[0] > 1 and geometry[1] > 1:
+                root._starter_normal_geometry = geometry
+    root._starter_geometry_binding = root.bind('<Configure>', remember, add='+')
+
+
+def save_starter_window(root, settings_path):
+    if getattr(root, '_starter_window_initialized', False):
+        maximized = window_maximized(root)
+        if not maximized and root.state() == 'normal':
+            current = parse_geometry(root.geometry())
+            if current is not None and current[0] > 1 and current[1] > 1:
+                root._starter_normal_geometry = current
+        write_window_settings(settings_path, getattr(root, '_starter_normal_geometry', None), maximized)
+
+
 class PhoenixBackdrop:
     """Paint matching portions of one cover-scaled image into Tk's opaque frames."""
-    def __init__(self, root):
+    def __init__(self, root, *, enabled=True):
         self.root = root
+        self.enabled = enabled
         self.layers = {}
         self.regions = {}
         self.rows = []
         self.size = None
         self.pending = None
         self.closed = False
+        self.bindings = {}
+        if not enabled:
+            return
         self.set_skin('phoenix')
         self.attach(root)
         self.bindings = {
@@ -172,6 +497,8 @@ class PhoenixBackdrop:
         }
 
     def set_skin(self, skin):
+        if not self.enabled:
+            return
         image = art_photo(self.root, skin + '-world.png')
         width = image.width()
         rgb = self.root.tk.call(str(image), 'data', '-format', 'ppm').split(b'\n', 3)[3]
@@ -190,16 +517,20 @@ class PhoenixBackdrop:
             self.pending = self.root.after_idle(self.paint)
 
     def attach(self, frame, tint=0):
+        if not self.enabled:
+            return
         image = tk.Label(frame, bd=0, highlightthickness=0, anchor='nw', takefocus=False, bg=BG)
         image.place(x=0, y=0, relwidth=1, relheight=1, bordermode='outside')
         image.lower()
         self.layers[frame] = (image, tint, None)
 
     def logo(self, label, emblem):
-        self.layers[label] = (label, .80, emblem)
+        if self.enabled:
+            self.layers[label] = (label, .80, emblem)
 
     def canvas(self, widget, item):
-        self.layers[widget] = (widget, 0, item)
+        if self.enabled:
+            self.layers[widget] = (widget, 0, item)
 
     def changed(self, event):
         if self.closed:
@@ -263,8 +594,11 @@ class PhoenixBackdrop:
                 target.itemconfigure(overlay, image=photo)
             else:
                 if overlay is not None:
-                    self.root.tk.call(str(photo), 'copy', str(overlay), '-to', (w-overlay.width())//2,
-                                      (h-overlay.height())//2, '-compositingrule', 'overlay')
+                    left, top = (w - overlay.width()) // 2, (h - overlay.height()) // 2
+                    self.root.tk.call(str(photo), 'copy', str(overlay),
+                                      '-from', max(0, -left), max(0, -top),
+                                      min(overlay.width(), w - left), min(overlay.height(), h - top),
+                                      '-to', max(0, left), max(0, top), '-compositingrule', 'overlay')
                 target.configure(image=photo)
             target._phoenix_photo = photo
             self.regions[widget] = (x,y,w,h)
@@ -318,6 +652,28 @@ def starter_version(package=ROOT):
     return 'Base build'
 
 
+def lobby_waiting_for_map(room):
+    return (room is not None and room.get('phase') == 'setup'
+            and room.get('map', '') is None and room.get('availableMaps') == [])
+
+
+def match_start_wait_message(room):
+    if lobby_waiting_for_map(room):
+        return 'Waiting for a map that supports this match mode.'
+    preparation = (room or {}).get('preparation')
+    if isinstance(preparation, dict) and preparation.get('status') == 'stopping':
+        return 'The previous server preparation is closing. Wait for cleanup before starting.'
+    return None
+
+
+def room_mode_switch_available(room, caps, selectable):
+    """In a lobby, offer the mode selector only when the host accepts the 'mode' action and has another mode."""
+    if not room or caps.get('roomModeChange') != 1:
+        return False
+    current = MATCH_MODE_LABELS.get(room.get('matchMode', CAPTURE_THE_FLAG))
+    return any(label != current for label in selectable)
+
+
 def match_phase_text(room):
     if room is None:
         return 'Create a lobby or enter a code.'
@@ -337,10 +693,13 @@ def match_phase_text(room):
         return f"Final score   Blue {scores['blue']} – {scores['red']} Red"
     text = 'Match: ' + room['phase']
     if room['phase']=='setup':
+        start_wait = match_start_wait_message(room)
+        if start_wait:
+            return f'{text} — {start_wait}'
         preparation=room.get('preparation')
         if isinstance(preparation,dict):
             label={'waiting':'Waiting for a server slot…','preparing':'Preparing the selected map…',
-                   'ready':'Server ready. Choose teams, then start.','stopping':'Changing the prepared map…',
+                   'ready':'Server ready. Choose teams, then start.',
                    'failed':'Server preparation failed; Start match can retry.'}.get(preparation.get('status'))
             if label:text+=' — '+(preparation.get('progress') or label)
     if room['phase'] in ('starting', 'ready'):
@@ -369,15 +728,28 @@ def match_result_for(state):
         return None
 
 
+@dataclass
+class LobbyStart:
+    lobby: CommunityClient
+    seat: tuple | None
+    request_id: str = field(default_factory=lambda: secrets.token_hex(16))
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    waiting: bool = True
+    cancelling: bool = False
+
+
 class Desktop:
+    embedded = False
+
     def __init__(self, root, lobby, game_factory, *, steam_name_loader=None, server_access=None, map_sync=None,
-                 name_settings_dir=None, release_server_id=None):
+                 name_settings_dir=None, release_server_id=None, window_settings_dir=None):
         draft = getattr(root, '_starter_play_draft', None)
         if draft is not None:
             for widget in root.winfo_children():
                 widget.destroy()
             del root._starter_play_draft
         self.root, self.lobby, self.game_factory = root, lobby, game_factory
+        self.embedded = getattr(root, '_phoenix_embedded', False)
         self.release_server_id = release_server_id
         self.steam_name_loader = steam_name_loader
         name_settings = Path(name_settings_dir) if name_settings_dir is not None else local_directory()
@@ -385,6 +757,10 @@ class Desktop:
         self.skin = 'phoenix'
         self.warrior_name_path = name_settings / 'warrior-name.json'
         self.steam_name_path = name_settings / 'steam-persona.json'
+        self.lobby_rules_path = name_settings / LAST_LOBBY_RULES
+        self.lobby_access_path = name_settings / LAST_LOBBY_ACCESS
+        self.window_settings_path = (Path(window_settings_dir) if window_settings_dir is not None
+                                     else name_settings) / WINDOW_SETTINGS_FILE
         self.warrior_name = read_local_name(self.warrior_name_path) if steam_name_loader else ''
         self.steam_name = read_local_name(self.steam_name_path) if steam_name_loader else ''
         self.steam_messages = queue.Queue()
@@ -393,14 +769,21 @@ class Desktop:
         self.steam_lookup_at = 0
         self.steam_retry_handle = None
         self.map_sync = map_sync
+        self.map_archive_busy = False
         self.maps_panel = None
+        self.map_selection_help_path = name_settings / 'map-selection-help.json'
+        self.map_selection_help_seen = self.map_selection_help_path.is_file()
+        self.map_selection_help_window = None
         self.lobby_map_target = None
         self.game = None
         self.room = None
+        self.lobby_start = None
+        self.lobby_start_messages = queue.Queue()
         self.stop_setup_match = None
         self.result_window = None
         self.pending_map = None
         self.map_inflight = None
+        self.pending_mode_change = None
         self.map_retry_count = 0
         self.map_retry_at = 0
         self.watch_id = None
@@ -412,9 +795,13 @@ class Desktop:
         self.current_panel = 'lobbies'
         self.live_targets = {}
         self.live_ping_ms = None
-        self.connected_server_name = tk.StringVar(value=getattr(lobby, 'hostname', 'Community server'))
+        self.server_online = None
+        self.server_selection_status = ''
+        server_label = getattr(lobby, 'announced_server_label', None) or getattr(lobby, 'hostname', 'Community server')
+        self.connected_server_name = tk.StringVar(value=server_label)
         self.server_connection_text = tk.StringVar(value='Connecting…')
         self.caps = {'matchStartEnabled': False, 'gameClientReady': False}
+        self.map_info_block, self.map_info, self.map_info_docs = None, {}, {}
         self.capabilities_loaded = False
         self.busy = False
         self.background_busy = False
@@ -433,12 +820,13 @@ class Desktop:
         root.title(APP_TITLE)
         # Previously distributed BAT wrappers set a legacy title after Desktop returns.
         self.brand_title_handle = root.after_idle(root.title, APP_TITLE)
-        if not getattr(root, '_starter_window_initialized', False):
-            root.geometry('1030x800')
-            root.minsize(850, 570)
-            maximize_window(root)
-            root._starter_window_initialized = True
-        root.configure(bg=BG)
+        if not self.embedded:
+            if not getattr(root, '_starter_window_initialized', False):
+                # In-process reuse of this root (a release switch) keeps the live window where it is.
+                place_starter_window(root, self.window_settings_path, self.schedule_ui)
+                root._starter_window_initialized = True
+            track_starter_window(root)
+        root.configure(bg=self.skin_color(BG))
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.skin_style = ttk.Style(root)
         self.skin_style.theme_use('clam')
@@ -449,6 +837,8 @@ class Desktop:
         self.status = tk.StringVar(value='Checking community service…')
         self.release_progress = tk.Label(root, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
                                          anchor='w', justify='left', wraplength=760, padx=20, pady=8)
+        self.fullscreen_status = None
+        self.visible_map_progress = None
         self.room_heading = tk.StringVar(value='Not in a lobby')
         self.phase = tk.StringVar(value='Create a lobby or enter a code.')
         self.preparation = tk.StringVar(value='')
@@ -464,9 +854,10 @@ class Desktop:
         self.live_status = tk.StringVar(value='Checking live matches…')
         side = tk.Frame(root, bg='#0d1927', width=198)
         self.sidebar = side
-        side.pack(side='left', fill='y')
+        if not self.embedded:
+            side.pack(side='left', fill='y')
         side.pack_propagate(False)
-        self.backdrop = PhoenixBackdrop(root)
+        self.backdrop = PhoenixBackdrop(root, enabled=not self.embedded)
         self.backdrop.attach(side, .80)
         self.app_icon = art_photo(root, 'phoenix-icon.png')
         self.brand_icon_handle = root.after_idle(set_phoenix_icon, root, self.app_icon)
@@ -523,15 +914,21 @@ class Desktop:
         self.backdrop.attach(main)
         self.lobby_layout = None
         self.entry_open = True
+        self.play_entry_mode = None
+        self.play_resize_handle = None
         self.room_action_layout = None
         self.room_action_spacer = None
-        self.play_strip = tk.Frame(main, bg=BG, padx=1, pady=4)
+        self.play_strip = tk.Frame(main, bg=PANEL if self.embedded else BG, padx=10 if self.embedded else 1,
+                                   pady=2 if self.embedded else 4)
         self.backdrop.attach(self.play_strip, .32)
         self.play_strip.pack(anchor='w')
-        self.play_title = self.label(self.play_strip, 'Play', 28, True)
+        if self.embedded:
+            self.play_strip.pack_configure(fill='x')
+        self.play_title = self.label(self.play_strip, 'Play', 22 if self.embedded else 28, True,
+                                     bg=PANEL if self.embedded else BG)
         self.entry_toggle = self.button(self.play_strip, 'Browse live matches', self.toggle_live_browser, False)
         self.entry_toggle.configure(pady=5)
-        self.play_actions = tk.Frame(self.play_strip, bg=BG)
+        self.play_actions = tk.Frame(self.play_strip, bg=PANEL if self.embedded else BG)
         self.play_actions.grid(row=0, column=1, sticky='e')
         self.play_actions.bind('<Configure>', lambda _event: self.layout_play_header())
 
@@ -551,7 +948,7 @@ class Desktop:
         self.play_dashboard.bind('<Enter>', self.bind_play_scroll)
         self.play_dashboard.bind('<Leave>', self.unbind_play_scroll)
 
-        toolbar = self.server_toolbar = tk.Frame(dashboard, bg=PANEL, padx=12, pady=7)
+        toolbar = self.server_toolbar = tk.Frame(dashboard, bg=PANEL, padx=12, pady=5 if self.embedded else 7)
         toolbar.grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 9))
         self.server_picker_slot = tk.Frame(toolbar, bg=PANEL)
         self.server_picker_slot.pack(fill='x')
@@ -560,32 +957,44 @@ class Desktop:
         self.server_display.pack(side='left')
         self.server_indicator = tk.Label(toolbar, textvariable=self.server_connection_text,
                                          font=('Segoe UI', 10), bg=PANEL, fg=MUTED, anchor='w')
-        self.server_indicator.pack(anchor='w', pady=(4, 0))
+        self.server_indicator.pack(anchor='w', pady=(2 if self.embedded else 4, 0))
 
-        entry = self.entry_panel = tk.Frame(dashboard, bg=PANEL, padx=12, pady=11)
+        entry = self.entry_panel = tk.Frame(dashboard, bg=PANEL, padx=12, pady=8 if self.embedded else 11)
         entry.columnconfigure(0, weight=1)
         self.label(entry, 'Player name', 11, True, bg=PANEL).grid(row=0, column=0, sticky='w')
         self.name_entry = tk.Entry(entry, textvariable=self.name, width=14, font=('Segoe UI', 11),
                                    bg='#20374a', fg=TEXT, insertbackground=TEXT, relief='flat')
-        self.name_entry.grid(row=1, column=0, sticky='ew', ipady=5, pady=(3, 10))
+        self.name_entry.grid(row=1, column=0, sticky='ew', ipady=3 if self.embedded else 5,
+                             pady=(3, 6 if self.embedded else 10))
         ttk.Separator(entry, orient='horizontal').grid(row=2, column=0, sticky='ew')
-        self.label(entry, 'Create lobby', 15, True, bg=PANEL).grid(row=3, column=0, sticky='w', pady=(8, 4))
+        self.label(entry, 'Create lobby', 15, True, bg=PANEL).grid(
+            row=3, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
+        self.tdm_available = False
+        self.mode_row = tk.Frame(entry, bg=PANEL)
+        self.mode_row.grid(row=4, column=0, sticky='ew')
+        self.label(self.mode_row, 'Game mode', 10, bg=PANEL).pack(anchor='w')
+        self.create_mode = tk.StringVar(value=MATCH_MODE_LABELS[CAPTURE_THE_FLAG])
+        self.mode_combo = ttk.Combobox(self.mode_row, textvariable=self.create_mode, state='readonly')
+        self.mode_combo.pack(fill='x', pady=(3, 5))
+        self.mode_combo.bind('<<ComboboxSelected>>', lambda _event: self.render(self.room))
         self.entry_map_label = self.label(entry, 'Starting map', 10, bg=PANEL)
-        self.entry_map_label.grid(row=4, column=0, sticky='w')
+        self.entry_map_label.grid(row=5, column=0, sticky='w')
         self.create_map_name = tk.StringVar(value=(draft or {}).get('map', ''))
         self.entry_map = ttk.Combobox(entry, textvariable=self.create_map_name, width=16, state='disabled')
-        self.entry_map.grid(row=5, column=0, sticky='ew', pady=(3, 4))
-        self.lock_lobby = tk.BooleanVar(value=(draft or {}).get('locked', False))
+        self.entry_map.grid(row=6, column=0, sticky='ew', pady=(3, 4))
+        saved_lock = read_lobby_preferences(self.lobby_access_path).get('locked') is True
+        self.lock_lobby = tk.BooleanVar(value=draft.get('locked', saved_lock) if draft else saved_lock)
         self.lobby_lock = tk.Checkbutton(entry, text='Lock lobby after start', variable=self.lock_lobby,
             bg=PANEL, fg=TEXT, selectcolor='#20374a', activebackground=PANEL, activeforeground=TEXT)
-        self.lobby_lock.grid(row=6, column=0, sticky='w', pady=(0, 4))
+        self.lobby_lock.grid(row=7, column=0, sticky='w', pady=(0, 4))
         self.lobby_create_button = self.button(entry, 'Create lobby', self.create)
-        self.lobby_create_button.grid(row=7, column=0, sticky='ew', pady=(0, 10))
-        ttk.Separator(entry, orient='horizontal').grid(row=8, column=0, sticky='ew')
-        self.label(entry, 'Join by code', 15, True, bg=PANEL).grid(row=9, column=0, sticky='w', pady=(8, 4))
-        self.label(entry, 'Lobby code', 10, bg=PANEL).grid(row=10, column=0, sticky='w')
+        self.lobby_create_button.grid(row=8, column=0, sticky='ew', pady=(0, 6 if self.embedded else 10))
+        ttk.Separator(entry, orient='horizontal').grid(row=9, column=0, sticky='ew')
+        self.label(entry, 'Join by code', 15, True, bg=PANEL).grid(
+            row=10, column=0, sticky='w', pady=(5, 2) if self.embedded else (8, 4))
+        self.label(entry, 'Lobby code', 10, bg=PANEL).grid(row=11, column=0, sticky='w')
         code_field = tk.Frame(entry, bg=PANEL)
-        code_field.grid(row=11, column=0, sticky='ew', pady=(3, 7))
+        code_field.grid(row=12, column=0, sticky='ew', pady=(3, 4 if self.embedded else 7))
         self.code_entry = tk.Entry(code_field, textvariable=self.code, font=('Segoe UI', 11), bg='#20374a',
                                    fg=TEXT, insertbackground=TEXT, relief='flat', width=8)
         self.code_entry.pack(side='left', fill='both', expand=True, ipady=5)
@@ -600,7 +1009,8 @@ class Desktop:
         self.code_menu.add_command(label='Select All', command=lambda: self.code_entry.selection_range(0, tk.END))
         self.code_menu.add_command(label='Clear', command=lambda: self.code.set(''))
         self.join_button = self.button(entry, 'Join lobby', self.join, False)
-        self.join_button.grid(row=12, column=0, sticky='ew')
+        self.join_button.grid(row=13, column=0, sticky='ew')
+        self.play_entry_fields = [(int(field.grid_info()['row']), field) for field in entry.grid_slaves()]
         self.retail_import_row = None
         self.retail_import_complete = None
         card = self.room_card = tk.Frame(main, bg=PANEL, padx=14, pady=9)
@@ -616,12 +1026,20 @@ class Desktop:
         fields.columnconfigure(0, weight=2)
         fields.columnconfigure(1, weight=1)
         maprow = tk.Frame(fields, bg=PANEL)
-        maprow.grid(row=0, column=0, sticky='ew', padx=(0, 10))
+        maprow.grid(row=0, column=0, sticky='new', padx=(0, 10))
         self.label(maprow, 'MAP', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
-        self.map_options=sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
-        self.map_combo = ttk.Combobox(maprow,textvariable=self.map_name,values=tuple(item['label'] for item in self.map_options), width=15, state='disabled')
+        self.map_options = sorted(options(LEGACY_MAPS), key=lambda item: item['label'].casefold())
+        self.map_picker_labels = {item['id']: item['label'] for item in self.map_options}
+        self.map_combo = ttk.Combobox(maprow, textvariable=self.map_name, values=tuple(self.map_picker_labels.values()),
+                                      width=15, state='disabled')
         self.map_combo.pack(fill='x')
         self.map_combo.bind('<<ComboboxSelected>>',lambda e:self.choose_map())
+        self.lobby_map_credit = tk.StringVar()
+        credit = tk.Label(maprow, textvariable=self.lobby_map_credit, bg=PANEL, fg=MUTED, font=('Segoe UI', 8),
+                          anchor='w', justify='left', wraplength=240)
+        credit.pack(fill='x', pady=(2, 0))
+        for variable in (self.map_name, self.create_map_name):
+            variable.trace_add('write', lambda *_: self.render_lobby_map_credit())
         self.rule_heading = tk.Frame(card, bg=PANEL)
         self.rule_heading.pack(fill='x', pady=(0, 5))
         self.rule_heading.columnconfigure(1, weight=1)
@@ -629,8 +1047,18 @@ class Desktop:
         self.mutators_button.configure(pady=3)
         self.mutators_button.grid(row=0, column=0, sticky='w')
         self.mutators_button.grid_remove()
+        # In-lobby mode switch (roomModeChange hosts): the leader changes mode during setup.
+        fields.columnconfigure(2, weight=1)
+        self.room_mode_row = tk.Frame(fields, bg=PANEL)
+        self.room_mode_row.grid(row=0, column=1, sticky='new', padx=(0, 10))
+        self.label(self.room_mode_row, 'GAME MODE', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
+        self.room_mode = tk.StringVar()
+        self.room_mode_combo = ttk.Combobox(self.room_mode_row, textvariable=self.room_mode, width=14, state='disabled')
+        self.room_mode_combo.pack(fill='x')
+        self.room_mode_combo.bind('<<ComboboxSelected>>', self.choose_room_mode)
+        self.room_mode_row.grid_remove()
         self.side_row = tk.Frame(fields, bg=PANEL)
-        self.side_row.grid(row=0, column=1, sticky='ew', padx=(0, 10))
+        self.side_row.grid(row=0, column=2, sticky='new', padx=(0, 10))
         self.label(self.side_row, 'PHOENIX STARTING SIDE', 9, color=ACCENT, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.blue_side = tk.StringVar(value='Side A')
         self.side_combo = ttk.Combobox(self.side_row, textvariable=self.blue_side,
@@ -766,7 +1194,8 @@ class Desktop:
         self.limits_row = tk.Frame(match, bg=PANEL)
         self.limits_row.grid(row=2, column=0, sticky='ew', pady=(4, 0))
         self.limits_row.columnconfigure((0, 1), weight=1, uniform='limits')
-        self.label(self.limits_row, 'Score limit (caps)', 9, bg=PANEL).grid(row=0, column=0, sticky='w', pady=(0, 3))
+        self.score_limit_label = self.label(self.limits_row, 'Score limit (caps)', 9, bg=PANEL)
+        self.score_limit_label.grid(row=0, column=0, sticky='w', pady=(0, 3))
         self.score_limit = ttk.Combobox(self.limits_row,
             values=('Map default', 'Unlimited', *(str(value) for value in range(1, MAX_SCORE_LIMIT + 1))),
             width=11, state='disabled')
@@ -832,9 +1261,16 @@ class Desktop:
             tk.Label(notices, textvariable=variable, bg=BG, fg=MUTED, justify='left',
                      wraplength=420, anchor='w', font=('Segoe UI', 9)).pack(fill='x')
         self.button(footer, 'Close', self.close_mutators).pack(side='right', padx=(12, 0))
+        self.reset_mutators_button = self.button(footer, 'Reset to defaults', self.reset_lobby_mutators)
+        self.reset_mutators_button.pack(side='right')
 
     def skin_color(self, color):
-        return SKIN_COLORS[self.skin].get(color, color)
+        return self.skin_colors(self.skin).get(color, color)
+
+    def skin_colors(self, skin):
+        if self.embedded:
+            return FULLSCREEN_PHOENIX_COLORS
+        return SKIN_COLORS[skin]
 
     def configure_skin_styles(self):
         color = self.skin_color
@@ -869,6 +1305,30 @@ class Desktop:
                         arrowcolor=color(ACCENT), padding=(4, 2))
         style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
                   foreground=[('disabled', MUTED)])
+        if self.embedded:
+            trim, accent = '#8a6946', color(ACCENT)
+            style.configure('TNotebook', background=color(BG), bordercolor=color(BG), lightcolor=color(BG),
+                            darkcolor=color(BG), borderwidth=0, tabmargins=(0, 0, 0, 0))
+            style.configure('TNotebook.Tab', background=color(PANEL), foreground=color(MUTED),
+                            bordercolor=trim, lightcolor=color(PANEL), darkcolor=color(PANEL),
+                            borderwidth=0, padding=(18, 7), font=('Segoe UI', 10, 'bold'))
+            style.map('TNotebook.Tab', background=[('selected', field), ('active', selected)],
+                      foreground=[('selected', accent), ('active', '#fff1dd')],
+                      bordercolor=[('selected', trim)])
+            style.configure('TCombobox', bordercolor=trim, lightcolor=field, darkcolor=field,
+                            borderwidth=1, padding=(8, 5))
+            style.configure('TEntry', fieldbackground=field, foreground='#fff1dd',
+                            bordercolor=trim, lightcolor=field, darkcolor=field)
+            style.configure('TLabel', background=color(BG), foreground=color(MUTED))
+            style.configure('Live.Treeview', bordercolor=color(PANEL), lightcolor=surface,
+                            darkcolor=surface, borderwidth=0)
+            style.configure('Live.Treeview.Heading', bordercolor=trim, lightcolor=field,
+                            darkcolor=field, padding=(8, 5), relief='flat')
+            for name in ('Vertical.TScrollbar', 'Horizontal.TScrollbar'):
+                style.configure(name, background=selected, troughcolor=surface, arrowcolor=accent,
+                                bordercolor=surface, lightcolor=selected, darkcolor=selected, arrowsize=11)
+                style.map(name, background=[('active', trim), ('!disabled', selected)])
+            style.configure('TSeparator', background=trim)
 
     def recolor_widget(self, widget, colors):
         keys = widget.keys()
@@ -882,7 +1342,7 @@ class Desktop:
             widget.configure(**changes)
 
     def skin_widget_mapped(self, event):
-        colors = SKIN_COLORS[self.skin]
+        colors = self.skin_colors(self.skin)
         if colors and isinstance(event.widget, tk.Misc):
             self.recolor_widget(event.widget, colors)
 
@@ -897,7 +1357,7 @@ class Desktop:
             if persist:
                 self.status.set('This skin could not be loaded.')
             return
-        previous, selected = SKIN_COLORS[self.skin], SKIN_COLORS[skin]
+        previous, selected = self.skin_colors(self.skin), self.skin_colors(skin)
         colors = dict(selected)
         colors.update({value: selected.get(base, base) for base, value in previous.items()})
         self.skin = skin
@@ -947,12 +1407,14 @@ class Desktop:
         if open_form:
             self.room_card.pack_forget()
             self.room_actions.pack_forget()
-            self.room_status.pack(side='bottom', fill='x', pady=(5, 0))
+            if not self.embedded:
+                self.room_status.pack(side='bottom', fill='x', pady=(5, 0))
             self.play_dashboard.pack(fill='both', expand=True, after=self.play_strip, pady=(6, 0))
         else:
             self.play_dashboard.pack_forget()
             self.room_actions.pack(side='bottom', fill='x', pady=(10, 0))
-            self.room_status.pack(side='bottom', before=self.room_actions, fill='x', pady=(5, 0))
+            if not self.embedded:
+                self.room_status.pack(side='bottom', before=self.room_actions, fill='x', pady=(5, 0))
             self.room_card.pack(fill='both', expand=True, pady=(8, 0))
         if self.retail_import_row is not None:
             if self.room is None:
@@ -961,24 +1423,84 @@ class Desktop:
                 self.retail_import_row.grid_remove()
 
     def play_width(self, available):
+        if self.embedded:
+            return max(available, 1)
         return min(max(available - 4, 1), self.root.winfo_pixels('10.7i'))
 
     def layout_play_header(self, width=None):
+        if self.embedded:
+            self.play_strip.columnconfigure(0, weight=1, minsize=0)
+            return
         available = self.lobby_panel.winfo_width() if width is None else width
         content = self.play_width(available) if self.entry_open else available
         self.play_strip.columnconfigure(0, minsize=max(0, content - self.play_actions.winfo_reqwidth() - 2))
 
-    def layout_dashboard(self, event):
-        # Keep artwork visible on wide screens and stack the sections in narrow windows.
-        width = self.play_width(event.width)
+    def set_play_entry_mode(self, mode):
+        if self.play_entry_mode != mode:
+            self.play_canvas.yview_moveto(0)
+        self.play_entry_mode = mode
+        self.layout_dashboard()
+
+    def layout_dashboard(self, event=None):
+        # Stack the sections when the visible work area cannot fit both columns.
+        available = event.width if event is not None else self.play_canvas.winfo_width()
+        width = self.play_width(available)
         self.play_canvas.itemconfigure(self.play_content, width=width)
-        self.layout_play_header(event.width)
+        self.layout_play_header(available)
+        if self.embedded:
+            if self.play_entry_mode == 'create':
+                self.play_title.configure(text='Create lobby')
+            elif self.play_entry_mode == 'code':
+                self.play_title.configure(text='Join by code')
+            else:
+                self.play_title.configure(text='Play')
+        form_only = self.play_entry_mode in ('create', 'code')
+        if form_only or (self.play_entry_mode == 'matches' and not self.embedded):
+            self.play_sections.columnconfigure(0, weight=1)
+            self.play_sections.columnconfigure(1, weight=0)
+            self.play_sections.rowconfigure(1, weight=0)
+            if self.play_entry_mode == 'matches':
+                self.server_toolbar.grid()
+                self.entry_panel.grid_remove()
+                self.play_matches.grid(row=1, column=0, sticky='nsew', padx=0)
+                return
+            self.server_toolbar.grid_remove()
+            self.play_matches.grid_remove()
+            for row, field in self.play_entry_fields:
+                show = row < 2 or (4 <= row <= 8 if self.play_entry_mode == 'create' else row >= 11)
+                if show and (field is not self.mode_row or self.tdm_available):
+                    field.grid()
+                else:
+                    field.grid_remove()
+            self.entry_panel.grid(row=1, column=0, sticky='nsew', pady=0)
+            if self.embedded:
+                self.play_canvas.itemconfigure(self.play_content, height=0)
+            return
+        self.server_toolbar.grid()
+        for _, field in self.play_entry_fields:
+            if field is not self.mode_row or (self.tdm_available and self.room is None):
+                field.grid()
         wide = width >= self.root.winfo_pixels('8.9i')
         self.play_sections.columnconfigure(0, weight=2 if wide else 1)
         self.play_sections.columnconfigure(1, weight=1 if wide else 0)
+        self.play_sections.rowconfigure(1, weight=int(bool(self.embedded and wide)))
         self.play_matches.grid(row=1, column=0, sticky='nsew', padx=(0, 10 if wide else 0))
         self.entry_panel.grid(row=1 if wide else 2, column=1 if wide else 0, sticky='nsew',
                               pady=(0 if wide else 10, 0))
+        if self.embedded:
+            self.play_canvas.itemconfigure(self.play_content, height=0)
+            self.queue_play_resize()
+
+    def queue_play_resize(self):
+        if self.embedded and self.play_resize_handle is None:
+            self.play_resize_handle = self.schedule_ui(15, self.resize_embedded_dashboard)
+
+    def resize_embedded_dashboard(self):
+        self.play_resize_handle = None
+        if self.play_canvas.winfo_viewable() and self.play_entry_mode not in ('create', 'code'):
+            height = max(self.play_canvas.winfo_height(), self.play_sections.winfo_reqheight())
+            if self.play_canvas.itemcget(self.play_content, 'height') != str(height):
+                self.play_canvas.itemconfigure(self.play_content, height=height)
 
     def update_play_scrollbar(self, first, last):
         self.play_scrollbar.set(first, last)
@@ -1032,6 +1554,7 @@ class Desktop:
                 available = True
             else:
                 section.grid_remove()
+        self.reset_mutators_button.configure(state='normal' if editable and available else 'disabled')
         if self.lobby_layout and available:
             self.mutators_button.grid()
         else:
@@ -1100,15 +1623,49 @@ class Desktop:
     def label(self,parent,text,size=11,bold=False,color=TEXT,bg=BG):
         return tk.Label(parent,text=text,bg=bg,fg=color,font=('Segoe UI',size,'bold' if bold else 'normal'),anchor='w')
 
+    def panel_heading(self, parent, text, size=27):
+        if not self.embedded:
+            self.label(parent, text, size, True).pack(anchor='w')
+            return
+        height = self.root.winfo_pixels('.47i')
+        canvas = tk.Canvas(parent, background=self.skin_color(BG), height=height,
+                           highlightthickness=0, borderwidth=0)
+        canvas.pack(fill='x', pady=(0, 8))
+
+        def draw(event):
+            w, h = event.width, event.height
+            cut = h // 3
+            canvas.delete('all')
+            canvas.create_polygon(cut, 1, w-1, 1, w-cut, h-2, 1, h-2,
+                                  fill=self.skin_color(PANEL), outline='#8a6946')
+            canvas.create_line(cut, 1, min(w-1, cut+68), 1, fill=self.skin_color(ACCENT), width=2)
+            canvas.create_text(cut+10, h//2, text=text, fill='#fff1dd', anchor='w',
+                               font=('Segoe UI', 19, 'bold italic'))
+
+        canvas.bind('<Configure>', draw)
+
+    def pack_page(self, panel, *, padx=32, pady=28):
+        panel.pack(side='left', fill='both', expand=True, padx=18 if self.embedded else padx,
+                   pady=12 if self.embedded else pady)
+
     def button(self,parent,text,command,primary=True):
         sidebar = parent is getattr(self, 'sidebar', None)
+        if getattr(self, 'embedded', False):
+            return tk.Button(parent, text=text, command=command, bg=ACCENT if primary else '#263e52',
+                             fg=BG if primary else '#fff1dd', activebackground='#6ff0d4', activeforeground=BG,
+                             disabledforeground='#ac9b87' if not primary else '#65513a',
+                             highlightbackground='#65513a', highlightcolor='#ffda9e', highlightthickness=1,
+                             relief='flat', bd=0, padx=12, pady=6, cursor='hand2',
+                             anchor='w' if sidebar else 'center', font=('Segoe UI', 10, 'bold'))
         return tk.Button(parent,text=text,command=command,bg=ACCENT if primary else '#263e52',fg=BG if primary else TEXT,
                          activebackground='#6ff0d4',relief='flat',padx=14 if sidebar else 10,
                          anchor='w' if sidebar else 'center',pady=7,font=('Segoe UI',10,'bold'))
 
     @property
     def controls_busy(self):
-        return (self.busy and not self.background_busy) or self.queued_action is not None
+        starting = self.lobby_start
+        return ((self.busy and not self.background_busy) or self.queued_action is not None
+                or bool(starting and (starting.waiting or starting.cancelled.is_set())))
 
     def schedule_ui(self, delay, callback, *args):
         """Schedule a callback owned by this Starter window."""
@@ -1134,18 +1691,81 @@ class Desktop:
             desktop = shortcut.desktop_folder()
             if self.closing or not shortcut.should_offer(ROOT, profile, desktop):
                 return
-            answer = messagebox.askyesno('Phoenix Rising', 'Create a Phoenix Rising shortcut on your desktop?',
-                                         parent=self.root)
+            pair = shortcut.channels(ROOT) != (None,)
+            question = ('Create two Phoenix Rising shortcuts on your desktop?\n\n"Phoenix Rising" starts on '
+                        'Stable (production servers). "Phoenix Rising (Test)" starts on Beta (test servers). '
+                        'Both use this installation and leave your Stable/Beta choice in Settings as it is.'
+                        if pair else 'Create a Phoenix Rising shortcut on your desktop?')
+            answer = messagebox.askyesno('Phoenix Rising', question, parent=self.root)
             shortcut.remember(ROOT, profile, answer)
             if answer:
-                shortcut.create(ROOT, desktop)
+                shortcut.create_all(ROOT, desktop)
         except Exception as exc:  # never in the way of playing
             print('Desktop shortcut skipped:', exc)
 
     def show_release_progress(self, message):
         self.release_progress.configure(text=message)
-        if not self.release_progress.winfo_manager():
+        if not self.embedded and not self.release_progress.winfo_manager():
             self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
+
+    def build_fullscreen_status(self):
+        background = self.skin_color(PANEL)
+        self.fullscreen_status = footer = tk.Frame(self.root, bg=background)
+        footer.pack(side='bottom', fill='x')
+        tk.Frame(footer, bg='#8a6946', height=1).pack(fill='x')
+        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(ACCENT), padx=12, pady=4,
+                                          anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
+        self.fullscreen_server.pack(fill='x')
+        self.fullscreen_activity = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=2,
+                                            anchor='w', justify='left', font=('Segoe UI', 10))
+        self.skin_style.configure('Fullscreen.Horizontal.TProgressbar', background=self.skin_color(ACCENT),
+                                  troughcolor=self.skin_color('#0b1a29'), thickness=4)
+        self.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
+                                                   mode='determinate')
+        self.fullscreen_status_width = None
+        self.fullscreen_status_values = None
+
+    def show_fullscreen_scene(self):
+        self.current_panel = 'home'
+        self.hide_inline_panels()
+        for child in self.root.pack_slaves():
+            if child is not self.fullscreen_status:
+                child.pack_forget()
+
+    def set_fullscreen_status_width(self, width):
+        if width == self.fullscreen_status_width:
+            return
+        self.fullscreen_status_width = width
+        for label in (self.fullscreen_server, self.fullscreen_activity):
+            label.configure(wraplength=max(1, width - 24))
+
+    def refresh_fullscreen_status(self):
+        connection = f'{self.connected_server_name.get()} · {self.server_connection_text.get()}'
+        map_notice = self.map_status.get() if self.map_sync is not None else ''
+        progress = self.visible_map_progress
+        if progress is not None and not map_notice:
+            map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
+        map_queue = self.map_queue_notice.get() if getattr(self, 'map_active', None) is not None else ''
+        messages = (str(self.release_progress.cget('text')), map_queue or map_notice,
+                    self.preparation.get(), self.status.get())
+        activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
+            'Community service connected.', 'Checking community service…')))
+        values = connection, activity, progress
+        if values == self.fullscreen_status_values:
+            return
+        self.fullscreen_status_values = values
+        self.fullscreen_server.configure(text=connection)
+        self.fullscreen_activity.configure(text=activity)
+        if activity and not self.fullscreen_activity.winfo_manager():
+            self.fullscreen_activity.pack(fill='x', after=self.fullscreen_server)
+        elif not activity:
+            self.fullscreen_activity.pack_forget()
+        if progress is None:
+            self.fullscreen_progress.pack_forget()
+        else:
+            self.fullscreen_progress.configure(value=progress[0], maximum=progress[1])
+            if not self.fullscreen_progress.winfo_manager():
+                self.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
 
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
@@ -1227,11 +1847,22 @@ class Desktop:
         self.schedule_ui(500, show)
         return True
 
+    def native_releases(self):
+        """Linux only: the in-game menu runs inside Proton, where only the native Starter can install a Linux
+        release. It answers for the Windows installer and restarts into the release itself (ubuntu_menu)."""
+        return getattr(self.embedded, 'releases', None)
+
     def install_server_release(self, needed, report):
+        native = self.native_releases()
+        if native is not None:
+            return native.server_release(needed)
         from release_installs import switch_release
         return switch_release(ROOT, needed, progress=report)
 
     def launch_switched_release(self, folder, reconnect_server):
+        if self.embedded:
+            self.embedded.restart_after_exit(folder, reconnect_server)
+            return
         from release_installs import launch_install
         launch_install(folder, reconnect_server=reconnect_server)
 
@@ -1299,6 +1930,7 @@ class Desktop:
     def poll(self):
         self.poll_handle=None
         if self.closing: return
+        self.poll_lobby_start()
         try:
             name, error, retry = self.steam_messages.get_nowait()
         except queue.Empty:
@@ -1310,12 +1942,15 @@ class Desktop:
             current = not isinstance(target, tuple) or target == self.lobby_map_target
             notice = self.map_sync.status if current else ''
             progress = self.map_sync.progress if current else None
+            self.visible_map_progress = progress
             if (target, notice) != self.last_map_notice or progress is not None:
                 self.last_map_notice = (target, notice)
                 self.map_status.set(notice)
+            if self.embedded and getattr(self, 'map_active', None) is not None:
+                self.render_map_queue_progress()
             if progress is None:
                 self.map_progress.pack_forget()
-            else:
+            elif not self.embedded:
                 self.map_progress.configure(value=progress[0], maximum=progress[1])
                 if not self.map_progress.winfo_manager():
                     self.map_progress.pack(side='bottom', fill='x', padx=26, pady=(0, 5))
@@ -1331,8 +1966,13 @@ class Desktop:
                 self.busy = False
                 self.background_busy = False
                 completed = True
+                if success is self.pending_mode_change:
+                    self.pending_mode_change = None
                 if error:
                     message = str(error)
+                    if isinstance(error, CommunityConnectionError):
+                        self.set_live_ping(None)
+                        self.update_server_indicator(connected=False)
                     if self.map_inflight is not None:
                         if self.pending_map == self.map_inflight:
                             if isinstance(error, CommunityConnectionError):
@@ -1352,8 +1992,6 @@ class Desktop:
                         self.mutator_feedback.set(message)
                     if self.browsing_live_matches():
                         self.live_status.set(str(error))
-                        if isinstance(error, CommunityConnectionError):
-                            self.set_live_ping(None)
                     if (isinstance(error,CommunityError) and error.code in ('spectator_session_invalid','spectator_unavailable')
                             and self.watch_id is not None):
                         self.stop_watching()
@@ -1419,6 +2057,8 @@ class Desktop:
 
     def set_capabilities(self, caps):
         self.caps = caps
+        self.render_lobby_map_credit()
+        self.refresh_map_columns()
         self.capabilities_loaded = True
         if self.map_sync is not None:
             self.map_sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
@@ -1460,21 +2100,30 @@ class Desktop:
                 if self.current_panel == 'maps':
                     self.refresh_maps()
             self.run_async(self.lobby.resume, resumed)
-        elif self.current_panel == 'lobbies':
-            self.refresh_live_matches(background=True)
         elif self.current_panel == 'maps':
             self.refresh_maps()
+        elif self.current_panel == 'lobbies' or self.embedded:
+            self.refresh_live_matches(background=True)
+
+    def map_choice_id(self, label):
+        for identity, choice in self.map_picker_labels.items():
+            if choice == label:
+                return identity
+        # Earlier Starter drafts retain the catalog label, including across release switches. Labels may repeat
+        # across games: an ambiguous label picks nothing rather than the wrong map.
+        matches = [item['id'] for item in self.map_options if item['label'] == label]
+        return matches[0] if len(matches) == 1 else None
 
     def choose_map(self):
-        if self.room is None:
+        if self.room is None or self.pending_mode_change is not None:
             return
-        selected=self.map_name.get()
-        matches=[item['id'] for item in self.map_options if item['label']==selected]
-        if len(matches)!=1:
-            self.status.set('Choose an available map.');return
-        if self.room is None or self.room['phase'] != 'setup':
+        selected = self.map_choice_id(self.map_name.get())
+        if selected is None:
+            self.status.set('Choose an available map.')
             return
-        self.pending_map = (self.room['code'], matches[0])
+        if self.room['phase'] != 'setup':
+            return
+        self.pending_map = (self.room['code'], selected)
         self.map_retry_count = 0
         self.map_retry_at = 0
         self.clear_match_messages()
@@ -1506,7 +2155,7 @@ class Desktop:
                 self.pending_map = None
                 self.map_retry_count = 0
                 self.map_retry_at = 0
-                self.status.set('Map selected: ' + next(item['label'] for item in self.map_options if item['id'] == selected[1]))
+                self.status.set('Map selected: ' + self.map_picker_labels.get(selected[1], selected[1]))
             self.render(room)
         self.run_async(apply, applied)
 
@@ -1606,11 +2255,23 @@ class Desktop:
             if self.map_sync is not None:
                 self.last_map_notice = (getattr(self.map_sync, 'notice_target', None), self.map_sync.status)
                 self.map_status.set('')
+                self.visible_map_progress = None
                 self.map_progress.pack_forget()
             if previous.get('code'):
                 self.ignore_departed_game_notices = True
             self.reset_copy_feedback()
         self.room = room
+        starting = self.lobby_start
+        if starting and starting.seat and not starting.waiting and not starting.cancelled.is_set():
+            match = current.get('match') or {}
+            if not room or match.get('status') in ('ready', 'stopped', 'ended', 'failed'):
+                self.lobby_start = starting = None
+        creating = starting is not None and starting.seat is None
+        self.lobby_create_button.configure(text='Cancel' if creating else 'Create lobby',
+                                           command=self.cancel_lobby_start if creating else self.create)
+        cancelling_match = starting is not None and starting.seat is not None
+        self.leave_button.configure(text='Cancel' if cancelling_match else 'Exit lobby',
+                                    command=self.cancel_lobby_start if cancelling_match else self.exit_lobby)
         if self.stop_setup_match is not None and owned_lobby_match(room) != self.stop_setup_match:
             self.stop_setup_match = None
         if previous.get('code') and room is None and self.current_panel != 'lobbies':
@@ -1648,6 +2309,8 @@ class Desktop:
         for widget in (self.name_entry, self.code_entry, self.paste_code_button,
                        self.lobby_create_button, self.join_button):
             widget.configure(state='disabled' if in_room or self.controls_busy else 'normal')
+        if creating:
+            self.lobby_create_button.configure(state='disabled' if starting.cancelling else 'normal')
         if self.steam_name_loader and not in_room and not self.controls_busy:
             self.name_entry.configure(state='readonly', readonlybackground=self.skin_color('#20374a'))
         if self.caps.get('privateLobbyAdmission') is True:
@@ -1656,19 +2319,38 @@ class Desktop:
         else:
             self.lobby_lock.grid_remove()
         lock_active = phase in ('starting', 'ready') and room.get('locked') is True
-        self.room_heading.set(('Lobby  '+room['code']+('  ·  Locked' if lock_active else ''))
+        room_mode = room.get('matchMode', CAPTURE_THE_FLAG) if in_room else CAPTURE_THE_FLAG
+        room_mode_label = MATCH_MODE_LABELS.get(room_mode, MATCH_MODE_LABELS[CAPTURE_THE_FLAG])
+        self.room_heading.set(('Lobby  '+room['code']+'  ·  '+room_mode_label+('  ·  Locked' if lock_active else ''))
                               if in_room else 'Not in a lobby')
         self.phase.set(match_phase_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
+        waiting_for_map = lobby_waiting_for_map(room)
+        modes = self.caps.get('lobbyModes')
+        ctf = MATCH_MODE_LABELS[CAPTURE_THE_FLAG]
+        selectable = map_details.create_mode_labels(modes) if map_details else [ctf]
+        self.tdm_available = bool(set(selectable) - {ctf})
+        if self.create_mode.get() not in selectable:
+            self.create_mode.set(next(iter(selectable), ''))
+        self.mode_combo.configure(values=selectable, state='disabled' if in_room or self.controls_busy else 'readonly')
+        if self.tdm_available and not in_room:
+            self.mode_row.grid()
+        else:
+            self.mode_row.grid_remove()
+        if not in_room and map_details:
+            available = map_details.for_mode(available, modes, mode_code(self.create_mode.get()))
         try:
             dynamic = self.caps.get('mapFileSync') == CATALOG_VERSION
-            if dynamic:
-                from community_transport import read_server_map_options
-                labels = read_server_map_options(available)
+            if waiting_for_map:
+                labels = {}
+            elif not in_room and not selectable:
+                if not creating:
+                    self.lobby_create_button.configure(state='disabled')
+                labels = {}
             else:
-                labels = read_options(available)
-            if in_room and room['map'] not in labels:
+                labels = (read_server_map_options if dynamic else read_options)(available)
+            if in_room and not waiting_for_map and room['map'] not in labels:
                 raise ValueError('The selected map is outside the lobby catalog.')
         except ValueError:
             self.map_combo.configure(state='disabled')
@@ -1677,29 +2359,44 @@ class Desktop:
             self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
             self.status.set('Unsupported server map catalog. Update the community client.')
             return
-        self.map_options=sorted(available, key=lambda item: item['label'].casefold())
-        self.entry_map.configure(values=tuple(sorted(labels.values(), key=str.casefold)), height=min(18, len(labels)),
-                                 state='readonly' if not in_room and not self.controls_busy
-                                 and self.caps.get('mapSessionSync') == SESSION_VERSION else 'disabled')
-        if self.create_map_name.get() not in labels.values() and (self.capabilities_loaded or not self.create_map_name.get()):
-            self.create_map_name.set(next(iter(labels.values()), ''))
-        self.map_combo.configure(values=tuple(item['label'] for item in self.map_options),height=min(18,len(available)),state='readonly' if setup and leader else 'disabled')
+        previous_label = self.create_map_name.get()
+        selection = self.map_choice_id(previous_label)
+        self.map_options = sorted(available, key=lambda item: item['label'].casefold())
+        self.map_picker_labels = map_details.picker_labels(labels, self.caps) if map_details is not None else labels
+        if selection not in labels:
+            selection = self.map_choice_id(previous_label)
+        if selection is not None or self.capabilities_loaded or not previous_label:
+            new_label = self.map_picker_labels.get(selection, next(iter(self.map_picker_labels.values()), ''))
+            if new_label != previous_label:
+                self.create_map_name.set(new_label)
+
+        choices = tuple(sorted(self.map_picker_labels.values(), key=str.casefold))
+        self.entry_map.configure(values=choices, height=min(18, len(choices)),
+                                 state='readonly' if choices and not in_room and not self.controls_busy
+                                 and (self.tdm_available or self.caps.get('mapSessionSync') == SESSION_VERSION) else 'disabled')
+        map_editable = setup and leader and choices and self.pending_mode_change is None
+        self.map_combo.configure(values=choices, height=min(18, len(choices)),
+                                 state='readonly' if map_editable else 'disabled')
         self.map_combo.configure(textvariable=self.map_name if in_room else self.create_map_name)
         if not in_room:
             self.map_combo.configure(state=self.entry_map.cget('state'))
         if in_room:
             if self.pending_map and self.pending_map[1] not in labels:
                 self.pending_map = None
-            self.map_name.set(labels[self.pending_map[1] if self.pending_map else room['map']])
+            selected = self.pending_map[1] if self.pending_map else room['map']
+            self.map_name.set('' if waiting_for_map else self.map_picker_labels[selected])
         editable = setup and leader and not self.controls_busy and self.pending_map is None
         self.spectator_toggle.configure(state='normal' if editable else 'disabled')
         self.render_match_rules(room, editable)
         self.sync_mutators_window(editable)
         self.render_rosters(room)
         self.render_sides(room, editable)
+        self.render_room_mode(room if in_room else None, editable, selectable)
         for widget in (self.blue_button,self.red_button): widget.configure(state='normal' if setup and not self.controls_busy else 'disabled')
         for widget in (self.move_blue,self.move_red): widget.configure(state='normal' if setup and leader and not self.controls_busy else 'disabled')
-        self.start_button.configure(state='normal' if setup and leader and not self.controls_busy and self.pending_map is None and self.caps.get('matchStartEnabled') else 'disabled')
+        can_start = (editable and not cancelling_match and self.caps.get('matchStartEnabled')
+                     and match_start_wait_message(room) is None)
+        self.start_button.configure(state='normal' if can_start else 'disabled')
         match_finished = result and result['matchId'] == (room.get('match') or {}).get('id')
         join_pending = in_room and (room.get('match') or {}).get('status') == 'starting'
         can_join = (in_room and phase == 'ready' and not join_pending and not restarting
@@ -1710,7 +2407,8 @@ class Desktop:
                     and self.stop_setup_match is None and (not restarting or restart.get('replacementMatchId')))
         self.stop_button.configure(state='normal' if can_stop else 'disabled')
         self.reset_button.configure(state='normal' if leader and not restarting and phase in ('stopped','ended','failed') else 'disabled')
-        self.leave_button.configure(state='normal' if in_room and not self.controls_busy else 'disabled')
+        can_leave = not starting.cancelling if cancelling_match else in_room and not self.controls_busy
+        self.leave_button.configure(state='normal' if can_leave else 'disabled')
         # Preparation has no match endpoint or player profile. Start it as soon
         # as the service confirms support, while the player is choosing a lobby.
         if self.capabilities_loaded and self.caps.get('gameClientReady') and self.map_sync is None:
@@ -1766,11 +2464,105 @@ class Desktop:
         def created(room):
             self.render(room)
             self.show_panel('lobbies')
-        selected = next((item['id'] for item in self.map_options if item['label'] == self.create_map_name.get()), None)
+            if (lobby_setup_leader(room) and len(room['players']) == 1
+                    and lobby_rule_snapshot(room, self.caps) == lobby_rule_snapshot(room, self.caps, defaults=True)
+                    and room.get('allowSpectators', True) is True
+                    and room.get('locked', False) == bool(options.get('locked', False))):
+                self.restore_lobby_mutators(room)
+        selected = self.map_choice_id(self.create_map_name.get())
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
+        code = mode_code(self.create_mode.get())
+        if code != CAPTURE_THE_FLAG:
+            options.update(mode=code, map_id=selected)
         if self.caps.get('privateLobbyAdmission') is True:
             options['locked'] = self.lock_lobby.get()
-        self.enter_lobby(lambda name: self.lobby.create(name, **options), success=created)
+        if self.caps.get('lobbyStartCancellation') is not True:
+            return self.enter_lobby(lambda name: self.lobby.create(name, **options), success=created)
+        if self.controls_busy or self.closing or self.room is not None:
+            return
+        start = LobbyStart(self.lobby, None)
+
+        def request(name):
+            if not start.cancelled.is_set():
+                return start.lobby.request_lobby_creation(name, start.request_id, **options)
+
+        self.enter_lobby(request, success=lambda response: created(start.lobby.accept_lobby_creation(response)),
+                         dispatch=lambda work, success: self.begin_lobby_start(start, work, success))
+
+    def lobby_start_worker(self, start, work, completed, *, cancel=False):
+        def worker():
+            try:
+                result = work()
+            except Exception as exc:
+                self.lobby_start_messages.put((start, completed, None, exc, cancel))
+            else:
+                self.lobby_start_messages.put((start, completed, result, None, cancel))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def begin_lobby_start(self, start, work, completed):
+        if self.lobby_start is not None:
+            return
+        self.lobby_start = start
+        self.render(self.room)
+        self.status.set('Creating lobby…' if start.seat is None else 'Starting match…')
+        self.lobby_start_worker(start, work, completed)
+
+    def cancel_lobby_start(self):
+        start = self.lobby_start
+        if start is None or start.cancelling:
+            return
+        start.cancelled.set()
+        start.cancelling = True
+        self.render(self.room)
+        self.status.set('Cancelling…')
+        self.lobby_start_worker(start, lambda: start.lobby.cancel_lobby_start(start.request_id, start.seat),
+                                None, cancel=True)
+
+    def poll_lobby_start(self):
+        while True:
+            try:
+                start, completed, response, error, cancel = self.lobby_start_messages.get_nowait()
+            except queue.Empty:
+                return
+            if self.lobby_start is not start or (start.cancelled.is_set() and not cancel):
+                continue
+            if cancel:
+                start.cancelling = False
+                if error is not None:
+                    self.render(self.room)
+                    self.status.set(f'Cancellation is unconfirmed. Select Cancel to retry. {error}')
+                    continue
+                if start.seat is not None and (start.lobby.code, start.lobby.token,
+                                               start.lobby.player_id) == start.seat:
+                    start.lobby.code = start.lobby.token = start.lobby.player_id = None
+                self.lobby_start = None
+                self.render(None)
+                self.show_panel('lobbies')
+                self.status.set('Cancelled. Choose a server or create another lobby.')
+                continue
+            start.waiting = False
+            if error is None:
+                try:
+                    completed(response)
+                except CommunityError as exc:
+                    error = exc
+            if error is not None:
+                if isinstance(error, CommunityConnectionError):
+                    # A lost reply cannot tell us whether a room or match was allocated.
+                    start.cancelled.set()
+                    self.render(self.room)
+                    self.status.set(f'{error} Select Cancel to clear the pending start.')
+                    continue
+                self.lobby_start = None
+                if isinstance(error, CommunityError) and error.code in ('lobby_missing', 'session_invalid'):
+                    start.lobby.code = start.lobby.token = start.lobby.player_id = None
+                    self.render(None)
+                else:
+                    self.render(self.room)
+                self.status.set(str(error))
+            elif start.seat is None:
+                self.lobby_start = None
+                self.render(self.room)
 
     def paste_lobby_code(self, _event=None):
         if self.code_entry.cget('state') == 'disabled':
@@ -1803,8 +2595,9 @@ class Desktop:
         self.code.set(code)
         self.enter_lobby(lambda name: self.lobby.join(code,name))
 
-    def enter_lobby(self, operation, success=None):
+    def enter_lobby(self, operation, success=None, *, dispatch=None):
         finished = success or self.render
+        submit = dispatch or self.run_async
         if self.steam_name_loader and not self.warrior_name and not self.steam_lookup_running:
             cached_name = self.steam_name
 
@@ -1822,14 +2615,14 @@ class Desktop:
                 self.finish_steam_lookup(name, None, retry=False)
                 finished(room)
 
-            self.run_async(enter_with_latest_name, entered)
+            submit(enter_with_latest_name, entered)
             return
         try:
             name = self.player_name_for_action()
         except (ValueError, SteamIdentityError) as exc:
             self.status.set(str(exc))
             return
-        self.run_async(lambda: operation(name), finished)
+        submit(lambda: operation(name), finished)
 
     def advance_stop_setup(self):
         # Reset only the acknowledged stop's lobby and match after a terminal
@@ -1841,14 +2634,21 @@ class Desktop:
     def call_action(self,operation,**data):
         if operation == 'leave':
             return self.exit_lobby()
-        if operation == 'start' and self.pending_map is not None:
-            self.status.set('Wait for the selected map to be confirmed.')
-            return
+        if operation == 'start':
+            if self.pending_map is not None:
+                self.status.set('Wait for the selected map to be confirmed.')
+                return
+            if start_wait := match_start_wait_message(self.room):
+                self.status.set(start_wait)
+                return
         if operation in ('rules', 'spectators'):
             self.mutator_feedback.set('')
         stop_target = owned_lobby_match(self.room) if operation == 'stop' else None
 
         def work():
+            # A lobby refresh can report cleanup before a queued click is sent.
+            if operation == 'start' and (start_wait := match_start_wait_message(self.room)):
+                raise CommunityError(start_wait)
             if stop_target is not None and owned_lobby_match(self.room) != stop_target:
                 raise CommunityError('The selected match changed. Check the lobby before stopping it.')
             return self.lobby.action(operation,**data)
@@ -1857,7 +2657,18 @@ class Desktop:
             'reset': 'Setting up the lobby…',
         }
         if operation not in messages:
-            self.run_async(work, self.render)
+            def completed(room):
+                if operation in ('rules', 'spectators') and lobby_setup_leader(room):
+                    self.remember_lobby_edit(room, operation, data)
+                self.render(room)
+            if operation == 'mode':
+                if self.pending_mode_change is None:
+                    # Keep the map choices tied to the confirmed mode through a queued request or error.
+                    self.pending_mode_change = completed
+                    if not self.run_async(work, completed):
+                        self.pending_mode_change = None
+            else:
+                self.run_async(work, completed if operation in ('rules', 'spectators') else self.render)
             return
 
         def completed(room):
@@ -1867,15 +2678,23 @@ class Desktop:
             self.status.set(match_phase_text(room))
             self.advance_stop_setup()
 
+        if operation == 'start' and self.caps.get('lobbyStartCancellation') is True:
+            if self.controls_busy or self.closing or self.lobby_start is not None:
+                return
+            lobby = self.lobby
+            start = LobbyStart(lobby, (lobby.code, lobby.token, lobby.player_id))
+            self.clear_match_messages()
+            self.begin_lobby_start(start, lambda: lobby.request_match_start(start.request_id, start.seat), completed)
+            return
         if self.run_async(work, completed):
             if operation == 'reset':
                 self.stop_setup_match = None
             self.clear_match_messages()
             self.status.set(messages[operation])
 
-    def exit_lobby(self):
+    def exit_lobby(self, *, on_switch=None):
         if self.room is None or self.controls_busy or self.closing:
-            return
+            return False
         code = self.room['code']
         game = self.game
 
@@ -1886,26 +2705,43 @@ class Desktop:
                     state = game.snapshot()
                     if (state.get('role', 'player') == 'player'
                             and state['status'] in ('starting', 'playing', 'stopping')):
+                        if on_switch is not None:
+                            return 'Leave your game before switching servers.'
                         game.stop()
                 except (OSError, CommunityError) as exc:
                     cleanup_error = str(exc)
+                    if on_switch is not None:
+                        return f'Could not verify that the game has closed. {cleanup_error}'
             try:
                 self.lobby.action('leave')
                 confirmed = True
             except (OSError, CommunityError) as exc:
+                if on_switch is not None:
+                    # The transport normally handles an acknowledged leave or a seat already gone.
+                    return f'Could not leave the current lobby. {exc}'
                 confirmed = getattr(exc, 'code', None) in ('lobby_missing', 'session_invalid')
             finally:
-                # The wire membership is best effort. Clear only this client
-                # session, under the same lock as a request that could update it.
-                with self.lobby.lock:
-                    if self.lobby.code == code:
-                        self.lobby.code = self.lobby.token = self.lobby.player_id = None
+                if on_switch is None:
+                    # Ordinary Exit Lobby also clears this device after an unconfirmed leave.
+                    with self.lobby.lock:
+                        if self.lobby.code == code:
+                            self.lobby.code = self.lobby.token = self.lobby.player_id = None
+            if on_switch is not None:
+                return None
             message = 'Left lobby.' if confirmed else 'Lobby closed on this device. Server confirmation is unavailable.'
             return f'{message} Game cleanup: {cleanup_error}' if cleanup_error else message
 
-        if self.run_async(leave, self.status.set):
+        def completed(error):
+            if error is None:
+                self.render(None)
+            on_switch(error)
+
+        if not self.run_async(leave, completed if on_switch is not None else self.status.set):
+            return False
+        if on_switch is None:
             self.render(None)
             self.status.set('Closing lobby on this device…')
+        return True
 
     def restart_match(self):
         if self.room is None or self.restart_button.cget('state') != 'normal':
@@ -1991,6 +2827,22 @@ class Desktop:
                           else 'Diamond Sword starts on Side B')
         self.side_combo.configure(state='readonly' if editable else 'disabled')
 
+    def render_room_mode(self, room, editable, selectable):
+        """Show the lobby's mode as a selector the leader can change in setup, on hosts that allow it."""
+        if not room_mode_switch_available(room, self.caps, selectable):
+            self.room_mode_row.grid_remove()
+            return
+        self.room_mode_row.grid()
+        self.room_mode.set(MATCH_MODE_LABELS.get(room.get('matchMode', CAPTURE_THE_FLAG), ''))
+        self.room_mode_combo.configure(values=selectable, state='readonly' if editable else 'disabled')
+
+    def choose_room_mode(self, _event=None):
+        if not self.room_mode_combo.instate(('readonly',)) or self.room is None:
+            return
+        code = mode_code(self.room_mode.get())
+        if code != self.room.get('matchMode', CAPTURE_THE_FLAG):
+            self.call_action('mode', matchMode=code)
+
     def choose_side(self, _event=None):
         if self.side_combo.instate(('readonly',)):
             value = self.blue_side.get()
@@ -2043,17 +2895,20 @@ class Desktop:
     def change_boundary(self, _event=None):
         room = self.room
         index = self.boundary_choice.current()
-        if room is not None and index >= 0:
+        if lobby_setup_leader(room) and room.get('boundaryOverridesEnabled') is True and index >= 0:
             self.call_action('rules', boundary=with_mode(room.get('boundary'), index))
 
     def open_boundary_settings(self):
         room = self.room
-        if room is None or self.boundary_settings.instate(['disabled']):
+        if (not lobby_setup_leader(room) or room.get('boundaryOverridesEnabled') is not True
+                or self.boundary_settings.instate(['disabled'])):
             return
         code = room['code']
 
         def apply(override):
-            if self.room is not None and self.room['code'] == code:
+            current = self.room
+            if (lobby_setup_leader(current) and current['code'] == code
+                    and current.get('boundaryOverridesEnabled') is True):
                 self.call_action('rules', boundary=override)
 
         BoundaryDialog(self.mutators_window, room.get('boundaryDefault'), room.get('boundary'), apply)
@@ -2062,28 +2917,114 @@ class Desktop:
         self.mutator_feedback.set(message)
         self.status.set(message)
 
+    def write_lobby_preferences(self, path, values):
+        try:
+            if values is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                save_json(path, values)
+        except OSError:
+            self.show_rule_set_status('The lobby changed, but its settings could not be saved on this PC.')
+
+    def remember_lobby_edit(self, room, operation, data):
+        access_key = ('allowSpectators' if operation == 'spectators'
+                      else 'locked' if 'locked' in data else None)
+        if access_key is not None:
+            if type(room.get(access_key)) is bool:
+                saved = read_lobby_preferences(self.lobby_access_path)
+                saved[access_key] = room[access_key]
+                self.write_lobby_preferences(self.lobby_access_path, saved)
+                if access_key == 'locked':
+                    self.lock_lobby.set(room[access_key])
+            return
+
+        snapshot = lobby_rule_snapshot(room, self.caps)
+        edited = data.get('preset', data)
+        changed_rules = edited.get('rules', {}) if 'preset' in data else data
+        confirmed_rules = snapshot.get('rules', {})
+        applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version'}}
+        rules = {key: confirmed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
+        if not (applied or rules):
+            return
+        saved = read_lobby_preferences(self.lobby_rules_path)
+        saved_rules = saved.get('rules')
+        if rules:
+            saved['rules'] = {**(saved_rules if isinstance(saved_rules, dict) else {}), **rules}
+        saved.update(applied, version=1)
+        self.write_lobby_preferences(self.lobby_rules_path, saved)
+
+    def restore_lobby_mutators(self, room):
+        supported = lobby_rule_snapshot(room, self.caps)
+        preset = filter_lobby_rules(read_lobby_preferences(self.lobby_rules_path), supported)
+        self.apply_lobby_preferences(room, preset, read_lobby_preferences(self.lobby_access_path))
+
+    def reset_lobby_mutators(self):
+        room = self.room
+        if self.controls_busy or self.pending_map is not None or not lobby_setup_leader(room):
+            return
+        preset = lobby_rule_snapshot(room, self.caps, defaults=True)
+        self.apply_lobby_preferences(room, preset, DEFAULT_LOBBY_ACCESS, reset=True)
+
+    def apply_lobby_preferences(self, room, preset, access, *, reset=False):
+        lobby = self.lobby
+        caps = self.caps
+        snapshot = lobby_rule_snapshot(room, caps)
+        changes = {'version': 1, **{key: value for key, value in preset.items()
+                                    if key != 'rules' and value != snapshot.get(key)}}
+        rules = {key: value for key, value in preset.get('rules', {}).items()
+                 if value != snapshot.get('rules', {}).get(key)}
+        if rules:
+            changes['rules'] = rules
+        lock = access.get('locked')
+        spectators = access.get('allowSpectators')
+        access_actions = []
+        if (reset and caps.get(LOBBY_LOCK_RULES_ENABLED) is True
+                and type(room.get('locked')) is bool and lock != room['locked']):
+            access_actions.append(('rules', {'locked': lock}))
+        if (caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool
+                and type(spectators) is bool and spectators != room['allowSpectators']):
+            access_actions.append(('spectators', {'allow': spectators}))
+
+        def apply():
+            current = self.room
+            if self.lobby is not lobby or not lobby_setup_leader(current) or current['code'] != room['code']:
+                raise CommunityError('The selected lobby changed. Check the lobby before changing its rules.')
+            if len(changes) > 1:
+                try:
+                    current = lobby.action('rules', preset=changes)
+                except CommunityError as exc:
+                    if (reset or 'botCount' not in rules or not re.fullmatch(
+                            r'Players and bots must fit within the \d+ match slots\.', str(exc))):
+                        raise
+                    remaining = dict(changes)
+                    if other_rules := {key: value for key, value in rules.items() if key != 'botCount'}:
+                        remaining['rules'] = other_rules
+                    else:
+                        del remaining['rules']
+                    if len(remaining) > 1:
+                        current = lobby.action('rules', preset=remaining)
+            for operation, fields in access_actions:
+                current = lobby.action(operation, **fields)
+            return current
+
+        def applied(current):
+            if reset:
+                self.write_lobby_preferences(self.lobby_rules_path, None)
+                self.write_lobby_preferences(self.lobby_access_path, None)
+                self.lock_lobby.set(False)
+            self.render(current)
+
+        if len(changes) > 1 or access_actions:
+            self.run_async(apply, applied)
+        elif reset:
+            applied(room)
+
     def save_rule_preset(self):
         room = self.room
         if room is None or self.rule_presets.instate(['disabled']):
             return
-        preset = {'version': 1}
-        if type(room.get('weatherDefault')) is bool:
-            preset['weather'] = room.get('weather')
-        if 'boundaryDefault' in room:
-            preset['boundary'] = room.get('boundary')
-        if self.caps.get('matchRulesEnabled') is True:
-            settings = room.get('rules', DEFAULT_LOBBY_RULES)
-            rules = {key: settings[key] for key in ('flagIndicators', 'botCount')}
-            if self.caps.get('fallDamageEnabled') is True:
-                rules['fallDamage'] = settings.get('fallDamage', False)
-            definition = BY_ID.get(room['map'])
-            if definition and definition.native:
-                rules['retailCapturePoint'] = settings['retailCapturePoint']
-            preset['rules'] = rules
-        if self.caps.get('matchLimitsEnabled') is True:
-            preset['matchLimits'] = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
-        if type(room.get('waitForAllPlayers')) is bool:
-            preset['waitForAllPlayers'] = room['waitForAllPlayers']
+        preset = lobby_rule_snapshot(room, self.caps)
         file = filedialog.asksaveasfilename(parent=self.mutators_window, title='Save lobby rule set',
                                            defaultextension='.json', filetypes=[('Lobby rule set', '*.json')])
         if file:
@@ -2122,14 +3063,21 @@ class Desktop:
             self.weather_choice.set(default_label if override is None else 'On' if override else 'Off')
         else:
             self.weather_row.grid_remove()
-        if room and 'boundaryDefault' in room:  # The server supports boundary mutators (#115).
-            default, override = room.get('boundaryDefault'), room.get('boundary')
+        if room and 'boundaryDefault' in room:
+            boundary_enabled = room.get('boundaryOverridesEnabled') is True
+            boundary_editable = editable and boundary_enabled
+            default = room.get('boundaryDefault')
+            override = room.get('boundary') if boundary_enabled else None
             self.boundary_row.grid()
-            self.boundary_choice.configure(values=mode_values(default), state='readonly' if editable else 'disabled')
+            self.boundary_choice.configure(values=mode_values(default),
+                                           state='readonly' if boundary_editable else 'disabled')
             self.boundary_choice.set(mode_selection(default, override))
-            self.boundary_settings.configure(state='normal' if editable else 'disabled')
+            self.boundary_settings.configure(state='normal' if boundary_editable else 'disabled')
             settings = {**(default or {}), **(override or {})}
-            self.boundary_text.set(('Changed: ' if override else '') + boundary_summary(settings) if settings else '')
+            description = ('Changed: ' if override else '') + boundary_summary(settings) if settings else ''
+            if not boundary_enabled:
+                description = '\n'.join(filter(None, (description, 'Lobby overrides unavailable on this server.')))
+            self.boundary_text.set(description)
         else:
             self.boundary_row.grid_remove()
         locked = room.get('locked') if room else None
@@ -2149,7 +3097,7 @@ class Desktop:
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
         supports_presets = room is not None and (match_rules or type(wait_for_all) is bool
                                                 or self.caps.get('matchLimitsEnabled') is True
-                                                or 'boundaryDefault' in room or type(default) is bool)
+                                                or room.get('boundaryOverridesEnabled') is True or type(default) is bool)
         self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')
         if supports_presets and not self.rule_presets.winfo_manager():
             self.rule_presets.pack(side='right', anchor='n', pady=(4, 0))
@@ -2162,9 +3110,12 @@ class Desktop:
             self.bot_toggle.master.grid_remove()
             self.capture_toggle.grid_remove()
             return
-        self.flag_toggle.grid()
         self.bot_toggle.master.grid()
-        self.capture_toggle.grid()
+        for control in (self.flag_toggle, self.capture_toggle):
+            if room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG:
+                control.grid_remove()
+            else:
+                control.grid()
         rules = room.get('rules', DEFAULT_LOBBY_RULES) if room else DEFAULT_LOBBY_RULES
         self.flag_indicators.set(rules['flagIndicators'])
         self.fall_damage.set(rules.get('fallDamage') is True)
@@ -2191,6 +3142,8 @@ class Desktop:
             return
         if not self.limits_row.winfo_manager():
             self.limits_row.grid()
+        unit = MODE_SCORE_UNITS.get(room.get('matchMode'), 'caps')
+        self.score_limit_label.configure(text=f'Score limit ({unit})')
         limits = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
         score, minutes = limits['scoreLimit'], limits['matchMinutes']
         score_label = 'Unlimited' if score == 0 else str(score) if score is not None else 'Map default'
@@ -2212,6 +3165,7 @@ class Desktop:
     def show_panel(self, name):
         if self.closing:
             return
+        self.hide_inline_panels()
         browse = name == 'live'  # Existing local host and reconnect entry points open Play's browser.
         self.current_panel = 'lobbies' if browse else name
         self.close_mutators()
@@ -2219,10 +3173,15 @@ class Desktop:
         if self.maps_panel is not None:
             self.maps_panel.pack_forget()
         if name == 'maps':
-            self.maps_panel.pack(side='left', fill='both', expand=True, padx=32, pady=28)
+            self.pack_page(self.maps_panel)
             self.refresh_maps()
+            if not self.map_selection_help_seen:
+                self.show_map_selection_help()
         else:
-            self.lobby_panel.pack(side='left', fill='both', expand=True, padx=20, pady=14)
+            if self.map_selection_help_window is not None:
+                self.map_selection_help_window.destroy()
+                self.map_selection_help_window = None
+            self.pack_page(self.lobby_panel, padx=20, pady=14)
             if browse or self.room is not None:
                 self.set_entry_open(browse or self.room is None)
             self.refresh_live_matches(background=True)
@@ -2230,12 +3189,25 @@ class Desktop:
 
     def build_maps_panel(self):
         self.maps_panel = panel = tk.Frame(self.root, bg=BG)
-        self.label(panel, 'Maps', 27, True).pack(anchor='w')
+        self.panel_heading(panel, 'Maps')
+        search = tk.Frame(panel, bg=BG)
+        search.pack(fill='x', pady=(14, 0))
+        tk.Label(search, text='Search', bg=BG, fg=MUTED).pack(side='left', padx=(0, 8))
+        self.map_search = tk.StringVar()
+        self.map_search_entry = ttk.Entry(search, textvariable=self.map_search, width=32)
+        self.map_search_entry.pack(side='left')
+        self.map_search.trace_add('write', lambda *_: self.order_maps())
         table = tk.Frame(panel, bg=PANEL, padx=12, pady=12)
-        table.pack(fill='both', expand=True, pady=(14, 12))
-        columns = (('name', 'Map', 165), ('game', 'Game', 62), ('size', 'Size', 72),
-                   ('version', 'Version', 78), ('status', 'Local status', 112))
+        table.pack(fill='both', expand=True, pady=(8, 12))
+        columns = (('name', 'Map', 170), ('game', 'Game', 52), ('source', 'Source version', 104),
+                   ('version', 'Server version', 112), ('store', 'Store version', 156),
+                   ('server', 'Server status', 148), ('size', 'Size', 72), ('status', 'Local status', 130))
         self.map_sort = None
+        self.map_columns = {}
+        self.map_columns_block = self.map_listing_block = None
+        self.map_store_catalog = self.map_store_columns_block = None
+        self.map_store_catalog_busy = False
+        self.map_listing = {}
         self.map_headings = {key:title for key,title,_ in columns}
         self.maps_table = ttk.Treeview(table, columns=tuple(self.map_headings),
                                        show='headings', style='Live.Treeview', selectmode='extended')
@@ -2244,11 +3216,20 @@ class Desktop:
             self.maps_table.column(key, width=width, minwidth=width-12)
         scrollbar = ttk.Scrollbar(table, orient='vertical', command=self.maps_table.yview)
         self.maps_table.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side='right', fill='y')
-        self.maps_table.pack(side='left', fill='both', expand=True)
+        horizontal = ttk.Scrollbar(table, orient='horizontal', command=self.maps_table.xview)
+        horizontal.grid(row=1, column=0, sticky='ew')
+        self.maps_table.configure(xscrollcommand=lambda first, last: self.table_scrollbar(horizontal, first, last))
+        scrollbar.grid(row=0, column=1, sticky='ns')
+        self.maps_table.grid(row=0, column=0, sticky='nsew')
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
         self.maps_table.bind('<<TreeviewSelect>>', lambda _event: self.render_map_controls())
         self.maps_table.bind('<Control-a>', self.select_all_maps)
         self.maps_table.bind('<Control-A>', self.select_all_maps)
+        self.map_tip = self.map_tip_row = None
+        self.maps_table.bind('<Motion>', self.show_map_tip)
+        self.maps_table.bind('<Leave>', self.hide_map_tip)
+        self.maps_table.bind('<Double-1>', self.show_map_details)
         self.map_rows = {}
         self.map_queue = deque()
         self.map_active = None
@@ -2262,16 +3243,28 @@ class Desktop:
         self.map_state_version = None
         self.map_state_retry = None
         footer = tk.Frame(panel, bg=PANEL, padx=12, pady=8)
-        footer.pack(fill='x')
+        if self.embedded:
+            footer.pack(side='bottom', fill='x', before=table)
+        else:
+            footer.pack(fill='x')
         footer.grid_columnconfigure(0, weight=1)
         buttons = tk.Frame(footer, bg=PANEL)
         buttons.grid(row=0, column=0, sticky='ew')
         self.map_download = self.button(buttons, 'Download selected', self.queue_selected_maps)
-        self.map_download.pack(side='left', padx=(0, 8))
+        self.map_selection_help = self.button(buttons, 'ⓘ', self.show_map_selection_help, False)
+        self.map_selection_help.configure(padx=8)
         self.map_remove = self.button(buttons, 'Remove download', self.remove_map_download, False)
-        self.map_remove.pack(side='left', padx=(0, 8))
         self.map_refresh = self.button(buttons, 'Refresh', self.refresh_maps, False)
-        self.map_refresh.pack(side='left')
+        map_buttons = [self.map_download, self.map_selection_help, self.map_remove, self.map_refresh]
+        if map_details is not None:
+            self.map_details_button = self.button(buttons, 'Details', self.show_map_details, False)
+            map_buttons.append(self.map_details_button)
+        if self.embedded:
+            self.wrap_button_row(map_buttons, float('inf'))
+            buttons.bind('<Configure>', lambda event: self.wrap_button_row(map_buttons, event.width))
+        else:
+            for button in map_buttons:
+                button.pack(side='left', padx=(0, 8))
 
         self.map_selection_notice = tk.StringVar()
         self.map_queue_notice = tk.StringVar()
@@ -2301,6 +3294,133 @@ class Desktop:
             notice.trace_add('write', update_status)
             update_status()
 
+    def show_map_selection_help(self):
+        if self.map_selection_help_window is not None:
+            self.map_selection_help_window.lift()
+            return
+
+        window = self.map_selection_help_window = tk.Toplevel(self.root, bg=PANEL, padx=16, pady=14)
+        window.title('Select several maps')
+        window.transient(self.root)
+        window.resizable(False, False)
+        text = self.label(window, 'Ctrl-click individual maps or Shift-click to select a range. '
+                                  'Then choose Download selected.', 10, bg=PANEL)
+        text.configure(wraplength=365, justify='left')
+        text.pack(fill='x')
+
+        def dismiss():
+            self.map_selection_help_window = None
+            window.destroy()
+            if not self.map_selection_help_seen:
+                self.map_selection_help_seen = True
+                try:
+                    path = self.map_selection_help_path
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    save_json(path, {'dismissed': True})
+                except OSError as exc:
+                    logging.getLogger(__name__).warning('Could not save Maps help dismissal: %s', exc)
+
+        self.button(window, 'Got it', dismiss).pack(anchor='e', pady=(12, 0))
+        window.protocol('WM_DELETE_WINDOW', dismiss)
+        window.bind('<Escape>', lambda _event: dismiss())
+
+    def map_summary(self, map_id):
+        """The host's credit and short description for a map (capabilities mapInfo), or None."""
+        if map_details is None or not isinstance(map_id, str):
+            return None
+        block = self.caps.get('mapInfo')
+        if block is not self.map_info_block:
+            self.map_info_block, self.map_info = block, map_details.summaries(self.caps)
+        return self.map_info.get(map_id.casefold())
+
+    def render_lobby_map_credit(self):
+        if not hasattr(self, 'lobby_map_credit'):
+            return
+        chosen = (self.map_name if getattr(self, 'room', None) is not None else self.create_map_name).get()
+        identity = self.map_choice_id(chosen)
+        entry = self.map_summary(identity)
+        self.lobby_map_credit.set(entry.get('credit', '') if entry else '')
+
+    def show_map_tip(self, event):
+        row = self.maps_table.identify_row(event.y)
+        text = map_details.hover_text(self.map_summary(row)) if map_details is not None and row else ''
+        if row != self.map_tip_row or not text:
+            self.hide_map_tip()
+        if not text:
+            return
+        if self.map_tip is None:
+            self.map_tip_row = row
+            tip = self.map_tip = tk.Toplevel(self.maps_table)
+            tip.wm_overrideredirect(True)
+            tk.Label(tip, text=text, bg=PANEL, fg=TEXT, padx=8, pady=4, justify='left', wraplength=360,
+                     font=('Segoe UI', 9)).pack()
+        self.map_tip.wm_geometry(f'+{event.x_root + 16}+{event.y_root + 12}')
+
+    def hide_map_tip(self, _event=None):
+        if self.map_tip is not None:
+            self.map_tip.destroy()
+        self.map_tip = self.map_tip_row = None
+
+    def show_map_details(self, event=None):
+        """A read-only window with everything published about the selected map (#273)."""
+        identity = self.maps_table.identify_row(event.y) if event is not None else (
+            self.maps_table.focus() or next(iter(self.maps_table.selection()), ''))
+        row = self.map_rows.get(identity)
+        if map_details is None or row is None:
+            return
+        self.hide_map_tip()
+        entry = self.map_summary(row['id'])
+        name = self.map_columns.get(identity, {}).get('name') or row['label']
+        window = tk.Toplevel(self.root, bg=BG, padx=22, pady=18)
+        window.title(f'{name} details')
+        window.transient(self.root)
+        window.bind('<Escape>', lambda _event: window.destroy())
+        self.label(window, name, 18, True).pack(anchor='w', pady=(0, 10))
+        body = tk.Frame(window, bg=PANEL)
+        body.pack(fill='both', expand=True)
+        text = tk.Text(body, bg=PANEL, fg=TEXT, wrap='word', width=64, height=20, relief='flat', padx=10, pady=8,
+                       font=('Segoe UI', 10), highlightthickness=0)
+        scrollbar = ttk.Scrollbar(body, orient='vertical', command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side='right', fill='y')
+        text.pack(side='left', fill='both', expand=True)
+        text.tag_configure('heading', foreground=ACCENT, font=('Segoe UI', 10, 'bold'))
+
+        def fill(doc=None, note=None):
+            if not window.winfo_exists():
+                return
+            text.configure(state='normal')
+            text.delete('1.0', 'end')
+            for heading, value in map_details.details_sections(name, entry, doc):
+                text.insert('end', heading + '\n', 'heading')
+                text.insert('end', value + '\n\n')
+            if note:
+                text.insert('end', note, 'heading')
+            text.configure(state='disabled')
+
+        key = (row['id'].casefold(), (entry or {}).get('sha256'))
+        if key in self.map_info_docs:
+            fill(self.map_info_docs[key])
+        elif entry and map_details.can_request(self.caps):
+            fill(note='Loading the full map text…')
+            results, lobby = self.access_messages, self.lobby
+
+            def worker():
+                try:
+                    doc = map_details.fetch(lobby, row['id'])
+                except (CommunityError, OSError, ValueError, TypeError, RecursionError):
+                    results.put(lambda: fill(note='The full map text could not be loaded.'))
+                    return
+                def done():
+                    self.map_info_docs[key] = doc
+                    fill(doc)
+                results.put(done)
+
+            threading.Thread(target=worker, name='map-info', daemon=True).start()
+        else:
+            fill()
+        self.button(window, 'Close', window.destroy, False).pack(anchor='e', pady=(12, 0))
+
     def select_all_maps(self, _event=None):
         self.maps_table.selection_set(self.maps_table.get_children())
         return 'break'
@@ -2310,14 +3430,43 @@ class Desktop:
         self.map_sort = column, not descending if previous == column else False
         self.order_maps()
 
+    def refresh_map_columns(self):
+        if self.maps_panel is not None and self.map_rows:
+            self.render_map_rows(list(self.map_rows.values()))
+
+    def map_row_columns(self, row):
+        if map_details is None:
+            return {'name': row['label'], 'game': row.get('gameTag', ''), 'source_version': '', 'version': '',
+                    'store': '', 'server': ''}
+        block = self.caps.get('mapListing')
+        if block is not self.map_listing_block:
+            self.map_listing_block, self.map_listing = block, map_details.listings(self.caps)
+        listing = self.map_listing.get(row['id'].casefold()) if not row.get('store_only') else None
+        columns = map_details.map_columns(row, listing)
+        columns['store'], columns['server'] = map_details.store_map_columns(
+            row, columns['version'], self.map_store_catalog)
+        return columns
+
     def order_maps(self):
         column, descending = self.map_sort or ('name', False)
-        fields = {'name':'label', 'game':'gameTag', 'size':'bytes', 'version':'manifestHash', 'status':'state'}
-        field = fields[column]
+        query = self.map_search.get()
         def key(identity):
+            if map_details is None:
+                return self.map_columns[identity]['name'].casefold()
             row = self.map_rows[identity]
-            return row.get(field, -1) if column == 'size' else row.get(field, '').casefold()
-        for index, identity in enumerate(sorted(self.maps_table.get_children(), key=key, reverse=descending)):
+            if column == 'status':
+                row = dict(row, state=self.map_local_status(row))
+            return map_details.sort_key(column, row, self.map_columns[identity], descending)
+        shown = []
+        for identity in self.map_rows:
+            if not self.maps_table.exists(identity):
+                continue
+            if not map_details or map_details.matches(query, self.map_rows[identity], self.map_columns[identity]):
+                shown.append(identity)
+            else:
+                self.maps_table.selection_remove(identity)
+                self.maps_table.detach(identity)
+        for index, identity in enumerate(sorted(shown, key=key, reverse=descending)):
             self.maps_table.move(identity, '', index)
         arrow = ' \u25bc' if descending else ' \u25b2'
         for name, label in self.map_headings.items():
@@ -2332,6 +3481,7 @@ class Desktop:
     def can_queue_map(self, row):
         # Capability rows are placeholders until the verified per-map index arrives.
         return (self.map_index_rows is not None
+                and not row.get('store_only')
                 and row['state'] in ('Checking…', 'Not downloaded', 'Update available'))
 
     def render_map_controls(self):
@@ -2354,6 +3504,8 @@ class Desktop:
                 summary += f' · Checking {checking}'
             elif queued.intersection(selected):
                 summary += ' · Already in queue'
+            elif all(row.get('store_only') for row in rows):
+                summary += ' · No verified server download'
             elif not new:
                 summary += ' · No download needed'
         self.map_selection_notice.set(summary)
@@ -2380,6 +3532,7 @@ class Desktop:
             progress = self.map_sync.progress if self.map_sync.notice_target == row['id'] else None
             detail = f' · {progress[0]:,}/{progress[1]:,} files' if progress and progress[1] else ''
             action = 'Cancelling' if cancelled.is_set() else 'Downloading'
+            self.update_map_local_status(row['id'])
             self.map_queue_notice.set(f'{action} {row["label"]}{detail} · '
                                       f'{self.map_queue_done}/{self.map_queue_total} maps processed')
         elif self.map_queue_total:
@@ -2390,25 +3543,50 @@ class Desktop:
                 summary += '\n' + self.map_queue_errors[-1]
             self.map_queue_notice.set(summary)
 
+    def map_local_status(self, row):
+        if self.map_active is not None:
+            active, cancelled = self.map_active
+            if (active['id'], active.get('manifestHash')) == (row['id'], row.get('manifestHash')):
+                return 'Cancelling…' if cancelled.is_set() else 'Downloading…'
+        return row['state']
+
+    def update_map_local_status(self, identity):
+        if identity in self.map_rows and self.maps_table.exists(identity):
+            status = self.map_local_status(self.map_rows[identity])
+            if self.maps_table.set(identity, 'status') != status:
+                self.maps_table.set(identity, 'status', status)
+                if self.map_sort and self.map_sort[0] == 'status':
+                    self.order_maps()
+
     def render_map_rows(self, rows):
+        if map_details is not None:
+            rows = map_details.store_map_rows(rows, self.map_store_catalog)
         updated = {row['id']: row for row in rows}
-        if updated == self.map_rows:
+        block = self.caps.get('mapListing')
+        catalog = self.map_store_catalog
+        if updated == self.map_rows and block is self.map_columns_block and catalog == self.map_store_columns_block:
             return
+        self.map_columns_block = block
+        self.map_store_columns_block = catalog
+        self.map_headings['store'] = f"Store ({catalog['channel']})" if catalog is not None else 'Store version'
         selected = self.maps_table.selection()
         focus = self.maps_table.focus()
         scroll = self.maps_table.yview()[0]
         # Retain prior row order for stable sorting and preserve selection on live refresh.
         order = list(dict.fromkeys((*self.maps_table.get_children(), *updated)))
-        self.maps_table.delete(*self.maps_table.get_children())
+        self.maps_table.delete(*(identity for identity in self.map_rows if self.maps_table.exists(identity)))
         self.map_rows = updated
+        self.map_columns = {identity: self.map_row_columns(row) for identity, row in updated.items()}
         for identity in order:
             row = updated.get(identity)
             if row is None:
                 continue
             size = f"{row['bytes']/1024**2:,.1f} MiB" if 'bytes' in row else ''
+            columns = self.map_columns[identity]
             self.maps_table.insert('', 'end', iid=identity,
-                                   values=(row['label'], row.get('gameTag', ''), size,
-                                           row.get('manifestHash', '')[:8], row['state']))
+                                   values=(columns['name'], columns['game'], columns['source_version'],
+                                           columns['version'], columns['store'], columns['server'], size,
+                                           self.map_local_status(row)))
         self.order_maps()
         self.maps_table.selection_set(tuple(identity for identity in selected if identity in updated))
         if focus in updated:
@@ -2441,10 +3619,18 @@ class Desktop:
             maps = caps.get('maps') if caps is not None and caps.get('mapFileSync') == CATALOG_VERSION else None
             self.lobby_map_catalog_notice.set('Could not refresh lobby maps. Try again.' if maps is None else '')
             self.render_map_controls()
-            if maps is not None and maps != self.caps['maps']:
-                self.caps = dict(self.caps, maps=maps)
-                if self.room is None:
-                    self.render(None)
+            if maps is not None:
+                map_caps = {key: caps.get(key) for key in
+                            ('maps', 'mapInfo', 'lobbyModes', 'mapListing', 'mapListingVersion')}
+                if any(self.caps.get(key) != value for key, value in map_caps.items()):
+                    listing_changed = any(self.caps.get(key) != map_caps[key]
+                                          for key in ('mapListing', 'mapListingVersion'))
+                    self.caps = dict(self.caps, **map_caps)
+                    self.render_lobby_map_credit()
+                    if listing_changed:
+                        self.refresh_map_columns()
+                    if self.room is None or listing_changed:
+                        self.render(self.room)
             if self.lobby_map_catalog_pending:
                 self.lobby_map_catalog_pending = False
                 self.refresh_lobby_map_catalog()
@@ -2460,6 +3646,7 @@ class Desktop:
             return
         self.map_state_retry = None
         self.refresh_lobby_map_catalog()
+        self.refresh_map_store_catalog()
         self.map_index_busy = True
         if not self.map_rows:
             self.maps_notice.set('Checking map catalog…')
@@ -2484,6 +3671,25 @@ class Desktop:
 
         self.fetch_map_rows(self.map_sync.refresh_map_index, loaded)
         self.render_map_controls()
+
+    def refresh_map_store_catalog(self):
+        if (map_details is None or self.map_store_catalog_busy
+                or self.caps.get(MAP_STORE_CATALOG_CAPABILITY) != MAP_STORE_CATALOG_VERSION):
+            return
+        self.map_store_catalog_busy = True
+
+        def loaded(catalog, error):
+            self.map_store_catalog_busy = False
+            if self.closing:
+                return
+            if error is not None:
+                previous = self.map_store_catalog
+                if previous is not None:
+                    catalog = dict(previous, stale=True)
+            self.map_store_catalog = catalog
+            self.render_map_rows(list(self.map_rows.values()))
+
+        self.fetch_map_rows(self.map_sync.map_store_catalog, loaded)
 
     def refresh_map_states(self):
         index = self.map_index_rows
@@ -2515,9 +3721,7 @@ class Desktop:
             identity = row['id']
             if row != self.map_rows.get(identity) and self.maps_table.exists(identity):
                 self.map_rows[identity] = row
-                self.maps_table.set(identity, 'status', row['state'])
-                if self.map_sort and self.map_sort[0] == 'status':
-                    self.order_maps()
+                self.update_map_local_status(identity)
 
         def report_row(row):
             self.access_messages.put(lambda: show_row(row))
@@ -2577,6 +3781,7 @@ class Desktop:
 
         def complete(_, error):
             self.map_active = None
+            self.update_map_local_status(row['id'])
             self.map_queue_done += 1
             if error:
                 if cancelled.is_set():
@@ -2709,26 +3914,105 @@ class Desktop:
 
         self.offer_retail_import(root, lambda: windows_retail_import_offer(root, (workspace,)), apply)
 
-    def show_settings(self):
-        if self.settings_window is not None and self.settings_window.winfo_exists():
-            self.settings_window.lift()
-            return
-        from player_profile import ProfileError, import_retail_settings
+    def hide_inline_panels(self):
+        if self.embedded:
+            for name in ('settings_window', 'connection_window', 'map_credits_window'):
+                panel = getattr(self, name, None)
+                if panel is not None and panel.winfo_exists():
+                    panel._phoenix_panel.pack_forget()
 
+    def build_inline_info_panel(self):
+        shell = tk.Frame(self.root, bg=BG)
+        scroll = ttk.Scrollbar(shell, orient='vertical')
+        canvas = tk.Canvas(shell, bg=BG, borderwidth=0, highlightthickness=0)
+        scroll.configure(command=canvas.yview)
+        canvas.pack(side='left', fill='both', expand=True)
+        content = tk.Frame(canvas, bg=BG, padx=18, pady=12)
+        item = canvas.create_window(0, 0, window=content, anchor='nw')
+        content.bind('<Configure>', lambda _event: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>', lambda event: canvas.itemconfigure(item, width=event.width))
+        content._phoenix_panel = shell
+
+        def yview(first, last):
+            scroll.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                scroll.pack_forget()
+            elif not scroll.winfo_manager():
+                scroll.pack(side='right', fill='y', before=canvas)
+
+        def wheel(event):
+            if (shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.') and event.delta
+                    and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox))):
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+
+        canvas.configure(yscrollcommand=yview)
+        self.root.bind('<MouseWheel>', wheel, add='+')
+        return content
+
+    def arrange_info_columns(self, parent, cards):
+        def layout(event):
+            columns = 2 if event.width >= parent.winfo_pixels('7.2i') else 1
+            parent.columnconfigure(0, weight=1, uniform='info')
+            parent.columnconfigure(1, weight=columns - 1, uniform='info' if columns == 2 else '')
+            for index, card in enumerate(cards):
+                row, column = divmod(index, columns)
+                card.grid(row=row, column=column, sticky='nsew', pady=(0, 12),
+                          padx=(0, 12) if columns == 2 and column == 0 else 0)
+
+        parent.bind('<Configure>', layout)
+
+    def info_panel(self, name, title):
+        existing = getattr(self, name, None)
+        if self.embedded:
+            self.hide_inline_panels()
+            for panel in self.root.pack_slaves():
+                if panel not in (self.release_progress, self.fullscreen_status):
+                    panel.pack_forget()
+            window = existing if existing is not None and existing.winfo_exists() else None
+            if window is None:
+                window = self.build_inline_info_panel()
+                setattr(self, name, window)
+            window._phoenix_panel.pack(fill='both', expand=True)
+            return None if window is existing else window
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            existing.focus_set()
+            return None
         window = tk.Toplevel(self.root, bg=BG, padx=24, pady=20)
-        self.settings_window = window
-        window.title('Settings')
+        setattr(self, name, window)
+        window.title(title)
         window.transient(self.root)
         window.resizable(False, False)
-        self.add_release_channel_setting(window)
+        return window
+
+    def show_settings(self):
+        from player_profile import ProfileError, import_retail_settings
+
+        window = self.info_panel('settings_window', 'Settings')
+        if window is None:
+            return
+        profile = game = window
+        if self.embedded:
+            self.panel_heading(window, 'Settings')
+            columns = tk.Frame(window, bg=BG)
+            columns.pack(fill='x', pady=(4, 0))
+            profile = tk.Frame(columns, bg=BG, padx=10, pady=8)
+            game = tk.Frame(columns, bg=BG, padx=10, pady=8)
+            window._phoenix_game_settings = game
+            self.arrange_info_columns(columns, (profile, game))
+        self.add_release_channel_setting(profile)
+        picker = getattr(self, 'cluster_picker', None)
+        if picker is not None:
+            picker.add_local_list_setting(profile)
+        self.add_start_menu_shortcut_setting(profile)
         if self.steam_name_loader:
-            self.label(window, 'Warrior Name', 16, True).pack(anchor='w')
-            self.label(window, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
-            value = tk.StringVar(window, value=self.warrior_name)
-            entry = tk.Entry(window, textvariable=value, font=('Segoe UI', 11), bg='#20374a',
+            self.label(profile, 'Warrior Name', 16, True).pack(anchor='w')
+            self.label(profile, 'Leave blank to use your Steam name.', color=MUTED).pack(anchor='w', pady=(4, 8))
+            value = tk.StringVar(profile, value=self.warrior_name)
+            entry = tk.Entry(profile, textvariable=value, font=('Segoe UI', 11), bg='#20374a',
                              fg=TEXT, insertbackground=TEXT, relief='flat')
             entry.pack(fill='x', ipady=6)
-            notice = tk.StringVar(window)
+            notice = tk.StringVar(profile)
 
             def save_name():
                 try:
@@ -2740,17 +4024,20 @@ class Desktop:
                 notice.set('Name saved for your next join.' if self.warrior_name else 'Using your Steam name.')
 
             entry.bind('<Return>', lambda _event: save_name())
-            self.button(window, 'Save name', save_name, False).pack(anchor='w', pady=(8, 0))
-            tk.Label(window, textvariable=notice, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+            self.button(profile, 'Save name', save_name, False).pack(anchor='w', pady=(8, 0))
+            tk.Label(profile, textvariable=notice, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                      justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(3, 10))
-            tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(0, 14))
-        self.label(window, 'Game settings', 16, True).pack(anchor='w')
+            if not self.embedded:
+                tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(0, 14))
+        self.label(game, 'Game settings', 16, True).pack(anchor='w')
         description = self.label(
-            window, 'Copy your retail key bindings, weapon inheritance, and other game settings. '
+            game, 'Copy your retail key bindings, weapon inheritance, and other game settings. '
             'Starter backs up any community settings files it replaces.', 11, color=MUTED)
         description.configure(wraplength=420, justify='left')
-        description.pack(anchor='w', pady=(8, 14))
-        status = tk.StringVar(window, value='Close TRIBES 3 before importing.')
+        description.pack(anchor='w', fill='x' if self.embedded else 'none', pady=(8, 14))
+        if self.embedded:
+            description.bind('<Configure>', lambda event: description.configure(wraplength=max(1, event.width)))
+        status = tk.StringVar(game, value='Close TRIBES 3 before importing.')
 
         def import_settings():
             if self.controls_busy or self.game_status not in ('idle', 'stopped', 'finished', 'failed'):
@@ -2767,23 +4054,126 @@ class Desktop:
             if self.retail_import_complete is not None:
                 self.retail_import_complete(result)
 
-        self.button(window, 'Import settings from retail', import_settings).pack(anchor='w')
-        self.button(window, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
+        self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
+        self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
                     False).pack(anchor='w', pady=(8, 0))
-        tk.Label(window, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
+        if self.map_sync is not None:
+            self.add_map_archive_setting(game, status)
+        tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
-        self.add_flag_marker_size_setting(window)
-        self.button(window, 'About this launcher', self.show_connection_info, False).pack(
+        self.add_flag_marker_size_setting(game)
+        self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
-        window.bind('<Escape>', lambda _event: window.destroy())
+        if not self.embedded:
+            window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_map_archive_setting(self, panel, status):
+        def choose_archive():
+            if self.map_archive_busy:
+                status.set('A map ZIP import is already running.')
+                return
+            if not self.map_sync.session_enabled:
+                status.set('Connect to a server that supports per-map downloads first.')
+                return
+            file = filedialog.askopenfilename(parent=panel, title='Install maps and sound packs from ZIP',
+                                              filetypes=[('ZIP archives', '*.zip')])
+            if not file:
+                return
+            self.map_archive_busy = True
+            button.configure(state='disabled')
+            status.set('Checking the ZIP against the server and Store catalogs…')
+            self.fetch_map_rows(lambda: self.map_sync.import_map_archive(file), complete)
+
+        def complete(result, error):
+            self.map_archive_busy = False
+            if self.closing:
+                return
+            self.map_state_version = None
+            self.refresh_map_states()
+            if not button.winfo_exists():
+                return
+            button.configure(state='normal')
+            if error:
+                status.set(error)
+                return
+            summary = []
+            for category, entries in result.items():
+                label = category.capitalize()
+                names = ', '.join(entries[:3])
+                more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
+                summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
+            status.set('\n'.join(summary))
+
+        button = self.button(panel, 'Install maps and sound packs from ZIP', choose_archive, False)
+        button.pack(anchor='w', pady=(8, 0))
+
+    def add_start_menu_shortcut_setting(self, panel):
+        if sys.platform != 'win32' or self.native_releases() is not None:  # not for Linux inside Proton
+            return
+        from release_installs import built_as_release
+        if not built_as_release(ROOT):
+            return
+        status = self.label(panel, '', color=MUTED)
+        status.configure(wraplength=420, justify='left')
+
+        def create():
+            try:
+                from starter_shortcut import create_start_menu_shortcuts
+                paths = create_start_menu_shortcuts(ROOT)
+            except (ImportError, OSError, RuntimeError) as error:
+                status.configure(text=str(error))
+            else:
+                names = ', '.join(path.stem for path in paths)
+                status.configure(text=f'Created Start menu shortcuts for {names}.')
+            status.pack(anchor='w', pady=(4, 8))
+
+        self.button(panel, 'Create Start menu shortcuts', create, False).pack(anchor='w', pady=(0, 10))
 
     def installed_release_versions(self):
+        native = self.native_releases()
+        if native is not None:
+            return native.versions_text()
         from release_channel import versions_text
         return versions_text(ROOT)
 
     def install_release_channel(self, channel, report):
+        native = self.native_releases()
+        if native is not None:
+            return native.channel(channel)
         from release_channel import switch
         return switch(ROOT, channel, progress=report)
+
+    def follow_launch_channel(self):
+        """Log which channel this launch is on, and install a shortcut's channel that is not here yet.
+
+        A Stable or Test shortcut picks the channel for this launch only (release_channel.shortcut_folder), so
+        support can ask "what happens with the Test shortcut?" and read the answer in launcher.log. A channel
+        with no release here is installed with progress and started, without changing the saved choice."""
+        try:
+            import release_channel as rc
+            shortcut = rc.launch_channel()
+            channel = rc.chosen(ROOT)
+            how = f'{rc.label(shortcut)} shortcut, this launch only' if shortcut else 'saved choice'
+            if channel is not None:
+                print(f'Starter channel: {rc.label(channel)} ({rc.server_role(channel)} servers, {how}); '
+                      f'{starter_version()}')
+            missing = rc.launch_request(ROOT)
+        except Exception as exc:  # noqa: BLE001 - never in the way of playing
+            print('Shortcut channel skipped:', exc)
+            return
+        if missing is None or self.closing:
+            return
+        name = rc.label(missing)
+
+        def install(report):
+            return self.install_shortcut_channel(missing, report)
+
+        if not self.start_release_switch(f'the newest {name} release', install):
+            self.show_release_progress(f'Starter is busy. Use Settings to switch to {name}.')
+
+    def install_shortcut_channel(self, channel, report):
+        from release_channel import switch
+        return switch(ROOT, channel, progress=report, save=False)
 
     def add_release_channel_setting(self, window):
         """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""
@@ -2971,44 +4361,65 @@ class Desktop:
         select.current(0)
         select_weapon()
 
+    @staticmethod
+    def table_scrollbar(scrollbar, first, last):
+        scrollbar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            scrollbar.grid_remove()
+        else:
+            scrollbar.grid()
+
+    @staticmethod
+    def wrap_button_row(buttons, width):
+        widths = [button.winfo_reqwidth() + 6 for button in buttons]
+        columns = len(widths)
+        while columns > 1 and sum(max(widths[index::columns]) for index in range(columns)) > width:
+            columns -= 1
+        for index, button in enumerate(buttons):
+            row, column = divmod(index, columns)
+            button.grid(row=row, column=column, sticky='w', padx=(0, 6), pady=(0, 4))
+
+    def layout_live_actions(self, width):
+        buttons = [self.spectate_button, self.stop_watch_button]
+        if self.live_join_supported():
+            buttons.insert(0, self.live_join_row)
+        else:
+            self.live_join_row.grid_remove()
+        self.wrap_button_row(buttons, width)
+
     def build_play_matches(self):
         panel = self.play_matches = tk.Frame(self.play_sections, bg=PANEL, padx=12, pady=10)
         header = tk.Frame(panel, bg=PANEL)
         header.pack(fill='x', pady=(0, 8))
-        self.label(header, 'Live matches', 18, True, bg=PANEL).pack(side='left')
+        self.label(header, 'Lobbies and matches', 18, True, bg=PANEL).pack(side='left')
         self.live_refresh_button = self.button(header, 'Refresh matches', self.refresh_live_matches, False)
         self.live_refresh_button.pack(side='right')
 
         self.live_card = table = tk.Frame(panel, bg=PANEL)
-        table.pack(fill='x')
-        columns = (('match', 'Match', 74), ('map', 'Map', 112), ('server', 'Server', 105),
+        table.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded))
+        columns = (('match', 'Lobby / match', 92), ('map', 'Map', 112), ('server', 'Server', 105),
                    ('ping', 'Ping', 51), ('players', 'Players', 57), ('spectators', 'Spectators', 78),
                    ('limits', 'Score / time', 104))
         self.live_list = ttk.Treeview(table, columns=tuple(key for key, _, _ in columns),
-                                     show='headings', height=4, selectmode='browse', style='Live.Treeview')
+                                     show='headings', height=1 if self.embedded else 4,
+                                     selectmode='browse', style='Live.Treeview')
         for key, title, width in columns:
             self.live_list.heading(key, text=title)
             self.live_list.column(key, width=width, minwidth=width // 2,
                                   anchor='w' if key in ('match', 'map', 'server', 'limits') else 'center')
         y_scroll = ttk.Scrollbar(table, orient='vertical', command=self.live_list.yview)
         x_scroll = ttk.Scrollbar(table, orient='horizontal', command=self.live_list.xview)
-        def show_scrollbar(scrollbar, first, last):
-            scrollbar.set(first, last)
-            if float(first) <= 0 and float(last) >= 1:
-                scrollbar.grid_remove()
-            else:
-                scrollbar.grid()
-
-        self.live_list.configure(yscrollcommand=lambda first, last: show_scrollbar(y_scroll, first, last),
-                                 xscrollcommand=lambda first, last: show_scrollbar(x_scroll, first, last))
-        self.live_list.grid(row=0, column=0, sticky='ew')
+        self.live_list.configure(yscrollcommand=lambda first, last: self.table_scrollbar(y_scroll, first, last),
+                                 xscrollcommand=lambda first, last: self.table_scrollbar(x_scroll, first, last))
+        self.live_list.grid(row=0, column=0, sticky='nsew' if self.embedded else 'ew')
         y_scroll.grid(row=0, column=1, sticky='ns')
         x_scroll.grid(row=1, column=0, sticky='ew')
         table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
         self.live_selection = None
         self.live_list.bind('<<TreeviewSelect>>', self.select_live_match)
 
-        actions = tk.Frame(panel, bg=PANEL)
+        self.live_actions = actions = tk.Frame(panel, bg=PANEL)
         actions.pack(fill='x', pady=(8, 0))
         self.live_join_row = tk.Frame(actions, bg=PANEL)
         self.live_team = ttk.Combobox(self.live_join_row, width=12, state='disabled')
@@ -3021,9 +4432,12 @@ class Desktop:
         self.live_join_row.bind('<Unmap>', self.hide_live_join_tip)
         self.live_join_reason = tk.StringVar()
         self.spectate_button = self.button(actions, 'Spectate', self.spectate_selected, False)
-        self.spectate_button.pack(side='left', padx=(0, 5))
         self.stop_watch_button = self.button(actions, 'Stop watching', self.stop_watching, False)
-        self.stop_watch_button.pack(side='left')
+        if self.embedded:
+            actions.bind('<Configure>', lambda event: self.layout_live_actions(event.width))
+        else:
+            self.spectate_button.pack(side='left', padx=(0, 5))
+            self.stop_watch_button.pack(side='left')
         self.live_status_label = tk.Label(panel, textvariable=self.live_status, bg=PANEL, fg=MUTED,
                                          font=('Segoe UI', 10), anchor='w', justify='left', wraplength=500)
         self.live_status_label.pack(fill='x', pady=(6, 0))
@@ -3036,9 +4450,10 @@ class Desktop:
         self.live_summary.configure(justify='left')
         self.live_summary.pack(fill='x', pady=(4, 8))
         def wrap_notices(event):
-            width = max(1, event.width - 26)
+            width = max(140 if self.embedded else 1, event.width - 26)
             for label in (reason, self.live_status_label, self.live_summary):
                 label.configure(wraplength=width)
+            self.queue_play_resize()
 
         panel.bind('<Configure>', wrap_notices)
         ttk.Separator(panel, orient='horizontal').pack(fill='x')
@@ -3047,47 +4462,60 @@ class Desktop:
         tk.Label(panel, textvariable=self.live_roster_status, bg=PANEL, fg=MUTED,
                  font=('Segoe UI', 9), anchor='w').pack(fill='x')
         roster = tk.Frame(panel, bg=PANEL)
-        roster.pack(fill='x', pady=(3, 0))
+        roster.pack(fill='both' if self.embedded else 'x', expand=bool(self.embedded), pady=(3, 0))
         self.live_roster_table = ttk.Treeview(roster, columns=('blue', 'red'), show='headings',
-                                             height=3, style='Live.Treeview')
+                                             height=1 if self.embedded else 3, style='Live.Treeview')
         for team in ('blue', 'red'):
             self.live_roster_table.heading(team, text=TEAM_NAMES[team])
             self.live_roster_table.column(team, width=145, minwidth=70)
         scroll = ttk.Scrollbar(roster, orient='vertical', command=self.live_roster_table.yview)
         self.live_roster_table.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y')
-        self.live_roster_table.pack(side='left', fill='x', expand=True)
+        self.live_roster_table.pack(side='left', fill='both' if self.embedded else 'x', expand=True)
 
     def browsing_live_matches(self):
         return self.current_panel == 'lobbies' and self.entry_open
 
     def set_live_server(self, label):
         self.connected_server_name.set(label)
-        for match_id in self.live_targets:
-            if self.live_list.exists(match_id):
-                self.live_list.set(match_id, 'server', label)
+        self.lobby.match_server_label = label
+        for row_id, target in self.live_targets.items():
+            if self.live_list.exists(row_id):
+                self.live_list.set(row_id, 'server', target.get('remote_label', label))
+
+    def set_server_selection_status(self, status):
+        self.server_selection_status = status
+        self.update_server_indicator()
 
     def update_server_indicator(self, *, connected=None):
-        connected = self.capabilities_loaded if connected is None else connected
+        if connected is not None:
+            self.server_online = connected
+        online = self.capabilities_loaded if self.server_online is None else self.server_online
         ping = self.live_ping_ms
-        self.server_connection_text.set(
+        connection_status = (
             ('Connected · ' + (f'{ping} ms lobby ping' if ping is not None else 'Ping unavailable'))
-            if connected else 'Connecting…')
+            if online else 'Connection interrupted' if self.server_online is False else 'Connecting…')
+        self.server_connection_text.set(self.server_selection_status or connection_status)
 
     def set_live_ping(self, ping):
         self.live_ping_ms = ping if type(ping) is int and ping >= 0 else None
         label = f'{self.live_ping_ms} ms' if self.live_ping_ms is not None else '—'
-        for match_id in self.live_targets:
-            if self.live_list.exists(match_id):
-                self.live_list.set(match_id, 'ping', label)
-        self.update_server_indicator()
+        for row_id, target in self.live_targets.items():
+            if self.live_list.exists(row_id):
+                remote_ping = target.get('remote_ping')
+                row_label = (f'{remote_ping} ms' if remote_ping is not None else '—') if 'remote_host' in target else label
+                self.live_list.set(row_id, 'ping', row_label)
+        self.update_server_indicator(connected=True if self.live_ping_ms is not None else None)
+
+    def live_join_supported(self):
+        return self.caps.get('setupLobbyDiscovery') is True or self.caps.get('privateLobbyAdmission') is True
 
     def live_browser_supported(self):
-        return self.caps.get('spectateEnabled') is True or self.caps.get('privateLobbyAdmission') is True
+        return self.caps.get('spectateEnabled') is True or self.live_join_supported()
 
     def render_live_controls(self):
         supported=self.caps.get('spectateEnabled')is True
-        player_admission = self.caps.get('privateLobbyAdmission') is True
+        player_admission = self.live_join_supported()
         selected=self.live_list.selection()
         target=self.live_targets.get(selected[0])if selected else None
         active=self.game_status not in ('idle','stopped','finished','failed')
@@ -3097,15 +4525,22 @@ class Desktop:
         self.live_refresh_button.configure(state='normal' if self.live_browser_supported() and not self.controls_busy else 'disabled')
         if not self.live_browser_supported() and self.capabilities_loaded:
             self.live_status.set('Live matches are unavailable on this server version.')
-        if not player_admission:
+        if self.embedded:
+            self.layout_live_actions(self.live_actions.winfo_width())
+        elif not player_admission:
             self.live_join_row.pack_forget()
-            return
-        if not self.live_join_row.winfo_manager():
+        elif not self.live_join_row.winfo_manager():
             self.live_join_row.pack(side='left', before=self.spectate_button)
+        if not player_admission:
+            self.live_join_button.configure(state='disabled')
+            self.live_team.configure(state='disabled')
+            return
+        setup = bool(target and target.get('setup'))
         returning = bool(target and target.get('rejoin'))
-        ready = bool(target and target.get('canJoin') and self.caps.get('gameClientReady')
+        ready = bool(target and target.get('canJoin') and (setup or self.caps.get('gameClientReady'))
                      and not (active or self.watch_id or self.controls_busy or self.closing))
-        self.live_join_button.configure(text='Rejoin' if returning else 'Join match', state='normal' if ready else 'disabled')
+        action = 'Join lobby' if setup else 'Rejoin' if returning else 'Join match'
+        self.live_join_button.configure(text=action, state='normal' if ready else 'disabled')
         self.live_join_reason.set(target.get('joinReason', '') if target else '')
         if not self.live_join_reason.get():
             self.hide_live_join_tip()
@@ -3116,7 +4551,7 @@ class Desktop:
             selected_team = self.live_team.current()
             self.live_team.configure(values=values)
             self.live_team.current(max(0, selected_team))
-        self.live_team.configure(state='readonly' if ready and not returning else 'disabled')
+        self.live_team.configure(state='readonly' if ready and not (returning or setup) else 'disabled')
 
     def select_live_match(self,event):
         self.render_live_controls()
@@ -3138,10 +4573,12 @@ class Desktop:
         room = self.room or {}
         match = room.get('match') or {}
         players = target.get('roster') if target else None
-        if players is None and target and target['id'] == match.get('id'):
+        if players is None and target and 'remote_host' not in target and target['id'] == match.get('id'):
             players = room['players']
         if players is not None:
             self.live_roster_status.set('Assigned players')
+        elif target and target.get('setup'):
+            self.live_roster_status.set('Join the lobby to see its players.')
         elif target:
             self.live_roster_status.set('Roster unavailable from this server.')
         else:
@@ -3159,20 +4596,26 @@ class Desktop:
         selected=self.live_list.selection()
         previous=selected[0]if selected else None
         scroll=self.live_list.yview()[0]
-        self.live_targets={item['id']:item for item in matches}
+        self.live_targets={item.get('browser_key', item['id']):item for item in matches}
         children=self.live_list.get_children()
         if children:self.live_list.delete(*children)
-        for item in matches:
+        for row_id, item in self.live_targets.items():
             limits = item.get('matchLimits', DEFAULT_MATCH_LIMITS)
             score, minutes = limits['scoreLimit'], limits['matchMinutes']
-            score_label = 'Unlimited' if score == 0 else f'{score} caps' if score is not None else 'Default score'
+            mode = item.get('matchMode', CAPTURE_THE_FLAG)
+            score_unit = MODE_SCORE_UNITS.get(mode, 'caps')
+            score_label = 'Unlimited' if score == 0 else f'{score} {score_unit}' if score is not None else 'Default score'
             time_label = f'{minutes} min' if minutes is not None else 'Default time'
             limit_label = 'Map defaults' if limits == DEFAULT_MATCH_LIMITS else f'{score_label} / {time_label}'
-            self.live_list.insert('',tk.END,iid=item['id'],values=(
-                item['id'][:6].upper(), ('Locked · ' if item.get('locked') else '') + item['label'],
-                self.connected_server_name.get(), '—',
-                str(item['playerCount'])+' / '+str(item['playerCapacity']),
-                str(item['spectatorCount'])+' / '+str(item['spectatorCapacity']), limit_label))
+            setup = item.get('setup', False)
+            mode_label = MODE_SHORT_LABELS.get(mode, mode)
+            spectators = '—' if setup else f"{item['spectatorCount']} / {item['spectatorCapacity']}"
+            self.live_list.insert('',tk.END,iid=row_id,values=(
+                f'{mode_label} · {item["id"][:6].upper()}',
+                ('Locked · ' if item.get('locked') else '') + item['label'],
+                item.get('remote_label', self.connected_server_name.get()), '—',
+                f"{item['playerCount']} / {item['playerCapacity']}",
+                spectators, 'In setup' if setup else limit_label))
         self.set_live_ping(ping)
         if previous in self.live_targets:self.live_list.selection_set(previous)
         self.live_list.yview_moveto(scroll)
@@ -3185,7 +4628,7 @@ class Desktop:
     def refresh_live_matches(self, *, background=False):
         if self.controls_busy or self.closing or not self.live_browser_supported():return
         if background and self.busy:return
-        if not self.browsing_live_matches() and self.watch_id is None:return
+        if not self.browsing_live_matches() and self.watch_id is None and not (self.embedded and background):return
         watch_id=self.watch_id
         def work():
             stopped=False
@@ -3196,11 +4639,9 @@ class Desktop:
                     else:self.lobby.release_spectator(watch_id)
                     stopped=True
                 else:self.lobby.spectator_target(watch_id)
-            # Use the actual lobby request so periodic refresh adds no probe traffic.
-            started = time.perf_counter()
             matches = self.lobby.live_matches()
-            ping = max(1, round((time.perf_counter() - started) * 1000))
-            return matches, stopped, ping
+            ping = getattr(self.lobby, 'lobby_ping_ms', None)
+            return matches, stopped, ping() if ping is not None else None
         def refreshed(value):
             matches, stopped, ping = value
             if stopped and self.watch_id==watch_id:self.watch_id=None
@@ -3211,7 +4652,8 @@ class Desktop:
         self.live_refresh_handle=None
         if self.closing:return
         self.refresh_live_matches(background=True)
-        self.live_refresh_handle=self.root.after(3000,self.live_tick)
+        interval = 15000 if self.embedded and self.watch_id is None and not self.browsing_live_matches() else 3000
+        self.live_refresh_handle=self.root.after(interval,self.live_tick)
 
     def show_live_join_tip(self, _event):
         if self.live_join_tip is not None or not self.live_join_reason.get():
@@ -3234,21 +4676,33 @@ class Desktop:
         if not selected:
             return
         match_id = selected[0]
-        target = self.live_targets.get(match_id, {})
+        target = self.live_targets.get(match_id)
+        if target is None:
+            return
         team = ('auto', 'blue', 'red')[max(0, self.live_team.current())] if not target.get('rejoin') else 'auto'
+        self.join_live_target(target, team)
+
+    def join_live_target(self, target, team):
+        match_id = target['id']
 
         def joined(room):
             self.join_attempted_match = None
             self.render(room)
             self.show_panel('lobbies')
 
-        self.enter_lobby(lambda name: self.lobby.join_match(match_id, name, team=team), success=joined)
+        if target.get('setup'):
+            self.enter_lobby(lambda name: self.lobby.join_setup_lobby(match_id, name), success=joined)
+        else:
+            self.enter_lobby(lambda name: self.lobby.join_match(match_id, name, team=team), success=joined)
 
     def spectate_selected(self):
         if self.controls_busy or self.closing or self.watch_id is not None:return
         selected=self.live_list.selection()
         item=self.live_targets.get(selected[0])if selected else None
         if item is None or item.get('canSpectate')is not True:return
+        self.spectate_live_target(item)
+
+    def spectate_live_target(self, item):
         if self.game_status not in ('idle','stopped','finished','failed'):return
         try:
             name = self.player_name_for_action()
@@ -3278,11 +4732,14 @@ class Desktop:
     def refresh(self):
         self.refresh_handle=None
         if self.closing: return
-        if self.room and not self.busy:
-            code = self.room['code']
+        requested_room = self.room
+        if requested_room is not None and not self.busy:
 
             def update(room):
-                if self.room is not None and self.room['code'] == code:
+                # Cancellable start has its own worker and can replace this snapshot
+                # while a background state request is still returning.
+                if self.room is requested_room:
+                    self.update_server_indicator(connected=True)
                     self.render(room)
                     self.advance_stop_setup()
 
@@ -3291,16 +4748,10 @@ class Desktop:
 
     def show_connection_info(self):
         """Explain the launcher's observable behavior and give players verification links."""
-        if getattr(self, 'connection_window', None) is not None and self.connection_window.winfo_exists():
-            self.connection_window.lift()
-            self.connection_window.focus_set()
+        window = self.info_panel('connection_window', 'About this launcher')
+        if window is None:
             return
-        window = tk.Toplevel(self.root, bg=BG, padx=24, pady=20)
-        self.connection_window = window
-        window.title('About this launcher')
-        window.transient(self.root)
-        window.resizable(False, False)
-        self.label(window, 'About this launcher', 19, True).pack(anchor='w')
+        self.panel_heading(window, 'About this launcher', 19)
         host = getattr(self.lobby, 'hostname', '')
         port = getattr(self.lobby, 'port', '')
         if host:
@@ -3318,18 +4769,127 @@ class Desktop:
              'or scan a downloaded archive with your antivirus. If your download includes a published SHA-256, '
              'compare it with the hash of your file.'),
         )
-        for title, text in sections:
-            self.label(window, title, 12, True).pack(anchor='w', pady=(12, 2))
-            body = self.label(window, text, 11, color=MUTED)
+        if self.embedded:
+            columns = tk.Frame(window, bg=BG)
+            columns.pack(fill='x', pady=(8, 0))
+            cards = [tk.Frame(columns, bg=BG) for _ in sections]
+            self.arrange_info_columns(columns, cards)
+        else:
+            cards = [window] * len(sections)
+        for card, (title, text) in zip(cards, sections):
+            self.label(card, title, 12, True).pack(anchor='w', pady=(6, 2) if self.embedded else (12, 2))
+            body = self.label(card, text, 11, color=MUTED)
             body.configure(wraplength=465, justify='left')
-            body.pack(anchor='w')
+            body.pack(anchor='w', fill='x' if self.embedded else 'none')
+            if self.embedded:
+                body.bind('<Configure>', lambda event, label=body:
+                          label.configure(wraplength=max(1, event.width)))
+        self.label(window, 'Credits', 12, True).pack(anchor='w', pady=(12, 2))
+        self.label(window, 'Thank you to the original map makers, editors, and community pack authors.',
+                   11, color=MUTED).pack(anchor='w', pady=(0, 5))
+        self.button(window, 'Browse map makers', self.show_map_credits).pack(anchor='w', pady=(0, 10))
+        for text in CREDITS_STATEMENT:
+            body = self.label(window, text.replace('listed below', 'in the map credits'), 11, color=MUTED)
+            body.configure(wraplength=465, justify='left')
+            body.pack(anchor='w', fill='x' if self.embedded else 'none', pady=(0, 6))
+            if self.embedded:
+                body.bind('<Configure>', lambda event, label=body:
+                          label.configure(wraplength=max(1, event.width)))
         links = tk.Frame(window, bg=BG)
         links.pack(fill='x', pady=(16, 0))
         self.button(links, 'Client source', lambda: webbrowser.open(
             'https://github.com/T24085/T3FrontEndClient'), False).pack(side='left')
-        self.button(links, 'Close', window.destroy, False).pack(side='right')
-        window.bind('<Escape>', lambda _event: window.destroy())
-        window.focus_set()
+        self.button(links, 'Map credits', lambda: webbrowser.open(CREDITS_URL), False).pack(side='left', padx=(8, 0))
+        self.button(links, 'Map credit form', lambda: webbrowser.open(MAP_CREDIT_FORM_URL), False).pack(
+            side='left', padx=(8, 0))
+        if not self.embedded:
+            self.button(links, 'Close', window.destroy, False).pack(side='right')
+            window.bind('<Escape>', lambda _event: window.destroy())
+            window.focus_set()
+
+    def show_map_credits(self):
+        window = self.info_panel('map_credits_window', 'Map makers')
+        if window is None:
+            self.map_credits_window.refresh_credits()
+            return
+        self.panel_heading(window, 'Map makers', 19)
+        self.label(window, 'Original studio teams', 12, True).pack(anchor='w', pady=(8, 4))
+        studios = '\n'.join(f'{game} · {studio}' for game, studio in RETAIL_MAP_STUDIOS)
+        tk.Label(window, text=studios, bg=BG, fg=MUTED, justify='left',
+                 anchor='w', font=('Segoe UI', 10)).pack(fill='x')
+
+        controls = tk.Frame(window, bg=BG)
+        controls.pack(fill='x', pady=(12, 6))
+        self.label(controls, 'Search maps, makers, or packs', 10, True).pack(side='left', padx=(0, 8))
+        query = tk.StringVar(window)
+        search = ttk.Entry(controls, textvariable=query)
+        search.pack(side='left', fill='x', expand=True)
+        status = tk.StringVar(window)
+        tk.Label(window, textvariable=status, bg=BG, fg=MUTED, anchor='w').pack(fill='x', pady=(0, 4))
+
+        frame = tk.Frame(window, bg=BG)
+        frame.pack(fill='both', expand=True)
+        columns = (('map', 'Map', 175), ('author', 'Original credit', 320), ('source', 'Source', 185))
+        table = ttk.Treeview(frame, columns=tuple(key for key, _, _ in columns), show='headings',
+                             style='Live.Treeview', height=7 if self.embedded else 10)
+        for key, title, width in columns:
+            table.heading(key, text=title)
+            table.column(key, width=width, minwidth=110)
+        scroll = ttk.Scrollbar(frame, orient='vertical', command=table.yview)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=table.xview)
+        table.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        table.grid(row=0, column=0, sticky='nsew')
+        scroll.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+
+        selection = tk.StringVar(window)
+        detail = tk.Label(window, textvariable=selection, bg=BG, fg=MUTED, anchor='w', justify='left')
+        detail.pack(fill='x', pady=(5, 0))
+        detail.bind('<Configure>', lambda event: detail.configure(wraplength=max(1, event.width)))
+
+        def show_credit(_event):
+            item = table.selection()
+            if item:
+                name, author, source = table.item(item[0], 'values')
+                selection.set(f'{name} · {author}\n{source}')
+            else:
+                selection.set('')
+
+        table.bind('<<TreeviewSelect>>', show_credit)
+        rows = []
+
+        def filter_credits(*_):
+            words = query.get().casefold().split()
+            matches = [row for row in rows if all(word in ' '.join(row).casefold() for word in words)]
+            table.delete(*table.get_children())
+            for row in matches:
+                table.insert('', 'end', values=row)
+            table.yview_moveto(0)
+            selection.set('')
+            status.set(f'{len(matches)} of {len(rows)} map credits' if rows else
+                       'The local credits archive is unavailable. Open the online archive below.')
+
+        def refresh_credits():
+            rows[:] = map_credit_directory(ROOT / 'CREDITS.md', self.map_options, self.caps)
+            filter_credits()
+
+        window.refresh_credits = refresh_credits
+        query.trace_add('write', filter_credits)
+        refresh_credits()
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill='x', pady=(8, 0))
+        self.button(actions, 'Online archive', lambda: webbrowser.open(CREDITS_URL), False).pack(side='left')
+        self.button(actions, 'Claim or correct a credit', lambda: webbrowser.open(MAP_CREDIT_FORM_URL), False).pack(
+            side='left', padx=(8, 0))
+        close = self.show_connection_info if self.embedded else window.destroy
+        self.button(actions, 'Back to About' if self.embedded else 'Close', close, False).pack(side='right')
+        if not self.embedded:
+            window.resizable(True, True)
+            window.minsize(610, 420)
+            window.bind('<Escape>', lambda _event: close())
+        search.focus_set()
 
 
     def show_connection_info_once(self):
@@ -3373,8 +4933,14 @@ class Desktop:
                 self.root.after_cancel(handle)
                 setattr(self,name,None)
         lobby,game,watch_id = self.lobby,self.game,self.watch_id
+        start = self.lobby_start
+        if start is not None:
+            start.cancelled.set()
         match = self.room.get('match') if self.room is not None else None
-        keep_membership = isinstance(match, dict) and match.get('status') in ('starting', 'ready')
+        # A server handoff or closing only the Local Play window can resume
+        # an active lobby. Quitting the network Starter ends its membership.
+        keep_membership = ((keep_window or getattr(lobby, 'local_host', False))
+                           and isinstance(match, dict) and match.get('status') in ('starting', 'ready'))
         if game:
             game.stop()
         def release():
@@ -3386,14 +4952,21 @@ class Desktop:
                 pass
             if not keep_membership:
                 try:
-                    lobby.action('leave')
+                    if start is not None:
+                        lobby.cancel_lobby_start(start.request_id, start.seat)
+                    else:
+                        lobby.action('leave')
                 except Exception:
                     pass
         self.close_worker = threading.Thread(target=release,daemon=False)
         self.close_worker.start()
+        save_starter_window(self.root, self.window_settings_path)
         if keep_window:
+            choice = self.create_map_name.get()
+            selected = self.map_choice_id(choice)
+            catalog_label = next((item['label'] for item in self.map_options if item['id'] == selected), choice)
             self.root._starter_play_draft = {'name': self.name.get(), 'code': self.code.get(),
-                                             'map': self.create_map_name.get(), 'locked': self.lock_lobby.get()}
+                                             'map': catalog_label, 'locked': self.lock_lobby.get()}
             self.root.quit()
         else:
             self.root.destroy()
