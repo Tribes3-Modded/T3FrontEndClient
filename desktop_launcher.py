@@ -769,6 +769,7 @@ class Desktop:
         self.steam_lookup_at = 0
         self.steam_retry_handle = None
         self.map_sync = map_sync
+        self.map_archive_busy = False
         self.maps_panel = None
         self.map_selection_help_path = name_settings / 'map-selection-help.json'
         self.map_selection_help_seen = self.map_selection_help_path.is_file()
@@ -4054,6 +4055,8 @@ class Desktop:
         self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
         self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
                     False).pack(anchor='w', pady=(8, 0))
+        if self.map_sync is not None:
+            self.add_map_archive_setting(game, status)
         tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
         self.add_flag_marker_size_setting(game)
@@ -4061,6 +4064,46 @@ class Desktop:
             anchor='w', pady=(12, 0))
         if not self.embedded:
             window.bind('<Escape>', lambda _event: window.destroy())
+
+    def add_map_archive_setting(self, panel, status):
+        def choose_archive():
+            if self.map_archive_busy:
+                status.set('A map ZIP import is already running.')
+                return
+            if not self.map_sync.session_enabled:
+                status.set('Connect to a server that supports per-map downloads first.')
+                return
+            file = filedialog.askopenfilename(parent=panel, title='Install maps from ZIP',
+                                              filetypes=[('ZIP archives', '*.zip')])
+            if not file:
+                return
+            self.map_archive_busy = True
+            button.configure(state='disabled')
+            status.set('Checking the ZIP against this server’s map catalog…')
+            self.fetch_map_rows(lambda: self.map_sync.import_map_archive(file), complete)
+
+        def complete(result, error):
+            self.map_archive_busy = False
+            if self.closing:
+                return
+            self.map_state_version = None
+            self.refresh_map_states()
+            if not button.winfo_exists():
+                return
+            button.configure(state='normal')
+            if error:
+                status.set(error)
+                return
+            summary = []
+            for category, entries in result.items():
+                label = category.capitalize()
+                names = ', '.join(entries[:3])
+                more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
+                summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
+            status.set('\n'.join(summary))
+
+        button = self.button(panel, 'Install maps from ZIP', choose_archive, False)
+        button.pack(anchor='w', pady=(8, 0))
 
     def add_start_menu_shortcut_setting(self, panel):
         if sys.platform != 'win32' or self.native_releases() is not None:  # not for Linux inside Proton

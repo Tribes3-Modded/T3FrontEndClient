@@ -22,6 +22,12 @@ The r5 ZIP was built before these repositories were created. Its embedded `RELEA
 
 Later releases should record the exact source commits used to build their packages. Update shared runtime/catalog files and both repositories' shared-contracts.json together. Verify all selected map hashes against the target server again for each release. Keep download links pinned to a verified release rather than an unverified development branch.
 
+## Install maps from a ZIP
+
+Connect to the server you plan to play on, then choose **Settings → Install maps from ZIP** and select the Phoenix Rising host's exported map ZIP. Keep the ZIP intact. Starter checks the archive against that server's current per-map manifests, imports verified files into the shared map cache, and refreshes the Maps page. If the ZIP contains a different version, use **Maps → Download selected** to get the version the server runs.
+
+The picker accepts the existing host export with `map-catalog.json` and hash-named `map-downloads/*.asset` entries. The archive supplies map bytes. The connected host supplies the expected manifest and file hashes. Sound packs still follow the normal Store download path.
+
 ## Building a current complete release
 
 `tools/build_player_release.py` takes an externally retained base archive and its exact SHA256, a fresh verified server catalog, the paired backend checkout, and a fresh output directory outside the source checkout. It retains cooked content, map-fingerprint runtime and bundled binary bytes from the verified base. Canonical client source overlays and updated instructions are inventoried; `SOURCE-INFO.json` records their hashes and exact source commits. Both selected checkouts must be clean and committed before building, and remain unchanged during the build.

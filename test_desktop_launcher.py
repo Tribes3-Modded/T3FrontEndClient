@@ -1533,6 +1533,37 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    def test_fullscreen_settings_import_map_zip_updates_map_status(self):
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        sync = Mock(session_enabled=True, cancelled=Event(), cleanup_requested=Event(), status='', progress=None)
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame(), map_sync=sync)
+        try:
+            app.show_settings()
+            panel = app.settings_window._phoenix_game_settings
+            button = next(widget for widget in panel.winfo_children()
+                          if isinstance(widget, tk.Button) and widget.cget('text') == 'Install maps from ZIP')
+            with (patch('desktop_launcher.filedialog.askopenfilename', return_value='Download.zip'),
+                  patch.object(app, 'fetch_map_rows') as fetch,
+                  patch.object(app, 'refresh_map_states') as refresh):
+                button.invoke()
+                self.assertEqual(button.cget('state'), 'disabled')
+                work, complete = fetch.call_args.args
+                sync.import_map_archive.return_value = {'installed': ['Stonehenge'], 'skipped': [], 'rejected': []}
+                complete(work(), None)
+                sync.import_map_archive.assert_called_once_with('Download.zip')
+                refresh.assert_called_once_with()
+                self.assertIsNone(app.map_state_version)
+                self.assertEqual(button.cget('state'), 'normal')
+                self.assertTrue(any(
+                    'Installed (1)' in root.getvar(widget.cget('textvariable'))
+                    for widget in panel.winfo_children()
+                    if isinstance(widget, tk.Label) and widget.cget('textvariable')))
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_flag_marker_size_is_saved_per_profile(self):
         from player_profile import load_flag_marker_size
 
