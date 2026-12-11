@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import urllib.error
+from zipfile import ZipFile
 
 import sound_packs
 from sound_packs import (SoundPackCache, SoundPackError, SoundPackSync, index_channel, requested_set, select_items,
@@ -169,6 +170,56 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.sync()['T2-ENV'], '2026.12.02.001')
         self.assertEqual(len(self.store.file_requests()), 1)
         self.assertEqual(self.cache.receipt('T2-ENV')[0]['version'], '2026.12.02.001')
+
+    def test_combined_zip_uses_only_released_pack_hashes_and_preserves_the_previous_selection(self):
+        from map_sync import MapSync
+        from map_sync_contract import MAP_ARCHIVE_ASSETS
+
+        self.sync()
+        previous = self.cache.selection('T2-ENV')
+        new_version = '2026.12.02.001'
+        _, env = self.store.pack('T2-ENV', new_version, extra=b'-new')
+        _, mus = self.store.pack('T2-MUS', new_version, extra=b'-music')
+        newer_file = next(row for row in env if row['path'].endswith('SW_one.uasset'))
+        zip_path = self.workspace / 'combined.zip'
+        map_ids = {'Raindance': 'a' * 64}
+        sync = MapSync(None, self.workspace, self.workspace)
+        sync.start(2, session_version=3, content_store={'url': STORE[0]})
+        sync.pack_opener = self.store.open
+        index = [{'id': 'Raindance', 'label': 'Raindance', 'contentHash': map_ids['Raindance']}]
+        offered = {'T2-ENV': new_version, 'T2-MUS': new_version, 'TA-ENV': new_version}
+
+        def write_zip(tamper):
+            with ZipFile(zip_path, 'w') as archive:
+                archive.writestr('map-catalog.json', json.dumps({'maps': map_ids}))
+                archive.writestr('sound-pack-catalog.json', json.dumps({'format': 1, 'soundpacks': offered}))
+                for name, row in {row['sha256']: row for row in env + mus}.items():
+                    raw = self.store.objects[f'files/{name}']
+                    archive.writestr(f'{MAP_ARCHIVE_ASSETS}{name}.asset',
+                                     b'X' * len(raw) if tamper and row == newer_file else raw)
+
+        with (patch('sound_packs.index_channel', return_value='test'),
+              patch.object(sync, 'map_index', return_value=index),
+              patch.object(sync, 'local_maps', return_value=[dict(index[0], state='Downloaded')])):
+            self.store.requests.clear()
+            write_zip(tamper=True)
+            first = sync.import_map_archive(zip_path)
+            self.assertEqual(first['installed'], [f'T2-MUS {new_version}'], first)
+            self.assertEqual(first['skipped'], ['Raindance'])
+            self.assertIn('failed verification', first['rejected'][0])
+            self.assertIn('not listed for the current channel', first['rejected'][1])
+            self.assertEqual(self.cache.selection('T2-ENV'), previous)
+            self.assertFalse(self.cache.file(newer_file['sha256']).exists())
+
+            write_zip(tamper=False)
+            second = sync.import_map_archive(zip_path)
+            self.assertEqual(second['installed'], [f'T2-ENV {new_version}'])
+            self.assertEqual(second['skipped'], ['Raindance', f'T2-MUS {new_version}'])
+            self.assertEqual(self.cache.file(newer_file['sha256']).read_bytes(), b'one-new')
+            self.assertEqual(self.cache.receipt('T2-ENV')[0]['version'], new_version)
+            self.assertIsNotNone(self.cache.verified('T2-ENV', previous['manifestSha256']))
+            self.assertFalse(self.store.file_requests())
+            self.assertFalse(list(self.cache.root.glob('.zip-import-*')))
 
     def test_a_file_that_fails_its_hash_never_installs_its_pack(self):
         _, rows = self.store.pack('T2-ENV', '2026.12.02.001', extra=b'-tampered')

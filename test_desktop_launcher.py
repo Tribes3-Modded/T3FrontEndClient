@@ -1543,7 +1543,8 @@ class DesktopTest(unittest.TestCase):
             app.show_settings()
             panel = app.settings_window._phoenix_game_settings
             button = next(widget for widget in panel.winfo_children()
-                          if isinstance(widget, tk.Button) and widget.cget('text') == 'Install maps from ZIP')
+                          if isinstance(widget, tk.Button) and
+                          widget.cget('text') == 'Install maps and sound packs from ZIP')
             with (patch('desktop_launcher.filedialog.askopenfilename', return_value='Download.zip'),
                   patch.object(app, 'fetch_map_rows') as fetch,
                   patch.object(app, 'refresh_map_states') as refresh):
