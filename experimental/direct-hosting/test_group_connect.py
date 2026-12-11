@@ -139,10 +139,86 @@ class LoadGroup(unittest.TestCase):
         self.assertEqual(servers, json.loads(GROUP_RAW)['servers'])
         self.assertTrue(fetch.call_args.args[0].endswith('/server-group-test.json'))
 
+    def test_legacy_profile_copies_require_an_explicit_beta_choice(self):
+        edited = json.loads(GROUP_RAW)
+        edited['refresh'] = 'https://example.invalid/private-directory.json'
+        edited['servers'][1]['name'] = 'Local development host'
+        raw = json.dumps(edited)
+        self.cache.mkdir()
+        for name in ('server-group.json', 'server-group-test.json'):
+            (self.cache / name).write_text(raw, encoding='utf-8')
+        fetch = Mock(side_effect=OSError('offline'))
+        published = json.loads(GROUP_RAW)
+        self.assertEqual(gc.list_directory(self.root, self.cache, channel='test', fetch=fetch),
+                         (published['servers'], ''))
+        self.assertTrue(fetch.call_args.args[0].endswith('/server-group-test.json'))
+        path = self.cache / 'server-group-test.json'
+        gc.set_local_list(self.cache, path)
+        fetch.reset_mock()
+        self.assertEqual(gc.list_directory(self.root, self.cache, channel='test', fetch=fetch),
+                         ([edited['servers'][1]], 'Local server list'))
+        fetch.assert_not_called()
+        self.assertEqual(gc.list_directory(self.root, self.cache, channel='stable', fetch=fetch),
+                         (published['servers'], ''))
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], gc.candidates(published['refresh']))
+        gc.set_local_list(self.cache, None)
+        self.assertEqual(gc.list_directory(self.root, self.cache, channel='test', fetch=fetch),
+                         (published['servers'], ''))
+
+    def test_unreadable_local_list_restores_the_published_directory(self):
+        edited = json.loads(GROUP_RAW)
+        path = self.root / 'local-directory.json'
+        path.write_text(json.dumps(edited), encoding='utf-8')
+        gc.set_local_list(self.cache, path)
+        path.write_text('unreadable json', encoding='utf-8')
+        servers, notice = gc.list_directory(self.root, self.cache, channel='test',
+                                            fetch=Mock(side_effect=OSError('offline')))
+        self.assertEqual(servers, edited['servers'])
+        self.assertEqual(notice, 'Could not read the local server list. Using the published list.')
+        with self.assertRaises(ValueError):
+            gc.set_local_list(self.cache, path)
+        self.assertEqual(gc.local_list_path(self.cache), path.resolve())
+
+    def test_beta_settings_choose_and_clear_a_file(self):
+        import tkinter as tk
+        from direct_client import RegionalServerPicker
+
+        try:
+            window = tk.Tk()
+        except tk.TclError:
+            self.skipTest('no display')
+        self.addCleanup(window.destroy)
+        window.withdraw()
+        launcher = Mock()
+        launcher.label.side_effect = lambda parent, text, *_args, **_kwargs: tk.Label(parent, text=text)
+        launcher.button.side_effect = lambda parent, text, command, *_args: tk.Button(
+            parent, text=text, command=command)
+        picker = Mock(desktop=launcher, profile=self.cache, loading=False)
+        path = self.root / 'local.json'
+        path.write_bytes(GROUP_RAW)
+        with patch('release_channel.current', return_value='stable'):
+            RegionalServerPicker.add_local_list_setting(picker, window)
+        self.assertEqual(window.winfo_children(), [])
+
+        with patch('release_channel.current', return_value='test'):
+            RegionalServerPicker.add_local_list_setting(picker, window)
+        frame = next(widget for widget in window.winfo_children()
+                     if isinstance(widget, tk.Frame) and widget.winfo_children())
+        choose, reset = frame.winfo_children()
+        self.assertEqual(reset.cget('state'), 'disabled')
+        with patch('tkinter.filedialog.askopenfilename', return_value=str(path)):
+            choose.invoke()
+        self.assertEqual(gc.local_list_path(self.cache), path.resolve())
+        self.assertEqual(reset.cget('state'), 'normal')
+        reset.invoke()
+        self.assertIsNone(gc.local_list_path(self.cache))
+        self.assertEqual(reset.cget('state'), 'disabled')
+        self.assertEqual(picker.refresh.call_count, 2)
+
     def test_server_browser_refresh_uses_the_running_release_channel(self):
         import direct_client
 
-        picker = Mock(loading=False, profile=self.cache)
+        picker = Mock(loading=False, profile=self.cache, refresh_requested=False)
         picker.desktop.closing = False
         servers = json.loads(GROUP_RAW)['servers']
 
@@ -150,7 +226,7 @@ class LoadGroup(unittest.TestCase):
             return Mock(start=target)
 
         with (patch('code_sets.running_release', return_value={'channel': 'test'}),
-              patch.object(gc, 'load_group', return_value=servers) as load,
+              patch.object(gc, 'list_directory', return_value=(servers, 'Local server list')) as load,
               patch.object(direct_client.threading, 'Thread', side_effect=immediate_thread),
               patch.object(direct_client, 'regional_servers') as coordinator):
             direct_client.RegionalServerPicker.refresh(picker)
@@ -158,6 +234,7 @@ class LoadGroup(unittest.TestCase):
         load.assert_called_once_with(direct_client.ROOT, self.cache, channel='test')
         coordinator.assert_not_called()
         self.assertEqual(list(picker.render.call_args.args[0]), [servers[1]['server_id']])
+        picker.show_notice.assert_called_once_with('Local server list')
 
     def test_a_bad_or_foreign_refresh_is_ignored(self):
         for raw in (b'not json', json.dumps(dict(json.loads(GROUP_RAW), group='someone-else')).encode()):

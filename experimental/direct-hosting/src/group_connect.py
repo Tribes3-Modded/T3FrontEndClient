@@ -20,8 +20,10 @@ from store_address import PRIMARY, candidates
 
 DEFAULT_SERVER = 'atl1'  # the production server the Starter joins when the player has not picked one
 FALLBACK_REFRESH = PRIMARY + '/servers/server-group.json'  # r2.dev is tried next (store_address)
-CACHE = 'server-group.json'
-TEST_CACHE = 'server-group-test.json'
+CACHE = 'published-server-group.json'
+TEST_CACHE = 'published-server-group-test.json'
+TEST_LIST = 'server-group-test.json'
+LOCAL_LIST_SETTING = 'beta-local-server-list.json'
 AGENT = 'T3-Community-Starter/server-group'  # r2.dev refuses Python's default User-Agent
 
 
@@ -40,20 +42,77 @@ def _download(url, limit):
     return raw
 
 
+def local_list_path(profile):
+    from direct_network import read_json
+
+    try:
+        setting = read_json(pathlib.Path(profile) / LOCAL_LIST_SETTING, limit=16_384)
+    except (OSError, ValueError):
+        return None
+    path = setting.get('path') if isinstance(setting, dict) else None
+    return pathlib.Path(path) if isinstance(path, str) and pathlib.Path(path).is_absolute() else None
+
+
+def _read_group(path):
+    with path.open('rb') as source:
+        raw = source.read(server_group.MAX_BYTES + 1)
+    try:
+        return server_group.load(raw)
+    except TypeError as exc:
+        raise ValueError('Invalid server group.') from exc
+
+
+def _local_test_servers(path):
+    servers = channel_servers(_read_group(path)['servers'], 'test')
+    if not servers:
+        raise ValueError('Choose a server list that includes at least one test server.')
+    return servers
+
+
+def set_local_list(profile, path):
+    """Save an explicit Beta list choice, or clear it to use the normal directory."""
+    from direct_network import write_json
+
+    if path is not None:
+        path = pathlib.Path(path).resolve()
+        _local_test_servers(path)
+    write_json(pathlib.Path(profile) / LOCAL_LIST_SETTING, {'path': str(path) if path is not None else None})
+
+
+def list_directory(root, cache_folder, *, channel='stable', fetch=_download):
+    """Return the directory and the source notice to display in the Play picker."""
+    path = local_list_path(cache_folder) if channel == 'test' else None
+    if path is None:
+        return _published_group(root, cache_folder, channel, fetch), ''
+    try:
+        return _local_test_servers(path), 'Local server list'
+    except (OSError, ValueError):
+        return (_published_group(root, cache_folder, channel, fetch),
+                'Could not read the local server list. Using the published list.')
+
+
 def load_group(root, cache_folder, *, channel='stable', fetch=_download):
+    return list_directory(root, cache_folder, channel=channel, fetch=fetch)[0]
+
+
+def _published_group(root, cache_folder, channel, fetch):
     """The group's servers: refreshed from Cloudflare when possible, else the last good or built-in copy."""
     test_channel = channel == 'test'
     cache = pathlib.Path(cache_folder) / (TEST_CACHE if test_channel else CACHE)
-    known = None
-    for path in (cache, pathlib.Path(root) / server_group.PATH):
-        try:
-            known = server_group.load(path.read_bytes())
-            break
-        except (OSError, ValueError):
-            continue
-    url = known['refresh'] if known is not None else FALLBACK_REFRESH
+    try:
+        embedded = _read_group(pathlib.Path(root) / server_group.PATH)
+    except (OSError, ValueError):
+        embedded = None
+    known = embedded
+    try:
+        cached = _read_group(cache)
+        if embedded is None or cached['group'] == embedded['group']:
+            known = cached
+    except (OSError, ValueError):
+        pass
+    url = embedded['refresh'] if embedded is not None else FALLBACK_REFRESH
     if test_channel:
-        url = urljoin(url, TEST_CACHE)
+        url = urljoin(url, TEST_LIST)
     try:
         for attempt, address in enumerate(candidates(url)):
             try:
@@ -63,7 +122,7 @@ def load_group(root, cache_folder, *, channel='stable', fetch=_download):
                 if attempt == len(candidates(url)) - 1:
                     raise
         fresh = server_group.load(raw)
-        if known is None or fresh['group'] == known['group']:
+        if embedded is None or fresh['group'] == embedded['group']:
             cache.parent.mkdir(parents=True, exist_ok=True)
             temporary = cache.with_name(cache.name + '.' + secrets.token_hex(6) + '.tmp')
             temporary.write_bytes(raw)
