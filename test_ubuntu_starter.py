@@ -283,6 +283,36 @@ class UbuntuHandoffTest(unittest.TestCase):
                     self.assertEqual(dispatch(command), 0)
                 self.assertEqual(handoff.snapshot()['status'], 'finished')
 
+    def test_a_menu_start_hands_its_times_to_proton_and_says_when_the_game_was_closed(self):
+        import ubuntu_menu
+        from release_installs import START_TIMES_ENV
+
+        def handed(last):
+            request = self.state/'joins'/os.urandom(16).hex()
+            request.mkdir(parents=True)
+            (request/'request.json').write_text(json.dumps(ubuntu_menu.menu_request({})), encoding='utf-8')
+            seen = {}
+
+            def run(_argv, env, *_):
+                seen['times'] = env[START_TIMES_ENV]
+                status(request, last)  # Proton ends without a final report
+                return 0
+
+            with patch.dict(os.environ, XDG_DATA_HOME=str(self.state.parent)), \
+                    patch('ubuntu_starter.prepare_launch', return_value=([], {}, self.state)), \
+                    patch('ubuntu_starter.run_in_terminal', side_effect=run):
+                self.assertEqual(dispatch(['proton', 'run', 'original.exe', MARKER + request.name]), 0)
+            return seen['times'], json.loads((request/'status.json').read_bytes())
+
+        times, outcome = handed('playing')
+        stages = [item.partition('=') for item in times.split(';')]
+        self.assertEqual([name for name, _, _ in stages], ['asked-steam', 'steam-handed-over', 'proton-paths-ready'])
+        self.assertEqual(sorted(float(moment) for _, _, moment in stages), [float(moment) for _, _, moment in stages])
+        self.assertEqual(outcome['status'], 'failed')
+        self.assertTrue(outcome['error'].startswith('The game was closed while the menu was open. Log: '))
+        _, outcome = handed('starting')
+        self.assertTrue(outcome['error'].startswith('Proton exited with code 0 before reporting game status.'))
+
     def test_ordinary_steam_play_preserves_its_command(self):
         command = ['steam-runtime','proton','run','ordinary-game.exe','-argument']
         with patch('ubuntu_starter.os.execvp',side_effect=OSError) as execute, self.assertRaises(OSError):

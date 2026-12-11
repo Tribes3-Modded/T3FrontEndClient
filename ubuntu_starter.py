@@ -380,7 +380,7 @@ def open_menu(state, *, launch=subprocess.Popen, run=None):
         identifier = uuid.uuid4().hex
         request = shared/'joins'/identifier
         request.mkdir(mode=0o700, parents=True)
-        write_private(request/'request.json', ubuntu_menu.menu_request())
+        write_private(request/'request.json', ubuntu_menu.menu_request(opened=ubuntu_menu.process_started()))
         try:
             launch([steam, '-applaunch', APP_ID, MARKER+identifier],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -418,9 +418,17 @@ def dispatch(command):
         if not pending.is_file() or (request/'cancel').exists() or time.time()-pending.stat().st_mtime > HANDOFF_WAIT:
             pending.unlink(missing_ok=True)
             raise ValueError('The Clan Wars Steam handoff expired. Click Join Game again.')
+        handed = time.time()
+        asked = pending.stat().st_mtime
+        try:
+            role = json.loads(pending.read_bytes()[:32768]).get('role')
+        except (AttributeError, OSError, ValueError):
+            role = None  # the Proton end reads the request again and refuses a broken one
         pending.rename(claimed)
         os.utime(claimed, None)
+        from release_installs import START_TIMES_ENV
         from ubuntu_join_worker import status
+        from ubuntu_menu import early_exit, handoff_times
         log_path = request/'proton.log'
         try:
             status(request, 'starting', progress='Starting Steam Proton…')
@@ -430,14 +438,14 @@ def dispatch(command):
             argv, env, session = prepare_launch(ROOT, [part for part in command if part not in markers],
                                                isolated_env, workspace=state/'game-files', state_directory=state,
                                                join_directory=request)
+            env[START_TIMES_ENV] = handoff_times(asked, handed, time.time())  # written to bridge.log
             with log_path.open('wb') as log:
                 code = run_in_terminal(argv, env, ROOT, log)
             outcome = json.loads((request/'status.json').read_bytes())
             if outcome['status'] in ACTIVE:
                 bridge_log = session/'bridge.log'
                 diagnostic = bridge_log if bridge_log.is_file() else log_path
-                status(request, 'failed', error=f'Proton exited with code {code} before reporting game status. '
-                                                f'Log: {diagnostic}')
+                status(request, 'failed', error=early_exit(role, outcome['status'], code, diagnostic))
             return code
         except Exception as exc:
             status(request, 'failed', error=f'{exc} — Startup files: {request}')

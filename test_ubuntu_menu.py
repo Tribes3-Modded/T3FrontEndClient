@@ -5,7 +5,7 @@ from pathlib import Path
 from queue import SimpleQueue
 import sys
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 import time
 from types import SimpleNamespace
 import unittest
@@ -26,6 +26,13 @@ class Folder(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.top = Path(temporary.name)
+        # The launch log's lines (START_TIME and the rest) are kept here instead of in the test output.
+        import phoenix_retail_start
+        self.printed = []
+        for patcher in (patch.object(phoenix_retail_start, '_start_origin', None),
+                        patch('builtins.print', lambda *line, **_: self.printed.append(' '.join(map(str, line))))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def request(self):
         directory = self.top / 'state' / 'joins' / uuid.uuid4().hex
@@ -103,7 +110,8 @@ class WhenTheMenuIsAsked(Folder):
         self.assertFalse(ubuntu_menu.launch_option_saved([self.top / 'nowhere'], '2687970', handoff, read_vdf))
 
     def test_the_request_names_the_menu_and_a_valid_server_to_reconnect_to(self):
-        self.assertEqual(ubuntu_menu.menu_request({}), {'role': 'menu', 'reconnect_server': None})
+        self.assertEqual(ubuntu_menu.menu_request({}), {'role': 'menu', 'reconnect_server': None, 'opened_at': None})
+        self.assertEqual(ubuntu_menu.menu_request({}, opened=12.5)['opened_at'], 12.5)
         self.assertEqual(ubuntu_menu.menu_request({RECONNECT_SERVER_ENV: SERVER})['reconnect_server'], SERVER)
         self.assertIsNone(ubuntu_menu.menu_request({RECONNECT_SERVER_ENV: '../x'})['reconnect_server'])
 
@@ -274,6 +282,34 @@ class InsideProton(Folder):
         self.assertEqual(seen['host'].__self__.directory, directory)
         self.assertIs(startup_paths.installation_options, original)
 
+    def test_the_request_and_the_menu_on_screen_are_timed_in_the_launch_log(self):
+        lines = self.printed
+
+        def open_menu(_root, *, host):
+            artifact = self.top / 'run'
+            (artifact / 'native').mkdir(parents=True)
+            (artifact / 'panel-page.txt').write_text('home\n', encoding='ascii')
+            done = Event()
+            watcher = Thread(target=host.__self__.watch, args=(artifact, done))
+            watcher.start()
+            deadline = time.monotonic() + 10
+            while not any('menu-on-screen' in line for line in lines) and time.monotonic() < deadline:
+                time.sleep(.05)
+            done.set()
+            watcher.join()
+            return True
+
+        code, outcome, _ = self.serve(open_menu, opened_at=time.time() - 30)
+        self.assertEqual((code, outcome['status']), (0, 'finished'))
+        stages = [line.split('|')[1] for line in lines if line.startswith('START_TIME|')]
+        self.assertEqual(stages, ['starter-opened', 'proton-request-read', 'menu-on-screen'])
+
+    def test_a_time_that_cannot_be_written_never_stops_the_menu(self):
+        with (patch('phoenix_retail_start.start_mark', side_effect=OSError('log is full')),
+              patch('traceback.print_exc')):
+            code, outcome, _ = self.serve(lambda _root, *, host: True)
+        self.assertEqual((code, outcome['status']), (0, 'finished'))
+
     def test_a_menu_that_cannot_start_reports_why(self):
         def broken(_root, *, host):
             raise OSError('The retail menu install is incomplete.')
@@ -355,6 +391,76 @@ class InsideProton(Folder):
         with patch('traceback.print_exc'):
             _code, outcome, _ = self.serve(open_menu)
         self.assertEqual(outcome['error'], ubuntu_menu.NO_MENU)
+
+
+class StartTimes(Folder):
+    """Each stage of a menu start is timed in the launch log, the Linux Starter's own stages included."""
+
+    def setUp(self):
+        super().setUp()
+        import phoenix_retail_start
+        self.start = phoenix_retail_start
+        self.lines = []
+
+    def mark(self, stage, at, **options):
+        self.start.start_mark(stage, clock=lambda: at, emit=self.lines.append, **options)
+
+    def test_the_starters_times_are_written_first_and_every_stage_counts_from_the_earliest(self):
+        handed = ubuntu_menu.handoff_times(1000.5, 1012.25, 1015.0)
+        self.assertEqual(handed, 'asked-steam=1000.500;steam-handed-over=1012.250;proton-paths-ready=1015.000')
+        with patch.dict(os.environ, {self.start_times_env(): handed + ';windows-python=1021.000'}):
+            self.mark('proton-request-read', 1024.0, earlier=(('starter-opened', 998.0),))
+            self.mark('game-files-staged', 1090.125)
+        self.assertEqual([line.split('|')[1] for line in self.lines],
+                         ['starter-opened', 'asked-steam', 'steam-handed-over', 'proton-paths-ready',
+                          'windows-python', 'proton-request-read', 'game-files-staged'])
+        self.assertEqual([line.split('|')[3] for line in self.lines],
+                         ['0.000', '2.500', '14.250', '17.000', '23.000', '26.000', '92.125'])
+        self.assertEqual(self.lines[0], 'START_TIME|starter-opened|1970-01-01T00:16:38.000+00:00|0.000')
+
+    @staticmethod
+    def start_times_env():
+        from release_installs import START_TIMES_ENV
+        return START_TIMES_ENV
+
+    def test_a_windows_start_counts_from_its_own_first_stage(self):
+        with patch.dict(os.environ):
+            os.environ.pop(self.start_times_env(), None)
+            self.mark('menu-start', 500.0)
+            self.mark('game-starting', 503.5)
+        self.assertEqual([line.split('|')[1::2] for line in self.lines],
+                         [['menu-start', '0.000'], ['game-starting', '3.500']])
+
+    def test_times_that_are_not_times_are_left_out(self):
+        handed = 'asked-steam=soon;Bad Name=5;;steam-handed-over=100040;proton-paths-ready=100060;windows-python=7'
+        with patch.dict(os.environ, {self.start_times_env(): handed}):
+            # not a number, not a stage name, after this moment, and from long before this start
+            self.mark('menu-start', 100050.0, earlier=(('starter-opened', None), ('asked-steam', True)))
+        self.assertEqual([line.split('|')[1] for line in self.lines], ['steam-handed-over', 'menu-start'])
+
+    def test_a_log_that_cannot_be_written_never_stops_the_start(self):
+        def full(_line):
+            raise OSError('No space left on device')
+
+        self.start.start_mark('menu-start', emit=full)
+
+    def test_the_starter_reads_when_it_began_from_linux(self):
+        proc = self.top / 'proc'
+        (proc / 'self').mkdir(parents=True)
+        fields = ['S'] + ['0'] * 18 + ['25000']  # field 22, the start in clock ticks since boot
+        (proc / 'self/stat').write_text('4242 (python3 (x)) ' + ' '.join(fields) + ' 0 0\n', encoding='ascii')
+        (proc / 'uptime').write_text('300.00 900.00\n', encoding='ascii')
+        with patch('os.sysconf', return_value=100, create=True):
+            self.assertEqual(ubuntu_menu.process_started(proc=proc, clock=lambda: 10000.0), 9950.0)
+        self.assertIsNone(ubuntu_menu.process_started(proc=self.top / 'missing'))
+
+    def test_a_menu_closed_while_open_is_not_called_a_failed_start(self):
+        log = Path('/state/linux-launches/1/bridge.log')
+        self.assertEqual(ubuntu_menu.early_exit('menu', 'playing', 0, log),
+                         f'The game was closed while the menu was open. Log: {log}')
+        for role, last in (('menu', 'starting'), ('player', 'playing'), (None, 'playing')):
+            self.assertEqual(ubuntu_menu.early_exit(role, last, 0, log),
+                             f'Proton exited with code 0 before reporting game status. Log: {log}')
 
 
 class StarterDesktopInsideProton(Folder):
@@ -459,11 +565,12 @@ class NativeStarter(Folder):
     def test_steam_is_handed_one_private_menu_request(self):
         import ubuntu_starter
 
-        result, state, launch, run = self.open()
+        with patch.object(ubuntu_menu, 'process_started', return_value=1234.5):
+            result, state, launch, run = self.open()
         self.assertEqual(result, ('closed', None))
         (request,) = (state / 'joins').iterdir()
         self.assertEqual(json.loads((request / 'request.json').read_bytes()),
-                         {'role': 'menu', 'reconnect_server': None})
+                         {'role': 'menu', 'reconnect_server': None, 'opened_at': 1234.5})
         self.assertEqual((request / 'request.json').stat().st_mode & 0o777, 0o600)
         self.assertEqual(launch.call_args.args[0],
                          ['/usr/bin/steam', '-applaunch', ubuntu_starter.APP_ID, ubuntu_starter.MARKER + request.name])

@@ -40,6 +40,7 @@ NO_MENU = ('The game started but its menu did not appear within 5 minutes, so it
 NOT_SAVED_RELEASE = ('The in-game menu opens when this release is the saved one, because Steam starts the '
                      'saved release. Choose Beta under Release channel in Settings to save it.')
 NOT_A_MENU_RELEASE = 'This release does not start in the in-game menu.'
+CLOSED_WHILE_OPEN = 'The game was closed while the menu was open.'
 CLOSED_BY_STARTER = 'The Linux Starter closed the menu before it opened.'
 
 
@@ -102,13 +103,39 @@ def launch_option_saved(roots, app_id, handoff, read_vdf, *, limit=LOCAL_CONFIG_
     return False
 
 
-def menu_request(environ=None):
+def process_started(*, proc=Path('/proc'), clock=time.time):
+    """When this Starter process began, as a wall-clock time, or None when Linux does not say.
+
+    The base install hands over to the saved release in the same process, so this is the player's click."""
+    try:
+        ticks = int((proc / 'self/stat').read_text(encoding='ascii').rpartition(')')[2].split()[19])
+        running = float((proc / 'uptime').read_text(encoding='ascii').split()[0]) - ticks / os.sysconf('SC_CLK_TCK')
+    except (AttributeError, IndexError, OSError, ValueError):
+        return None
+    return clock() - running if running >= 0 else None
+
+
+def menu_request(environ=None, *, opened=None):
     from release_installs import RECONNECT_SERVER_ENV
     from server_group import SERVER_ID
 
     environ = os.environ if environ is None else environ
     server = environ.get(RECONNECT_SERVER_ENV)
-    return {'role': ROLE, 'reconnect_server': server if server and SERVER_ID.fullmatch(server) else None}
+    return {'role': ROLE, 'reconnect_server': server if server and SERVER_ID.fullmatch(server) else None,
+            'opened_at': opened}
+
+
+def handoff_times(asked, handed, ready):
+    """The Starter's own start times for the launch log: asked Steam, Steam handed over, Proton paths ready."""
+    return ';'.join(f'{name}={moment:.3f}' for name, moment in (
+        ('asked-steam', asked), ('steam-handed-over', handed), ('proton-paths-ready', ready)))
+
+
+def early_exit(role, last_status, code, log):
+    """Why Proton ended without a final report. A menu that had been on screen was closed, not a failed start."""
+    if role == ROLE and last_status == 'playing':
+        return f'{CLOSED_WHILE_OPEN} Log: {log}'
+    return f'Proton exited with code {code} before reporting game status. Log: {log}'
 
 
 def share_identity(native, shared):
@@ -335,6 +362,14 @@ class ProtonMenu:
         from ubuntu_join_worker import status
         status(self.directory, phase, **details)
 
+    def mark(self, stage, **details):
+        """Time one stage in the launch log (bridge.log). A mark never stops a start."""
+        try:
+            from phoenix_retail_start import start_mark
+            start_mark(stage, **details)
+        except Exception:  # noqa: BLE001 - the times are for reading afterwards only
+            traceback.print_exc()
+
     # The Starter desktop asks these instead of the Windows release installer (desktop_launcher).
     def server_release(self, needed):
         return {'release': needed}
@@ -379,6 +414,7 @@ class ProtonMenu:
             except OSError:
                 shown = False
             if shown:
+                self.mark('menu-on-screen')
                 self.report('playing')
             elif receipt.is_file():
                 started = clock() if started is None else started
@@ -411,6 +447,7 @@ def serve_menu(directory, package, game_dir, workspace, request, *, open_menu=No
     directory = Path(directory)
     menu = ProtonMenu(directory, package, panels=panels)
     menu.report('starting', progress=PREPARING)
+    menu.mark('proton-request-read', earlier=(('starter-opened', request.get('opened_at')),))
     # One player on both sides: the key and saved choices are the native Starter's, in the folder that
     # holds this request (ubuntu_join_worker reads its settings from the same place).
     os.environ[STARTER_PROFILE_ENV] = str(directory.parent.parent)
