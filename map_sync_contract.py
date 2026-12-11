@@ -25,6 +25,13 @@ SESSION_INDEX = '/api/maps-v3'
 SESSION_MAP = SESSION_INDEX + '/map/'
 SESSION_SHARED = SESSION_INDEX + '/shared/'
 SESSION_CORE = SESSION_INDEX + '/core'
+MAP_STORE_CATALOG = '/api/map-store-catalog'
+MAP_STORE_CATALOG_CAPABILITY = 'mapStoreCatalog'
+MAP_STORE_CATALOG_VERSION = 1
+MAP_STORE_STATES = frozenset({'unreleased', 'unsupported', 'waiting', 'refused', 'synced', 'pending'})
+MAP_STORE_REFUSALS = frozenset({'storage', 'invalid', 'install'})
+STORE_MAP_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+STORE_MAP_VERSION = re.compile(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{3}')
 MAX_MANIFEST = MAX_PACKAGE_MANIFEST_BYTES
 MAX_FILE = 256 * 1024**2
 MAX_TOTAL = 16 * 1024**3
@@ -48,6 +55,28 @@ def sha256_bytes(data):
 
 def valid_sha(value):
     return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def map_store_catalog(document):
+    if (not isinstance(document, dict) or type(document.get('format')) is not int
+            or document['format'] != MAP_STORE_CATALOG_VERSION
+            or document.get('channel') not in ('test', 'production') or type(document.get('stale')) is not bool
+            or not isinstance(document.get('items'), list) or len(document['items']) > 1024):
+        raise ValueError('Invalid Store map catalog.')
+    entries = {}
+    for row in document['items']:
+        if (not isinstance(row, dict) or not isinstance(row.get('id'), str) or not STORE_MAP_ID.fullmatch(row['id'])
+                or not isinstance(row.get('version'), str) or not STORE_MAP_VERSION.fullmatch(row['version'])
+                or not isinstance(row.get('status'), str) or row['status'] not in MAP_STORE_STATES):
+            raise ValueError('Invalid Store map entry.')
+        if row['status'] == 'refused' and (
+                not isinstance(row.get('reason'), str) or row['reason'] not in MAP_STORE_REFUSALS):
+            raise ValueError('Invalid Store map refusal reason.')
+        key = row['id'].casefold()
+        if key in entries:
+            raise ValueError('Duplicate Store map entry.')
+        entries[key] = row
+    return {'channel': document['channel'], 'stale': document['stale'], 'entries': entries}
 
 
 # A host whose maps come from the R2 content store advertises the store's public address in

@@ -27,6 +27,7 @@ from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE
                                MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, MAP_FILE_CHANGED, MAP_FILE_CHANGED_MESSAGE,
                                OBJECTIVES_HEADER,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED, SESSION_VERSION,
+                               MAP_STORE_CATALOG, map_store_catalog,
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
                                minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
 from community_maps import BY_ID, declared_definitions, valid_id
@@ -812,6 +813,9 @@ class MapSync:
 
     def map_index(self):
         return session_index(self._document(SESSION_INDEX))
+
+    def map_store_catalog(self):
+        return map_store_catalog(self._document(MAP_STORE_CATALOG))
 
     def refresh_map_index(self):
         # Only the Maps catalog worker writes this cache. Downloads use their
