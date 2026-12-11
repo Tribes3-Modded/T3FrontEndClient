@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-10
+- Updated: 2026-12-11
 - Target: not set
 - Repos: client, backend
 
@@ -123,3 +123,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-09: Dec 9: #345 on dev/aoakeley: the signed launcher was 99 bytes under the 1 MiB signed-file limit. Its artwork now rides in startup_paths.LAUNCHER_ART and startup_timing.LAUNCHER_ICON_DEFLATE, two allowlisted modules that rarely change, so every installed Starter accepts the update. Launcher 1,048,477 -> 253,620 bytes; a launcher-only update downloads about 254 KB instead of about 1 MiB once the carriers are installed. The build warns at 90% of the limit and names the file. Unit tests only; not yet tried through a real Starter update.
 - 2026-12-10: #195 adds an explicit Beta server-list choice in Windows and Linux Starter Settings. Startup and Play use the validated local test entries while selected and label the active source. Stable and Beta's default use the published directory, with separate caches and the bundled fallback. Old hand-edited profile files require explicit selection.
 - 2026-12-10: #195 reached Starter test in PR #378 at 65f68d0. The checked merge tree, Windows checks and Ubuntu tests covered choosing, resetting and showing a Beta directory and keeping a separate published Stable list. The next Dev release is tracked separately.
+- 2026-12-11: Linux Starter re-offers a server release switch it held back in a lobby or match once the player is out (T3BackEndServer#190, dev/aoakeley). Helper checked with stubbed Unix modules; Linux unit tests run in CI; not yet tried on a Linux Starter.

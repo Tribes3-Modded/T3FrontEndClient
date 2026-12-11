@@ -184,6 +184,17 @@ def queue_retail_settings(config, storage, *, first_launch=False):
     write_json(storage/IMPORT_FILE, {'firstLaunch': True, 'files': files} if first_launch else files)
 
 
+def deferred_release_offer(deferred, needed, room, game_status, closing=False):
+    """The mismatch text to offer now for a release switch held back in a lobby or match, else None.
+
+    The Linux Starter holds the offer while the player is in a lobby or match; without this it was never
+    offered again once they left, so the Starter stayed on the old release until it reconnected."""
+    if not deferred or closing or room is not None or game_status in ACTIVE:
+        return None
+    held, mismatch = deferred
+    return mismatch if held and held == needed else None
+
+
 def linux_game_running(proc=Path('/proc')):
     image = b'TribesRivals.exe'
     for command in proc.glob('[0-9]*/comm'):
@@ -427,12 +438,31 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
         def offer_release_switch(self, mismatch):
             if versioned:
                 if self.room is None and self.game_status not in ACTIVE:
+                    self.release_deferred = None
                     super().offer_release_switch(mismatch)
+                else:
+                    # Offered again by maybe_auto_join once the player is out of the lobby and match.
+                    self.release_deferred = (getattr(self, 'release_needed', None), mismatch)
                 return
             needed = getattr(self, 'release_needed', None)
             if needed and getattr(self, 'release_offered', None) != needed:
                 self.release_offered = needed
                 self.show_release_progress(mismatch + ' Install the matching Linux Starter from GitHub Releases.')
+
+        def maybe_auto_join(self):
+            super().maybe_auto_join()
+            mismatch = deferred_release_offer(getattr(self, 'release_deferred', None),
+                                              getattr(self, 'release_needed', None), self.room, self.game_status,
+                                              self.closing)
+            if mismatch is not None:
+                self.release_deferred = None
+                needed = self.release_needed
+
+                def offer_held_release():
+                    if self.release_needed == needed:
+                        self.offer_release_switch(mismatch)
+
+                self.schedule_ui(200, offer_held_release)
 
         def installed_release_versions(self):
             return linux_release.versions_text(ROOT)
