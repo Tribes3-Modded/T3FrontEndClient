@@ -897,7 +897,10 @@ class OneKeptGame(unittest.TestCase):
                 self.assertEqual(classic.call_count, 0 if menu_open else 1)
                 self.assertEqual(join.call_args.args[4], used)
                 self.assertIs(join.call_args.kwargs['menu_open'], menu_open)
-        with self.assertRaisesRegex(ValueError, 'Only a preparation'):
+        # The fixture game here too: this refusal comes after the game folder is looked up.
+        with (patch.object(client_entry, 'installation_options', return_value=(str(self.source), self.workspace)),
+              patch.object(client_entry, 'discover_game', return_value=self.source),
+              self.assertRaisesRegex(ValueError, 'Only a preparation')):
             client_entry.main([*argv, '--menu-open'])
 
     def test_a_classic_start_cannot_take_the_game_while_the_menu_holds_it(self):
