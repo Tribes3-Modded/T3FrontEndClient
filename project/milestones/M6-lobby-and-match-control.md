@@ -33,7 +33,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #335 Browse armor suits with the arrow keys
 
 - [ ] #148 Link Starter ranked PUG to Discord queue joins (paired with backend #183)
-- [ ] #382 Show the shared ranked ladder in Starter Stats (paired with backend #206)
+- [x] #382 Show the shared ranked ladder in Starter Stats (paired with backend #206)
 - [ ] #46 Mutators (master): per-lobby match mutators and per-player HUD options
 - [ ] #243 Remember host lobby mutators between lobbies and Starter restarts
 - [ ] #47 Allow mouse buttons as keybinds for proximity voice chat
@@ -150,3 +150,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Closed #374 after Chris confirmed his review. The Unreal 5.3.2 menu widget, Air Arena scene and retail Starter integration merged in #375, #376 and #381. DMW confirmed the home ran on published Dev .003. The mode-specific join, return and firewall checks remain under #380.
 - 2026-12-11: Refs #382 and Tribes3-Modded/T3BackEndServer#206. Added the shared ranked ladder to Stats when the host advertises it. Show ranked ratings, provisional players, win/loss/draw records and the latest rated server and region while retaining Career and host-local Ranked. Native Windows Tk fixtures verified paging, server labels and public-only navigation. Live rollout remains pending.
 - 2026-12-11: Closed #380 and #394 after Chris confirmed verification. The packaged retail home shipped in Dev .003 from #381 (994e4d9). The kept game path and menu-run cleanup shipped in Dev .009 from #395 (e19a579).
+- 2026-12-11: Closed #382 after verifying Starter #399 and paired backend #616 on canonical test. The ranked Stats and Worker fixtures passed. Worker migration, deployment and player verification remain in backend #206.
