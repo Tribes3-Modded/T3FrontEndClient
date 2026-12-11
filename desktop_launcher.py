@@ -4098,7 +4098,7 @@ class Desktop:
                 return
             summary = []
             for category, entries in result.items():
-                label = category.capitalize()
+                label = 'Cached until the server updates' if category == 'preloaded' else category.capitalize()
                 names = ', '.join(entries[:3])
                 more = f' and {len(entries) - 3} more' if len(entries) > 3 else ''
                 summary.append(f'{label} ({len(entries)})' + (f' — {names}{more}' if entries else ''))
