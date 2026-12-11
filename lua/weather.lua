@@ -240,16 +240,14 @@ end
 -- there is no list of kinds here and nothing is moved. The client gives the materials the indoor boxes, fades
 -- them while the camera is indoors, and hides them for Weather Off (suppress_weather). A client from before this
 -- key never reads it: the weather still shows there, without the half-second fade and Weather Off.
-local function configure_drawn(descriptor,world,context,pc,env,states)
+local function configure_drawn(descriptor,world,context,pc,env)
  local valid,report=env.valid,env.report
  local drawn=descriptor.weather_drawn
  assert(type(drawn)=='table','weather_drawn_invalid_descriptor')
- local key=descriptor.world..'|'..string.format('%x',world:GetAddress())
- if states[key]then return end
  assert(type(drawn.kind)=='string' and #drawn.kind>=1 and #drawn.kind<=32 and drawn.kind:match('^[%w_]+$'),
         'weather_drawn_requires_its_name')
- local count=type(drawn.actors)=='table' and #drawn.actors or 0
- assert(count>=1 and count<=64,'weather_drawn_actor_contract')
+ local count=ordered_count(drawn.actors,64,'weather_drawn_actor_contract')
+ assert(count>=1,'weather_drawn_actor_contract')
  assert(drawn.fade_when_camera_inside==nil or type(drawn.fade_when_camera_inside)=='boolean',
         'weather_camera_fade_requires_boolean')
  local boxes=exclusion_boxes(drawn.exclusions)
@@ -272,7 +270,6 @@ local function configure_drawn(descriptor,world,context,pc,env,states)
    end
   end
  end
- states[key]=true
  if #clouds~=count then
   -- Map downloads can replace a level before the next Starter package supplies its matching descriptor.
   report('WEATHER_DRAWN_UNAVAILABLE|map='..descriptor.name..'|reason=missing_cooked_actors')
@@ -324,14 +321,19 @@ return function(env)
   if not valid(world) or pc:GetWorld():GetAddress()~=world:GetAddress() then return end
   local descriptor=nil
   for _,row in pairs(descriptors)do
-   if (row.weather or row.weather_drawn) and context:GetFullName():find(row.world,1,true)then
+   if (row.weather or row.weather_drawn~=nil) and context:GetFullName():find(row.world,1,true)then
     assert(not descriptor,'weather_2026_ambiguous_world');descriptor=row
    end
   end
   if not descriptor then return end
   local weather=descriptor.weather
   if descriptor.weather_off then return end
-  if descriptor.weather_drawn~=nil then configure_drawn(descriptor,world,context,pc,env,drawnStates) end
+  local key=descriptor.world..'|'..string.format('%x',world:GetAddress())
+  if descriptor.weather_drawn~=nil and not drawnStates[key] then
+   drawnStates[key]=true
+   local ok,why=pcall(configure_drawn,descriptor,world,context,pc,env)
+   if not ok then report('WEATHER_DRAWN_ERROR|'..tostring(why)) end
+  end
   if weather==nil then return end
   assert(type(weather)=='table','weather_2026_invalid_descriptor')
   local kind=weather.kind
@@ -342,7 +344,6 @@ return function(env)
   local count=type(weather.actors)=='table' and #weather.actors or 0
   assert((lightingOnly and count==0 and weather.lighting~=nil) or
          (not lightingOnly and count>=1 and count<=64),'weather_2026_actor_contract')
-  local key=descriptor.world..'|'..string.format('%x',world:GetAddress())
   if states[key]then return end
   local boxes=exclusion_boxes(weather.exclusions)
   assert(weather.fade_when_camera_inside==nil or type(weather.fade_when_camera_inside)=='boolean',

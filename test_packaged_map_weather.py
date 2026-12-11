@@ -370,7 +370,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
                 self.assertEqual(data.turrets_per_team, expected)
 
-    def test_draft_keeps_its_top_level_liquids_and_music_beside_editor_layout(self):
+    def test_draft_keeps_its_top_level_liquids_music_and_weather_beside_editor_layout(self):
         # Quagmire T2 v004 (DraftT2047, Dec 2): the Map Tool writes sound_set, liquids and music at the top level
         # and the layout in editor_layout; reading only editor_layout lost the T2 sounds and every splash.
         draft = MapDefinition('DraftT2047', 'Converted', 'DraftT2047', 'Arena_DraftT2047_P')
@@ -381,6 +381,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
             with self.subTest(layout=layout.split('=')[0]):
                 source = f'''return setmetatable({{format=1,map_id={draft.id!r},package={draft.package!r},
                   world={world!r},sound_set="T2",music={{track="t2-lush"}},
+                  weather_drawn={{kind="leaves",actors={{{{actor="DraftT2047_Weather_00",index=0}}}}}},
                   liquids={{{{id="liquid1",splash_pool_tag="T3HazardSplash"}}}},
                   editor_layout={{format=1,map_id={draft.id!r},package={draft.package!r},world={world!r},
                     {layout}}} }}, {{__call=function() return nil end}})'''
@@ -393,6 +394,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertEqual(data.liquids[1].splash_pool_tag, 'T3HazardSplash')
                 self.assertEqual(data.turrets_per_team, 2)
                 self.assertEqual(data.music_route, 't2_lush')
+                self.assertEqual(data.weather_drawn.kind, 'leaves')
 
     def test_downloaded_objectives_override_bundled_and_signed_runtime_is_independent(self):
         module = (ROOT / 'lua/weather.lua').read_bytes()
@@ -618,7 +620,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
           function step(delta)t=t+delta;nextTick() end
           lines={}
           scan=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil end,
-                      scope=function()end,report=function(line)assert(not line:find('_ERROR'),line);lines[#lines+1]=line end})
+                      scope=function()end,report=function(line)lines[#lines+1]=line end})
         '''
 
     def test_weather_a_map_draws_itself_goes_under_its_own_name(self):
@@ -675,6 +677,22 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
           assert(actors[1].hidden and actors[2].hidden and actors[3].hidden)
         ''')
 
+    def test_bad_drawn_weather_still_starts_the_maps_legacy_weather(self):
+        self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
+        for drawn in ('{kind="two words",actors={{actor="Kata_Weather_00",index=0}}}', 'true'):
+            with self.subTest(drawn=drawn):
+                self.run = self.root / ('bad-type' if drawn == 'true' else 'bad-kind')
+                self.run.mkdir()
+                fields = f'row.weather.actors={{{{actor="Snow00",index=0}}}};row.weather.density=1;row.weather_drawn={drawn};row.objectives='
+                self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', fields))])
+                self.lua.execute(self.drawn_scene() + '''
+          scan(gs,pc);scan(gs,pc)
+          assert(#lines==2 and lines[1]:find('WEATHER_DRAWN_ERROR',1,true))
+          assert(lines[2]:find('WEATHER_2026_READY|kind=snow',1,true))
+          step(0)
+          assert(actors[1].moves==0 and actors[2].moves==0 and actors[3].moves==1)
+                ''')
+
     def test_drawn_weather_rejects_malformed_values_before_actor_setup(self):
         self.lua.globals().runtime = (ROOT / 'lua/weather.lua').as_posix()
         good = 'kind="leaves",actors={{actor="Kata_Weather_00",index=0},{actor="Kata_Weather_01",index=1}}'
@@ -682,6 +700,8 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 ('kind="two words",actors={{actor="Kata_Weather_00",index=0}}', 'weather_drawn_requires_its_name'),
                 ('actors={{actor="Kata_Weather_00",index=0}}', 'weather_drawn_requires_its_name'),
                 ('kind="leaves",actors={}', 'weather_drawn_actor_contract'),
+                ('kind="leaves",actors={{actor="Kata_Weather_00",index=0},[3]={actor="Kata_Weather_01",index=2}}',
+                 'weather_drawn_actor_contract'),
                 ('kind="leaves",actors={{actor="Kata_Weather_00",index=1}}', 'weather_drawn_actor_identity'),
                 (good + ',fade_when_camera_inside=1', 'weather_camera_fade_requires_boolean'),
                 (good + ',exclusions={{center_cm={0,0,0},half_cm={0,1,1},yaw=0}}',
@@ -693,8 +713,8 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.lua.globals().maps = self.catalog([self.add_adapter(DESCRIPTOR.replace('row.objectives=', drawn))])
                 self.lua.globals().expected = error
                 self.lua.execute(self.drawn_scene() + '''
-          local ok,why=pcall(scan,gs,pc)
-          assert(not ok and tostring(why):find(expected,1,true),tostring(why))
+          scan(gs,pc);scan(gs,pc)
+          assert(#lines==1 and lines[1]:find('WEATHER_DRAWN_ERROR',1,true) and lines[1]:find(expected,1,true))
           for i=1,3 do assert(next(actors[i].StaticMeshComponent.vectors)==nil and not actors[i].hidden) end
                 ''')
 
