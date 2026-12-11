@@ -17,7 +17,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 ## Issues
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
-- [ ] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
+- [x] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
 - [ ] #380 Enable the packaged retail Phoenix home in the Windows test Starter
 - [ ] #386 Make the retail Phoenix menu archive available to release builds
 - [ ] #297 Remove unenrolled hosts from the Play server picker
@@ -146,3 +146,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Linux in-game menu: each stage of a start is now timed in bridge.log (START_TIME lines, the native Starter's stages included), and a game closed while the menu was open is reported as that. Not yet run on Linux. DMW's tester reports a slow second start and a Not Responding window after quick clicks; causes read from the code are in the PR, logs awaited.
 - 2026-12-11: Linux in-game menu: the game now keeps focus when the panels are clicked (the panel becomes the active window only while a text field is used), because each focus move made GNOME report the game as not responding on DMW's tester. PHOENIX_PANEL_ACTIVATES=1 restores the old way; PHOENIX_MENU_BORDERLESS=1 is a comparison switch. Not yet run under Proton.
 - 2026-12-11: Refs #394. The in-game menu now runs the one kept game that classic matches use (game-install-<key>/game), so TribesRivals.exe has one path per install and channel and is no longer copied on every menu start (one PC had 64 TRIBES 3 programs in its graphics driver app). The menu holds that game's lock for its session; a match prepared or joined while it is open only adds its map files to the running game. Each start also removes the per-start games earlier Starters left behind (logged with their size), all but the newest 5 unreal-menu-runs folders, and trims the map download cache. If the kept game cannot be used at start, or a match cannot be added to it, that start or that match uses a folder of its own as before and the log says why; PHOENIX_MENU_OWN_FOLDER=1 forces that. Windows and Linux share the code. Checked by unit tests only; not yet run in game on either system.
+- 2026-12-11: Closed #374 after Chris confirmed his review. The Unreal 5.3.2 menu widget, Air Arena scene and retail Starter integration merged in #375, #376 and #381. DMW confirmed the home ran on published Dev .003. The mode-specific join, return and firewall checks remain under #380.
