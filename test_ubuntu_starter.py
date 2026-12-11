@@ -17,7 +17,8 @@ from unittest.mock import Mock, patch
 from ubuntu_join_worker import serve, status
 
 if sys.platform == 'linux':
-    from ubuntu_starter import APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, dispatch, main, steam_persona
+    from ubuntu_starter import (APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, deferred_release_offer, dispatch,
+                                main, steam_persona)
     from ubuntu_startup import StarterBusy, exclusive
 
 
@@ -282,6 +283,36 @@ class UbuntuHandoffTest(unittest.TestCase):
                     self.assertEqual(dispatch(command), 0)
                 self.assertEqual(handoff.snapshot()['status'], 'finished')
 
+    def test_a_menu_start_hands_its_times_to_proton_and_says_when_the_game_was_closed(self):
+        import ubuntu_menu
+        from release_installs import START_TIMES_ENV
+
+        def handed(last):
+            request = self.state/'joins'/os.urandom(16).hex()
+            request.mkdir(parents=True)
+            (request/'request.json').write_text(json.dumps(ubuntu_menu.menu_request({})), encoding='utf-8')
+            seen = {}
+
+            def run(_argv, env, *_):
+                seen['times'] = env[START_TIMES_ENV]
+                status(request, last)  # Proton ends without a final report
+                return 0
+
+            with patch.dict(os.environ, XDG_DATA_HOME=str(self.state.parent)), \
+                    patch('ubuntu_starter.prepare_launch', return_value=([], {}, self.state)), \
+                    patch('ubuntu_starter.run_in_terminal', side_effect=run):
+                self.assertEqual(dispatch(['proton', 'run', 'original.exe', MARKER + request.name]), 0)
+            return seen['times'], json.loads((request/'status.json').read_bytes())
+
+        times, outcome = handed('playing')
+        stages = [item.partition('=') for item in times.split(';')]
+        self.assertEqual([name for name, _, _ in stages], ['asked-steam', 'steam-handed-over', 'proton-paths-ready'])
+        self.assertEqual(sorted(float(moment) for _, _, moment in stages), [float(moment) for _, _, moment in stages])
+        self.assertEqual(outcome['status'], 'failed')
+        self.assertTrue(outcome['error'].startswith('The game was closed while the menu was open. Log: '))
+        _, outcome = handed('starting')
+        self.assertTrue(outcome['error'].startswith('Proton exited with code 0 before reporting game status.'))
+
     def test_ordinary_steam_play_preserves_its_command(self):
         command = ['steam-runtime','proton','run','ordinary-game.exe','-argument']
         with patch('ubuntu_starter.os.execvp',side_effect=OSError) as execute, self.assertRaises(OSError):
@@ -488,3 +519,19 @@ class UbuntuShortcutChannelTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Imports the Linux Starter')
+class DeferredReleaseOfferTests(unittest.TestCase):
+    def test_a_release_held_in_a_lobby_or_match_is_offered_once_the_player_is_out(self):
+        held = ('test-v2026.12.11.004', 'This server runs the test release 2026.12.11.004.')
+        self.assertIsNone(deferred_release_offer(held, held[0], {'code': 'ABC'}, 'idle'))
+        self.assertIsNone(deferred_release_offer(held, held[0], None, 'playing'))
+        self.assertIsNone(deferred_release_offer(held, held[0], None, 'idle', closing=True))
+        self.assertEqual(deferred_release_offer(held, held[0], None, 'finished'), held[1])
+
+    def test_a_held_offer_for_an_older_server_release_is_dropped(self):
+        held = ('test-v2026.12.11.003', 'old')
+        self.assertIsNone(deferred_release_offer(held, 'test-v2026.12.11.004', None, 'idle'))
+        self.assertIsNone(deferred_release_offer(held, None, None, 'idle'))
+        self.assertIsNone(deferred_release_offer(None, 'test-v2026.12.11.004', None, 'idle'))

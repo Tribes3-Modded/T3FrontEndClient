@@ -535,6 +535,20 @@ def switch_release(root, needed, *, fetch_record=github_record, fetch=store_fetc
 ENTRIES = ('clan_wars_windows.pyw', 'community_starter.pyw')
 RECONNECT_SERVER_ENV = 'PHOENIX_STARTER_RECONNECT_SERVER'
 STARTER_PAGE_ENV = 'PHOENIX_STARTER_OPEN_PAGE'
+STARTER_PROFILE_ENV = 'PHOENIX_STARTER_PROFILE'
+START_TIMES_ENV = 'PHOENIX_START_TIMES'  # the Linux Starter's own start times, for the launch log (start_mark)
+
+
+def starter_profile():
+    """The Starter's own profile folder: the player's key and saved choices.
+
+    On Linux the in-game menu runs this Windows code inside Steam Proton, where LOCALAPPDATA is a folder of
+    the Proton prefix. The Linux Starter names its native profile here (ubuntu_menu), so the player keeps one
+    key and one set of choices in the menu and in the classic launcher."""
+    explicit = os.environ.get(STARTER_PROFILE_ENV)
+    if explicit and Path(explicit).is_absolute():
+        return Path(explicit)
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'Tribes3DirectStarter'
 
 
 def entry_script(folder):

@@ -10,6 +10,73 @@ from uuid import uuid4
 
 from phoenix_retail_package import DIRECTORY, LINEUP, MANIFEST, verify
 
+START_STAGE = re.compile(r'[a-z][a-z-]{0,39}')
+_start_origin = None
+
+
+def start_mark(stage, *, earlier=(), clock=time.time, emit=None):
+    """Write when one stage of the menu start was reached, so a slow start can be read from one log.
+
+    A line is START_TIME|stage|UTC time|seconds since the first known time. The Linux Starter hands the
+    times it measured before this process existed over in PHOENIX_START_TIMES; they are written first."""
+    from datetime import datetime, timezone
+    from release_installs import START_TIMES_ENV
+
+    global _start_origin
+    emit = emit or (lambda line: print(line, flush=True))
+    try:
+        now, marks = clock(), []
+        if _start_origin is None:
+            handed = [item.partition('=')[::2] for item in os.environ.get(START_TIMES_ENV, '').split(';')[:16]]
+            for name, moment in (*handed, *earlier):
+                try:
+                    moment = None if isinstance(moment, bool) else float(moment)
+                except (TypeError, ValueError):
+                    continue
+                # A time from before this start (or a broken one) would make every later figure meaningless.
+                if moment is not None and START_STAGE.fullmatch(str(name)) and now - 86400 < moment <= now:
+                    marks.append((moment, name))
+            marks.sort()
+        marks.append((now, stage))
+        if _start_origin is None:
+            _start_origin = marks[0][0]
+        for moment, name in marks:
+            written = datetime.fromtimestamp(moment, timezone.utc).isoformat(timespec='milliseconds')
+            emit(f'START_TIME|{name}|{written}|{moment - _start_origin:.3f}')
+    except (ArithmeticError, OSError, ValueError):
+        pass  # the times are for reading afterwards; a start never fails over one
+
+
+BORDERLESS_ENV = 'PHOENIX_MENU_BORDERLESS'
+
+
+def screen_size():
+    import ctypes
+
+    metrics = ctypes.windll.user32.GetSystemMetrics
+    return metrics(0), metrics(1)
+
+
+def window_commands(environ=None, *, size=screen_size, emit=print):
+    """Extra console commands for the menu's window. PHOENIX_MENU_BORDERLESS=1 asks the engine for a
+    borderless window the size of the screen in place of exclusive fullscreen.
+
+    A comparison switch for Linux testers (Dec 11): it is off unless set, and not yet tried in game."""
+    environ = os.environ if environ is None else environ
+    if environ.get(BORDERLESS_ENV) != '1':
+        return ''
+    try:
+        width, height = size()
+    except (AttributeError, OSError, ValueError):
+        return ''
+    if type(width) is not int or type(height) is not int or not (640 <= width <= 16384 and 480 <= height <= 16384):
+        return ''
+    emit(f'Menu window: borderless {width}x{height} ({BORDERLESS_ENV}=1).', flush=True)
+    return f',r.SetRes {width}x{height}wf'
+
+
+CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
+
 
 def _load_package(root):
     directory = (root / DIRECTORY).resolve(strict=True)
@@ -181,12 +248,12 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host):
     from client_support import REL, engine_command_line, save
     from owned_native_session import run_owned_job
 
-    cancel = artifact / 'cancel.json'
+    cancel = artifact / CANCEL
     quit_requested = Event()
     command = [str(game / REL / 'TribesRivals.exe'), f'{map_package}?game=/Script/Engine.GameModeBase',
                '-offline', '-httpproxy=127.0.0.1:1', '-DefaultPlatformService=NULL', '-nosteam', '-noSteamV2', '-noeos',
                '-Port=0', '-MULTIHOME=127.0.0.1', '-NoSplash', '-NoStartupMovies', '-fullscreen', '-d3d11', '-NoVSync',
-               '-ExecCmds=t.MaxFPS 30,r.ScreenPercentage 55', f'-UserDir={profile}',
+               '-ExecCmds=t.MaxFPS 30,r.ScreenPercentage 55' + window_commands(), f'-UserDir={profile}',
                f'-abslog={artifact / "Unreal.log"}']
     stopped = Event()
     session = RetailSession(game, profile, exchange, engine_command_line(command[1:]))
@@ -251,10 +318,14 @@ def start(root, host):
 
     with native_resources(timeout_ms=15000):
         try:
+            start_mark('menu-start')
             package, overlay, catalog, definitions, objectives, map_package = _store_map(root, workspace, map_id)
+            start_mark('signed-in-and-map-checked')
             manifest, identities, verification = verify_game(source, workspace)
+            start_mark('game-files-checked')
             stage(root, source, workspace, package, manifest, identities, verification, catalog=catalog,
                   map_overlay=overlay, custom_maps=definitions, objectives_downloaded=objectives, emit=notice)
+            start_mark('game-files-staged')
             game = run / 'game'
             exchange = _stage_home(root, game, artifact, map_package, assets)
             with ProfileSession(mode='/Script/Engine.GameModeBase', workspaces=(workspace,), source_game=source,
@@ -263,6 +334,7 @@ def start(root, host):
                 restore_slate = retail_slate_override(profile)
                 player.starting_native()
                 native_started = True
+                start_mark('game-starting')
                 try:
                     result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host)
                 except Exception:

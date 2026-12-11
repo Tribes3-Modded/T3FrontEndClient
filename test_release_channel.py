@@ -475,7 +475,8 @@ class ReleaseChannelSetting(unittest.TestCase):
     def desktop(self):
         from unittest.mock import Mock
         from desktop_launcher import Desktop
-        app = Mock(room=None, controls_busy=False, game_status='idle', closing=False)
+        app = Mock(room=None, controls_busy=False, game_status='idle', closing=False, embedded=False)
+        app.native_releases = Desktop.native_releases.__get__(app)
         app.label = lambda *args, **kwargs: Desktop.label(app, *args, **kwargs)
         app.button = lambda *args, **kwargs: Desktop.button(app, *args, **kwargs)
         app.install_release_channel = Desktop.install_release_channel.__get__(app)

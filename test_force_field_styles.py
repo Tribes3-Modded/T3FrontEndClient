@@ -56,7 +56,10 @@ end
 local actors={}
 local clock=0
 local translucency=0.3
-local library=object({CreateDynamicMaterialInstance=function(self,mesh,parent)
+local collections={}
+local library=object({SetVectorParameterValue=function(self,context,collection,name,c)
+ log[#log+1]=('map fade %s %s %.2f %.2f %.2f %.2f'):format(collection.name,name,c.R,c.G,c.B,c.A) end,
+CreateDynamicMaterialInstance=function(self,mesh,parent)
  return object({parent=parent,SetScalarParameterValue=function(self,name,value)
   log[#log+1]=('param %s %.3f'):format(name,value) end,
   K2_GetScalarParameterValue=function(self,name) assert(name=='Translucency') return translucency end,
@@ -67,12 +70,15 @@ local camera=object({GetCameraLocation=function() return eye end,
  SetManualCameraFade=function(self,amount,c,audio)
   log[#log+1]=('fade %.2f %.2f %.2f %.2f %s'):format(amount,c.R,c.G,c.B,tostring(audio)) end,
  StopCameraFade=function() log[#log+1]='stop fade' end})
-local pc=object({PlayerCameraManager=camera})
+local pc=object({PlayerCameraManager=camera,
+ GetFullName=function() return 'BP_PlayerController_C /Game/Maps/Community/'..'@WORLD@'..'PersistentLevel.PC_0' end})
 return {log=log,assets=assets,actors=actors,field=field,tick=function() clock=clock+1 end,pc=pc,
+ collections=collections,library=library,
  look=function(x,y,z) eye.X,eye.Y,eye.Z=x,y,z end,opaque=function() translucency=1 end,
  env=function(descriptors) return {valid=function(o) return o~=nil and o:IsValid() end,
   report=function(text) log[#log+1]=text end,descriptors=descriptors,load=find_asset,
   find=function(name) assert(name=='BP_Deployed_ForceField_C') return actors end,
+  object=function(path) return collections[path] end,
   now=function() return clock end,library=function() return library end} end,
  gs=object({GetFullName=function() return 'GameState /Game/Maps/Community/'..'@WORLD@' end}),
  object=object}
@@ -177,6 +183,37 @@ class ForceFieldStyleRuntimeTest(unittest.TestCase):
         tick(self.fakes.gs, self.fakes.pc)
         self.assertEqual(self.lines()[start:], ['fade 0.30 1.00 0.40 0.00 false', 'visible false',
                                                 'FORCE_FIELD_INSIDE|gate=T2Object77', 'visible true', 'stop fade'])
+
+    def test_a_map_that_draws_its_own_picture_gets_the_tint_too(self):
+        # An Ascend map's material stands in for Unreal's tonemapper, which is where Unreal mixes a camera fade
+        # in. The map carries a collection its material reads; the client sets the same colour and amount there.
+        path = f'/Game/Community/{DRAFT.id}/Environment/MPC_ViewFade.MPC_ViewFade'
+        self.fakes.collections[path] = self.fakes.object(self.lua.table(name='MPC_ViewFade'))
+        tick, start = self.inside_run()
+        self.fakes.look(-29080.2 + 20, 43894.3, 17456.0 + 300)
+        tick(self.fakes.gs, self.fakes.pc)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.fakes.look(-29080.2 + 60, 43894.3, 17456.0)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines()[start:], [
+            'fade 0.30 1.00 0.40 0.00 false', 'map fade MPC_ViewFade ViewFade 1.00 0.40 0.00 0.30', 'visible false',
+            'FORCE_FIELD_INSIDE|gate=T2Object77', 'visible true', 'stop fade',
+            'map fade MPC_ViewFade ViewFade 0.00 0.00 0.00 0.00'])
+
+    def test_a_map_fade_failure_is_reported_once_and_the_tint_goes_on(self):
+        path = f'/Game/Community/{DRAFT.id}/Environment/MPC_ViewFade.MPC_ViewFade'
+        self.fakes.collections[path] = self.fakes.object(self.lua.table(name='MPC_ViewFade'))
+        self.lua.execute('return function(l) l.SetVectorParameterValue=function() error("no collection") end end')(
+            self.fakes.library)
+        tick, start = self.inside_run()
+        for x in (20, 60, 20, 60):
+            self.fakes.look(-29080.2 + x, 43894.3, 17456.0)
+            tick(self.fakes.gs, self.fakes.pc)
+        lines = self.lines()[start:]
+        self.assertEqual(len([line for line in lines if line.startswith('FORCE_FIELD_MAP_FADE_FAILED|')]), 1, lines)
+        self.assertEqual(len([line for line in lines if line.startswith('fade ')]), 2, lines)
+        self.assertEqual(lines.count('stop fade'), 2, lines)
+        self.assertFalse([line for line in lines if line.startswith('FORCE_FIELD_INSIDE_TINT_FAILED')], lines)
 
     def test_an_opaque_field_never_tints_the_view(self):
         self.fakes.opaque()

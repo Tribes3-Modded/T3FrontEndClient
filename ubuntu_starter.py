@@ -1,4 +1,5 @@
-"""Native Ubuntu lobby UI. Steam is contacted only for a requested game."""
+"""Native Ubuntu lobby UI. Steam is contacted only for a requested game, or to open a test release's
+in-game menu (ubuntu_menu), which is the game itself."""
 import argparse
 from base64 import b64encode
 from contextlib import nullcontext
@@ -34,12 +35,17 @@ def write_private(path, value):
         json.dump(value, stream)
 
 
-def steam_option():
+def steam_handoff():
+    """The part of the Steam launch option that hands the game to this install."""
     root = ROOT
     if (ROOT/'linux-support.json').is_file() and (ROOT/'linux_release.py').is_file():
         from linux_release import base_folder
         root = base_folder(ROOT)
-    return '/bin/sh ' + shlex.quote(str(root/'Start Community Starter.sh')) + ' --ubuntu-dispatch %command%'
+    return shlex.quote(str(root/'Start Community Starter.sh')) + ' --ubuntu-dispatch'
+
+
+def steam_option():
+    return '/bin/sh ' + steam_handoff() + ' %command%'
 
 
 def steam_snap_common(steam, home):
@@ -97,28 +103,28 @@ def steam_config_roots(steam, home):
             yield steam_home/relative
 
 
-def read_steam_vdf(path):
+def read_steam_vdf(path, *, limit=256 * 1024, depth=16):
     with path.open('rb') as stream:
-        raw = stream.read(256 * 1024 + 1)
-    if len(raw) > 256 * 1024:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError('Steam config is too large.')
     tokens = (match[0] for match in VDF_TOKEN.finditer(raw.decode('utf-8-sig')) if not match[0].startswith('//'))
 
     def string(token):
         return re.sub(r'\\(["\\])', r'\1', token[1:-1]) if token.startswith('"') else token
 
-    def block(depth):
-        if depth > 16:
+    def block(level):
+        if level > depth:
             raise ValueError('Steam config has too many nested blocks.')
         entries = {}
         for key in tokens:
-            if key == '}' and depth:
+            if key == '}' and level:
                 return entries
             value = next(tokens, None)
             if key in ('{', '}') or value in (None, '}'):
                 raise ValueError('Steam config is incomplete.')
-            entries[string(key).casefold()] = block(depth + 1) if value == '{' else string(value)
-        if depth:
+            entries[string(key).casefold()] = block(level + 1) if value == '{' else string(value)
+        if level:
             raise ValueError('Steam config is incomplete.')
         return entries
 
@@ -182,6 +188,17 @@ def queue_retail_settings(config, storage, *, first_launch=False):
     if not files:
         raise ValueError('Choose the retail settings folder containing Input.ini or GameUserSettings.ini.')
     write_json(storage/IMPORT_FILE, {'firstLaunch': True, 'files': files} if first_launch else files)
+
+
+def deferred_release_offer(deferred, needed, room, game_status, closing=False):
+    """The mismatch text to offer now for a release switch held back in a lobby or match, else None.
+
+    The Linux Starter holds the offer while the player is in a lobby or match; without this it was never
+    offered again once they left, so the Starter stayed on the old release until it reconnected."""
+    if not deferred or closing or room is not None or game_status in ACTIVE:
+        return None
+    held, mismatch = deferred
+    return mismatch if held and held == needed else None
 
 
 def linux_game_running(proc=Path('/proc')):
@@ -338,6 +355,44 @@ class GameHandoff:
                 self._cancel()
 
 
+def open_menu(state, *, launch=subprocess.Popen, run=None):
+    """Start a test release in the in-game menu, as the Windows Starter does (ubuntu_menu).
+
+    Returns None when this launch has no menu, ('closed', None) after the menu ran, or ('classic', reason)
+    when it could not start: the classic launcher opens and shows the reason."""
+    import ubuntu_menu
+    if not ubuntu_menu.menu_release(ROOT):
+        return None
+    steam = shutil.which('steam')
+    if steam is None:
+        return 'classic', ubuntu_menu.NO_STEAM
+    try:
+        from linux_release import active_folder
+        if active_folder(ROOT) != ROOT:
+            return 'classic', ubuntu_menu.NOT_SAVED_RELEASE
+        home = Path.home()
+        shared = join_state(state, steam, home)
+        if not (ubuntu_menu.steam_proved(shared) or ubuntu_menu.launch_option_saved(
+                steam_config_roots(steam, home), APP_ID, steam_handoff(), read_steam_vdf)):
+            return 'classic', ubuntu_menu.SETUP_FIRST
+        if shared != state:
+            ubuntu_menu.share_identity(state, shared)
+        identifier = uuid.uuid4().hex
+        request = shared/'joins'/identifier
+        request.mkdir(mode=0o700, parents=True)
+        write_private(request/'request.json', ubuntu_menu.menu_request(opened=ubuntu_menu.process_started()))
+        try:
+            launch([steam, '-applaunch', APP_ID, MARKER+identifier],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            (request/'request.json').unlink(missing_ok=True)
+            request.rmdir()
+            raise
+    except (OSError, ValueError) as exc:
+        return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
+    return (run or ubuntu_menu.run_native)(ROOT, request)
+
+
 def dispatch(command):
     """Preserve ordinary Steam Play. Consume a short-lived local Join Game request once."""
     if command[:1] == ['--']:
@@ -363,9 +418,17 @@ def dispatch(command):
         if not pending.is_file() or (request/'cancel').exists() or time.time()-pending.stat().st_mtime > HANDOFF_WAIT:
             pending.unlink(missing_ok=True)
             raise ValueError('The Clan Wars Steam handoff expired. Click Join Game again.')
+        handed = time.time()
+        asked = pending.stat().st_mtime
+        try:
+            role = json.loads(pending.read_bytes()[:32768]).get('role')
+        except (AttributeError, OSError, ValueError):
+            role = None  # the Proton end reads the request again and refuses a broken one
         pending.rename(claimed)
         os.utime(claimed, None)
+        from release_installs import START_TIMES_ENV
         from ubuntu_join_worker import status
+        from ubuntu_menu import early_exit, handoff_times
         log_path = request/'proton.log'
         try:
             status(request, 'starting', progress='Starting Steam Proton…')
@@ -375,14 +438,14 @@ def dispatch(command):
             argv, env, session = prepare_launch(ROOT, [part for part in command if part not in markers],
                                                isolated_env, workspace=state/'game-files', state_directory=state,
                                                join_directory=request)
+            env[START_TIMES_ENV] = handoff_times(asked, handed, time.time())  # written to bridge.log
             with log_path.open('wb') as log:
                 code = run_in_terminal(argv, env, ROOT, log)
             outcome = json.loads((request/'status.json').read_bytes())
             if outcome['status'] in ACTIVE:
                 bridge_log = session/'bridge.log'
                 diagnostic = bridge_log if bridge_log.is_file() else log_path
-                status(request, 'failed', error=f'Proton exited with code {code} before reporting game status. '
-                                                f'Log: {diagnostic}')
+                status(request, 'failed', error=early_exit(role, outcome['status'], code, diagnostic))
             return code
         except Exception as exc:
             status(request, 'failed', error=f'{exc} — Startup files: {request}')
@@ -392,7 +455,7 @@ def dispatch(command):
 
 
 def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None, browser=False,
-                 window_state=None):
+                 window_state=None, notice=None):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     from desktop_launcher import BG, MUTED, TEXT, Desktop, starter_version
@@ -427,12 +490,31 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
         def offer_release_switch(self, mismatch):
             if versioned:
                 if self.room is None and self.game_status not in ACTIVE:
+                    self.release_deferred = None
                     super().offer_release_switch(mismatch)
+                else:
+                    # Offered again by maybe_auto_join once the player is out of the lobby and match.
+                    self.release_deferred = (getattr(self, 'release_needed', None), mismatch)
                 return
             needed = getattr(self, 'release_needed', None)
             if needed and getattr(self, 'release_offered', None) != needed:
                 self.release_offered = needed
                 self.show_release_progress(mismatch + ' Install the matching Linux Starter from GitHub Releases.')
+
+        def maybe_auto_join(self):
+            super().maybe_auto_join()
+            mismatch = deferred_release_offer(getattr(self, 'release_deferred', None),
+                                              getattr(self, 'release_needed', None), self.room, self.game_status,
+                                              self.closing)
+            if mismatch is not None:
+                self.release_deferred = None
+                needed = self.release_needed
+
+                def offer_held_release():
+                    if self.release_needed == needed:
+                        self.offer_release_switch(mismatch)
+
+                self.schedule_ui(200, offer_held_release)
 
         def installed_release_versions(self):
             return linux_release.versions_text(ROOT)
@@ -760,6 +842,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             app.show_panel('live')
 
     app.schedule_ui(None, app.offer_retail_import, storage, check_retail_import, import_first_launch_settings)
+    if notice:  # why the in-game menu did not open; this window is the fallback
+        app.show_release_progress(notice)
     if on_ready is not None:
         window.update_idletasks()
         on_ready()
@@ -810,6 +894,15 @@ def main(args=None, *, owned_state=None, on_ready=None):
         from code_sets import running_release
         versioned = running_release(ROOT) is not None
         selected, browser = None, False
+        notice = None
+        if versioned and not parsed.check_lobby:
+            menu = open_menu(state)
+            if menu is not None:
+                if menu[0] == 'closed':
+                    return 0  # ubuntu_startup restarts into a release selected from the menu
+                if menu[1]:
+                    notice = 'Classic launcher: ' + menu[1]
+                    print(f'Phoenix Rising Starter: {menu[1]}', file=sys.stderr)
         if versioned:
             report = direct_client.ConnectReport()
             try:
@@ -852,7 +945,8 @@ def main(args=None, *, owned_state=None, on_ready=None):
                     if needs_probe:
                         lobby.capabilities()
                     next_server = show_starter(lobby,state,on_ready,coordinator=coordinator,
-                                               selected=selected,browser=browser,window_state=window_state)
+                                               selected=selected,browser=browser,window_state=window_state,
+                                               notice=notice)
                 finally:
                     if lobby is not coordinator:
                         lobby.close()
@@ -862,7 +956,7 @@ def main(args=None, *, owned_state=None, on_ready=None):
                 lobby = direct_client.DirectClient(connection, ssl_context=coordinator.context)
                 lobby.apply_direct_capabilities(window_state.pop('capabilities'))
                 needs_probe = False
-                on_ready, browser = None, True
+                on_ready, browser, notice = None, True, None
         finally:
             coordinator.close()
     return 0

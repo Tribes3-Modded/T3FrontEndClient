@@ -1845,7 +1845,15 @@ class Desktop:
         self.schedule_ui(500, show)
         return True
 
+    def native_releases(self):
+        """Linux only: the in-game menu runs inside Proton, where only the native Starter can install a Linux
+        release. It answers for the Windows installer and restarts into the release itself (ubuntu_menu)."""
+        return getattr(self.embedded, 'releases', None)
+
     def install_server_release(self, needed, report):
+        native = self.native_releases()
+        if native is not None:
+            return native.server_release(needed)
         from release_installs import switch_release
         return switch_release(ROOT, needed, progress=report)
 
@@ -4003,7 +4011,7 @@ class Desktop:
             window.bind('<Escape>', lambda _event: window.destroy())
 
     def add_start_menu_shortcut_setting(self, panel):
-        if sys.platform != 'win32':
+        if sys.platform != 'win32' or self.native_releases() is not None:  # not for Linux inside Proton
             return
         from release_installs import built_as_release
         if not built_as_release(ROOT):
@@ -4025,10 +4033,16 @@ class Desktop:
         self.button(panel, 'Create Start menu shortcuts', create, False).pack(anchor='w', pady=(0, 10))
 
     def installed_release_versions(self):
+        native = self.native_releases()
+        if native is not None:
+            return native.versions_text()
         from release_channel import versions_text
         return versions_text(ROOT)
 
     def install_release_channel(self, channel, report):
+        native = self.native_releases()
+        if native is not None:
+            return native.channel(channel)
         from release_channel import switch
         return switch(ROOT, channel, progress=report)
 

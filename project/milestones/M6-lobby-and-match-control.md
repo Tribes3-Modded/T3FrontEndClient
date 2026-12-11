@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-10
+- Updated: 2026-12-11
 - Target: not set
 - Repos: client, backend
 
@@ -141,3 +141,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-10: Refs #374 and draft PR #376. The native Air Arena render showed the first pitch offset moved the suits lower. Reversed the offset using the observed in-game camera response. Verification is in progress.
 - 2026-12-10: Refs #380 on dev/t24085. Start the retail Phoenix home from a checksum-pinned Windows test package. Stage Air Arena through the existing map store and route match travel through the Starter admission proxy. The packaged home opened in TribesRivals.exe with all three suits; Play, Home, rotation and Exit produced native events. GameServer01 CTF and Arena join-and-return qualification remains open.
 - 2026-12-10: Refs #386 on dev/t24085. Pin the reviewed Air Arena retail menu in the content store and fetch it by SHA-256 for Windows test builds. The store readback matched the handoff archive, and the published .003 file inventory matches its four entries. Native join and return are tracked separately.
+- 2026-12-11: Refs #380 on dev/aoakeley. The Linux Starter opens a test release in the in-game menu: it leaves a menu request for Steam, and the Windows menu start runs unchanged inside Proton through the bundled Windows Python that already owns a match there (ubuntu_menu.py). The player key and saved choices stay the native ones, a release switch chosen in the menu is installed by the native Starter, and the classic launcher opens with the reason when the menu cannot start. Unit tests cover both ends on Windows; nothing was run on a Linux machine, so Steam's start, the panel window over the game under Proton and keyboard input in it are unverified.
+- 2026-12-11: Refs #380 on dev/aoakeley. DMW's Linux tester on test-v2026.12.11.006 got the classic launcher with the 'one game has been joined' reason although they had played before. That proof was never per release (it is the Starter's own Proton folder in the per-user data folder), but asking for it was more than the menu needs. The Linux Starter now reads the TRIBES 3 launch option saved in Steam and opens the menu when it names this install; an earlier Steam handoff still counts. Unit tests cover it; not run on a Linux machine, and why the tester's folder was missing is not yet known.
+- 2026-12-11: Linux in-game menu: each stage of a start is now timed in bridge.log (START_TIME lines, the native Starter's stages included), and a game closed while the menu was open is reported as that. Not yet run on Linux. DMW's tester reports a slow second start and a Not Responding window after quick clicks; causes read from the code are in the PR, logs awaited.
+- 2026-12-11: Linux in-game menu: the game now keeps focus when the panels are clicked (the panel becomes the active window only while a text field is used), because each focus move made GNOME report the game as not responding on DMW's tester. PHOENIX_PANEL_ACTIVATES=1 restores the old way; PHOENIX_MENU_BORDERLESS=1 is a comparison switch. Not yet run under Proton.
