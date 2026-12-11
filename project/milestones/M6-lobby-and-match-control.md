@@ -45,7 +45,6 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #231 Lobby Browser players list does not show players who are in the lobby
 - [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
-- [ ] #374 Rebuild the Phoenix menu as UE 5.3.2 Blueprint/UMG to run inside retail
 
 ## Progress log
 
