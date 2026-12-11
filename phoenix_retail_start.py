@@ -146,17 +146,17 @@ def _store_map(root, workspace, map_id):
 
     lobby, _ = preferred_group_lobby(root)
     if lobby is None:
-        raise RuntimeError('Connect to GameServer01 to download the retail home map.')
+        raise RuntimeError('Connect to a community server to download the menu home map.')
     try:
         caps = lobby.capabilities()
         sync = MapSync(lobby, root, workspace)
         sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
                    content_store=caps.get(CONTENT_STORE_CAPABILITY))
         if not sync.session_enabled or not sync.store:
-            raise RuntimeError('GameServer01 has not advertised the menu map store.')
+            raise RuntimeError('The community server has not advertised the menu map store.')
         row = next((row for row in sync.map_index() if row['id'] == map_id), None)
         if row is None:
-            raise RuntimeError(f'The test map catalog does not contain {map_id}.')
+            raise RuntimeError(f'The server map catalog does not contain {map_id}.')
         revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
         package = verify_package(root, skip_cooked=True)
         overlay, catalog, definitions, objectives = load_overlay(workspace, revision, package)
@@ -169,7 +169,7 @@ def _store_map(root, workspace, map_id):
             print(f'The map download cache was not trimmed: {exc}', flush=True)
         selected = custom_definitions(definitions).get(map_id)
         if selected is None or catalog.get(map_id) != row['contentHash']:
-            raise ValueError('The verified menu map definition does not match the test catalog.')
+            raise ValueError('The verified menu map definition does not match the server catalog.')
         return package, overlay, catalog, definitions, objectives, selected.package
     finally:
         lobby.close()
@@ -347,7 +347,7 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     return result, quit_requested.is_set()
 
 
-def start(root, host):
+def start(root, host, progress=None):
     from contextlib import ExitStack
     from client_preparation import (empty_client_job, lock_stable_game, remove_per_run_games, remove_staged_game,
                                     stage)
@@ -427,6 +427,8 @@ def start(root, host):
                 restore_slate = retail_slate_override(profile)
                 player.starting_native()
                 native_started = True
+                if progress is not None:
+                    progress['game_started'] = True  # from here a failure is the game's, not the start's
                 start_mark('game-starting')
                 try:
                     result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,

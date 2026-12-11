@@ -16,6 +16,18 @@ try:
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open('a', encoding='utf-8', buffering=1) as stream:
         sys.stdout = sys.stderr = stream
+        def end_starting():
+            try:
+                import starting_popup
+                starting_popup.close()
+            except Exception as exc:  # noqa: BLE001 - the window also closes by itself
+                print('Starting window not told to close:', exc)
+
+        try:  # "Starting Phoenix Rising", until the game or the Starter has a window (starting_popup.py)
+            import starting_popup
+            starting_popup.show(root)
+        except Exception as exc:  # noqa: BLE001 - a start never fails because of this window
+            print('Starting window skipped:', exc)
         try:
             from starter_shortcut import apply_install_folder_icon
             apply_install_folder_icon(root)
@@ -37,12 +49,23 @@ try:
                     return None
 
             def launch(on_ready):
-                if (root / 'phoenix_unreal_start.py').is_file():
-                    from phoenix_unreal_start import close_starter_after_menu
-                    if close_starter_after_menu(root):
-                        return
-                from clan_wars import launch as start
-                start(root, on_ready=on_ready)
+                try:
+                    if (root / 'phoenix_unreal_start.py').is_file():
+                        from phoenix_unreal_start import close_starter_after_menu
+                        try:
+                            if close_starter_after_menu(root):
+                                return
+                        except Exception as exc:
+                            # Only a menu that failed before the game began falls back to the classic launcher.
+                            if type(exc).__name__ != 'MenuNotStarted':
+                                raise
+                            traceback.print_exc()
+                            print(f'The in-game menu could not start, so the classic launcher opens: {exc}',
+                                  flush=True)
+                    from clan_wars import launch as start
+                    start(root, on_ready=on_ready)
+                finally:
+                    end_starting()
             try:  # T3BackEndServer#190: versioned releases side by side
                 from release_installs import built_as_release, start_chosen
             except ImportError:  # a package from before versioned releases
@@ -61,6 +84,7 @@ try:
                         run_startup(root, launch, channel=DIRECT_CHANNEL)
         except Exception:
             traceback.print_exc()
+            end_starting()
             raise
 except Exception as exc:
     ctypes.windll.user32.MessageBoxW(None, str(exc)+'\n\nLog: '+str(log),

@@ -69,7 +69,7 @@ class UnrealStarter(unittest.TestCase):
         (self.root / MENU_EXECUTABLE).unlink()
         with patch('phoenix_retail_start.start', return_value=True) as start:
             self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
-            start.assert_called_once_with(self.root, self.host_menu)
+            start.assert_called_once_with(self.root, self.host_menu, {})
         self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
 
     def test_retail_travel_releases_exchange_files_after_return(self):
@@ -333,11 +333,72 @@ class UnrealStarter(unittest.TestCase):
         with self.assertRaises(ValueError):
             handoff_page(HANDOFF + b'maps\nsettings\n')
 
-    def test_classic_option_and_stable_release_skip_the_menu(self):
+    def test_classic_option_and_a_stable_release_without_the_menu_skip_it(self):
         with patch.dict(os.environ, {'PHOENIX_STARTER_CLASSIC': '1'}):
             self.assertFalse(close_starter_after_menu(self.root, host=lambda *args: self.fail('opened classic')))
         (self.root / 'RELEASE.json').write_bytes(release_file('stable', '2026.12.04.007'))
         self.assertFalse(close_starter_after_menu(self.root, host=lambda *args: self.fail('opened stable')))
+
+    def retail_release(self, channel):
+        manifest = self.root / 'RetailMenu/package.json'
+        manifest.parent.mkdir()
+        manifest.touch()
+        (self.root / 'RELEASE.json').write_bytes(release_file(channel, '2026.12.11.011'))
+
+    def test_a_stable_release_with_the_menu_starts_in_it_on_production(self):
+        self.retail_release('stable')
+        servers = json.loads((self.root / 'servers/server-group.json').read_bytes())['servers']
+        production = next(server['server_id'] for server in servers if server['role'] == 'production')
+        seen = []
+
+        def start(root, host, progress):
+            seen.append(os.environ.get(RECONNECT_SERVER_ENV))
+            return True
+
+        with patch('phoenix_retail_start.start', side_effect=start):
+            self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
+            # The sign-in picks among the production servers itself; a test server is never named.
+            with patch.dict(os.environ, {RECONNECT_SERVER_ENV: self.server_id}):
+                self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
+            with patch.dict(os.environ, {RECONNECT_SERVER_ENV: production}):
+                self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
+        self.assertEqual(seen, [None, self.server_id, production])
+        self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
+        with patch.dict(os.environ, {'PHOENIX_STARTER_CLASSIC': '1'}):
+            self.assertFalse(close_starter_after_menu(self.root, host=self.host_menu))
+
+    def test_a_menu_that_fails_before_the_game_begins_can_fall_back_to_the_classic_launcher(self):
+        from native_resource_gate import NativeResourceBusy
+        from phoenix_unreal_start import MenuNotStarted
+
+        def before(root, host, progress):
+            raise RuntimeError('The test map catalog\ndoes not contain home.')
+
+        def after(root, host, progress):
+            progress['game_started'] = True
+            raise OSError('The retail Phoenix home exited with code 3.')
+
+        for channel in ('stable', 'test'):
+            with self.subTest(channel=channel):
+                self.retail_release(channel)
+                with patch('phoenix_retail_start.start', side_effect=before), \
+                     self.assertRaisesRegex(MenuNotStarted, '^The test map catalog does not contain home.$'):
+                    close_starter_after_menu(self.root, host=self.host_menu)
+                with patch('phoenix_retail_start.start', side_effect=after), \
+                     self.assertRaisesRegex(OSError, 'exited with code 3'):
+                    close_starter_after_menu(self.root, host=self.host_menu)  # the game ran: not a fallback
+                with patch('phoenix_retail_start.start', side_effect=NativeResourceBusy('busy')), \
+                     self.assertRaises(NativeResourceBusy):
+                    close_starter_after_menu(self.root, host=self.host_menu)  # its own message, as before
+                (self.root / 'RetailMenu/package.json').unlink()
+                (self.root / 'RetailMenu').rmdir()
+
+    def test_the_windows_starter_opens_the_classic_launcher_only_for_a_menu_that_never_started(self):
+        source = (Path(__file__).parent / 'branding/clan_wars_windows.pyw').read_text(encoding='utf-8')
+        guard = source.index("if type(exc).__name__ != 'MenuNotStarted':")
+        self.assertLess(source.index('if close_starter_after_menu(root):'), guard)
+        self.assertLess(guard, source.index('from clan_wars import launch as start'))
+        self.assertIn('raise', source[guard:guard + 80])
 
 
     def test_a_busy_engine_gives_a_plain_message(self):

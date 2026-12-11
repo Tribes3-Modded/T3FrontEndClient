@@ -38,7 +38,7 @@ STEAM_SILENT = ('Steam did not start the game within 10 minutes. Check the TRIBE
 NO_MENU = ('The game started but its menu did not appear within 5 minutes, so it was closed. '
            'The menu script may not have loaded under this Proton version.')
 NOT_SAVED_RELEASE = ('The in-game menu opens when this release is the saved one, because Steam starts the '
-                     'saved release. Choose Beta under Release channel in Settings to save it.')
+                     'saved release. Choose its channel under Release channel in Settings to save it.')
 NOT_A_MENU_RELEASE = 'This release does not start in the in-game menu.'
 CLOSED_WHILE_OPEN = 'The game was closed while the menu was open.'
 CLOSED_BY_STARTER = 'The Linux Starter closed the menu before it opened.'
@@ -47,7 +47,7 @@ CLOSED_BY_STARTER = 'The Linux Starter closed the menu before it opened.'
 # --- Native end -------------------------------------------------------------------------------------------
 
 def menu_release(root, environ=None):
-    """True when this install starts in the in-game menu: a test release that carries the retail menu.
+    """True when this install starts in the in-game menu: a release, stable or test, that carries it.
 
     The same rule as the Windows Starter (phoenix_unreal_start): the classic option or a page handoff
     keeps the classic launcher."""
@@ -61,7 +61,7 @@ def menu_release(root, environ=None):
     if not all((root / name).is_file() for name in MENU_FILES):
         return False
     try:
-        return read_release_file((root / 'RELEASE.json').read_bytes())['channel'] == 'test'
+        return read_release_file((root / 'RELEASE.json').read_bytes())['channel'] in ('stable', 'test')
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
