@@ -3938,6 +3938,9 @@ class Desktop:
             window._phoenix_game_settings = game
             self.arrange_info_columns(columns, (profile, game))
         self.add_release_channel_setting(profile)
+        picker = getattr(self, 'cluster_picker', None)
+        if picker is not None:
+            picker.add_local_list_setting(profile)
         self.add_start_menu_shortcut_setting(profile)
         if self.steam_name_loader:
             self.label(profile, 'Warrior Name', 16, True).pack(anchor='w')

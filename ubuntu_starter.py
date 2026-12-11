@@ -619,6 +619,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
 
             if versioned:
                 self.add_release_channel_setting(settings)
+                if self.cluster_picker is not None:
+                    self.cluster_picker.add_local_list_setting(settings)
             self.add_flag_marker_size_setting(settings)
             self.button(settings, 'About this launcher', lambda: messagebox.showinfo(
                 'About this launcher',

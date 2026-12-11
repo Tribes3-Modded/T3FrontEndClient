@@ -2943,6 +2943,7 @@ OPEN_LOBBY_MAX_AGE_SECONDS = 36
 class RegionalServerPicker:
     open_lobby_channel = None
     connecting = False
+    refresh_requested = False
 
     def __init__(self, desktop, coordinator, selected, on_switch, *, profile=None):
         import tkinter as tk
@@ -3008,6 +3009,51 @@ class RegionalServerPicker:
             self.status.pack(fill='x')
         else:
             self.status.pack_forget()
+
+    def add_local_list_setting(self, panel):
+        import tkinter as tk
+        from tkinter import filedialog
+        import group_connect
+        from desktop_launcher import BG, MUTED, PANEL
+        from release_channel import current
+
+        if current(ROOT) != 'test':
+            return
+        self.desktop.label(panel, 'Beta server list', 16, True).pack(anchor='w')
+        status = self.desktop.label(panel, '', 10, color=MUTED)
+        status.configure(wraplength=420, justify='left')
+        status.pack(anchor='w', pady=(4, 6))
+        controls = tk.Frame(panel, bg=BG)
+        controls.pack(anchor='w')
+
+        def update_status():
+            path = group_connect.local_list_path(self.profile)
+            status.configure(text=f'Local server list: {path}' if path else 'Using the published server list.')
+            reset.configure(state='normal' if path else 'disabled')
+
+        def set_list(path):
+            try:
+                group_connect.set_local_list(self.profile, path)
+            except (OSError, ValueError) as exc:
+                status.configure(text=str(exc))
+                return
+            update_status()
+            if self.loading:
+                self.refresh_requested = True
+            else:
+                self.refresh()
+
+        def choose():
+            path = filedialog.askopenfilename(parent=panel, title='Use a local server list',
+                                              filetypes=[('Server list (JSON)', '*.json')])
+            if path:
+                set_list(path)
+
+        self.desktop.button(controls, 'Use a local server list', choose, False).pack(side='left', padx=(0, 8))
+        reset = self.desktop.button(controls, 'Use published list', lambda: set_list(None), False)
+        reset.pack(side='left')
+        update_status()
+        tk.Frame(panel, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 
     def render(self, rows):
         index = self.menu.current()
@@ -3082,7 +3128,7 @@ class RegionalServerPicker:
                 from code_sets import running_release
                 release = running_release(ROOT)
                 channel = release['channel'] if release else 'stable'
-                servers = group_connect.load_group(ROOT, self.profile, channel=channel)
+                servers, notice = group_connect.list_directory(ROOT, self.profile, channel=channel)
                 if release is not None:  # a versioned release lists only its own environment's servers
                     servers = group_connect.channel_servers(servers, channel)
                 rows = group_connect.server_rows(servers)
@@ -3096,6 +3142,10 @@ class RegionalServerPicker:
                 notice = notice or ('' if rows else str(exc))
             def finished():
                 self.loading = False
+                if self.refresh_requested:
+                    self.refresh_requested = False
+                    self.refresh()
+                    return
                 if rows is not None:
                     self.open_lobby_channel = release['channel'] if release is not None else None
                     self.render(rows)
