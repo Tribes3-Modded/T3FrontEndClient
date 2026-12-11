@@ -17,7 +17,8 @@ from unittest.mock import Mock, patch
 from ubuntu_join_worker import serve, status
 
 if sys.platform == 'linux':
-    from ubuntu_starter import APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, dispatch, main, steam_persona
+    from ubuntu_starter import (APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, deferred_release_offer, dispatch,
+                                main, steam_persona)
     from ubuntu_startup import StarterBusy, exclusive
 
 
@@ -488,3 +489,19 @@ class UbuntuShortcutChannelTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Imports the Linux Starter')
+class DeferredReleaseOfferTests(unittest.TestCase):
+    def test_a_release_held_in_a_lobby_or_match_is_offered_once_the_player_is_out(self):
+        held = ('test-v2026.12.11.004', 'This server runs the test release 2026.12.11.004.')
+        self.assertIsNone(deferred_release_offer(held, held[0], {'code': 'ABC'}, 'idle'))
+        self.assertIsNone(deferred_release_offer(held, held[0], None, 'playing'))
+        self.assertIsNone(deferred_release_offer(held, held[0], None, 'idle', closing=True))
+        self.assertEqual(deferred_release_offer(held, held[0], None, 'finished'), held[1])
+
+    def test_a_held_offer_for_an_older_server_release_is_dropped(self):
+        held = ('test-v2026.12.11.003', 'old')
+        self.assertIsNone(deferred_release_offer(held, 'test-v2026.12.11.004', None, 'idle'))
+        self.assertIsNone(deferred_release_offer(held, None, None, 'idle'))
+        self.assertIsNone(deferred_release_offer(None, 'test-v2026.12.11.004', None, 'idle'))
