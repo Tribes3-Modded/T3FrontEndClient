@@ -636,7 +636,8 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil or adapter.weather_drawn~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+ elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
+     or adapter.weather_drawn~=nil or (draft and draft.weather_drawn~=nil) or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (id:match('^DraftT2%d%d%d$') and adapter.layout.turrets_per_team~=nil)))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -646,7 +647,7 @@ local function apply_weather(id,path)
  else return end
  if draft then
   for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones',
-                   'force_field_source','force_fields'}) do
+                   'force_field_source','force_fields','weather_drawn'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
  end
@@ -667,10 +668,7 @@ local function apply_weather(id,path)
  end
  -- Weather the map draws itself, under its own name (lua/weather.lua checks it in game). A map may have this,
  -- the weather above, or both.
- if authored.weather_drawn~=nil then
-  assert(type(authored.weather_drawn)=='table','weather_drawn_config_required')
-  row.weather_drawn=authored.weather_drawn
- end
+ row.weather_drawn=authored.weather_drawn
  if authored.liquids~=nil then
   if type(authored.liquids)=='table' then
    row.liquids=authored.liquids
