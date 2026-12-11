@@ -21,7 +21,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #273 Map list: show map author credit on hover
 - [ ] #279 Maps list: friendly names with game, source version and version columns
 - [ ] #86 Splash sounds by armor, speed and exit, plus lava (client side of backend #60)
-- [ ] #96 Client: out-of-bounds warning and grace countdown (host + client)
+- [x] #96 Client: out-of-bounds warning and grace countdown (host + client)
 - [ ] #102 Map soundtrack helper is blocked by antivirus (hidden PowerShell -EncodedCommand)
 - [ ] #137 Converted T2 drafts: switch baked interior lighting with generator power (regression)
 - [ ] #152 Resolve Environmental and Music packs independently with retail fallback
@@ -102,3 +102,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-09: Download narrowing (paired backend/client): host sync writes lua/<id>/packs.json from each map's sync record; the merge turns it into _map_shared, and the shared contracts (community_maps.shared_owners in compare_map_packages and map_sync_contract) give a map only the shared files its own packs list, so its contentHash and session download cover just those (Walled In ~433 files instead of ~4,546). Maps without packs.json (package, side-loaded) keep prefix ownership; a file no narrowed map lists stays with every prefix claimant. Client: identical contract copies, no logic change. Tests: two-map narrowing with client-style recount, old client vs new host, new client vs old host, prefix fallback; check_source --peer passes. Unit tests only; no deployment.
 - 2026-12-10: Dec 10: map-download failure text names Phoenix Rising Starter, not python.exe or private networks; program path logged as MAP_HOST_UNREACHABLE (dev/aoakeley). test_map_sync passes; not checked in a live failure.
 - 2026-12-10: Refs #96 and Tribes3-Modded/T3BackEndServer#112. Keep lobby boundary defaults visible while the host cannot apply overrides. Enable controls and preset fields only for a host that advertises support. The Windows Tk fixture covers legacy, disabled, and enabled host responses.
+- 2026-12-10: Refs #96. Close the Starter boundary warning source issue after the paired backend reached test through backend #578. On canonical Starter and backend source, the packaging and Lua HUD checks and all 50 backend boundary and flag checks passed. The live boundary match remains tracked by Tribes3-Modded/T3BackEndServer#112.
