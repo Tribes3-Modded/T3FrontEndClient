@@ -23,6 +23,7 @@ CANCEL_FILE = 'cancel'
 CLASSIC_ENV = 'PHOENIX_STARTER_CLASSIC'
 MENU_FILES = ('RetailMenu/package.json', 'phoenix_unreal_start.py', 'phoenix_retail_start.py',
               'phoenix_menu_panels.py', 'linux_bootstrap.pyw', 'python/pythonw.exe')
+LOCAL_CONFIG_LIMIT = 32 * 1024 * 1024  # Steam's per-account settings file grows with the library
 STEAM_WAIT = 600  # Steam can spend minutes on first-time shader processing before it starts Proton
 MENU_WAIT = 300  # from the game process starting to its menu drawing
 ACTIVE = ('starting', 'playing')
@@ -30,8 +31,8 @@ ACTIVE = ('starting', 'playing')
 WAITING = 'Waiting for Steam to start TRIBES 3. First-time shader processing can take several minutes.'
 PREPARING = 'Preparing the game files for the in-game menu. The first start can take several minutes.'
 NO_STEAM = 'Steam was not found, so the in-game menu could not open.'
-SETUP_FIRST = ('The in-game menu opens after Steam Setup is done and one game has been joined from this '
-               'launcher, which proves Steam starts the game through Phoenix Rising.')
+SETUP_FIRST = ('The in-game menu needs the launch option from Steam Setup saved for TRIBES 3 in Steam. '
+               'Paste it there, then start Phoenix Rising again.')
 STEAM_SILENT = ('Steam did not start the game within 10 minutes. Check the TRIBES 3 launch option in Steam '
                 'Setup, and that Steam is signed in.')
 NO_MENU = ('The game started but its menu did not appear within 5 minutes, so it was closed. '
@@ -65,11 +66,40 @@ def menu_release(root, environ=None):
 
 
 def steam_proved(state):
-    """True once Steam has started Proton through this Starter's launch option at least once.
+    """True once Steam has handed a game to this Starter through its launch option.
 
-    Without the launch option Steam would open plain retail TRIBES 3, so the menu is not asked for until a
-    join has shown the option works. That join leaves the Starter's own Proton prefix behind."""
-    return (Path(state) / 'compatdata' / 'pfx').is_dir()
+    The handoff makes the Starter's own Proton folder in its data folder, which every release shares, so an
+    update never asks for this again."""
+    return (Path(state) / 'compatdata').is_dir()
+
+
+def launch_option_saved(roots, app_id, handoff, read_vdf, *, limit=LOCAL_CONFIG_LIMIT):
+    """True when a Steam account on this PC has this Starter's launch option saved for the game.
+
+    Without the option Steam would open plain retail TRIBES 3, so the menu is asked for only when the
+    option is there (or a handoff already worked, steam_proved). ``handoff`` is the part of the option that
+    names this install; a player may have added their own words around it."""
+    seen = set()
+    for root in roots:
+        try:
+            configs = sorted(Path(root).glob('userdata/*/config/localconfig.vdf'))
+        except OSError:
+            continue
+        for config in configs:
+            try:
+                config = config.resolve()
+                if config in seen:
+                    continue
+                seen.add(config)
+                node = read_vdf(config, limit=limit, depth=64)
+                for key in ('userlocalconfigstore', 'software', 'valve', 'steam', 'apps', app_id,
+                            'launchoptions'):
+                    node = node[key]
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                continue
+            if isinstance(node, str) and handoff in node:
+                return True
+    return False
 
 
 def menu_request(environ=None):
