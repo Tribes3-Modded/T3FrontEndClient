@@ -1551,7 +1551,9 @@ class DesktopTest(unittest.TestCase):
                 button.invoke()
                 self.assertEqual(button.cget('state'), 'disabled')
                 work, complete = fetch.call_args.args
-                sync.import_map_archive.return_value = {'installed': ['Stonehenge'], 'skipped': [], 'rejected': []}
+                sync.import_map_archive.return_value = {'installed': ['Stonehenge'], 'skipped': [], 'rejected': [],
+                                                        'preloaded': ['Air Arena 2026.12.11.002'],
+                                                        'restored': ['Confusco']}
                 complete(work(), None)
                 sync.import_map_archive.assert_called_once_with('Download.zip')
                 refresh.assert_called_once_with()
@@ -1559,6 +1561,8 @@ class DesktopTest(unittest.TestCase):
                 self.assertEqual(button.cget('state'), 'normal')
                 self.assertTrue(any(
                     'Installed (1)' in root.getvar(widget.cget('textvariable'))
+                    and 'Restored cached map files (1) — Confusco' in root.getvar(widget.cget('textvariable'))
+                    and 'Cached until the server updates (1) — Air Arena' in root.getvar(widget.cget('textvariable'))
                     for widget in panel.winfo_children()
                     if isinstance(widget, tk.Label) and widget.cget('textvariable')))
         finally:

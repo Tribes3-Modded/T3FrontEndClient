@@ -28,7 +28,7 @@ from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE
                                MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, MAP_FILE_CHANGED, MAP_FILE_CHANGED_MESSAGE,
                                OBJECTIVES_HEADER,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED, SESSION_VERSION,
-                               MAP_STORE_CATALOG, map_store_catalog,
+                               COOKED_PATH, MAP_STORE_CATALOG, STORE_MAP_VERSION, map_store_catalog,
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
                                minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
 from community_maps import BY_ID, MAX_MAPS, declared_definitions, valid_id
@@ -940,15 +940,26 @@ class MapSync:
         current = {row['id']: row for row in self.map_index() if row['id'] in maps}
         downloaded = {row['id'] for row in self.local_maps(current.values()) if row['state'] == 'Downloaded'}
         result = {'installed': [], 'skipped': [], 'rejected': []}
+        deferred = []
         for name, fingerprint in maps.items():
             self._check_cancelled()
             item = current.get(name)
-            if item is None:
-                result['rejected'].append(f'{name}: This server does not list the map.')
+            if item is None or item['contentHash'] != fingerprint:
+                label = item['label'] if item else name
+                try:
+                    restored = self._restore_archive_map(archive, name, fingerprint)
+                except (CommunityError, OSError, ValueError) as exc:
+                    self._check_cancelled()
+                    result['rejected'].append(f'{label}: {exc}')
+                else:
+                    if restored is None:
+                        deferred.append((name, item))
+                    elif restored:
+                        result.setdefault('restored', []).append(label)
+                    else:
+                        result['skipped'].append(label)
             elif name in downloaded:
                 result['skipped'].append(item['label'])
-            elif item['contentHash'] != fingerprint:
-                result['rejected'].append(f"{item['label']}: The ZIP has a different version from this server.")
             else:
                 try:
                     self.sync_map(name, fingerprint, item['manifestHash'], archive=archive)
@@ -957,10 +968,161 @@ class MapSync:
                     result['rejected'].append(f"{item['label']}: {exc}")
                 else:
                     result['installed'].append(item['label'])
+        if deferred:
+            self._preload_archive_maps(archive, deferred, result)
         return result
 
+    def _restore_archive_map(self, archive, name, fingerprint):
+        """Use only cooked hashes from a previously verified session, never ZIP metadata."""
+        package = None
+        seen = set()
+        for path in self._receipt_paths(name):
+            self._check_cancelled()
+            key = None if path.name == f'map-{name}.json' else path.stem[-64:]
+            receipt = self._receipt(name, key)
+            if not receipt or receipt['revision'] in seen:
+                continue
+            revision = receipt['revision']
+            seen.add(revision)
+            try:
+                if package is None:
+                    package = json.loads((self.package / 'package-manifest.json').read_bytes())
+                _, (rows, sources, catalog, _) = self._cached_session(revision, package)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                continue
+            if catalog != {name: fingerprint}:
+                continue
+            # Historical content may seed the shared cache, but only a host can
+            # select a map version. Leave both current and versioned receipts alone.
+            cooked = [row for key, row in rows.items() if sources[key] is None and COOKED_PATH.fullmatch(key)]
+            if not cooked:
+                return False
+            return self._cache_archive_cooked_map(archive, cooked, restore=(revision, name, receipt['manifestHash']))
+        return None
+
+    def _store_map_document(self, base, key, *, expected_hash=None):
+        self._check_cancelled()
+        request = urllib.request.Request(base + key, headers={'User-Agent': STORE_AGENT})
+        with self.store_open(request, timeout=STORE_TIMEOUT) as response:
+            if response.status != 200:
+                raise ValueError('The Store map catalog is unavailable.')
+            raw = bounded_read(response)
+        if expected_hash is not None and sha256_bytes(raw) != expected_hash:
+            raise ValueError('The released Store map manifest failed verification.')
+        return json.loads(raw)
+
+    def _content_release(self):
+        """Use the running Starter's release for both map and sound pack compatibility."""
+        from release_contract import RELEASE_FILE, read_release_file
+
+        try:
+            release = read_release_file((self.package / RELEASE_FILE).read_bytes())
+        except (OSError, ValueError):
+            return 'stable', None
+        return release['channel'], release['version']
+
+    def _preload_archive_maps(self, archive, deferred, result):
+        from release_channel import content_index
+        from release_contract import version_key
+
+        with self.store_lock:
+            store = self.pack_store
+        released = {}
+        if store is not None:
+            url, prefix = store
+            base = url + '/' + (prefix + '/' if prefix else '')
+            release_channel, version = self._content_release()
+            index_key = content_index(release_channel)
+            channel = 'test' if release_channel == 'test' else 'production'
+            client_version = version_key(version) if version is not None else None
+            try:
+                index = self._store_map_document(base, index_key)
+                if (not isinstance(index, dict) or type(index.get('format')) is not int
+                        or index['format'] != 1 or index.get('channel') != channel
+                        or not isinstance(index.get('items'), list) or len(index['items']) > 1024):
+                    raise ValueError('Invalid Store release catalog.')
+                wanted = {name.casefold() for name, _ in deferred}
+                for row in index['items']:
+                    if (isinstance(row, dict) and row.get('kind') == 'map'
+                            and isinstance(row.get('id'), str) and row['id'].casefold() in wanted):
+                        identity = row['id'].casefold()
+                        if identity in released:
+                            raise ValueError('Duplicate map in the Store release catalog.')
+                        released[identity] = row
+            except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                self._check_cancelled()
+                released.clear()
+        for name, host in deferred:
+            label = host['label'] if host is not None else name
+            row = released.get(name.casefold())
+            version = row.get('version') if row else None
+            key = f'maps/{name}/{version}.json'
+            if (row is None or row['id'] != name or row.get('released') is not True
+                    or not isinstance(version, str) or not STORE_MAP_VERSION.fullmatch(version)
+                    or not valid_sha(row.get('manifestSha256'))
+                    or row.get('manifest') not in (key, (prefix + '/' if prefix else '') + key)):
+                result['rejected'].append(f'{label}: No matching released Store version was available.')
+                continue
+            try:
+                minimum = row['minClientVersion']
+                if minimum is not None and (client_version is None or client_version < version_key(minimum)):
+                    raise ValueError('This Store map needs a newer Starter.')
+                manifest = self._store_map_document(base, key, expected_hash=row['manifestSha256'])
+                if (not isinstance(manifest, dict) or type(manifest.get('format')) is not int
+                        or manifest['format'] != 1 or manifest.get('kind') != 'map'
+                        or manifest.get('id') != name or manifest.get('version') != version
+                        or not isinstance(manifest.get('files'), list)):
+                    raise ValueError('Invalid released Store map manifest.')
+                # The Store can verify cooked blobs in advance. Only the session
+                # manifest can supply map configuration, Lua, and launch authority.
+                cooked = [file for file in manifest['files'] if isinstance(file, dict)
+                          and isinstance(file.get('path'), str) and COOKED_PATH.fullmatch(file['path'])]
+                cached = self._cache_archive_cooked_map(archive, cooked_rows(cooked).values())
+            except (OSError, ValueError, KeyError, RecursionError, http.client.HTTPException, CommunityError) as exc:
+                self._check_cancelled()
+                result['rejected'].append(f'{label}: {exc}')
+            else:
+                if cached:
+                    result.setdefault('preloaded', []).append(f'{label} {version}')
+                else:
+                    result['skipped'].append(f'{label} {version}')
+
+    def _cache_archive_cooked_map(self, archive, rows, *, restore=None):
+        with self.lock, self._workspace_cache_lock():
+            pending = {}
+            for row in rows:
+                self._check_cancelled()
+                sha = row['sha256']
+                path = self.session_path(sha + '.asset')
+                if not path.is_file() or path.stat().st_size != row['bytes'] or digest(path) != sha:
+                    pending[sha] = (row, path)
+            if not pending:
+                return False
+            folder = self.session_path('store-downloads.sqlite3').parent
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                self._fetch_pending(list(pending.values()), archive, self._check_cancelled,
+                                    session=True, optional_path=None, folder=folder, archive_only=True)
+                for sha, (_, path) in pending.items():
+                    self._record_store_asset(path, sha)
+                if restore:
+                    self._touch_store_revision(*restore, {row['sha256'] for row in rows})
+                    self.local_version += 1
+                return True
+            finally:
+                self.progress = None
+
+    def _sound_pack_sync(self, store):
+        from sound_packs import INDEX_CHANNELS, SoundPackCache, SoundPackSync
+
+        channel, version = self._content_release()
+        cache = SoundPackCache(self.workspace, INDEX_CHANNELS[channel])
+        return SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
+                             cancelled=self.cancelled, client_version=version,
+                             disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
+
     def _import_archive_packs(self, archive, packs, result):
-        from sound_packs import SoundPackCache, SoundPackError, SoundPackSync, index_channel
+        from sound_packs import SoundPackError
 
         try:
             with self.lock, self._workspace_cache_lock():
@@ -968,9 +1130,7 @@ class MapSync:
                     store = self.pack_store
                 if store is None:
                     raise SoundPackError('This server does not advertise a content store.')
-                cache = SoundPackCache(self.workspace, index_channel(self.package))
-                sync = SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
-                                     cancelled=self.cancelled, disk_reserve=DISK_RESERVE_BYTES)
+                sync = self._sound_pack_sync(store)
                 sync.import_archive(packs, partial(self._import_archive_asset, archive), result)
         except (SoundPackError, OSError, http.client.HTTPException) as exc:
             self._check_cancelled()
@@ -1045,7 +1205,7 @@ class MapSync:
         if row is None or store is None:
             return None
         try:
-            from sound_packs import SoundPackCache, SoundPackSync, index_channel, requested_set
+            from sound_packs import requested_set
             path = self.session_path(row['sha256'] + '.asset') if sources[name] is None else self.package / sources[name]
             with path.open('rb') as stream:
                 raw = stream.read(row['bytes'] + 1)
@@ -1055,11 +1215,7 @@ class MapSync:
             if sound_set is None:
                 return None
             self.status = f'Checking {sound_set} sound packs…'
-            cache = SoundPackCache(self.workspace, index_channel(self.package))
-            sync = SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
-                                 cancelled=self.cancelled,
-                                 disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
-            return sync.sync(sound_set)
+            return self._sound_pack_sync(store).sync(sound_set)
         except Exception as exc:  # noqa: BLE001 - a pack failure only means retail T3 sounds
             print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
             return None

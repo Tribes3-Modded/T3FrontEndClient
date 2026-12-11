@@ -178,7 +178,88 @@ class StarterSide(unittest.TestCase):
         self.assertEqual((done.returncode, done.stderr), (0, ''))
 
 
+class Picture(unittest.TestCase):
+    def inside(self, box, part):
+        left, top, width, height = box[part]
+        self.assertTrue(0 <= left and 0 <= top and width > 0 and height > 0, part)
+        self.assertLessEqual(left + width, box['window'][2], part)
+        self.assertLessEqual(top + height, box['window'][3], part)
+
+    def test_the_layout_follows_the_mockup_at_every_display_scale(self):
+        for scale, screen, width in ((1.0, (1920, 1080), 720), (1.5, (2560, 1440), 1080), (2.0, (3840, 2160), 1440),
+                                     (2.0, (1280, 720), 768), (1.0, (3440, 1440), 720)):
+            box = starting_popup.layout(scale, screen)
+            left, top, wide, high = box['window']
+            self.assertEqual((wide, high), (width, width * 9 // 16), (scale, screen))
+            self.assertEqual((left, top), ((screen[0] - wide) // 2, (screen[1] - high) // 2))  # centred
+            for part in ('art', 'band', 'words', 'bar', 'version'):
+                self.inside(box, part)
+            art, band, words, bar, version = (box[part] for part in ('art', 'band', 'words', 'bar', 'version'))
+            self.assertEqual((art[0], art[1], art[2], band[1], band[1] + band[3]), (0, 0, wide, art[3], high))
+            self.assertAlmostEqual(art[3] / high, 836 / 1008, delta=.01)  # the picture keeps its shape
+            self.assertAlmostEqual(art[2] / art[3], 1792 / 836, delta=.02)
+            self.assertLessEqual(words[1] + words[3], bar[1])  # the words, then the bar, then the version
+            self.assertLessEqual(bar[1] + bar[3], version[1])
+            self.assertAlmostEqual(bar[0] + bar[2] / 2, wide / 2, delta=1)  # the bar is centred, half as wide
+            self.assertAlmostEqual(bar[2] / wide, .49, delta=.01)
+            self.assertLess(wide - (version[0] + version[2]), wide * .03)  # the version ends at the right edge
+            self.assertGreaterEqual(box['words_size'], 12)
+            self.assertLessEqual(box['words_size'], words[3])
+            self.assertLessEqual(box['version_size'], version[3])
+
+    def test_the_version_is_the_releases_own_and_absent_for_anything_else(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(starting_popup.release_version(folder), '')  # a source checkout
+            for raw, version in ((b'{"format": 1, "channel": "stable", "version": "2026.12.11.012", "client": "x"}',
+                                  '2026.12.11.012'),
+                                 (b'{"version": "2026.12.11.012<b>"}', ''), (b'{"version": 20261211012}', ''),
+                                 (b'{"version": "' + b'9' * 40 + b'"}', ''), (b'["2026.12.11.012"]', ''),
+                                 (b'not json', ''), (b'', '')):
+                (Path(folder) / 'RELEASE.json').write_bytes(raw)
+                self.assertEqual(starting_popup.release_version(folder), version, raw)
+
+    def test_a_picture_that_cannot_be_drawn_leaves_the_plain_window(self):
+        class Broken:
+            def _window_calls(self):
+                return 'user'
+
+            def picture_window(self, user):
+                raise OSError('no picture')
+
+            def plain_window(self, user):
+                return ('plain', user)
+
+        self.assertEqual(starting_popup.Desktop.create_window(Broken()), ('plain', 'user'))
+
+        class Drawn(Broken):
+            def picture_window(self, user):
+                return ('picture', user)
+
+            def plain_window(self, user):
+                raise AssertionError('the picture window was made')
+
+        self.assertEqual(starting_popup.Desktop.create_window(Drawn()), ('picture', 'user'))
+
+    def test_the_window_is_drawn_at_the_displays_own_scale_and_stays_one_that_cannot_be_activated(self):
+        source = (ROOT / 'starting_popup.py').read_text(encoding='utf-8')
+        main = source[source.index('def main(argv):'):]
+        self.assertLess(main.index('SetProcessDPIAware()'), main.index('run(int(argv[1])'))
+        self.assertEqual(source.count('0x08000000 | 0x80 | 0x8, '), 2)  # both windows: no activation, tool, on top
+        self.assertEqual(source.count('ShowWindow(frame, 4)'), 2)  # both shown without activation
+        self.assertNotIn('WNDPROC', source)  # Windows' own controls draw it; no window procedure in Python
+
+
 class Shipped(unittest.TestCase):
+    def test_every_windows_release_carries_the_picture_the_window_shows(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        from build_client_release import RELEASE_FILES
+        self.assertEqual(RELEASE_FILES[starting_popup.ART], starting_popup.ART)
+        picture = (ROOT / starting_popup.ART).read_bytes()
+        self.assertEqual(picture[:3], b'\xff\xd8\xff')  # a JPEG, which Windows reads without help
+        self.assertLess(len(picture), 400_000)
+
     def test_every_windows_release_carries_it_and_the_starter_uses_it_guarded(self):
         sys.path.insert(0, str(ROOT / 'tools'))
         from build_client_release import RELEASE_FILES
@@ -198,6 +279,30 @@ class OnWindows(unittest.TestCase):
         self.assertFalse(desktop.told_to_close())
         self.assertEqual(desktop.program(os.getpid()), Path(sys.executable).name.casefold())
         self.assertIsInstance(desktop.windows(), list)
+
+    def test_windows_draws_the_picture_the_words_and_the_version_into_one_bitmap(self):
+        import ctypes
+        from ctypes import wintypes
+
+        class Bitmap(ctypes.Structure):
+            _fields_ = (('type', ctypes.c_long), ('width', ctypes.c_long), ('height', ctypes.c_long),
+                        ('row', ctypes.c_long), ('planes', wintypes.WORD), ('bits', wintypes.WORD),
+                        ('data', ctypes.c_void_p))
+
+        gdi = ctypes.WinDLL('gdi32')
+        gdi.GetObjectW.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p)
+        gdi.DeleteObject.argtypes = (wintypes.HANDLE,)
+        desktop = starting_popup.Desktop(os.getpid())
+        box = starting_popup.layout(1.5, (2560, 1440))
+        handle = desktop.picture(box, str(ROOT / starting_popup.ART), '2026.12.11.012')
+        try:
+            found = Bitmap()
+            self.assertTrue(gdi.GetObjectW(handle, ctypes.sizeof(found), ctypes.byref(found)))
+            self.assertEqual((found.width, found.height), box['window'][2:])
+        finally:
+            gdi.DeleteObject(handle)
+        with self.assertRaises(OSError):
+            desktop.picture(box, str(ROOT / 'branding' / 'no-such-picture.jpg'), '')
 
 
 if __name__ == '__main__':

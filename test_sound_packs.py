@@ -12,6 +12,7 @@ import urllib.error
 from zipfile import ZipFile
 
 import sound_packs
+from release_contract import RELEASE_FILE, release_file
 from sound_packs import (SoundPackCache, SoundPackError, SoundPackSync, index_channel, requested_set, select_items,
                          stage_rows)
 
@@ -171,6 +172,22 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(len(self.store.file_requests()), 1)
         self.assertEqual(self.cache.receipt('T2-ENV')[0]['version'], '2026.12.02.001')
 
+    def test_older_zip_cannot_replace_a_newer_pack_with_a_missing_file(self):
+        self.sync()
+        newer = '2026.12.02.001'
+        _, rows = self.store.pack('T2-ENV', newer, extra=b'-new')
+        self.sync()
+        selected = self.cache.selection('T2-ENV')
+        changed = next(row for row in rows if row['path'].endswith('SW_one.uasset'))
+        self.cache.file(changed['sha256']).unlink()
+        self.store.pack('T2-ENV')  # the channel rolled back, and the older pack remains cached
+        sync = SoundPackSync(STORE, self.cache, opener=self.store.open)
+        result = {'installed': [], 'skipped': [], 'rejected': []}
+        sync.import_archive({'T2-ENV': VERSION}, self.fail, result)
+        self.assertEqual(self.cache.selection('T2-ENV'), selected)
+        self.assertEqual(result['installed'], [])
+        self.assertIn(newer, result['rejected'][0])
+
     def test_combined_zip_uses_only_released_pack_hashes_and_preserves_the_previous_selection(self):
         from map_sync import MapSync
         from map_sync_contract import MAP_ARCHIVE_ASSETS
@@ -178,7 +195,9 @@ class SyncTest(unittest.TestCase):
         self.sync()
         previous = self.cache.selection('T2-ENV')
         new_version = '2026.12.02.001'
-        _, env = self.store.pack('T2-ENV', new_version, extra=b'-new')
+        item, env = self.store.pack('T2-ENV', new_version, extra=b'-new')
+        item['minClientVersion'] = VERSION
+        (self.workspace / RELEASE_FILE).write_bytes(release_file('test', VERSION))
         _, mus = self.store.pack('T2-MUS', new_version, extra=b'-music')
         newer_file = next(row for row in env if row['path'].endswith('SW_one.uasset'))
         zip_path = self.workspace / 'combined.zip'
@@ -198,8 +217,7 @@ class SyncTest(unittest.TestCase):
                     archive.writestr(f'{MAP_ARCHIVE_ASSETS}{name}.asset',
                                      b'X' * len(raw) if tamper and row == newer_file else raw)
 
-        with (patch('sound_packs.index_channel', return_value='test'),
-              patch.object(sync, 'map_index', return_value=index),
+        with (patch.object(sync, 'map_index', return_value=index),
               patch.object(sync, 'local_maps', return_value=[dict(index[0], state='Downloaded')])):
             self.store.requests.clear()
             write_zip(tamper=True)
@@ -218,6 +236,10 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(self.cache.file(newer_file['sha256']).read_bytes(), b'one-new')
             self.assertEqual(self.cache.receipt('T2-ENV')[0]['version'], new_version)
             self.assertIsNotNone(self.cache.verified('T2-ENV', previous['manifestSha256']))
+            self.cache.file(newer_file['sha256']).write_bytes(b'X' * newer_file['bytes'])
+            repaired = sync.import_map_archive(zip_path)
+            self.assertEqual(repaired['installed'], [f'T2-ENV {new_version}'])
+            self.assertIsNotNone(self.cache.installed('T2-ENV', full=True))
             self.assertFalse(self.store.file_requests())
             self.assertFalse(list(self.cache.root.glob('.zip-import-*')))
 
@@ -354,6 +376,8 @@ class MapSyncFallbackTest(unittest.TestCase):
         self.workspace = root / 'workspace'
         self.workspace.mkdir()
         self.sync = MapSync(None, root / 'package', self.workspace)
+        self.sync.package.mkdir()
+        (self.sync.package / RELEASE_FILE).write_bytes(release_file('test', VERSION))
         self.sync.pack_store = STORE
         self.store = FakeStore()
         self.store.pack('T2-ENV')
@@ -371,7 +395,7 @@ class MapSyncFallbackTest(unittest.TestCase):
 
     def run_sync(self):
         output = io.StringIO()
-        with redirect_stdout(output), patch('release_channel.current', return_value='test'):
+        with redirect_stdout(output):
             result = self.sync.sync_sound_packs('DraftT2047', self.rows, self.sources)
         return result, output.getvalue()
 
@@ -380,6 +404,14 @@ class MapSyncFallbackTest(unittest.TestCase):
         self.assertEqual(result, {'T2-ENV': VERSION, 'T2-MUS': VERSION})
         self.assertIn('SOUND_PACK_INSTALLED|id=T2-ENV', output)
         self.assertIsNotNone(SoundPackCache(self.workspace, 'test').installed('T2-ENV', full=True))
+
+    def test_store_sync_respects_the_running_starter_version(self):
+        env, _ = self.store.pack('T2-ENV')
+        music, _ = self.store.pack('T2-MUS')
+        env['minClientVersion'] = VERSION
+        music['minClientVersion'] = '2026.12.02.001'
+        self.assertEqual(self.run_sync()[0], {'T2-ENV': VERSION})
+        self.assertNotIn(music['manifest'], self.store.requests)
 
     def test_sound_packs_inherit_the_map_store_opener(self):
         self.sync.store_open = self.store.open
