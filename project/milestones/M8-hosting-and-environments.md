@@ -24,7 +24,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #89 Keep signed Starter releases on the verified per-map sync path
 - [ ] #123 Starter: environment-aware installs (development, test, production) with separate feeds and servers
 - [ ] #154 Client setting to switch between Stable and Beta (production or test servers, releases and content index)
-- [ ] #195 Choose a local server list from Beta Starter Settings
+- [x] #195 Choose a local server list from Beta Starter Settings
 - [ ] #151 Full Starter release built to the release contract (test-v tag, starter-install.json, no bundled maps, v3 icons)
 - [ ] #170 Starter version label too long for the sidebar: the end is cut off
 - [ ] #172 Release switch downloads every file and shows no progress
@@ -122,3 +122,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-09: Refs #153. Exercise the real scoreboard label helper in the startup audio fixture with no label configured. The five startup audio cases and focused scoreboard and boundary checks pass; the in-game visual check remains pending.
 - 2026-12-09: Dec 9: #345 on dev/aoakeley: the signed launcher was 99 bytes under the 1 MiB signed-file limit. Its artwork now rides in startup_paths.LAUNCHER_ART and startup_timing.LAUNCHER_ICON_DEFLATE, two allowlisted modules that rarely change, so every installed Starter accepts the update. Launcher 1,048,477 -> 253,620 bytes; a launcher-only update downloads about 254 KB instead of about 1 MiB once the carriers are installed. The build warns at 90% of the limit and names the file. Unit tests only; not yet tried through a real Starter update.
 - 2026-12-10: #195 adds an explicit Beta server-list choice in Windows and Linux Starter Settings. Startup and Play use the validated local test entries while selected and label the active source. Stable and Beta's default use the published directory, with separate caches and the bundled fallback. Old hand-edited profile files require explicit selection.
+- 2026-12-10: #195 reached Starter test in PR #378 at 65f68d0. The checked merge tree, Windows checks and Ubuntu tests covered choosing, resetting and showing a Beta directory and keeping a separate published Stable list. The next Dev release is tracked separately.
