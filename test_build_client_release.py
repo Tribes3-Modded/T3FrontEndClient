@@ -69,6 +69,29 @@ class BuildClientRelease(unittest.TestCase):
         return bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                          self.top / output, self.group, now=1796000000, launcher=lambda *a: b'MZ launcher', **options)
 
+    def test_retail_window_build_includes_the_verified_widgets_without_its_map(self):
+        from phoenix_retail_package import LINEUP, WIDGET, WIDGET_FILES
+
+        cook = self.top / 'retail.zip'
+        files = {name: b'cooked widget' for name in WIDGET_FILES} | {LINEUP: b'return {}'}
+        package = {'format': 1, 'engine': '5.3.2', 'widget': WIDGET, 'menuMap': 'AirArena',
+                   'files': [{'path': name, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+                             for name, raw in files.items()]}
+        with zipfile.ZipFile(cook, 'w') as archive:
+            archive.writestr('package.json', json.dumps(package))
+            for name, raw in files.items():
+                archive.writestr(name, raw)
+        pin = hashlib.sha256(cook.read_bytes()).hexdigest()
+        self.build(retail_menu=(cook, pin))
+        client = self.top / 'out/client'
+        for name in bcr.RETAIL_MENU_SOURCE:
+            self.assertTrue((client / name).is_file(), name)
+        self.assertEqual(json.loads((client / 'RetailMenu/package.json').read_bytes()), package)
+        self.assertFalse((client / 'Menu').exists())
+        self.assertEqual(list((client / 'RetailMenu').rglob('*.umap')), [])
+        with self.assertRaisesRegex(bcr.ReleaseError, 'build pin'):
+            self.build(output='bad-pin', retail_menu=(cook, '0' * 64))
+
     def test_local_play_bundle_is_in_the_archive_and_signed_install_inventory(self):
         self.base.write_bytes(base_zip({'python/python.exe': b'python', 'local-host/operator/old.py': b'# stale'}))
         self.sha = bcr.file_sha256(self.base)

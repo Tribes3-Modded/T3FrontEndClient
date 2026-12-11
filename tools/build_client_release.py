@@ -46,6 +46,7 @@ import community_maps  # noqa: E402
 from release_contract import (CHANNELS, RELEASE_FILE, map_runtime_payload, parse_tag, read_release_file, release_file,
                               release_tag, version_key)  # noqa: E402
 from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
+from phoenix_retail_package import read_archive as read_retail_menu  # noqa: E402
 from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
 from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
@@ -60,8 +61,10 @@ ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Windows.zip', 'test': 'Phoenix-Risi
 LAUNCHER = 'Phoenix Rising.exe'
 STORE_ID = 'windows-starter'
 FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
-EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/', 'local-host/')
-MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py'}
+EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/', 'retailmenu/', 'local-host/')
+RETAIL_MENU_SOURCE = {'phoenix_retail_start.py', 'phoenix_retail_package.py', 'branding/phoenix-emblem.png',
+                      *(f'lua/phoenix_retail_{name}.lua' for name in ('menu', 'scenes', 'showcase', 'scene_art'))}
+MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py', *RETAIL_MENU_SOURCE}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
 # Immutable cooked menu input for the Windows Dev Starter.
 DEV_UNREAL_MENU_SHA256 = '5c892010268a145cb9726b187b578caef8f87bc823ae10e9b3755caa5ab36577'
@@ -359,7 +362,7 @@ def server_group_list(repo, sha, channel, *, branch_check=True):
 
 
 def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group, *, unreal_menu=None, local_host=None,
-            dropped_from_base=0):
+            retail_menu=None, dropped_from_base=0):
     """{Client Files path: bytes} for the release, and a report of where each file came from."""
     tag = release_tag(channel, version)
     files = {name: raw for name, raw in base_client.items() if include_base_client_file(name)}
@@ -396,6 +399,18 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
             archive, menu_sha = unreal_menu
             menu = read_unreal_menu(archive, menu_sha)
         files.update(menu)
+    retail_menu_sha = None
+    if retail_menu is not None:
+        if channel != 'test':
+            raise ReleaseError('The retail Phoenix menu is enabled only for Windows test releases.')
+        archive, retail_menu_sha = retail_menu
+        try:
+            files.update(read_retail_menu(archive, retail_menu_sha))
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+            raise ReleaseError(f'Invalid retail Phoenix menu package: {exc}') from exc
+        for name in RETAIL_MENU_SOURCE:
+            files[name] = (ROOT / name).read_bytes()
+    if unreal_menu is not None or retail_menu is not None:
         files['phoenix_unreal_start.py'] = (ROOT / 'phoenix_unreal_start.py').read_bytes()
         files['phoenix_menu_panels.py'] = (ROOT / 'phoenix_menu_panels.py').read_bytes()
         files['native_resource_gate.py'] = (ROOT / 'native_resource_gate.py').read_bytes()
@@ -410,6 +425,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
                                              **({'unreal_menu_archive_sha256': menu_sha} if menu_sha else {}),
                                              **({'unreal_menu_from_release': menu_source} if menu_source else {}),
                                              **({'unreal_menu_release_asset': menu_asset} if menu_asset else {}),
+                                             **({'retail_menu_archive_sha256': retail_menu_sha} if retail_menu_sha else {}),
                                              **({'local_play': {'backend_commit': local_host.backend_commit,
                                                                 'bundle_sha256': local_host.sha256}}
                                                 if local_host is not None else {}),
@@ -456,7 +472,7 @@ def write_zip(path, members):
 
 
 def build(base, base_sha, channel, version, source_sha, store, output, server_group, *, now=None, launcher=None,
-          unreal_menu=None, local_host=None):
+          unreal_menu=None, local_host=None, retail_menu=None):
     """server_group: (list bytes, T3ServerGroup commit) from server_group_list.
     launcher: a function returning the icon launcher EXE (compile_launcher), or None to ship without it.
     An unsigned new EXE trips antivirus on players' PCs, so releases leave it out until it can be signed."""
@@ -469,7 +485,8 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
         raise FileExistsError(f'Release output already exists: {output}')
     top, client, dropped = read_base(base, base_sha)
     files, report = compose(top, client, channel, version, source_sha, base_sha, server_group,
-                            unreal_menu=unreal_menu, local_host=local_host, dropped_from_base=dropped)
+                            unreal_menu=unreal_menu, local_host=local_host, retail_menu=retail_menu,
+                            dropped_from_base=dropped)
     output.mkdir(parents=True, exist_ok=False)
     tree = output / 'client'
     for name, raw in files.items():
@@ -524,6 +541,8 @@ def main(argv=None):
     parser.add_argument('--unreal-menu-from-release', default=os.environ.get('PHOENIX_STARTER_UNREAL_FROM_RELEASE'),
                         help='reuse the unchanged cooked menu of this earlier test release (e.g. test-v2026.12.06.007); '
                              'its provenance must record the pinned menu archive')
+    parser.add_argument('--retail-menu-archive', type=Path, default=os.environ.get('PHOENIX_STARTER_RETAIL_ARCHIVE'))
+    parser.add_argument('--retail-menu-sha256', default=os.environ.get('PHOENIX_STARTER_RETAIL_SHA256'))
     parser.add_argument('--local-host-bundle', type=Path, help='Windows Local Play bundle built by the release publisher')
     parser.add_argument('--local-host-sha256', help='SHA-256 of that exact bundle')
     parser.add_argument('--local-host-source-sha', help='the backend commit used to build the bundle')
@@ -540,18 +559,23 @@ def main(argv=None):
         parser.error('Give either the Unreal playtest ZIP or an earlier release to reuse the menu from, not both.')
     if (args.unreal_menu_archive or args.unreal_menu_from_release) and args.channel != 'test':
         parser.error('The Unreal playtest ZIP can only be included in a Windows test release.')
+    if bool(args.retail_menu_archive) != bool(args.retail_menu_sha256):
+        parser.error('Supply both the retail Phoenix menu ZIP and its SHA-256.')
+    if args.retail_menu_archive and args.channel != 'test':
+        parser.error('The retail Phoenix menu ZIP requires a Windows test release.')
+    retail_menu = (args.retail_menu_archive, args.retail_menu_sha256.lower()) if args.retail_menu_archive else None
     if args.unreal_menu_from_release:
         unreal_menu = MenuRelease(args.unreal_menu_from_release)
     elif args.unreal_menu_archive:
         unreal_menu = (args.unreal_menu_archive, args.unreal_menu_sha256.lower())
-    elif args.channel == 'test':
+    elif args.channel == 'test' and retail_menu is None:
         unreal_menu = PublishedMenuArchive(DEV_UNREAL_MENU_TAG, DEV_UNREAL_MENU_ASSET)
     else:
         unreal_menu = None
     group = (server_group_list(args.server_group_repo, args.server_group_sha, args.channel), args.server_group_sha)
     report = build(args.base, args.base_sha256, args.channel, args.version, args.source_sha, args.store, args.output,
                    group, launcher=compile_launcher if args.launcher_exe else None, unreal_menu=unreal_menu,
-                   local_host=local_host)
+                   local_host=local_host, retail_menu=retail_menu)
     print(json.dumps(report, indent=1))
 
 

@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from phoenix_menu_panels import (COOKED_ARMOR_INDEX, PAGES, PanelWindow,
                                  packaged_armor_suits, panel_rectangle, requested_page)
+from phoenix_retail_start import RetailSession
 from phoenix_unreal_start import (HANDOFF, MENU_EXECUTABLE, MENU_PAK,
                                   RECONNECT_SERVER_ENV, close_starter_after_menu, handoff_page)
 from release_contract import release_file
@@ -60,6 +61,36 @@ class UnrealStarter(unittest.TestCase):
         with patch.dict(os.environ, {RECONNECT_SERVER_ENV: self.server_id}):
             self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
             self.assertEqual(os.environ[RECONNECT_SERVER_ENV], self.server_id)
+
+    def test_packaged_retail_home_takes_the_windows_test_entry_point(self):
+        manifest = self.root / 'RetailMenu/package.json'
+        manifest.parent.mkdir()
+        manifest.touch()
+        (self.root / MENU_EXECUTABLE).unlink()
+        with patch('phoenix_retail_start.start', return_value=True) as start:
+            self.assertTrue(close_starter_after_menu(self.root, host=self.host_menu))
+            start.assert_called_once_with(self.root, self.host_menu)
+        self.assertNotIn(RECONNECT_SERVER_ENV, os.environ)
+
+    def test_retail_travel_releases_exchange_files_after_return(self):
+        exchange = self.root / 'exchange'
+        exchange.mkdir()
+        session = RetailSession(self.root, self.root, exchange, 'owned command')
+        match_id = 'a' * 32
+        session.artifacts = self.root / match_id
+
+        def return_home(_):
+            self.assertEqual((exchange / 'match-request.txt').read_text(),
+                             f'{match_id}|127.0.0.1:19003|0\n')
+            self.assertEqual((exchange / f'match-{match_id}.lua').read_text(), 'match runtime')
+            (exchange / f'match-{match_id}.txt').write_text('RETURNED\n')
+            return False
+
+        with patch.object(session.stopped, 'wait', side_effect=return_home):
+            self.assertEqual(session.travel('127.0.0.1:19003', 'match runtime', self.root), 'finished')
+        self.assertEqual(list(exchange.iterdir()), [])
+        with self.assertRaisesRegex(ValueError, 'loopback admission proxy'):
+            session.travel('192.0.2.1:19003', '', self.root)
 
     def test_incompatible_or_failed_fullscreen_menu_reports_the_failure(self):
         self.ready = False
