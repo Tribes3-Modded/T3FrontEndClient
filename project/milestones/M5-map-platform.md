@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-10
+- Updated: 2026-12-11
 - Target: not set
 - Repos: client, backend
 
@@ -106,3 +106,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-10: Refs #96. Close the Starter boundary warning source issue after the paired backend reached test through backend #578. On canonical Starter and backend source, the packaging and Lua HUD checks and all 50 backend boundary and flag checks passed. The live boundary match remains tracked by Tribes3-Modded/T3BackEndServer#112.
 - 2026-12-10: Refs #383 and Tribes3-Modded/T3BackEndServer#598. lua/weather.lua and the objectives loader read a second weather entry, weather_drawn: weather the map's own cooked actors draw, under the map's own name for it (no list of kinds). The client sets the indoor boxes on the materials, fades them while the camera is indoors and hides them for Weather Off; it moves nothing. A client from before this never reads the key. test_packaged_map_weather passes with three new tests; not yet tried in a native client (no map carries the entry until the Map Tool writes it).
 - 2026-12-10: Refs #383. On test 994e4d9, keep legacy weather and other map options active if the optional map-authored weather entry is malformed. Carry top-level map weather through converted draft layouts. Both regressions reproduced before the fix. All 29 Windows weather and signed-payload tests and paired source checks passed. Native Ascend match pending.
+- 2026-12-11: dev/aoakeley: inside a styled force field the client also sets the map's own view fade (collection MPC_ViewFade, value ViewFade) when the map has one. A Map Tool map that draws its source game's picture with its own tonemapper material never shows Unreal's camera fade, so the tint is given to that material too. Maps without the collection are unchanged. test_force_field_styles passes with two new tests; not tried in a native match: no map has both a styled field and its own tonemapper yet.
