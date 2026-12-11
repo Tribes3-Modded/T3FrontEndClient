@@ -37,9 +37,15 @@ Lua reads and clears `PendingRequest`. The buttons emit `REFRESH`, `JOIN|id`, `M
 
 ## Windows test release
 
-Build the UE 5.3.2 widget ZIP as above and supply the matching generated
-`local-armor-lineup.lua` used for the retail showcase. Create the build input
-and pin its SHA-256 before running the normal test release build.
+The normal Windows test release build downloads the reviewed Air Arena menu
+from the release's HTTPS content store at `files/<sha256>`. The builder pins
+the size and SHA-256, verifies the widget and lineup inside the ZIP, and
+records the archive SHA-256 in `SOURCE-INFO.json`. A missing or mismatched
+archive stops the build.
+
+To review a different cook locally, build the UE 5.3.2 widget ZIP as above,
+supply the matching generated `local-armor-lineup.lua`, and override the
+default with the resulting archive and its SHA-256:
 
 ```powershell
 python tools/phoenix_menu_authoring/package_retail_menu.py --widget <widget.zip> --lineup <local-armor-lineup.lua> --map DMW_Airarena_TA --output <retail-menu.zip>
@@ -47,7 +53,7 @@ $env:PHOENIX_STARTER_RETAIL_ARCHIVE = (Resolve-Path -LiteralPath '<retail-menu.z
 $env:PHOENIX_STARTER_RETAIL_SHA256 = (Get-FileHash -LiteralPath $env:PHOENIX_STARTER_RETAIL_ARCHIVE -Algorithm SHA256).Hash
 ```
 
-A Windows test release built with these inputs starts an owned retail
+The Windows test Starter with the retail menu starts an owned
 `TribesRivals.exe` process. The Starter downloads the exact menu-map revision
 advertised by GameServer01 through the existing content-store cache. The build
 bundles the cooked widget, armor lineup and Lua together. Keep cooked assets
