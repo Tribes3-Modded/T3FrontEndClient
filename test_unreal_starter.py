@@ -359,3 +359,206 @@ class UnrealStarter(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MenuGameFolder(unittest.TestCase):
+    """The menu runs the one kept game that classic matches use, and keeps only the newest run folders
+    (64 programs and 110 run folders had built up on one PC, #394)."""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.top = Path(temp.name).resolve()
+        self.root, self.source, self.workspace = (self.top / name for name in ('Client Files', 'steam', 'workspace'))
+        for folder in (self.root, self.source):
+            folder.mkdir()
+        self.runs = self.top / 'local/Tribes3DirectStarter/unreal-menu-runs'
+        self.lines = []
+        self.staging, self.counts = 'cache_ntfs|filesystem=NTFS', {'direct_hardlinks': 5000}
+        self.kept_game_fails, self.switches, self.own, self.sessions = False, {}, [], []
+
+    def old_run(self, name, age):
+        folder = self.runs / name
+        (folder / 'native').mkdir(parents=True)
+        (folder / 'Unreal.log').write_text('log')
+        os.utime(folder, (1_700_000_000 - age, 1_700_000_000 - age))
+        return folder
+
+    def test_only_the_newest_run_folders_are_kept(self):
+        from phoenix_retail_start import prune_menu_runs
+        runs = [self.old_run(f'{index:032x}', age=index * 60) for index in range(1, 9)]
+        current = self.old_run('f' * 32, age=10_000)  # the start in progress, whatever its time says
+        notes = self.old_run('notes', age=90_000)
+        (self.runs / ('e' * 32)).write_text('a file with a run folder name')
+        self.assertEqual(prune_menu_runs(self.runs, current, emit=self.lines.append), 4)
+        self.assertEqual(sorted(path.name for path in self.runs.iterdir()),
+                         sorted([*(run.name for run in runs[:4]), 'e' * 32, 'f' * 32, 'notes']))
+        self.assertTrue((notes / 'Unreal.log').is_file())
+        self.assertEqual(self.lines, ['Menu logs: removed 4 old run folder(s); the newest 5 are kept.'])
+        self.assertEqual(prune_menu_runs(self.runs, current, emit=self.lines.append), 0)
+        self.assertEqual(prune_menu_runs(self.top / 'missing', current), 0)
+
+    def test_a_run_folder_that_is_a_link_is_never_followed(self):
+        from phoenix_retail_start import prune_menu_runs
+        outside = self.top / 'outside'
+        outside.mkdir()
+        (outside / 'keep.txt').write_text('not ours')
+        self.runs.mkdir(parents=True)
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(self.runs / ('a' * 32)))  # needs no privilege
+        else:
+            os.symlink(outside, self.runs / ('a' * 32), target_is_directory=True)
+        self.assertEqual(prune_menu_runs(self.runs, self.runs / ('f' * 32), keep=0), 0)
+        self.assertTrue((outside / 'keep.txt').is_file())
+
+    def start_menu(self):
+        from contextlib import contextmanager, nullcontext
+        import phoenix_retail_start
+        from client_support import REL
+
+        started = []
+
+        def stage(*_, stable, emit, objective_copies, **options):
+            self.assertTrue(objective_copies)
+            self.assertNotIn('additive', options)  # the menu's own start stages the whole game
+            if stable is not None and self.kept_game_fails:
+                raise ValueError('TRIBES 3 is still\nrunning from the last session.')
+            run = stable.lobby if stable is not None else self.workspace / f'client-{len(self.own) + 1:012x}'
+            game = stable.game if stable is not None else run / 'game'
+            if stable is None:
+                self.own.append(game)
+            emit(f'Session: {run}')
+            emit('BULK_STAGE|' + self.staging)
+            emit('BULK_STAGE_SUMMARY|' + json.dumps(self.counts))
+            executable = game / REL / 'TribesRivals.exe'
+            executable.parent.mkdir(parents=True, exist_ok=True)
+            executable.write_bytes(b'game')
+
+        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept):
+            self.assertTrue((game / REL / 'TribesRivals.exe').is_file())
+            self.sessions.append(kept)
+            started.append((game / REL / 'TribesRivals.exe', artifact))
+            (game / 'left-by-the-session.txt').write_text('home map')
+            return {'status': 'terminal', 'exit_code': 0}, False
+
+        @contextmanager
+        def profile(**_):
+            yield Mock(directory=Mock(return_value=self.top / 'profile'))
+
+        with (patch.object(os, 'environ', {'LOCALAPPDATA': str(self.top / 'local'), **self.switches}),
+              patch('builtins.print', lambda *line, **_: self.lines.append(' '.join(map(str, line)))),
+              patch.object(phoenix_retail_start, '_start_origin', None),
+              patch.object(phoenix_retail_start, '_load_package', return_value=('home', {})),
+              patch.object(phoenix_retail_start, '_store_map', return_value=({}, [], {}, {}, False, '/Game/Home')),
+              patch.object(phoenix_retail_start, '_stage_home', return_value=self.top / 'exchange'),
+              patch.object(phoenix_retail_start, '_start_game', side_effect=start_game),
+              patch('startup_paths.installation_options', return_value=(None, self.workspace)),
+              patch('client_support.discover_game', return_value=self.source),
+              patch('client_support.verify_game',
+                    return_value=({'files': [{'bytes': 9_000_000_000}, {'bytes': 234_141_681}]}, {}, 'verified')),
+              patch('native_resource_gate.native_resources', return_value=nullcontext()),
+              patch('player_profile.ProfileSession', profile),
+              patch('player_profile.retail_slate_override', return_value=lambda: None),
+              patch('client_preparation.stage', stage)):
+            self.assertTrue(phoenix_retail_start.start(self.root, Mock()))
+        return started[0]
+
+    def test_two_starts_run_the_same_executable_and_nothing_is_removed_when_the_menu_closes(self):
+        left = self.workspace / 'client-0123456789ab/game'  # staged by a Starter from before this change
+        left.mkdir(parents=True)
+        (left / 'big.pak').write_bytes(b'payload')
+        for index in range(1, 8):
+            self.old_run(f'{index:032x}', age=index * 60)
+
+        first, first_run = self.start_menu()
+        self.assertTrue(first.is_file())  # kept after the menu closed
+        from client_preparation import StableGame
+        kept = StableGame(self.root, self.source, self.workspace)
+        self.assertEqual(first.parents[3], kept.game)  # the match slot
+        self.assertEqual(self.sessions[0].game, kept.game)  # a match joined from this menu adds its maps to it
+        self.assertFalse(any(line.startswith(('This drive', 'The Steam library')) for line in self.lines))
+        self.assertFalse(left.exists())
+        self.assertEqual(len(list(self.runs.iterdir())), 5)
+        self.assertIn(first_run, self.runs.iterdir())
+
+        second, second_run = self.start_menu()
+        self.assertEqual(second, first)
+        self.assertNotEqual(second_run, first_run)
+        self.assertEqual(len(list(self.runs.iterdir())), 5)
+        self.assertEqual([path.name for path in self.workspace.iterdir() if path.name.startswith('client-')],
+                         ['client-0123456789ab'])
+        self.assertEqual(sum(line.startswith('START_TIME|game-files-staged|') for line in self.lines), 2)
+
+    def test_the_player_is_told_once_per_start_why_a_real_copy_of_the_game_is_kept(self):
+        from client_preparation import StableGame
+        game = StableGame(self.root, self.source, self.workspace).game
+        self.staging, self.counts = 'private_copy|filesystem=None', {'private_copied_bytes': 9_000_000_000}
+        self.start_menu()
+        self.assertIn(f'This drive cannot link files to the Steam install, so Phoenix Rising keeps one copy of the '
+                      f'game (9.2 GB) at {game}. It is made once and reused.', self.lines)
+        self.lines.clear()
+        cache = str(self.workspace / 'asset-cache')
+        self.staging, self.counts = 'cache_ntfs|filesystem=NTFS', {'cache_hardlinks': 4000, 'cache_root': cache}
+        self.start_menu()
+        self.assertIn(f'The Steam library is on another drive, so Phoenix Rising keeps one copy of the game '
+                      f'(9.2 GB) at {cache}. It is made once and reused.', self.lines)
+
+    def test_no_note_is_made_from_a_staging_summary_that_cannot_be_read(self):
+        from phoenix_retail_start import copy_note
+        self.assertIsNone(copy_note([], self.top, 1))
+        self.assertIsNone(copy_note(['BULK_STAGE|cache_ntfs|filesystem=NTFS', 'BULK_STAGE_SUMMARY|not json'], self.top, 1))
+
+    def test_the_map_download_cache_is_trimmed_before_the_menu_takes_the_game(self):
+        import phoenix_retail_start
+        order = []
+        sync = Mock(session_enabled=True, store=True)
+        sync.map_index.return_value = [{'id': 'home', 'contentHash': 'c' * 64, 'manifestHash': 'd' * 64}]
+        sync.revision_for.return_value = 'e' * 64
+        sync.cleanup_cached_maps.side_effect = lambda: order.append('trimmed')
+        lobby = Mock()
+
+        def overlay(*_):
+            order.append('home map read')
+            return [], {'home': 'c' * 64}, {'home': {}}, False
+
+        for failure in (None, OSError('cache is locked')):
+            with (self.subTest(failure=failure), patch('builtins.print', lambda *line, **_: self.lines.append(line[0])),
+                  patch.dict('sys.modules', {'direct_client': SimpleNamespace(
+                      preferred_group_lobby=lambda _: (lobby, None))}),
+                  patch('map_sync.MapSync', return_value=sync), patch('map_sync.load_overlay', overlay),
+                  patch('verified_file_cache.verify_package', return_value={}),
+                  patch('community_maps.custom_definitions',
+                        return_value={'home': SimpleNamespace(package='/Game/Home')})):
+                order.clear()
+                if failure:
+                    sync.cleanup_cached_maps.side_effect = failure
+                result = phoenix_retail_start._store_map(self.root, self.workspace, 'home')
+                self.assertEqual(result[-1], '/Game/Home')  # the start goes on either way
+                self.assertEqual(order, ['home map read'] if failure else ['home map read', 'trimmed'])
+        self.assertEqual(sync.cleanup_cached_maps.call_count, 2)
+        self.assertEqual(lobby.close.call_count, 2)
+        self.assertEqual(self.lines, ['The map download cache was not trimmed: cache is locked'])
+
+    def test_the_switch_gives_the_menu_a_folder_of_its_own_as_before(self):
+        from client_preparation import StableGame, lock_stable_game
+        self.switches = {'PHOENIX_MENU_OWN_FOLDER': '1'}
+        executable, _ = self.start_menu()
+        self.assertEqual(executable.parents[3], self.own[0])
+        self.assertEqual(self.sessions, [None])  # matches prepare and take the kept game themselves, as before
+        self.assertFalse(self.own[0].exists())  # its own folder goes when the game has
+        self.assertIn('Menu game folder: a folder of its own for this start (PHOENIX_MENU_OWN_FOLDER=1).', self.lines)
+        self.assertFalse(StableGame(self.root, self.source, self.workspace).game.exists())
+        with lock_stable_game(self.root, self.source, self.workspace):
+            pass  # and the kept game was never locked
+
+    def test_a_start_that_cannot_use_the_kept_game_goes_on_in_a_folder_of_its_own_and_says_why(self):
+        from client_preparation import lock_stable_game
+        self.kept_game_fails = True
+        executable, _ = self.start_menu()
+        self.assertEqual(executable.parents[3], self.own[0])
+        self.assertEqual(self.sessions, [None])
+        self.assertIn('Menu game folder: the kept game could not be used, so this start uses a folder of its own: '
+                      'TRIBES 3 is still running from the last session.', self.lines)
+        with lock_stable_game(self.root, self.source, self.workspace):
+            pass  # the kept game's lock was given back for the matches
