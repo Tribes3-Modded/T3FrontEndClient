@@ -101,5 +101,7 @@ def verify_game(source, workspace, force=False):
     return manifest, identities, 'retained hashes with 24-hour file-identity/size/time guards' if reused else 'fresh SHA256'
 
 def running_image(name):
-    result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + name, '/FO', 'CSV', '/NH'], capture_output=True, text=True, check=True)
+    # The Starter runs without a console, so a console program would open a blank window of its own.
+    result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + name, '/FO', 'CSV', '/NH'], capture_output=True, text=True,
+                            check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     return any(row and row[0].lower() == name.lower() for row in csv.reader(io.StringIO(result.stdout)))
