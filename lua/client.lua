@@ -1962,44 +1962,58 @@ local function enabled_flag_markers(env)
         return overlay
     end
 
-    local function ctf_flags(world)
+    local function ctf_flags(world,gs)
+        -- Match BindFlagObjectives. A replaced pickup can still exist in the world.
+        local pickups=gs:GetFlagPickups()
+        if type(pickups)~='table' or #pickups~=2 then return end
         local teams={}
-        for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
-            if valid(flag) and same_object(flag:GetWorld(),world) then
-                local team=flag.r_TeamId
-                if (team~=1 and team~=2) or teams[team] then return end
-                teams[team]=flag
-            end
+        for _,ref in ipairs(pickups) do
+            local flag=ref:get()
+            if not valid(flag) or not same_object(flag:GetWorld(),world) then return end
+            local team=flag.r_TeamId
+            if (team~=1 and team~=2) or teams[team] then return end
+            teams[team]=flag
         end
-        if teams[1] and teams[2] then return teams end
+        return teams
     end
 
-    local function should_bind_objectives(panel,teams)
-        -- The native binder clears the canvas. Leave other marker types alone.
+    local function needs_binding(panel,class,actors)
+        -- Native binders rebuild the canvas. Never clear unrelated widgets.
         local bound={}
-        local needsBinding=false
+        local stale=false
         for index=0,panel:GetChildrenCount()-1 do
             local child=panel:GetChildAt(index)
-            if not is_widget(child,objectiveClass) then return false end
-            local flag=child.CachedActor
-            local team=valid(flag) and flag.r_TeamId or nil
-            if not team or not same_object(flag,teams[team]) or bound[team] then
-                needsBinding=true
+            if not is_widget(child,class) then return false end
+            local actor,team
+            if class==standClass then
+                actor=child.CachedTopFlagStandActor
+                if valid(actor) then team=actor.TeamNum end
+            else
+                actor=child.CachedActor
+                if valid(actor) then team=actor.r_TeamId end
+            end
+            if not team or not same_object(actor,actors[team]) or bound[team] then
+                stale=true
             else
                 bound[team]=true
             end
         end
-        return needsBinding or not (bound[1] and bound[2])
+        return stale or (actors[1] and not bound[1]) or (actors[2] and not bound[2])
     end
 
-    local function has_flag_stand(world)
+    local function flag_stands(world)
+        local teams={}
         for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
-            if valid(stand) and same_object(stand:GetWorld(),world) then return true end
+            if valid(stand) and same_object(stand:GetWorld(),world) then
+                local team=stand.TeamNum
+                if (team~=1 and team~=2) or teams[team] then return end
+                teams[team]=stand
+            end
         end
-        return false
+        if teams[1] or teams[2] then return teams end
     end
 
-    return function(pc,ps,gs)
+    local function refresh(pc,ps,gs)
         if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority()
             or not pc:IsLocalPlayerController() or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
         local world=pc:GetWorld()
@@ -2011,29 +2025,47 @@ local function enabled_flag_markers(env)
         end
         if not valid(overlay) then return end
 
-        local teams=ctf_flags(world)
+        local teams=ctf_flags(world,gs)
         if not teams then return end
         local now=gs:GetServerWorldTimeSeconds()
-        if (not objectiveRetry or now>=objectiveRetry) and should_bind_objectives(overlay.Flags,teams) then
+        if (not objectiveRetry or now>=objectiveRetry) and needs_binding(overlay.Flags,objectiveClass,teams) then
             objectiveRetry=now+3
             overlay:BindFlagObjectives()
             report('FLAG_MARKERS_NATIVE_REBOUND')
         end
         local stands=overlay.FlagStands
-        if valid(stands) and stands:GetChildrenCount()==0 and (not standRetry or now>=standRetry)
-            and has_flag_stand(world) then
-            standRetry=now+3
-            overlay:UpdateFlagStands()
+        if valid(stands) and (not standRetry or now>=standRetry) then
+            local actors=flag_stands(world)
+            standRetry=now+0.5
+            if actors and needs_binding(stands,standClass,actors) then
+                standRetry=now+3
+                overlay:UpdateFlagStands()
+            end
         end
         local nextScaled={}
         size_widgets(overlay.Flags,objectiveClass,nextScaled)
         size_widgets(overlay.FlagStands,standClass,nextScaled)
         scaled=nextScaled
     end
+
+    -- A widget may disappear mid-refresh during travel. Retry without flooding the log.
+    local retryAt,errorReported
+    return function(pc,ps,gs)
+        if retryAt and os.time()<retryAt then return end
+        local ok,why=pcall(refresh,pc,ps,gs)
+        if ok then
+            retryAt=nil
+        else
+            retryAt=os.time()+3
+            if not errorReported then
+                errorReported=true
+                report('OPTIONAL_FLAG_MARKER_ERROR|'..tostring(why):sub(1,500))
+            end
+        end
+    end
 end
 
 local shockLanceVisualFailed
-local markerFailed
 local function update_flag_markers(pc,ps,gs)
  if not markerService then
   local factory=@@SHOW_FLAG_INDICATORS@@ and enabled_flag_markers or assert(loadfile(@@FLAG_MARKERS@@))()
@@ -2676,12 +2708,7 @@ local function observe_markers(pc,ps,gs)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)
- if not @@SHOW_FLAG_INDICATORS@@ then
-  update_flag_markers(pc,ps,gs)
- elseif not markerFailed then
-  local ok,why=pcall(update_flag_markers,pc,ps,gs)
-  if not ok then markerFailed=true;report('OPTIONAL_FLAG_MARKER_ERROR|'..tostring(why):sub(1,500)) end
- end
+ update_flag_markers(pc,ps,gs)
 end
 
 local clientWorld=nil

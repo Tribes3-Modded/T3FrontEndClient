@@ -8,6 +8,7 @@ from lupa.lua54 import LuaRuntime
 SOURCE = Path(__file__).with_name('lua') / 'client.lua'
 FIXTURE = r'''
 local f={flags={},stands={},overlays={},now=0}
+local os={time=function() return f.now end}
 local world,otherWorld={},{}
 local function valid(o) return type(o)=='table' and not o.invalid end
 local function same_object(a,b) return valid(a) and valid(b) and a==b end
@@ -40,14 +41,26 @@ function pc:IsLocalPlayerController() return true end
 local ps={r_TeamId=1}
 local gs=object('game',world)
 function gs:GetServerWorldTimeSeconds() return f.now end
+function gs:GetFlagPickups()
+    local refs={}
+    for _,flag in ipairs(f.pickups or f.flags) do
+        if valid(flag) and flag:GetWorld()==world then
+            refs[#refs+1]={get=function() return flag end}
+        end
+    end
+    return refs
+end
 function f.flag(team,foreign)
     local flag=object('flag',foreign and otherWorld or world)
     flag.r_TeamId=team
     f.flags[#f.flags+1]=flag
     return flag
 end
-function f.stand()
-    f.stands[#f.stands+1]=object('base',world)
+function f.stand(team)
+    local stand=object('base',world)
+    stand.TeamNum=team or 1
+    f.stands[#f.stands+1]=stand
+    return stand
 end
 function f.marker(class,flag)
     local widget=object(class,world)
@@ -70,15 +83,20 @@ function f.overlay(foreignOwner,otherArena)
     function overlay:BindFlagObjectives()
         self.binds=self.binds+1
         self.Flags.items={}
-        for _,flag in ipairs(f.flags) do
-            if valid(flag) and flag:GetWorld()==world then
-                self.Flags.items[#self.Flags.items+1]=f.marker('UI_Game_Overlay_FlagObjective',flag)
-            end
+        for _,ref in ipairs(gs:GetFlagPickups()) do
+            self.Flags.items[#self.Flags.items+1]=f.marker('UI_Game_Overlay_FlagObjective',ref:get())
         end
     end
     function overlay:UpdateFlagStands()
         self.standBinds=self.standBinds+1
-        self.FlagStands.items={f.marker('UI_Game_Overlay_FlagBase')}
+        self.FlagStands.items={}
+        for _,stand in ipairs(f.stands) do
+            if valid(stand) then
+                local widget=f.marker('UI_Game_Overlay_FlagBase')
+                rawset(widget,'CachedTopFlagStandActor',stand)
+                self.FlagStands.items[#self.FlagStands.items+1]=widget
+            end
+        end
     end
     f.overlays[#f.overlays+1]=overlay
     return overlay
@@ -95,7 +113,10 @@ class RetailFlagOverlayTest(unittest.TestCase):
         if scale is not None:
             adapter = adapter.replace('local markerScale=1.0', f'local markerScale={scale}', 1)
         setup = """
-local observe=enabled_flag_markers({valid=valid,report=function()end})
+local errors={}
+local observe=enabled_flag_markers({valid=valid,report=function(line)
+    if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
+end})
 local function tick(now)
     f.now=now
     observe(pc,ps,gs)
@@ -158,6 +179,62 @@ assert(overlay.binds==0)
 duplicate.invalid=true
 tick(3)
 assert(overlay.binds==1)
+return true
+''')
+
+    def test_follows_game_state_when_old_pickup_is_still_in_the_world(self):
+        self.run_lua(r'''
+local a,old=f.flag(1),f.flag(2)
+local overlay=f.overlay()
+tick(1)
+local current=f.flag(2)
+f.pickups={a,current}
+tick(5);tick(9)
+assert(overlay.binds==2 and overlay.Flags.items[2].CachedActor==current)
+assert(overlay.Flags.items[2].scaleWrites==1)
+return true
+''', scale=0.5)
+
+    def test_repairs_partial_and_replaced_home_stands_without_rebinding_healthy_widgets(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local a=f.stand(1)
+local overlay=f.overlay()
+tick(1)
+assert(#overlay.FlagStands.items==1)
+local b=f.stand(2)
+tick(2)
+assert(overlay.standBinds==1)
+tick(4)
+assert(overlay.FlagStands.items[2].CachedTopFlagStandActor==b)
+b.invalid=true
+local current=f.stand(2)
+tick(7);tick(11)
+assert(overlay.standBinds==3 and overlay.binds==1)
+assert(overlay.FlagStands.items[2].CachedTopFlagStandActor==current)
+local unrelated=f.marker('Unrelated')
+overlay.FlagStands.items={unrelated}
+tick(15)
+assert(overlay.standBinds==3 and overlay.FlagStands.items[1]==unrelated)
+return true
+''')
+
+    def test_transient_replication_error_retries_without_spamming_the_log(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local overlay=f.overlay()
+local read,calls=gs.GetFlagPickups,0
+function gs:GetFlagPickups()
+    calls=calls+1
+    error('object not ready')
+end
+tick(1);tick(2);tick(4)
+assert(calls==2 and #errors==1 and overlay.binds==0)
+gs.GetFlagPickups=read
+tick(5)
+assert(overlay.binds==0)
+tick(7);tick(11)
+assert(overlay.binds==1 and #errors==1)
 return true
 ''')
 
