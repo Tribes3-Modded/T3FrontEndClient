@@ -62,6 +62,8 @@ local lastError, drawAttempts, inputChecks = nil, 0, 0
 local viewportWidth, viewportHeight, viewportScale
 local readyToLoadAfter = 0
 local retailMatch, lastRetailMatch
+-- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
+local returnPage
 local keyHandlers = {}
 
 local function select_page(page)
@@ -235,6 +237,7 @@ local function check_retail_match(pc, standalone)
         finish_retail_match("FAILED")
         return
     end
+    returnPage = pages[activePage] and activePage or nil
     select_page("match")
     widgets:SetInputMode_GameOnly(pc, false)
     pc.bShowMouseCursor = false
@@ -349,7 +352,8 @@ local function tick()
             if not ok then report("ARMOR_SHOWCASE_ERROR|" .. tostring(reason)) end
         end
         if STARTER_PANELS then
-            select_page("home")
+            select_page(returnPage or "home")
+            returnPage = nil
         elseif valid(menu.Backdrop) then
             menu.Backdrop:SetVisibility(0)
         end
@@ -436,6 +440,7 @@ local function tick()
                 widgets:SetInputMode_GameOnly(pc, false)
                 pc.bShowMouseCursor = false
                 menu:RemoveFromParent()
+                returnPage = pages[activePage] and activePage or nil
                 menu, departure = nil, os.time()
                 report("MATCH_TRAVEL_REQUESTED")
                 gameplay:OpenLevel(pc, FName(detail), true, "")
