@@ -1734,6 +1734,9 @@ class PublicCTFPanel:
         self.poll_at = 0
         self.ballot = None
         self.ballot_key = None
+        # (server id, round) of a finished public round whose seat the host keeps while this Starter is back in
+        # the lobby: the native world closes at match end, the vote and next map follow from here (#651).
+        self.between = None
         self.state = {}
         self.status = tk.StringVar(value='Checking the public server…')
         self.format_label = tk.StringVar(value='Bots fill open slots')
@@ -1818,8 +1821,31 @@ class PublicCTFPanel:
         self.submit('start', lambda: ui.game.start_public(name, team=team))
 
     def stop(self):
+        retained = self.between is not None or self.state.get('phase') in ('voting', 'traveling')
+        self.between = None
         if self.desktop.game:
             self.desktop.game.stop()
+        if retained:
+            # The host keeps a finished round's seat on the game's own exit; a second leave releases it (#651).
+            self.submit('leave', self.lobby.public_leave)
+
+    def follow_round(self, state, game, active, public):
+        """Keep a finished round's seat from the lobby: vote there, then rejoin the next round (#651)."""
+        round_id = state.get('round')
+        if public and state.get('team') and type(round_id) is int:
+            self.between = (state.get('id'), round_id)
+            return
+        if active or self.between is None:
+            return
+        if not state.get('team') or state.get('id') != self.between[0]:
+            self.between = None  # the seat was released or expired, or the server restarted
+            return
+        name = getattr(game, 'public_name', None)
+        if (state.get('phase') == 'playing' and type(round_id) is int and round_id > self.between[1]
+                and name and 'start' not in self.pending):
+            self.between = None
+            self.status.set('Joining the next map…')
+            self.submit('start', lambda: game.start_public(name))
 
     def show_team_reason(self, button, team):
         self.hide_team_reason()
@@ -1977,15 +2003,17 @@ class PublicCTFPanel:
                 self.submit('continue', lambda: game.continue_public((current[0], round_id)))
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
+        self.follow_round(state, game, active, public)
+        between = self.between is not None and not active
         continuing = 'continue' in self.pending
         joinable = state.get('phase') in ('idle', 'playing') or (
             isinstance(state.get('joinChoices'), dict) and state.get('phase') in ('loading', 'voting', 'traveling'))
         can_join = joinable and not active and not continuing and 'start' not in self.pending
         self.render_teams(state, can_join)
-        self.leave.configure(state='normal' if public or continuing else 'disabled')
-        self.refresh_ballot(state, public and ui.game_status == 'playing')
+        self.leave.configure(state='normal' if public or continuing or between else 'disabled')
+        self.refresh_ballot(state, (public and ui.game_status == 'playing') or between)
         now = time.monotonic()
-        if now >= self.poll_at and (public or ui.current_panel == 'public'):
+        if now >= self.poll_at and (public or between or ui.current_panel == 'public'):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
         self.desktop.schedule_ui(150, self.tick)
