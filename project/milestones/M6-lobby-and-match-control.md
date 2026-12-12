@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-11
+- Updated: 2026-12-12
 - Target: not set
 - Repos: client, backend
 
@@ -159,3 +159,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Retail in-game menu: leaving a match (Escape, Leave match) reopened the Phoenix menu on the main screen, because the rebuilt menu always selected the home page. It now reopens the Starter page the player left for the match (the lobby), in lua/phoenix_retail_menu.lua, on dev/aoakeley. Source checks and unit tests pass; not yet verified in a native game run.
 - 2026-12-11: Retail in-game menu: a blank console window flashed when the lobby handed over to the game. The in-process join called tasklist (running_image) from the windowless Starter; it now runs with CREATE_NO_WINDOW (client_support.py and lib/client_support.py), with a unit test, on dev/aoakeley. Source checks and unit tests pass; not yet verified in a native game run.
 - 2026-12-11: Closed the console-window class from the handover fix (PR #419): starter_update_signing.py's openssl check also runs with CREATE_NO_WINDOW, and test_no_console_windows.py fails on any subprocess launch the Windows Starter can run without it (Linux-only files, developer build scripts and windowed programs are exempt). Source checks and unit tests pass; not verified in a native run.
+- 2026-12-12: Public vote from the lobby (T3BackEndServer#651), dev/aoakeley PR into test, after backend PR #654: the native world closes at public match end and the game exits to the lobby; the Starter now keeps following the round whose seat the host keeps, shows the ballot there during the vote, rejoins the next round by itself when its world is ready, and Leave game releases the kept seat. Unit tests only; not run natively.

@@ -199,3 +199,68 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(results, ['stopped'])
         self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
         self.assertEqual(self.calls.count(('join', 'Player')), 1)
+
+
+class PublicVoteFromLobbyTest(unittest.TestCase):
+    """#651: the native world closes when a public match ends, so the game exits to the lobby. The host keeps
+    the seat; the Starter shows the ballot there and rejoins the next round on its own."""
+
+    def panel(self):
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.results = __import__('queue').Queue()
+        panel.pending, panel.submitted, panel.ballots, panel.leave_states = set(), [], [], []
+        panel.poll_at, panel.ballot, panel.between, panel.state = 0, None, None, {}
+        panel.status = SimpleNamespace(set=lambda _text: None)
+        panel.format_label = SimpleNamespace(set=lambda _text: None)
+        panel.result_button = SimpleNamespace(pack=lambda **_: None, pack_forget=lambda: None)
+        panel.render_teams = lambda _state, _can_join: None
+        panel.leave = SimpleNamespace(configure=lambda **kwargs: panel.leave_states.append(kwargs['state']))
+        panel.refresh_ballot = lambda state, active: panel.ballots.append((state['phase'], active))
+        panel.submit = lambda action, work: panel.submitted.append((action, work))
+        panel.lobby = SimpleNamespace(map_label=lambda map_id: map_id, public_leave=lambda: 'left')
+        panel.game = SimpleNamespace(role='public', public_round=('server', 1), public_name='Player',
+                                     start_public=lambda name: ('rejoined', name), stop=lambda: None)
+        panel.desktop = SimpleNamespace(closing=False, game=panel.game, game_status='playing', current_panel='lobbies',
+                                        status=SimpleNamespace(get=lambda: ''), schedule_ui=lambda *_: None)
+        return panel
+
+    def tick(self, panel, **state):
+        panel.submitted.clear()
+        panel.poll_at = 0
+        state = {'id': 'server', 'round': 1, 'map': 'Drydock', 'players': 2, 'team': 'blue', **state}
+        panel.results.put(('poll', state, None))
+        panel.tick()
+        return [action for action, _ in panel.submitted]
+
+    def test_seat_kept_in_the_lobby_votes_and_rejoins_the_next_round(self):
+        panel = self.panel()
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'  # the closed world sent the game back to the lobby
+        self.assertEqual(self.tick(panel, phase='voting'), ['poll'])
+        self.assertEqual(panel.ballots[-1], ('voting', True))
+        self.assertEqual(panel.leave_states[-1], 'normal')
+        self.assertEqual(self.tick(panel, phase='traveling'), ['poll'])
+        self.assertEqual(self.tick(panel, phase='playing'), ['poll'])  # the next world is not ready yet
+        self.assertEqual(self.tick(panel, phase='playing', round=2), ['start'])
+        self.assertEqual(panel.submitted[0][1](), ('rejoined', 'Player'))
+        self.assertIsNone(panel.between)
+
+    def test_no_ballot_or_rejoin_once_the_seat_is_gone(self):
+        panel = self.panel()
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'
+        self.tick(panel, phase='voting', team=None)  # an older host released the seat
+        self.assertIsNone(panel.between)
+        self.assertEqual(panel.ballots[-1], ('voting', False))
+        self.assertNotIn('start', self.tick(panel, phase='playing', round=2, team=None))
+
+    def test_leave_from_the_lobby_releases_the_kept_seat(self):
+        panel = self.panel()
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'
+        self.tick(panel, phase='voting')
+        panel.submitted.clear()
+        panel.stop()
+        self.assertEqual([(action, work()) for action, work in panel.submitted], [('leave', 'left')])
+        self.assertIsNone(panel.between)
+        self.assertNotIn('start', self.tick(panel, phase='playing', round=2))
