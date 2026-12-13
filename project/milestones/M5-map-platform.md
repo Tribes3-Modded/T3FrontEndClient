@@ -34,6 +34,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #286 Install maps and sound packs from a downloaded ZIP
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 - [x] #383 Weather a map draws itself, under its own name: objectives entry weather_drawn (backend #598)
+- [ ] #469 Use a verified host sound mirror during store outages
 
 ## Progress log
 
@@ -122,3 +123,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#657. Preserve inline ambient slot volume and pitch and accept omitted default properties. TA music and map data remain open.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#323. Count only published map IDs against the 128-map limit so absent legacy editions do not reserve portable slots.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Use T2 splash falloff per armor and entry tier, retaining authored attenuation.
+- 2026-12-13: Refs #469. Retry unavailable sound downloads via the connected host while preserving store hashes, channel and category checks. Verified locally with backend #232 and the store offline.
