@@ -92,6 +92,40 @@ class DamagedSettingsRecoveryTests(unittest.TestCase):
         self.assertEqual(engine.read_bytes(), good)
         self.assertEqual(self.backups(), ['Engine.ini.damaged'])  # one quarantine copy, overwritten
 
+    def test_game_default_line_breaks_survive_repeated_starts(self):
+        for newline in (b'\r\n', b'\n'):
+            with self.subTest(newline=newline):
+                paths = [self.write(f'{profiles.CONFIG_DIRECTORY}/{name}', newline)
+                         for name in profiles.MIGRATE_FILES]
+                for _ in range(2):
+                    session, log = self.session()
+                    self.assertNotIn('repair', log)
+                    self.assertTrue(session.fullscreen_default)
+                    self.assertFalse(profiles._profile_has_game_settings(self.profile))
+                    for path in paths:
+                        self.assertEqual(path.read_bytes(), newline)
+                        self.assertFalse(self.quarantine(path).exists())
+
+    def test_reset_to_defaults_does_not_restore_old_settings_after_a_crash(self):
+        path = self.write(GAME_SETTINGS, b'[ScalabilityGroups]\nsg.ShadowQuality=2\n')
+        self.session()
+        path.write_bytes(b'\r\n')
+        self.session()
+        path.write_bytes(b'')
+        session, log = self.session()
+        self.assertIn('Restored the last good copy.', log)
+        self.assertEqual(path.read_bytes(), b'\r\n')
+        self.assertEqual(self.quarantine(path).read_bytes(), b'')
+        self.assertTrue(session.fullscreen_default)
+
+    def test_line_break_exception_does_not_mask_engine_or_invalid_game_files(self):
+        engine = self.write(ENGINE, b'\r\n')
+        bad = [self.write(f'{profiles.CONFIG_DIRECTORY}/{name}', raw)
+               for name, raw in zip(profiles.MIGRATE_FILES, (b'', b' \t', b'\0\n', b'not an ini'))]
+        self.session()
+        for path in [engine, *bad]:
+            self.assertTrue(self.quarantine(path).exists(), path.name)
+
     def test_the_game_settings_files_get_their_last_good_copies_back(self):
         files = {name: f'[{profiles.RETAIL_GAME_SECTIONS[0]}]\nSetting{index}=1\n'.encode()
                  for index, name in enumerate(profiles.MIGRATE_FILES)}
