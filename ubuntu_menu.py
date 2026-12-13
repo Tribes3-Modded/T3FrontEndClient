@@ -156,6 +156,8 @@ def share_identity(native, shared):
     descriptor = os.open(pending, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
     with os.fdopen(descriptor, 'wb') as stream:
         stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())  # The player's key: never publish an empty copy after a crash (#427).
     os.replace(pending, target)
 
 

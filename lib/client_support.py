@@ -21,9 +21,16 @@ def engine_command_line(arguments):
 
 
 def save(path, value):
+    """Flush and fsync before the rename: a crash must never publish an empty or zero-filled record (#427)."""
     temp = path.with_suffix('.tmp-' + uuid.uuid4().hex)
-    temp.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
-    os.replace(temp, path)
+    try:
+        with temp.open('xb') as stream:
+            stream.write((json.dumps(value, indent=2) + '\n').encode('utf-8'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 def relative(value):
     p = PurePosixPath(value.replace('\\', '/'))
