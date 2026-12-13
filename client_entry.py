@@ -222,15 +222,22 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                                       for asset, weight in zip(options, weights) if weight > 0]}
     if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
         apply_t2_exit_start_times(bindings, files)
-        # The first T2-ENV release lists these loops in its wave inventory without canonical bindings.
+        # The first T2-ENV release lists these sounds in its wave inventory without canonical bindings.
         waves = document.get('waves')
         if isinstance(waves, list):
-            for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+            sounds = [('armor.jet.underwater', 'thrust_uw', True),
+                      ('armor.underwater.bubbles', 'bubbletrail2', True)]
+            for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
+                for depth in ('water', 'uw', 'wade') if weight == 'light' else ('water', 'uw'):
+                    for foot in ('LF', 'RF'):
+                        sounds.append((f'armor.footstep.{weight}.{depth}.{foot.lower()}',
+                                       f'{prefix}_{foot}_{depth}', False))
+            for event, source, looping in sounds:
                 asset = f'/Game/Community/SoundPacks/T2/ENV/Armor/SW_{source}'
                 if event not in bindings and any(
                     isinstance(wave, dict) and wave.get('object_path') == f'audio/fx/armor/{source}.wav'
                     and wave.get('asset') == asset and isinstance(wave.get('properties'), dict)
-                    and wave['properties'].get('looping') is True
+                    and wave['properties'].get('looping') is looping
                     for wave in waves
                 ):
                     bindings[event] = {'asset': pack_asset_path(asset)}

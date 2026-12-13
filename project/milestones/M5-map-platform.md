@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-11
+- Updated: 2026-12-13
 - Target: not set
 - Repos: client, backend
 
@@ -117,3 +117,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-11: dev/aoakeley: Map identity is the ID and level package; labels may repeat across games (TA Dangerous Crossing next to retail). custom_definitions, read_options, read_server_map_options and portable install no longer reject equal labels; Starter picker fallback skips ambiguous labels. Unit tests pass. Paired with the backend change.
 - 2026-12-11: Refs #286 on dev/t24085. Settings can restore missing cooked map files from an older ZIP using retained hash-checked session manifests. Local tests cover corrupt bytes, an altered manifest, a wrong fingerprint, repeat imports and unchanged current receipts. A published player ZIP and revisions without trusted metadata remain unverified.
 - 2026-12-11: On dev/t24085 for #286, ZIP and store sound-pack checks use the running Starter version. Older ZIPs preserve newer damaged selections and matching ones repair files. All 29 sound-pack tests and paired source checks passed. Published ZIP and in-game audio verification remain pending.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve 14 verified T2-ENV footstep waves and alternate them on grounded water travel by armor and depth. Cadence uses distance, pending in-game listening.

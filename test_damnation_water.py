@@ -399,6 +399,57 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(stock.minimum==367.5 and stock.medium==735 and stock.hard==2205 and stock.exit==367.5)
         ''')
 
+    def test_water_footsteps_require_grounded_travel_and_verified_pairs(self):
+        source = Path(self.lua.globals().liquid_runtime).read_text(encoding='utf-8')
+        code = source[source.index('local function water_steps'):source.index('local function underwater_loops')]
+        self.lua.execute(code + '''
+            local valid=function(v)return v~=nil end
+            assert(not water_steps(function(event) if event:match('lf$') then return event end end,valid))
+            local steps=water_steps(function(event)return event end,valid)
+            local lake={water=true,zmin=-500,z=0,xmin=-500,xmax=1000,ymin=-500,ymax=500}
+            local move={IsMovingOnGround=function(self)return not self.air end,
+                        IsSkiing=function(self)return self.ski end}
+            local pawn={GetHealth=function(self)return self.hp end,hp=100,CharacterMovement=move}
+            local old,t=nil,0
+            local function walk(x,z,weight,dt)
+                t=t+(dt or .05)
+                local sample={X=x,Y=0,Z=z}
+                local cue,profile=steps(pawn,{lake},sample,old,90,dt or .05,t,function()return weight end)
+                old=sample
+                return cue,profile
+            end
+            for _,weight in ipairs({'light','medium','heavy'}) do
+                for _,depth in ipairs({20,100,200}) do
+                    local kind=depth==200 and 'uw' or depth==100 and weight=='light' and 'wade' or 'water'
+                    local prefix='armor.footstep.'..weight..'.'..kind..'.'
+                    old=nil
+                    assert(not walk(0,-depth,weight))
+                    for i=1,8 do
+                        local cue,profile=walk(i*25,-depth,weight)
+                        if i%4==0 then
+                            assert(cue==prefix..(i==4 and 'lf' or 'rf'))
+                            assert(profile.range==(depth==200 and 3150 or 6300))
+                            assert(profile.inner==profile.range/6)
+                        else assert(not cue) end
+                    end
+                end
+            end
+            for _,reason in ipairs({'air','ski','bIsJetpackActive','dead','dry','teleport','gap','still','lava'}) do
+                old=nil
+                assert(not walk(0,-20,'light'))
+                assert(not walk(80,-20,'light'))
+                move[reason]=true
+                pawn.hp=reason=='dead' and 0 or 100
+                lake.water=reason~='lava'
+                local x=reason=='teleport' and 600 or reason=='still' and 80 or 100
+                assert(not walk(x,reason=='dry' and 5 or -20,'light',reason=='gap' and .3 or .05))
+                move[reason]=false
+                pawn.hp=100
+                lake.water=true
+                assert(not walk(x+30,-20,'light'))
+            end
+        ''')
+
     def test_underwater_audio_tracks_jet_and_swim_bubbles_independently(self):
         self.lua.execute('''
             local factory=assert(loadfile(liquid_runtime))()
