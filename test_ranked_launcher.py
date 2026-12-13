@@ -38,6 +38,7 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
+                                career_bests=True, map_label=lambda key: key,
                                 career=lambda **data: requests.append(data))
         panel = RankedPugPanel(tk, desktop, lobby)
         panel.submit = lambda kind, work: work()
@@ -47,7 +48,28 @@ class RankedLauncherTests(unittest.TestCase):
         row = dict.fromkeys(view.titles, 1)
         row.update(name='Alice', playerId='k_' + 'f'*32, ranks=dict.fromkeys(view.titles, 12), qualified=True)
         response = dict(players=[row], pool='pubs', sort='overall', more=True, minimumMatches=10)
+        prior = len(requests)
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(len(requests), prior)
         panel.board_id = row['playerId']
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(requests[-1], {'pool': 'pubs', 'profile': row['playerId']})
+        personal = panel.stats_views['bests-pubs']
+        game = dict(kind='private', mode='ta_arena', map='Arena', region='East', blue=3, red=2, stats=row)
+        bests = dict(matches=1, recent=[game], best=row, pool='pubs', playerId=row['playerId'])
+        panel.open_stats_view('bests-ranked')
+        panel.render_bests('pubs', bests)
+        self.assertFalse(panel.stats_views['bests-ranked'].table.get_children())
+        self.assertIn('K/D 1.00', personal.records.get())
+        item, = personal.table.get_children()
+        self.assertEqual(personal.table.set(item, 'kind'), 'Private')
+        for bad in [{'pool': 'ranked'}, {'playerId': 'k_' + '0'*32}, {'recent': [game | {'kind': 'ranked'}]}]:
+            panel.render_bests('pubs', bests | bad)
+            self.assertIn('Invalid', personal.message.get())
+            self.assertFalse(personal.table.get_children())
+            self.assertFalse(personal.records.get())
+        panel.render_bests('pubs', bests | {'matches': 0, 'recent': [], 'best': None})
+        self.assertIn('No completed', personal.message.get())
         panel.open_stats_view('board-ranked')
         panel.render_board('pubs', 0, 'overall', response)
         self.assertFalse(panel.stats_views['board-ranked'].table.get_children())
