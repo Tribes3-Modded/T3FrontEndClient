@@ -2239,6 +2239,39 @@ class DesktopTest(unittest.TestCase):
             self.assertIn(('join','ABC234','Newest Steam'),lobby.calls)
         finally: app.close()
 
+    def test_private_grace_labels_and_owner_controls_follow_the_current_match(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby, game = FakeLobby(), FakeGame()
+        app = Desktop(root, lobby, lambda _: game)
+        try:
+            room = lobby.room
+            room.update(phase='ready', match={'id': 'a'*32, 'map': room['map'], 'status': 'ready',
+                        'connectGrace': {'elapsedSeconds': 52, 'limitSeconds': 90,
+                                         'players': {'one': 'inGame', 'two': 'waiting'}}})
+            app.render(room)
+            root.update()
+            self.assertIn('38 s left', app.grace_label.cget('text'))
+            self.assertIn('Not connected yet', app.rosters[None].get(1))
+            self.assertIn('In game', app.rosters[None].get(0))
+            with patch.object(app, 'call_action') as send:
+                app.grace_choice.current(3)
+                app.change_grace()
+                send.assert_called_once_with('connect-grace', matchId='a'*32, seconds=180)
+                app.start_without.invoke()
+                send.assert_called_with('connect-grace', matchId='a'*32, seconds=0)
+            room['playerId'] = 'two'
+            room['match']['connectGrace']['players']['two'] = 'loading'
+            app.render(room)
+            self.assertFalse(app.grace_controls.winfo_manager())
+            self.assertIn('Loading', app.rosters[None].get(1))
+            del room['match']['connectGrace']
+            app.render(room)
+            self.assertFalse(app.grace_row.winfo_manager())
+            self.assertNotIn('Loading', app.rosters[None].get(1))
+        finally:
+            app.close()
+
     def test_roster_refresh_preserves_selected_player_and_scroll(self):
         root=tk.Tk();root.attributes('-alpha',0);root.geometry('850x650')
         lobby,game=FakeLobby(),FakeGame()

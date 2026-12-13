@@ -175,6 +175,11 @@ def projectile_runtime_lua(runtime, *, directory=None, file=None):
 MAX_RULE_PRESET_BYTES = 8192
 
 
+# Optional private room match.connectGrace. Player keys are lobby IDs only.
+CONNECT_GRACE_LIMITS = (60, 90, 120, 180, 300)
+CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'inGame': 'In game'}
+
+
 def validated_match_rule_preset(value):
     fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
@@ -513,7 +518,7 @@ class CommunityClient:
 
     def action(self, operation, **data):
         with self.lock:
-            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules'):
+            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules','connect-grace'):
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')

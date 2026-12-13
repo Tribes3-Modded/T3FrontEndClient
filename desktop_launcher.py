@@ -27,6 +27,7 @@ from community_game import CommunityGame
 from startup_paths import installation_options, local_directory
 from player_names import display_name
 from community_transport import (
+    CONNECT_GRACE_LIMITS, CONNECT_GRACE_STATES,
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
@@ -1351,6 +1352,17 @@ class Desktop:
         self.side_summary = tk.Label(self.rule_heading, textvariable=self.red_side, bg=PANEL, fg=MUTED,
                                      anchor='e', justify='right', wraplength=360)
         self.side_summary.grid(row=0, column=1, sticky='e')
+        self.grace_row = tk.Frame(card, bg=PANEL)
+        self.grace_label = self.label(self.grace_row, '', 10, True, color=ACCENT, bg=PANEL)
+        self.grace_label.pack(side='left')
+        self.grace_controls = tk.Frame(self.grace_row, bg=PANEL)
+        self.grace_choice = ttk.Combobox(self.grace_controls, width=6, state='readonly',
+                                         values=[f'{n} s' for n in CONNECT_GRACE_LIMITS])
+        self.grace_choice.pack(side='left', padx=6)
+        self.grace_choice.bind('<<ComboboxSelected>>', self.change_grace)
+        self.start_without = self.button(self.grace_controls, 'Start without missing players',
+                                         lambda: self.change_grace(start_now=True), False)
+        self.start_without.pack(side='left')
         roster_frame = self.roster_frame = tk.Frame(card,bg=PANEL)
         roster_frame.pack(fill='both', expand=True, pady=(4, 0))
         self.build_mutators_window()
@@ -2317,7 +2329,7 @@ class Desktop:
                         message = ('Windows App Control blocked a file (4551). '
                                    'Check Event Viewer for CodeIntegrity event 3077.')
                     elif self.room and self.room.get('phase') == 'ready' and state.get('role', 'player') == 'player':
-                        message += ' Select Join game to retry.'
+                        message += ' Select Join game to retry. Check launcher.log and logs/connect-*.log for details.'
                     self.shown_game_error = message
                     self.status.set(message)
                 elif show_notice and previous_status != self.game_status and state.get('progress'):
@@ -2677,6 +2689,7 @@ class Desktop:
         self.spectator_toggle.configure(state='normal' if editable else 'disabled')
         self.render_match_rules(room, editable)
         self.sync_mutators_window(editable)
+        self.render_grace(room, leader)
         self.render_rosters(room)
         self.render_sides(room, editable)
         self.render_room_mode(room if in_room else None, editable, selectable)
@@ -3081,6 +3094,40 @@ class Desktop:
                 return self.roster_players[team][indices[0]]['id']
         return None
 
+    def change_grace(self, event=None, *, start_now=False):
+        match = (self.room or {}).get('match') or {}
+        if not match.get('connectGrace') or self.controls_busy:
+            return
+        index = self.grace_choice.current()
+        if start_now or index >= 0:
+            self.call_action('connect-grace', matchId=match['id'],
+                             seconds=0 if start_now else CONNECT_GRACE_LIMITS[index])
+
+    def render_grace(self, room, leader):
+        grace = ((room or {}).get('match') or {}).get('connectGrace')
+        self.connection_labels = {}
+        if not isinstance(grace, dict) or not isinstance(grace.get('players'), dict):
+            self.grace_row.pack_forget()
+            return
+        elapsed, limit = grace.get('elapsedSeconds'), grace.get('limitSeconds')
+        if type(elapsed) is not int or type(limit) is not int or limit not in (-1, 0, *CONNECT_GRACE_LIMITS):
+            self.grace_row.pack_forget()
+            return
+        self.connection_labels = {key: CONNECT_GRACE_STATES[value] for key, value in grace['players'].items()
+                                  if isinstance(value, str) and value in CONNECT_GRACE_STATES}
+        if not self.grace_row.winfo_manager():
+            self.grace_row.pack(before=self.roster_frame, fill='x', pady=(0, 4))
+        remaining = 'Waiting for everyone' if limit < 0 else f'{max(0, limit-elapsed)} s left'
+        self.grace_label.configure(text=f'Waited {elapsed} s  ·  {remaining}')
+        if leader:
+            self.grace_controls.pack(side='right')
+            self.grace_choice.set(f'{limit} s' if limit > 0 else 'Wait')
+            self.grace_choice.configure(state='disabled' if self.controls_busy else 'readonly')
+            enabled = not self.controls_busy and 'inGame' in grace['players'].values()
+            self.start_without.configure(state='normal' if enabled else 'disabled')
+        else:
+            self.grace_controls.pack_forget()
+
     def render_rosters(self, room):
         selected = self.selected_player()
         self.players = room['players'] if room else []
@@ -3094,7 +3141,8 @@ class Desktop:
             box.delete(0, tk.END)
             for index, player in enumerate(players):
                 box.insert(tk.END, ('   ' if self.embedded else '') + player['name'] + ('  • leader' if player['leader'] else '')
-                           + ('  • you' if player['id'] == room['playerId'] else ''))
+                           + ('  • you' if player['id'] == room['playerId'] else '')
+                           + ('  · ' + self.connection_labels[player['id']] if player['id'] in self.connection_labels else ''))
                 if self.embedded and player['id'] == room['playerId']:
                     box.itemconfigure(index, background='#213040', foreground='#ffcf8c')
                 if player['id'] == selected:
