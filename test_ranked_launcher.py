@@ -38,13 +38,33 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
-                                career_bests=True, career_speed=True, career_life=True, career_distance=True, map_label=lambda key: key,
+                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_bots=True,
+                                map_label=lambda key: key,
                                 career=lambda **data: requests.append(data))
         panel = RankedPugPanel(tk, desktop, lobby)
         panel.submit = lambda kind, work: work()
         panel.open_stats_view('board-pubs')
         self.assertEqual(requests[-1], dict(pool='pubs', sort='overall', offset=0))
         view = panel.stats_views['board-pubs']
+        panel.open_stats_view('bots-pubs')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='bots', offset=0))
+        bots = panel.stats_views['bots-pubs']
+        bot = dict(name='Alice', region='East', map='Arena', team='red', kills=3, deaths=2,
+                   assists=1, captures=0, returns=0)
+        scores = dict(pool='pubs', sort='bots', bots=[bot] * 5)
+        panel.render_bots('pubs', scores)
+        self.assertEqual(len(bots.table.get_children()), 5)
+        self.assertEqual(bots.table.set(bots.table.get_children()[0], 'kills'), '3')
+        self.assertFalse(view.table.get_children())
+        for bad in ({'pool': 'ranked'}, {'players': []}, {'bots': [bot]*6}, {'bots': [bot | {'kills': True}]}):
+            panel.render_bots('pubs', scores | bad)
+            self.assertIn('Invalid', bots.message.get())
+            self.assertFalse(bots.table.get_children())
+        panel.open_stats_view('bots-ranked')
+        self.assertEqual(requests[-1]['pool'], 'ranked')
+        panel.render_bots('ranked', dict(pool='ranked', sort='bots', bots=[]))
+        self.assertIn('No bot scores', panel.stats_views['bots-ranked'].message.get())
+        panel.open_stats_view('board-pubs')
         row = dict.fromkeys(view.titles, 1)
         row.update(name='Alice', playerId='k_' + 'f'*32, ranks=dict.fromkeys(view.titles, 12), qualified=True)
         response = dict(players=[row], pool='pubs', sort='overall', more=True, minimumMatches=10)
@@ -215,7 +235,8 @@ class RankedLauncherTests(unittest.TestCase):
         client = DirectClient.__new__(DirectClient)
         for version in (True, 2, None, 1):
             client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
-                                              'careerLife': version, 'careerDistance': version})
+                                              'careerLife': version, 'careerDistance': version, 'careerBots': version})
+            self.assertEqual(client.career_bots, type(version) is int and version == 1)
             self.assertEqual(client.career_life, type(version) is int and version == 1)
             self.assertEqual(client.career_distance, type(version) is int and version == 1)
             self.assertEqual(client.career_speed, type(version) is int and version == 1)
@@ -223,6 +244,7 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertFalse(client.career_speed)
         self.assertFalse(client.career_life)
         self.assertFalse(client.career_distance)
+        self.assertFalse(client.career_bots)
         self.assertFalse(client.shared_ranked_supported)
         client.apply_direct_capabilities({'careerStats': 1, 'careerRankedStats': True})
         self.assertFalse(client.shared_ranked_supported)

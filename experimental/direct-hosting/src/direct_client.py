@@ -389,6 +389,7 @@ class DirectClient(CommunityClient):
         self.career_bests = False
         self.career_speed = False
         self.career_life = False
+        self.career_bots = False
         self.career_distance = False
         self.pug_discord_supported = False
         self.public_transport_state = None
@@ -433,6 +434,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        bots = caps.get('careerBots')
+        self.career_bots = self.career_boards and type(bots) is int and bots == 1
         distance = caps.get('careerDistance')
         self.career_distance = self.career_boards and type(distance) is int and distance == 1
         life = caps.get('careerLife')
@@ -2341,6 +2344,10 @@ class RankedPugPanel:
         controls = tk.Frame(view, bg=background)
         controls.pack(fill='x', pady=6)
         self.ui.label(controls, 'All-time ' + pool.title(), 18, True).pack(side='left')
+        if getattr(self.lobby, 'career_bots', False):
+            self.build_bot_board(tk, ttk, parent, background, pool)
+            self.ui.button(controls, 'Top 5 bots', lambda: self.open_stats_view('bots-' + pool),
+                           False).pack(side='left', padx=6)
         if getattr(self.lobby, 'career_bests', False):
             self.build_bests(tk, ttk, parent, background, pool)
             self.ui.button(controls, 'My stats', lambda: self.open_stats_view('bests-' + pool),
@@ -2391,6 +2398,54 @@ class RankedPugPanel:
 
         tree.bind('<Motion>', hover)
         tree.bind('<Leave>', lambda _: view.tip.set(''))
+
+    def build_bot_board(self, tk, ttk, parent, background, pool):
+        view = self.stats_views['bots-' + pool] = tk.Frame(parent, bg=background)
+        header = tk.Frame(view, bg=background)
+        header.pack(fill='x', pady=6)
+        self.ui.label(header, 'Top 5 bots  /  ' + pool.title(), 18, True).pack(side='left')
+        self.ui.button(header, 'Back to board', lambda: self.open_stats_view('board-' + pool),
+                       False).pack(side='right')
+        self.ui.button(header, 'Refresh', lambda: self.load_bots(pool), False).pack(side='right', padx=6)
+        view.message = tk.StringVar()
+        ttk.Label(view, textvariable=view.message, wraplength=650).pack(anchor='w', pady=6)
+        view.table = self.career_tree(tk, ttk, view, background, (
+            ('name', 'Bot', 140), ('map', 'Map', 150), ('region', 'Region', 90), ('team', 'Team', 68),
+            ('kills', 'Kills', 60), ('deaths', 'Deaths', 70), ('assists', 'Assists', 70),
+            ('captures', 'Caps', 60), ('returns', 'Returns', 74)), expand=True)
+
+    def load_bots(self, pool):
+        key = 'bots-' + pool
+        if key in self.pending:
+            return
+        view = self.stats_views[key]
+        view.table.delete(*view.table.get_children())
+        view.message.set('Loading bot scores...')
+        self.submit(key, lambda: self.lobby.career(pool=pool, sort='bots', offset=0))
+
+    def render_bots(self, pool, response):
+        view = self.stats_views['bots-' + pool]
+        view.table.delete(*view.table.get_children())
+        try:
+            bots = response['bots']
+            if (response['pool'] != pool or response['sort'] != 'bots' or 'players' in response
+                    or not isinstance(bots, list) or len(bots) > 5):
+                raise ValueError
+            rows = []
+            for bot in bots:
+                counts = [bot[k] for k in ('kills', 'deaths', 'assists', 'captures', 'returns')]
+                if (any(type(v) is not int or not 0 <= v <= 1_000_000_000 for v in counts)
+                        or bot['team'] not in ('blue', 'red')
+                        or not all(isinstance(bot[k], str) and bot[k].isprintable() for k in ('name', 'region', 'map'))):
+                    raise ValueError
+                rows.append((bot['name'], self.lobby.map_label(bot['map']), bot['region'], bot['team'].title(), *counts))
+        except (KeyError, TypeError, ValueError):
+            view.message.set('Invalid bot scores. Refresh to try again.')
+            return
+        view.message.set('Most kills in a single match. Bots never earn player ranks.' if rows
+                         else 'No bot scores recorded in this pool yet.')
+        for row in rows:
+            view.table.insert('', 'end', values=row)
 
     def build_bests(self, tk, ttk, parent, background, pool):
         view = self.stats_views['bests-' + pool] = tk.Frame(parent, bg=background)
@@ -2773,6 +2828,8 @@ class RankedPugPanel:
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
+        elif self.stats_view in ('bots-ranked', 'bots-pubs'):
+            self.load_bots(self.stats_view[5:])
         elif self.stats_view in ('bests-ranked', 'bests-pubs'):
             self.load_bests(self.stats_view[6:])
         elif self.stats_view in ('board-ranked', 'board-pubs'):
@@ -2989,6 +3046,11 @@ class RankedPugPanel:
                         self.career_history_message.set(error)
                     else:
                         self.render_career_history(value)
+                elif kind in ('bots-ranked', 'bots-pubs'):
+                    if error:
+                        self.stats_views[kind].message.set(error)
+                    else:
+                        self.render_bots(kind[5:], value)
                 elif kind in ('bests-ranked', 'bests-pubs'):
                     if error:
                         self.stats_views[kind].message.set(error)
