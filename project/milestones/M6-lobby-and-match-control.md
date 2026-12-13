@@ -168,3 +168,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-12: Restyled the seven fullscreen home controls with gold-accented glass faces and icons. Retained the existing Air Arena widget, navigation actions, and menu frame limit.
 - 2026-12-12: Refs #427. Rebuild damaged ready and source verification records on the kept-game path. Report invalid update records by name and require a verified index before replacing a damaged rejection hint. Passed 99 preparation, update and Unreal Starter tests.
 - 2026-12-12: Refs #426. Show each private player connection state, elapsed time and grace countdown, plus owner controls and retry logs. Paired with T3BackEndServer#660. Kick tracked in #425.
+- 2026-12-12: Refs #426. Wait for the fake Starter to finish initialization before testing the private lobby owner controls.

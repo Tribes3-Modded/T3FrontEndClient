@@ -2245,12 +2245,19 @@ class DesktopTest(unittest.TestCase):
         lobby, game = FakeLobby(), FakeGame()
         app = Desktop(root, lobby, lambda _: game)
         try:
+            deadline = time.monotonic() + 5
+            while app.controls_busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.01)
+            self.assertFalse(app.controls_busy, 'Starter initialization did not finish')
             room = lobby.room
             room.update(phase='ready', match={'id': 'a'*32, 'map': room['map'], 'status': 'ready',
                         'connectGrace': {'elapsedSeconds': 52, 'limitSeconds': 90,
                                          'players': {'one': 'inGame', 'two': 'waiting'}}})
             app.render(room)
-            root.update()
+            # Exercise this snapshot before the scheduled fake launcher poll
+            # can replace it with a different room or start background work.
+            self.assertFalse(app.controls_busy)
             self.assertIn('38 s left', app.grace_label.cget('text'))
             self.assertIn('Not connected yet', app.rosters[None].get(1))
             self.assertIn('In game', app.rosters[None].get(0))
