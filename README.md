@@ -15,7 +15,7 @@ Install TRIBES 3: Rivals in Steam and sign in. Get a current player package or i
 | Platform | First launch |
 | :--- | :--- |
 | Windows | Extract the entire player ZIP. Open **Start Clan Wars.bat** and keep the **Client Files** folder beside it. |
-| Ubuntu native preview | Run the organizer's `.run` installer in a terminal. Complete **Steam Setup** in Starter, then put its generated line in the game's Steam **Launch Options**. Open **Start Clan Wars Ubuntu.sh** from the installed folder for later sessions. [Desktop shortcut and troubleshooting](docs/LINUX_NATIVE_LAUNCH.md) |
+| Linux | Run `sh ~/Downloads/Phoenix-Rising-Starter-Linux.run` (`-Dev.run` for Beta) in a terminal. First install only: in the Classic launcher click **Steam Setup** → **Copy Launch Option**, then in Steam open TRIBES 3: Rivals → **Properties**, force a Proton version under **Compatibility**, and paste the whole line into **General → Launch Options**. It looks like `/bin/sh '<install folder>/Start Community Starter.sh' --ubuntu-dispatch %command%`. Without it you get the Classic launcher instead of the in-game menu. Update from inside the Starter to keep it; a newly downloaded installer makes a new folder and needs Steam Setup again. Full steps are on each [release page](https://github.com/Tribes3-Modded/T3FrontEndClient/releases). [Desktop shortcut and troubleshooting](docs/LINUX_NATIVE_LAUNCH.md) |
 
 The launcher verifies the original Steam files on first use and can reuse verified files later. An enrolled launcher receives signed updates for its platform and verifies required maps from the host.
 
