@@ -490,6 +490,19 @@ def _managed_damage(raw):
     return _damage(raw)
 
 
+# Unreal writes one line break when a game INI has no overrides (#434).
+# The Starter's Engine.ini still needs its bootstrap keys.
+_GAME_DEFAULTS = (b'\r\n', b'\n')
+
+
+def _game_ini_damage(raw):
+    return None if raw in _GAME_DEFAULTS else _managed_damage(raw)
+
+
+def _game_ini_good(raw):
+    return _game_ini_damage(raw) is None
+
+
 def _ini_good(raw):
     return _managed_damage(raw) is None
 
@@ -1102,24 +1115,25 @@ class ProfileSession:
             if not path.exists():
                 continue
             raw = _read(path, INI_LIMIT)
-            damage = _managed_damage(raw)
+            damage = _game_ini_damage(raw)
             if damage is None:
-                _remember_good(self.root, name, raw, _ini_good)
+                _remember_good(self.root, name, raw, _game_ini_good)
             else:
                 # The game owns these files. Restore the player's last good copy (graphics, keybinds); with
                 # none, remove the file and the game writes its defaults again (#427).
-                restored = _recover(path, self.root, raw, damage, _ini_good,
+                restored = _recover(path, self.root, raw, damage, _game_ini_good,
                                     'The game writes its defaults for this file.')
                 if _read(path, INI_LIMIT) != raw:
                     raise ProfileError('Game settings changed during repair; original retained.')
                 if restored is not None:
                     _atomic(path, restored)
+                    raw = restored
                 else:
                     path.unlink()
                     _sync_directory(path.parent)
                     continue
             if name == 'GameUserSettings.ini':
-                self.fullscreen_default = False
+                self.fullscreen_default = raw in _GAME_DEFAULTS
         update_bootstrap(self.profile, self.root, self.mode, map_name=self.bootstrap_map)
 
     def directory(self, run):
