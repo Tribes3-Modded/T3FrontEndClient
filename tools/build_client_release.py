@@ -7,7 +7,10 @@ Run from an exact export of the pinned client commit (T3BackEndServer's tools/bu
 The base archive is a verified Direct Starter. Exactly the files the existing pipelines replace come from
 this checkout: the signed feed's files, packaged as the feed packages them
 (tools/build_starter_update.source_payload), the files T3BackEndServer's build_direct.py replaces, the
-release modules, the Direct entry script and the Phoenix Rising icons. The server group list comes from a pinned T3ServerGroup commit on the
+release modules, the Direct entry script and the Phoenix Rising icons. Every other Python module the base
+carries also comes from this checkout when it has the module's source (runtime_source), so no Starter code
+ships at the base's older revision (#427: lib/client_support.py shipped without its crash-safe write).
+The server group list comes from a pinned T3ServerGroup commit on the
 branch of the release's channel. Everything else stays as the base
 has it; in particular the retail maps' runtime Lua stays, so their map fingerprints keep matching servers.
 Community maps are not bundled: only the retail TRIBES 3 maps (in the
@@ -114,6 +117,10 @@ RELEASE_FILES = {
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},
 }
+# lib/ holds import-path copies of root modules. These keep a copy of their own in the checkout's lib/
+# (client_support's ROOT is one folder further up); every other lib/ module ships from the root module.
+LIB_OWN_SOURCE = frozenset({'lib/client_support.py'})
+DIRECT_SOURCE = 'experimental/direct-hosting/src'
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 # The server whitelist comes from its own repository, at a commit on the branch of the release's channel.
 SERVER_GROUP = 'servers/server-group.json'
@@ -358,6 +365,22 @@ def server_group_list(repo, sha, channel, *, branch_check=True):
     return raw
 
 
+def runtime_source(name):
+    """The checkout path a Python module of the base ships from, or None when the checkout has no source."""
+    if not name.endswith(('.py', '.pyw')) or name.startswith(FROZEN):
+        return None
+    path = PurePosixPath(name)
+    if path.parts[0] == 'lib' and len(path.parts) == 2 and name not in LIB_OWN_SOURCE:
+        candidates = (path.name,)
+    else:
+        candidates = (name, f'{DIRECT_SOURCE}/{name}') if len(path.parts) == 1 else (name,)
+    for candidate in candidates:
+        source = ROOT / candidate
+        if source.is_file() and source.resolve() == source:
+            return candidate
+    return None
+
+
 def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group, *, unreal_menu=None, local_host=None,
             retail_menu=None, dropped_from_base=0):
     """{Client Files path: bytes} for the release, and a report of where each file came from."""
@@ -365,11 +388,19 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
     files = {name: raw for name, raw in base_client.items() if include_base_client_file(name)}
     report = {'dropped': dropped_from_base + len(base_client) - len(files),
               'added': sum(name not in files for name in RELEASE_FILES)}
+    replaced = set()
     for name in sorted(UPDATE_CHANNELS[DIRECT_CHANNEL][1]):
         if name in files:
             files[name] = source_payload(ROOT, name)
+            replaced.add(name)
     for name, source in RELEASE_FILES.items():
         files[name] = (ROOT / source).read_bytes()
+        replaced.add(name)
+    # Every other Python module of the base: the checkout's revision, never the base's (#427).
+    for name in sorted(set(files) - replaced):
+        source = runtime_source(name)
+        if source is not None:
+            files[name] = (ROOT / source).read_bytes()
     contract = json.loads((ROOT / 'shared-contracts.json').read_bytes())
     try:
         files.update(map_runtime_payload(lambda name: (ROOT / name).read_bytes(), contract.get('map_runtime')))

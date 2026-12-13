@@ -306,6 +306,49 @@ else:
                          (bcr.ROOT / 'dynamic_destination.py').read_bytes())
         self.assertIn(b'DIRECT_BRIDGE_POLICY', (tree / 'lib/dynamic_destination.py').read_bytes())
 
+    def test_every_python_module_of_the_base_ships_at_the_checkout_revision(self):
+        """#427: lib/client_support.py shipped at the base's revision, without its crash-safe write."""
+        stale = {name: b'stale = 1\n' for name in (
+            'lib/client_support.py', 'client_support.py', 'lib/owned_native_session.py', 'lib/local_http_proxy.py',
+            'lib/compare_map_packages.py', 'player_profile.py', 'client_preparation.py', 'map_sync.py',
+            'release_installs.py', 'sound_packs.py', 'starter_shortcut.py', 'clan_wars.py', 'linux_release.py',
+            'ubuntu_menu.py', 'direct_client.py', 'group_connect.py',
+            'base_only_module.py')}
+        self.base.write_bytes(base_zip(stale))
+        self.sha = hashlib.sha256(self.base.read_bytes()).hexdigest()
+        self.build()
+        tree = self.top / 'out' / 'client'
+        rows = {row['path']: row['sha256'] for row in json.loads((tree / 'package-manifest.json').read_bytes())['files']}
+        # Crash-safe writes reach the zip (desktop_launcher saves through lib/client_support.save).
+        self.assertIn(b'os.fsync', (tree / 'lib/client_support.py').read_bytes())
+        self.assertEqual((tree / 'lib/client_support.py').read_bytes(), (bcr.ROOT / 'lib/client_support.py').read_bytes())
+        self.assertEqual((tree / 'lib/compare_map_packages.py').read_bytes(),
+                         (bcr.ROOT / 'compare_map_packages.py').read_bytes())  # lib/ ships the root module
+        self.assertEqual((tree / 'base_only_module.py').read_bytes(), b'stale = 1\n')  # nothing to replace it with
+        feed = bcr.UPDATE_CHANNELS[bcr.DIRECT_CHANNEL][1]
+        for name in rows:
+            if not name.endswith(('.py', '.pyw')) or name in feed:
+                continue  # the signed feed's files are packaged by source_payload
+            source = bcr.RELEASE_FILES.get(name) or bcr.runtime_source(name)
+            if name in bcr.MENU_ONLY or source is None:
+                continue
+            with self.subTest(name=name):
+                raw = (bcr.ROOT / source).read_bytes()
+                self.assertEqual((tree / name).read_bytes(), raw)
+                self.assertEqual(rows[name], bcr.sha256(raw))
+        for name in stale:
+            if name != 'base_only_module.py':
+                with self.subTest(name=name):
+                    self.assertNotEqual((tree / name).read_bytes(), b'stale = 1\n')
+
+    def test_runtime_source_maps_lib_copies_and_leaves_frozen_or_unknown_files(self):
+        self.assertEqual(bcr.runtime_source('lib/client_support.py'), 'lib/client_support.py')
+        self.assertEqual(bcr.runtime_source('lib/owned_native_session.py'), 'owned_native_session.py')
+        self.assertEqual(bcr.runtime_source('direct_network.py'), f'{bcr.DIRECT_SOURCE}/direct_network.py')
+        self.assertEqual(bcr.runtime_source('player_profile.py'), 'player_profile.py')
+        for name in ('python/Lib/os.py', 'runtime/x.py', 'lua/client.lua', 'base_only_module.py'):
+            self.assertIsNone(bcr.runtime_source(name), name)
+
     def test_no_launcher_exe_unless_asked(self):
         bcr.build(self.base, self.sha, 'test', '2026.11.30.001', 'a' * 40, 'https://store.example',
                   self.top / 'plain', self.group, now=1796000000)
