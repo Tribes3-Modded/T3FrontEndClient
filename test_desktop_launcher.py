@@ -1959,6 +1959,29 @@ class DesktopTest(unittest.TestCase):
             reply.write_text(expected)
             self.wait_for_mutator_response(app, lambda: game.pending is None)
             self.assertEqual(game.game_scale.get(), '75%')
+            self.assertTrue(game.game_fps.instate(['!readonly', '!disabled']))
+            self.assertTrue(game.game_scale.instate(['!readonly', '!disabled']))
+            previous = request.read_bytes()
+            for field, invalid, message in (
+                    (game.game_fps, ('', '-1', '1000', 'xxx', '1.5'), 'FPS'),
+                    (game.game_scale, ('', '49.99%', '100.01', '77.555', 'nan', 'xxxxx'), 'scale')):
+                original = field.get()
+                for value in invalid:
+                    field.set(value)
+                    apply.invoke()
+                    self.assertIsNone(game.pending)
+                    self.assertIn(message, game.status.get())
+                    self.assertEqual(request.read_bytes(), previous)
+                field.set(original)
+            for fps, scale, suffix in [('141', '83.25', '14108325'), ('0', 'Default', '00000000'),
+                                       ('60', '75%', '06007500')]:
+                game.game_fps.set(fps)
+                game.game_scale.set(scale)
+                apply.invoke()
+                expected = game.pending + '|321123432x00' + suffix
+                self.assertEqual(request.read_text(), expected)
+                reply.write_text(expected)
+                self.wait_for_mutator_response(app, lambda: game.pending is None)
             self.assertEqual(preset.get(), 'Custom')
             before = request.read_bytes()
             preset.set('Epic')
@@ -1975,6 +1998,16 @@ class DesktopTest(unittest.TestCase):
             game.fields[0].current(1)
             game.fields[0].event_generate('<<ComboboxSelected>>')
             self.assertEqual(preset.get(), 'Custom')
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x0012004200')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_scale.get(), '42%')
+            game.game_fps.set('90')
+            apply.invoke()
+            expected = game.pending + '|321123432x0009004200'
+            self.assertEqual(request.read_text(), expected)
+            reply.write_text(expected)
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
             game.load_settings()
             reply.write_text(game.pending + '|321123432x00120xxxxx')
             self.wait_for_mutator_response(app, lambda: game.pending is None)
