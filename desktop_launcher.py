@@ -4395,6 +4395,9 @@ class Desktop:
         self.label(heading, 'Match FPS limit', 10, True).pack(side='right', padx=8)
         scale_row = tk.Frame(panel, bg=BG)
         scale_row.pack(fill='x')
+        self.label(scale_row, 'Quality preset', 10, True).pack(side='left', padx=(0, 8))
+        preset = panel.quality_preset = ttk.Combobox(scale_row, values=levels, state='disabled', width=12)
+        preset.pack(side='left')
         scales = ('Default', '50%', '60%', '66.67%', '70%', '75%', '80%', '85%', '90%', '95%', '100%')
         scale = panel.game_scale = ttk.Combobox(scale_row, values=scales, state='disabled', width=12)
         scale.pack(side='right')
@@ -4414,6 +4417,24 @@ class Desktop:
             inputs.append(choice)
         status = tk.StringVar(panel)
         panel.fields, panel.status = inputs, status
+
+        # Presets only edit the visible quality groups. The game still validates
+        # and saves the entire selection on Apply, including older protocols.
+        def show_preset(event=None):
+            selected = {field.get() for field in inputs[:10] if field.instate(['readonly'])}
+            preset.set(selected.pop() if len(selected) == 1 else 'Custom')
+
+        def choose_preset(event):
+            level = preset.current()
+            if level >= 0 and preset.instate(['readonly']):
+                for field in inputs[:10]:
+                    if field.instate(['readonly']):
+                        field.current(level)
+
+        preset.bind('<<ComboboxSelected>>', choose_preset)
+        for field in inputs[:10]:
+            field.bind('<<ComboboxSelected>>', show_preset)
+
         actions = tk.Frame(panel, bg=BG)
         actions.pack(fill='x')
         apply = self.button(actions, 'Apply graphics', lambda: request(True))
@@ -4452,6 +4473,7 @@ class Desktop:
                     return
             fps.configure(state='disabled')
             scale.configure(state='disabled')
+            preset.configure(state='disabled')
             for field in inputs:
                 field.configure(state='disabled')
             apply.configure(state='disabled')
@@ -4515,6 +4537,8 @@ class Desktop:
                         field.current(int(value))
                         field.configure(state='readonly')
                 apply.configure(state='normal')
+                preset.configure(state='readonly')
+                show_preset()
                 status.set('Graphics applied.' if save else 'Current game settings loaded.')
 
             self.schedule_ui(100, poll, 50)
