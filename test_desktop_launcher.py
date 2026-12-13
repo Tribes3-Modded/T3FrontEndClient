@@ -2245,6 +2245,13 @@ class DesktopTest(unittest.TestCase):
         lobby, game = FakeLobby(), FakeGame()
         app = Desktop(root, lobby, lambda _: game)
         try:
+            # The startup capabilities request holds the controls busy until poll() delivers it; acting before
+            # then depended on how long the first update took (failed on a fast CI runner, PR #431).
+            end = time.monotonic() + 5
+            while app.busy and time.monotonic() < end:
+                root.update()
+                time.sleep(.02)
+            self.assertFalse(app.busy, 'The startup capabilities request did not complete.')
             room = lobby.room
             room.update(phase='ready', match={'id': 'a'*32, 'map': room['map'], 'status': 'ready',
                         'connectGrace': {'elapsedSeconds': 52, 'limitSeconds': 90,
