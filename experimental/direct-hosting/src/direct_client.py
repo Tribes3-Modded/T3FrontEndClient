@@ -389,6 +389,7 @@ class DirectClient(CommunityClient):
         self.career_bests = False
         self.career_speed = False
         self.career_life = False
+        self.career_seasons = False
         self.career_bots = False
         self.career_distance = False
         self.pug_discord_supported = False
@@ -434,6 +435,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        seasons = caps.get('careerSeasons')
+        self.career_seasons = self.career_boards and type(seasons) is int and seasons == 1
         bots = caps.get('careerBots')
         self.career_bots = self.career_boards and type(bots) is int and bots == 1
         distance = caps.get('careerDistance')
@@ -2343,7 +2346,12 @@ class RankedPugPanel:
         view.offset, view.sort = 0, 'overall'
         controls = tk.Frame(view, bg=background)
         controls.pack(fill='x', pady=6)
-        self.ui.label(controls, 'All-time ' + pool.title(), 18, True).pack(side='left')
+        self.ui.label(controls, pool.title(), 18, True).pack(side='left')
+        view.season = None
+        view.period = ttk.Combobox(controls, state='disabled', values=('All time',), width=14)
+        view.period.current(0)
+        view.period.pack(side='left', padx=6)
+        view.period.bind('<<ComboboxSelected>>', lambda _: self.change_season(pool))
         if getattr(self.lobby, 'career_bots', False):
             self.build_bot_board(tk, ttk, parent, background, pool)
             self.ui.button(controls, 'Top 5 bots', lambda: self.open_stats_view('bots-' + pool),
@@ -2421,7 +2429,8 @@ class RankedPugPanel:
         view = self.stats_views[key]
         view.table.delete(*view.table.get_children())
         view.message.set('Loading bot scores...')
-        self.submit(key, lambda: self.lobby.career(pool=pool, sort='bots', offset=0))
+        period = self.board_period(pool)
+        self.submit(key, lambda: self.lobby.career(pool=pool, sort='bots', offset=0, **period))
 
     def render_bots(self, pool, response):
         view = self.stats_views['bots-' + pool]
@@ -2429,6 +2438,7 @@ class RankedPugPanel:
         try:
             bots = response['bots']
             if (response['pool'] != pool or response['sort'] != 'bots' or 'players' in response
+                    or response.get('season') != self.stats_views['board-' + pool].season
                     or not isinstance(bots, list) or len(bots) > 5):
                 raise ValueError
             rows = []
@@ -2442,8 +2452,9 @@ class RankedPugPanel:
         except (KeyError, TypeError, ValueError):
             view.message.set('Invalid bot scores. Refresh to try again.')
             return
-        view.message.set('Most kills in a single match. Bots never earn player ranks.' if rows
-                         else 'No bot scores recorded in this pool yet.')
+        label = self.stats_views['board-' + pool].period.get()
+        view.message.set(label + ' / ' + ('Most kills in a single match. Bots never earn player ranks.' if rows
+                                         else 'No bot scores recorded in this pool yet.'))
         for row in rows:
             view.table.insert('', 'end', values=row)
 
@@ -2527,7 +2538,8 @@ class RankedPugPanel:
             view.message.set('Sign in with a player key to see your records.')
             return
         view.message.set('Loading personal records…')
-        self.submit(key, lambda: self.lobby.career(pool=pool, profile=profile))
+        period = self.board_period(pool)
+        self.submit(key, lambda: self.lobby.career(pool=pool, profile=profile, **period))
 
     def render_bests(self, pool, response):
         view = self.stats_views['bests-' + pool]
@@ -2535,12 +2547,14 @@ class RankedPugPanel:
         view.records.set('')
         try:
             matches, recent, best = response['matches'], response['recent'], response['best']
+            board = self.stats_views['board-' + pool]
             if (not self.board_id or response['playerId'] != self.board_id or response['pool'] != pool
+                    or response.get('season') != board.season
                     or type(matches) is not int or matches < 0 or not isinstance(recent, list)
                     or len(recent) != min(matches, 20)):
                 raise ValueError
             if matches == 0 and best is None:
-                view.message.set('No completed games in this pool yet.')
+                view.message.set(board.period.get() + ' / No completed games in this pool yet.')
                 return
             records = (f"Kills {best['kills']}   ·   Fewest deaths {best['deaths']}   ·   K/D {best['kd']:.2f}"
                        f"   ·   Assists {best['assists']}\nCaps {best['captures']}   ·   Returns {best['returns']}"
@@ -2573,10 +2587,32 @@ class RankedPugPanel:
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
-        view.message.set(f'All-time games: {matches}   ·   Showing the latest {len(rows)}')
+        view.message.set(f'{board.period.get()} games: {matches}   ·   Showing the latest {len(rows)}')
         view.records.set(records)
         for row in rows:
             view.table.insert('', 'end', values=row)
+
+    def board_period(self, pool):
+        season = self.stats_views['board-' + pool].season
+        return {'season': season} if season else {}
+
+    def change_season(self, pool):
+        view = self.stats_views['board-' + pool]
+        if any(prefix + pool in self.pending for prefix in ('board-', 'bests-', 'bots-')):
+            view.period.set(view.season or 'All time')
+            view.message.set('Wait for the current request before changing season.')
+            return
+        choice = view.period.get()
+        if choice not in view.period['values']:
+            view.period.set(view.season or 'All time')
+            return
+        view.season = None if choice == 'All time' else choice
+        view.offset = 0
+        view.table.delete(*view.table.get_children())
+        view.next.configure(state='disabled')
+        view.previous.configure(state='disabled')
+        view.tip.set('')
+        self.load_board(pool, sort=view.sort)
 
     def load_board(self, pool, change=0, *, sort=None):
         key = 'board-' + pool
@@ -2586,11 +2622,17 @@ class RankedPugPanel:
         offset = 0 if sort else max(0, view.offset + change)
         field = sort or view.sort
         view.message.set('Loading player stats…')
-        self.submit(key, lambda: (offset, field, self.lobby.career(pool=pool, sort=field, offset=offset)))
+        period = self.board_period(pool)
+        self.submit(key, lambda: (offset, field, self.lobby.career(pool=pool, sort=field, offset=offset, **period)))
 
     def render_board(self, pool, offset, sort, response):
         view = self.stats_views['board-' + pool]
         try:
+            seasons = response.get('seasons', []) if isinstance(response, dict) else None
+            if (not isinstance(seasons, list) or any(not isinstance(s, str) or not re.fullmatch(
+                    r'[A-Za-z][A-Za-z0-9_-]{0,31}', s) for s in seasons) or len(set(seasons)) != len(seasons)
+                    or response.get('season') != view.season or (view.season and view.season not in seasons)):
+                raise ValueError
             if (response['pool'] != pool or response['sort'] != sort or type(response['more']) is not bool
                     or not isinstance(response['players'], list) or len(response['players']) > 25):
                 raise ValueError
@@ -2635,6 +2677,8 @@ class RankedPugPanel:
             view.message.set('Invalid player stats. Refresh to try again.')
             return
         view.tip.set('')
+        if getattr(self.lobby, 'career_seasons', False):
+            view.period.configure(values=('All time', *seasons), state='readonly' if seasons else 'disabled')
         view.offset, view.sort = offset, sort
         view.table.delete(*view.table.get_children())
         for row, own in rows:
