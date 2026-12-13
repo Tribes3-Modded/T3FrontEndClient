@@ -51,6 +51,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
 - [ ] #427 Starter: empty/corrupt saved JSON forces a new game folder every start instead of being repaired
+- [ ] #434 Starter: seed blank player settings via Import retail settings; don't flag the game's line-break-only INIs
 
 ## Progress log
 
@@ -180,3 +181,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49. Add a gameplay FPS limit to fullscreen Tribes Settings. Keep the separate menu cap, preserve unsupported limits and restore the saved limit on travel.
 - 2026-12-13: Refs #434. Recognize Unreal line-break-only player INIs as defaults, including after crash recovery. Preserve the separate Engine.ini repair and existing retail import decision.
 - 2026-12-13: Refs #434. Seed missing and default game INIs via the locked retail importer after recovery, with read-only Steam prefix discovery on Linux. Extend manual import to EnhancedInput and Scalability. Preserve populated player files and stay out of Engine.ini.
+- 2026-12-13: Added #434 (seed blank or missing player settings from retail) to this milestone's issues; it follows #427. Tracking only, no code change in this commit.

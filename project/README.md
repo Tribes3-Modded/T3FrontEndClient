@@ -12,6 +12,7 @@ Milestone IDs are **shared with T3BackEndServer**, so a milestone such as M6 (lo
 | [M4](milestones/M4-sensors-and-minimap.md) | Sensors, radar and minimap (client side) |
 | [M5](milestones/M5-map-platform.md) | Map platform, audio and environment (client side) |
 | [M6](milestones/M6-lobby-and-match-control.md) | Lobby and match control (client side) |
+| [M7](milestones/M7-stats-demos-achievements.md) | Stats, demos and achievements (client side) |
 | [M8](milestones/M8-hosting-and-environments.md) | Self-hosting, local play and environments (client side) |
 | [M9](milestones/M9-bot-training.md) | Bots and training tools |
 
