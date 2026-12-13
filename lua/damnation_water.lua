@@ -574,7 +574,7 @@ local function water_steps(resolve,valid)
     end
 end
 
-local function underwater_loops(env,load,jet,bubbles)
+local function underwater_loops(env,load,jet,bubbles,breath)
     local valid=env.valid
     local stop_distance,inner_distance=5250,1050 -- T2 CloseLooping3d, scaled by 1.05.
     local bubble_speed_squared=105^2 -- The Torque player starts bubbles above 1 m/s.
@@ -591,6 +591,22 @@ local function underwater_loops(env,load,jet,bubbles)
             local v=pawn:GetVelocity()
             return v.X*v.X+v.Y*v.Y+v.Z*v.Z>bubble_speed_squared
         end}
+    end
+    if breath and next(breath) then
+        -- T2 ClosestLooping3d. Use only explicit armor mesh tokens. Do not
+        -- infer a voice from armor weight, team or the player's name.
+        local function variant(pawn)
+            local mesh=valid(pawn.Mesh) and pawn.Mesh:GetSkeletalMeshAsset()
+            if not mesh or not valid(mesh) then return end
+            local name='_'..mesh:GetFName():ToString():lower()..'_'
+            if name:find('_bioderm_',1,true) then return breath.bioderm end
+            if name:find('_female_',1,true) then return breath.female end
+        end
+        loops[#loops+1]={name='breath',inner=525,outer=3150,active=function()return true end,
+            select=function(pawn)
+                local ok,result=pcall(variant,pawn)
+                return ok and result or breath.default
+            end}
     end
     local voices={}
     local checked=false
@@ -660,12 +676,19 @@ local function underwater_loops(env,load,jet,bubbles)
             if distance_squared<stop_distance*stop_distance and submerged(row,surfaces) and row.pawn:GetHealth()>0 then
                 local player_voices=voices[key] or {}
                 voices[key]=player_voices
-                local gain=math.min(1,(stop_distance-math.sqrt(distance_squared))/(stop_distance-inner_distance))
+                local distance=math.sqrt(distance_squared)
                 for index,loop in ipairs(loops) do
                     local voice=player_voices[index]
-                    if loop.active(row.pawn) then
-                        local ok,updated=pcall(refresh,gameplay,row.capsule,loop.candidates,voice,gain,now)
+                    local outer,inner=loop.outer or stop_distance,loop.inner or inner_distance
+                    local candidates=loop.candidates
+                    if loop.select and distance<outer then
+                        candidates=voice and voice.candidates or loop.select(row.pawn)
+                    end
+                    if candidates and distance<outer and loop.active(row.pawn) then
+                        local gain=math.min(1,(outer-distance)/(outer-inner))
+                        local ok,updated=pcall(refresh,gameplay,row.capsule,candidates,voice,gain,now)
                         if ok then
+                            updated.candidates=candidates
                             player_voices[index]=updated
                         else
                             stop(voice)
@@ -775,7 +798,13 @@ local function factory(env)
                 steps=water_steps(descriptor.resolve_sound,valid)
                 local jet=descriptor.resolve_sound('armor.jet.underwater')
                 local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
-                if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
+                local cue='armor.underwater.breath'
+                local breath={default=descriptor.resolve_sound(cue),
+                    female=descriptor.resolve_sound(cue,cue..'.female'),
+                    bioderm=descriptor.resolve_sound(cue,cue..'.bioderm')}
+                if jet or bubbles or next(breath) then
+                    update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles,breath)
+                end
             end
             local function splash(event,armor,now,travel_speed)
                 local surface,x,y,speed,direction=event.surface,event.x,event.y,event.speed,event.direction
