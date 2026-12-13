@@ -119,3 +119,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-11: On dev/t24085 for #286, ZIP and store sound-pack checks use the running Starter version. Older ZIPs preserve newer damaged selections and matching ones repair files. All 29 sound-pack tests and paired source checks passed. Published ZIP and in-game audio verification remain pending.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve 14 verified T2-ENV footstep waves and alternate them on grounded water travel by armor and depth. Cadence uses distance, pending in-game listening.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve T2 armor breathing waves and play only during full submersion at ClosestLooping3d range. Default when a mesh has no explicit variant.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#657. Preserve inline ambient slot volume and pitch and accept omitted default properties. TA music and map data remain open.

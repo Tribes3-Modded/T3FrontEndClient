@@ -363,7 +363,13 @@ class MapMusicTests(unittest.TestCase):
             'format': 1, 'kind': 'map-override', 'set': 'TA', 'map_id': MAP.id,
             'bindings': {event: {'asset': SOURCE+'MapSplash'}},
             'ambient_playback': 'runtime',
-            'ambients': [{'position_cm': [10, 20, 30], 'event': source}],
+            'ambients': [{'position_cm': [10, 20, 30], 'event': source},
+                         {'position_cm': [0, 0, 0], 'ambient': {'slots': [
+                             {'asset': SOURCE+'Wind', 'volume_scale': 0.5, 'pitch_scale': 0.75},
+                             {'asset': SOURCE+'Unsafe', 'pitch_scale': True},
+                             {'asset': SOURCE+'Unsafe', 'volume_scale': -1},
+                             {'asset': SOURCE+'Birds', 'weight': 2},
+                         ]}}],
         }
         selected = {
             'format': 1, 'kind': 'pack', 'set': 'TA',
@@ -392,6 +398,12 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result[2].pitch, 1.3)
         self.assertEqual(row.ambient_sounds[1].event, source)
         self.assertEqual(row.ambient_sounds[1].z, 30)
+        inline = row.ambient_sounds[2]
+        self.assertEqual(inline.radius, 3000)
+        self.assertEqual(len(inline.choices), 2)
+        wind, birds = inline.choices[1], inline.choices[2]
+        self.assertEqual((wind.asset, wind.volume, wind.pitch), (SOURCE+'Wind.Wind', 0.5, 0.75))
+        self.assertEqual((birds.weight, birds.volume, birds.pitch), (2, 1, 1))
         self.assertEqual(row.resolve_sound(source)[1].asset, SOURCE+'SelectedSplash.SelectedSplash')
         self.assertEqual(row.music_route, 't2_desert')
 
