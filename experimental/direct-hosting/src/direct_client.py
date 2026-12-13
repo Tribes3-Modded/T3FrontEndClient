@@ -385,6 +385,7 @@ class DirectClient(CommunityClient):
         self.pug_supported = False
         self.career_supported = False
         self.shared_ranked_supported = False
+        self.career_boards = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -424,6 +425,8 @@ class DirectClient(CommunityClient):
         self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.career_supported = caps.get('careerStats') == 1
+        boards = caps.get('careerBoards')
+        self.career_boards = self.career_supported and type(boards) is int and boards == 1
         ranked_version = caps.get('careerRankedStats')
         self.shared_ranked_supported = self.career_supported and type(ranked_version) is int and ranked_version == 1
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
@@ -2181,10 +2184,13 @@ class RankedPugPanel:
             self.teams[side] = names
 
         if career_supported:
-            if self.ranked_supported or shared_ranked:
+            boards = getattr(lobby, 'career_boards', False)
+            if self.ranked_supported or shared_ranked or boards:
                 views = tk.Frame(stats, bg=BG)
                 views.pack(fill='x', pady=(0, 8))
                 tabs = [('career', 'Career')]
+                if boards:
+                    tabs.extend([('board-ranked', 'Ranked'), ('board-pubs', 'Pubs')])
                 if shared_ranked:
                     tabs.append(('shared-ranked', 'Shared ranked'))
                 if self.ranked_supported:
@@ -2194,6 +2200,9 @@ class RankedPugPanel:
                         side='left', padx=(0, 8))
             self.build_career_view(tk, ttk, stats, BG)
             self.stats_views['career'] = self.career_stats
+            if boards:
+                for pool in ('ranked', 'pubs'):
+                    self.build_board(tk, ttk, stats, BG, pool)
             if shared_ranked:
                 self.build_shared_ranked_view(tk, ttk, stats, BG)
         self.ranked_stats = stats = tk.Frame(stats, bg=BG)
@@ -2298,6 +2307,98 @@ class RankedPugPanel:
             ('map', 'Recent matches', 145), ('region', 'Server region', 100), ('kind', 'Lobby', 85),
             ('score', 'Score', 65), ('kills', 'Kills', 52), ('deaths', 'Deaths', 58),
         ), expand=False)
+
+    metals = (('Fe', 'Iron'), ('Pb', 'Lead'), ('Al', 'Aluminium'), ('Zn', 'Zinc'), ('Cu', 'Copper'),
+              ('Ni', 'Nickel'), ('Sn', 'Tin'), ('Ag', 'Silver'), ('Pd', 'Palladium'), ('Pt', 'Platinum'),
+              ('Au', 'Gold'), ('Rh', 'Rhodium'))
+
+    def build_board(self, tk, ttk, parent, background, pool):
+        view = self.stats_views['board-' + pool] = tk.Frame(parent, bg=background)
+        view.offset, view.sort = 0, 'overall'
+        controls = tk.Frame(view, bg=background)
+        controls.pack(fill='x', pady=6)
+        self.ui.label(controls, 'All-time ' + pool.title(), 18, True).pack(side='left')
+        for label, step in [('Refresh', 0), ('Next', 25), ('Previous', -25)]:
+            button = self.ui.button(controls, label, lambda n=step: self.load_board(pool, n), False)
+            button.pack(side='right', padx=3)
+            if step:
+                button.configure(state='disabled')
+                setattr(view, label.lower(), button)
+        columns = (('name', 'Player', 145), ('overall', 'Overall', 78), ('matches', 'Games', 68),
+                   ('kills', 'Kills', 85), ('deaths', 'Deaths', 85), ('kd', 'K/D', 92), ('assists', 'Assists', 85),
+                   ('captures', 'Caps', 80), ('returns', 'Returns', 88), ('flagGrabs', 'Grabs', 80),
+                   ('flagHeldSeconds', 'Carry', 108))
+        view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
+        view.titles = {key: title for key, title, _ in columns}
+        for key in list(view.titles)[1:]:
+            tree.heading(key, command=lambda field=key: self.load_board(pool, sort=field))
+        view.message = tk.StringVar()
+        view.tip = tk.StringVar()
+        ttk.Label(view, textvariable=view.message).pack(anchor='w')
+        ttk.Label(view, textvariable=view.tip).pack(anchor='w')
+
+        def hover(event):
+            item = tree.identify_row(event.y)
+            column = tree.identify_column(event.x)
+            value = tree.set(item, column) if item and column and column != '#0' else ''
+            symbol = value.split(' ')[-1] if column not in ('#1', '#3') else ''
+            view.tip.set('Iron (unranked)' if symbol == '*' else dict(self.metals).get(symbol, ''))
+
+        tree.bind('<Motion>', hover)
+        tree.bind('<Leave>', lambda _: view.tip.set(''))
+
+    def load_board(self, pool, change=0, *, sort=None):
+        key = 'board-' + pool
+        if key in self.pending:
+            return
+        view = self.stats_views[key]
+        offset = 0 if sort else max(0, view.offset + change)
+        field = sort or view.sort
+        view.message.set('Loading player stats…')
+        self.submit(key, lambda: (offset, field, self.lobby.career(pool=pool, sort=field, offset=offset)))
+
+    def render_board(self, pool, offset, sort, response):
+        view = self.stats_views['board-' + pool]
+        try:
+            if (response['pool'] != pool or response['sort'] != sort or type(response['more']) is not bool
+                    or not isinstance(response['players'], list) or len(response['players']) > 25):
+                raise ValueError
+            rows = []
+            for player in response['players']:
+                if not re.fullmatch('k_[a-f0-9]{32}', player['playerId']):
+                    raise ValueError
+                values = [player['name']]
+                for key in list(view.titles)[1:]:
+                    if key == 'matches':
+                        values.append(player[key])
+                        continue
+                    rank = player['ranks'][key]
+                    if type(rank) is not int or not 1 <= rank <= len(self.metals):
+                        raise ValueError
+                    symbol = self.metals[rank-1][0]
+                    if key == 'overall':
+                        values.append(symbol if player['qualified'] else 'Fe *')
+                    else:
+                        value = player[key]
+                        if key == 'flagHeldSeconds':
+                            value = self.duration(value)
+                        elif key == 'kd':
+                            value = f'{value:.2f}'
+                        values.append(f'{value} {symbol}')
+                rows.append(values)
+            minimum = response['minimumMatches']
+        except (KeyError, TypeError, ValueError, OverflowError):
+            view.message.set('Invalid player stats. Refresh to try again.')
+            return
+        view.tip.set('')
+        view.offset, view.sort = offset, sort
+        view.table.delete(*view.table.get_children())
+        for row in rows:
+            view.table.insert('', 'end', values=row)
+        view.previous.configure(state='normal' if offset else 'disabled')
+        view.next.configure(state='normal' if response['more'] and offset < 99975 else 'disabled')
+        view.message.set(f'Sorted by {view.titles[sort]} ↓   ·   * Unranked until {minimum} games   ·   Hover for metal'
+                         if rows else 'No player results yet.')
 
     def build_shared_ranked_view(self, tk, ttk, parent, background):
         panel = self.stats_views['shared-ranked'] = tk.Frame(parent, bg=background)
@@ -2483,6 +2584,8 @@ class RankedPugPanel:
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
+        elif self.stats_view in ('board-ranked', 'board-pubs'):
+            self.load_board(self.stats_view[6:])
         elif self.stats_view == 'shared-ranked':
             self.load_shared_ranked()
         else:
@@ -2695,6 +2798,11 @@ class RankedPugPanel:
                         self.career_history_message.set(error)
                     else:
                         self.render_career_history(value)
+                elif kind in ('board-ranked', 'board-pubs'):
+                    if error:
+                        self.stats_views[kind].message.set(error)
+                    else:
+                        self.render_board(kind[6:], *value)
                 elif kind == 'shared-ranked':
                     if error:
                         self.shared_ranked_message.set(error)

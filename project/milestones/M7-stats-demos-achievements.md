@@ -21,3 +21,4 @@ Players see match results, career and ranked stats in the Starter, earn achievem
 ## Progress log
 
 - 2026-12-13: Milestone created to match backend M7. Added #443, the client half of backend #668: a Stats page with Ranked and Pubs tabs, sortable boards, seasons and metal badges. Planning only; no code yet. Earlier Stats work (#382 and Career) stays logged in M6.
+- 2026-12-13: Refs #443. Add all-time Ranked and Pubs boards on supported hosts with server-side sorting and metal symbols. Season, personal and per-weapon coverage and player checks remain.
