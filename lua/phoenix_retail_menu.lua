@@ -279,32 +279,75 @@ local function write_match_state(match, state)
     assert(os.rename(path .. ".tmp", path))
 end
 
--- The in-game Settings tab reads the live profile. Only these six scalability
--- groups can be changed, never arbitrary properties or console commands.
+-- The in-game Settings tab reads the live profile. Only allowlisted graphics
+-- options can be changed, never arbitrary properties or console commands.
 local qualityGroups = {"ViewDistance", "Texture", "Shadow", "AntiAliasing", "VisualEffect", "PostProcessing"}
-local function graphics_values(settings)
+-- The first six fields are the original Starter exchange. Optional groups
+-- use x for an unavailable engine binding. Never use request text as a key.
+local extraGraphics = {
+    {"GetGlobalIlluminationQuality","SetGlobalIlluminationQuality"},
+    {"GetReflectionQuality","SetReflectionQuality"},
+    {"GetFoliageQuality","SetFoliageQuality"},
+    {"GetShadingQuality","SetShadingQuality"},
+    {"IsVSyncEnabled","SetVSyncEnabled",true},
+    {"IsDynamicResolutionEnabled","SetDynamicResolutionEnabled",true},
+}
+local function extra_value(settings, option)
+    assert(settings[option[2]])
+    local value = settings[option[1]](settings)
+    if option[3] then
+        assert(type(value) == "boolean")
+        return value and "1" or "0"
+    end
+    assert(math.tointeger(value) and value >= 0 and value <= 4)
+    return tostring(math.tointeger(value))
+end
+
+local function graphics_values(settings, extended)
     local result = {}
     for i, group in ipairs(qualityGroups) do
         local value = settings["Get" .. group .. "Quality"](settings)
         assert(math.tointeger(value) and value >= 0 and value <= 4, "Unknown quality level")
         result[i] = tostring(math.tointeger(value))
     end
+    if extended then
+        for i, option in ipairs(extraGraphics) do
+            local ok, value = pcall(extra_value, settings, option)
+            result[#qualityGroups+i] = ok and value or "x"
+        end
+    end
     return table.concat(result)
 end
 
 local function apply_graphics(payload)
-    assert(payload == "read" or payload:match("^[0-4][0-4][0-4][0-4][0-4][0-4]$"), "Invalid quality levels")
+    local extended = payload == "read2" or #payload == 12
+    if payload ~= "read" and payload ~= "read2" then
+        assert((#payload == 6 or extended) and not payload:sub(1,6):find("[^0-4]")
+            and not payload:sub(7,10):find("[^0-4x]") and not payload:sub(11):find("[^01x]"),
+            "Invalid quality levels")
+    end
     local defaults = StaticFindObject("/Script/Engine.Default__GameUserSettings")
     local settings = defaults:GetGameUserSettings()
     assert(valid(settings), "Game settings unavailable")
-    local original = graphics_values(settings)
-    if payload == "read" or payload == original then return original end
+    local original = graphics_values(settings, extended)
+    if payload == "read" or payload == "read2" or payload == original then return original end
+    assert(original:gsub("%d","_") == payload:gsub("%d","_"), "Graphics capabilities changed")
     local function set(values)
         for i, group in ipairs(qualityGroups) do
             settings["Set" .. group .. "Quality"](settings, tonumber(values:sub(i,i)))
         end
+        if extended then
+            for i, option in ipairs(extraGraphics) do
+                local digit = values:sub(#qualityGroups+i, #qualityGroups+i)
+                if digit ~= "x" then
+                    local value = tonumber(digit)
+                    if option[3] then value = digit == "1" end
+                    settings[option[2]](settings, value)
+                end
+            end
+        end
         settings:ApplyNonResolutionSettings()
-        assert(graphics_values(settings) == values, "Game rejected quality levels")
+        assert(graphics_values(settings, extended) == values, "Game rejected quality levels")
     end
     local ok, reason = pcall(function()
         set(payload)

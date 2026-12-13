@@ -64,9 +64,32 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(not pcall(apply_graphics,'991200'))
             assert(apply_graphics('432104') == '432104' and saves == 1)
             assert(apply_graphics('read') == '432104')
+            assert(apply_graphics('read2') == '432104xxxxxx')
+            assert(not pcall(apply_graphics,'432104111111'))
+            local extra = {4,3,2,1,true,false}
+            for i, option in ipairs(extraGraphics) do
+                settings[option[1]]=function() return extra[i] end
+                settings[option[2]]=function(_, value)
+                    assert(type(value) == (option[3] and 'boolean' or 'number'))
+                    extra[i]=value
+                end
+            end
+            assert(apply_graphics('read2') == '432104432110')
+            assert(not pcall(apply_graphics,'432104432122'))
+            assert(not pcall(apply_graphics,'4321044321xx'))
+            assert(apply_graphics('432104123401') == '432104123401')
+            assert(not extra[5] and extra[6] and saves == 2)
+            settings.SetFoliageQuality = nil
+            assert(apply_graphics('read2') == '43210412x401')
+            assert(not pcall(apply_graphics,'432104123401'))
+            assert(apply_graphics('43210412x410') == '43210412x410')
+            assert(saves == 3 and extra[3] == 3)
+            settings.SaveSettings = function() error('save failed') end
+            assert(not pcall(apply_graphics,'00000000x001'))
+            assert(apply_graphics('read2') == '43210412x410')
             settings.SetShadowQuality = function() error('unsupported') end
             assert(not pcall(apply_graphics,'111111'))
-            assert(apply_graphics('read') == '432104' and saves == 1)
+            assert(apply_graphics('read') == '432104' and saves == 3)
         """)
 
     def test_legacy_public_link_collapses_and_play_is_highlighted(self):
