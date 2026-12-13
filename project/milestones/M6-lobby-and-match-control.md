@@ -53,6 +53,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #427 Starter: empty/corrupt saved JSON forces a new game folder every start instead of being repaired
 - [ ] #434 Starter: seed blank player settings via Import retail settings; don't flag the game's line-break-only INIs
 - [ ] #462 Offer the server release before launching the retail game on Windows and Linux
+- [ ] #467 Keep expensive cooked assets verified across large catalogs
 
 ## Progress log
 
@@ -188,3 +189,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49. Accept custom match FPS and render scale in fullscreen Tribes Settings with validation before sending edits to the game.
 - 2026-12-13: Refs #462. Offer same-channel server releases before staging the retail home, with a guarded restart on Windows and a native Steam handoff on Linux.
 - 2026-12-13: One window on launch (#462, follow-up to #465): the pre-launch update question, download progress and failure notice show in the Starting window on Windows and in the native Starter window on Linux; message box only as a fallback. dev/aoakeley; unit tests pass; not yet seen on a real older-to-newer Beta start.
+- 2026-12-13: Refs #467. Keep large verified cooked files under the shared cache bounds with stable tie ordering. Paired with Tribes3-Modded/T3BackEndServer#685.

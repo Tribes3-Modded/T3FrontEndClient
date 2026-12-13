@@ -91,9 +91,24 @@ class BulkReceipts:
         records = {key: value for key, value in self.records.items()
                    if isinstance(value, dict) and type(value.get('verified_at')) in (int, float)
                    and 0 <= stamp - value['verified_at'] < MAX_AGE}
-        records = dict(sorted(records.items(), key=lambda row: row[1]['verified_at'], reverse=True)[:MAX_ENTRIES])
-        raw = (json.dumps(dict(format=1, namespace=self.namespace, records=records), separators=(',', ':')) + '\n').encode()
-        if len(raw) > LIMIT:
+        # A full catalog scan can exceed both bounds. Newest-first then
+        # evicts previously verified maps for tiny files at the end of a scan.
+        # Rank by bytes saved, with stable ties. Hits never renew verified_at.
+        def priority(key):
+            identity = records[key].get('identity')
+            size = identity[2] if isinstance(identity, list) and len(identity) == 5 else None
+            return (-size if type(size) is int and size >= 0 else 0, key)
+
+        keys = sorted(records, key=priority)[:MAX_ENTRIES]
+        while keys:
+            selected = {key: records[key] for key in keys}
+            raw = (json.dumps(dict(format=1, namespace=self.namespace, records=selected),
+                              separators=(',', ':')) + '\n').encode()
+            if len(raw) <= LIMIT:
+                break
+            # Long or escaped paths may hit the byte cap before the count cap.
+            keys = keys[:min(len(keys) - 1, len(keys) * LIMIT // len(raw))]
+        else:
             return
         temporary = self.path.with_name(self.path.name + '.' + uuid.uuid4().hex + '.tmp')
         with temporary.open('xb') as stream:
