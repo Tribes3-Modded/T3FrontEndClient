@@ -80,9 +80,12 @@ def verify_game(source, workspace, force=False):
     old = {}
     if cache.is_file() and not force:
         try:
-            old = json.loads(cache.read_text())
-        except (OSError, ValueError):
-            pass
+            cached = json.loads(cache.read_text(encoding='utf-8'))
+            if not isinstance(cached, dict) or type(cached.get('verified_at')) not in (int, float):
+                raise ValueError('Invalid source verification cache')
+            old = cached
+        except (OSError, ValueError, RecursionError):
+            print(f'Cannot read {cache.name}. Rebuilding it from verified files.', flush=True)
     reused = (old.get('source') == str(source) and old.get('manifest') == key
               and old.get('identities') == identities and 0 <= time.time() - old.get('verified_at', 0) < 86400)
     if not reused:

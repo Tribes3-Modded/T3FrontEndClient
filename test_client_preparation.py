@@ -270,6 +270,19 @@ class ClientPreparationTest(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'expired'):self.claim(descriptor,clock=lambda:float('inf'))
  def stable(self):
   return lock_stable_game(self.package,self.source,self.workspace)
+ def test_damaged_ready_is_rebuilt_once_on_the_same_install(self):
+  with self.stable() as stable:
+   self.prepare(stable=stable)
+   for raw in (b'',b'{',b'[]',b'{"bulk":null}',bytes([255])):
+    with self.subTest(raw=raw):
+     stable.ready.write_bytes(raw)
+     restored=self.prepare(stable=stable)
+     self.assertEqual(self.claim(restored,stable=stable)['stable_game'],str(stable.game))
+     self.assertTrue(json.loads(stable.ready.read_bytes())['bulk'])
+     asset=stable.game/'Topaz/Content/Paks/original.pak'
+     before=identity(asset)
+     self.prepare(stable=stable)
+     self.assertEqual(before,identity(asset))
  def test_stable_slot_reuses_verified_executable_runtime_and_bulk_across_preparations(self):
   with self.stable() as stable:
    first=self.prepare(stable=stable)
@@ -549,7 +562,10 @@ class ClientPreparationTest(unittest.TestCase):
   base=self.package/'base-game-manifest.json';base.write_text(json.dumps(self.original))
   self.package_manifest['files'].append({'path':base.name,'bytes':base.stat().st_size,'sha256':digest(base)})
   (self.package/'package-manifest.json').write_text(json.dumps(self.package_manifest))
+  cache=self.workspace/'verified-source.json'
+  cache.write_bytes(b'[]')
   original,observed,verification=support.verify_game(self.source,self.workspace)
+  self.assertEqual(json.loads(cache.read_bytes())['identities'],observed)
   self.assertEqual(observed,{item['path']:list(identity(self.source/item['path']))for item in original['files']})
   self.original,self.source_ids=original,observed
   self.assertTrue(self.claim(self.prepare())['private_executable_sha256'])
