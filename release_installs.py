@@ -567,6 +567,76 @@ def entry_script(folder):
     return next((Path(folder) / name for name in ENTRIES if (Path(folder) / name).is_file()), None)
 
 
+SKIP_RELEASE_ENV = 'PHOENIX_STARTER_RELEASE_CHECKED'  # one restart, never saved
+
+
+def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tick=.2):
+    """Run ``work(report, cancelled)`` on a thread behind a small window that shows its latest line.
+
+    ``report(None)`` hides the window: the game is on screen. Closing the window or its button asks the
+    work to stop. Without a display the lines go to the console."""
+    state = {'line': '', 'done': False}
+    stop = threading.Event()
+
+    def run():
+        try:
+            state['result'] = work(lambda line: state.__setitem__('line', line), stop.is_set)
+        except Exception as error:  # noqa: BLE001 - reported by the caller's thread
+            state['error'] = error
+        finally:
+            state['done'] = True
+
+    worker = threading.Thread(target=run, name='Phoenix menu wait')
+    try:
+        import tkinter as tk
+        window = tk.Tk()
+    except Exception:  # noqa: BLE001 - no Tk or no display: the console still says what is happening
+        window = None
+    worker.start()
+    if window is None:
+        printed = ''
+        while not state['done']:
+            if state['line'] and state['line'] != printed:
+                printed = state['line']
+                print(printed, flush=True)
+            time.sleep(tick)
+    else:
+        window.title(title)
+        window.configure(bg='#0d1927', padx=22, pady=18)
+        window.resizable(False, False)
+        label = tk.Label(window, text='', bg='#0d1927', fg='#eff7ff', wraplength=440, justify='left',
+                         anchor='w', width=58)
+        label.pack(fill='x')
+        if classic_button:
+            tk.Button(window, text='Open the classic launcher instead', command=stop.set).pack(
+                anchor='w', pady=(14, 0))
+        window.protocol('WM_DELETE_WINDOW', stop.set)
+        visible = True
+
+        def refresh():
+            nonlocal visible
+            if state['done']:
+                window.destroy()
+                return
+            line = state['line']
+            if line is None and visible:
+                window.withdraw()
+                visible = False
+            elif line is not None:
+                label.configure(text=line)
+                if not visible:
+                    window.deiconify()
+                    visible = True
+            window.after(int(tick * 1000), refresh)
+
+        refresh()
+        window.mainloop()
+    worker.join()
+    if 'error' in state:
+        raise state['error']
+    return state['result']
+
+
 def built_as_release(root):
     """A Starter from a versioned release (it carries RELEASE.json) updates from GitHub releases only,
     never from the older signed Starter feed, which could replace release files with older ones."""

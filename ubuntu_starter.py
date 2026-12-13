@@ -355,6 +355,21 @@ class GameHandoff:
                 self._cancel()
 
 
+def wait_for_menu_exit(state, *, timeout=30):
+    # Proton writes finished just before the Steam dispatcher releases
+    # this lock. Both Snap and regular Steam lock the same inode.
+    from ubuntu_startup import StarterBusy
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with exclusive(state / 'steam-session.lock'):
+                return
+        except StarterBusy:
+            if time.monotonic() >= deadline:
+                raise StarterBusy('Steam is still closing the last session. Try again when it exits.')
+            time.sleep(.2)
+
+
 def open_menu(state, *, launch=subprocess.Popen, run=None):
     """Start a test release in the in-game menu, as the Windows Starter does (ubuntu_menu).
 
@@ -390,7 +405,9 @@ def open_menu(state, *, launch=subprocess.Popen, run=None):
             raise
     except (OSError, ValueError) as exc:
         return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
-    return (run or ubuntu_menu.run_native)(ROOT, request)
+    if run is not None:
+        return run(ROOT, request)
+    return ubuntu_menu.run_native(ROOT, request, wait_for_exit=lambda: wait_for_menu_exit(state))
 
 
 def dispatch(command):
@@ -909,6 +926,16 @@ def main(args=None, *, owned_state=None, on_ready=None):
         notice = None
         if versioned and not parsed.check_lobby:
             menu = open_menu(state)
+            if menu is not None and menu[0] == 'retry':
+                # A pre-game switch failed. Ask Steam once for the current
+                # release, carrying the one-shot guard in the new request.
+                print(menu[1], file=sys.stderr)
+                try:
+                    from tkinter import messagebox
+                    messagebox.showwarning('Phoenix Rising', menu[1] + '\nStarting your current release.')
+                except Exception:
+                    pass  # Keep the logged reason on a headless start.
+                menu = open_menu(state)
             if menu is not None:
                 if menu[0] == 'closed':
                     return 0  # ubuntu_startup restarts into a release selected from the menu

@@ -345,6 +345,101 @@ class UnrealStarter(unittest.TestCase):
         manifest.touch()
         (self.root / 'RELEASE.json').write_bytes(release_file(channel, '2026.12.11.011'))
 
+    def test_release_offer_precedes_map_and_retail_start(self):
+        import phoenix_retail_start as retail
+        from release_contract import RELEASE_CAPABILITY
+        from release_channel import LAUNCH_ENV
+        self.retail_release('test')
+        order = []
+        lobby = Mock()
+        next_tag = 'test-v2026.12.11.012'
+        announcement = dict(channel='test', version='2026.12.11.012', client=next_tag)
+        lobby.capabilities.return_value = {RELEASE_CAPABILITY: announcement}
+        lobby.close.side_effect = lambda: order.append('closed')
+
+        def relaunch(folder, *, reconnect_server):
+            self.assertEqual(os.environ.get(retail.SKIP_RELEASE_ENV), '1')
+            order.append('relaunch')
+
+        def install(root, tag, progress):
+            self.assertEqual(tag, next_tag)
+            self.assertEqual(os.environ[LAUNCH_ENV], 'test')
+            order.append('install')
+            return self.root / tag
+
+        with (patch.dict(os.environ, {LAUNCH_ENV: 'test'}),
+              patch.dict('sys.modules', direct_client=SimpleNamespace(
+                  preferred_group_lobby=lambda _: (lobby, (self.server_id, 'test')))),
+              patch.object(retail, '_load_package', return_value=('home', {})),
+              patch('startup_paths.installation_options', return_value=(None, self.root / 'workspace')),
+              patch('client_support.discover_game', return_value=self.root.parent / 'Steam'),
+              patch('client_support.verify_game') as verify,
+              patch('native_resource_gate.native_resources'),
+              patch.object(retail, '_start_game') as game,
+              patch.object(retail, 'confirm_release', return_value=True) as ask,
+              patch('map_sync.MapSync') as sync,
+              patch('release_installs.with_status_window', side_effect=lambda fn, **_: fn(Mock(), None)),
+              patch('release_installs.switch_release', side_effect=install),
+              patch('release_installs.launch_install', side_effect=relaunch) as launch):
+            self.assertTrue(close_starter_after_menu(self.root))
+            self.assertEqual(order, ['closed', 'install', 'relaunch'])
+            self.assertNotIn(retail.SKIP_RELEASE_ENV, os.environ)
+            verify.assert_not_called()
+            game.assert_not_called()
+            sync.assert_not_called()
+            launch.assert_called_once_with(self.root / next_tag, reconnect_server=self.server_id)
+            ask.assert_called_once()
+
+    def test_prelaunch_offer_respects_channel_decline_and_one_attempt(self):
+        import phoenix_retail_start as retail
+        from release_contract import RELEASE_CAPABILITY
+        from release_channel import LAUNCH_ENV
+        self.retail_release('test')
+        def caps(channel='test', version='2026.12.11.012'):
+            tag = ('test-v' if channel == 'test' else 'v') + version
+            return {RELEASE_CAPABILITY: dict(channel=channel, version=version, client=tag)}
+        with patch.object(retail, 'confirm_release', return_value=False) as ask:
+            for value in ({}, caps('stable'), caps(version='2026.12.11.011')):
+                retail.check_release(self.root, value, None)
+            with patch.dict(os.environ, {LAUNCH_ENV: 'stable'}):
+                retail.check_release(self.root, caps(), None)
+            with patch.dict(os.environ, {retail.SKIP_RELEASE_ENV: '1'}):
+                retail.check_release(self.root, caps(), None)
+                self.assertNotIn(retail.SKIP_RELEASE_ENV, os.environ)
+            ask.assert_not_called()
+            retail.check_release(self.root, caps(), None)
+            ask.assert_called_once()
+
+    def test_failed_login_cannot_trigger_a_release_switch(self):
+        import phoenix_retail_start as retail
+        self.retail_release('test')
+        with (patch.dict('sys.modules', direct_client=SimpleNamespace(
+                  preferred_group_lobby=Mock(side_effect=OSError('offline')))),
+              patch.object(retail, 'confirm_release') as ask,
+              self.assertRaisesRegex(OSError, 'offline')):
+            retail._store_map(self.root, self.root / 'workspace', 'home')
+        ask.assert_not_called()
+
+    def test_failed_update_starts_current_game_once(self):
+        import phoenix_retail_start as retail
+        self.retail_release('test')
+        calls = []
+        def start(root, host, progress):
+            if not os.environ.pop(retail.SKIP_RELEASE_ENV, None):
+                calls.append('offer')
+                raise retail.ReleaseUpdateNeeded('test-v2026.12.11.012', self.server_id)
+            calls.append('game')
+            return True
+        with (patch.object(retail, 'start', start),
+              patch.object(retail, 'update_notice') as notice,
+              patch('release_installs.with_status_window', side_effect=lambda fn, **_: fn(Mock(), None)),
+              patch('release_installs.switch_release', side_effect=OSError('offline')),
+              patch('release_installs.launch_install') as launch):
+            self.assertTrue(close_starter_after_menu(self.root))
+            self.assertEqual(calls, ['offer', 'game'])
+            notice.assert_called_once()
+            launch.assert_not_called()
+
     def test_a_stable_release_with_the_menu_starts_in_it_on_production(self):
         self.retail_release('stable')
         servers = json.loads((self.root / 'servers/server-group.json').read_bytes())['servers']
