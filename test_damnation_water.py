@@ -450,6 +450,50 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
         ''')
 
+    def test_t2_breath_follows_submersion_armor_and_closest_loop_range(self):
+        source = Path(self.lua.globals().liquid_runtime).read_text(encoding='utf-8')
+        code = source[source.index('local function underwater_loops'):source.index('local function factory(env)')]
+        self.lua.execute(code + '''
+            local function valid(o) return o~=nil end
+            local env={valid=valid,signature=function()end,report=function(line)error(line)end}
+            local waves={default={{asset='standard'}},female={{asset='female'}},bioderm={{asset='bio'}}}
+            local function load(asset) return asset end
+            local update,clear=underwater_loops(env,load,{{asset='jet'}},nil,waves)
+            local x,name,hp,ended=0,'SK_Light_Female_01',100,false
+            local gs={HasMatchEnded=function()return ended end}
+            local pc={PlayerCameraManager={GetCameraLocation=function()return {X=x,Y=0,Z=-100}end}}
+            local mesh={GetFName=function()return {ToString=function()return name end}end}
+            local pawn={Mesh={GetSkeletalMeshAsset=function()return mesh end},
+                        GetHealth=function()return hp end,CharacterMovement={bIsJetpackActive=false}}
+            local lake={water=true,zmin=-200,z=0,xmin=-10,xmax=10,ymin=-10,ymax=10}
+            local row={pawn=pawn,capsule={},position={X=0,Y=0,Z=-100},top=-10}
+            local playing,count={},0
+            function FName(text)return text end
+            local gameplay={}
+            function gameplay:SpawnSoundAttached(asset,capsule,_,_,_,_,_,gain)
+                assert(capsule==row.capsule and not playing[asset])
+                count=count+1
+                local audio={gain=gain,IsPlaying=function()return true end}
+                function audio:SetVolumeMultiplier(value) self.gain=value end
+                function audio:Stop() playing[asset]=nil end
+                playing[asset]=audio
+                return audio
+            end
+            local function step(now) update(gameplay,gs,pc,{lake},{[1]=row},now) end
+            step(1);x=525;step(2)
+            assert(count==1 and playing.female.gain==1)
+            x=1837.5;step(3);assert(playing.female.gain==0.5)
+            pawn.CharacterMovement.bIsJetpackActive=true
+            x=3150;step(4);assert(not playing.female and playing.jet)
+            x=0;name='SK_Bioderm_Heavy';step(5);assert(playing.bio and playing.jet)
+            row.top=0;step(6);assert(next(playing)==nil)
+            name='SK_Unknown';row.top=-1;step(7);assert(playing.standard)
+            hp=0;step(8);assert(next(playing)==nil)
+            hp=100;pawn.Mesh=nil;step(9);assert(playing.standard)
+            ended=true;step(10);assert(next(playing)==nil)
+            ended=false;step(11);clear();assert(next(playing)==nil)
+        ''')
+
     def test_underwater_audio_tracks_jet_and_swim_bubbles_independently(self):
         self.lua.execute('''
             local factory=assert(loadfile(liquid_runtime))()

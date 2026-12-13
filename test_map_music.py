@@ -305,6 +305,9 @@ class MapMusicTests(unittest.TestCase):
         root = '/Game/Community/SoundPacks/T2/ENV/Armor/'
         existing = {'liquid.water.enter.medium': {'asset': root + 'SW_water'}}
         cases = [('armor.jet.underwater', 'thrust_uw', True), ('armor.underwater.bubbles', 'bubbletrail2', True)]
+        cases.extend([('armor.underwater.breath', 'breath_uw', True),
+                      ('armor.underwater.breath.female', 'breath_fem_uw', True),
+                      ('armor.underwater.breath.bioderm', 'breath_bio_uw', True)])
         for foot in ('lf', 'rf'):
             for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
                 for depth in ('water', 'uw'):

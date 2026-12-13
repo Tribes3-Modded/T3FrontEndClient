@@ -226,7 +226,10 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
         waves = document.get('waves')
         if isinstance(waves, list):
             sounds = [('armor.jet.underwater', 'thrust_uw', True),
-                      ('armor.underwater.bubbles', 'bubbletrail2', True)]
+                      ('armor.underwater.bubbles', 'bubbletrail2', True),
+                      ('armor.underwater.breath', 'breath_uw', True),
+                      ('armor.underwater.breath.female', 'breath_fem_uw', True),
+                      ('armor.underwater.breath.bioderm', 'breath_bio_uw', True)]
             for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
                 for depth in ('water', 'uw', 'wade') if weight == 'light' else ('water', 'uw'):
                     for foot in ('LF', 'RF'):
