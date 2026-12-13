@@ -1877,8 +1877,14 @@ class DesktopTest(unittest.TestCase):
             base = Path(temp)
             (base/'exchange').mkdir()
             app.embedded = SimpleNamespace(request=base/'panel-page.txt')
-            app.show_settings()
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
             window = app.settings_window
+            profile = window._phoenix_game_settings.master.winfo_children()[0]
+            key = next(b for b in profile.winfo_children() if isinstance(b, tk.Button) and b['text'] == 'Player key')
+            key.invoke()
+            self.assertEqual((base/'manage-player-key.next').read_bytes(), b'')
+            self.assertFalse((base/'player-identity.json').exists())
             buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
                        if isinstance(b, tk.Button)}
             buttons['Tribes Settings'].invoke()

@@ -94,6 +94,13 @@ def main(args=None):
     if versioned:
         from ubuntu_starter import main as launch_native
         with exclusive(state/'starter.lock'):
+            if (ROOT/'player_key_backup.py').is_file():
+                import shutil
+                from player_key_backup import before_login
+                from ubuntu_starter import snap_state, steam_snap_common
+                common = steam_snap_common(shutil.which('steam'), Path.home())
+                if not before_login(state, shared=snap_state(common) if common else None):
+                    return 0
             result = launch_native([], owned_state=state)
         selected = active_folder(ROOT)
         if result == 0 and selected != saved and selected != ROOT:  # switched in Settings
