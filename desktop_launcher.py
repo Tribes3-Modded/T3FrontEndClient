@@ -737,6 +737,37 @@ class LobbyStart:
     cancelled: threading.Event = field(default_factory=threading.Event)
     waiting: bool = True
     cancelling: bool = False
+    started_at: float = field(default_factory=time.monotonic)
+    sent: threading.Event = field(default_factory=threading.Event)
+
+    def trace(self, stage):
+        elapsed = time.monotonic() - self.started_at
+        try:
+            print(f'MATCH_START_REQUEST|stage={stage}|elapsed_seconds={elapsed:.3f}|utc={time.time():.3f}',
+                  flush=True)
+        except (OSError, ValueError):
+            pass  # A closed diagnostic stream must not interrupt the request.
+
+    def request_match(self):
+        def sent():
+            self.sent.set()
+            self.trace('sent')
+
+        self.trace('dispatch')
+        try:
+            room = self.lobby.request_match_start(self.request_id, self.seat, on_sent=sent)
+        except Exception:
+            self.trace('failed')
+            raise
+        self.trace('received')
+        return room
+
+    def caption(self):
+        if self.cancelled.is_set():
+            return 'Cancelling match start…' if self.cancelling else 'Start unconfirmed. Select Cancel to clear.'
+        stage = 'Waiting for server reply' if self.sent.is_set() else 'Sending start request'
+        elapsed = max(0, int(time.monotonic() - self.started_at))
+        return f'Match: starting — {stage} ({elapsed}s elapsed)'
 
 
 # Monochrome action marks, drawn in the label colour. Use the same pixels
@@ -2629,7 +2660,10 @@ class Desktop:
                  if in_room else 'Not in a lobby')
         if self.room_heading.get() != title:
             self.room_heading.set(title)
-        self.phase.set(match_phase_text(room))
+        if cancelling_match and (starting.waiting or starting.cancelled.is_set()):
+            self.phase.set(starting.caption())
+        else:
+            self.phase.set(match_phase_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
         waiting_for_map = lobby_waiting_for_map(room)
@@ -2831,6 +2865,11 @@ class Desktop:
                                 None, cancel=True)
 
     def poll_lobby_start(self):
+        pending = self.lobby_start
+        if pending and pending.seat and pending.waiting and not pending.cancelled.is_set():
+            caption = pending.caption()
+            if self.phase.get() != caption:
+                self.phase.set(caption)
         while True:
             try:
                 start, completed, response, error, cancel = self.lobby_start_messages.get_nowait()
@@ -2996,7 +3035,7 @@ class Desktop:
             lobby = self.lobby
             start = LobbyStart(lobby, (lobby.code, lobby.token, lobby.player_id))
             self.clear_match_messages()
-            self.begin_lobby_start(start, lambda: lobby.request_match_start(start.request_id, start.seat), completed)
+            self.begin_lobby_start(start, start.request_match, completed)
             return
         if self.run_async(work, completed):
             if operation == 'reset':

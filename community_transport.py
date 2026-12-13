@@ -339,7 +339,7 @@ class CommunityClient:
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
                 WEATHER_HEADER: '1'}
 
-    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None):
+    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None, on_sent=None):
         headers = self.request_headers()
         method, body = 'GET', None
         if data is not None:
@@ -362,6 +362,8 @@ class CommunityClient:
                                      timeout=timeout, source_address=source)
         try:
             conn.request(method, '/api/' + path, body=body, headers=headers)
+            if on_sent is not None:
+                on_sent()
             response = conn.getresponse()
             raw = response.read(65537)
             if len(raw) > 65536 or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
@@ -439,11 +441,12 @@ class CommunityClient:
     def accept_lobby_creation(self, response):
         return self._remember(response)
 
-    def request_match_start(self, request_id, seat):
+    def request_match_start(self, request_id, seat, *, on_sent=None):
         code, token, player_id = seat
         if not code or not token or not player_id:
             raise CommunityError('No valid lobby action is available.')
-        result = self._request('start', {'code': code, 'startRequestId': request_id}, lobby_token=token)
+        result = self._request('start', {'code': code, 'startRequestId': request_id}, lobby_token=token,
+                               on_sent=on_sent)
         return self._action_room(result, code, player_id)
 
     def cancel_lobby_start(self, request_id, seat=None):
