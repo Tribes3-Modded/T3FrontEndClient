@@ -225,8 +225,8 @@ SKIN_COLORS = {
 }
 SKIN_COLORS['blood-eagle-2'] = SKIN_COLORS['blood-eagle']
 FULLSCREEN_PHOENIX_COLORS = dict(zip(BASE_COLORS, (
-    '#231f1c', '#2b2622', '#d9c9b6', '#ffc477', '#231f1c', '#3c342c', '#43392e', '#28231f',
-    '#65513a', '#342b24', '#ac9b87', '#332c26', '#ffda9e', '#9a4d2b', '#7a3c25',
+    '#0c1118', '#151d27', '#b2c1cf', '#ffb45c', '#111923', '#202d3b', '#293949', '#0f161f',
+    '#385773', '#19232e', '#95a8bb', '#182331', '#ffcd8d', '#864329', '#693320',
 )))
 SKIN_COLOR_OPTIONS = ('background', 'foreground', 'activebackground', 'activeforeground',
                       'disabledforeground', 'readonlybackground', 'insertbackground',
@@ -738,6 +738,273 @@ class LobbyStart:
     cancelling: bool = False
 
 
+# Monochrome action marks, drawn in the label colour. Use the same pixels
+# under Windows and Proton without relying on an installed symbol font.
+ACTION_MARKS = {
+    'play':   (2, 14, 62, 254, 1022, 4094, 1022, 254, 62, 14, 2),
+    'stop':   (0,) + (2046,) * 9 + (0,),
+    'copy':   (255, 129, 129, 4089, 2057, 2057, 2057, 2063, 2056, 2056, 4088),
+    'rules':  (8, 4095, 8, 0, 256, 4095, 256, 0, 16, 4095, 16),
+    'add':    (0, 96, 96, 96, 2046, 2046, 96, 96, 96, 0, 0),
+    'exit':   (63, 1, 257, 513, 1025, 4089, 1025, 513, 257, 1, 63),
+}
+
+
+def glass_surface(widget, width, height, gold, state, icon, label_width):
+    """Draw a glass face at the actual button size. Tk keeps its native text and hit testing."""
+    if gold:
+        top, middle, bottom, rim = (255, 218, 153), (250, 164, 61), (211, 105, 21), (255, 201, 107)
+    else:
+        top, middle, bottom, rim = (68, 92, 117), (37, 52, 70), (18, 30, 45), (95, 123, 149)
+    if state == 'pressed':
+        top, bottom = bottom, top
+    lift = 18 if state == 'hover' else 0
+
+    def tint(color, amount=0):
+        return bytes(max(0, min(255, c+amount+lift)) for c in color)
+
+    face = bytearray()
+    for y in range(height):
+        t = y / max(1, height-1)
+        a, b = (top, middle) if t < .5 else (middle, bottom)
+        mix = t*2 if t < .5 else t*2-1
+        color = tuple(round(start + (end-start)*mix) for start, end in zip(a, b))
+        # Highlight the top bevel and feather the reflection towards the centre.
+        shine = 18 if y == 1 else 6 if t < .42 else -5 if t < .49 else 0
+        line = bytearray(tint(color, shine) * width)
+        cut = max(0, 6 - min(y, height-1-y))
+        if y in (0, height-1):
+            line[:] = tint(rim, 22 if y == 0 else -25)*width
+        else:
+            edge = tint(rim, -10 if y > height//2 else 0)
+            line[cut*3:cut*3+3] = edge
+            right = (width-cut-1)*3
+            line[right:right+3] = edge
+        if cut:
+            line[:cut*3] = line[-cut*3:] = bytes((15, 22, 31))*cut
+        face.extend(line)
+    if icon:
+        rows = ACTION_MARKS[icon]
+        ink = bytes((44, 26, 8) if gold else (224, 239, 255))
+        left = (width-label_width)//2 - 19
+        if left > 3:
+            for y, mask in enumerate(rows):
+                for x in range(12):
+                    if mask & (1 << x):
+                        offset = ((y + (height-len(rows))//2)*width + left+x)*3
+                        face[offset:offset+3] = ink
+    return tk.PhotoImage(master=widget, data=f'P6\n{width} {height}\n255\n'.encode()+face, format='ppm')
+
+
+class PhoenixButton(tk.Button):
+    """Keep real Tk buttons for focus, shortcuts, accessibility and disabled actions."""
+
+    def __init__(self, parent, text, command, primary, anchor, icon):
+        self.surface = FULLSCREEN_PHOENIX_COLORS[ACCENT if primary else '#263e52']
+        self.icon = icon
+        self.inside = self.pressed = False
+        self.inset = [26 if icon else 14, 7]
+        self.last_face = None
+        ink = '#19150f' if primary else TEXT
+        super().__init__(parent, text=text, command=command, bg=self.surface, fg=ink,
+                         activebackground='#101821', activeforeground=ink, disabledforeground='#96a7b7',
+                         highlightbackground='#101821', highlightcolor='#ffe1a6', highlightthickness=1,
+                         relief='flat', bd=0, padx=0, pady=0, cursor='hand2', compound='center',
+                         anchor=anchor, font=('Segoe UI', 10, 'bold'))
+        self.bind('<Configure>', self._paint, add='+')
+        for event in ('<Enter>', '<Leave>', '<ButtonPress-1>', '<ButtonRelease-1>'):
+            self.bind(event, self._pointer, add='+')
+        self._measure()
+
+    def _measure(self):
+        font = self['font']
+        self.label_width = max(int(self.tk.call('font', 'measure', font, part))
+                               for part in str(self['text']).split('\n'))
+        line = int(self.tk.call('font', 'metrics', font, '-linespace'))
+        # Buttons with a compound image use pixel sizes. Avoid feeding a stretched
+        # button's width back into its parent when a grid shrinks again.
+        self.natural = (max(18, self.label_width+2*self.inset[0]),
+                        line*(str(self['text']).count('\n')+1)+2*self.inset[1]+4)
+        self.last_face = None
+        self._paint()
+
+    def _pointer(self, event):
+        if event.type in (tk.EventType.Enter, tk.EventType.Leave):
+            self.inside = event.type == tk.EventType.Enter
+        else:
+            self.pressed = event.type == tk.EventType.ButtonPress
+        self._paint()
+
+    def _paint(self, _event=None):
+        disabled = str(self['state']) == 'disabled'
+        state = ('disabled' if disabled else 'pressed' if self.pressed and self.inside
+                 else 'hover' if self.inside else 'normal')
+        width, height = self.winfo_width()-2, self.winfo_height()-2
+        if width < 16 or height < 14:
+            width, height = self.natural
+        key = (width, height, self.surface, state, self.label_width)
+        if self.last_face == key:
+            return
+        self.last_face = key
+        if disabled:
+            # Windows stipples disabled image buttons, including their labels.
+            super().configure(image='', width=0, height=0, padx=self.inset[0], pady=self.inset[1]+1,
+                              background='#19232e', cursor='arrow')
+            return
+        self.face = glass_surface(self, width, height, self.surface == FULLSCREEN_PHOENIX_COLORS[ACCENT],
+                                  state, self.icon, self.label_width)
+        super().configure(image=self.face, width=self.natural[0], height=self.natural[1],
+                          padx=0, pady=0, background='#101821', activebackground='#101821', cursor='hand2')
+
+    def configure(self, cnf=None, **options):
+        measure = any(key in options for key in ('font', 'padx', 'pady', 'textvariable'))
+        if 'text' in options and str(options['text']) != str(self['text']):
+            measure = True
+        for i, key in enumerate(('padx', 'pady')):
+            if key in options:
+                self.inset[i] = int(options.pop(key))
+        result = super().configure(cnf, **options)
+        variable = options.get('textvariable')
+        if isinstance(variable, tk.Variable):
+            def changed(*_):
+                self.after_idle(self._measure)
+            token = variable.trace_add('write', changed)
+            self.bind('<Destroy>', lambda _: variable.trace_remove('write', token), add='+')
+        if measure:
+            self._measure()
+        elif 'state' in options:
+            self._paint()
+        return result
+
+    config = configure
+
+
+class MenuArt(tk.Canvas):
+    """Paint the bundled landscapes directly in the UI, with a shaded text area."""
+
+    def __init__(self, parent, art, *, team=None, height=1):
+        super().__init__(parent, width=1, height=height, bd=0, highlightthickness=0,
+                         bg=FULLSCREEN_PHOENIX_COLORS[PANEL], takefocus=False)
+        self.art = art
+        self.team = team
+        if team:
+            dark, light = ((11, 23, 38), (80, 159, 230)) if team == 'blue' else ((26, 17, 26), (227, 105, 98))
+            self.tones = [bytes(round(a+(b-a)*.57*v/255) for a,b in zip(dark,light)) for v in range(256)]
+        self.title = self.detail = ''
+        self.redraw = None
+        self.bind('<Configure>', self.layout)
+        self.bind('<Destroy>', self.cancel_draw)
+        self.bind('<MouseWheel>', lambda e: parent.event_generate('<MouseWheel>', delta=e.delta))
+
+    def cancel_draw(self, _event=None):
+        if self.redraw:
+            self.after_cancel(self.redraw)
+            self.redraw = None
+
+    def layout(self, _event=None):
+        self.cancel_draw()
+        self.redraw = self.after_idle(self.paint)
+
+    def paint(self):
+        self.redraw = None
+        width, height = self.winfo_width(), self.winfo_height()
+        if width < 2 or height < 2:
+            return
+        # Preserve aspect ratio and frame the flag or the warrior's helmet.
+        source = self.art
+        sw, sh = source.width(), source.height()
+        scale = max(width / sw, height / sh)
+        top = max(0, min(sh - height / scale, sh * (.30 if self.team else .22) - height / scale / 2))
+        left = max(0, sw - width / scale) * (.86 if self.team == 'red' else .12)
+        # Tk's integer zoom/subsample can be expensive at arbitrary window sizes.
+        # Sample the artwork once per resize. Hot UI updates only change text.
+        if not hasattr(source, 'pixels'):
+            rgb = self.tk.call(str(source), 'data', '-format', 'ppm').split(b'\n', 3)[3]
+            packed = bytearray(sw * sh * 4)
+            for channel in range(3):
+                packed[channel::4] = rgb[channel::3]
+            pixels = array('I')
+            pixels.frombytes(packed)
+            source.pixels = [pixels[i:i+sw] for i in range(0, len(pixels), sw)]
+        columns = itemgetter(*(min(sw-1, int(left+x/scale)) for x in range(width)))
+        raw = bytearray()
+        previous = -1
+        for y in range(height):
+            sy = min(sh-1, int(top + y/scale))
+            if sy != previous:
+                rgba = array('I', columns(source.pixels[sy])).tobytes()
+                if self.team:
+                    line = b''.join(self.tones[v] for v in rgba[1::4])
+                else:
+                    line = bytearray(width*3)
+                    for channel in range(3):
+                        line[channel::3] = rgba[channel::4]
+                previous = sy
+            raw.extend(line)
+        if not self.team:
+            # Quantize the fade so several columns share the same colour table.
+            tables = {}
+            for x in range(width):
+                opacity = round(96 * (.08 + .78 * (x/width)**1.65)) / 96
+                for channel, base in enumerate((14, 25, 38)):
+                    key = (base, opacity)
+                    if key not in tables:
+                        tables[key] = bytes(round(base+(v-base)*opacity) for v in range(256))
+                    offset = 3*x + channel
+                    raw[offset::width*3] = raw[offset::width*3].translate(tables[key])
+        self.photo = tk.PhotoImage(master=self, data=f'P6\n{width} {height}\n255\n'.encode()+raw, format='ppm')
+        self.delete('scene')
+        self.create_image(0, 0, image=self.photo, anchor='nw', tags='scene')
+        self.tag_lower('scene')
+        self.delete('caption')
+        self.caption(self.title, self.detail)
+
+    def caption(self, title, detail=''):
+        if self.title == title and self.detail == detail and self.find_withtag('caption'):
+            return
+        self.title, self.detail = title, detail
+        self.delete('caption')
+        h = self.winfo_height()
+        if self.team:
+            if title:
+                self.create_text(self.winfo_width()/2, h/2, text=title, fill=TEXT, tags='caption',
+                                 font=('Segoe UI', 11, 'bold'))
+            return
+        self.create_rectangle(0, 0, 4, h, fill='#ffb45c', outline='', tags='caption')
+        self.create_text(18, h*(.34 if detail else .5), text=title, fill=TEXT, anchor='w',
+                         font=('Segoe UI', 17, 'bold'), tags='caption')
+        if detail:
+            self.create_text(19, h*.74, text=detail, fill='#dae6ef', anchor='w',
+                             font=('Segoe UI', 10), tags='caption')
+
+
+def roster_scroll(box, bar, first, last):
+    bar.set(first, last)
+    visible = float(first) > 0 or float(last) < 1
+    if visible and not bar.winfo_manager():
+        box.grid_configure(padx=(0, bar.winfo_reqwidth()))
+        bar.place(in_=box, relx=1, relheight=1, anchor='nw')
+    elif not visible and bar.winfo_manager():
+        bar.place_forget()
+        box.grid_configure(padx=0)
+
+
+def team_banner(parent, name, team, color, emblem):
+    surface = '#192f46' if team == 'blue' else '#38252e'
+    banner = tk.Frame(parent, bg=surface)
+    banner.grid(row=0, column=0, columnspan=2, sticky='ew')
+    tk.Frame(banner, bg=color, width=3).pack(side='left', fill='y')
+    title = tk.Label(banner, bg=surface, fg=color, text=name, font=('Segoe UI', 11, 'bold'),
+                     image=emblem, compound='left', padx=10, pady=3, anchor='w')
+    title.image = emblem
+    title.pack(side='left')
+    marks = tk.Canvas(banner, width=45, height=22, bg=surface, highlightthickness=0)
+    marks.pack(side='right', padx=8)
+    for x in (2, 13, 24):
+        marks.create_polygon(x, 19, x+7, 3, x+13, 3, x+6, 19, fill=color if x == 24 else '#506073')
+    return title
+
+
 class Desktop:
     embedded = False
 
@@ -862,6 +1129,9 @@ class Desktop:
         self.app_icon = art_photo(root, 'phoenix-icon.png')
         self.brand_icon_handle = root.after_idle(set_phoenix_icon, root, self.app_icon)
         self.emblem = art_photo(root, 'phoenix-emblem.png')
+        if self.embedded:
+            self.header_art = art_photo(root, 'phoenix-world.png')
+            self.sword_art = art_photo(root, 'diamond-sword-world.png')
         self.compact_sidebar = True
         self.lobby_emblem = self.emblem.subsample(2)
         self.logo = tk.Label(side, image=self.lobby_emblem, width=self.lobby_emblem.width(),
@@ -987,7 +1257,7 @@ class Desktop:
         self.lobby_lock = tk.Checkbutton(entry, text='Lock lobby after start', variable=self.lock_lobby,
             bg=PANEL, fg=TEXT, selectcolor='#20374a', activebackground=PANEL, activeforeground=TEXT)
         self.lobby_lock.grid(row=7, column=0, sticky='w', pady=(0, 4))
-        self.lobby_create_button = self.button(entry, 'Create lobby', self.create)
+        self.lobby_create_button = self.button(entry, 'Create lobby', self.create, icon='add')
         self.lobby_create_button.grid(row=8, column=0, sticky='ew', pady=(0, 6 if self.embedded else 10))
         ttk.Separator(entry, orient='horizontal').grid(row=9, column=0, sticky='ew')
         self.label(entry, 'Join by code', 15, True, bg=PANEL).grid(
@@ -1016,11 +1286,23 @@ class Desktop:
         card = self.room_card = tk.Frame(main, bg=PANEL, padx=14, pady=9)
         heading = tk.Frame(card,bg=PANEL)
         heading.pack(fill='x')
-        self.copy_code_button = self.button(heading,'Copy lobby code',self.copy_lobby_code,False)
+        self.copy_code_button = self.button(heading,'Copy lobby code',self.copy_lobby_code,False, icon='copy')
         self.copy_code_button.configure(pady=3)
         self.copy_code_button.pack(side='right',padx=(12,0))
-        tk.Label(heading,textvariable=self.room_heading,bg=PANEL,fg=TEXT,font=('Segoe UI',17,'bold'),anchor='w').pack(side='left',fill='x',expand=True)
-        tk.Label(card,textvariable=self.phase,bg=PANEL,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x',pady=(2,8))
+        if self.embedded:
+            banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.74i'))
+            banner.pack(side='left', fill='x', expand=True)
+
+            def update_title(*_):
+                banner.caption(self.room_heading.get(), self.phase.get())
+
+            self.room_heading.trace_add('write', update_title)
+            self.phase.trace_add('write', update_title)
+        else:
+            tk.Label(heading, textvariable=self.room_heading, bg=PANEL, fg=TEXT, font=('Segoe UI', 17, 'bold'),
+                     anchor='w').pack(side='left', fill='x', expand=True)
+            tk.Label(card, textvariable=self.phase, bg=PANEL, fg=MUTED, font=('Segoe UI', 10),
+                     anchor='w').pack(fill='x', pady=(2, 8))
         self.match_fields = fields = tk.Frame(card, bg=PANEL)
         fields.pack(fill='x', pady=(0, 5))
         fields.columnconfigure(0, weight=2)
@@ -1043,7 +1325,7 @@ class Desktop:
         self.rule_heading = tk.Frame(card, bg=PANEL)
         self.rule_heading.pack(fill='x', pady=(0, 5))
         self.rule_heading.columnconfigure(1, weight=1)
-        self.mutators_button = self.button(self.rule_heading, 'Lobby mutators…', self.open_mutators, False)
+        self.mutators_button = self.button(self.rule_heading, 'Lobby mutators…', self.open_mutators, False, icon='rules')
         self.mutators_button.configure(pady=3)
         self.mutators_button.grid(row=0, column=0, sticky='w')
         self.mutators_button.grid_remove()
@@ -1074,6 +1356,7 @@ class Desktop:
         self.build_mutators_window()
         self.rosters = {}
         self.roster_labels = {}
+        self.roster_empty = {}
         self.roster_players = {}
         team_frames = {}
         roster_frame.columnconfigure((0, 1), weight=1, uniform='teams')
@@ -1086,16 +1369,32 @@ class Desktop:
             frame.rowconfigure(1, weight=1)
             frame.grid(row=1 if team is None else 0, column=col, columnspan=2 if team is None else 1,
                        sticky='nsew', padx=(0, 3) if team == 'blue' else (3, 0) if team == 'red' else 0)
-            heading = self.label(frame, label, 10, True, color=color, bg=PANEL)
-            heading.grid(row=0, column=0, columnspan=2, sticky='w')
+            if self.embedded and team:
+                crest = self.emblem if team == 'blue' else art_photo(self.root, 'diamond-sword-emblem.png')
+                heading = team_banner(frame, label, team, color, crest.subsample(5))
+            else:
+                heading = self.label(frame, label, 10, True, color=color, bg=PANEL)
+                heading.grid(row=0, column=0, columnspan=2, sticky='w', pady=(4, 0) if self.embedded else 0)
             self.roster_labels[team] = heading
             roster = tk.Listbox(frame, bg='#0b1a29', fg=TEXT, selectbackground='#31566c',
                                 font=('Segoe UI', 11), relief='flat', width=1,
-                                height=1 if team is None else 2, exportselection=False)
+                                height=(3 if self.embedded else 1) if team is None else 2, exportselection=False)
+            if self.embedded:
+                roster.configure(bd=0, highlightthickness=1, highlightbackground='#243142',
+                                 highlightcolor=color, selectforeground=TEXT, activestyle='none')
             scroll = ttk.Scrollbar(frame, orient='vertical', command=roster.yview)
-            roster.configure(yscrollcommand=scroll.set)
-            roster.grid(row=1, column=0, columnspan=2, sticky='nsew', padx=(0, scroll.winfo_reqwidth()))
-            scroll.place(in_=roster, relx=1, relheight=1, anchor='nw')
+            roster.grid(row=1, column=0, columnspan=2, sticky='nsew')
+            if self.embedded:
+                roster.configure(yscrollcommand=lambda a, b, box=roster, bar=scroll: roster_scroll(box, bar, a, b))
+                if team:
+                    art = self.header_art if team == 'blue' else self.sword_art
+                    self.roster_empty[team] = MenuArt(roster, art, team=team)
+                    roster.bind('<Configure>', lambda e, t=team: self.position_roster_art(
+                        e.widget, self.roster_empty[t]), add='+')
+            else:
+                roster.configure(yscrollcommand=scroll.set)
+                roster.grid_configure(padx=(0, scroll.winfo_reqwidth()))
+                scroll.place(in_=roster, relx=1, relheight=1, anchor='nw')
             roster.bind('<<ListboxSelect>>', lambda _event, box=roster: self.select_roster(box))
             self.rosters[team] = roster
             self.roster_players[team] = []
@@ -1119,12 +1418,12 @@ class Desktop:
         actions = self.room_actions = tk.Frame(main, bg=BG)
         self.show_restart_action = False
         self.show_result_action = False
-        self.start_button = self.button(actions,'Start match',lambda:self.call_action('start'))
+        self.start_button = self.button(actions,'Start match',lambda:self.call_action('start'), icon='play')
         self.game_button = self.button(actions,'Join game',self.join_game)
-        self.stop_button = self.button(actions,'Stop match',lambda:self.call_action('stop'),False)
+        self.stop_button = self.button(actions,'Stop match',lambda:self.call_action('stop'),False, icon='stop')
         self.restart_button = self.button(actions, 'Restart match', self.restart_match, False)
         self.reset_button = self.button(actions,'New setup',lambda:self.call_action('reset'),False)
-        self.leave_button = self.button(actions,'Exit lobby',self.exit_lobby,False)
+        self.leave_button = self.button(actions,'Exit lobby',self.exit_lobby,False, icon='exit')
         self.result_button = self.button(actions, 'Match results',
                                          lambda: self.show_match_result(match_result_for(self.room)), False)
         self.room_status = tk.Label(main, textvariable=self.status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
@@ -1154,7 +1453,12 @@ class Desktop:
 
         header = tk.Frame(window, bg=BG)
         header.pack(fill='x', pady=(0, 14))
-        self.label(header, 'Lobby mutators', 23, True).pack(side='left')
+        if self.embedded:
+            banner = MenuArt(header, self.header_art, height=self.root.winfo_pixels('.55i'))
+            banner.caption('Lobby mutators')
+            banner.pack(side='left', fill='x', expand=True, padx=(0, 10))
+        else:
+            self.label(header, 'Lobby mutators', 23, True).pack(side='left')
         self.rule_presets = ttk.Menubutton(header, text='Rule sets', style='Skin.TMenubutton')
         menu = tk.Menu(self.rule_presets, tearoff=False)
         menu.add_command(label='Save rule set…', command=self.save_rule_preset)
@@ -1306,7 +1610,7 @@ class Desktop:
         style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
                   foreground=[('disabled', MUTED)])
         if self.embedded:
-            trim, accent = '#8a6946', color(ACCENT)
+            trim, accent = '#415165', color(ACCENT)
             style.configure('TNotebook', background=color(BG), bordercolor=color(BG), lightcolor=color(BG),
                             darkcolor=color(BG), borderwidth=0, tabmargins=(0, 0, 0, 0))
             style.configure('TNotebook.Tab', background=color(PANEL), foreground=color(MUTED),
@@ -1627,36 +1931,18 @@ class Desktop:
         if not self.embedded:
             self.label(parent, text, size, True).pack(anchor='w')
             return
-        height = self.root.winfo_pixels('.47i')
-        canvas = tk.Canvas(parent, background=self.skin_color(BG), height=height,
-                           highlightthickness=0, borderwidth=0)
-        canvas.pack(fill='x', pady=(0, 8))
-
-        def draw(event):
-            w, h = event.width, event.height
-            cut = h // 3
-            canvas.delete('all')
-            canvas.create_polygon(cut, 1, w-1, 1, w-cut, h-2, 1, h-2,
-                                  fill=self.skin_color(PANEL), outline='#8a6946')
-            canvas.create_line(cut, 1, min(w-1, cut+68), 1, fill=self.skin_color(ACCENT), width=2)
-            canvas.create_text(cut+10, h//2, text=text, fill='#fff1dd', anchor='w',
-                               font=('Segoe UI', 19, 'bold italic'))
-
-        canvas.bind('<Configure>', draw)
+        banner = MenuArt(parent, self.header_art, height=self.root.winfo_pixels('.64i'))
+        banner.caption(text)
+        banner.pack(fill='x', pady=(0, 8))
 
     def pack_page(self, panel, *, padx=32, pady=28):
         panel.pack(side='left', fill='both', expand=True, padx=18 if self.embedded else padx,
                    pady=12 if self.embedded else pady)
 
-    def button(self,parent,text,command,primary=True):
+    def button(self, parent, text, command, primary=True, *, icon=None):
         sidebar = parent is getattr(self, 'sidebar', None)
         if getattr(self, 'embedded', False):
-            return tk.Button(parent, text=text, command=command, bg=ACCENT if primary else '#263e52',
-                             fg=BG if primary else '#fff1dd', activebackground='#6ff0d4', activeforeground=BG,
-                             disabledforeground='#ac9b87' if not primary else '#65513a',
-                             highlightbackground='#65513a', highlightcolor='#ffda9e', highlightthickness=1,
-                             relief='flat', bd=0, padx=12, pady=6, cursor='hand2',
-                             anchor='w' if sidebar else 'center', font=('Segoe UI', 10, 'bold'))
+            return PhoenixButton(parent, text, command, primary, 'w' if sidebar else 'center', icon)
         return tk.Button(parent,text=text,command=command,bg=ACCENT if primary else '#263e52',fg=BG if primary else TEXT,
                          activebackground='#6ff0d4',relief='flat',padx=14 if sidebar else 10,
                          anchor='w' if sidebar else 'center',pady=7,font=('Segoe UI',10,'bold'))
@@ -1712,8 +1998,8 @@ class Desktop:
         background = self.skin_color(PANEL)
         self.fullscreen_status = footer = tk.Frame(self.root, bg=background)
         footer.pack(side='bottom', fill='x')
-        tk.Frame(footer, bg='#8a6946', height=1).pack(fill='x')
-        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(ACCENT), padx=12, pady=4,
+        tk.Frame(footer, bg='#334458', height=1).pack(fill='x')
+        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=4,
                                           anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
         self.fullscreen_server.pack(fill='x')
         self.fullscreen_activity = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=2,
@@ -2321,8 +2607,10 @@ class Desktop:
         lock_active = phase in ('starting', 'ready') and room.get('locked') is True
         room_mode = room.get('matchMode', CAPTURE_THE_FLAG) if in_room else CAPTURE_THE_FLAG
         room_mode_label = MATCH_MODE_LABELS.get(room_mode, MATCH_MODE_LABELS[CAPTURE_THE_FLAG])
-        self.room_heading.set(('Lobby  '+room['code']+'  ·  '+room_mode_label+('  ·  Locked' if lock_active else ''))
-                              if in_room else 'Not in a lobby')
+        title = ('Lobby  '+room['code']+'  ·  '+room_mode_label+('  ·  Locked' if lock_active else '')
+                 if in_room else 'Not in a lobby')
+        if self.room_heading.get() != title:
+            self.room_heading.set(title)
         self.phase.set(match_phase_text(room))
         available=room.get('availableMaps') if in_room else self.caps.get('maps')
         if available is None: available=options(LEGACY_MAPS)
@@ -2805,16 +3093,37 @@ class Desktop:
                 self.roster_labels[team].configure(text=f'{name} ({len(players)})')
             box.delete(0, tk.END)
             for index, player in enumerate(players):
-                box.insert(tk.END, player['name'] + ('  • leader' if player['leader'] else '')
+                box.insert(tk.END, ('   ' if self.embedded else '') + player['name'] + ('  • leader' if player['leader'] else '')
                            + ('  • you' if player['id'] == room['playerId'] else ''))
+                if self.embedded and player['id'] == room['playerId']:
+                    box.itemconfigure(index, background='#213040', foreground='#ffcf8c')
                 if player['id'] == selected:
                     box.selection_set(index)
                     box.activate(index)
             if room:
                 box.yview_moveto(offset)
+            if team in self.roster_empty:
+                picture = self.roster_empty[team]
+                picture.caption('' if players else 'Waiting for players')
+                self.position_roster_art(box, picture)
+
+    @staticmethod
+    def position_roster_art(box, picture):
+        # Paint only unused space. Names and selection stay on the native Listbox.
+        bounds = box.bbox('end') if box.size() else None
+        if box.size() and (not bounds or box.yview()[0] > 0):
+            picture.place_forget()
+            return
+        top = bounds[1] + bounds[3] + 2 if bounds else 0
+        if top and top + 16 > box.winfo_height():
+            picture.place_forget()
+        else:
+            picture.place(y=top, relwidth=1, relheight=1, height=-top)
 
     def render_sides(self, room, editable):
         side = room.get('blueSide') if room else None
+        if self.embedded:
+            self.match_fields.columnconfigure(2, weight=int(side in ('A', 'B')))
         if side not in ('A', 'B'):
             self.side_row.grid_remove()
             self.side_summary.grid_remove()
@@ -2829,7 +3138,10 @@ class Desktop:
 
     def render_room_mode(self, room, editable, selectable):
         """Show the lobby's mode as a selector the leader can change in setup, on hosts that allow it."""
-        if not room_mode_switch_available(room, self.caps, selectable):
+        available = room_mode_switch_available(room, self.caps, selectable)
+        if self.embedded:
+            self.match_fields.columnconfigure(1, weight=int(bool(available)))
+        if not available:
             self.room_mode_row.grid_remove()
             return
         self.room_mode_row.grid()
@@ -3985,6 +4297,96 @@ class Desktop:
         window.resizable(False, False)
         return window
 
+    def build_tribes_settings(self, panel):
+        # The running game owns its profile. Use the private menu exchange,
+        # never edit a live GameUserSettings.ini from the Starter.
+        from phoenix_menu_panels import atomic_bytes
+
+        labels = ('View distance', 'Textures', 'Shadows', 'Anti-aliasing', 'Effects', 'Post processing')
+        levels = ('Low', 'Medium', 'High', 'Epic', 'Cinematic')
+        self.label(panel, 'Game graphics', 16, True).pack(anchor='w', pady=(6, 4))
+        self.label(panel, 'Applies to your current TRIBES game profile.', 10, color=MUTED).pack(anchor='w')
+        grid = tk.Frame(panel, bg=BG)
+        grid.pack(fill='x', pady=10)
+        grid.columnconfigure((0, 1), weight=1, uniform='graphics')
+        inputs = []
+        for index, name in enumerate(labels):
+            row, col = divmod(index, 2)
+            card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
+            card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
+            self.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
+            choice = ttk.Combobox(card, values=levels, state='disabled', width=10)
+            choice.pack(fill='x')
+            inputs.append(choice)
+        status = tk.StringVar(panel)
+        panel.fields, panel.status = inputs, status
+        actions = tk.Frame(panel, bg=BG)
+        actions.pack(fill='x')
+        apply = self.button(actions, 'Apply graphics', lambda: request(True))
+        reload = self.button(actions, 'Reload', lambda: request(False), False)
+        apply.pack(side='left', padx=(0, 6))
+        reload.pack(side='left')
+        tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, anchor='w', justify='left',
+                 wraplength=440, font=('Segoe UI', 10)).pack(fill='x', pady=8)
+        panel.pending = None
+
+        def request(save):
+            if panel.pending:
+                return
+            path = getattr(self.embedded, 'request', None)
+            nonce = secrets.token_hex(8)
+            payload = ''.join(str(field.current()) for field in inputs) if save else 'read'
+            if save and not re.fullmatch('[0-4]{6}', payload):
+                return
+            for field in inputs:
+                field.configure(state='disabled')
+            apply.configure(state='disabled')
+            if not path:
+                status.set('Open the in-game menu to read TRIBES graphics settings.')
+                return
+            exchange = path.parent / 'exchange'
+            command = exchange / 'graphics-request.txt'
+            reply = exchange / 'graphics-reply.txt'
+            try:
+                atomic_bytes(command, (nonce + '|' + payload).encode('ascii'))
+            except OSError:
+                status.set('Cannot reach the game. Try Reload.')
+                return
+            status.set('Applying graphics…' if save else 'Reading game settings…')
+            reload.configure(state='disabled')
+            panel.pending = nonce
+
+            def poll(remaining):
+                try:
+                    with reply.open('rb') as stream:
+                        answer = stream.read(64).decode('ascii')
+                except (OSError, UnicodeError):
+                    answer = ''
+                if not answer.startswith(nonce + '|'):
+                    if remaining:
+                        self.schedule_ui(100, poll, remaining-1)
+                        return
+                    try:
+                        command.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    answer = ''
+                panel.pending = None
+                reload.configure(state='normal')
+                values = answer.partition('|')[2]
+                if not re.fullmatch('[0-4]{6}', values):
+                    status.set('Could not confirm game graphics. Try Reload from the home screen.')
+                    return
+                for field, value in zip(inputs, values):
+                    field.current(int(value))
+                    field.configure(state='readonly')
+                apply.configure(state='normal')
+                status.set('Graphics applied.' if save else 'Current game settings loaded.')
+
+            self.schedule_ui(100, poll, 50)
+
+        panel.load_settings = lambda: request(False)
+
     def show_settings(self):
         from player_profile import ProfileError, import_retail_settings
 
@@ -3994,8 +4396,29 @@ class Desktop:
         profile = game = window
         if self.embedded:
             self.panel_heading(window, 'Settings')
+            switch = tk.Frame(window, bg=BG)
+            switch.pack(fill='x', pady=(0, 8))
             columns = tk.Frame(window, bg=BG)
-            columns.pack(fill='x', pady=(4, 0))
+            graphics = tk.Frame(window, bg=BG)
+            self.build_tribes_settings(graphics)
+
+            def show_group(tribes):
+                columns.pack_forget()
+                graphics.pack_forget()
+                (graphics if tribes else columns).pack(fill='x', pady=(4, 0))
+                for button, selected in ((phoenix, not tribes), (original, tribes)):
+                    button.surface = self.skin_color(ACCENT if selected else '#263e52')
+                    ink = '#151310' if selected else TEXT
+                    button.configure(state='normal', fg=ink, activeforeground=ink)
+                if tribes:
+                    graphics.load_settings()
+
+            phoenix = self.button(switch, 'Phoenix Settings', lambda: show_group(False), False)
+            original = self.button(switch, 'Tribes Settings', lambda: show_group(True), False)
+            phoenix.pack(side='left', padx=(0, 6))
+            original.pack(side='left')
+            show_group(False)
+            window._phoenix_tribes_settings = graphics
             profile = tk.Frame(columns, bg=BG, padx=10, pady=8)
             game = tk.Frame(columns, bg=BG, padx=10, pady=8)
             window._phoenix_game_settings = game
@@ -4271,7 +4694,16 @@ class Desktop:
         slider = tk.Scale(window, from_=1, to=4, resolution=1, orient='horizontal', variable=size,
                           showvalue=False, highlightthickness=0, bg=BG, fg=TEXT, troughcolor=PANEL,
                           length=260, label='25% to 100%')
+        if self.embedded:
+            slider.configure(troughcolor='#293949', bg='#ffb45c', activebackground='#ffcb87',
+                             width=9, sliderlength=16, sliderrelief='flat', borderwidth=0, label='')
         slider.pack(anchor='w')
+        if self.embedded:
+            steps = tk.Frame(window, bg=BG, width=260, height=window.winfo_pixels('.22i'))
+            steps.pack(anchor='w')
+            for index, label in enumerate(('25%', '50%', '75%', '100%')):
+                tk.Label(steps, text=label, bg=BG, fg=MUTED, font=('Segoe UI', 9)).place(
+                    relx=index/3, anchor='nw' if index == 0 else 'ne' if index == 3 else 'n')
         size.trace_add('write', save_marker_size)
         tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(4, 0))
@@ -4428,8 +4860,8 @@ class Desktop:
         self.live_join_button = self.button(self.live_join_row, 'Join match', self.join_live_selected)
         self.live_join_button.pack(side='left', padx=(0, 5))
         self.live_join_tip = None
-        self.live_join_button.bind('<Enter>', self.show_live_join_tip)
-        self.live_join_button.bind('<Leave>', self.hide_live_join_tip)
+        self.live_join_button.bind('<Enter>', self.show_live_join_tip, add='+')
+        self.live_join_button.bind('<Leave>', self.hide_live_join_tip, add='+')
         self.live_join_row.bind('<Unmap>', self.hide_live_join_tip)
         self.live_join_reason = tk.StringVar()
         self.spectate_button = self.button(actions, 'Spectate', self.spectate_selected, False)

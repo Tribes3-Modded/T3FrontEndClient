@@ -16,6 +16,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [ ] #420 Move public matches into Play with a Play Now button
+
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [x] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
 - [x] #380 Enable the packaged retail Phoenix home in the Windows test Starter
@@ -160,3 +162,6 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Retail in-game menu: a blank console window flashed when the lobby handed over to the game. The in-process join called tasklist (running_image) from the windowless Starter; it now runs with CREATE_NO_WINDOW (client_support.py and lib/client_support.py), with a unit test, on dev/aoakeley. Source checks and unit tests pass; not yet verified in a native game run.
 - 2026-12-11: Closed the console-window class from the handover fix (PR #419): starter_update_signing.py's openssl check also runs with CREATE_NO_WINDOW, and test_no_console_windows.py fails on any subprocess launch the Windows Starter can run without it (Linux-only files, developer build scripts and windowed programs are exempt). Source checks and unit tests pass; not verified in a native run.
 - 2026-12-12: Public vote from the lobby (T3BackEndServer#651), dev/aoakeley PR into test, after backend PR #654: the native world closes at public match end and the game exits to the lobby; the Starter now keeps following the round whose seat the host keeps, shows the ballot there during the vote, rejoins the next round by itself when its world is ready, and Leave game releases the kept seat. Unit tests only; not run natively.
+- 2026-12-12: Fullscreen menu refresh in a local checkout of test f39565a. Added shared action styling, faction headers, a three-row Unassigned list, and optional Air Arena lighting. Removed forced 55 percent resolution and scoped the 30 FPS cap and texture filtering to the menu. Verified Windows panels on an isolated desktop and simulated graphics restoration with Lua. Native rendering, travel and Proton remain unverified.
+- 2026-12-12: Local test f39565a checkout for #420. Play Now uses public admission, keeps team choice and rejoin, and replaces the separate public link. Fullscreen panels use glass buttons, illustrated headers and faction backgrounds. Kept Phoenix Settings and added Tribes Settings for six quality groups. Starter suite passed 999 with 25 skipped, plus 8 public reconnect tests. Native travel, graphics persistence and Proton still need verification.
+- 2026-12-12: Prepared #420 for dev/t24085 against test a1f2289. Kept the #421 ballot and automatic rejoin while polling Play. A dropped poll retains the seat, and another lobby blocks automatic entry. Windows Starter passed 999 with 25 skips, all 12 round tests passed. The extra direct-hosting suite reproduced the same three failures and two errors on unmodified test. Native and Proton checks remain open.

@@ -66,8 +66,52 @@ local retailMatch, lastRetailMatch
 local returnPage
 local keyHandlers = {}
 
+-- The same process travels to a match, including spectator joins. Only change
+-- settings we can read back and restore. Do not write GameUserSettings.ini.
+local savedGraphics = {}
+local function menu_graphics(pc, enabled)
+    local settings = enabled and {["r.ScreenPercentage"]=100, ["r.MaxAnisotropy"]=16, ["t.MaxFPS"]=30}
+        or savedGraphics
+    for key, value in pairs(settings) do
+        local ok, reason = pcall(function()
+            local previous = system:GetConsoleVariableFloatValue(key)
+            assert(type(previous) == "number", "unreadable setting")
+            if enabled and key == "r.ScreenPercentage" then value = math.max(previous, value) end
+            if previous ~= value then
+                if enabled then savedGraphics[key] = savedGraphics[key] or previous end
+                system:ExecuteConsoleCommand(pc, key .. " " .. tostring(value), pc)
+                local actual = system:GetConsoleVariableFloatValue(key)
+                assert(math.abs(actual - value) < .01, "read back " .. tostring(actual))
+            end
+            report("MENU_GRAPHICS|" .. key .. "=" .. tostring(value))
+        end)
+        -- Never keep issuing console commands on the match tick.
+        if not enabled then savedGraphics[key] = nil end
+        if not ok then report("MENU_GRAPHICS_SKIPPED|" .. key .. "|" .. tostring(reason)) end
+    end
+end
+
+local navigation = {play="PlayPage", maps="MapsPage", about="AboutPage", public="PublicPage",
+                    stats="StatsPage", armor="ArmorPage", settings="SettingsPage", exit="ExitPage"}
+local function style_navigation(page)
+    for id, name in pairs(navigation) do
+        -- Remain compatible with older cooked widgets missing a button.
+        local ok, reason = pcall(function()
+            local button = menu[name]
+            if not valid(button) then return end
+            -- Collapse the separate link in already-cooked releases as well.
+            if id == "public" then button:SetVisibility(1) return end
+            local selected = id == page or (page == "home" and id == "play")
+            button:SetBackgroundColor(selected and {R=.45,G=.145,B=.026,A=.97}
+                or {R=.017,G=.030,B=.049,A=.84})
+        end)
+        if not ok then report("MENU_STYLE_SKIPPED|" .. name .. "|" .. tostring(reason)) end
+    end
+end
+
 local function select_page(page)
     if not STARTER_PANELS then return end
+    if page == "public" then page = "play" end
     if page == activePage then page = "home" end
     local path = STARTER_PANELS .. "/panel-page.txt"
     local pending = path .. ".tmp"
@@ -77,6 +121,7 @@ local function select_page(page)
     os.remove(path)
     assert(os.rename(pending, path))
     activePage = page
+    if page ~= "match" then style_navigation(page) end
     menu.LineupLabels:SetVisibility((page == "home" or page == "armor") and 4 or 2)
     report("MENU_PAGE|" .. page)
 end
@@ -157,6 +202,62 @@ local function write_match_state(match, state)
     local pending = assert(io.open(path .. ".tmp", "wb"))
     pending:write(state, "\n")
     pending:close()
+    os.remove(path)
+    assert(os.rename(path .. ".tmp", path))
+end
+
+-- The in-game Settings tab reads the live profile. Only these six scalability
+-- groups can be changed, never arbitrary properties or console commands.
+local qualityGroups = {"ViewDistance", "Texture", "Shadow", "AntiAliasing", "VisualEffect", "PostProcessing"}
+local function graphics_values(settings)
+    local result = {}
+    for i, group in ipairs(qualityGroups) do
+        local value = settings["Get" .. group .. "Quality"](settings)
+        assert(math.tointeger(value) and value >= 0 and value <= 4, "Unknown quality level")
+        result[i] = tostring(math.tointeger(value))
+    end
+    return table.concat(result)
+end
+
+local function apply_graphics(payload)
+    assert(payload == "read" or payload:match("^[0-4][0-4][0-4][0-4][0-4][0-4]$"), "Invalid quality levels")
+    local defaults = StaticFindObject("/Script/Engine.Default__GameUserSettings")
+    local settings = defaults:GetGameUserSettings()
+    assert(valid(settings), "Game settings unavailable")
+    local original = graphics_values(settings)
+    if payload == "read" or payload == original then return original end
+    local function set(values)
+        for i, group in ipairs(qualityGroups) do
+            settings["Set" .. group .. "Quality"](settings, tonumber(values:sub(i,i)))
+        end
+        settings:ApplyNonResolutionSettings()
+        assert(graphics_values(settings) == values, "Game rejected quality levels")
+    end
+    local ok, reason = pcall(function()
+        set(payload)
+        settings:SaveSettings()
+    end)
+    if not ok then
+        pcall(set, original)
+        error(reason)
+    end
+    return payload
+end
+
+local nextGraphicsCheck = 0
+local function check_graphics()
+    if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
+    nextGraphicsCheck = os.time() + 1
+    local message = read("graphics-request.txt")
+    if not message or not os.remove(EXCHANGE .. "/graphics-request.txt") then return end
+    local nonce, payload = message:match("^([0-9a-f]+)|([a-z0-9]+)$")
+    if not nonce or #nonce ~= 16 then return end
+    local ok, result = pcall(apply_graphics, payload)
+    if not ok then report("GRAPHICS_SETTINGS_ERROR|" .. tostring(result)) end
+    local path = EXCHANGE .. "/graphics-reply.txt"
+    local file = assert(io.open(path .. ".tmp", "wb"))
+    file:write(nonce, "|", ok and result or "error")
+    file:close()
     os.remove(path)
     assert(os.rename(path .. ".tmp", path))
 end
@@ -243,6 +344,7 @@ local function check_retail_match(pc, standalone)
     pc.bShowMouseCursor = false
     menu:RemoveFromParent()
     menu, departure = nil, os.time()
+    menu_graphics(pc, false)
     report("RETAIL_MATCH_TRAVEL_REQUESTED")
     gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
 end
@@ -272,6 +374,9 @@ local function tick()
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
+    end
+    if next(savedGraphics) and (not standalone or not name:find(MENU_WORLD, 1, true)) then
+        menu_graphics(pc, false)
     end
     check_retail_match(pc, standalone)
     if retailMatch then return end
@@ -336,6 +441,7 @@ local function tick()
             end
         end
         activePage = nil
+        menu_graphics(pc, true)
         if SHOWCASE and LINEUP and not showcaseStarted then
             showcaseStarted = true
             if SCENE_ART then
@@ -363,6 +469,7 @@ local function tick()
 
     update_viewport(pc)
     focus_menu(pc)
+    check_graphics()
     if rotateShowcase and viewportWidth then
         rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
     end
@@ -442,6 +549,7 @@ local function tick()
                 menu:RemoveFromParent()
                 returnPage = pages[activePage] and activePage or nil
                 menu, departure = nil, os.time()
+                menu_graphics(pc, false)
                 report("MATCH_TRAVEL_REQUESTED")
                 gameplay:OpenLevel(pc, FName(detail), true, "")
             end

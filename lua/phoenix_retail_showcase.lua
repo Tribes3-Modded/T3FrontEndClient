@@ -88,6 +88,27 @@ local function floor_at(world, position)
     return position
 end
 
+local function light_lineup(world, center, lights, report)
+    for _, spec in ipairs(lights) do
+        local actor
+        local ok, reason = pcall(function()
+            actor = spawn(world, "PointLight", {X=center.X+spec.forward, Y=center.Y+spec.right,
+                Z=center.Z+spec.height}, {Pitch=0,Yaw=0,Roll=0})
+            local light = actor.LightComponent
+            assert(valid(light), "Missing light component")
+            light:SetMobility(2)
+            light:SetCastShadows(false)
+            light:SetAttenuationRadius(520)
+            light:SetLightColor(spec.color, false)
+            light:SetIntensity(spec.power)
+        end)
+        if not ok then
+            if valid(actor) then pcall(function() actor:K2_DestroyActor() end) end
+            report("SHOWCASE_LIGHT_SKIPPED|" .. tostring(reason))
+        end
+    end
+end
+
 function Showcase.start(world, controller, catalog, report, scene)
     local eye = scene and scene.eye or {X=0,Y=0,Z=145}
     local positions = scene and scene.positions or Axes
@@ -110,7 +131,9 @@ function Showcase.start(world, controller, catalog, report, scene)
     if valid(cameraComponent) then cameraComponent:SetFieldOfView(65) end
     controller:SetViewTargetWithBlend(camera, 0, 0, 0, false)
 
-    if not scene then
+    if scene and scene.lights then
+        light_lineup(world, positions[2], scene.lights, report)
+    elseif not scene then
         local lamp = spawn(world, "DirectionalLight", {X=0,Y=0,Z=350}, {Pitch=-38,Yaw=28,Roll=0})
         if valid(lamp.LightComponent) then lamp.LightComponent:SetIntensity(3) end
     end

@@ -12,6 +12,14 @@ local function platform(x, y, z, heading, findFloor, tilt)
     }
 end
 
+-- Keep the original floor traces and rotation hit areas. Light only the local
+-- display suits, with a warm front fill and a cool separation from the arena.
+local arena = platform(0, -6950, -914, 0, true, 5)
+arena.lights = {
+    {forward=-205, right=-85, height=245, power=1250, color={R=1,G=.78,B=.56,A=1}},
+    {forward=150, right=110, height=215, power=1650, color={R=.40,G=.70,B=1,A=1}},
+}
+
 local oasis = {
     eye={X=-23980,Y=55834,Z=3812.77}, target={X=-21500,Y=60500,Z=3000}, tilt=-8.5,
     positions={
@@ -30,5 +38,5 @@ return {
     -- Keep the camera and suit lineup along the Team A spawn walkway, in front
     -- of the arena's cross-bracing.
     ["/Game/Maps/Community/DMW_Airarena_TA/Arena_DMW_Airarena_TA_P"]=
-        platform(0, -6950, -914, 0, true, 5),
+        arena,
 }

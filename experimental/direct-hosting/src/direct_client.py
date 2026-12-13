@@ -470,7 +470,7 @@ class DirectClient(CommunityClient):
             return response
         state = response.get('public')
         if not isinstance(state, dict) or state.get('phase') not in ('idle', 'loading', 'playing', 'voting', 'traveling'):
-            raise CommunityError('The host returned invalid Public CTF status.')
+            raise CommunityError('The host returned invalid public lobby status.')
         return state
 
     def public_join(self, name, *, team='auto'):
@@ -489,7 +489,7 @@ class DirectClient(CommunityClient):
                 return {'map': map_id, 'contentHash': fingerprint, 'phase': state['phase'],
                         **({'manifestHash': state['manifestHash']} if 'manifestHash' in state else {})}
             if time.monotonic() >= deadline:
-                raise CommunityError(state.get('error') or 'Public CTF is preparing the next map. Try joining again.')
+                raise CommunityError(state.get('error') or 'The public lobby is preparing the next map. Try joining again.')
             time.sleep(2)
 
     def public_state(self, *, renew=False):
@@ -507,10 +507,10 @@ class DirectClient(CommunityClient):
         deadline = time.monotonic() + 180
         while True:
             if cancelled is not None and cancelled():
-                raise CommunityError('Public CTF join cancelled.')
+                raise CommunityError('Public lobby join cancelled.')
             state = self.public_state()
             if cancelled is not None and cancelled():
-                raise CommunityError('Public CTF join cancelled.')
+                raise CommunityError('Public lobby join cancelled.')
             if state.get('target'):
                 with self.lock:
                     target = self._validated_target(state['target'], state.get('map'), public=True)
@@ -1741,7 +1741,8 @@ class PublicCTFPanel:
         self.status = tk.StringVar(value='Checking the public server…')
         self.format_label = tk.StringVar(value='Bots fill open slots')
         self.panel = tk.Frame(self.root, bg=BG)
-        desktop.panel_heading(self.panel, 'Public CTF')
+        if not lobby.public_only:
+            desktop.panel_heading(self.panel, 'Public lobby')
         tk.Label(self.panel, textvariable=self.format_label, bg=BG, fg=MUTED).pack(anchor='w', pady=(4, 18))
         tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=580,
                  justify='left').pack(anchor='w', pady=(0, 12))
@@ -1776,19 +1777,68 @@ class PublicCTFPanel:
             button = desktop.button(actions, label, lambda choice=team: self.start(choice), team == 'auto')
             button.configure(state='disabled')
             button.pack(side='left', padx=(0, 8))
-            button.bind('<Enter>', lambda event, choice=team: self.show_team_reason(event.widget, choice))
-            button.bind('<Leave>', lambda _event: self.hide_team_reason())
+            button.bind('<Enter>', lambda event, choice=team: self.show_team_reason(event.widget, choice), add='+')
+            button.bind('<Leave>', lambda _event: self.hide_team_reason(), add='+')
             self.team_buttons[team] = button
         self.leave = desktop.button(actions, 'Leave game', self.stop, False)
         self.leave.pack(side='left', padx=(8, 0))
         self.result_button = desktop.button(actions, 'Match results',
                                             lambda: desktop.show_match_result(match_result_for(self.state)), False)
-        self.nav = desktop.button(desktop.sidebar, 'Public CTF', lambda: desktop.show_panel('public'), False)
-        self.nav.pack(fill='x', padx=18, pady=(6, 0))
+        self.play_now = None
         if lobby.public_only:
-            desktop.lobbies_nav.pack_forget()
-        desktop.show_panel('public')
+            self.build_play_now(self.panel, self.panel.pack_slaves()[0])
+        elif hasattr(desktop, 'server_toolbar'):
+            self.build_play_now(desktop.server_toolbar, desktop.server_picker_slot)
+            desktop.button(actions, 'Back to Play', lambda: desktop.show_panel('lobbies'), False).pack(
+                side='left', padx=(8, 0))
         self.desktop.schedule_ui(150, self.tick)
+
+    def build_play_now(self, parent, before):
+        from desktop_launcher import MenuArt, PANEL, art_photo
+        ui, tk = self.desktop, self.tk
+        bar = tk.Frame(parent, bg=PANEL)
+        bar.pack(fill='x', before=before, pady=(0, 8))
+        image = getattr(ui, 'header_art', None) or art_photo(self.root, 'phoenix-world.png')
+        self.public_banner = MenuArt(bar, image, height=self.root.winfo_pixels('.93i'))
+        self.public_banner.caption('Public lobby', self.status.get())
+        self.status.trace_add('write', lambda *_: self.public_banner.caption('Public lobby', self.status.get()))
+        actions = tk.Frame(bar, bg=PANEL)
+        actions.pack(side='right', fill='y', padx=(8, 0))
+        self.play_now = ui.button(actions, 'PLAY NOW', self.quick_join)
+        self.play_now.configure(font=('Segoe UI', 17, 'bold italic'), state='disabled', padx=32, pady=4)
+        self.play_now.pack(fill='both', expand=True)
+        self.play_now.bind('<Enter>', self.show_play_help, add='+')
+        self.play_now.bind('<Leave>', lambda _: self.hide_team_reason(), add='+')
+        self.play_now.bind('<Unmap>', lambda _: self.hide_team_reason(), add='+')
+        if not self.lobby.public_only:
+            details = ui.button(actions, 'Teams and roster', lambda: ui.show_panel('public'), False)
+            details.configure(pady=2)
+            details.pack(fill='x', pady=(3, 0))
+        self.public_banner.pack(fill='both', expand=True)
+
+    def show_play_help(self, event):
+        self.hide_team_reason()
+        from desktop_launcher import PANEL, TEXT
+        button = event.widget
+        text = ('Join the public lobby with automatic team balance. New sessions start in Arena. '
+                'Bots fill open slots and players vote on the next mode or map after each match.')
+        if self.team_reasons.get('auto'):
+            text += '\n' + self.team_reasons['auto']
+        tip = self.tooltip = self.tk.Toplevel(button)
+        tip.wm_overrideredirect(True)
+        self.tk.Label(tip, text=text, bg=PANEL, fg=TEXT, padx=12, pady=10,
+                      wraplength=320, justify='left').pack()
+        tip.update_idletasks()
+        x = max(0, button.winfo_rootx() + button.winfo_width() - tip.winfo_reqwidth())
+        tip.geometry(f'+{x}+{button.winfo_rooty()+button.winfo_height()+4}')
+
+    def quick_join(self):
+        self.hide_team_reason()
+        if self.play_now['state'] == 'disabled' or 'start' in self.pending:
+            return
+        if not self.lobby.public_only:
+            self.desktop.show_panel('public')
+        self.start('auto')
 
     def submit(self, action, work):
         if action in self.pending:
@@ -1804,7 +1854,11 @@ class PublicCTFPanel:
         threading.Thread(target=run, daemon=True).start()
 
     def start(self, team='auto'):
-        if self.team_buttons[team].cget('state') == 'disabled':
+        if 'start' in getattr(self, 'pending', ()) or self.team_buttons[team].cget('state') == 'disabled':
+            return
+        if (getattr(self.desktop, 'room', None) or getattr(self.desktop, 'lobby_start', None)
+                or getattr(self.desktop, 'watch_id', None) is not None):
+            self.status.set('Leave your other lobby first.')
             return
         self.hide_team_reason()
         from steam_identity import SteamIdentityError
@@ -1817,7 +1871,7 @@ class PublicCTFPanel:
             return
         if not ui.game:
             ui.game = ui.game_factory(self.lobby)
-        self.status.set('Reserving a seat…')
+        self.status.set('Reserving a seat… A cold server can take up to three minutes.')
         self.submit('start', lambda: ui.game.start_public(name, team=team))
 
     def stop(self):
@@ -1896,6 +1950,9 @@ class PublicCTFPanel:
                 if has_roster:
                     label += f' ({counts[team]})'
             button.configure(text=label, state='normal' if enabled else 'disabled')
+            if team == 'auto' and self.play_now is not None:
+                self.play_now.configure(text='REJOIN' if rejoin else 'PLAY NOW',
+                                        state='normal' if enabled else 'disabled')
 
     def center_ballot(self, ballot):
         bounds = (0, 0, ballot.winfo_screenwidth(), ballot.winfo_screenheight())
@@ -1933,13 +1990,13 @@ class PublicCTFPanel:
         if opening:
             self.ballot = self.tk.Toplevel(self.root)
             self.ballot.withdraw()
-            self.ballot.title('Vote for the next map')
+            self.ballot.title('Vote for the next round')
             self.ballot.attributes('-topmost', True)
             self.ballot.resizable(False, False)
             self.ballot.protocol('WM_DELETE_WINDOW', self.ballot.withdraw)
             self.ballot.configure(bg=BG)
             self.ballot_message = self.tk.StringVar()
-            self.tk.Label(self.ballot, text='Vote for the next map', font=('Segoe UI', 24, 'bold'),
+            self.tk.Label(self.ballot, text='Vote for the next round', font=('Segoe UI', 24, 'bold'),
                           bg=BG, fg=TEXT).pack(padx=32, pady=(24, 4))
             self.tk.Label(self.ballot, textvariable=self.ballot_message, font=('Segoe UI', 15),
                           bg=BG, fg=MUTED).pack(padx=32, pady=(0, 20))
@@ -1976,6 +2033,8 @@ class PublicCTFPanel:
                 action, state, error = self.results.get_nowait()
                 self.pending.discard(action)
                 if error:
+                    if action == 'poll' and not public and self.between is None:
+                        self.state = {}
                     self.status.set(error)
                 elif isinstance(state, dict):
                     self.state = state
@@ -1985,9 +2044,9 @@ class PublicCTFPanel:
                         self.result_button.pack_forget()
                     label = self.lobby.map_label(state['map']) or state['map']
                     phase = state['phase']
-                    summary = {'idle': 'Server asleep. Join to start it',
-                               'loading': 'Preparing the server', 'playing': label,
-                               'voting': 'Voting for the next map', 'traveling': 'Loading the next map'}[phase]
+                    summary = {'idle': 'Play Now starts the server',
+                               'loading': 'Preparing server (up to 3 minutes)', 'playing': label,
+                               'voting': 'Voting for the next round', 'traveling': 'Loading the next map'}[phase]
                     team_size = state.get('teamSize', 12)
                     if type(team_size) is not int or not 1 <= team_size <= 64:
                         team_size = 12
@@ -2003,17 +2062,24 @@ class PublicCTFPanel:
                 self.submit('continue', lambda: game.continue_public((current[0], round_id)))
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
-        self.follow_round(state, game, active, public)
+        blocked = ui.room is not None or ui.lobby_start is not None or ui.watch_id is not None
+        if not blocked or public:
+            self.follow_round(state, game, active, public)
         between = self.between is not None and not active
         continuing = 'continue' in self.pending
         joinable = state.get('phase') in ('idle', 'playing') or (
             isinstance(state.get('joinChoices'), dict) and state.get('phase') in ('loading', 'voting', 'traveling'))
-        can_join = joinable and not active and not continuing and 'start' not in self.pending
+        can_join = joinable and not blocked and not active and not continuing and 'start' not in self.pending
+        if blocked and not public:
+            self.status.set('Leave your other lobby or stop watching first.')
+        elif 'start' in self.pending:
+            self.status.set('Joining the public lobby… Startup can take up to three minutes.')
         self.render_teams(state, can_join)
         self.leave.configure(state='normal' if public or continuing or between else 'disabled')
         self.refresh_ballot(state, (public and ui.game_status == 'playing') or between)
         now = time.monotonic()
-        if now >= self.poll_at and (public or between or ui.current_panel == 'public'):
+        browsing = ui.current_panel == 'lobbies' and ui.entry_open and ui.play_entry_mode not in ('create', 'code')
+        if now >= self.poll_at and (public or between or ui.current_panel == 'public' or browsing):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
         self.desktop.schedule_ui(150, self.tick)

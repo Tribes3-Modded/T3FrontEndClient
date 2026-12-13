@@ -95,7 +95,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'
     if team not in ('auto', 'blue', 'red'):
-        raise ValueError('Invalid Public CTF team choice.')
+        raise ValueError('Invalid public lobby team choice.')
     session = request.get('direct_session')
     client_type = DirectClient
     if session is not None:
