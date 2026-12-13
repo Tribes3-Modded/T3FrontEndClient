@@ -62,7 +62,8 @@ def _check_stamps(root,records):
 def _write(path,record):
  raw=(json.dumps(record,indent=2)+'\n').encode('utf-8')
  if len(raw)>MAX_DESCRIPTOR_BYTES:raise ValueError('Prepared descriptor exceeded its bound.')
- with path.open('xb')as output:output.write(raw)
+ # Callers rename this file into place: flush and fsync first so a crash never leaves zeros (#427).
+ with path.open('xb')as output:output.write(raw);output.flush();os.fsync(output.fileno())
  return hashlib.sha256(raw).hexdigest()
 
 def _prior_bulk(path, emit):

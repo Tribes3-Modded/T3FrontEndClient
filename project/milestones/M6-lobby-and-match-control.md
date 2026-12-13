@@ -50,6 +50,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #231 Lobby Browser players list does not show players who are in the lobby
 - [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
+- [ ] #427 Starter: empty/corrupt saved JSON forces a new game folder every start instead of being repaired
 
 ## Progress log
 
@@ -168,3 +169,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-12: Restyled the seven fullscreen home controls with gold-accented glass faces and icons. Retained the existing Air Arena widget, navigation actions, and menu frame limit.
 - 2026-12-12: Refs #427. Rebuild damaged ready and source verification records on the kept-game path. Report invalid update records by name and require a verified index before replacing a damaged rejection hint. Passed 99 preparation, update and Unreal Starter tests.
 - 2026-12-12: Refs #426. Show each private player connection state, elapsed time and grace countdown, plus owner controls and retry logs. Paired with T3BackEndServer#660. Kick tracked in #425.
+- 2026-12-12: Refs #427. Root cause: Starter settings and state were renamed into place without flush or fsync, so a crash or power loss could publish a zero-filled file (the game also writes its INIs in place). Player settings, verification records, release objects and selection, sound-pack, map-cache, shortcut, armory and Linux identity writes now fsync before replace. The Starter keeps one last good copy of Engine.ini, GameUserSettings.ini, Input.ini, EnhancedInput.ini, Scalability.ini and projectile-inheritance.json, replaced only after a clean parse, and restores it when a file is empty or unreadable; without one it rebuilds the Starter keys or lets the game write defaults. One backups/<name>.damaged copy is kept for diagnosis. A zero-filled Engine.ini repaired this way is then accepted by the current production code. A menu fallback now shows its reason in the Windows classic launcher. 20 new recovery tests; native start not run.

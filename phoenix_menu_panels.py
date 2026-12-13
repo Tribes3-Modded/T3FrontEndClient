@@ -83,7 +83,10 @@ def packaged_armor_suits(root):
 
 def atomic_bytes(path, payload):
     pending = path.with_suffix('.pending')
-    pending.write_bytes(payload)
+    with pending.open('wb') as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())  # The armory slots outlive the session: never publish zeros (#427).
     pending.replace(path)
 
 

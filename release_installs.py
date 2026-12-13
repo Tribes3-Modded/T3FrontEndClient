@@ -163,13 +163,21 @@ def _matches_file(path, sha, size):
         return False
 
 
+def _write_synced(path, data):
+    """Flush and fsync before the caller renames: a crash must never publish zero-filled bytes (#427)."""
+    with open(path, 'xb') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def store_object(objects, sha, data):
     target = objects / sha
     if _matches_file(target, sha, len(data)):
         return target
     temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
     try:
-        temporary.write_bytes(data)
+        _write_synced(temporary, data)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -356,8 +364,11 @@ def select(root, tag, *, channel=KEEP):
     if channel is not None:
         data['channel'] = channel
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    temporary.write_text(json.dumps(data) + '\n', encoding='utf-8')
-    os.replace(temporary, path)
+    try:
+        _write_synced(temporary, (json.dumps(data) + '\n').encode('utf-8'))
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _selection(root):

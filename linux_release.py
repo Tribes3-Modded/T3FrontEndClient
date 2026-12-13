@@ -70,6 +70,8 @@ def _select(top, tag):
         try:
             json.dump({'format': 1, 'tag': tag}, stream)
             stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())  # Never publish an empty selection after a crash (#427).
             stream.close()
             os.replace(temporary, top / SELECTION)
         finally:
