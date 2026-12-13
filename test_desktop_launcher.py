@@ -2239,6 +2239,61 @@ class DesktopTest(unittest.TestCase):
             self.assertIn(('join','ABC234','Newest Steam'),lobby.calls)
         finally: app.close()
 
+    def test_removed_player_returns_to_play_with_owner_notice(self):
+        from community_transport import LOBBY_REMOVED
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            app.render(dict(lobby.room, playerId='two'))
+            with patch.object(app, 'refresh_live_matches'):
+                app.messages.put((None, None, CommunityError(LOBBY_REMOVED, 'session_invalid')))
+                root.after_cancel(app.poll_handle)
+                app.poll()
+                self.assertIsNone(app.room)
+                self.assertTrue(app.entry_open)
+                self.assertEqual(app.status.get(), LOBBY_REMOVED)
+        finally:
+            app.close()
+
+    def test_owner_kick_requires_another_player_and_confirmation(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            room = lobby.room
+            app.render(room)
+            self.assertFalse(app.kick_button.winfo_manager())
+            room['kickEnabled'] = True
+            app.render(room)
+            self.assertEqual(app.kick_button.winfo_manager(), 'grid')
+            with patch.object(app, 'call_action') as send, patch('desktop_launcher.messagebox.askyesno') as confirm:
+                app.rosters[None].selection_set(0)
+                app.kick_selected()
+                confirm.assert_not_called()
+                app.rosters[None].selection_clear(0, 'end')
+                app.rosters[None].selection_set(1)
+                confirm.return_value = False
+                app.kick_selected()
+                send.assert_not_called()
+                confirm.return_value = True
+                app.kick_selected()
+                send.assert_called_once_with('kick', playerId='two', matchId=None)
+            app.render(dict(room, playerId='two'))
+            self.assertFalse(app.kick_button.winfo_manager())
+        finally:
+            app.close()
+
     def test_private_grace_labels_and_owner_controls_follow_the_current_match(self):
         root = tk.Tk()
         root.attributes('-alpha', 0)
