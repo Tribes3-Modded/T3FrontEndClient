@@ -1954,7 +1954,8 @@ local function enabled_flag_markers(env)
         local overlay
         for _,candidate in ipairs(FindAllOf('UI_Game_Overlays_C') or {}) do
             if valid(candidate) and same_object(candidate:GetWorld(),world)
-                and same_object(candidate:GetOwningPlayer(),pc) and valid(candidate.Flags) then
+                and same_object(candidate:GetOwningPlayer(),pc)
+                and (valid(candidate.Flags) or valid(candidate.FlagStands)) then
                 if overlay then return end
                 overlay=candidate
             end
@@ -2025,14 +2026,8 @@ local function enabled_flag_markers(env)
         end
         if not valid(overlay) then return end
 
-        local teams=ctf_flags(world,gs)
-        if not teams then return end
+        -- Home markers use stands. The pickup canvas and pair may replicate later.
         local now=gs:GetServerWorldTimeSeconds()
-        if (not objectiveRetry or now>=objectiveRetry) and needs_binding(overlay.Flags,objectiveClass,teams) then
-            objectiveRetry=now+3
-            overlay:BindFlagObjectives()
-            report('FLAG_MARKERS_NATIVE_REBOUND')
-        end
         local stands=overlay.FlagStands
         if valid(stands) and (not standRetry or now>=standRetry) then
             local actors=flag_stands(world)
@@ -2043,8 +2038,16 @@ local function enabled_flag_markers(env)
             end
         end
         local nextScaled={}
-        size_widgets(overlay.Flags,objectiveClass,nextScaled)
         size_widgets(overlay.FlagStands,standClass,nextScaled)
+
+        local teams=valid(overlay.Flags) and ctf_flags(world,gs)
+        if teams and (not objectiveRetry or now>=objectiveRetry)
+            and needs_binding(overlay.Flags,objectiveClass,teams) then
+            objectiveRetry=now+3
+            overlay:BindFlagObjectives()
+            report('FLAG_MARKERS_NATIVE_REBOUND')
+        end
+        size_widgets(overlay.Flags,objectiveClass,nextScaled)
         scaled=nextScaled
     end
 

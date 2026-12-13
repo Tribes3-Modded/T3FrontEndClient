@@ -162,6 +162,26 @@ assert(overlay.binds==2 and overlay.standBinds==1)
 return true
 ''')
 
+    def test_home_stands_do_not_wait_for_pickup_panel_or_both_pickups(self):
+        self.run_lua(r'''
+local overlay=f.overlay()
+local panel=overlay.Flags
+overlay.Flags=nil
+f.stand(1);f.stand(2)
+tick(1)
+assert(overlay.standBinds==1 and overlay.binds==0 and #errors==0)
+assert(overlay.FlagStands.items[1].scale.X==0.5)
+overlay.Flags=panel
+f.flag(1)
+overlay.FlagStands.items={}
+tick(4)
+assert(overlay.standBinds==2 and overlay.binds==0)
+f.flag(2)
+tick(5)
+assert(overlay.standBinds==2 and overlay.binds==1 and #errors==0)
+return true
+''', scale=0.5)
+
     def test_leaves_other_players_and_unrelated_widgets_alone(self):
         self.run_lua(r'''
 f.flag(1);f.flag(2);f.flag(2,true)
