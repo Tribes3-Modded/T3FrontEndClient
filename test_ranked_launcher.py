@@ -38,7 +38,7 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
-                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_bots=True,
+                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_bots=True, career_seasons=True,
                                 map_label=lambda key: key,
                                 career=lambda **data: requests.append(data))
         panel = RankedPugPanel(tk, desktop, lobby)
@@ -142,6 +142,41 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertEqual(requests[-1], dict(pool='pubs', sort='kills', offset=0))
         panel.render_board('ranked', 0, 'overall', response)
         self.assertIn('Invalid', panel.stats_views['board-ranked'].message.get())
+        panel.render_board('pubs', 25, 'kills', response | {'sort': 'kills', 'seasons': ['Fall', 'Spring']})
+        self.assertIn('Fall', view.period['values'])
+        lobby.career_seasons = False
+        other_board = panel.stats_views['board-ranked']
+        panel.render_board('ranked', 0, 'overall', response | {'pool': 'ranked', 'seasons': ['Fall']})
+        self.assertTrue(other_board.period.instate(['disabled']))
+        lobby.career_seasons = True
+        view.period.current(1)
+        panel.change_season('pubs')
+        self.assertFalse(view.table.get_children())
+        self.assertEqual(requests[-1], dict(pool='pubs', offset=0, season='Fall', sort='kills'))
+        panel.render_board('pubs', 0, 'kills', response | {'sort': 'kills'})
+        self.assertIn('Invalid', view.message.get())
+        panel.render_board('pubs', 0, 'kills', response | {'sort': 'kills', 'season': 'Fall', 'seasons': ['Fall']})
+        view.next.invoke()
+        self.assertEqual(requests[-1]['season'], 'Fall')
+        self.assertEqual(requests[-1]['offset'], 25)
+        panel.open_stats_view('bots-pubs')
+        self.assertEqual(requests[-1]['season'], 'Fall')
+        panel.render_bots('pubs', scores | {'season': 'Fall'})
+        self.assertIn('Fall', bots.message.get())
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(requests[-1]['season'], 'Fall')
+        panel.render_bests('pubs', bests | {'season': 'Fall'})
+        self.assertIn('Fall', personal.message.get())
+        panel.open_stats_view('board-ranked')
+        self.assertNotIn('season', requests[-1])
+        panel.pending.add('board-pubs')
+        view.period.current(0)
+        panel.change_season('pubs')
+        self.assertEqual(view.period.get(), 'Fall')
+        panel.pending.clear()
+        view.period.current(0)
+        panel.change_season('pubs')
+        self.assertNotIn('season', requests[-1])
         row['ranks']['kills'] = 0
         panel.render_board('pubs', 0, 'overall', response)
         self.assertIn('Invalid', view.message.get())
@@ -235,7 +270,9 @@ class RankedLauncherTests(unittest.TestCase):
         client = DirectClient.__new__(DirectClient)
         for version in (True, 2, None, 1):
             client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
-                                              'careerLife': version, 'careerDistance': version, 'careerBots': version})
+                                              'careerLife': version, 'careerDistance': version, 'careerBots': version,
+                                              'careerSeasons': version})
+            self.assertEqual(client.career_seasons, type(version) is int and version == 1)
             self.assertEqual(client.career_bots, type(version) is int and version == 1)
             self.assertEqual(client.career_life, type(version) is int and version == 1)
             self.assertEqual(client.career_distance, type(version) is int and version == 1)
@@ -245,6 +282,7 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertFalse(client.career_life)
         self.assertFalse(client.career_distance)
         self.assertFalse(client.career_bots)
+        self.assertFalse(client.career_seasons)
         self.assertFalse(client.shared_ranked_supported)
         client.apply_direct_capabilities({'careerStats': 1, 'careerRankedStats': True})
         self.assertFalse(client.shared_ranked_supported)
