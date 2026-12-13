@@ -2104,6 +2104,16 @@ def ranked_stat_key(key):
     return re.sub(r'[^a-z0-9]', '', name)
 
 
+def local_board_id(profile):
+    # Match the public career ID only. Never create an identity just to view stats.
+    try:
+        from player_identity import IDENTITY_FILE
+        from player_key_backup import fingerprint, read_key
+        return 'k_' + fingerprint(read_key(profile / IDENTITY_FILE))
+    except (ImportError, ValueError, OSError):
+        return None
+
+
 class RankedPugPanel:
     """Launcher views for the current ranked room and its published statistics."""
 
@@ -2113,6 +2123,7 @@ class RankedPugPanel:
 
         self.ui, self.lobby = desktop, lobby
         self.state, self.ranked_rows = {}, {}
+        self.board_id = None
         self.responses = queue.Queue()
         self.pending = set()
         self.poll_at = 0
@@ -2329,6 +2340,7 @@ class RankedPugPanel:
                    ('captures', 'Caps', 80), ('returns', 'Returns', 88), ('flagGrabs', 'Grabs', 80),
                    ('flagHeldSeconds', 'Carry', 108))
         view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
+        tree.tag_configure('self', foreground='#ffcb7c')
         view.titles = {key: title for key, title, _ in columns}
         for key in list(view.titles)[1:]:
             tree.heading(key, command=lambda field=key: self.load_board(pool, sort=field))
@@ -2367,7 +2379,8 @@ class RankedPugPanel:
             for player in response['players']:
                 if not re.fullmatch('k_[a-f0-9]{32}', player['playerId']):
                     raise ValueError
-                values = [player['name']]
+                own = player['playerId'] == self.board_id
+                values = [player['name'] + (' (you)' if own else '')]
                 for key in list(view.titles)[1:]:
                     if key == 'matches':
                         values.append(player[key])
@@ -2385,7 +2398,7 @@ class RankedPugPanel:
                         elif key == 'kd':
                             value = f'{value:.2f}'
                         values.append(f'{value} {symbol}')
-                rows.append(values)
+                rows.append((values, own))
             minimum = response['minimumMatches']
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid player stats. Refresh to try again.')
@@ -2393,8 +2406,8 @@ class RankedPugPanel:
         view.tip.set('')
         view.offset, view.sort = offset, sort
         view.table.delete(*view.table.get_children())
-        for row in rows:
-            view.table.insert('', 'end', values=row)
+        for row, own in rows:
+            view.table.insert('', 'end', values=row, tags=('self',) if own else ())
         view.previous.configure(state='normal' if offset else 'disabled')
         view.next.configure(state='normal' if response['more'] and offset < 99975 else 'disabled')
         view.message.set(f'Sorted by {view.titles[sort]} ↓   ·   * Unranked until {minimum} games   ·   Hover for metal'
@@ -4574,6 +4587,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             gui.show_panel('public' if lobby.public_only else 'lobbies')
         if lobby.pug_supported or getattr(lobby, 'career_supported', False):
             gui.pug_panel = RankedPugPanel(tk, gui, lobby)
+            if getattr(lobby, 'career_boards', False):
+                gui.pug_panel.board_id = local_board_id(local)
         if primary is not None and isinstance(lobby, DirectClient):
             coordinator = lobby if selected is None else DirectClient(primary)
         gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
