@@ -120,3 +120,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve 14 verified T2-ENV footstep waves and alternate them on grounded water travel by armor and depth. Cadence uses distance, pending in-game listening.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve T2 armor breathing waves and play only during full submersion at ClosestLooping3d range. Default when a mesh has no explicit variant.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#657. Preserve inline ambient slot volume and pitch and accept omitted default properties. TA music and map data remain open.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#323. Count only published map IDs against the 128-map limit so absent legacy editions do not reserve portable slots.
