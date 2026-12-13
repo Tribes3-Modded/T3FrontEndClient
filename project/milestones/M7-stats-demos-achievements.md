@@ -24,3 +24,4 @@ Players see match results, career and ranked stats in the Starter, earn achievem
 - 2026-12-13: Refs #443. Add all-time Ranked and Pubs boards on supported hosts with server-side sorting and metal symbols. Season, personal and per-weapon coverage and player checks remain.
 - 2026-12-13: Refs #443. Mark the local keyed player in both all-time pools without matching display names or generating an identity.
 - 2026-12-13: Refs #443. Show My stats with single-match records and recent game history per pool on supporting hosts. Reject mismatched identities and pools.
+- 2026-12-13: Refs #443. Show sampled peak km/h on supporting Ranked and Pubs boards, records and recent games. Preserve missing data and measured zero as different states.
