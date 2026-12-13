@@ -11,6 +11,43 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_all_time_boards_keep_tabs_and_sorting_separate(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        requests = []
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
+                                  game_status='idle', controls_busy=False, play_actions=tk.Frame(root),
+                                  sidebar=tk.Frame(root), show_panel=lambda _: None, schedule_ui=root.after)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
+                                career=lambda **data: requests.append(data))
+        panel = RankedPugPanel(tk, desktop, lobby)
+        panel.submit = lambda kind, work: work()
+        panel.open_stats_view('board-pubs')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='overall', offset=0))
+        view = panel.stats_views['board-pubs']
+        row = dict.fromkeys(view.titles, 1)
+        row.update(name='Alice', playerId='k_' + 'f'*32, ranks=dict.fromkeys(view.titles, 12), qualified=True)
+        response = dict(players=[row], pool='pubs', sort='overall', more=True, minimumMatches=10)
+        panel.open_stats_view('board-ranked')
+        panel.render_board('pubs', 0, 'overall', response)
+        self.assertFalse(panel.stats_views['board-ranked'].table.get_children())
+        item, = view.table.get_children()
+        self.assertEqual(view.table.set(item, 'kd'), '1.00 Rh')
+        self.assertEqual(view.table.set(item, '#6'), '1.00 Rh')
+        view.next.invoke()
+        self.assertEqual(requests[-1]['offset'], 25)
+        panel.load_board('pubs', sort='kills')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='kills', offset=0))
+        panel.render_board('ranked', 0, 'overall', response)
+        self.assertIn('Invalid', panel.stats_views['board-ranked'].message.get())
+        row['ranks']['kills'] = 0
+        panel.render_board('pubs', 0, 'overall', response)
+        self.assertIn('Invalid', view.message.get())
+
     def test_public_only_stats_show_cross_server_career_without_a_ranked_queue(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
@@ -28,6 +65,8 @@ class RankedLauncherTests(unittest.TestCase):
         panel.submit = lambda kind, request: request()
         self.assertFalse(desktop.play_actions.winfo_children())
         self.assertNotIn('shared-ranked', panel.stats_views)
+        self.assertNotIn('board-ranked', panel.stats_views)
+        self.assertNotIn('board-pubs', panel.stats_views)
         self.assertEqual(panel.stats_view, 'career')
         panel.open('stats')
         self.assertEqual(history_requests.pop(), {'offset': 0})
