@@ -1937,24 +1937,27 @@ local function enabled_flag_markers(env)
     local objectiveClass=prefix..'UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C'
     local standClass=prefix..'UI_Game_Overlay_FlagBase.UI_Game_Overlay_FlagBase_C'
     local activeOverlay,objectiveRetry,standRetry
-    local scaled={}
+    local standState,pickupState
 
     local function is_widget(widget,class)
         return valid(widget) and widget:GetClass():GetFullName()==class
     end
 
-    local function size_widgets(panel,class,nextScaled)
-        if markerScale==1 or not valid(panel) then return end
+    local function size_widgets(panel,class,state)
+        if markerScale==1 then return end
+        if not valid(panel) then state.scaled={};return end
+        local nextScaled={}
         for index=0,panel:GetChildrenCount()-1 do
             local widget=panel:GetChildAt(index)
             if is_widget(widget,class) then
                 local id=widget:GetAddress()
-                if not same_object(widget,scaled[id]) then
+                if not same_object(widget,state.scaled[id]) then
                     widget:SetRenderScale({X=markerScale,Y=markerScale})
                 end
                 nextScaled[id]=widget
             end
         end
+        state.scaled=nextScaled
     end
 
     local function owned_overlay(pc,world)
@@ -2021,20 +2024,23 @@ local function enabled_flag_markers(env)
         if teams[1] or teams[2] then return teams end
     end
 
-    local function refresh(pc,ps,gs)
-        if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority()
-            or not pc:IsLocalPlayerController() or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
-        local world=pc:GetWorld()
-        if not same_object(world,gs:GetWorld()) then return end
-        local overlay=owned_overlay(pc,world)
-        if not same_object(overlay,activeOverlay) then
-            activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
-            scaled={}
+    -- During replication either native canvas may fail independently. Keep
+    -- its retry delay and scale cache local to that canvas and overlay.
+    local function guarded(state,action,...)
+        if state.retryAt and os.time()<state.retryAt then return end
+        local ok,why=pcall(action,...)
+        if ok then
+            state.retryAt=nil
+        else
+            state.retryAt=os.time()+3
+            if not state.reported then
+                state.reported=true
+                report('OPTIONAL_FLAG_MARKER_ERROR|'..state.name..'|'..tostring(why):sub(1,500))
+            end
         end
-        if not valid(overlay) then return end
+    end
 
-        -- Home markers use stands. The pickup canvas and pair may replicate later.
-        local now=gs:GetServerWorldTimeSeconds()
+    local function refresh_stands(overlay,world,now)
         local stands=overlay.FlagStands
         if valid(stands) and (not standRetry or now>=standRetry) then
             local actors=flag_stands(world)
@@ -2044,9 +2050,10 @@ local function enabled_flag_markers(env)
                 overlay:UpdateFlagStands()
             end
         end
-        local nextScaled={}
-        size_widgets(overlay.FlagStands,standClass,nextScaled)
+        size_widgets(overlay.FlagStands,standClass,standState)
+    end
 
+    local function refresh_pickups(overlay,world,now,gs)
         local teams=valid(overlay.Flags) and ctf_flags(world,gs)
         if teams and (not objectiveRetry or now>=objectiveRetry)
             and needs_binding(overlay.Flags,objectiveClass,teams) then
@@ -2054,24 +2061,30 @@ local function enabled_flag_markers(env)
             overlay:BindFlagObjectives()
             report('FLAG_MARKERS_NATIVE_REBOUND')
         end
-        size_widgets(overlay.Flags,objectiveClass,nextScaled)
-        scaled=nextScaled
+        size_widgets(overlay.Flags,objectiveClass,pickupState)
     end
 
-    -- A widget may disappear mid-refresh during travel. Retry without flooding the log.
-    local retryAt,errorReported
-    return function(pc,ps,gs)
-        if retryAt and os.time()<retryAt then return end
-        local ok,why=pcall(refresh,pc,ps,gs)
-        if ok then
-            retryAt=nil
-        else
-            retryAt=os.time()+3
-            if not errorReported then
-                errorReported=true
-                report('OPTIONAL_FLAG_MARKER_ERROR|'..tostring(why):sub(1,500))
-            end
+    local function refresh(pc,ps,gs)
+        if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority()
+            or not pc:IsLocalPlayerController() or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
+        local world=pc:GetWorld()
+        if not same_object(world,gs:GetWorld()) then return end
+        local overlay=owned_overlay(pc,world)
+        if not same_object(overlay,activeOverlay) then
+            activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
+            standState={name='stands',scaled={}}
+            pickupState={name='pickups',scaled={}}
         end
+        if not valid(overlay) then return end
+
+        local now=gs:GetServerWorldTimeSeconds()
+        guarded(standState,refresh_stands,overlay,world,now)
+        guarded(pickupState,refresh_pickups,overlay,world,now,gs)
+    end
+
+    local overlayState={name='overlay'}
+    return function(pc,ps,gs)
+        guarded(overlayState,refresh,pc,ps,gs)
     end
 end
 

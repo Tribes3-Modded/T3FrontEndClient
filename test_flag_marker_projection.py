@@ -239,6 +239,39 @@ assert(overlay.standBinds==3 and overlay.FlagStands.items[1]==unrelated)
 return true
 ''')
 
+    def test_failed_home_binding_does_not_starve_pickup_markers(self):
+        self.run_lua(r'''
+f.stand(1);f.stand(2);f.flag(1);f.flag(2)
+local overlay=f.overlay()
+local bind=overlay.UpdateFlagStands
+function overlay:UpdateFlagStands() error('stand not ready') end
+tick(1);tick(2);tick(4)
+assert(#errors==1 and overlay.binds==1 and #overlay.Flags.items==2)
+overlay.UpdateFlagStands=bind
+tick(7)
+assert(overlay.standBinds==1 and overlay.binds==1)
+assert(overlay.Flags.items[1].scaleWrites==1)
+return true
+''', scale=0.5)
+
+    def test_pickup_failure_does_not_delay_new_stands_or_replacement_overlay(self):
+        self.run_lua(r'''
+local overlay=f.overlay()
+local read=gs.GetFlagPickups
+function gs:GetFlagPickups() error('pickup not ready') end
+tick(1)
+f.stand(1);f.stand(2)
+tick(2)
+assert(overlay.standBinds==1 and #errors==1)
+overlay.invalid=true
+local replacement=f.overlay()
+gs.GetFlagPickups=read
+f.flag(1);f.flag(2)
+tick(2.5)
+assert(replacement.binds==1 and replacement.standBinds==1)
+return true
+''')
+
     def test_transient_replication_error_retries_without_spamming_the_log(self):
         self.run_lua(r'''
 f.flag(1);f.flag(2)
