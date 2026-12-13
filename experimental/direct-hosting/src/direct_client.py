@@ -389,6 +389,7 @@ class DirectClient(CommunityClient):
         self.career_bests = False
         self.career_speed = False
         self.career_life = False
+        self.career_distance = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -432,6 +433,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        distance = caps.get('careerDistance')
+        self.career_distance = self.career_boards and type(distance) is int and distance == 1
         life = caps.get('careerLife')
         self.career_life = self.career_boards and type(life) is int and life == 1
         speed = caps.get('careerSpeed')
@@ -2356,6 +2359,8 @@ class RankedPugPanel:
             columns += (('topSpeedKmh', 'Peak km/h', 112),)
         if getattr(self.lobby, 'career_life', False):
             columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
+        if getattr(self.lobby, 'career_distance', False):
+            columns += (('longestKillM', 'Longest kill (m)', 154),)
         view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
         tree.tag_configure('self', foreground='#ffcb7c')
         view.titles = {key: title for key, title, _ in columns}
@@ -2376,7 +2381,9 @@ class RankedPugPanel:
                 text = (text + ' · ' if text else '') + 'Sampled peak speed. Metal uses the average of match peaks.'
             if column and column != '#0':
                 key = tree.column(column, 'id')
-                if key == 'avgLifeMs':
+                if key == 'longestKillM':
+                    text = (text + ' · ' if text else '') + 'Player separation at the kill. Metal uses the mean of match records.'
+                elif key == 'avgLifeMs':
                     text = (text + ' · ' if text else '') + 'Observed time alive divided by observed lives.'
                 elif key == 'longestLifeMs':
                     text = (text + ' · ' if text else '') + 'Longest observed life. Metal uses the mean of match records.'
@@ -2408,7 +2415,20 @@ class RankedPugPanel:
             columns += (('topSpeedKmh', 'Peak km/h', 100),)
         if getattr(self.lobby, 'career_life', False):
             columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
+        if getattr(self.lobby, 'career_distance', False):
+            columns += (('longestKillM', 'Longest kill (m)', 154),)
         view.table = self.career_tree(tk, ttk, view, background, columns, expand=True)
+
+    @staticmethod
+    def kill_distance(stats):
+        if not isinstance(stats, dict):
+            raise ValueError('Invalid distance record')
+        value = stats.get('longestKillM')
+        if value is None:
+            return '—'
+        if type(value) not in (int, float) or not 0 <= value <= 1_000_000_000:
+            raise ValueError('Invalid kill distance')
+        return f'{value:.1f}'
 
     @staticmethod
     def peak_speed(stats):
@@ -2478,6 +2498,9 @@ class RankedPugPanel:
                 records += (f"\nBest match avg life {self.life_time(best.get('avgLifeMs'))}"
                             f"   ·   Longest life {self.life_time(best.get('longestLifeMs'))}")
             rows = []
+            distance = 'longestKillM' in view.table['columns']
+            if distance:
+                records += f'   ·   Longest kill (m) {self.kill_distance(best)}'
             for game in recent:
                 if game['kind'] not in (('ranked',) if pool == 'ranked' else ('public', 'private')):
                     raise ValueError
@@ -2490,6 +2513,8 @@ class RankedPugPanel:
                     rows[-1] += (self.peak_speed(stats),)
                 if life:
                     rows[-1] += self.match_life_times(stats)
+                if distance:
+                    rows[-1] += (self.kill_distance(stats),)
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
@@ -2524,7 +2549,7 @@ class RankedPugPanel:
                     if key == 'matches':
                         values.append(player[key])
                         continue
-                    if key in ('topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
+                    if key in ('longestKillM', 'topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
                         values.append('—')
                         continue
                     rank = player['ranks'][key]
@@ -2534,6 +2559,9 @@ class RankedPugPanel:
                     if key == 'topSpeedKmh':
                         badge = symbol if player['speedMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.peak_speed(player)} {badge}')
+                    elif key == 'longestKillM':
+                        badge = symbol if player['distanceMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.kill_distance(player)} {badge}')
                     elif key in ('avgLifeMs', 'longestLifeMs'):
                         badge = symbol if player['lifeMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.life_time(player[key])} {badge}')
