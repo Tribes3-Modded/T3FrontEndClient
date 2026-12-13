@@ -34,6 +34,16 @@ def observed_phase(lines):
     return phase
 
 
+def archive_caption(lines):
+    from verified_file_cache import archive_progress
+    for line in reversed(lines):
+        if line.startswith((PREFIX, 'STARTUP_PHASE|')):
+            break
+        if text := archive_progress(line):
+            return text
+    return None
+
+
 def observed_failure(lines):
     """Read the child launcher's existing failure record, without native-exit guesses."""
     prefix = 'Unable to join: '

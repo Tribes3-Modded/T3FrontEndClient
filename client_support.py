@@ -3,8 +3,8 @@ from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parent
 REL=Path('Topaz/Binaries/Win64')
 def digest(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+    from verified_file_cache import original_game_digest
+    return original_game_digest(path)
 
 def engine_command_line(arguments):
     """Match UE 5.3's BuildFromArgV format after Windows parses the transport."""

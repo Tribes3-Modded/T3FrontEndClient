@@ -55,6 +55,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #462 Offer the server release before launching the retail game on Windows and Linux
 - [ ] #467 Keep expensive cooked assets verified across large catalogs
 - [ ] #471 Show start request progress before the first host reply
+- [ ] #474 Show large game archive verification progress
 
 ## Progress log
 
@@ -192,3 +193,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: One window on launch (#462, follow-up to #465): the pre-launch update question, download progress and failure notice show in the Starting window on Windows and in the native Starter window on Linux; message box only as a fallback. dev/aoakeley; unit tests pass; not yet seen on a real older-to-newer Beta start.
 - 2026-12-13: Refs #467. Keep large verified cooked files under the shared cache bounds with stable tie ordering. Paired with Tribes3-Modded/T3BackEndServer#685.
 - 2026-12-13: Refs #471. Show sending and waiting in the fullscreen lobby with elapsed seconds. Record dispatch, send and response timing without lobby details. Paired transport with backend #685.
+- 2026-12-13: Refs #474. Present bounded verification percentages during large archive reads and keep the start request timer without debug traces. Paired with backend #685.
