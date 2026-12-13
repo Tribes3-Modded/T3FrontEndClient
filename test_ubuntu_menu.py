@@ -261,6 +261,29 @@ class SwitchingReleaseFromTheMenu(Folder):
                                                 releases=releases)[0], 'classic')
         releases.stage.assert_not_called()
 
+    def test_before_game_question_and_download_share_one_native_window(self):
+        directory = self.request()
+        (self.top / 'RELEASE.json').write_bytes(release_file('test', '2026.12.11.004'))
+        for answer, expected in ((0, ('closed', None)), (1, ('retry', None))):
+            ubuntu_menu.ProtonMenu(directory, self.top).restart(
+                {'release': TAG, 'before_game': True}, reconnect_server=SERVER)
+            status(directory, 'finished')
+            windows, asked, releases = [], [], self.releases()
+
+            def present(work, **options):
+                windows.append(options)
+                report = lambda _line: None
+                report.ask = lambda question, buttons: asked.append((question, buttons)) or answer
+                return work(report, lambda: False)
+
+            with self.subTest(answer=answer), patch.dict(os.environ):
+                self.assertEqual(ubuntu_menu.run_native(self.top, directory, present=present, releases=releases),
+                                 expected)
+                self.assertEqual(len(windows), 1)  # the menu wait, the question and the download: one window
+                self.assertEqual(asked[0][1], ('Update now', 'Not now'))
+                self.assertIn(TAG, asked[0][0])
+                self.assertEqual(releases.stage.call_count, 1 if answer == 0 else 0)
+
     def test_a_failed_install_opens_the_classic_launcher_with_the_reason(self):
         directory, releases = self.request(), self.releases()
         releases.stage.side_effect = OSError('The download stopped.')

@@ -47,6 +47,19 @@ class FakeDesktop:
     def destroy(self, window):
         self.destroyed += window == 7
 
+    updates = ()
+    clicks = ()
+
+    def update(self, talk):
+        self.updates = (*self.updates, talk)
+
+    def take_click(self):
+        clicks = list(self.clicks)
+        if clicks and self.updates and self.updates[-1]['buttons']:
+            self.clicks = tuple(clicks[1:])
+            return clicks[0]
+        return None
+
 
 class Clock:
     def __init__(self):
@@ -249,6 +262,71 @@ class Picture(unittest.TestCase):
         self.assertEqual(source.count('0x08000000 | 0x80 | 0x8, '), 2)  # both windows: no activation, tool, on top
         self.assertEqual(source.count('ShowWindow(frame, 4)'), 2)  # both shown without activation
         self.assertNotIn('WNDPROC', source)  # Windows' own controls draw it; no window procedure in Python
+
+
+class TalkingThroughTheWindow(unittest.TestCase):
+    """#462: one window on launch. The Starter's words, progress and question go into the Starting window."""
+
+    def setUp(self):
+        import tempfile
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        patcher = patch('tempfile.gettempdir', return_value=self.folder.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.process = unittest.mock.Mock()
+        self.process.poll.return_value = None
+        patcher = patch.object(starting_popup, '_process', self.process)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_say_writes_a_line_the_window_reads_back(self):
+        self.assertTrue(starting_popup.say('Updating to X: 3 of 10 files…', done=3, total=10, owner=OWNER))
+        talk = starting_popup.read_talk(starting_popup.talk_path(OWNER, 'say'))
+        self.assertEqual((talk['words'], talk['done'], talk['total'], talk['buttons']),
+                         ('Updating to X: 3 of 10 files…', 3, 10, []))
+
+    def test_without_a_window_nothing_is_said_or_asked(self):
+        self.process.poll.return_value = 0
+        self.assertFalse(starting_popup.say('hello', owner=OWNER))
+        self.assertIsNone(starting_popup.ask('Update?', ('Update now', 'Not now'), owner=OWNER))
+
+    def test_ask_waits_for_the_clicked_button_then_removes_the_buttons(self):
+        answer = starting_popup.talk_path(OWNER, 'answer')
+
+        def click(_seconds):
+            Path(answer).write_text('1', encoding='ascii')
+
+        self.assertEqual(starting_popup.ask('Update?', ('Update now', 'Not now'), owner=OWNER, sleep=click), 1)
+        talk = starting_popup.read_talk(starting_popup.talk_path(OWNER, 'say'))
+        self.assertEqual((talk['words'], talk['buttons']), ('Update?', []))
+
+    def test_a_window_that_cannot_make_buttons_hands_the_question_back(self):
+        answer = starting_popup.talk_path(OWNER, 'answer')
+        def cannot(_seconds):
+            Path(answer).write_text(str(starting_popup.CANNOT_ASK), encoding='ascii')
+        self.assertIsNone(starting_popup.ask('Update?', ('Update now', 'Not now'), owner=OWNER, sleep=cannot))
+
+    def test_the_window_shows_each_new_line_and_hands_back_a_click(self):
+        starting_popup.say('Update?', buttons=('Update now', 'Not now'), owner=OWNER)
+        desktop, clock = FakeDesktop([[], [], [(400, 'tribesrivals.exe', 1920, 1080)]]), Clock()
+        desktop.clicks = (0,)
+        starting_popup.run(OWNER, emit=lambda _line: None, desktop=desktop, clock=clock, sleep=clock.sleep)
+        self.assertEqual([talk['words'] for talk in desktop.updates], ['Update?'])
+        self.assertEqual(Path(starting_popup.talk_path(OWNER, 'answer')).read_text(encoding='ascii'), '0')
+
+    def test_a_question_keeps_the_window_past_the_time_limit(self):
+        self.assertIsNone(close_reason(TIMEOUT * 3, told=False, owner_gone_for=None, windows=(), owner=OWNER,
+                                       own=OWN, asking=True))
+        self.assertEqual(close_reason(TIMEOUT, told=False, owner_gone_for=GRACE, windows=(), owner=OWNER,
+                                      own=OWN, asking=True), f'time limit of {TIMEOUT:.0f} s')
+
+    def test_bad_lines_are_ignored(self):
+        path = Path(starting_popup.talk_path(OWNER, 'say'))
+        for raw in (b'not json', b'[]', b'{"words": 3, "time": 1}', b'{"words": "x"}',
+                    b'{"words": "x", "buttons": ["a", "b", "c", "d"], "time": 1}'):
+            path.write_bytes(raw)
+            self.assertIsNone(starting_popup.read_talk(path), raw)
 
 
 class Shipped(unittest.TestCase):

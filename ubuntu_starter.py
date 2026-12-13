@@ -929,12 +929,14 @@ def main(args=None, *, owned_state=None, on_ready=None):
             if menu is not None and menu[0] == 'retry':
                 # A pre-game switch failed. Ask Steam once for the current
                 # release, carrying the one-shot guard in the new request.
-                print(menu[1], file=sys.stderr)
-                try:
-                    from tkinter import messagebox
-                    messagebox.showwarning('Phoenix Rising', menu[1] + '\nStarting your current release.')
-                except Exception:
-                    pass  # Keep the logged reason on a headless start.
+                # No reason: the player chose "Not now" in the launch window (#462), so no second window.
+                if menu[1]:
+                    print(menu[1], file=sys.stderr)
+                    try:
+                        from tkinter import messagebox
+                        messagebox.showwarning('Phoenix Rising', menu[1] + '\nStarting your current release.')
+                    except Exception:
+                        pass  # Keep the logged reason on a headless start.
                 menu = open_menu(state)
             if menu is not None:
                 if menu[0] == 'closed':
