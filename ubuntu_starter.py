@@ -438,6 +438,16 @@ def dispatch(command):
             argv, env, session = prepare_launch(ROOT, [part for part in command if part not in markers],
                                                isolated_env, workspace=state/'game-files', state_directory=state,
                                                join_directory=request)
+            # Proton runs the community game in a separate prefix. Read preferences
+            # from Steam's original prefix only when its player is unambiguous.
+            env.pop('T3_RETAIL_LOCAL_APP_DATA', None)
+            from ubuntu_join_worker import steam_retail_local_data
+            retail = steam_retail_local_data(os.environ.get('STEAM_COMPAT_DATA_PATH'))
+            if retail:
+                from linux_launcher import mapped_path, proton_drives
+                local = mapped_path(retail, proton_drives(compat))
+                if local:
+                    env['T3_RETAIL_LOCAL_APP_DATA'] = local
             env[START_TIMES_ENV] = handoff_times(asked, handed, time.time())  # written to bridge.log
             with log_path.open('wb') as log:
                 code = run_in_terminal(argv, env, ROOT, log)
