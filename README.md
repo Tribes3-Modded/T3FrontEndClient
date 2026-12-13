@@ -12,10 +12,43 @@ Phoenix Rising is a community mod and launcher for TRIBES 3: Rivals. Create priv
 
 Install TRIBES 3: Rivals in Steam and sign in. Get a current player package or invitation from your host or playtest organizer.
 
-| Platform | First launch |
-| :--- | :--- |
-| Windows | Extract the entire player ZIP. Open **Start Clan Wars.bat** and keep the **Client Files** folder beside it. |
-| Linux | Run `sh ~/Downloads/Phoenix-Rising-Starter-Linux.run` (`-Dev.run` for Beta) in a terminal. First install only: in the Classic launcher click **Steam Setup** → **Copy Launch Option**, then in Steam open TRIBES 3: Rivals → **Properties**, force a Proton version under **Compatibility**, and paste the whole line into **General → Launch Options**. It looks like `/bin/sh '<install folder>/Start Community Starter.sh' --ubuntu-dispatch %command%`. Without it you get the Classic launcher instead of the in-game menu. Update from inside the Starter to keep it; a newly downloaded installer makes a new folder and needs Steam Setup again. Full steps are on each [release page](https://github.com/Tribes3-Modded/T3FrontEndClient/releases). [Desktop shortcut and troubleshooting](docs/LINUX_NATIVE_LAUNCH.md) |
+Download from the [release page](https://github.com/Tribes3-Modded/T3FrontEndClient/releases): the latest release is Stable, pre-releases are Beta (Dev). Each release page has these same steps.
+
+### Install on Windows
+
+1. Install **TRIBES 3: Rivals** in Steam and sign in to Steam.
+2. Download `Phoenix-Rising-Starter-Windows.zip` (Beta: `Phoenix-Rising-Starter-Windows-Dev.zip`).
+3. Extract the whole ZIP to a new folder. Keep the **Client Files** folder beside `Start Phoenix Rising.bat`.
+4. Run `Start Phoenix Rising.bat`. It checks your Steam copy of TRIBES 3 on first use and opens the in-game menu. Windows needs no Steam launch option.
+
+Keep using the same folder: the Starter updates itself.
+
+### Install on Linux
+
+1. Install **TRIBES 3: Rivals** in Steam and sign in to Steam.
+2. Download `Phoenix-Rising-Starter-Linux.run` (Beta: `Phoenix-Rising-Starter-Linux-Dev.run`) to your Downloads folder.
+3. Open a terminal and run:
+
+```sh
+sh ~/Downloads/Phoenix-Rising-Starter-Linux.run
+```
+
+4. **First install only** (or after installing to a new folder), save the Steam launch option:
+   1. In the Phoenix Rising Classic launcher, click **Steam Setup** in the left sidebar, then **Copy Launch Option**.
+   2. In Steam: Library → right-click **TRIBES 3: Rivals** → **Properties**.
+   3. **Compatibility:** tick "Force the use of a specific Steam Play compatibility tool" and pick a Proton version.
+   4. **General → Launch Options:** paste the whole line, including `%command%` at the end, replacing anything already there. Close the window.
+   5. Close the launcher and start Phoenix Rising again; it opens the in-game menu.
+
+The launch option line looks like this:
+
+```
+/bin/sh '<install folder>/Start Community Starter.sh' --ubuntu-dispatch %command%
+```
+
+**Steam Setup → Copy Launch Option** gives the exact line for your install.
+
+Without this line you get the Classic launcher instead of the in-game menu. Updates and Stable/Beta switches made from inside the Starter keep it. Update from inside the Starter: running a newly downloaded installer creates a new versioned folder, and you would have to redo Steam Setup. [Desktop shortcut and troubleshooting](docs/LINUX_NATIVE_LAUNCH.md)
 
 The launcher verifies the original Steam files on first use and can reuse verified files later. An enrolled launcher receives signed updates for its platform and verifies required maps from the host.
 
