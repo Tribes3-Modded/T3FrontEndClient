@@ -26,3 +26,4 @@ Players see match results, career and ranked stats in the Starter, earn achievem
 - 2026-12-13: Refs #443. Show My stats with single-match records and recent game history per pool on supporting hosts. Reject mismatched identities and pools.
 - 2026-12-13: Refs #443. Show sampled peak km/h on supporting Ranked and Pubs boards, records and recent games. Preserve missing data and measured zero as different states.
 - 2026-12-13: Refs #443. Display observed average and longest life on supported career boards, records and game history.
+- 2026-12-13: Refs #443. Show longest observed kill in metres on supported boards, personal records and recent games.
