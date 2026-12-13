@@ -12,8 +12,8 @@ from tempfile import TemporaryDirectory
 VOICE_FILE = 'proximity-voice.json'
 IMPORT_FILE = 'retail-settings-import.json'
 IMPORT_RESULT = 'retail-settings-result.json'
-IMPORT_INIS = ('Input.ini', 'GameUserSettings.ini')
-IMPORT_LIMIT = 3 * 1024 * 1024
+IMPORT_INIS = ('Input.ini', 'GameUserSettings.ini', 'EnhancedInput.ini', 'Scalability.ini')
+IMPORT_LIMIT = 6 * 1024 * 1024
 
 
 def voice_preferences(path):
@@ -23,6 +23,19 @@ def voice_preferences(path):
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def steam_retail_local_data(prefix):
+    """Only select a unique retail user from the original Steam prefix."""
+    if not prefix or not Path(prefix).is_absolute():
+        return None
+    users = Path(prefix)/'pfx/drive_c/users'
+    try:
+        candidates = [config for config in users.glob('*/AppData/Local/Topaz/Saved/Config/Windows')
+                      if any((config/name).is_file() for name in IMPORT_INIS)]
+    except OSError:
+        return None
+    return candidates[0].parents[3] if len(candidates) == 1 else None
 
 
 def apply_retail_import(state, directory):

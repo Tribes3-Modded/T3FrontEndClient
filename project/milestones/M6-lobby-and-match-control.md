@@ -179,3 +179,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#248 (M9). Added local player key management on first run and via Phoenix Settings before the next sign-in. Verified disposable identity migration and package inclusion. Native cross-PC rollout pending.
 - 2026-12-13: Refs #49. Add a gameplay FPS limit to fullscreen Tribes Settings. Keep the separate menu cap, preserve unsupported limits and restore the saved limit on travel.
 - 2026-12-13: Refs #434. Recognize Unreal line-break-only player INIs as defaults, including after crash recovery. Preserve the separate Engine.ini repair and existing retail import decision.
+- 2026-12-13: Refs #434. Seed missing and default game INIs via the locked retail importer after recovery, with read-only Steam prefix discovery on Linux. Extend manual import to EnhancedInput and Scalability. Preserve populated player files and stay out of Engine.ini.

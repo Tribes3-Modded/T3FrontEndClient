@@ -894,6 +894,9 @@ def _merge_retail_ini(name, retail, current):
     retail_text, retail_sections = _sections(retail)
     input_file = name == 'Input.ini'
     owned = {item.casefold() for item in ((RETAIL_INPUT_SECTION,) if input_file else RETAIL_GAME_SECTIONS)}
+    if name in ('EnhancedInput.ini', 'Scalability.ini'):
+        # Dedicated game files, unlike the shared Input and GameUserSettings files.
+        owned = {section for section, _, _ in retail_sections if section}
     updates = {}
     for section, header, rows in retail_sections:
         if section in owned:
@@ -995,13 +998,20 @@ def community_has_saved_settings(root, workspaces=()):
     return migration_candidate(tuple(workspaces) + (root.parent/'sessions',)) is not None
 
 
-def _retail_sources(local_app_data):
+def _retail_sources(local_app_data, *, seed_names=None):
     sources = {}
-    for name in ('Input.ini', 'GameUserSettings.ini'):
-        path = _child(local_app_data, f'Topaz/{CONFIG_DIRECTORY}/{name}')
-        raw = _read_existing(path)
-        if raw is not None and _merge_retail_ini(name, raw, None) is not None:
-            sources[name] = (path, raw)
+    for name in ('Input.ini', 'GameUserSettings.ini', 'EnhancedInput.ini', 'Scalability.ini'):
+        if seed_names is not None and name not in seed_names:
+            continue
+        try:
+            path = _child(local_app_data, f'Topaz/{CONFIG_DIRECTORY}/{name}')
+            raw = _read_existing(path)
+            if raw is not None and _merge_retail_ini(name, raw, None) is not None:
+                sources[name] = (path, raw)
+        except (OSError, ProfileError):
+            if seed_names is None:
+                raise
+            print(f'Retail {name} unavailable. Keeping game defaults.', flush=True)
     return sources
 
 
@@ -1020,16 +1030,33 @@ def windows_retail_import_offer(root, workspaces=()):
     return modified
 
 
-def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=None, first_launch=False):
-    """Copy the selected retail preferences while holding the native profile lock."""
+def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=None, first_launch=False,
+                           _session=None):
+    """Import under the profile lock. Startup may only seed missing or blank files after recovery."""
+    default_root = root is None
     root = Path(root) if root is not None else user_profile_root()
-    _require_closed_game()
+    seed_names = None
+    if _session is not None:
+        if _session.handle is None or _session.root != root or first_launch:
+            raise ProfileError('Automatic import requires the active profile lock.')
+        seed_names = {name for name in MIGRATE_FILES
+                      if _read_existing(_child(_session.profile, f'{CONFIG_DIRECTORY}/{name}'))
+                      in (None, *_GAME_DEFAULTS)}
+        if not seed_names:
+            return ()
+    else:
+        _require_closed_game()
+    if retail_local_app_data is None and (default_root or (_session and _session.default_root)):
+        retail_local_app_data = os.environ.get('T3_RETAIL_LOCAL_APP_DATA') or None
     local_app_data = Path(retail_local_app_data) if retail_local_app_data is not None else root.parents[1]
-    sources = _retail_sources(local_app_data)
+    sources = _retail_sources(local_app_data, seed_names=seed_names)
     if not sources:
+        if _session is not None:
+            return ()  # Unreal writes its own defaults on exit.
         raise ProfileError('No saved retail settings found. Open TRIBES 3 from Steam and save your settings first.')
-
-    handle = _acquire_profile_lock(root)
+    if _session is not None:
+        _require_closed_game()
+    handle = None if _session is not None else _acquire_profile_lock(root)
     try:
         if first_launch and community_has_saved_settings(root, workspaces):
             raise ProfileError('Your community settings are already in use. Import manually from Settings if you want to replace them.')
@@ -1040,8 +1067,11 @@ def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=No
         for name, (source, retail) in sources.items():
             path = _child(profile, f'{CONFIG_DIRECTORY}/{name}')
             current = _read_existing(path)
+            if _session is not None and current not in (None, *_GAME_DEFAULTS):
+                continue
             # A damaged community file is backed up below and replaced by the retail settings.
-            updated = _merge_retail_ini(name, retail, None if current is not None and _damage(current) else current)
+            base = None if current in _GAME_DEFAULTS or (current is not None and _damage(current)) else current
+            updated = _merge_retail_ini(name, retail, base)
             if updated != current:
                 changes.append((path, current, updated))
         if not changes:
@@ -1074,7 +1104,8 @@ def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=No
             raise
         return tuple(path.name for path, _, _ in changes)
     finally:
-        _unlock_profile(handle)
+        if handle is not None:
+            _unlock_profile(handle)
 
 
 class ProfileSession:
@@ -1086,6 +1117,7 @@ class ProfileSession:
         if not _valid_bootstrap_map(bootstrap_map):
             raise ProfileError('Invalid community bootstrap map.')
         self.bootstrap_map = bootstrap_map
+        self.default_root = root is None
         self.root = (Path(root) if root is not None else user_profile_root()).resolve()
         for boundary in tuple(workspaces) + tuple(p for p in (source_game, package_root) if p is not None):
             original = Path(boundary).resolve()
@@ -1134,6 +1166,11 @@ class ProfileSession:
                     continue
             if name == 'GameUserSettings.ini':
                 self.fullscreen_default = raw in _GAME_DEFAULTS
+        for name in import_retail_settings(root=self.root, workspaces=self.workspaces, _session=self):
+            raw = _read(_child(self.profile, f'{CONFIG_DIRECTORY}/{name}'), INI_LIMIT)
+            _remember_good(self.root, name, raw, _game_ini_good)
+            if name == 'GameUserSettings.ini':
+                self.fullscreen_default = False
         update_bootstrap(self.profile, self.root, self.mode, map_name=self.bootstrap_map)
 
     def directory(self, run):

@@ -90,10 +90,88 @@ class RetailSettingsImportTests(unittest.TestCase):
             profiles.import_retail_settings(root=self.root)
         self.assertFalse(self.root.exists())
         self.game.return_value = False
-        with profiles.ProfileSession(mode='', root=self.root):
+        lock = profiles._acquire_profile_lock(self.root)
+        try:
             with self.assertRaisesRegex(profiles.ProfileBusy, 'community game'):
                 profiles.import_retail_settings(root=self.root)
+            with self.assertRaises(profiles.ProfileBusy), profiles.ProfileSession(mode='', root=self.root):
+                self.fail('Startup must respect the other owner')
+        finally:
+            profiles._unlock_profile(lock)
         self.assertFalse((self.profile / 'Input.ini').exists())
+
+    def test_startup_seeds_each_missing_or_default_file_once(self):
+        self.profile.mkdir(parents=True)
+        saved = b'[ScalabilityGroups]\nsg.TextureQuality=4\n'
+        (self.profile / 'GameUserSettings.ini').write_bytes(saved)
+        (self.profile / 'Input.ini').write_bytes(b'\r\n')
+        (self.profile / 'EnhancedInput.ini').write_bytes(b'\n')
+        extra = {'EnhancedInput.ini': b'[/Script/EnhancedInput.EnhancedInputUserSettings]\nBinding=A\n',
+                 'Scalability.ini': b'[ShadowQuality@1]\nr.ShadowQuality=2\n'}
+        for name, raw in extra.items():
+            (self.retail / name).write_bytes(raw)
+        (self.retail / 'Engine.ini').write_bytes(b'[Core.Log]\nRetail=1\n')
+        original = {path.name: path.read_bytes() for path in self.retail.iterdir()}
+        with profiles.ProfileSession(mode='', root=self.root) as session:
+            self.assertFalse(session.fullscreen_default)
+        self.assertEqual({path.name: path.read_bytes() for path in self.retail.iterdir()}, original)
+        self.assertEqual((self.profile / 'GameUserSettings.ini').read_bytes(), saved)
+        self.assertIn(b'SavedSettingsConfig=', (self.profile / 'Input.ini').read_bytes())
+        self.assertNotIn(b'UnrelatedRetail', (self.profile / 'Input.ini').read_bytes())
+        self.assertNotIn(b'Retail=1', (self.profile / 'Engine.ini').read_bytes())
+        for name, raw in extra.items():
+            self.assertEqual((self.profile / name).read_bytes(), raw)
+        before = {name: (self.profile / name).stat().st_mtime_ns for name in profiles.MIGRATE_FILES}
+        (self.retail / 'Scalability.ini').write_bytes(b'[ShadowQuality@1]\nr.ShadowQuality=4\n')
+        with profiles.ProfileSession(mode='', root=self.root):
+            pass
+        self.assertEqual(before, {name: (self.profile / name).stat().st_mtime_ns for name in before})
+        self.assertIn('Scalability.ini', profiles.import_retail_settings(root=self.root))
+        self.assertIn(b'r.ShadowQuality=4', (self.profile / 'Scalability.ini').read_bytes())
+
+    def test_startup_isolates_bad_retail_and_recovers_saved_file_first(self):
+        (self.retail / 'Input.ini').write_bytes(b'\0\0')
+        with profiles.ProfileSession(mode='', root=self.root) as session:
+            self.assertFalse(session.fullscreen_default)
+        self.assertFalse((self.profile / 'Input.ini').exists())
+        saved = (self.profile / 'GameUserSettings.ini').read_bytes()
+        (self.profile / 'GameUserSettings.ini').write_bytes(b'')
+        (self.retail / 'GameUserSettings.ini').write_bytes(b'[ScalabilityGroups]\nsg.TextureQuality=4\n')
+        (self.retail / 'Input.ini').write_bytes(self.retail_input)
+        with profiles.ProfileSession(mode='', root=self.root):
+            pass
+        self.assertEqual((self.profile / 'GameUserSettings.ini').read_bytes(), saved)
+        self.assertTrue((self.profile / 'Input.ini').exists())
+
+    def test_steam_handoff_skips_ambiguous_retail_users(self):
+        from ubuntu_join_worker import steam_retail_local_data
+        prefix = self.root.parents[1] / 'steam'
+        users = prefix / 'pfx/drive_c/users'
+        self.assertIsNone(steam_retail_local_data(None))
+        self.assertIsNone(steam_retail_local_data('relative'))
+        for user in ('steamuser', 'another'):
+            local = users / user / 'AppData/Local'
+            config = local / 'Topaz' / profiles.CONFIG_DIRECTORY
+            config.mkdir(parents=True)
+            (config / 'EnhancedInput.ini').write_bytes(b'[Bindings]\nKey=Value\n')
+            self.assertEqual(steam_retail_local_data(prefix), local if user == 'steamuser' else None)
+
+    def test_running_game_blocks_automatic_writes(self):
+        self.game.return_value = True
+        with self.assertRaises(profiles.ProfileBusy), profiles.ProfileSession(mode='', root=self.root):
+            self.fail('Import while playing')
+        self.assertFalse((self.profile / 'Input.ini').exists())
+
+    def test_proton_uses_mapped_retail_source_without_touching_it(self):
+        target = self.root.parent / 'isolated' / 'Tribes3CommunityStarter/player-settings'
+        with patch.object(profiles, 'user_profile_root', return_value=target), \
+                patch.dict('os.environ', T3_RETAIL_LOCAL_APP_DATA=str(self.root.parents[1])):
+            with profiles.ProfileSession(mode=''):
+                pass
+            self.assertEqual(profiles.import_retail_settings(), ())
+        self.assertIn(b'DesiredFOV=105', (target / 'profile' / profiles.CONFIG_DIRECTORY /
+                                        'GameUserSettings.ini').read_bytes())
+        self.assertEqual((self.retail / 'GameUserSettings.ini').read_bytes(), self.retail_game)
 
     def test_malformed_retail_and_second_write_failure_preserve_originals(self):
         original = self.existing()
