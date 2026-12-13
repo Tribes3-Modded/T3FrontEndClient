@@ -628,8 +628,8 @@ class DamnationWaterContactTests(unittest.TestCase):
         lua.execute(r'''
         local spawned={}
         local game={}
-        function game:SpawnSoundAtLocation(_,asset,location,_,volume)
-            local voice={asset=asset,location=location,volume=volume,playing=true}
+        function game:SpawnSoundAtLocation(_,asset,location,_,volume,pitch)
+            local voice={asset=asset,location=location,volume=volume,pitch=pitch,playing=true}
             function voice:Stop() self.playing=false end
             function voice:IsPlaying() return self.playing end
             function voice:SetVolumeMultiplier(value) self.volume=value end
@@ -651,7 +651,8 @@ class DamnationWaterContactTests(unittest.TestCase):
         function pc:GetWorld() return world end
         local tick=pack_ambience({valid=function(o) return type(o)=='table' end,
             signature=function() end},function(asset) return asset=='Birds' and asset end)
-        local far={event='native.event',x=1000,y=0,z=0,radius=100,inner=0}
+        local far={choices={{asset='Birds',weight=1,volume=0.25,pitch=0.75}},
+            x=1000,y=0,z=0,radius=100,inner=0}
         local near={event='native.event',x=0,y=0,z=0,radius=100,inner=20}
         local row={ambient_sounds={far,near},resolve_sound=function()
             return {{asset='Missing',volume=1},{asset='Birds',volume=0.5}}
@@ -664,9 +665,11 @@ class DamnationWaterContactTests(unittest.TestCase):
         now,x=2,1000
         tick(gs,pc,row)
         assert(#spawned==2 and not spawned[1].playing and spawned[2].playing)
-        now,phase=3,'GamePhase.OvertimePhase'
+        assert(spawned[2].volume==0.25 and spawned[2].pitch==0.75)
+        now,phase,x=3,'GamePhase.OvertimePhase',1050
         tick(gs,pc,row)
         assert(#spawned==2 and spawned[2].playing)
+        assert(spawned[2].volume==0.125)
         now,phase=4,'GamePhase.SuddenDeath'
         tick(gs,pc,row)
         assert(#spawned==2 and spawned[2].playing)

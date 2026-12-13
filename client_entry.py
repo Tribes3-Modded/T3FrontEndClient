@@ -266,8 +266,8 @@ def placed_sounds(rows):
         outer, inner = 3000, 0
         node = row.get('ambient')
         event = row.get('event')
-        if isinstance(node, dict) and isinstance(node.get('properties'), dict):
-            settings = node['properties']
+        if isinstance(node, dict) and isinstance(node.get('properties', {}), dict):
+            settings = node.get('properties', {})
             outer, inner = settings.get('RadiusMax_cm', outer), settings.get('RadiusMin_cm', inner)
             slots = node.get('slots', [])
             if not isinstance(slots, list) or len(slots) > 32:
@@ -278,8 +278,14 @@ def placed_sounds(rows):
                     continue
                 asset = pack_asset_path(slot.get('asset'))
                 weight = slot.get('weight', 1)
-                if asset and type(weight) in (int, float) and 0 < weight <= 1e6:
-                    choices.append({'asset': asset, 'weight': weight})
+                if not asset or type(weight) not in (int, float) or not 0 < weight <= 1e6:
+                    continue
+                # Map Tool SoundSlots carry per-wave scales, independent of distance gain.
+                controls = pack_controls({'volume': slot.get('volume_scale', 1),
+                                          'pitch': slot.get('pitch_scale', 1)})
+                if controls:
+                    choices.append({'asset': asset, 'weight': weight,
+                                    'volume': controls['volume'], 'pitch': controls['pitch']})
             if choices:
                 binding['choices'] = choices
         elif isinstance(event, str) and SOURCE_SOUND_EVENT.fullmatch(event):
