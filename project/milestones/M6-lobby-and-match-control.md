@@ -184,3 +184,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Added #434 (seed blank or missing player settings from retail) to this milestone's issues; it follows #427. Tracking only, no code change in this commit.
 - 2026-12-13: Refs #49. Offer match render scale in fullscreen Tribes Settings. Preserve custom profile precision on unrelated edits and restore selected scale after menu travel.
 - 2026-12-13: Refs #49. Add a fullscreen quality preset that groups supported quality fields, detects custom mixes and preserves separate match limits, scale and toggles until Apply.
+- 2026-12-13: Refs #49. Accept custom match FPS and render scale in fullscreen Tribes Settings with validation before sending edits to the game.

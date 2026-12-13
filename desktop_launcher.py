@@ -4458,17 +4458,31 @@ class Desktop:
                 payload = ''.join('x' if old == 'x' else str(field.current())
                                   for old, field in zip(panel.loaded, inputs))
                 if len(panel.loaded) >= 15:
-                    payload += ('xxx' if panel.loaded[12:15] == 'xxx' else
-                                '000' if fps.get() == 'Unlimited' else fps.get().zfill(3))
+                    limit = fps.get().strip()
+                    if panel.loaded[12:15] == 'xxx':
+                        payload += 'xxx'
+                    elif limit == 'Unlimited':
+                        payload += '000'
+                    elif re.fullmatch('[0-9]{1,3}', limit):
+                        payload += limit.zfill(3)
+                    else:
+                        status.set('Enter a whole FPS limit from 0 to 999. Zero means Unlimited.')
+                        return
                 if len(panel.loaded) == 20:
                     if panel.loaded[15:] == 'xxxxx':
                         payload += 'xxxxx'
-                    elif scale.get() == 'Default':
+                    elif scale.get().strip() == 'Default':
                         payload += '00000'
-                    elif scale.current() >= 0:
-                        payload += f'{round(float(scale.get()[:-1]) * 100):05d}'
                     else:
-                        return
+                        percent = scale.get().strip().removesuffix('%')
+                        if not re.fullmatch(r'[0-9]{1,3}(?:[.][0-9]{1,2})?', percent):
+                            status.set('Enter a render scale of 50–100% with up to two decimal places.')
+                            return
+                        value = round(float(percent) * 100)
+                        if not 5000 <= value <= 10000 and value != int(panel.loaded[15:]):
+                            status.set('Choose Default or enter a render scale of 50–100%.')
+                            return
+                        payload += f'{value:05d}'
                 if not re.fullmatch(pattern, payload) or len(payload) != len(panel.loaded):
                     return
             fps.configure(state='disabled')
@@ -4520,13 +4534,13 @@ class Desktop:
                 if len(values) == 20 and values[15:] != 'xxxxx':
                     value = int(values[15:])
                     label = f'{value / 100:g}%' if value else 'Default'
-                    scale.configure(values=scales if label in scales else (*scales, label), state='readonly')
+                    scale.configure(values=scales if label in scales else (*scales, label), state='normal')
                     scale.set(label)
                 else:
                     scale.set('Unavailable')
                 if len(values) >= 15 and values[12:15] != 'xxx':
                     limit = str(int(values[12:15])) if values[12:15] != '000' else 'Unlimited'
-                    fps.configure(values=limits if limit in limits else (*limits, limit), state='readonly')
+                    fps.configure(values=limits if limit in limits else (*limits, limit), state='normal')
                     fps.set(limit)
                 else:
                     fps.set('Unavailable')
