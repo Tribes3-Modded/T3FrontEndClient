@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-11
+- Updated: 2026-12-13
 - Target: not set
 - Repos: client, backend
 
@@ -37,3 +37,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-03: #203 on dev/t24085: the in-match CTF bar shows the replicated score target and updates the existing label when the target changes. The full Starter suite and shared contracts passed. An isolated native Katabatic match verified targets 7 and 11, Unlimited, and unchanged team score text. Networked player verification remains open.
 - 2026-12-04: Issues #202 and #206: restore native floating flag objective and stand widgets for carry, drop, return, label, distance fade and Clamp Flag. Retry the stock binders when the match actors arrive late. New profiles use retail sizing and existing size preferences still apply. REA decoded the original cooked widget and its parent. Rendered multiplayer verification is pending.
 - 2026-12-11: #416 on dev/t24085. Follow GameState pickup replacements and refresh partial or stale home stand widgets. Retry temporary overlay errors. Lua fixtures reproduce stale references before the fix and pass after it. Native home, carry and drop checks on Drydock and Arx Novena remain open.
+- 2026-12-13: Refs #416. Refresh home stands without waiting for the pickup canvas or a complete pickup pair. Native positioning on Drydock and Arx Novena still needs verification.
