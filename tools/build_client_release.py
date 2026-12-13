@@ -78,7 +78,8 @@ DEV_RETAIL_MENU_SHA256 = '6e1fd4979f388e82154550f777c826d0660c3b490cb379c5adf522
 DEV_RETAIL_MENU_BYTES = 34_709
 DEV_UNREAL_MENU_SHA256 = '5c892010268a145cb9726b187b578caef8f87bc823ae10e9b3755caa5ab36577'
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
-SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
+SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json',
+                     'player-identity.json', 'phoenix-rising-player-key.json', 'manage-player-key.next'})
 ICONS = ('client', 'server', 'editor', 'folder')
 # Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
 RELEASE_FILES = {
@@ -91,6 +92,7 @@ RELEASE_FILES = {
     'release_channel.py': 'release_channel.py',  # the Stable/Beta switch (#154)
     'sound_packs.py': 'sound_packs.py',  # the sound pack downloader (T3BackEndServer#117)
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
+    'player_key_backup.py': 'player_key_backup.py',
     'starter_tls.py': 'starter_tls.py',
     'third_party/certifi/ca-bundle.crt': 'third_party/certifi/ca-bundle.crt',
     'third_party/certifi/LICENSE': 'third_party/certifi/LICENSE',
@@ -147,7 +149,7 @@ def safe(name):
 def include_base_client_file(name):
     path = PurePosixPath(name)
     return (not name.casefold().startswith(EXCLUDED) and name.casefold() not in MENU_ONLY
-            and path.name not in SECRETS and not any(part.startswith('.') for part in path.parts))
+            and path.name.casefold() not in SECRETS and not any(part.startswith('.') for part in path.parts))
 
 
 def read_base(path, expected_sha):
@@ -189,7 +191,8 @@ def menu_member(name, mode, size, seen):
     if (part.parts[0] != 'Menu' or part.suffix.lower() not in MENU_SUFFIXES
             or not safe_path(name) or mode not in (0, stat.S_IFREG) or not 0 < size <= MAX_FILE
             or any(p.casefold() in {'saved', 'logs', 'crypto.json',
-                                   'client-settings.json', 'connection.json', 'player-identity.json'}
+                                   'client-settings.json', 'connection.json', 'player-identity.json',
+                                   'phoenix-rising-player-key.json'}
                    for p in part.parts[1:]) or name.casefold() in seen):
         raise ReleaseError(f'Unexpected Unreal menu member: {name}')
     seen.add(name.casefold())

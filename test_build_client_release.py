@@ -207,6 +207,9 @@ class BuildClientRelease(unittest.TestCase):
         tree = self.top / 'out' / 'client'
         self.assertFalse((tree / 'content').exists())
         self.assertFalse((tree / 'group-invitation.json').exists())
+        self.assertTrue((tree / 'player_key_backup.py').is_file())
+        for name in ('Player-Identity.json', 'Phoenix-Rising-Player-Key.json', 'manage-player-key.next'):
+            self.assertFalse(bcr.include_base_client_file('profile/' + name))
         self.assertFalse((tree / '.starter-update').exists())
         manifest = json.loads((tree / 'package-manifest.json').read_bytes())
         self.assertEqual(manifest['community_maps'], NATIVE)

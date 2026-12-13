@@ -50,6 +50,11 @@ try:
 
             def launch(on_ready):
                 try:
+                    if (root / 'player_key_backup.py').is_file():
+                        from player_key_backup import before_login
+                        from release_installs import starter_profile
+                        if not before_login(starter_profile(), close_splash=end_starting):
+                            return
                     if (root / 'phoenix_unreal_start.py').is_file():
                         from phoenix_unreal_start import close_starter_after_menu
                         try:

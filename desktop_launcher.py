@@ -4523,6 +4523,9 @@ class Desktop:
         picker = getattr(self, 'cluster_picker', None)
         if picker is not None:
             picker.add_local_list_setting(profile)
+        if self.embedded and (Path(__file__).parent / 'player_key_backup.py').is_file():
+            from release_installs import starter_profile
+            self.add_player_key_setting(profile, starter_profile())
         self.add_start_menu_shortcut_setting(profile)
         if self.steam_name_loader:
             self.label(profile, 'Warrior Name', 16, True).pack(anchor='w')
@@ -4626,6 +4629,25 @@ class Desktop:
 
         button = self.button(panel, 'Install maps and sound packs from ZIP', choose_archive, False)
         button.pack(anchor='w', pady=(8, 0))
+
+    def add_player_key_setting(self, panel, folder):
+        from player_key_backup import REQUEST
+
+        status = tk.StringVar(panel, value='Manage your private identity before your next sign-in.')
+
+        def schedule():
+            try:
+                (folder / REQUEST).touch(exist_ok=False)
+            except FileExistsError:
+                pass
+            except OSError:
+                status.set('Cannot schedule player key management. Check profile access.')
+                return
+            status.set('Exit and reopen Phoenix Rising to back up or restore your key.')
+
+        self.button(panel, 'Player key', schedule, False).pack(anchor='w', pady=(8, 2))
+        tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, wraplength=380,
+                 justify='left').pack(anchor='w', pady=(0, 6))
 
     def add_start_menu_shortcut_setting(self, panel):
         if sys.platform != 'win32' or self.native_releases() is not None:  # not for Linux inside Proton
