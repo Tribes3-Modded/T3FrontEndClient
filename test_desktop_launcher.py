@@ -2257,7 +2257,9 @@ class DesktopTest(unittest.TestCase):
                         'connectGrace': {'elapsedSeconds': 52, 'limitSeconds': 90,
                                          'players': {'one': 'inGame', 'two': 'waiting'}}})
             app.render(room)
-            root.update()
+            # Exercise this snapshot before the scheduled fake launcher poll
+            # can replace it with a different room or start background work.
+            self.assertFalse(app.controls_busy)
             self.assertIn('38 s left', app.grace_label.cget('text'))
             self.assertIn('Not connected yet', app.rosters[None].get(1))
             self.assertIn('In game', app.rosters[None].get(0))
