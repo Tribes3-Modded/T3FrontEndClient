@@ -4386,7 +4386,13 @@ class Desktop:
         labels = ('View distance', 'Textures', 'Shadows', 'Anti-aliasing', 'Effects', 'Post processing',
                   'Global illumination', 'Reflections', 'Foliage', 'Shading', 'VSync', 'Dynamic resolution')
         levels = ('Low', 'Medium', 'High', 'Epic', 'Cinematic')
-        self.label(panel, 'Game graphics', 16, True).pack(anchor='w', pady=(6, 4))
+        heading = tk.Frame(panel, bg=BG)
+        heading.pack(fill='x', pady=(6, 4))
+        self.label(heading, 'Game graphics', 16, True).pack(side='left')
+        limits = ('Unlimited', '30', '60', '75', '90', '120', '144', '165', '180', '240', '360')
+        fps = panel.game_fps = ttk.Combobox(heading, values=limits, state='disabled', width=12)
+        fps.pack(side='right')
+        self.label(heading, 'Match FPS limit', 10, True).pack(side='right', padx=8)
         self.label(panel, 'Applies to your current TRIBES game profile.', 10, color=MUTED).pack(anchor='w')
         grid = tk.Frame(panel, bg=BG)
         grid.pack(fill='x', pady=10)
@@ -4415,18 +4421,22 @@ class Desktop:
         panel.loaded = ''
         apply.configure(state='disabled')
 
-        def request(save, legacy=False):
+        def request(save, version=3):
             if panel.pending:
                 return
             path = getattr(self.embedded, 'request', None)
             nonce = secrets.token_hex(8)
-            payload = 'read' if legacy else 'read2'
-            pattern = r'[0-4]{6}(?:[0-4x]{4}[01x]{2})?'
+            payload = 'read' if version == 1 else f'read{version}'
+            pattern = r'[0-4]{6}(?:[0-4x]{4}[01x]{2}(?:[0-9]{3}|xxx)?)?'
             if save:
                 payload = ''.join('x' if old == 'x' else str(field.current())
                                   for old, field in zip(panel.loaded, inputs))
-                if not re.fullmatch(pattern, payload):
+                if len(panel.loaded) == 15:
+                    payload += ('xxx' if panel.loaded.endswith('xxx') else
+                                '000' if fps.get() == 'Unlimited' else fps.get().zfill(3))
+                if not re.fullmatch(pattern, payload) or len(payload) != len(panel.loaded):
                     return
+            fps.configure(state='disabled')
             for field in inputs:
                 field.configure(state='disabled')
             apply.configure(state='disabled')
@@ -4463,13 +4473,19 @@ class Desktop:
                 panel.pending = None
                 reload.configure(state='normal')
                 values = answer.partition('|')[2]
-                if not save and not legacy and values == 'error':
-                    request(False, legacy=True)
+                if not save and version > 1 and values == 'error':
+                    request(False, version - 1)
                     return
                 if not re.fullmatch(pattern, values) or (save and values != payload):
                     status.set('Could not confirm game graphics. Try Reload from the home screen.')
                     return
                 panel.loaded = values
+                if len(values) == 15 and not values.endswith('xxx'):
+                    limit = str(int(values[12:])) if values[12:] != '000' else 'Unlimited'
+                    fps.configure(values=limits if limit in limits else (*limits, limit), state='readonly')
+                    fps.set(limit)
+                else:
+                    fps.set('Unavailable')
                 for field, value in zip(inputs, values.ljust(len(inputs), 'x')):
                     if value == 'x':
                         field.set('Unavailable')
