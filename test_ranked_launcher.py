@@ -11,6 +11,21 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_board_identity_is_read_only(self):
+        from tempfile import TemporaryDirectory
+        from direct_client import local_board_id
+        from player_identity import IDENTITY_FILE, load_or_create, player_id, public_key
+
+        with TemporaryDirectory() as folder:
+            profile = Path(folder)
+            self.assertIsNone(local_board_id(profile))
+            self.assertFalse((profile / IDENTITY_FILE).exists())
+            seed = load_or_create(profile)
+            self.assertEqual(local_board_id(profile), 'k_' + player_id(public_key(seed)))
+            (profile / IDENTITY_FILE).write_bytes(b'broken')
+            self.assertIsNone(local_board_id(profile))
+            self.assertEqual((profile / IDENTITY_FILE).read_bytes(), b'broken')
+
     def test_all_time_boards_keep_tabs_and_sorting_separate(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
@@ -32,12 +47,19 @@ class RankedLauncherTests(unittest.TestCase):
         row = dict.fromkeys(view.titles, 1)
         row.update(name='Alice', playerId='k_' + 'f'*32, ranks=dict.fromkeys(view.titles, 12), qualified=True)
         response = dict(players=[row], pool='pubs', sort='overall', more=True, minimumMatches=10)
+        panel.board_id = row['playerId']
         panel.open_stats_view('board-ranked')
         panel.render_board('pubs', 0, 'overall', response)
         self.assertFalse(panel.stats_views['board-ranked'].table.get_children())
         item, = view.table.get_children()
         self.assertEqual(view.table.set(item, 'kd'), '1.00 Rh')
         self.assertEqual(view.table.set(item, '#6'), '1.00 Rh')
+        self.assertEqual(view.table.set(item, 'name'), 'Alice (you)')
+        self.assertTrue(view.table.tag_has('self', item))
+        panel.render_board('pubs', 0, 'overall', response | {'players': [row | {'playerId': 'k_' + 'a'*32}]})
+        other, = view.table.get_children()
+        self.assertEqual(view.table.set(other, 'name'), 'Alice')
+        self.assertFalse(view.table.tag_has('self', other))
         view.next.invoke()
         self.assertEqual(requests[-1]['offset'], 25)
         panel.load_board('pubs', sort='kills')
