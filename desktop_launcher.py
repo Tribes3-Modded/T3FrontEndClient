@@ -4383,7 +4383,8 @@ class Desktop:
         # never edit a live GameUserSettings.ini from the Starter.
         from phoenix_menu_panels import atomic_bytes
 
-        labels = ('View distance', 'Textures', 'Shadows', 'Anti-aliasing', 'Effects', 'Post processing')
+        labels = ('View distance', 'Textures', 'Shadows', 'Anti-aliasing', 'Effects', 'Post processing',
+                  'Global illumination', 'Reflections', 'Foliage', 'Shading', 'VSync', 'Dynamic resolution')
         levels = ('Low', 'Medium', 'High', 'Epic', 'Cinematic')
         self.label(panel, 'Game graphics', 16, True).pack(anchor='w', pady=(6, 4))
         self.label(panel, 'Applies to your current TRIBES game profile.', 10, color=MUTED).pack(anchor='w')
@@ -4396,7 +4397,8 @@ class Desktop:
             card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
             card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
             self.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
-            choice = ttk.Combobox(card, values=levels, state='disabled', width=10)
+            choice = ttk.Combobox(card, values=levels if index < 10 else ('Off', 'On'),
+                                  state='disabled', width=10)
             choice.pack(fill='x')
             inputs.append(choice)
         status = tk.StringVar(panel)
@@ -4410,15 +4412,21 @@ class Desktop:
         tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, anchor='w', justify='left',
                  wraplength=440, font=('Segoe UI', 10)).pack(fill='x', pady=8)
         panel.pending = None
+        panel.loaded = ''
+        apply.configure(state='disabled')
 
-        def request(save):
+        def request(save, legacy=False):
             if panel.pending:
                 return
             path = getattr(self.embedded, 'request', None)
             nonce = secrets.token_hex(8)
-            payload = ''.join(str(field.current()) for field in inputs) if save else 'read'
-            if save and not re.fullmatch('[0-4]{6}', payload):
-                return
+            payload = 'read' if legacy else 'read2'
+            pattern = r'[0-4]{6}(?:[0-4x]{4}[01x]{2})?'
+            if save:
+                payload = ''.join('x' if old == 'x' else str(field.current())
+                                  for old, field in zip(panel.loaded, inputs))
+                if not re.fullmatch(pattern, payload):
+                    return
             for field in inputs:
                 field.configure(state='disabled')
             apply.configure(state='disabled')
@@ -4455,12 +4463,19 @@ class Desktop:
                 panel.pending = None
                 reload.configure(state='normal')
                 values = answer.partition('|')[2]
-                if not re.fullmatch('[0-4]{6}', values):
+                if not save and not legacy and values == 'error':
+                    request(False, legacy=True)
+                    return
+                if not re.fullmatch(pattern, values) or (save and values != payload):
                     status.set('Could not confirm game graphics. Try Reload from the home screen.')
                     return
-                for field, value in zip(inputs, values):
-                    field.current(int(value))
-                    field.configure(state='readonly')
+                panel.loaded = values
+                for field, value in zip(inputs, values.ljust(len(inputs), 'x')):
+                    if value == 'x':
+                        field.set('Unavailable')
+                    else:
+                        field.current(int(value))
+                        field.configure(state='readonly')
                 apply.configure(state='normal')
                 status.set('Graphics applied.' if save else 'Current game settings loaded.')
 
