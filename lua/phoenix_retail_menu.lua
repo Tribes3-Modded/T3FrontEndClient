@@ -93,6 +93,74 @@ end
 
 local navigation = {play="PlayPage", maps="MapsPage", about="AboutPage", public="PublicPage",
                     stats="StatsPage", armor="ArmorPage", settings="SettingsPage", exit="ExitPage"}
+local faces = {}
+local function decorate_navigation(pc, tree)
+    faces = {}
+    if not LOGO then return end
+    local renderer = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    local overlayClass = StaticFindObject("/Script/UMG.Overlay")
+    local imageClass = StaticFindObject("/Script/UMG.Image")
+    for id, name in pairs(navigation) do
+        local button = id ~= "public" and menu[name]
+        if valid(button) then
+            local caption, previous
+            local ok, message = pcall(function()
+                local path = LOGO:gsub("phoenix%-emblem%.png$", "home-" .. id .. ".png")
+                local texture = renderer:ImportFileAsTexture2D(pc, path)
+                assert(valid(texture), "No button art")
+                caption = button:GetChildAt(0)
+                assert(valid(caption), "No caption")
+                previous = {Left=10,Top=4,Right=10,Bottom=4}
+                local box = StaticConstructObject(overlayClass, tree, FName(name .. "Glass"))
+                local image = StaticConstructObject(imageClass, tree, FName(name .. "Face"))
+                image:SetBrushFromTexture(texture, false)
+                image:SetDesiredSizeOverride({X=1,Y=id == "play" and 64 or 42})
+                local art = box:AddChildToOverlay(image)
+                art:SetHorizontalAlignment(0)
+                art:SetVerticalAlignment(0)
+                box:SetVisibility(3) -- button owns all hit testing
+                button:RemoveChild(caption)
+                local text = box:AddChildToOverlay(caption)
+                text:SetPadding({Left=56,Top=0,Right=18,Bottom=0})
+                text:SetVerticalAlignment(2)
+                text:SetHorizontalAlignment(1)
+                local slot = button:AddChild(box)
+                slot:SetHorizontalAlignment(0)
+                slot:SetVerticalAlignment(0)
+                slot:SetPadding({Left=0,Top=0,Right=0,Bottom=0})
+                if id == "about" then caption:SetText(FText("About")) end
+                faces[id] = {button=button, image=image}
+            end)
+            if not ok then
+                if valid(caption) and caption:GetParent() ~= button and button:GetChildrenCount() == 0 then
+                    caption:RemoveFromParent()
+                    local slot = button:AddChild(caption)
+                    slot:SetHorizontalAlignment(1)
+                    if previous then slot:SetPadding(previous) end
+                end
+                report("MENU_FACE_SKIPPED|" .. id .. "|" .. tostring(message))
+            end
+        end
+    end
+end
+
+local function refresh_navigation()
+    for id, face in pairs(faces) do
+        local button = face.button
+        local hot = button:IsHovered() or button:HasKeyboardFocus()
+        local mode = button:IsPressed() and "down" or hot and "hot"
+            or face.selected and "active" or "idle"
+        if face.mode ~= mode then
+            local shade = mode == "down" and .56 or mode == "hot" and 1.8
+                or mode == "active" and 1.25 or 1
+            local accent = face.selected and id ~= "play"
+            face.image:SetColorAndOpacity({R=shade*(accent and 2.6 or 1),G=shade,
+                B=shade*(accent and .52 or 1),A=1})
+            face.mode = mode
+        end
+    end
+end
+
 local function style_navigation(page)
     for id, name in pairs(navigation) do
         -- Remain compatible with older cooked widgets missing a button.
@@ -102,6 +170,11 @@ local function style_navigation(page)
             -- Collapse the separate link in already-cooked releases as well.
             if id == "public" then button:SetVisibility(1) return end
             local selected = id == page or (page == "home" and id == "play")
+            if faces[id] then
+                faces[id].selected = selected
+                button:SetBackgroundColor({R=1,G=1,B=1,A=0})
+                return
+            end
             button:SetBackgroundColor(selected and {R=.45,G=.145,B=.026,A=.97}
                 or {R=.017,G=.030,B=.049,A=.84})
         end)
@@ -440,6 +513,7 @@ local function tick()
                 end
             end
         end
+        decorate_navigation(pc, tree)
         activePage = nil
         menu_graphics(pc, true)
         if SHOWCASE and LINEUP and not showcaseStarted then
@@ -476,6 +550,13 @@ local function tick()
     if updateShowcase and os.time() >= nextShowcasePoll then
         nextShowcasePoll = os.time() + 1
         updateShowcase(STARTER_PANELS and STARTER_PANELS .. "/armory", menu.LineupLabels)
+    end
+    -- A cosmetic failure must never interrupt the request/quit pump.
+    local styled, reason = pcall(refresh_navigation)
+    if not styled then
+        faces = {}
+        style_navigation(activePage)
+        report("MENU_FACE_RESET|" .. tostring(reason))
     end
     drawAttempts = drawAttempts + 1
     if drawAttempts <= 20 or not drawn and drawAttempts % 30 == 0 then redraw() end
