@@ -387,6 +387,7 @@ class DirectClient(CommunityClient):
         self.shared_ranked_supported = False
         self.career_boards = False
         self.career_bests = False
+        self.career_speed = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -430,6 +431,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        speed = caps.get('careerSpeed')
+        self.career_speed = self.career_boards and type(speed) is int and speed == 1
         ranked_version = caps.get('careerRankedStats')
         self.shared_ranked_supported = self.career_supported and type(ranked_version) is int and ranked_version == 1
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
@@ -2346,6 +2349,8 @@ class RankedPugPanel:
                    ('kills', 'Kills', 85), ('deaths', 'Deaths', 85), ('kd', 'K/D', 92), ('assists', 'Assists', 85),
                    ('captures', 'Caps', 80), ('returns', 'Returns', 88), ('flagGrabs', 'Grabs', 80),
                    ('flagHeldSeconds', 'Carry', 108))
+        if getattr(self.lobby, 'career_speed', False):
+            columns += (('topSpeedKmh', 'Peak km/h', 112),)
         view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
         tree.tag_configure('self', foreground='#ffcb7c')
         view.titles = {key: title for key, title, _ in columns}
@@ -2361,7 +2366,10 @@ class RankedPugPanel:
             column = tree.identify_column(event.x)
             value = tree.set(item, column) if item and column and column != '#0' else ''
             symbol = value.split(' ')[-1] if column not in ('#1', '#3') else ''
-            view.tip.set('Iron (unranked)' if symbol == '*' else dict(self.metals).get(symbol, ''))
+            text = 'Iron (unranked)' if symbol == '*' else dict(self.metals).get(symbol, '')
+            if column and column != '#0' and tree.column(column, 'id') == 'topSpeedKmh':
+                text = (text + ' · ' if text else '') + 'Sampled peak speed. Metal uses the average of match peaks.'
+            view.tip.set(text)
 
         tree.bind('<Motion>', hover)
         tree.bind('<Leave>', lambda _: view.tip.set(''))
@@ -2380,11 +2388,25 @@ class RankedPugPanel:
         self.ui.label(view, 'Single-match bests', 13, True).pack(anchor='w')
         ttk.Label(view, textvariable=view.records, wraplength=650).pack(anchor='w', pady=(4, 10))
         self.ui.label(view, 'Recent games · newest first', 13, True).pack(anchor='w', pady=4)
-        view.table = self.career_tree(tk, ttk, view, background, (
+        columns = (
             ('map', 'Map', 145), ('region', 'Region', 90), ('mode', 'Mode', 70), ('kind', 'Lobby', 80),
             ('score', 'Blue–Red', 85), ('kills', 'Kills', 60), ('deaths', 'Deaths', 66),
             ('assists', 'Assists', 66), ('caps', 'Caps', 60), ('returns', 'Returns', 74),
-            ('grabs', 'Grabs', 65), ('carry', 'Carry', 75)), expand=True)
+            ('grabs', 'Grabs', 65), ('carry', 'Carry', 75))
+        if getattr(self.lobby, 'career_speed', False):
+            columns += (('topSpeedKmh', 'Peak km/h', 100),)
+        view.table = self.career_tree(tk, ttk, view, background, columns, expand=True)
+
+    @staticmethod
+    def peak_speed(stats):
+        if not isinstance(stats, dict):
+            raise ValueError('Invalid speed record')
+        value = stats.get('topSpeedKmh')
+        if value is None:
+            return '—'
+        if type(value) not in (int, float) or not 0 <= value <= 1_000_000_000:
+            raise ValueError('Invalid peak speed')
+        return f'{value:.1f}'
 
     def load_bests(self, pool):
         key = 'bests-' + pool
@@ -2416,6 +2438,9 @@ class RankedPugPanel:
             records = (f"Kills {best['kills']}   ·   Fewest deaths {best['deaths']}   ·   K/D {best['kd']:.2f}"
                        f"   ·   Assists {best['assists']}\nCaps {best['captures']}   ·   Returns {best['returns']}"
                        f"   ·   Grabs {best['flagGrabs']}   ·   Carry {self.duration(best['flagHeldSeconds'])}")
+            speed = 'topSpeedKmh' in view.table['columns']
+            if speed:
+                records += f'   ·   Peak km/h {self.peak_speed(best)}'
             rows = []
             for game in recent:
                 if game['kind'] not in (('ranked',) if pool == 'ranked' else ('public', 'private')):
@@ -2425,6 +2450,8 @@ class RankedPugPanel:
                 rows.append((self.lobby.map_label(game['map']), game['region'], mode, game['kind'].title(),
                              f"{game['blue']}–{game['red']}", stats['kills'], stats['deaths'], stats['assists'],
                              stats['captures'], stats['returns'], stats['flagGrabs'], self.duration(stats['flagHeldSeconds'])))
+                if speed:
+                    rows[-1] += (self.peak_speed(stats),)
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
@@ -2459,11 +2486,17 @@ class RankedPugPanel:
                     if key == 'matches':
                         values.append(player[key])
                         continue
+                    if key == 'topSpeedKmh' and player.get(key) is None:
+                        values.append('—')
+                        continue
                     rank = player['ranks'][key]
                     if type(rank) is not int or not 1 <= rank <= len(self.metals):
                         raise ValueError
                     symbol = self.metals[rank-1][0]
-                    if key == 'overall':
+                    if key == 'topSpeedKmh':
+                        badge = symbol if player['speedMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.peak_speed(player)} {badge}')
+                    elif key == 'overall':
                         values.append(symbol if player['qualified'] else 'Fe *')
                     else:
                         value = player[key]
