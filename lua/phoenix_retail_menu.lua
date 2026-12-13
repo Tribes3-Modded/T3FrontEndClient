@@ -303,7 +303,16 @@ local function extra_value(settings, option)
     return tostring(math.tointeger(value))
 end
 
-local function graphics_values(settings, extended)
+-- Three fixed digits keep legacy six/twelve-character exchanges unambiguous.
+-- Preserve fractional, unsupported or out-of-range limits without rounding.
+local function frame_limit(settings)
+    assert(settings.SetFrameRateLimit)
+    local fps = math.tointeger(settings:GetFrameRateLimit())
+    assert(fps and fps >= 0 and fps <= 999)
+    return string.format("%03d", fps)
+end
+
+local function graphics_values(settings, extended, includeLimit)
     local result = {}
     for i, group in ipairs(qualityGroups) do
         local value = settings["Get" .. group .. "Quality"](settings)
@@ -316,21 +325,32 @@ local function graphics_values(settings, extended)
             result[#qualityGroups+i] = ok and value or "x"
         end
     end
+    if includeLimit then
+        local ok, value = pcall(frame_limit, settings)
+        result[#result+1] = ok and value or "xxx"
+    end
     return table.concat(result)
 end
 
 local function apply_graphics(payload)
-    local extended = payload == "read2" or #payload == 12
-    if payload ~= "read" and payload ~= "read2" then
+    local includeLimit = payload == "read3" or #payload == 15
+    local extended = includeLimit or payload == "read2" or #payload == 12
+    local reading = payload == "read" or payload == "read2" or payload == "read3"
+    if not reading then
+        if includeLimit then
+            local limit = payload:sub(13)
+            assert(limit == "xxx" or limit:match("^%d%d%d$"), "Invalid frame limit")
+        end
         assert((#payload == 6 or extended) and not payload:sub(1,6):find("[^0-4]")
-            and not payload:sub(7,10):find("[^0-4x]") and not payload:sub(11):find("[^01x]"),
+            and not payload:sub(7,10):find("[^0-4x]") and not payload:sub(11,12):find("[^01x]"),
             "Invalid quality levels")
     end
     local defaults = StaticFindObject("/Script/Engine.Default__GameUserSettings")
     local settings = defaults:GetGameUserSettings()
     assert(valid(settings), "Game settings unavailable")
-    local original = graphics_values(settings, extended)
-    if payload == "read" or payload == "read2" or payload == original then return original end
+    local original = graphics_values(settings, extended, includeLimit)
+    if reading or payload == original then return original end
+    local changeLimit = includeLimit and payload:sub(13) ~= original:sub(13)
     assert(original:gsub("%d","_") == payload:gsub("%d","_"), "Graphics capabilities changed")
     local function set(values)
         for i, group in ipairs(qualityGroups) do
@@ -346,8 +366,9 @@ local function apply_graphics(payload)
                 end
             end
         end
+        if changeLimit then settings:SetFrameRateLimit(tonumber(values:sub(13))) end
         settings:ApplyNonResolutionSettings()
-        assert(graphics_values(settings, extended) == values, "Game rejected quality levels")
+        assert(graphics_values(settings, extended, includeLimit) == values, "Game rejected quality levels")
     end
     local ok, reason = pcall(function()
         set(payload)
@@ -357,11 +378,14 @@ local function apply_graphics(payload)
         pcall(set, original)
         error(reason)
     end
+    -- Leaving the menu restores this override. Use the newly saved gameplay
+    -- limit, even if the previous profile already matched the 30 FPS menu.
+    if changeLimit then savedGraphics["t.MaxFPS"] = tonumber(payload:sub(13)) end
     return payload
 end
 
 local nextGraphicsCheck = 0
-local function check_graphics()
+local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
     local message = read("graphics-request.txt")
@@ -369,6 +393,7 @@ local function check_graphics()
     local nonce, payload = message:match("^([0-9a-f]+)|([a-z0-9]+)$")
     if not nonce or #nonce ~= 16 then return end
     local ok, result = pcall(apply_graphics, payload)
+    if not payload:match("^read") then menu_graphics(pc, true) end
     if not ok then report("GRAPHICS_SETTINGS_ERROR|" .. tostring(result)) end
     local path = EXCHANGE .. "/graphics-reply.txt"
     local file = assert(io.open(path .. ".tmp", "wb"))
@@ -586,7 +611,7 @@ local function tick()
 
     update_viewport(pc)
     focus_menu(pc)
-    check_graphics()
+    check_graphics(pc)
     if rotateShowcase and viewportWidth then
         rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
     end

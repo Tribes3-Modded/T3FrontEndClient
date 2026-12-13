@@ -43,9 +43,43 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(values["t.MaxFPS"] == 144 and not next(savedGraphics))
         """)
 
+    def test_match_limit_survives_menu_override_and_travel(self):
+        LuaRuntime().execute('''
+            local system, pc, settings = {}, {}, {}
+            local live = {['t.MaxFPS']=30,['r.ScreenPercentage']=100,['r.MaxAnisotropy']=16}
+            local limit = 30
+            local function report(_) end
+            local function valid(w) return w == settings end
+            local function StaticFindObject() return {GetGameUserSettings=function() return settings end} end
+            function system:GetConsoleVariableFloatValue(key) return live[key] end
+            function system:ExecuteConsoleCommand(_, command)
+                local key, value = command:match("^(%S+) (%S+)$")
+                live[key] = tonumber(value)
+            end
+            function settings:GetFrameRateLimit() return limit end
+            function settings:SetFrameRateLimit(value) limit=value end
+            function settings:ApplyNonResolutionSettings() live['t.MaxFPS']=limit end
+            function settings:SaveSettings() end
+        ''' + MENU[MENU.index('local savedGraphics'):MENU.index('local navigation =')]
+            + MENU[MENU.index('local qualityGroups'):MENU.index('local nextGraphicsCheck')] + '''
+            for _,group in ipairs(qualityGroups) do
+                settings["Get"..group.."Quality"]=function() return 2 end
+                settings["Set"..group.."Quality"]=function() end
+            end
+            for _,fps in ipairs({120, 0, 60}) do
+                menu_graphics(pc,true)
+                apply_graphics('222222xxxxxx'..string.format('%03d',fps))
+                menu_graphics(pc,true)
+                assert(live['t.MaxFPS']==30)
+                menu_graphics(pc,false)
+                assert(live['t.MaxFPS']==fps and not next(savedGraphics))
+            end
+        ''')
+
     def test_tribes_graphics_read_apply_and_reject_invalid_requests(self):
         lua = LuaRuntime()
         lua.execute("""
+            local savedGraphics = {['t.MaxFPS']=144}
             local values = {1,2,3,1,2,3}
             local saves = 0
             local settings = {}
@@ -84,12 +118,30 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(not pcall(apply_graphics,'432104123401'))
             assert(apply_graphics('43210412x410') == '43210412x410')
             assert(saves == 3 and extra[3] == 3)
+            assert(apply_graphics('read3') == '43210412x410xxx')
+            assert(not pcall(apply_graphics,'43210412x410120'))
+            local fps = 137
+            function settings:GetFrameRateLimit() return fps end
+            function settings:SetFrameRateLimit(value) fps=value end
+            assert(apply_graphics('read3') == '43210412x410137')
+            assert(not pcall(apply_graphics,'43210412x4101x0'))
+            assert(not pcall(apply_graphics,'43210412x410xxx'))
+            assert(apply_graphics('43210412x410120') == '43210412x410120')
+            assert(fps==120 and savedGraphics['t.MaxFPS']==120)
+            assert(apply_graphics('43210412x410000') == '43210412x410000')
+            assert(fps==0 and savedGraphics['t.MaxFPS']==0)
+            fps=59.94
+            assert(apply_graphics('read3') == '43210412x410xxx')
+            assert(apply_graphics('43210412x410xxx') == '43210412x410xxx' and fps==59.94)
+            fps=0
             settings.SaveSettings = function() error('save failed') end
+            assert(not pcall(apply_graphics,'43210412x410060'))
+            assert(fps==0 and savedGraphics['t.MaxFPS']==0)
             assert(not pcall(apply_graphics,'00000000x001'))
             assert(apply_graphics('read2') == '43210412x410')
             settings.SetShadowQuality = function() error('unsupported') end
             assert(not pcall(apply_graphics,'111111'))
-            assert(apply_graphics('read') == '432104' and saves == 3)
+            assert(apply_graphics('read') == '432104' and saves == 5)
         """)
 
     def test_legacy_public_link_collapses_and_play_is_highlighted(self):

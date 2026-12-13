@@ -1891,6 +1891,10 @@ class DesktopTest(unittest.TestCase):
             game = window._phoenix_tribes_settings
             self.assertTrue(game.winfo_manager())
             request = base/'exchange/graphics-request.txt'
+            self.assertEqual(request.read_text(), game.pending + '|read3')
+            previous = game.pending
+            (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
+            self.wait_for_mutator_response(app, lambda: game.pending != previous)
             self.assertEqual(request.read_text(), game.pending + '|read2')
             previous = game.pending
             (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
@@ -1913,6 +1917,26 @@ class DesktopTest(unittest.TestCase):
             (base/'exchange/graphics-reply.txt').write_text(game.pending + '|321123432x00')
             self.wait_for_mutator_response(app, lambda: game.pending is None)
             self.assertEqual(game.status.get(), 'Graphics applied.')
+            self.assertTrue(game.game_fps.instate(['disabled']))
+            game.load_settings()
+            reply = base/'exchange/graphics-reply.txt'
+            reply.write_text(game.pending + '|321123432x00137')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_fps.get(), '137')
+            self.assertIn('137', game.game_fps['values'])
+            for name, code in [('120', '120'), ('60', '060'), ('Unlimited', '000')]:
+                game.game_fps.set(name)
+                apply.invoke()
+                expected = game.pending + '|321123432x00' + code
+                self.assertEqual(request.read_text(), expected)
+                reply.write_text(expected)
+                self.wait_for_mutator_response(app, lambda: game.pending is None)
+                self.assertEqual(game.game_fps.get(), name)
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x00xxx')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertTrue(game.game_fps.instate(['disabled']))
+            self.assertEqual(game.game_fps.get(), 'Unavailable')
             buttons['Phoenix Settings'].invoke()
             self.assertFalse(game.winfo_manager())
             self.assertTrue(window._phoenix_game_settings.master.winfo_manager())
