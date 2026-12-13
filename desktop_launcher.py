@@ -27,7 +27,7 @@ from community_game import CommunityGame
 from startup_paths import installation_options, local_directory
 from player_names import display_name
 from community_transport import (
-    CONNECT_GRACE_LIMITS, CONNECT_GRACE_STATES,
+    CONNECT_GRACE_LIMITS, CONNECT_GRACE_STATES, LOBBY_REMOVED,
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
@@ -1326,6 +1326,9 @@ class Desktop:
         self.rule_heading = tk.Frame(card, bg=PANEL)
         self.rule_heading.pack(fill='x', pady=(0, 5))
         self.rule_heading.columnconfigure(1, weight=1)
+        self.kick_button = self.button(self.rule_heading, 'Kick selected…', self.kick_selected, False)
+        self.kick_button.grid(row=0, column=2, padx=(8, 0))
+        self.kick_button.grid_remove()
         self.mutators_button = self.button(self.rule_heading, 'Lobby mutators…', self.open_mutators, False, icon='rules')
         self.mutators_button.configure(pady=3)
         self.mutators_button.grid(row=0, column=0, sticky='w')
@@ -2285,6 +2288,9 @@ class Desktop:
                         self.map_inflight = None
                     if isinstance(error, CommunityError) and error.code in ('lobby_missing', 'session_invalid'):
                         self.render(None)
+                        if error.code == 'session_invalid' and message == LOBBY_REMOVED:
+                            self.show_panel('live')
+                            self.live_status.set(message)
                     self.status.set(message)
                     if self.mutators_window.state() != 'withdrawn':
                         self.mutator_feedback.set(message)
@@ -2689,6 +2695,11 @@ class Desktop:
         self.spectator_toggle.configure(state='normal' if editable else 'disabled')
         self.render_match_rules(room, editable)
         self.sync_mutators_window(editable)
+        if leader and room.get('kickEnabled') is True:
+            self.kick_button.grid()
+            self.kick_button.configure(state='disabled' if self.controls_busy else 'normal')
+        else:
+            self.kick_button.grid_remove()
         self.render_grace(room, leader)
         self.render_rosters(room)
         self.render_sides(room, editable)
@@ -3093,6 +3104,28 @@ class Desktop:
             if indices and indices[0] < len(self.roster_players[team]):
                 return self.roster_players[team][indices[0]]['id']
         return None
+
+    def kick_selected(self):
+        room = self.room or {}
+        if self.controls_busy or room.get('kickEnabled') is not True:
+            return
+        selected = self.selected_player()
+        target = next((p for p in room['players'] if p['id'] == selected and not p['leader']), None)
+        if target is None:
+            self.status.set('Select another player in the roster first.')
+            return
+        match_id = (room.get('match') or {}).get('id')
+        if not messagebox.askyesno('Remove player',
+                f"Remove {target['name']} from this lobby and match? They cannot rejoin for five minutes.",
+                parent=self.root, default='no'):
+            return
+        current = self.room or {}
+        if (current.get('code') != room['code'] or current.get('kickEnabled') is not True
+                or (current.get('match') or {}).get('id') != match_id
+                or not any(p['id'] == selected and not p['leader'] for p in current['players'])):
+            self.status.set('The lobby changed. Select a player again.')
+            return
+        self.call_action('kick', playerId=selected, matchId=match_id)
 
     def change_grace(self, event=None, *, start_now=False):
         match = (self.room or {}).get('match') or {}

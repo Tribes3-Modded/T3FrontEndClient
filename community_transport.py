@@ -175,6 +175,10 @@ def projectile_runtime_lua(runtime, *, directory=None, file=None):
 MAX_RULE_PRESET_BYTES = 8192
 
 
+# Optional room.kickEnabled. POST /api/kick takes code, playerId and current matchId (null in setup).
+LOBBY_REMOVED = 'You were removed from the lobby by the lobby owner.'
+
+
 # Optional private room match.connectGrace. Player keys are lobby IDs only.
 CONNECT_GRACE_LIMITS = (60, 90, 120, 180, 300)
 CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'inGame': 'In game'}
@@ -518,7 +522,7 @@ class CommunityClient:
 
     def action(self, operation, **data):
         with self.lock:
-            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules','connect-grace'):
+            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules','connect-grace','kick'):
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
