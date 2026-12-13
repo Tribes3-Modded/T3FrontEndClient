@@ -386,6 +386,7 @@ class DirectClient(CommunityClient):
         self.career_supported = False
         self.shared_ranked_supported = False
         self.career_boards = False
+        self.career_bests = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -427,6 +428,8 @@ class DirectClient(CommunityClient):
         self.career_supported = caps.get('careerStats') == 1
         boards = caps.get('careerBoards')
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
+        bests = caps.get('careerBests')
+        self.career_bests = self.career_boards and type(bests) is int and bests == 1
         ranked_version = caps.get('careerRankedStats')
         self.shared_ranked_supported = self.career_supported and type(ranked_version) is int and ranked_version == 1
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
@@ -2329,6 +2332,10 @@ class RankedPugPanel:
         controls = tk.Frame(view, bg=background)
         controls.pack(fill='x', pady=6)
         self.ui.label(controls, 'All-time ' + pool.title(), 18, True).pack(side='left')
+        if getattr(self.lobby, 'career_bests', False):
+            self.build_bests(tk, ttk, parent, background, pool)
+            self.ui.button(controls, 'My stats', lambda: self.open_stats_view('bests-' + pool),
+                           False).pack(side='left', padx=8)
         for label, step in [('Refresh', 0), ('Next', 25), ('Previous', -25)]:
             button = self.ui.button(controls, label, lambda n=step: self.load_board(pool, n), False)
             button.pack(side='right', padx=3)
@@ -2358,6 +2365,73 @@ class RankedPugPanel:
 
         tree.bind('<Motion>', hover)
         tree.bind('<Leave>', lambda _: view.tip.set(''))
+
+    def build_bests(self, tk, ttk, parent, background, pool):
+        view = self.stats_views['bests-' + pool] = tk.Frame(parent, bg=background)
+        header = tk.Frame(view, bg=background)
+        header.pack(fill='x', pady=6)
+        self.ui.label(header, 'My stats · ' + pool.title(), 18, True).pack(side='left')
+        self.ui.button(header, 'Back to board', lambda: self.open_stats_view('board-' + pool),
+                       False).pack(side='right')
+        self.ui.button(header, 'Refresh', lambda: self.load_bests(pool), False).pack(side='right', padx=6)
+        view.message = tk.StringVar()
+        ttk.Label(view, textvariable=view.message, wraplength=650).pack(anchor='w', pady=4)
+        view.records = tk.StringVar()
+        self.ui.label(view, 'Single-match bests', 13, True).pack(anchor='w')
+        ttk.Label(view, textvariable=view.records, wraplength=650).pack(anchor='w', pady=(4, 10))
+        self.ui.label(view, 'Recent games · newest first', 13, True).pack(anchor='w', pady=4)
+        view.table = self.career_tree(tk, ttk, view, background, (
+            ('map', 'Map', 145), ('region', 'Region', 90), ('mode', 'Mode', 70), ('kind', 'Lobby', 80),
+            ('score', 'Blue–Red', 85), ('kills', 'Kills', 60), ('deaths', 'Deaths', 66),
+            ('assists', 'Assists', 66), ('caps', 'Caps', 60), ('returns', 'Returns', 74),
+            ('grabs', 'Grabs', 65), ('carry', 'Carry', 75)), expand=True)
+
+    def load_bests(self, pool):
+        key = 'bests-' + pool
+        if key in self.pending:
+            return
+        view = self.stats_views[key]
+        view.table.delete(*view.table.get_children())
+        view.records.set('')
+        profile = self.board_id
+        if not profile:
+            view.message.set('Sign in with a player key to see your records.')
+            return
+        view.message.set('Loading personal records…')
+        self.submit(key, lambda: self.lobby.career(pool=pool, profile=profile))
+
+    def render_bests(self, pool, response):
+        view = self.stats_views['bests-' + pool]
+        view.table.delete(*view.table.get_children())
+        view.records.set('')
+        try:
+            matches, recent, best = response['matches'], response['recent'], response['best']
+            if (not self.board_id or response['playerId'] != self.board_id or response['pool'] != pool
+                    or type(matches) is not int or matches < 0 or not isinstance(recent, list)
+                    or len(recent) != min(matches, 20)):
+                raise ValueError
+            if matches == 0 and best is None:
+                view.message.set('No completed games in this pool yet.')
+                return
+            records = (f"Kills {best['kills']}   ·   Fewest deaths {best['deaths']}   ·   K/D {best['kd']:.2f}"
+                       f"   ·   Assists {best['assists']}\nCaps {best['captures']}   ·   Returns {best['returns']}"
+                       f"   ·   Grabs {best['flagGrabs']}   ·   Carry {self.duration(best['flagHeldSeconds'])}")
+            rows = []
+            for game in recent:
+                if game['kind'] not in (('ranked',) if pool == 'ranked' else ('public', 'private')):
+                    raise ValueError
+                stats = game['stats']
+                mode = {'ctf': 'CTF', 'tdm': 'TDM', 'ta_arena': 'Arena'}[game['mode']]
+                rows.append((self.lobby.map_label(game['map']), game['region'], mode, game['kind'].title(),
+                             f"{game['blue']}–{game['red']}", stats['kills'], stats['deaths'], stats['assists'],
+                             stats['captures'], stats['returns'], stats['flagGrabs'], self.duration(stats['flagHeldSeconds'])))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            view.message.set('Invalid personal stats. Refresh to try again.')
+            return
+        view.message.set(f'All-time games: {matches}   ·   Showing the latest {len(rows)}')
+        view.records.set(records)
+        for row in rows:
+            view.table.insert('', 'end', values=row)
 
     def load_board(self, pool, change=0, *, sort=None):
         key = 'board-' + pool
@@ -2597,6 +2671,8 @@ class RankedPugPanel:
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
+        elif self.stats_view in ('bests-ranked', 'bests-pubs'):
+            self.load_bests(self.stats_view[6:])
         elif self.stats_view in ('board-ranked', 'board-pubs'):
             self.load_board(self.stats_view[6:])
         elif self.stats_view == 'shared-ranked':
@@ -2811,6 +2887,11 @@ class RankedPugPanel:
                         self.career_history_message.set(error)
                     else:
                         self.render_career_history(value)
+                elif kind in ('bests-ranked', 'bests-pubs'):
+                    if error:
+                        self.stats_views[kind].message.set(error)
+                    else:
+                        self.render_bests(kind[6:], value)
                 elif kind in ('board-ranked', 'board-pubs'):
                     if error:
                         self.stats_views[kind].message.set(error)
