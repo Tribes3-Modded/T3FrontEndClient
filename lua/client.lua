@@ -1937,8 +1937,14 @@ end)()
 -- so its bottom edge sits on that point. Both points use the same projection, so
 -- the native placement, edge clamp and marker size stay as they are. A carried flag
 -- keeps the native carrier target; an off-screen target keeps the native clamp.
+--
+-- The saved marker size is applied here too. The retail widget's own update
+-- rewrites its icon group's render transform, so a size written once when the
+-- widget is bound is reset to full size (test-v2026.12.13.005). Writing it after
+-- each native update, like the position, keeps it.
 local function flag_marker_placement(env)
-    local valid=env.valid
+    local valid,report=env.valid,env.report
+    local sized,sizeReported,noIconReported={},false,false
     local margin=8 -- UI units between the flag top and the icon's bottom edge
     local classes={
         ['WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C']=true,
@@ -1987,11 +1993,39 @@ local function flag_marker_placement(env)
         if x>=0 and x<=width and y>=0 and y<=height then return {X=x,Y=y} end
     end
 
+    -- Scale only the icon group, about its own centre: scaling the whole native
+    -- widget also scales its placement toward the canvas corner (#416).
+    local function apply_size(widget,markerScale)
+        if not markerScale or markerScale==1 then return end
+        local content=read(widget,'Content')
+        if not valid(content) then
+            if not noIconReported then
+                noIconReported=true
+                report('FLAG_MARKER_SIZE_UNAVAILABLE|size='..markerScale..'|reason=no_icon_group')
+            end
+            return
+        end
+        local transform=read(content,'RenderTransform')
+        local scale=transform and read(transform,'Scale')
+        local x,y=scale and read(scale,'X'),scale and read(scale,'Y')
+        if x==markerScale and y==markerScale then return end
+        content:SetRenderTransformPivot({X=0.5,Y=0.5})
+        content:SetRenderScale({X=markerScale,Y=markerScale})
+        local id=content:GetAddress()
+        if sized[id] and not sizeReported then
+            sizeReported=true
+            report('FLAG_MARKER_SIZE_REAPPLIED|size='..markerScale..'|found='..tostring(x)
+                ..'|writer=native_widget_update')
+        end
+        sized[id]=true
+    end
+
     return function(widget,actor,vector,markerScale)
         if not valid(widget) or not classes[widget:GetClass():GetFullName()] then return end
         local pc=widget:GetOwningPlayer()
         local slot=widget.Slot
         if not valid(pc) or not pc:IsLocalPlayerController() or not valid(slot) then return end
+        apply_size(widget,markerScale)
         local target=vector
         if valid(actor) then target=actor:K2_GetActorLocation() end
         if type(target)~='table' or type(target.X)~='number' then return end
@@ -2029,32 +2063,6 @@ local function flag_marker_policy(env)
 
     local function is_widget(widget,class)
         return valid(widget) and widget:GetClass():GetFullName()==class
-    end
-
-    local function size_widgets(panel,class,state)
-        if markerScale==1 then return end
-        if not valid(panel) then state.scaled={};return end
-        local nextScaled={}
-        for index=0,panel:GetChildrenCount()-1 do
-            local widget=panel:GetChildAt(index)
-            if is_widget(widget,class) then
-                local id=widget:GetAddress()
-                if not same_object(widget,state.scaled[id]) then
-                    -- #416: the native widget is placed by its own slot and render
-                    -- offsets. Scaling the whole widget also scaled those offsets
-                    -- toward the canvas corner, so any size below 100% pulled the icon
-                    -- off its flag. Scale only the icon group, about its own centre;
-                    -- a widget without one keeps full size rather than move.
-                    local content=widget.Content
-                    if valid(content) then
-                        content:SetRenderTransformPivot({X=0.5,Y=0.5})
-                        content:SetRenderScale({X=markerScale,Y=markerScale})
-                    end
-                end
-                nextScaled[id]=widget
-            end
-        end
-        state.scaled=nextScaled
     end
 
     local function owned_overlay(pc,world)
@@ -2147,7 +2155,7 @@ local function flag_marker_policy(env)
     end
 
     -- During replication either native canvas may fail independently. Keep
-    -- its retry delay and scale cache local to that canvas and overlay.
+    -- its retry delay local to that canvas and overlay.
     local function guarded(state,action,...)
         if state.retryAt and os.time()<state.retryAt then return end
         local ok,why=pcall(action,...)
@@ -2172,7 +2180,6 @@ local function flag_marker_policy(env)
                 overlay:UpdateFlagStands()
             end
         end
-        size_widgets(overlay.FlagStands,standClass,standState)
     end
 
     local function refresh_pickups(overlay,world,now,gs)
@@ -2183,7 +2190,6 @@ local function flag_marker_policy(env)
             overlay:BindFlagObjectives()
             report('FLAG_MARKERS_NATIVE_REBOUND')
         end
-        size_widgets(overlay.Flags,objectiveClass,pickupState)
     end
 
     local function refresh(pc,ps,gs)
@@ -2194,8 +2200,8 @@ local function flag_marker_policy(env)
         local overlay=owned_overlay(pc,world)
         if not same_object(overlay,activeOverlay) then
             activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
-            standState={name='stands',scaled={}}
-            pickupState={name='pickups',scaled={}}
+            standState={name='stands'}
+            pickupState={name='pickups'}
         end
         if not valid(overlay) then return end
 
@@ -2223,7 +2229,7 @@ local function flag_marker_policy(env)
                 place(context:get(),nil,{X=v.X,Y=v.Y,Z=v.Z},markerScale)
             end)
         end)
-        report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position')
+        report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position|size='..markerScale)
     end
     return function(pc,ps,gs)
         if not place then guarded(placementState,install_placement) end
