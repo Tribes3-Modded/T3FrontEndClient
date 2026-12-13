@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-11
+- Updated: 2026-12-13
 - Target: not set
 - Repos: client, backend
 
@@ -126,3 +126,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-11: Linux Starter re-offers a server release switch it held back in a lobby or match once the player is out (T3BackEndServer#190, dev/aoakeley). Helper checked with stubbed Unix modules; Linux unit tests run in CI; not yet tried on a Linux Starter.
 - 2026-12-11: Shared start-verification files pinned with the backend (#573 follow-up, backend PR pending): map_catalog/compare_map_packages accept only=<map>, verified_file_cache ignores ctime-only changes. dev/aoakeley; client suite passes; no Starter behaviour change.
 - 2026-12-11: Refs Tribes3-Modded/T3BackEndServer#573. Match the host digest cache and contract pin. The 116 focused tests passed on Windows and on Ubuntu with four platform skips. The packaged host Start fixture still checks only the selected map and its shared files.
+- 2026-12-13: README Linux row gives the Steam launch-option steps and line format, matching the release pages (dev/aoakeley). Docs only; not tried on a Linux machine.
