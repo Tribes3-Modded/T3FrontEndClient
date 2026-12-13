@@ -388,6 +388,7 @@ class DirectClient(CommunityClient):
         self.career_boards = False
         self.career_bests = False
         self.career_speed = False
+        self.career_life = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -431,6 +432,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        life = caps.get('careerLife')
+        self.career_life = self.career_boards and type(life) is int and life == 1
         speed = caps.get('careerSpeed')
         self.career_speed = self.career_boards and type(speed) is int and speed == 1
         ranked_version = caps.get('careerRankedStats')
@@ -2351,6 +2354,8 @@ class RankedPugPanel:
                    ('flagHeldSeconds', 'Carry', 108))
         if getattr(self.lobby, 'career_speed', False):
             columns += (('topSpeedKmh', 'Peak km/h', 112),)
+        if getattr(self.lobby, 'career_life', False):
+            columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
         view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
         tree.tag_configure('self', foreground='#ffcb7c')
         view.titles = {key: title for key, title, _ in columns}
@@ -2369,6 +2374,12 @@ class RankedPugPanel:
             text = 'Iron (unranked)' if symbol == '*' else dict(self.metals).get(symbol, '')
             if column and column != '#0' and tree.column(column, 'id') == 'topSpeedKmh':
                 text = (text + ' · ' if text else '') + 'Sampled peak speed. Metal uses the average of match peaks.'
+            if column and column != '#0':
+                key = tree.column(column, 'id')
+                if key == 'avgLifeMs':
+                    text = (text + ' · ' if text else '') + 'Observed time alive divided by observed lives.'
+                elif key == 'longestLifeMs':
+                    text = (text + ' · ' if text else '') + 'Longest observed life. Metal uses the mean of match records.'
             view.tip.set(text)
 
         tree.bind('<Motion>', hover)
@@ -2395,6 +2406,8 @@ class RankedPugPanel:
             ('grabs', 'Grabs', 65), ('carry', 'Carry', 75))
         if getattr(self.lobby, 'career_speed', False):
             columns += (('topSpeedKmh', 'Peak km/h', 100),)
+        if getattr(self.lobby, 'career_life', False):
+            columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
         view.table = self.career_tree(tk, ttk, view, background, columns, expand=True)
 
     @staticmethod
@@ -2407,6 +2420,25 @@ class RankedPugPanel:
         if type(value) not in (int, float) or not 0 <= value <= 1_000_000_000:
             raise ValueError('Invalid peak speed')
         return f'{value:.1f}'
+
+    @staticmethod
+    def life_time(ms):
+        if ms is None:
+            return '—'
+        if type(ms) not in (int, float) or not 0 <= ms <= 1_000_000_000:
+            raise ValueError('Invalid life duration')
+        minutes, tenths = divmod(round(ms / 100), 600)
+        return f'{minutes}:{tenths / 10:04.1f}'
+
+    @classmethod
+    def match_life_times(cls, stats):
+        lives, total, longest = (stats.get(key) for key in ('lives', 'aliveMs', 'longestLifeMs'))
+        if lives is total is longest is None:
+            return ('—', '—')
+        if (any(type(n) is not int for n in (lives, total, longest))
+                or lives < 1 or not 0 <= longest <= total <= longest * lives):
+            raise ValueError('Invalid life totals')
+        return cls.life_time(total / lives), cls.life_time(longest)
 
     def load_bests(self, pool):
         key = 'bests-' + pool
@@ -2441,6 +2473,10 @@ class RankedPugPanel:
             speed = 'topSpeedKmh' in view.table['columns']
             if speed:
                 records += f'   ·   Peak km/h {self.peak_speed(best)}'
+            life = 'avgLifeMs' in view.table['columns']
+            if life:
+                records += (f"\nBest match avg life {self.life_time(best.get('avgLifeMs'))}"
+                            f"   ·   Longest life {self.life_time(best.get('longestLifeMs'))}")
             rows = []
             for game in recent:
                 if game['kind'] not in (('ranked',) if pool == 'ranked' else ('public', 'private')):
@@ -2452,6 +2488,8 @@ class RankedPugPanel:
                              stats['captures'], stats['returns'], stats['flagGrabs'], self.duration(stats['flagHeldSeconds'])))
                 if speed:
                     rows[-1] += (self.peak_speed(stats),)
+                if life:
+                    rows[-1] += self.match_life_times(stats)
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
@@ -2486,7 +2524,7 @@ class RankedPugPanel:
                     if key == 'matches':
                         values.append(player[key])
                         continue
-                    if key == 'topSpeedKmh' and player.get(key) is None:
+                    if key in ('topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
                         values.append('—')
                         continue
                     rank = player['ranks'][key]
@@ -2496,6 +2534,9 @@ class RankedPugPanel:
                     if key == 'topSpeedKmh':
                         badge = symbol if player['speedMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.peak_speed(player)} {badge}')
+                    elif key in ('avgLifeMs', 'longestLifeMs'):
+                        badge = symbol if player['lifeMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.life_time(player[key])} {badge}')
                     elif key == 'overall':
                         values.append(symbol if player['qualified'] else 'Fe *')
                     else:
