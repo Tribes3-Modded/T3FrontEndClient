@@ -341,6 +341,8 @@ def _atomic_write(path, raw):
     try:
         with temporary.open('xb') as stream:
             stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())  # A crash must leave the old record or the new one, never zeros (#427).
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

@@ -62,6 +62,8 @@ try:
                             traceback.print_exc()
                             print(f'The in-game menu could not start, so the classic launcher opens: {exc}',
                                   flush=True)
+                            # Say why in the window, as the Linux Starter does (#427): never a silent fallback.
+                            os.environ['PHOENIX_STARTER_NOTICE'] = f'The in-game menu could not start: {exc}'[:300]
                     from clan_wars import launch as start
                     start(root, on_ready=on_ready)
                 finally:

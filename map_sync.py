@@ -1485,6 +1485,8 @@ class MapSync:
         try:
             with temporary.open('xb') as stream:
                 stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())  # Never publish a zero-filled cache record after a crash (#427).
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
