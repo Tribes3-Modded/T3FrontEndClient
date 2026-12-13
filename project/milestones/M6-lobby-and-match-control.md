@@ -52,6 +52,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
 - [ ] #427 Starter: empty/corrupt saved JSON forces a new game folder every start instead of being repaired
 - [ ] #434 Starter: seed blank player settings via Import retail settings; don't flag the game's line-break-only INIs
+- [ ] #462 Offer the server release before launching the retail game on Windows and Linux
 
 ## Progress log
 
@@ -185,3 +186,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49. Offer match render scale in fullscreen Tribes Settings. Preserve custom profile precision on unrelated edits and restore selected scale after menu travel.
 - 2026-12-13: Refs #49. Add a fullscreen quality preset that groups supported quality fields, detects custom mixes and preserves separate match limits, scale and toggles until Apply.
 - 2026-12-13: Refs #49. Accept custom match FPS and render scale in fullscreen Tribes Settings with validation before sending edits to the game.
+- 2026-12-13: Refs #462. Offer same-channel server releases before staging the retail home, with a guarded restart on Windows and a native Steam handoff on Linux.

@@ -24,6 +24,25 @@ if sys.platform == 'linux':
 
 @unittest.skipUnless(sys.platform == 'linux', 'Uses the Linux Starter lock')
 class UbuntuStartupReleaseTests(unittest.TestCase):
+    def test_before_game_switch_waits_for_steam_to_release_the_dispatcher(self):
+        import ubuntu_starter
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            with exclusive(state / 'steam-session.lock'):
+                with self.assertRaisesRegex(StarterBusy, 'still closing'):
+                    ubuntu_starter.wait_for_menu_exit(state, timeout=0)
+            ubuntu_starter.wait_for_menu_exit(state, timeout=0)
+
+    def test_failed_prelaunch_install_retries_current_menu_only_once(self):
+        import ubuntu_starter
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.dict(sys.modules, direct_client=SimpleNamespace(), tkinter=SimpleNamespace(messagebox=Mock())),
+              patch('code_sets.running_release', return_value={'channel': 'test'}),
+              patch.object(ubuntu_starter, 'open_menu', side_effect=[
+                  ('retry', 'Update unavailable'), ('closed', None)]) as menu):
+            self.assertEqual(main([], owned_state=Path(temp)), 0)
+            self.assertEqual(menu.call_count, 2)
+
     def test_channel_restart_releases_the_starter_lock_before_exec(self):
         import ubuntu_startup
 

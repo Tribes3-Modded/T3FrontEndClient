@@ -9,6 +9,7 @@ from threading import Event, Lock, Thread
 import time
 from uuid import uuid4
 
+from release_installs import SKIP_RELEASE_ENV
 from phoenix_retail_package import DIRECTORY, LINEUP, MANIFEST, verify
 
 START_STAGE = re.compile(r'[a-z][a-z-]{0,39}')
@@ -137,6 +138,69 @@ def _load_package(root):
     return verify((directory / MANIFEST).read_bytes(), read)
 
 
+class ReleaseUpdateNeeded(Exception):
+    """Unwind sign-in and release the native gate before installing a different code set."""
+
+    def __init__(self, tag, server):
+        super().__init__(tag)
+        self.tag, self.server = tag, server
+
+
+def confirm_release(current, tag):
+    import ctypes
+    return ctypes.windll.user32.MessageBoxW(
+        None, f'The server uses {tag}. You have {current}.\n\n'
+        'Switch to the server release before starting TRIBES 3?',
+        'Phoenix Rising', 0x24) == 6  # MB_YESNO | MB_ICONQUESTION, IDYES
+
+
+def update_notice(error):
+    import ctypes
+    print(f'Pre-launch update failed: {error}', flush=True)
+    try:
+        ctypes.windll.user32.MessageBoxW(None, 'The update failed. Starting your current release.\n'
+                                        + str(error)[:300], 'Phoenix Rising', 0x30)
+    except Exception:
+        pass  # The log still has the failure.
+
+
+def check_release(root, caps, selected):
+    from code_sets import running_release, server_release, needed_code_set
+    from release_channel import follows
+
+    if os.environ.pop(SKIP_RELEASE_ENV, None) == '1':
+        return
+    try:
+        running, server = running_release(root), server_release(caps)
+        if not running or not server or running['channel'] != server['channel']:
+            return
+        tag = needed_code_set(running, server)
+        if not tag or not follows(root, tag) or not confirm_release(running['client'], tag):
+            return
+    except Exception as error:
+        print(f'Pre-launch release check skipped: {error}', flush=True)
+        return
+    raise ReleaseUpdateNeeded(tag, selected[0] if selected else None)
+
+
+def switch_before_game(root, update):
+    from release_installs import launch_install, switch_release, with_status_window
+
+    def install(report, _cancelled):
+        def progress(done, total):
+            report(f'Checking files for {update.tag}…' if total is None else
+                   f'Downloading {update.tag}: {done} of {total} files…')
+        report(f'Preparing {update.tag}…')
+        return switch_release(root, update.tag, progress=progress)
+
+    folder = with_status_window(install, classic_button=False)
+    os.environ[SKIP_RELEASE_ENV] = '1'
+    try:
+        launch_install(folder, reconnect_server=update.server)
+    finally:
+        os.environ.pop(SKIP_RELEASE_ENV, None)
+
+
 def _store_map(root, workspace, map_id):
     from direct_client import preferred_group_lobby
     from map_sync import MapSync, load_overlay
@@ -144,11 +208,12 @@ def _store_map(root, workspace, map_id):
     from community_maps import custom_definitions
     from verified_file_cache import verify_package
 
-    lobby, _ = preferred_group_lobby(root)
+    lobby, selected = preferred_group_lobby(root)
     if lobby is None:
         raise RuntimeError('Connect to a community server to download the menu home map.')
     try:
         caps = lobby.capabilities()
+        check_release(root, caps, selected)
         sync = MapSync(lobby, root, workspace)
         sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
                    content_store=caps.get(CONTENT_STORE_CAPABILITY))

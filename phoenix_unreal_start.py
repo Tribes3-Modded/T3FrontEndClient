@@ -50,7 +50,7 @@ class MenuNotStarted(Exception):
     """The in-game menu failed before the game began, so the classic launcher can open instead."""
 
 
-def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
+def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels, prelaunch_switch=None):
     """Return True after a packaged fullscreen session, or False for desktop-only builds.
 
     Stable and test releases behave the same: a release that carries the in-game menu (RetailMenu) starts
@@ -92,10 +92,31 @@ def close_starter_after_menu(root, *, run=run_menu, host=run_fullscreen_panels):
         os.environ[RECONNECT_SERVER_ENV] = target['server_id']
     try:
         if retail:
-            from phoenix_retail_start import start
+            from phoenix_retail_start import (ReleaseUpdateNeeded, SKIP_RELEASE_ENV, start,
+                                              switch_before_game, update_notice)
             progress = {}
             try:
-                return start(root, host, progress)
+                try:
+                    return start(root, host, progress)
+                except ReleaseUpdateNeeded as update:
+                    if progress.get('game_started'):
+                        raise
+                    print(f'Pre-launch release switch to {update.tag}', flush=True)
+                    try:
+                        if prelaunch_switch is None:
+                            switch_before_game(root, update)
+                        else:
+                            prelaunch_switch(update)
+                        return True
+                    except Exception as error:
+                        update_notice(error)
+                    if update.server:
+                        os.environ[RECONNECT_SERVER_ENV] = update.server
+                    os.environ[SKIP_RELEASE_ENV] = '1'
+                    try:
+                        return start(root, host, progress)
+                    finally:
+                        os.environ.pop(SKIP_RELEASE_ENV, None)
             except NativeResourceBusy:
                 raise
             except Exception as exc:

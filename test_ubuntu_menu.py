@@ -234,6 +234,33 @@ class SwitchingReleaseFromTheMenu(Folder):
                              ('closed', None))
         releases.select.assert_called_once_with(self.top, 'channel')
 
+    def test_before_game_switch_uses_native_installer_and_guards_success_and_retry(self):
+        directory = self.request()
+        (self.top / 'RELEASE.json').write_bytes(release_file('test', '2026.12.11.004'))
+        ubuntu_menu.ProtonMenu(directory, self.top).restart(
+            {'release': TAG, 'before_game': True}, reconnect_server=SERVER)
+        status(directory, 'finished')
+        for error in (None, OSError('offline')):
+            releases = self.releases()
+            releases.stage.side_effect = error
+            with self.subTest(error=error), patch.dict(os.environ):
+                result = ubuntu_menu.run_native(self.top, directory, present=self.present, releases=releases)
+                self.assertEqual(result[0], 'retry' if error else 'closed')
+                self.assertTrue(ubuntu_menu.menu_request()['release_checked'])
+                self.assertNotIn('release_checked', ubuntu_menu.menu_request())
+                releases.stage.assert_called_once()
+                self.assertEqual(releases.select.call_count, 0 if error else 1)
+        releases = self.releases()
+        self.assertEqual(ubuntu_menu.run_native(self.top, directory, present=self.present, releases=releases,
+                                                wait_for_exit=Mock(side_effect=ValueError('busy'))),
+                         ('classic', 'busy'))
+        releases.stage.assert_not_called()
+        (self.top / 'RELEASE.json').write_bytes(release_file('stable', '2026.12.11.004'))
+        releases = self.releases()
+        self.assertEqual(ubuntu_menu.run_native(self.top, directory, present=self.present,
+                                                releases=releases)[0], 'classic')
+        releases.stage.assert_not_called()
+
     def test_a_failed_install_opens_the_classic_launcher_with_the_reason(self):
         directory, releases = self.request(), self.releases()
         releases.stage.side_effect = OSError('The download stopped.')
@@ -267,11 +294,29 @@ class InsideProton(Folder):
             code = serve(directory, self.top / 'package', self.game, self.workspace, None)
         return code, json.loads((directory / 'status.json').read_bytes()), directory
 
+    def test_proton_hands_prelaunch_install_to_native_and_suppresses_only_next_offer(self):
+        from release_installs import SKIP_RELEASE_ENV
+
+        def before(root, *, host, prelaunch_switch):
+            prelaunch_switch(SimpleNamespace(tag=TAG, server=SERVER))
+            return True
+
+        code, outcome, directory = self.serve(before)
+        self.assertEqual((code, outcome['status']), (0, 'finished'))
+        self.assertEqual(ubuntu_menu.read_switch(directory),
+                         dict(release=TAG, channel=None, reconnect_server=SERVER, before_game=True))
+
+        def after(root, *, host, prelaunch_switch):
+            self.assertEqual(os.environ.get(SKIP_RELEASE_ENV), '1')
+            return True
+
+        self.assertEqual(self.serve(after, release_checked=True)[0], 0)
+
     def test_the_windows_menu_start_runs_with_the_native_profile_and_steams_game(self):
         import startup_paths
         seen = {}
 
-        def open_menu(root, *, host):
+        def open_menu(root, *, host, prelaunch_switch):
             seen.update(root=root, host=host, profile=starter_profile(),
                         options=startup_paths.installation_options(), server=os.environ[RECONNECT_SERVER_ENV])
             return True
@@ -289,7 +334,7 @@ class InsideProton(Folder):
     def test_the_request_and_the_menu_on_screen_are_timed_in_the_launch_log(self):
         lines = self.printed
 
-        def open_menu(_root, *, host):
+        def open_menu(_root, *, host, prelaunch_switch):
             artifact = self.top / 'run'
             (artifact / 'native').mkdir(parents=True)
             (artifact / 'panel-page.txt').write_text('home\n', encoding='ascii')
@@ -311,18 +356,18 @@ class InsideProton(Folder):
     def test_a_time_that_cannot_be_written_never_stops_the_menu(self):
         with (patch('phoenix_retail_start.start_mark', side_effect=OSError('log is full')),
               patch('traceback.print_exc')):
-            code, outcome, _ = self.serve(lambda _root, *, host: True)
+            code, outcome, _ = self.serve(lambda _root, *, host, prelaunch_switch: True)
         self.assertEqual((code, outcome['status']), (0, 'finished'))
 
     def test_a_menu_that_cannot_start_reports_why(self):
-        def broken(_root, *, host):
+        def broken(_root, *, host, prelaunch_switch):
             raise OSError('The retail menu install is incomplete.')
 
         with patch('traceback.print_exc'):
             code, outcome, _ = self.serve(broken)
         self.assertEqual((code, outcome['status']), (1, 'failed'))
         self.assertEqual(outcome['error'], 'The retail menu install is incomplete.')
-        code, outcome, _ = self.serve(lambda _root, *, host: False)
+        code, outcome, _ = self.serve(lambda _root, *, host, prelaunch_switch: False)
         self.assertEqual((code, outcome['error']), (1, ubuntu_menu.NOT_A_MENU_RELEASE))
 
     def test_a_request_withdrawn_before_proton_started_opens_nothing(self):
@@ -388,7 +433,7 @@ class InsideProton(Folder):
         self.assertEqual(menu.reason, ubuntu_menu.CLOSED_BY_STARTER)
 
     def test_the_watch_reason_replaces_the_exit_code_message(self):
-        def open_menu(_root, *, host):
+        def open_menu(_root, *, host, prelaunch_switch):
             host.__self__.reason = ubuntu_menu.NO_MENU
             raise OSError('The retail Phoenix home exited with code 130.')
 
