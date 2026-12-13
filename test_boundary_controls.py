@@ -29,6 +29,25 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(with_mode(override, 0), {'vehicles': 'destroy'})
         self.assertIsNone(with_mode({'mode': 'block'}, 0))
 
+    def test_t2_throw_home_is_selectable_and_round_trips(self):
+        default = {'mode': 'flag_only', 'flag_rule': 'throw_home'}
+        label = default_label('flag_rule', default)
+        self.assertEqual(label, 'Map default (Throw toward home)')
+        self.assertIn('thrown toward home', summary(default))
+        self.assertIsNone(override_from_fields({'flag_rule': label}, default))
+        self.assertEqual(override_from_fields({'flag_rule': 'Throw toward home'}, None),
+                         {'flag_rule': 'throw_home'})
+
+    def test_delayed_return_uses_map_delay_in_standalone_override(self):
+        values = {'flag_rule': 'Return home after a delay',
+                  'flag_return_delay_s': default_label('flag_return_delay_s', T1)}
+        self.assertEqual(override_from_fields(values, T1),
+                         {'flag_rule': 'return_after', 'flag_return_delay_s': 5})
+        values['flag_return_delay_s'] = '9'
+        self.assertEqual(override_from_fields(values, T1)['flag_return_delay_s'], 9)
+        self.assertEqual(override_from_fields({'warn_players': 'Off'}, T1),
+                         {'warn_players': False})
+
     def test_dialog_fields_become_a_validated_override(self):
         texts = {key: default_label(key, T1) for key, *_ in FIELDS}
         self.assertIsNone(override_from_fields(texts, T1))
@@ -80,6 +99,19 @@ class TkTests(unittest.TestCase):
         dialog.submit()
         self.assertIn('between', dialog.error.get())
         dialog.window.destroy()
+
+    def test_throw_home_reopens_and_resets_to_map_rule(self):
+        applied = []
+        dialog = BoundaryDialog(self.root, T1, {'flag_rule': 'throw_home'}, applied.append)
+        field = dialog.fields['flag_rule']
+        self.assertIn('Throw toward home', field['values'])
+        self.assertEqual(field.get(), 'Throw toward home')
+        dialog.submit()
+        self.assertEqual(applied, [{'flag_rule': 'throw_home'}])
+        dialog = BoundaryDialog(self.root, T1, applied[-1], applied.append)
+        dialog.reset()
+        dialog.submit()
+        self.assertIsNone(applied[-1])
 
     def test_launcher_row_sends_mode_and_saves_rule_sets(self):
         from desktop_launcher import Desktop, lobby_rule_snapshot
