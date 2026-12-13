@@ -76,6 +76,52 @@ class MenuGraphicsTests(unittest.TestCase):
             end
         ''')
 
+    def test_render_scale_preserves_custom_values_and_restores_match_on_travel(self):
+        LuaRuntime().execute('''
+            local system, pc, settings = {}, {}, {}
+            local live = {['t.MaxFPS']=30,['r.ScreenPercentage']=66.666,['r.MaxAnisotropy']=16}
+            local scale,limit,saves,writes=0.66666,144,0,0
+            local function report(_) end
+            local function valid(w) return w == settings end
+            local function StaticFindObject() return {GetGameUserSettings=function() return settings end} end
+            function system:GetConsoleVariableFloatValue(key) return live[key] end
+            function system:ExecuteConsoleCommand(_, command)
+                local key, value = command:match("^(%S+) (%S+)$")
+                live[key] = tonumber(value)
+            end
+            function settings:GetFrameRateLimit() return limit end
+            function settings:SetFrameRateLimit(value) limit=value end
+            function settings:ApplyNonResolutionSettings() live['t.MaxFPS']=limit end
+            function settings:SaveSettings() saves=saves+1 end
+        ''' + MENU[MENU.index('local savedGraphics'):MENU.index('local navigation =')]
+            + MENU[MENU.index('local qualityGroups'):MENU.index('local nextGraphicsCheck')] + '''
+            for _,group in ipairs(qualityGroups) do
+                settings["Get"..group.."Quality"]=function() return 2 end
+                settings["Set"..group.."Quality"]=function() end
+            end
+            local base='222222xxxxxx'
+            menu_graphics(pc,true)
+            assert(apply_graphics('read4')==base..'144xxxxx')
+            function settings:GetResolutionScaleNormalized() return scale end
+            function settings:SetResolutionScaleNormalized(value) scale=value;writes=writes+1 end
+            assert(apply_graphics('read4')==base..'14406667')
+            apply_graphics(base..'12006667')
+            assert(limit==120 and scale==0.66666 and writes==0)
+            for _,bad in ipairs({'00001','10001','0x000','xxxxx'}) do
+                assert(not pcall(apply_graphics,base..'120'..bad))
+            end
+            assert(writes==0 and saves==1)
+            function settings:SaveSettings() error('save failed') end
+            assert(not pcall(apply_graphics,base..'06007500'))
+            assert(limit==120 and scale==0.66666)
+            function settings:SaveSettings() saves=saves+1 end
+            apply_graphics(base..'12007500')
+            menu_graphics(pc,true)
+            assert(scale==0.75 and live['r.ScreenPercentage']==100 and saves==2)
+            menu_graphics(pc,false)
+            assert(live['r.ScreenPercentage']==75 and live['t.MaxFPS']==120)
+        ''')
+
     def test_tribes_graphics_read_apply_and_reject_invalid_requests(self):
         lua = LuaRuntime()
         lua.execute("""
