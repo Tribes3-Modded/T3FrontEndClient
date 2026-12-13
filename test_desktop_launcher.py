@@ -172,6 +172,61 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=2)
 
+    def test_fullscreen_start_tracks_send_and_reply_before_host_progress(self):
+        from community_transport import CommunityClient
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {'lobbyStartCancellation': True, 'matchStartEnabled': True}
+        lobby.code, lobby.token, lobby.player_id = 'ABC234', 'private-token', 'one'
+        client = CommunityClient('community.test', 18443, '100.101.0.1', {})
+        lobby.request_match_start = client.request_match_start
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        send, reply = Event(), Event()
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 3
+            while not condition() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertTrue(condition(), app.phase.get())
+
+        try:
+            wait_for(lambda: not app.busy)
+            app.render(lobby.room)
+            with patch('community_transport.PinnedHTTPSConnection') as connection, patch('desktop_launcher.print') as log:
+                conn = connection.return_value
+                conn.request.side_effect = lambda *a, **kw: send.wait(4)
+                response = Mock(status=200)
+                response.getheader.return_value = 'application/json'
+                room = dict(lobby.room, phase='starting', match={'id': 'm', 'status': 'starting',
+                                                                 'progress': 'Checking server files (2s elapsed)'})
+                response.read.return_value = json.dumps({'room': room}).encode()
+                conn.getresponse.side_effect = lambda: reply.wait(4) and response
+                app.start_button.invoke()
+                self.assertIn('Sending start request', app.phase.get())
+                send.set()
+                wait_for(lambda: 'Waiting for server reply' in app.phase.get())
+                app.lobby_start.started_at = time.monotonic() - 7
+                app.poll_lobby_start()
+                self.assertIn('7s elapsed', app.phase.get())
+                app.render(lobby.room)
+                self.assertIn('Waiting for server reply', app.phase.get())
+                reply.set()
+                wait_for(lambda: 'Checking server files (2s elapsed)' in app.phase.get())
+                self.assertEqual(conn.request.call_count, 1)
+                trace = str(log.call_args_list)
+                for stage in ('dispatch', 'sent', 'received'):
+                    self.assertIn('MATCH_START_REQUEST|stage=' + stage, trace)
+                for secret in (lobby.token, lobby.code, app.lobby_start.request_id):
+                    self.assertNotIn(secret, trace)
+        finally:
+            send.set()
+            reply.set()
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_fullscreen_cancel_match_remains_available_until_host_confirms_cleanup(self):
         root = tk.Tk()
         root.withdraw()
@@ -198,10 +253,12 @@ class DesktopTest(unittest.TestCase):
             app.start_button.invoke()
             request_id = app.lobby_start.request_id
             wait_for(lambda: app.room['phase'] == 'starting')
-            lobby.request_match_start.assert_called_once_with(request_id, seat)
+            lobby.request_match_start.assert_called_once()
+            self.assertEqual(lobby.request_match_start.call_args.args, (request_id, seat))
             self.assertEqual(app.leave_button.cget('text'), 'Cancel')
             app.leave_button.invoke()
             wait_for(lambda: 'Cancellation is unconfirmed' in app.status.get())
+            self.assertIn('Select Cancel to clear', app.phase.get())
             self.assertEqual(app.leave_button.cget('state'), 'normal')
             self.assertEqual(lobby.code, seat[0])
             app.leave_button.invoke()
