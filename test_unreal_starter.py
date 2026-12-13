@@ -517,6 +517,74 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class OneWindowOnLaunch(unittest.TestCase):
+    """#462: the pre-launch question, download and failure notice use the Starting window, never a second one."""
+
+    def popup(self, *, showing=True, answer=0):
+        popup = Mock()
+        popup.showing.return_value = showing
+        popup.say.return_value = showing
+        popup.ask.return_value = answer if showing else None
+        return popup
+
+    def test_the_question_is_asked_in_the_starting_window_without_a_message_box(self):
+        import phoenix_retail_start as retail
+        box = Mock()
+        for answer, expected in ((0, True), (1, False)):
+            popup = self.popup(answer=answer)
+            with patch.dict(os.environ):
+                os.environ.pop(retail.NATIVE_ASKS_ENV, None)
+                self.assertIs(retail.confirm_release('test-v1', 'test-v2', popup=popup, message_box=box), expected)
+            popup.ask.assert_called_once_with(
+                'The server uses test-v2. You have test-v1. Update before TRIBES 3 starts?', retail.UPDATE_BUTTONS)
+        box.assert_not_called()
+
+    def test_a_message_box_only_when_no_launch_window_can_ask(self):
+        import phoenix_retail_start as retail
+        box = Mock(return_value=6)
+        with patch.dict(os.environ):
+            os.environ.pop(retail.NATIVE_ASKS_ENV, None)
+            self.assertTrue(retail.confirm_release('test-v1', 'test-v2', popup=self.popup(showing=False),
+                                                   message_box=box))
+        box.assert_called_once()
+
+    def test_linux_leaves_the_question_to_the_native_window(self):
+        import phoenix_retail_start as retail
+        popup, box = self.popup(), Mock()
+        with patch.dict(os.environ, {retail.NATIVE_ASKS_ENV: '1'}):
+            self.assertTrue(retail.confirm_release('test-v1', 'test-v2', popup=popup, message_box=box))
+        popup.ask.assert_not_called()
+        box.assert_not_called()
+
+    def test_the_download_shows_in_the_starting_window_not_a_status_window(self):
+        import phoenix_retail_start as retail
+        popup = self.popup()
+        update = retail.ReleaseUpdateNeeded('test-v2026.12.11.012', 'b' * 64)
+
+        def install(root, tag, progress):
+            progress(0, None)
+            progress(5, 10)
+            return Path('new')
+
+        with (patch('release_installs.switch_release', side_effect=install),
+              patch('release_installs.with_status_window') as window,
+              patch('release_installs.launch_install') as launch):
+            retail.switch_before_game(Path('root'), update, popup=popup)
+        window.assert_not_called()
+        popup.say.assert_any_call('Updating to test-v2026.12.11.012: 5 of 10 files…', done=5, total=10)
+        launch.assert_called_once_with(Path('new'), reconnect_server='b' * 64)
+
+    def test_a_failed_update_is_told_in_the_same_window(self):
+        import phoenix_retail_start as retail
+        popup, slept = self.popup(), []
+        with patch('ctypes.windll', create=True) as windll:
+            retail.update_notice(OSError('offline'), popup=popup, sleep=slept.append)
+        self.assertIn('The update failed. Starting your current release.', popup.say.call_args_list[0].args[0])
+        popup.say.assert_called_with(None)  # back to "Starting Phoenix Rising" for the current release
+        self.assertEqual(slept, [retail.NOTICE_SECONDS])
+        windll.user32.MessageBoxW.assert_not_called()
+
+
 class MenuGameFolder(unittest.TestCase):
     """The menu runs the one kept game that classic matches use, and keeps only the newest run folders
     (64 programs and 110 run folders had built up on one PC, #394)."""

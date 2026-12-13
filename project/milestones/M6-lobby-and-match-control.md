@@ -187,3 +187,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49. Add a fullscreen quality preset that groups supported quality fields, detects custom mixes and preserves separate match limits, scale and toggles until Apply.
 - 2026-12-13: Refs #49. Accept custom match FPS and render scale in fullscreen Tribes Settings with validation before sending edits to the game.
 - 2026-12-13: Refs #462. Offer same-channel server releases before staging the retail home, with a guarded restart on Windows and a native Steam handoff on Linux.
+- 2026-12-13: One window on launch (#462, follow-up to #465): the pre-launch update question, download progress and failure notice show in the Starting window on Windows and in the native Starter window on Linux; message box only as a fallback. dev/aoakeley; unit tests pass; not yet seen on a real older-to-newer Beta start.

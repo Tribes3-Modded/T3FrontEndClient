@@ -146,20 +146,42 @@ class ReleaseUpdateNeeded(Exception):
         self.tag, self.server = tag, server
 
 
-def confirm_release(current, tag):
-    import ctypes
-    return ctypes.windll.user32.MessageBoxW(
-        None, f'The server uses {tag}. You have {current}.\n\n'
-        'Switch to the server release before starting TRIBES 3?',
-        'Phoenix Rising', 0x24) == 6  # MB_YESNO | MB_ICONQUESTION, IDYES
+NATIVE_ASKS_ENV = 'PHOENIX_RELEASE_ASKED_NATIVE'  # Linux: the native Starter asks in its own window
+UPDATE_BUTTONS = ('Update now', 'Not now')
+NOTICE_SECONDS = 4.0
 
 
-def update_notice(error):
-    import ctypes
+def confirm_release(current, tag, *, popup=None, message_box=None):
+    """Ask before switching (#465), in the launch window the player already sees (#462): the Starting window
+    on Windows, the native Starter's window on Linux. A message box only when neither can ask."""
+    if os.environ.get(NATIVE_ASKS_ENV) == '1':
+        return True  # ubuntu_menu.run_native asks in the same window before it installs anything
+    question = f'The server uses {tag}. You have {current}. Update before TRIBES 3 starts?'
+    if popup is None:
+        import starting_popup as popup
+    answer = popup.ask(question, UPDATE_BUTTONS)
+    if answer is not None:
+        return answer == 0
+    if message_box is None:
+        import ctypes
+        message_box = ctypes.windll.user32.MessageBoxW
+    return message_box(None, f'The server uses {tag}. You have {current}.\n\n'
+                       'Switch to the server release before starting TRIBES 3?',
+                       'Phoenix Rising', 0x24) == 6  # MB_YESNO | MB_ICONQUESTION, IDYES
+
+
+def update_notice(error, *, popup=None, sleep=time.sleep):
     print(f'Pre-launch update failed: {error}', flush=True)
+    words = 'The update failed. Starting your current release.'
+    if popup is None:
+        import starting_popup as popup
+    if popup.say(f'{words} {" ".join(str(error).split())[:120]}'):
+        sleep(NOTICE_SECONDS)
+        popup.say(None)
+        return
     try:
-        ctypes.windll.user32.MessageBoxW(None, 'The update failed. Starting your current release.\n'
-                                        + str(error)[:300], 'Phoenix Rising', 0x30)
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, words + '\n' + str(error)[:300], 'Phoenix Rising', 0x30)
     except Exception:
         pass  # The log still has the failure.
 
@@ -183,17 +205,26 @@ def check_release(root, caps, selected):
     raise ReleaseUpdateNeeded(tag, selected[0] if selected else None)
 
 
-def switch_before_game(root, update):
+def switch_before_game(root, update, *, popup=None):
     from release_installs import launch_install, switch_release, with_status_window
 
-    def install(report, _cancelled):
+    if popup is None:
+        import starting_popup as popup
+
+    def install(report, _cancelled, *, counts=None):
         def progress(done, total):
-            report(f'Checking files for {update.tag}…' if total is None else
-                   f'Downloading {update.tag}: {done} of {total} files…')
-        report(f'Preparing {update.tag}…')
+            words = (f'Updating to {update.tag}: checking your files…' if total is None else
+                     f'Updating to {update.tag}: {done} of {total} files…')
+            report(words) if counts is None else counts(words, done, total)
+        report(f'Updating to {update.tag}…')
         return switch_release(root, update.tag, progress=progress)
 
-    folder = with_status_window(install, classic_button=False)
+    if popup.showing():  # one window on launch (#462): the Starting window shows the download
+        folder = install(lambda words: popup.say(words), None,
+                         counts=lambda words, done, total: popup.say(words, done=done, total=total))
+        popup.say(f'Starting {update.tag}…')  # the new release's Starter takes the window over
+    else:
+        folder = with_status_window(install, classic_button=False)
     os.environ[SKIP_RELEASE_ENV] = '1'
     try:
         launch_install(folder, reconnect_server=update.server)

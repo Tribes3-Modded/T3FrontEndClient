@@ -282,27 +282,37 @@ def run_native(root, directory, *, present=with_status_window, releases=None, wa
 
     Returns ('closed', None) when the Starter should exit (and restart if a release was selected), or
     ('classic', reason or None) for the classic launcher."""
-    outcome, detail = present(lambda report, cancelled: follow(directory, report, cancelled))
-    if outcome != 'closed' or detail is None:
-        return outcome, detail
-    name = detail['channel'] or detail['release']
-    early = detail.get('before_game')
-    if early:
-        from release_channel import current, release_channel_of
-        if current(root) != release_channel_of(name):
-            return 'classic', 'The requested update is on another channel.'
-        if wait_for_exit is not None:
-            try:
-                wait_for_exit()
-            except (OSError, ValueError) as error:
-                return 'classic', str(error)
-        os.environ[SKIP_RELEASE_ENV] = '1'
-    try:
-        present(lambda report, _cancelled: apply_switch(root, detail, report, releases=releases),
-                classic_button=False)
-    except Exception as error:  # noqa: BLE001 - a failed download leaves the running release usable
-        return ('retry' if early else 'classic'), f'Could not switch to {name}. {error}'
-    return 'closed', None
+    def work(report, cancelled):
+        # One window from the menu wait to the restart (#462): the question and the download show here too.
+        outcome, detail = follow(directory, report, cancelled)
+        if outcome != 'closed' or detail is None:
+            return outcome, detail
+        name = detail['channel'] or detail['release']
+        early = detail.get('before_game')
+        if early:
+            from code_sets import running_release
+            from release_channel import current, release_channel_of
+            if current(root) != release_channel_of(name):
+                return 'classic', 'The requested update is on another channel.'
+            ask = getattr(report, 'ask', None)
+            running = running_release(root) or {}
+            question = (f'The server uses {name}. You have {running.get("client") or "an older release"}. '
+                        'Update before TRIBES 3 starts?')
+            if ask is not None and ask(question, ('Update now', 'Not now')) not in (None, 0):
+                return 'retry', None  # declined: the current release starts once, with no other window
+            if wait_for_exit is not None:
+                try:
+                    wait_for_exit()
+                except (OSError, ValueError) as error:
+                    return 'classic', str(error)
+            os.environ[SKIP_RELEASE_ENV] = '1'
+        try:
+            apply_switch(root, detail, report, releases=releases)
+        except Exception as error:  # noqa: BLE001 - a failed download leaves the running release usable
+            return ('retry' if early else 'classic'), f'Could not switch to {name}. {error}'
+        return 'closed', None
+
+    return present(work)
 
 
 # --- Proton end (Windows Python inside Steam Proton) --------------------------------------------------------
@@ -423,6 +433,8 @@ def serve_menu(directory, package, game_dir, workspace, request, *, open_menu=No
             from phoenix_unreal_start import close_starter_after_menu as open_menu
         if request.get('release_checked') is True:
             os.environ[SKIP_RELEASE_ENV] = '1'
+        from phoenix_retail_start import NATIVE_ASKS_ENV
+        os.environ[NATIVE_ASKS_ENV] = '1'  # the native Starter asks in its own window, not a Proton box
 
         def prelaunch_switch(update):
             if not (directory / CANCEL_FILE).exists():
@@ -435,6 +447,7 @@ def serve_menu(directory, package, game_dir, workspace, request, *, open_menu=No
         return 1
     finally:
         os.environ.pop(SKIP_RELEASE_ENV, None)
+        os.environ.pop('PHOENIX_RELEASE_ASKED_NATIVE', None)
         startup_paths.installation_options = original
     if not opened:
         menu.report('failed', error=NOT_A_MENU_RELEASE)

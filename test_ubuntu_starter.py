@@ -43,6 +43,18 @@ class UbuntuStartupReleaseTests(unittest.TestCase):
             self.assertEqual(main([], owned_state=Path(temp)), 0)
             self.assertEqual(menu.call_count, 2)
 
+    def test_not_now_starts_the_current_release_without_a_second_window(self):
+        import ubuntu_starter
+        warning = Mock()
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.dict(sys.modules, direct_client=SimpleNamespace(),
+                         tkinter=SimpleNamespace(messagebox=SimpleNamespace(showwarning=warning))),
+              patch('code_sets.running_release', return_value={'channel': 'test'}),
+              patch.object(ubuntu_starter, 'open_menu', side_effect=[('retry', None), ('closed', None)]) as menu):
+            self.assertEqual(main([], owned_state=Path(temp)), 0)
+            self.assertEqual(menu.call_count, 2)
+        warning.assert_not_called()
+
     def test_channel_restart_releases_the_starter_lock_before_exec(self):
         import ubuntu_startup
 

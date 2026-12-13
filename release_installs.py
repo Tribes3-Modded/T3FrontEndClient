@@ -574,13 +574,32 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
     """Run ``work(report, cancelled)`` on a thread behind a small window that shows its latest line.
 
     ``report(None)`` hides the window: the game is on screen. Closing the window or its button asks the
-    work to stop. Without a display the lines go to the console."""
-    state = {'line': '', 'done': False}
+    work to stop. Without a display the lines go to the console.
+
+    ``report.ask(question, buttons)`` puts a question in this same window (#462: one window on launch) and
+    returns the clicked button's index, the last one if the window was closed, or None without a display."""
+    state = {'line': '', 'done': False, 'ask': None}
     stop = threading.Event()
+    window = None
+
+    def report(line):
+        state['line'] = line
+
+    def ask(question, buttons):
+        if window is None:
+            return None
+        asked = {'question': question, 'buttons': list(buttons), 'answer': None, 'event': threading.Event()}
+        state['ask'] = asked
+        while not asked['event'].wait(.1):
+            if stop.is_set() or state['done']:
+                return len(asked['buttons']) - 1
+        return asked['answer']
+
+    report.ask = ask
 
     def run():
         try:
-            state['result'] = work(lambda line: state.__setitem__('line', line), stop.is_set)
+            state['result'] = work(report, stop.is_set)
         except Exception as error:  # noqa: BLE001 - reported by the caller's thread
             state['error'] = error
         finally:
@@ -617,6 +636,26 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
             nonlocal visible
             if state['done']:
                 window.destroy()
+                return
+            asked = state['ask']
+            if asked is not None:
+                state['ask'] = None
+                label.configure(text=asked['question'])
+                row = tk.Frame(window, bg='#0d1927')
+                row.pack(anchor='w', pady=(14, 0))
+
+                def answer(index):
+                    row.destroy()
+                    asked['answer'] = index
+                    asked['event'].set()
+
+                for index, text in enumerate(asked['buttons']):
+                    tk.Button(row, text=text, command=lambda index=index: answer(index)).pack(
+                        side='left', padx=(0, 10))
+                if not visible:
+                    window.deiconify()
+                    visible = True
+                window.after(int(tick * 1000), refresh)
                 return
             line = state['line']
             if line is None and visible:
