@@ -1842,6 +1842,91 @@ class DesktopTest(unittest.TestCase):
         app.name.set('One')
         return app
 
+    def test_fullscreen_play_now_reuses_public_admission_and_team_limits(self):
+        sys.path.insert(0, str(Path(__file__).parent/'experimental/direct-hosting/src'))
+        self.addCleanup(sys.path.pop, 0)
+        from direct_client import PublicCTFPanel
+        lobby = MutatorLobby()
+        lobby.public_only = False
+        app = self.new_mutator_starter(lobby)
+        app.show_panel = Mock()
+        panel = PublicCTFPanel(tk, app, lobby)
+        self.assertIs(panel.play_now.master.master.master, app.server_toolbar)
+        self.assertFalse(any(child.cget('text') == 'Public CTF' for child in app.sidebar.winfo_children()
+                             if isinstance(child, tk.Button)))
+        panel.submit = Mock()
+        panel.render_teams({'joinChoices': {'auto': 'Full'}}, True)
+        panel.play_now.invoke()
+        panel.submit.assert_not_called()
+        panel.render_teams({'joinChoices': {'auto': None}, 'rejoin': True}, True)
+        self.assertEqual(panel.play_now['text'], 'REJOIN')
+        app.game = Mock()
+        panel.play_now.invoke()
+        app.show_panel.assert_called_once_with('public')
+        self.assertEqual(panel.submit.call_args.args[0], 'start')
+        panel.submit.call_args.args[1]()
+        app.game.start_public.assert_called_once_with('One', team='auto')
+        panel.pending.add('start')
+        panel.play_now.invoke()
+        self.assertEqual(panel.submit.call_count, 1)
+        app.game = None
+
+    def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base/'exchange').mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            app.show_settings()
+            window = app.settings_window
+            buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
+                       if isinstance(b, tk.Button)}
+            buttons['Tribes Settings'].invoke()
+            game = window._phoenix_tribes_settings
+            self.assertTrue(game.winfo_manager())
+            request = base/'exchange/graphics-request.txt'
+            self.assertEqual(request.read_text(), game.pending + '|read')
+            (base/'exchange/graphics-reply.txt').write_text(game.pending + '|321123')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual([x.current() for x in game.fields], [3, 2, 1, 1, 2, 3])
+            buttons['Phoenix Settings'].invoke()
+            self.assertFalse(game.winfo_manager())
+            self.assertTrue(window._phoenix_game_settings.master.winfo_manager())
+
+    def test_fullscreen_team_states_keep_selection_and_scroll_when_needed(self):
+        lobby = MutatorLobby(gameClientReady=True)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        room['players'][0]['team'] = 'blue'
+        app.root.geometry('960x650')
+        app.root.deiconify()
+        app.render(room)
+        app.root.update_idletasks()
+        self.assertEqual(app.roster_empty['red'].winfo_manager(), 'place')
+        self.assertFalse(app.roster_empty['blue'].title)
+        self.assertEqual(app.match_fields.columnconfigure(1)['weight'], 0)
+        self.assertEqual(int(app.rosters[None]['height']), 3)
+        self.assertGreater(app.rosters[None].winfo_height(), 50)
+        self.assertGreater(app.rosters['red'].winfo_height(), app.rosters[None].winfo_height())
+        self.assertTrue(app.start_button.winfo_ismapped())
+        self.assertNotEqual(app.start_button['background'], app.stop_button['background'])
+        red = app.rosters['red']
+        bar = next(w for w in red.master.winfo_children() if w.winfo_class() == 'TScrollbar')
+        self.assertFalse(bar.winfo_manager())
+        room['players'].extend(dict(name=f'P{i}', id=str(i), team='red', leader=False) for i in range(20))
+        app.render_rosters(room)
+        app.root.update_idletasks()
+        self.assertFalse(app.roster_empty['red'].winfo_manager())
+        self.assertTrue(bar.winfo_manager())
+        red.selection_set(2)
+        app.render_rosters(room)
+        self.assertEqual(app.selected_player(), '2')
+        del room['players'][1:]
+        app.render_rosters(room)
+        app.root.update_idletasks()
+        self.assertFalse(bar.winfo_manager())
+        self.assertEqual(app.roster_empty['red'].winfo_manager(), 'place')
+
     def test_fullscreen_remembers_applies_and_resets_mutators_after_restart(self):
         lobby = MutatorLobby()
         first = self.new_mutator_starter(lobby)

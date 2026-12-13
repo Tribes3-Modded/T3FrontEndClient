@@ -221,6 +221,7 @@ class PublicVoteFromLobbyTest(unittest.TestCase):
         panel.game = SimpleNamespace(role='public', public_round=('server', 1), public_name='Player',
                                      start_public=lambda name: ('rejoined', name), stop=lambda: None)
         panel.desktop = SimpleNamespace(closing=False, game=panel.game, game_status='playing', current_panel='lobbies',
+                                        entry_open=False, play_entry_mode=None, room=None, lobby_start=None, watch_id=None,
                                         status=SimpleNamespace(get=lambda: ''), schedule_ui=lambda *_: None)
         return panel
 
@@ -244,6 +245,24 @@ class PublicVoteFromLobbyTest(unittest.TestCase):
         self.assertEqual(self.tick(panel, phase='playing', round=2), ['start'])
         self.assertEqual(panel.submitted[0][1](), ('rejoined', 'Player'))
         self.assertIsNone(panel.between)
+
+    def test_play_polls_while_browsing_and_keeps_a_seat_through_a_poll_error(self):
+        panel = self.panel()
+        panel.desktop.game_status = 'idle'
+        panel.desktop.entry_open = True
+        self.assertEqual(self.tick(panel, phase='idle', team=None), ['poll'])
+        panel.desktop.play_entry_mode = 'create'
+        self.assertEqual(self.tick(panel, phase='idle', team=None), [])
+        panel.desktop.game_status = 'playing'
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'
+        self.tick(panel, phase='voting')
+        panel.results.put(('poll', None, 'Timed out'))
+        panel.tick()
+        self.assertEqual(panel.between, ('server', 1))
+        self.assertEqual(panel.ballots[-1], ('voting', True))
+        panel.desktop.room = {'code': 'OTHER'}
+        self.assertNotIn('start', self.tick(panel, phase='playing', round=2))
 
     def test_no_ballot_or_rejoin_once_the_seat_is_gone(self):
         panel = self.panel()

@@ -308,8 +308,12 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     command = [str(game / REL / 'TribesRivals.exe'), f'{map_package}?game=/Script/Engine.GameModeBase',
                '-offline', '-httpproxy=127.0.0.1:1', '-DefaultPlatformService=NULL', '-nosteam', '-noSteamV2', '-noeos',
                '-Port=0', '-MULTIHOME=127.0.0.1', '-NoSplash', '-NoStartupMovies', '-fullscreen', '-d3d11', '-NoVSync',
-               '-ExecCmds=t.MaxFPS 30,r.ScreenPercentage 55' + window_commands(), f'-UserDir={profile}',
+               f'-UserDir={profile}',
                f'-abslog={artifact / "Unreal.log"}']
+    # Limit only the home scene. Match travel reuses this process.
+    window = window_commands().lstrip(',')
+    if window:
+        command.append('-ExecCmds=' + window)
     stopped = Event()
     session = RetailSession(game, profile, exchange, engine_command_line(command[1:]))
     session.stable = kept

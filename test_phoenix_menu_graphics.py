@@ -1,0 +1,120 @@
+"""Run the retail menu's Lua against fake console variables and local actors."""
+from pathlib import Path
+import re
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+
+LUA = Path(__file__).parent / 'lua'
+MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
+
+
+class MenuGraphicsTests(unittest.TestCase):
+    def test_menu_returns_graphics_before_both_travel_paths(self):
+        lua = LuaRuntime()
+        lua.compile(re.sub(r'@@[A-Z_]+@@', '"fixture"', MENU))
+        for target in ('target', 'detail'):
+            before = MENU[:MENU.index('gameplay:OpenLevel(pc, FName(' + target + ')')]
+            self.assertIn('menu_graphics(pc, false)', before.split('menu:RemoveFromParent()')[-1])
+        lua.execute("""
+            local system, menu, pc = {}, {}, {}
+            local values = {["r.ScreenPercentage"]=72.5, ["t.MaxFPS"]=0, ["r.MaxAnisotropy"]=4}
+            local function report(_) end
+            function system:GetConsoleVariableFloatValue(key) return values[key] end
+            function system:ExecuteConsoleCommand(world, command, player)
+                assert(world == pc and player == pc)
+                local key, value = command:match("^(%S+) (%S+)$")
+                values[key] = tonumber(value)
+            end
+        """ + MENU[MENU.index('local savedGraphics'):MENU.index('local navigation =')] + """
+            menu_graphics(pc, true)
+            menu_graphics(pc, true)
+            assert(values["r.ScreenPercentage"] == 100 and values["t.MaxFPS"] == 30)
+            assert(values["r.MaxAnisotropy"] == 16)
+            menu_graphics(pc, false)
+            assert(values["r.ScreenPercentage"] == 72.5 and values["t.MaxFPS"] == 0)
+            assert(values["r.MaxAnisotropy"] == 4 and not next(savedGraphics))
+            values["r.ScreenPercentage"], values["r.MaxAnisotropy"], values["t.MaxFPS"] = 125, nil, 144
+            menu_graphics(pc, true)
+            assert(values["r.ScreenPercentage"] == 125 and values["t.MaxFPS"] == 30)
+            assert(values["r.MaxAnisotropy"] == nil)
+            menu_graphics(pc, false)
+            assert(values["t.MaxFPS"] == 144 and not next(savedGraphics))
+        """)
+
+    def test_tribes_graphics_read_apply_and_reject_invalid_requests(self):
+        lua = LuaRuntime()
+        lua.execute("""
+            local values = {1,2,3,1,2,3}
+            local saves = 0
+            local settings = {}
+            local function valid(w) return w ~= nil end
+            local function StaticFindObject()
+                return {GetGameUserSettings=function() return settings end}
+            end
+            function settings:ApplyNonResolutionSettings() end
+            function settings:SaveSettings() saves=saves+1 end
+        """ + MENU[MENU.index('local qualityGroups'):MENU.index('local nextGraphicsCheck')] + """
+            for i, group in ipairs(qualityGroups) do
+                settings["Get"..group.."Quality"]=function() return values[i] end
+                settings["Set"..group.."Quality"]=function(_, v) values[i]=v end
+            end
+            assert(apply_graphics('read') == '123123' and saves == 0)
+            assert(not pcall(apply_graphics,'991200'))
+            assert(apply_graphics('432104') == '432104' and saves == 1)
+            assert(apply_graphics('read') == '432104')
+            settings.SetShadowQuality = function() error('unsupported') end
+            assert(not pcall(apply_graphics,'111111'))
+            assert(apply_graphics('read') == '432104' and saves == 1)
+        """)
+
+    def test_legacy_public_link_collapses_and_play_is_highlighted(self):
+        LuaRuntime().execute("""
+            local function valid(w) return w ~= nil end
+            local function report(s) error(s) end
+            local menu = {PublicPage={}, PlayPage={}}
+            function menu.PublicPage:SetVisibility(v) self.visibility=v end
+            function menu.PlayPage:SetBackgroundColor(c) self.color=c end
+        """ + MENU[MENU.index('local navigation ='):MENU.index('local function select_page')] + """
+            style_navigation('play')
+            assert(menu.PublicPage.visibility == 1 and menu.PlayPage.color.R > .1)
+            menu.PublicPage=nil
+            style_navigation('settings')
+            assert(menu.PlayPage.color.R < .1)
+        """)
+
+    def test_arena_lighting_is_local_and_optional(self):
+        lua = LuaRuntime()
+        lua.globals().scenes = lua.execute((LUA / 'phoenix_retail_scenes.lua').read_text(encoding='utf-8'))
+        showcase = (LUA / 'phoenix_retail_showcase.lua').read_text(encoding='utf-8')
+        lua.compile(showcase)
+        lua.execute("""
+            local function valid(actor) return actor ~= nil end
+            local lights, removed, reports = {}, 0, 0
+            local function spawn(_, class, location)
+                assert(class == 'PointLight')
+                local light = {location=location}
+                lights[#lights+1] = light
+                function light:SetMobility(value) assert(value == 2) end
+                function light:SetCastShadows(value) assert(value == false) end
+                function light:SetAttenuationRadius(value) assert(value <= 550) end
+                function light:SetLightColor(value) self.tint = value end
+                function light:SetIntensity(value) assert(value) self.power = value end
+                return {LightComponent=light, K2_DestroyActor=function() removed=removed+1 end}
+            end
+        """ + showcase[showcase.index('local function light_lineup'):showcase.index('function Showcase.start')] + """
+            local function report(_) reports=reports+1 end
+            for path, scene in pairs(scenes) do
+                if path:find("Airarena") then
+                    light_lineup({}, scene.positions[2], scene.lights, report)
+                    assert(#lights == 2 and reports == 0)
+                    assert(lights[1].tint.R > lights[1].tint.B and lights[2].tint.B > lights[2].tint.R)
+                    assert(lights[1].power > 0 and lights[2].power > 0)
+                    light_lineup({}, scene.positions[2], {{forward=0,right=0,height=10}}, report)
+                else
+                    assert(not scene.lights)
+                end
+            end
+            assert(removed == 1 and reports == 1)
+        """)

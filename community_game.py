@@ -631,7 +631,7 @@ class CommunityGame:
                         self.failure_reason = self.error = 'Disconnected from the match. Use Join game to reconnect.'
                         self.status = 'stopping'
                     elif self.role == 'public' and self._public_connection_expired(lines, phase):
-                        self.failure_reason = self.error = 'Public CTF could not finish connecting. Use Join Public CTF to try again.'
+                        self.failure_reason = self.error = 'Could not connect to the public lobby. Select Play Now to try again.'
                         self.status = 'stopping'
                     elif self.status == 'starting' and phase == 'playing':
                         self.status = 'playing'

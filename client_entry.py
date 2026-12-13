@@ -771,7 +771,7 @@ def main(argv=None, *, retail_join=None):
     if args.no_weather and (args.public_session or not args.expected_map):
         raise ValueError('The weather override requires a verified private match map.')
     if args.public_session and (args.spectate or args.prepare_only or args.check or not args.expected_map):
-        raise ValueError('Public CTF requires an admitted match and its verified map.')
+        raise ValueError('The public lobby requires an admitted match and its verified map.')
     if args.spectate:
         if (args.prepare_only or args.check or args.expected_map is None or args.expected_content_hash is None
                 or not re.fullmatch('[0-9a-f]{32}', args.match_id or '')

@@ -571,6 +571,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 if self.maps_panel is not None:
                     self.maps_panel.pack_forget()
                 return
+            if name in ('lobbies', 'live') and lobby.public_only:
+                name = 'public'
             panel = {'armor': self.armor_panel, 'public': self.public_panel}.get(name)
             if panel is not None:
                 self.current_panel = name
@@ -932,7 +934,7 @@ def main(args=None, *, owned_state=None, on_ready=None):
                 capabilities = coordinator.capabilities()
                 coordinator.live_matches()
                 print(f'Connected to Phoenix Rising. {len(coordinator.server_maps)} maps; '
-                      f'Public CTF: {capabilities.get("publicCTF") is True}. Proton was not started.')
+                      f'Public lobby: {capabilities.get("publicCTF") is True}. Proton was not started.')
                 return 0
             if not versioned:
                 lobby, selected = direct_client.preferred_regional_lobby(coordinator)
