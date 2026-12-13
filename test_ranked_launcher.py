@@ -38,7 +38,7 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
-                                career_bests=True, career_speed=True, map_label=lambda key: key,
+                                career_bests=True, career_speed=True, career_life=True, map_label=lambda key: key,
                                 career=lambda **data: requests.append(data))
         panel = RankedPugPanel(tk, desktop, lobby)
         panel.submit = lambda kind, work: work()
@@ -48,7 +48,8 @@ class RankedLauncherTests(unittest.TestCase):
         row = dict.fromkeys(view.titles, 1)
         row.update(name='Alice', playerId='k_' + 'f'*32, ranks=dict.fromkeys(view.titles, 12), qualified=True)
         response = dict(players=[row], pool='pubs', sort='overall', more=True, minimumMatches=10)
-        row.update(topSpeedKmh=193.25, speedMatches=12)
+        row.update(topSpeedKmh=193.25, speedMatches=12, lifeMatches=10, avgLifeMs=35000,
+                   lives=2, aliveMs=70000, longestLifeMs=62000)
         prior = len(requests)
         panel.open_stats_view('bests-pubs')
         self.assertEqual(len(requests), prior)
@@ -66,6 +67,13 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertEqual(personal.table.set(item, 'kind'), 'Private')
         self.assertEqual(personal.table.set(item, 'topSpeedKmh'), '193.2')
         self.assertIn('Peak km/h 193.2', personal.records.get())
+        self.assertIn('Longest life 1:02.0', personal.records.get())
+        self.assertEqual(personal.table.set(item, 'avgLifeMs'), '0:35.0')
+        self.assertEqual(personal.table.set(item, 'longestLifeMs'), '1:02.0')
+        self.assertEqual(panel.match_life_times({}), ('—', '—'))
+        for invalid in (0, True, None):
+            with self.assertRaises(ValueError):
+                panel.match_life_times(row | {'lives': invalid})
         for bad in [{'pool': 'ranked'}, {'playerId': 'k_' + '0'*32}, {'recent': [game | {'kind': 'ranked'}]}]:
             panel.render_bests('pubs', bests | bad)
             self.assertIn('Invalid', personal.message.get())
@@ -82,6 +90,10 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertEqual(view.table.set(item, 'name'), 'Alice (you)')
         self.assertEqual(view.table.set(item, 'topSpeedKmh'), '193.2 Rh')
         self.assertEqual(view.table.column('#12', 'id'), 'topSpeedKmh')
+        self.assertEqual(view.table.set(item, 'avgLifeMs'), '0:35.0 Rh')
+        self.assertEqual(view.table.set(item, 'longestLifeMs'), '1:02.0 Rh')
+        panel.load_board('pubs', sort='avgLifeMs')
+        self.assertEqual(requests[-1]['sort'], 'avgLifeMs')
         panel.load_board('pubs', sort='topSpeedKmh')
         self.assertEqual(requests[-1]['sort'], 'topSpeedKmh')
         self.assertTrue(view.table.tag_has('self', item))
@@ -90,10 +102,11 @@ class RankedLauncherTests(unittest.TestCase):
         self.assertEqual(view.table.set(other, 'name'), 'Alice')
         self.assertFalse(view.table.tag_has('self', other))
         for peak, display in [(None, '—'), (0, '0.0 Fe *')]:
-            sample = row | {'topSpeedKmh': peak, 'speedMatches': 1}
+            sample = row | {'topSpeedKmh': peak, 'speedMatches': 1, 'lifeMatches': 1, 'avgLifeMs': peak}
             panel.render_board('pubs', 0, 'overall', response | {'players': [sample]})
             item, = view.table.get_children()
             self.assertEqual(view.table.set(item, 'topSpeedKmh'), display)
+            self.assertEqual(view.table.set(item, 'avgLifeMs'), '—' if peak is None else '0:00.0 Fe *')
         view.next.invoke()
         self.assertEqual(requests[-1]['offset'], 25)
         panel.load_board('pubs', sort='kills')
@@ -192,10 +205,13 @@ class RankedLauncherTests(unittest.TestCase):
     def test_shared_ranked_capability_is_versioned_and_requests_need_no_lobby_token(self):
         client = DirectClient.__new__(DirectClient)
         for version in (True, 2, None, 1):
-            client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version})
+            client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
+                                              'careerLife': version})
+            self.assertEqual(client.career_life, type(version) is int and version == 1)
             self.assertEqual(client.career_speed, type(version) is int and version == 1)
         client.apply_direct_capabilities({'careerStats': 1})
         self.assertFalse(client.career_speed)
+        self.assertFalse(client.career_life)
         self.assertFalse(client.shared_ranked_supported)
         client.apply_direct_capabilities({'careerStats': 1, 'careerRankedStats': True})
         self.assertFalse(client.shared_ranked_supported)
