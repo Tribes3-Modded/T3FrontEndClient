@@ -2018,7 +2018,7 @@ local function flag_marker_placement(env)
 end
 
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
-local function enabled_flag_markers(env)
+local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local markerScale=1.0
     local prefix='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'
@@ -2068,6 +2068,31 @@ local function enabled_flag_markers(env)
             end
         end
         return overlay
+    end
+
+    -- The pinned map helper only hides pickups. Retail uses a second
+    -- canvas for GRAB and DEFEND, independent of the moving flag widgets.
+    if not env.enabled then
+        local hidden={}
+        local function collapse(panel,world,key)
+            if not valid(panel) or not same_object(panel:GetWorld(),world) then return end
+            panel:SetVisibility(1) -- ESlateVisibility::Collapsed
+            if not same_object(hidden[key],panel) then
+                hidden[key]=panel
+                report('FLAG_MARKERS_HIDDEN|scope=floating_flag_overlay_container|widgetsCreated=0|projectionHooks=0|canvas='..key)
+            end
+        end
+        return function(pc,ps,gs)
+            env.scope()
+            if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority()
+                or not pc:IsLocalPlayerController() or not same_object(pc.PlayerState,ps) then return end
+            local world=pc:GetWorld()
+            if not same_object(world,gs:GetWorld()) then return end
+            local overlay=owned_overlay(pc,world)
+            if not overlay then return end
+            collapse(overlay.Flags,world,'Flags')
+            collapse(overlay.FlagStands,world,'FlagStands')
+        end
     end
 
     local function ctf_flags(world,gs)
@@ -2209,8 +2234,7 @@ end
 local shockLanceVisualFailed
 local function update_flag_markers(pc,ps,gs)
  if not markerService then
-  local factory=@@SHOW_FLAG_INDICATORS@@ and enabled_flag_markers or assert(loadfile(@@FLAG_MARKERS@@))()
-  markerService=factory({valid=valid,report=report,signature=signature,scope=scope})
+  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,signature=signature,enabled=@@SHOW_FLAG_INDICATORS@@})
  end
  markerService(pc,ps,gs)
 end
