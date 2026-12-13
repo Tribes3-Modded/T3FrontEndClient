@@ -65,6 +65,18 @@ def _write(path,record):
  with path.open('xb')as output:output.write(raw)
  return hashlib.sha256(raw).hexdigest()
 
+def _prior_bulk(path, emit):
+    """Only the reuse hint is disposable. Never repair a job or ownership receipt here."""
+    try:
+        record = _read_json(path)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        record = None
+    if isinstance(record, dict) and isinstance(record.get('bulk'), dict):
+        return record['bulk']
+    emit(f'Invalid {path.name}. Rechecking the kept game files and rebuilding the cache.')
+    return {}
+
+
 def _copy_private(source,destination):
  """Copy mutable runtime bytes exclusively into a fresh private file."""
  with destination.open('xb')as output,source.open('rb')as stream:shutil.copyfileobj(stream,output,1024*1024)
@@ -615,14 +627,14 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   if additive:
    existing={}
    if os.path.lexists(stable.ready):
-    prior=_read_json(stable.ready).get('bulk',{})
+    prior=_prior_bulk(stable.ready,emit)
     # No earlier descriptor stays valid. The record of unchanged game files does: nothing here rewrites one.
     _replace_file(stable.ready,lambda temp:_write(temp,{'bulk':prior}))
   else:
    stable.check_idle()
    existing=_game_files(game)
    if os.path.lexists(stable.ready):
-    prior=_read_json(stable.ready).get('bulk',{})
+    prior=_prior_bulk(stable.ready,emit)
     stable.ready.unlink()  # Any partial update invalidates every previous descriptor.
   if os.path.lexists(run):
    shutil.rmtree(staged_session(workspace,run,package=root))

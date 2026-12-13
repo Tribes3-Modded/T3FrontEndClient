@@ -57,7 +57,10 @@ def sha(raw):
 def decode_index(raw, *, channel=CHANNEL, verifier=verify, now=None):
     if len(raw) > MAX_INDEX:
         raise ValueError('Update index exceeds its size limit.')
-    envelope = json.loads(raw)
+    try:
+        envelope = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError('Invalid JSON from the Starter update index. No update was installed.') from exc
     if not isinstance(envelope, dict) or envelope.keys() != {'payload', 'signature'}:
         raise ValueError('Invalid signed update envelope.')
     payload = b64decode(envelope['payload'], validate=True)
@@ -119,7 +122,11 @@ def direct_update_authority(root):
         raw = stream.read(16385)
     if len(raw) > 16384:
         raise ValueError('Direct Starter invitation exceeds its size limit.')
-    endpoint = json.loads(raw)
+    try:
+        endpoint = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        name = group.name if group.exists() else saved.name
+        raise ValueError(f'Invalid {name}. Restore the trusted Starter invitation.') from exc
     hostname, port = endpoint['hostname'], endpoint['https_port']
     if (not isinstance(hostname, str) or re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?', hostname) is None
             or type(port) is not int or not 1 <= port <= 65535):
@@ -255,7 +262,10 @@ def prepare(root, state, *, channel=CHANNEL, fetch=None, verifier=verify):
     fetch = fetch or fetcher(channel=channel, root=root)
     inventory = inside(root, INVENTORY)
     original = inventory.read_bytes()
-    manifest = json.loads(original)
+    try:
+        manifest = json.loads(original)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f'Invalid {inventory.name}. Repair the Starter package before updating.') from exc
     linux = channel == LINUX_CHANNEL
     if (('direct_host_contract' in manifest) != (channel in (DIRECT_CHANNEL, LINUX_CHANNEL))
             or linux and manifest.get('linux_starter_update_channel') != LINUX_CHANNEL):
@@ -264,12 +274,23 @@ def prepare(root, state, *, channel=CHANNEL, fetch=None, verifier=verify):
     files_key = 'linux_starter_update_files' if linux else 'starter_update_files'
     revision = manifest.get(revision_key, 0)
     rejected = inside(state, 'rejected.json')
-    rejected_revision = json.loads(rejected.read_bytes()) if rejected.exists() else 0
     index_name = INDEX
     if linux:
         from direct_update_contract import LINUX_INDEX
         index_name = LINUX_INDEX
     index = decode_index(fetch(index_name, MAX_INDEX), channel=channel, verifier=verifier)
+    rejected_revision = 0
+    if rejected.exists():
+        try:
+            rejected_revision = json.loads(rejected.read_bytes())
+            if type(rejected_revision) is not int or rejected_revision < 0:
+                raise ValueError('Invalid revision')
+        except (ValueError, RecursionError):
+            # Only repair this hint after authenticating the index. Never
+            # skip checking the inventory, pending rollback or downloaded bytes.
+            print(f'Invalid {rejected.name}. Rebuilding from the installed revision.')
+            rejected_revision = revision
+            atomic_write(rejected, encoded(revision))
     if index['revision'] <= max(revision, rejected_revision):
         return False
     rows = {row['path']: row for row in manifest['files']}
