@@ -105,16 +105,16 @@ end
 
 
 class RetailFlagOverlayTest(unittest.TestCase):
-    def run_lua(self, case, scale=None):
+    def run_lua(self, case, scale=None, *, enabled=True):
         source = SOURCE.read_text(encoding='utf-8')
-        start = source.index('local function enabled_flag_markers(env)')
+        start = source.index('local function flag_marker_policy(env)')
         end = source.index('local shockLanceVisualFailed', start)
         adapter = source[start:end]
         if scale is not None:
             adapter = adapter.replace('local markerScale=1.0', f'local markerScale={scale}', 1)
         setup = """
 local errors={}
-local observe=enabled_flag_markers({valid=valid,report=function(line)
+local observe=flag_marker_policy({enabled=ENABLED,scope=function()end,valid=valid,report=function(line)
     if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
 end})
 local function tick(now)
@@ -122,7 +122,46 @@ local function tick(now)
     observe(pc,ps,gs)
 end
 """
-        self.assertTrue(LuaRuntime().execute(FIXTURE + adapter + setup + case))
+        self.assertTrue(LuaRuntime().execute(FIXTURE + adapter + setup.replace("ENABLED", str(enabled).lower()) + case))
+
+    def test_disabled_indicators_hide_home_and_moving_flags_only_for_the_local_hud(self):
+        self.run_lua(r'''
+local function canvas(name,w)
+    local item=object(name,w or world)
+    function item:SetVisibility(value) self.visibility=value end
+    return item
+end
+local function hud(foreign)
+    local overlay=f.overlay(foreign)
+    overlay.Flags=canvas('Moving')
+    overlay.FlagStands=canvas('Home')
+    overlay.Minimap=canvas('Radar')
+    return overlay
+end
+local own=hud(false)
+local moving=own.Flags
+own.Flags=nil
+pc.PlayerState=ps
+tick(1)
+assert(own.FlagStands.visibility==1 and not own.Minimap.visibility,'home canvas stayed visible')
+own.Flags=moving
+local other=hud(true)
+tick(1)
+assert(moving.visibility==1 and not other.Flags.visibility and not other.FlagStands.visibility)
+own.Flags=canvas('Stale',otherWorld)
+own.FlagStands=canvas('Replacement')
+tick(1)
+assert(not own.Flags.visibility and own.FlagStands.visibility==1)
+own.FlagStands=nil
+own.Flags=canvas('MovingOnly')
+local duplicate=hud(false)
+tick(1)
+assert(not own.Flags.visibility and not duplicate.Flags.visibility)
+duplicate.invalid=true
+tick(1)
+assert(own.Flags.visibility==1)
+return true
+''', enabled=False)
 
     def test_stock_widgets_keep_native_layout_and_lifetime(self):
         self.run_lua(r'''

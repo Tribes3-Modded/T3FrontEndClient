@@ -39,3 +39,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-11: #416 on dev/t24085. Follow GameState pickup replacements and refresh partial or stale home stand widgets. Retry temporary overlay errors. Lua fixtures reproduce stale references before the fix and pass after it. Native home, carry and drop checks on Drydock and Arx Novena remain open.
 - 2026-12-13: Refs #416. Refresh home stands without waiting for the pickup canvas or a complete pickup pair. Native positioning on Drydock and Arx Novena still needs verification.
 - 2026-12-13: Refs #416. Keep stand and pickup marker retries independent and reset both when the native overlay changes.
+- 2026-12-13: Refs #416. Hide both local home and moving flag canvases when disabled without changing enabled projection or map fingerprints.
