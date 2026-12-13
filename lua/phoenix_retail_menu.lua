@@ -312,7 +312,16 @@ local function frame_limit(settings)
     return string.format("%03d", fps)
 end
 
-local function graphics_values(settings, extended, includeLimit)
+-- UE 5.3 normalizes the profile scale over 0..100 percent. Keep the
+-- original float for rollback and never rewrite it on unrelated edits.
+local function render_scale(settings)
+    assert(settings.SetResolutionScaleNormalized)
+    local scale = settings:GetResolutionScaleNormalized()
+    assert(type(scale) == "number" and scale >= 0 and scale <= 1)
+    return string.format("%05d", math.floor(scale * 10000 + 0.5)), scale
+end
+
+local function graphics_values(settings, extended, includeLimit, includeScale)
     local result = {}
     for i, group in ipairs(qualityGroups) do
         local value = settings["Get" .. group .. "Quality"](settings)
@@ -329,16 +338,23 @@ local function graphics_values(settings, extended, includeLimit)
         local ok, value = pcall(frame_limit, settings)
         result[#result+1] = ok and value or "xxx"
     end
-    return table.concat(result)
+    local rawScale
+    if includeScale then
+        local ok, value, raw = pcall(render_scale, settings)
+        result[#result+1] = ok and value or "xxxxx"
+        rawScale = raw
+    end
+    return table.concat(result), rawScale
 end
 
 local function apply_graphics(payload)
-    local includeLimit = payload == "read3" or #payload == 15
+    local includeScale = payload == "read4" or #payload == 20
+    local includeLimit = includeScale or payload == "read3" or #payload == 15
     local extended = includeLimit or payload == "read2" or #payload == 12
-    local reading = payload == "read" or payload == "read2" or payload == "read3"
+    local reading = payload == "read" or payload == "read2" or payload == "read3" or payload == "read4"
     if not reading then
         if includeLimit then
-            local limit = payload:sub(13)
+            local limit = payload:sub(13,15)
             assert(limit == "xxx" or limit:match("^%d%d%d$"), "Invalid frame limit")
         end
         assert((#payload == 6 or extended) and not payload:sub(1,6):find("[^0-4]")
@@ -348,9 +364,14 @@ local function apply_graphics(payload)
     local defaults = StaticFindObject("/Script/Engine.Default__GameUserSettings")
     local settings = defaults:GetGameUserSettings()
     assert(valid(settings), "Game settings unavailable")
-    local original = graphics_values(settings, extended, includeLimit)
+    local original, rawScale = graphics_values(settings, extended, includeLimit, includeScale)
     if reading or payload == original then return original end
-    local changeLimit = includeLimit and payload:sub(13) ~= original:sub(13)
+    local changeLimit = includeLimit and payload:sub(13,15) ~= original:sub(13,15)
+    local changeScale = includeScale and payload:sub(16) ~= original:sub(16)
+    if changeScale then
+        local scale = tonumber(payload:sub(16))
+        assert(scale and (scale == 0 or (scale >= 5000 and scale <= 10000)), "Invalid render scale")
+    end
     assert(original:gsub("%d","_") == payload:gsub("%d","_"), "Graphics capabilities changed")
     local function set(values)
         for i, group in ipairs(qualityGroups) do
@@ -366,9 +387,12 @@ local function apply_graphics(payload)
                 end
             end
         end
-        if changeLimit then settings:SetFrameRateLimit(tonumber(values:sub(13))) end
+        if changeLimit then settings:SetFrameRateLimit(tonumber(values:sub(13,15))) end
+        if changeScale then
+            settings:SetResolutionScaleNormalized(values == original and rawScale or tonumber(values:sub(16))/10000)
+        end
         settings:ApplyNonResolutionSettings()
-        assert(graphics_values(settings, extended, includeLimit) == values, "Game rejected quality levels")
+        assert(graphics_values(settings, extended, includeLimit, includeScale) == values, "Game rejected quality levels")
     end
     local ok, reason = pcall(function()
         set(payload)
@@ -380,7 +404,8 @@ local function apply_graphics(payload)
     end
     -- Leaving the menu restores this override. Use the newly saved gameplay
     -- limit, even if the previous profile already matched the 30 FPS menu.
-    if changeLimit then savedGraphics["t.MaxFPS"] = tonumber(payload:sub(13)) end
+    if changeLimit then savedGraphics["t.MaxFPS"] = tonumber(payload:sub(13,15)) end
+    if changeScale then savedGraphics["r.ScreenPercentage"] = tonumber(payload:sub(16))/100 end
     return payload
 end
 

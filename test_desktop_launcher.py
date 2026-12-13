@@ -1891,6 +1891,10 @@ class DesktopTest(unittest.TestCase):
             game = window._phoenix_tribes_settings
             self.assertTrue(game.winfo_manager())
             request = base/'exchange/graphics-request.txt'
+            self.assertEqual(request.read_text(), game.pending + '|read4')
+            previous = game.pending
+            (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
+            self.wait_for_mutator_response(app, lambda: game.pending != previous)
             self.assertEqual(request.read_text(), game.pending + '|read3')
             previous = game.pending
             (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
@@ -1937,6 +1941,24 @@ class DesktopTest(unittest.TestCase):
             self.wait_for_mutator_response(app, lambda: game.pending is None)
             self.assertTrue(game.game_fps.instate(['disabled']))
             self.assertEqual(game.game_fps.get(), 'Unavailable')
+            self.assertTrue(game.game_scale.instate(['disabled']))
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x0006006667')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_scale.get(), '66.67%')
+            self.assertEqual(game.game_fps.get(), '60')
+            game.game_scale.set('75%')
+            apply.invoke()
+            expected = game.pending + '|321123432x0006007500'
+            self.assertEqual(request.read_text(), expected)
+            reply.write_text(expected)
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_scale.get(), '75%')
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x00120xxxxx')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertTrue(game.game_scale.instate(['disabled']))
+            self.assertEqual(game.game_fps.get(), '120')
             buttons['Phoenix Settings'].invoke()
             self.assertFalse(game.winfo_manager())
             self.assertTrue(window._phoenix_game_settings.master.winfo_manager())

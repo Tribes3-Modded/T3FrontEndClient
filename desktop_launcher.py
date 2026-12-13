@@ -4393,7 +4393,12 @@ class Desktop:
         fps = panel.game_fps = ttk.Combobox(heading, values=limits, state='disabled', width=12)
         fps.pack(side='right')
         self.label(heading, 'Match FPS limit', 10, True).pack(side='right', padx=8)
-        self.label(panel, 'Applies to your current TRIBES game profile.', 10, color=MUTED).pack(anchor='w')
+        scale_row = tk.Frame(panel, bg=BG)
+        scale_row.pack(fill='x')
+        scales = ('Default', '50%', '60%', '66.67%', '70%', '75%', '80%', '85%', '90%', '95%', '100%')
+        scale = panel.game_scale = ttk.Combobox(scale_row, values=scales, state='disabled', width=12)
+        scale.pack(side='right')
+        self.label(scale_row, 'Match render scale', 10, True).pack(side='right', padx=8)
         grid = tk.Frame(panel, bg=BG)
         grid.pack(fill='x', pady=10)
         grid.columnconfigure((0, 1), weight=1, uniform='graphics')
@@ -4421,22 +4426,32 @@ class Desktop:
         panel.loaded = ''
         apply.configure(state='disabled')
 
-        def request(save, version=3):
+        def request(save, version=4):
             if panel.pending:
                 return
             path = getattr(self.embedded, 'request', None)
             nonce = secrets.token_hex(8)
             payload = 'read' if version == 1 else f'read{version}'
-            pattern = r'[0-4]{6}(?:[0-4x]{4}[01x]{2}(?:[0-9]{3}|xxx)?)?'
+            pattern = r'[0-4]{6}(?:[0-4x]{4}[01x]{2}(?:(?:[0-9]{3}|xxx)(?:0[0-9]{4}|10000|xxxxx)?)?)?'
             if save:
                 payload = ''.join('x' if old == 'x' else str(field.current())
                                   for old, field in zip(panel.loaded, inputs))
-                if len(panel.loaded) == 15:
-                    payload += ('xxx' if panel.loaded.endswith('xxx') else
+                if len(panel.loaded) >= 15:
+                    payload += ('xxx' if panel.loaded[12:15] == 'xxx' else
                                 '000' if fps.get() == 'Unlimited' else fps.get().zfill(3))
+                if len(panel.loaded) == 20:
+                    if panel.loaded[15:] == 'xxxxx':
+                        payload += 'xxxxx'
+                    elif scale.get() == 'Default':
+                        payload += '00000'
+                    elif scale.current() >= 0:
+                        payload += f'{round(float(scale.get()[:-1]) * 100):05d}'
+                    else:
+                        return
                 if not re.fullmatch(pattern, payload) or len(payload) != len(panel.loaded):
                     return
             fps.configure(state='disabled')
+            scale.configure(state='disabled')
             for field in inputs:
                 field.configure(state='disabled')
             apply.configure(state='disabled')
@@ -4480,8 +4495,15 @@ class Desktop:
                     status.set('Could not confirm game graphics. Try Reload from the home screen.')
                     return
                 panel.loaded = values
-                if len(values) == 15 and not values.endswith('xxx'):
-                    limit = str(int(values[12:])) if values[12:] != '000' else 'Unlimited'
+                if len(values) == 20 and values[15:] != 'xxxxx':
+                    value = int(values[15:])
+                    label = f'{value / 100:g}%' if value else 'Default'
+                    scale.configure(values=scales if label in scales else (*scales, label), state='readonly')
+                    scale.set(label)
+                else:
+                    scale.set('Unavailable')
+                if len(values) >= 15 and values[12:15] != 'xxx':
+                    limit = str(int(values[12:15])) if values[12:15] != '000' else 'Unlimited'
                     fps.configure(values=limits if limit in limits else (*limits, limit), state='readonly')
                     fps.set(limit)
                 else:
