@@ -242,7 +242,9 @@ def custom_definitions(value):
 
     A map's identity is its ID and level package. Labels may repeat: a TA "Dangerous Crossing" sits next to the retail
     one, and the Starter tells them apart by game and ID."""
-    if not isinstance(value, dict) or len(value) > MAX_MAPS - len(BY_ID):
+    # BY_ID also contains retired editions and may overlap these definitions.
+    # Bound the input here and the actual published selection in map_ids.
+    if not isinstance(value, dict) or len(value) > MAX_MAPS:
         raise ValueError('Invalid custom map definitions.')
     ids = {name.casefold() for name in BY_ID}
     packages = {item.package.casefold(): name for name, item in BY_ID.items()}
@@ -266,7 +268,7 @@ def custom_definitions(value):
 
 def map_ids(value, definitions=BY_ID):
     """Validate explicit identities without deriving package names from labels."""
-    if (not isinstance(value,(list,tuple)) or not value
+    if (not isinstance(value,(list,tuple)) or not 1 <= len(value) <= MAX_MAPS
             or any(not isinstance(name,str) or name not in definitions for name in value)
             or len(set(value))!=len(value)):
         raise ValueError('Invalid explicit community map identities.')
