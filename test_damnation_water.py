@@ -46,8 +46,9 @@ class DamnationWaterContactTests(unittest.TestCase):
                 id='ReversionWater',liquid_type='river_water',splash_pool_tag='CwSplash',
                 box_min_cm={-100,-100,-100},box_max_cm={100,100,100},surface_z_cm=0,
                 proposed_global_assets={sounds={medium=sound}},
-            },profiles(nil,function()end))
+            },profiles({{format=1,profiles={river_water={range=4000}}}},error,'T2'))
             assert(row.profile.sounds.medium==sound and row.tag=='CwSplash')
+            assert(row.profile.authored_range and row.profile.range==4000)
         ''')
 
     def test_authored_water_uses_stock_audio_when_a_wave_is_missing(self):
@@ -246,6 +247,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
             function FName(value)return value end
             local now,x,z,update=0,-30,150,nil
+            local listener
             local has_pawn=true
             local pawn={GetAddress=function()return 2 end,bInitialized=true,IsA=function()return true end,
                 GetClass=function()
@@ -256,7 +258,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             local player={GetWorld=fromWorld,GetPawn=function()if has_pawn then return pawn end end}
             local gs={GetFullName=function()return 'Class /Game/Maps/Community/Map.Test:PersistentLevel.State' end,
                 GetWorld=fromWorld,PlayerArray={ForEach=function(_,f)f(1,{get=function()return player end})end}}
-            local pc={PlayerCameraManager={GetCameraLocation=function()return {X=x,Y=0,Z=z+80}end}}
+            local pc={PlayerCameraManager={GetCameraLocation=function()return listener or {X=x,Y=0,Z=z+80}end}}
             local events,sounds,effects={},{},{}
             local sound_class,fx_class,character_class={},{},{}
             local statics={GetTimeSeconds=function()return now end}
@@ -357,6 +359,13 @@ class DamnationWaterContactTests(unittest.TestCase):
                 crossing(350,'exit','exit',900,400)
                 crossing(105,'exit',nil,900,490,false)
                 crossing(105,'exit','exit',900,525,false)
+                listener={X=900,Y=6300,Z=100}
+                crossing(1100,'enter')
+                crossing(1100,'exit')
+                listener.Y=10200
+                crossing(2300,'enter','enter.hard')
+                listener.Y=10500
+                crossing(2300,'enter')
                 return
             end
             sample(-30,150);sample(-30,102)
@@ -728,6 +737,35 @@ class DamnationWaterContactTests(unittest.TestCase):
         tick(gs,pc,descriptor)
         assert(#spawned==2 and spawned[2].asset==lava and spawned[1].playing)
         assert(#errors==1 and errors[1]:find('PACK_AMBIENT_SPAWN_ERROR|index=1|',1,true))
+        ''')
+
+    def test_t2_splash_gain_by_armor_and_authored_range(self):
+        source = Path(self.lua.globals().liquid_runtime).read_text(encoding='utf-8')
+        code = source[source.index('local function spatial_audio'):source.index('local function play_stock_splash')]
+        self.lua.execute(code + '''
+            local _,_,_,profiles=assert(loadfile(liquid_runtime))()
+            local sound={{asset='pack',volume=1,pitch=1}}
+            local gameplay,point,volume={},{X=0,Y=0,Z=0}
+            function gameplay:SpawnSoundAtLocation(_,_,_,_,gain) volume=gain;return {} end
+            local pc={PlayerCameraManager={GetCameraLocation=function()return {X=0,Y=point.distance,Z=0} end}}
+            local play=spatial_audio(function(x)return x~=nil end,error,function(x)return x end)
+            local function check(profile,armor,tier,inner,outer,t2)
+                for _,v in ipairs({{inner,1},{(inner+outer)/2,.5},{outer,0}}) do
+                    point.distance,volume=v[1],0
+                    play(gameplay,{},pc,profile,tier,point,{},nil,armor,sound,false,t2~=false)
+                    assert(math.abs(volume-profile.gain[tier]*v[2])<.000001,armor..tier..v[1])
+                end
+            end
+            local p=profiles(nil,error,'T2').river_water
+            for _,armor in ipairs({'light','medium','heavy'}) do
+                for _,tier in ipairs({'easy','medium','hard','exit'}) do
+                    if armor=='light' and tier=='hard' then check(p,armor,tier,2100,10500)
+                    else check(p,armor,tier,1050,6300) end
+                end
+            end
+            check(p,'light','hard',p.inner,p.range,false)
+            local pack={format=1,profiles={river_water={inner=300,range=4000}}}
+            check(profiles({pack},error,'T2').river_water,'light','hard',300,4000)
         ''')
 
     def test_splash_pack_assets_take_precedence_with_legacy_fallback(self):

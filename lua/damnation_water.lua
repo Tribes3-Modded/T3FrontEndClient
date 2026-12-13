@@ -212,6 +212,7 @@ local function merge_profile(base, patch)
             error('liquid_profile_field_unknown:'..tostring(key))
         end
     end
+    if patch.inner or patch.range or patch.attenuation then result.authored_range=true end
     assert(result.minimum<=result.medium and result.medium<=result.hard and result.inner<result.range,
            'liquid_profile_threshold_order')
     return result
@@ -275,7 +276,10 @@ local function authored_surface(item,profiles)
     local local_sounds
     if type(item.proposed_global_assets)=='table' and item.proposed_global_assets.sounds~=nil then
         local_sounds=merge_profile(defaults,{sounds=item.proposed_global_assets.sounds}).sounds
-        profile=merge_profile(merge_profile(defaults,{sounds=local_sounds}),profile)
+        profile=merge_profile(profile,{})
+        local shared_sounds=profile.sounds
+        profile.sounds=local_sounds
+        profile=merge_profile(profile,{sounds=shared_sounds})
     end
     if item.overrides~=nil then profile=merge_profile(profile,item.overrides) end
     local water=item.liquid_type=='stagnant_water' or item.liquid_type=='river_water'
@@ -367,13 +371,20 @@ local function asset_loader(valid,report,load_asset)
 end
 
 local function spatial_audio(valid,report,load)
-    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates,pack_only)
+    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates,pack_only,t2_water)
         local camera=valid(pc) and pc.PlayerCameraManager
         if not valid(camera) then return end
         local listener=camera:GetCameraLocation()
         local dx,dy,dz=listener.X-location.X,listener.Y-location.Y,listener.Z-location.Z
         local distance=math.sqrt(dx*dx+dy*dy+dz*dz)
-        if distance>=profile.range then return end
+        local inner,outer=profile.inner,profile.range
+        if t2_water and not profile.authored_range then
+            -- T2 AudioClose3d, except light hard entry uses AudioDefault3d.
+            -- Convert metres at the same 1.05 scale as player movement.
+            if tier=='hard' and armor=='light' then inner,outer=2100,10500
+            else inner,outer=1050,6300 end
+        end
+        if distance>=outer then return end
         local sound,spec
         for _,candidate in ipairs(candidates or {}) do
             sound=load(candidate.asset,'/Script/Engine.SoundBase')
@@ -387,7 +398,7 @@ local function spatial_audio(valid,report,load)
         local attenuation=(spec and load(spec.attenuation,'/Script/Engine.SoundAttenuation'))
             or load(profile.attenuation,'/Script/Engine.SoundAttenuation')
         local concurrency=load(profile.concurrency,'/Script/Engine.SoundConcurrency')
-        local range_gain=attenuation and 1 or math.min(1,(profile.range-distance)/(profile.range-profile.inner))
+        local range_gain=attenuation and 1 or math.min(1,(outer-distance)/(outer-inner))
         local gain,base_pitch=profile.gain[tier],1
         local volume_jitter,pitch_jitter=profile.volume_jitter,profile.pitch_jitter
         if spec then
@@ -831,7 +842,7 @@ local function factory(env)
                     -- A verified Ascend environment pack can leave water splashes intentionally silent.
                     local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
                     sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
-                                             fallback_sound,armor,candidates,pack_only)
+                                             fallback_sound,armor,candidates,pack_only,t2 and kind=='water')
                 end
                 if not event.visual then return end
                 local size=math.min(1.55,0.66+speed/4600)
