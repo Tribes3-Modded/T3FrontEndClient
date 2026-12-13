@@ -1929,6 +1929,94 @@ local ctfFlagHud=(function()
     return runtime
 end)()
 
+-- #416: lift a loose flag's icon clear of the flag. The retail widget aims at the
+-- flag actor's pivot, so at close range the icon covers the flag it marks. This
+-- runs right after each native ValRHUIGameOverlay:UpdatePosition write, before the
+-- frame is drawn, and moves the slot by the screen distance from that target to a
+-- point above the top of the flag's visible mesh, plus half the icon's drawn height,
+-- so its bottom edge sits on that point. Both points use the same projection, so
+-- the native placement, edge clamp and marker size stay as they are. A carried flag
+-- keeps the native carrier target; an off-screen target keeps the native clamp.
+local function flag_marker_placement(env)
+    local valid=env.valid
+    local margin=8 -- UI units between the flag top and the icon's bottom edge
+    local classes={
+        ['WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C']=true,
+        ['WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagBase.UI_Game_Overlay_FlagBase_C']=true,
+    }
+    env.signature('/Script/Engine.KismetSystemLibrary:GetComponentBounds',{{'Component','ObjectProperty',0},
+        {'Origin','StructProperty',8},{'BoxExtent','StructProperty',32},{'SphereRadius','FloatProperty',56}})
+    local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
+    local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+    assert(valid(layout) and valid(system),'flag_marker_placement_libraries_required')
+    local flagClass=StaticFindObject('/Script/Topaz.TopPickup_Flag')
+    local standClass=StaticFindObject('/Script/Topaz.TopFlagStand')
+    assert(valid(flagClass) and valid(standClass),'flag_marker_placement_native_classes_required')
+
+    local function read(object,key)
+        local ok,value=pcall(function() return object[key] end)
+        if ok then return value end
+    end
+    -- The flag whose visible mesh the icon must clear, while it is not carried.
+    local function loose_flag(widget,actor,target)
+        local flag
+        if valid(actor) and actor:IsA(flagClass) then flag=actor
+        elseif valid(actor) and actor:IsA(standClass) then flag=read(widget,'CachedFlag')
+        else flag=read(widget,'CachedActor') end
+        if not valid(flag) or not flag:IsA(flagClass) or valid(read(flag,'r_HeldBy')) then return end
+        local at=flag:K2_GetActorLocation()
+        -- A stand widget whose flag is away keeps the stand as its target.
+        if (at.X-target.X)^2+(at.Y-target.Y)^2>400^2 then return end
+        return flag
+    end
+    local function flag_top(flag,target)
+        local mesh=read(flag,'Mesh')
+        if not valid(mesh) then return end
+        local origin,extent={},{}
+        system:GetComponentBounds(mesh,origin,extent,{})
+        origin,extent=origin.Origin or origin,extent.BoxExtent or extent
+        if type(origin.Z)~='number' or type(extent.Z)~='number' or extent.Z<=0 then return end
+        return {X=target.X,Y=target.Y,Z=math.max(target.Z,origin.Z+extent.Z)}
+    end
+    local function on_screen(pc,point,dpi,width,height)
+        local out={}
+        if not pc:ProjectWorldLocationToScreen(point,out,true) then return end
+        local screen=out.ScreenLocation or out
+        if type(screen.X)~='number' or type(screen.Y)~='number' then return end
+        local x,y=screen.X/dpi,screen.Y/dpi
+        if x>=0 and x<=width and y>=0 and y<=height then return {X=x,Y=y} end
+    end
+
+    return function(widget,actor,vector,markerScale)
+        if not valid(widget) or not classes[widget:GetClass():GetFullName()] then return end
+        local pc=widget:GetOwningPlayer()
+        local slot=widget.Slot
+        if not valid(pc) or not pc:IsLocalPlayerController() or not valid(slot) then return end
+        local target=vector
+        if valid(actor) then target=actor:K2_GetActorLocation() end
+        if type(target)~='table' or type(target.X)~='number' then return end
+        local flag=loose_flag(widget,actor,target)
+        local top=flag and flag_top(flag,target)
+        if not top then return end
+        local viewport=layout:GetViewportSize(pc)
+        local dpi=layout:GetViewportScale(pc)
+        if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return end
+        local width,height=viewport.X/dpi,viewport.Y/dpi
+        local from=on_screen(pc,target,dpi,width,height)
+        local to=on_screen(pc,top,dpi,width,height)
+        if not from or not to then return end
+        local content=read(widget,'Content')
+        local size=(valid(content) and content or widget):GetDesiredSize()
+        if type(size.Y)~='number' then return end
+        local position=slot:GetPosition()
+        -- The native write centres the icon on its target; marker size scales it
+        -- about that centre, so half its drawn height is size*scale/2.
+        slot:SetPosition({X=position.X+to.X-from.X,
+            Y=position.Y+to.Y-from.Y-margin-size.Y*(markerScale or 1)/2})
+        return true
+    end
+end
+
 -- Use the retail Blueprint to own objective updates and the flag stand handoff.
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
@@ -1952,7 +2040,16 @@ local function flag_marker_policy(env)
             if is_widget(widget,class) then
                 local id=widget:GetAddress()
                 if not same_object(widget,state.scaled[id]) then
-                    widget:SetRenderScale({X=markerScale,Y=markerScale})
+                    -- #416: the native widget is placed by its own slot and render
+                    -- offsets. Scaling the whole widget also scaled those offsets
+                    -- toward the canvas corner, so any size below 100% pulled the icon
+                    -- off its flag. Scale only the icon group, about its own centre;
+                    -- a widget without one keeps full size rather than move.
+                    local content=widget.Content
+                    if valid(content) then
+                        content:SetRenderTransformPivot({X=0.5,Y=0.5})
+                        content:SetRenderScale({X=markerScale,Y=markerScale})
+                    end
                 end
                 nextScaled[id]=widget
             end
@@ -2108,7 +2205,28 @@ local function flag_marker_policy(env)
     end
 
     local overlayState={name='overlay'}
+    local placementState={name='placement'}
+    local place
+    local function install_placement()
+        place=flag_marker_placement(env)
+        local register=env.register or RegisterHook
+        local root='/Script/ValhallaUI.ValRHUIGameOverlay:'
+        register(root..'UpdatePosition',function() end,function(context,_,objective)
+            guarded(placementState,function()
+                env.scope();place(context:get(),objective:get(),nil,markerScale)
+            end)
+        end)
+        register(root..'UpdatePosition_Vector',function() end,function(context,_,location)
+            guarded(placementState,function()
+                env.scope()
+                local v=location:get()
+                place(context:get(),nil,{X=v.X,Y=v.Y,Z=v.Z},markerScale)
+            end)
+        end)
+        report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position')
+    end
     return function(pc,ps,gs)
+        if not place then guarded(placementState,install_placement) end
         guarded(overlayState,refresh,pc,ps,gs)
     end
 end
@@ -2116,7 +2234,7 @@ end
 local shockLanceVisualFailed
 local function update_flag_markers(pc,ps,gs)
  if not markerService then
-  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,enabled=@@SHOW_FLAG_INDICATORS@@})
+  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,signature=signature,enabled=@@SHOW_FLAG_INDICATORS@@})
  end
  markerService(pc,ps,gs)
 end
