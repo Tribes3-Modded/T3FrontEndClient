@@ -299,18 +299,25 @@ class MapMusicTests(unittest.TestCase):
                 else:
                     self.assertIsNone(result.music_candidates)
 
-    def test_first_t2_env_pack_exposes_its_underwater_loops(self):
+    def test_first_t2_env_pack_exposes_verified_loops_and_footsteps(self):
         from client_entry import verified_sound_packs
 
         root = '/Game/Community/SoundPacks/T2/ENV/Armor/'
         existing = {'liquid.water.enter.medium': {'asset': root + 'SW_water'}}
-        for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+        cases = [('armor.jet.underwater', 'thrust_uw', True), ('armor.underwater.bubbles', 'bubbletrail2', True)]
+        for foot in ('lf', 'rf'):
+            for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
+                for depth in ('water', 'uw'):
+                    cases.append((f'armor.footstep.{weight}.{depth}.{foot}', f'{prefix}_{foot.upper()}_{depth}', False))
+            cases.append((f'armor.footstep.light.wade.{foot}', f'light_{foot.upper()}_wade', False))
+        for event, source, looping in cases:
             asset = root + f'SW_{source}'
-            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': True}}
+            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': looping}}
             for name, waves, explicit, expected in (
                 ('published', [wave], {}, f'{asset}.SW_{source}'),
                 ('missing', [], {}, None),
-                ('not_looped', [{**wave, 'properties': {'looping': False}}], {}, None),
+                ('wrong_loop', [{**wave, 'properties': {'looping': not looping}}], {}, None),
+                ('wrong_path', [{**wave, 'object_path': 'other.wav'}], {}, None),
                 ('bound', [wave], {event: {'asset': root + 'SW_new'}}, root + 'SW_new.SW_new'),
             ):
                 with self.subTest(event=event, name=name):

@@ -525,6 +525,55 @@ local function pack_ambience(env,load)
     end, clear
 end
 
+-- The pack has paired waves but no client foot-contact notifications.
+-- Carry stride distance only across consecutive grounded samples in the same water.
+local function water_steps(resolve,valid)
+    local cues={}
+    for _,weight in ipairs({'light','medium','heavy'}) do
+        for _,depth in ipairs({'water','wade','uw'}) do
+            if depth~='wade' or weight=='light' then
+                local key='armor.footstep.'..weight..'.'..depth..'.'
+                local left,right=resolve(key..'lf'),resolve(key..'rf')
+                if left and right then cues[weight..depth]={left,right} end
+            end
+        end
+    end
+    if not next(cues) then return end
+    local close={range=6300,inner=1050,gain={step=1}}
+    local closest={range=3150,inner=525,gain={step=1}}
+    return function(pawn,surfaces,sample,old,height,dt,now,weight_for)
+        local water
+        for _,s in ipairs(surfaces) do
+            if s.water and s.zmin and sample.Z+height>=s.zmin and sample.Z<s.z
+                and sample.X>=s.xmin and sample.X<=s.xmax and sample.Y>=s.ymin and sample.Y<=s.ymax then
+                water=s
+                break
+            end
+        end
+        if not water or pawn:GetHealth()<=0 then return end
+        local movement=pawn.CharacterMovement
+        if not valid(movement) or movement:IsMovingOnGround()~=true or movement.bIsJetpackActive
+            or movement:IsSkiing() then return end
+        sample.water=water
+        if not old or old.water~=water or dt<=0 or dt>=.23 then return end
+        local distance=math.sqrt((sample.X-old.X)^2+(sample.Y-old.Y)^2)
+        if distance<10*dt or distance>2000*dt+15 or math.abs(sample.Z-old.Z)>height then return end
+        sample.stride=(old.stride or 0)+distance
+        sample.foot=old.foot or 1
+        sample.due=old.due
+        if sample.stride<100 or now<(sample.due or 0) then return end
+        sample.stride=sample.stride%100
+        sample.due=now+.18
+        local foot=sample.foot
+        sample.foot=3-foot
+        local armor=weight_for(pawn)
+        local depth=water.z-sample.Z
+        local kind=depth>2*height and 'uw' or armor=='light' and depth>=height and 'wade' or 'water'
+        local pair=cues[armor..kind]
+        if pair then return pair[foot],kind=='uw' and closest or close end
+    end
+end
+
 local function underwater_loops(env,load,jet,bubbles)
     local valid=env.valid
     local stop_distance,inner_distance=5250,1050 -- T2 CloseLooping3d, scaled by 1.05.
@@ -714,8 +763,16 @@ local function factory(env)
             local unresolved_armor={}
             local t2=descriptor and descriptor.sound_set=='T2'
             local detected_water=t2 and merge_profile(stock_water,t2_timing) or stock_water
-            local update_underwater
+            local function weight_for(pawn)
+                local named,class_name=pcall(function()
+                    local class=pawn:GetClass()
+                    return valid(class) and class:GetFName():ToString() or nil
+                end)
+                return armor_weight(named and class_name or nil,rules,report,unresolved_armor)
+            end
+            local update_underwater,steps
             if not stock and t2 and descriptor.resolve_sound then
+                steps=water_steps(descriptor.resolve_sound,valid)
                 local jet=descriptor.resolve_sound('armor.jet.underwater')
                 local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
                 if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
@@ -821,6 +878,20 @@ local function factory(env)
                             end
                             observed[key] = sample
                             local old = previous[key]
+                            if steps then
+                                local ok,why=pcall(function()
+                                    if game_state:HasMatchEnded() then return end
+                                    local cues,profile=steps(pawn,surfaces,sample,old,half_height,dt,now,weight_for)
+                                    if cues then
+                                        play_audio(gameplay,game_state,current_pc,profile,'step',
+                                            {X=sample.X,Y=sample.Y,Z=sample.Z},rotation,nil,nil,cues,true)
+                                    end
+                                end)
+                                if not ok then
+                                    report('LIQUID_STEP_ERROR|'..tostring(why))
+                                    steps=nil
+                                end
+                            end
                             sample.next_splash=old and old.next_splash
                             sample.next_exit_sound=old and old.next_exit_sound
                             local splash_ready=now>=(sample.next_splash or 0)
@@ -851,11 +922,7 @@ local function factory(env)
                                     end
                                     if event then
                                         local surface=event.surface
-                                        local named,class_name=pcall(function()
-                                            local class=pawn:GetClass()
-                                            return valid(class) and class:GetFName():ToString() or nil
-                                        end)
-                                        local armor=armor_weight(named and class_name or nil,rules,report,unresolved_armor)
+                                        local armor=weight_for(pawn)
                                         if surface.profile then
                                             if not surface.failed then
                                                 local ok,why=pcall(splash,event,armor,now,travel_speed)
