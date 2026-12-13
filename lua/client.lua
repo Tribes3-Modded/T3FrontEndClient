@@ -1335,7 +1335,14 @@ local function refresh_ctf_score_bar(pc,ps,gs)
     end)
     if not read or malformed or scores[1]==nil or scores[2]==nil then scores={} end
     local friendly,enemy=scores[team],scores[3-team]
-    if friendly~=nil then
+    -- Arena keeps respawn pools in the native scores for the live HUD.
+    -- Tab needs round wins, carried in the goal until native results take over.
+    local boardFriendly,boardEnemy=friendly,enemy
+    local rounds,one,two,round=read_rounds_goal(gs.r_ScoreToWin)
+    if rounds and round>0 then
+        boardFriendly,boardEnemy=team==1 and one or two,team==1 and two or one
+    end
+    if boardFriendly~=nil then
         local function sync_score(board,score,label,fill)
             if valid(label) and tonumber(label:GetText():ToString())~=score then
                 board:UpdateScore(score,label,fill)
@@ -1346,10 +1353,10 @@ local function refresh_ctf_score_bar(pc,ps,gs)
         for _,board in ipairs(scoreboards) do
             if valid(board) then
                 reconcile_score_bar('scoreboard_friendly',function()
-                    sync_score(board,friendly,board.ScoreText_Friendly,board.FriendlyScoreFill)
+                    sync_score(board,boardFriendly,board.ScoreText_Friendly,board.FriendlyScoreFill)
                 end)
                 reconcile_score_bar('scoreboard_enemy',function()
-                    sync_score(board,enemy,board.ScoreText_Enemy,board.EnemyScoreFill)
+                    sync_score(board,boardEnemy,board.ScoreText_Enemy,board.EnemyScoreFill)
                 end)
             end
         end
