@@ -83,6 +83,25 @@ class CommunityHostTargetTests(unittest.TestCase):
             directory.side_effect = CommunityError('Directory failed')
             self.assertEqual(preferred_regional_lobby(coordinator), (coordinator, None))
 
+    def test_direct_join_is_visible_without_becoming_a_directory_target(self):
+        picker = RegionalServerPicker.__new__(RegionalServerPicker)
+        picker.coordinator = self.client
+        picker.menu = MagicMock()
+        picker.menu.current.return_value = -1
+        picker.choices = []
+        picker.rejected_hosts = set()
+        picker.desktop = Mock(lobby=self.client)
+        picker.selected = ('unlisted:dev.example.org:8443', 'Unlisted · dev.example.org:8443')
+        with patch('direct_client.ROOT') as root:
+            (root / 'RELEASE.json').is_file.return_value = True
+            picker.render({})
+        self.assertEqual(picker.directory_rows, {})
+        self.assertEqual(picker.choices, [(*picker.selected, None)])
+        picker.desktop.set_live_server.assert_called_with(picker.selected[1])
+        picker.desktop.set_server_selection_status.assert_called_with('')
+        picker.open_lobby_channel = 'test'
+        self.assertEqual(picker.open_lobby_endpoints(), {})
+
     def test_versioned_picker_lists_the_connected_server_once(self):
         picker = RegionalServerPicker.__new__(RegionalServerPicker)
         picker.coordinator = self.client
@@ -235,7 +254,7 @@ class CommunityHostTargetTests(unittest.TestCase):
                 picker.desktop = SimpleNamespace(closing=False, access_messages=Mock())
                 rows = {'legacy': ('Legacy', 'US East', self.client.connection, True)}
                 with patch('code_sets.running_release', return_value=release), \
-                        patch('group_connect.load_group', side_effect=OSError('Server list offline')), \
+                        patch('group_connect.list_directory', side_effect=OSError('Server list offline')), \
                         patch('direct_client.regional_servers', return_value=rows) as directory, \
                         patch('direct_client.threading.Thread') as worker:
                     picker.refresh()
@@ -251,10 +270,10 @@ class CommunityHostTargetTests(unittest.TestCase):
                 self.assertFalse(picker.loading)
 
     def test_a_successful_empty_directory_refresh_clears_the_picker(self):
-        picker = Mock(loading=False)
+        picker = Mock(loading=False, refresh_requested=False)
         picker.desktop.closing = False
         with (patch('code_sets.running_release', return_value={'channel': 'test'}),
-              patch('group_connect.load_group', return_value=[]),
+              patch('group_connect.list_directory', return_value=([], '')),
               patch('direct_client.threading.Thread') as worker):
             RegionalServerPicker.refresh(picker)
             worker.call_args.kwargs['target']()
