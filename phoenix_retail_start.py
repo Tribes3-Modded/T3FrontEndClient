@@ -319,9 +319,18 @@ def _store_map(root, workspace, map_id):
         with following('Downloading the menu map', lambda: getattr(sync, 'progress', None)):
             revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
         start_mark('menu-map-ready')
-        # verified_file_cache.py is a shared host-client contract, so this step shows no count (#493).
+        # Limit popup writes and Linux status reports even on a warm cache.
+        last_report = None
+
+        def verified(done, total):
+            nonlocal last_report
+            now = time.monotonic()
+            if last_report is None or done == total or now - last_report >= .25:
+                tell('Verifying your Starter files', done, total)
+                last_report = now
+
         tell('Verifying your Starter files…')
-        package = verify_package(root, skip_cooked=True)
+        package = verify_package(root, skip_cooked=True, progress=verified)
         start_mark('starter-files-verified')
         tell('Loading the map list…')
         overlay, catalog, definitions, objectives = load_overlay(workspace, revision, package)

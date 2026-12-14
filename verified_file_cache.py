@@ -176,7 +176,7 @@ def metrics():
     return _PROCESS_CACHE.snapshot()
 
 
-def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False):
+def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False, progress=None):
     """Verify every current manifest member; reuse only this process's hashes.
 
     Callers' content census/ownership checks remain separate. Manifest bytes are
@@ -196,6 +196,16 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False)
     limit = MAX_MERGED_HOST_FILES if merge_manifest is not None else MAX_PACKAGE_FILES
     if not isinstance(items, list) or not 1 <= len(items) <= limit:
         raise ValueError('Invalid package inventory.')
+    # Count only members checked here. The loop still validates every row,
+    # including the metadata for map assets verified separately at staging.
+    if progress is not None:
+        total = len(items)
+        if skip_cooked:
+            total -= sum(1 for row in items if isinstance(row, dict)
+                         and isinstance(row.get('path'), str) and row['path'].startswith('content/'))
+        done = 0
+        if total:
+            progress(0, total)
     seen = set()
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get('path'), str):
@@ -218,10 +228,16 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False)
             raise ValueError('Missing, escaped or changed package file: ' + name)
         if digest(path, force=force) != expected:
             raise ValueError('Package file failed verification: ' + name)
+        if progress is not None:
+            done += 1
+            if done < total:
+                progress(done, total)
     with manifest_path.open('rb') as stream:
         current_raw = stream.read(MAX_PACKAGE_MANIFEST_BYTES + 1)
     if identity(manifest_path) != before or current_raw != raw:
         raise ValueError('Package manifest changed while verifying members.')
     if merge_manifest is not None and merge_manifest(root, json.loads(raw)) != result:
         raise ValueError('Map inventory changed while verifying members.')
+    if progress is not None and total:
+        progress(done, total)
     return result

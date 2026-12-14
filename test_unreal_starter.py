@@ -765,7 +765,11 @@ class MenuGameFolder(unittest.TestCase):
             time.sleep(.6)  # the step follows the download's count while it runs
             return 'e' * 64
 
-        def verify(_root, *, skip_cooked):
+        def verify(_root, *, skip_cooked, progress):
+            self.assertTrue(skip_cooked)
+            with patch.object(phoenix_retail_start.time, 'monotonic', side_effect=[0, .01, .3, .31]):
+                for done in range(4):
+                    progress(done, 3)
             return {}
 
         sync.revision_for.side_effect = download
@@ -783,7 +787,10 @@ class MenuGameFolder(unittest.TestCase):
             phoenix_retail_start._store_map(self.root, self.workspace, 'home')
         self.assertEqual(told, ['Connecting to the community server…', 'Checking for updates…',
                                 'Checking the menu map…', 'Downloading the menu map: 3 of 7',
-                                'Verifying your Starter files…', 'Loading the map list…'])
+                                'Verifying your Starter files…', 'Verifying your Starter files: 0 of 3',
+                                'Verifying your Starter files: 2 of 3', 'Verifying your Starter files: 3 of 3',
+                                'Loading the map list…'])
+        self.assertEqual(bars[-4:-1], [(0, 3), (2, 3), (3, 3)])
         self.assertIn((3, 7), bars)  # a real count gives the window a real bar
         self.assertEqual(bars[0], (None, None))  # a server call keeps the moving bar
         stages = [line.split('|')[1] for line in self.lines if line.startswith('START_TIME|')]
