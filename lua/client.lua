@@ -2188,6 +2188,43 @@ local function flag_marker_policy(env)
         end
     end
 
+    -- #416: the retail moving-flag widget switches between home, carried and dropped only
+    -- when OnFlagHeldChanged is called, and in our matches nothing calls it on a drop.
+    -- The replicated holder can still name the thrower after the flag detaches, so the
+    -- widget stays in its last carried state and draws nothing (no icon on a dropped flag
+    -- since dbaa3de, Dec 4). Refresh it from the same corrected holder state the minimap
+    -- uses, only when the widget's cached state differs. Position and size are untouched.
+    local heldSeen=setmetatable({},{__mode='k'})
+    local holderUnreadable=false
+    local function sync_held_state(widget)
+        local flag=widget.CachedActor
+        if not valid(flag) then return end
+        local info=flag:GetHeldBy()
+        if type(info.bReturned)~='boolean' then return end
+        local seen=heldSeen[widget] or {}
+        heldSeen[widget]=seen
+        local holder,attachment,released=env.flag_holder(flag,info,seen.attachment)
+        seen.attachment=attachment
+        if released then info={bReturned=false} end
+        local ok,current=pcall(function() return widget.CachedHolderInfo end)
+        local stale
+        if ok and current~=nil and type(current.bReturned)=='boolean' then
+            if current.bReturned~=info.bReturned then stale=true
+            elseif info.bReturned then stale=false
+            elseif valid(holder) then stale=not same_object(current.Holder,holder)
+            else stale=valid(current.Holder) end
+        else
+            if not holderUnreadable then
+                holderUnreadable=true
+                report('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=CachedHolderInfo')
+            end
+            local key=tostring(info.bReturned)..'|'..(valid(holder) and tostring(holder:GetAddress()) or '')
+            stale=seen.key~=key
+            seen.key=key
+        end
+        if stale then widget:OnFlagHeldChanged(flag,info,info) end
+    end
+
     local function refresh_pickups(overlay,world,now,gs)
         local teams=valid(overlay.Flags) and ctf_flags(world,gs)
         if teams and (not objectiveRetry or now>=objectiveRetry)
@@ -2195,6 +2232,13 @@ local function flag_marker_policy(env)
             objectiveRetry=now+3
             overlay:BindFlagObjectives()
             report('FLAG_MARKERS_NATIVE_REBOUND')
+        end
+        local flags=overlay.Flags
+        if valid(flags) then
+            for index=0,flags:GetChildrenCount()-1 do
+                local widget=flags:GetChildAt(index)
+                if is_widget(widget,objectiveClass) then sync_held_state(widget) end
+            end
         end
     end
 
@@ -2252,7 +2296,7 @@ end
 local shockLanceVisualFailed
 local function update_flag_markers(pc,ps,gs)
  if not markerService then
-  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,signature=signature,enabled=@@SHOW_FLAG_INDICATORS@@})
+  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,signature=signature,flag_holder=flag_hud_holder,enabled=@@SHOW_FLAG_INDICATORS@@})
  end
  markerService(pc,ps,gs)
 end
