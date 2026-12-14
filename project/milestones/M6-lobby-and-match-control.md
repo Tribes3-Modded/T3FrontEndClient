@@ -196,3 +196,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #471. Show sending and waiting in the fullscreen lobby with elapsed seconds. Record dispatch, send and response timing without lobby details. Paired transport with backend #685.
 - 2026-12-13: Refs #474. Present bounded verification percentages during large archive reads and keep the start request timer without debug traces. Paired with backend #685.
 - 2026-12-13: Refs #477. Paint the Linux Starter before Steam dispatch and preserve the update question until answered.
+- 2026-12-13: Refs #49. Fullscreen Tribes Audio edits eight saved volume levels and background playback through the running game, with HUD ownership, capability and stale-value checks.

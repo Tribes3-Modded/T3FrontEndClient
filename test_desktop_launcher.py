@@ -1924,6 +1924,46 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(panel.submit.call_count, 1)
         app.game = None
 
+    def test_fullscreen_tribes_audio_preserves_unavailable_and_rejects_stale_reply(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            exchange = base/'exchange'
+            exchange.mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
+                       if isinstance(b, tk.Button)}
+            buttons['Tribes Audio'].invoke()
+            audio = window._phoenix_tribes_audio
+            self.assertTrue(audio.winfo_manager())
+            command, reply = exchange/'audio-request.txt', exchange/'audio-reply.txt'
+            self.assertEqual(command.read_text(), audio.pending + '|read')
+            before = '037000023xxxxxxxxxxxx1000'
+            reply.write_text(audio.pending + '|' + before)
+            self.wait_for_mutator_response(app, lambda: audio.pending is None)
+            self.assertEqual([field.get() for field in audio.fields[:3]], ['37%', '0%', '23%'])
+            self.assertTrue(audio.fields[3].instate(['disabled']))
+            self.assertEqual(audio.fields[7].get(), '100%')
+            apply = next(b for row in audio.winfo_children() for b in row.winfo_children()
+                         if isinstance(b, tk.Button) and b['text'] == 'Apply audio')
+            audio.fields[0].set('101')
+            apply.invoke()
+            self.assertIsNone(audio.pending)
+            audio.fields[0].set('45%')
+            audio.fields[8].current(1)
+            apply.invoke()
+            after = '045000023xxxxxxxxxxxx1001'
+            self.assertEqual(command.read_text(), audio.pending + '|' + before + after)
+            reply.write_text(audio.pending + '|' + before)
+            self.wait_for_mutator_response(app, lambda: audio.pending is None)
+            self.assertEqual(apply['state'], 'disabled')
+            self.assertIn('Reload', audio.status.get())
+            buttons['Phoenix Settings'].invoke()
+            self.assertFalse(audio.winfo_manager())
+
     def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
         app = self.new_mutator_starter(MutatorLobby())
         with TemporaryDirectory() as temp:
