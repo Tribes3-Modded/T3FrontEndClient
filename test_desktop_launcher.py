@@ -2050,7 +2050,7 @@ class DesktopTest(unittest.TestCase):
             (exchange/'graphics-reply.txt').write_text(graphics.pending + '|321123')
             self.wait_for_mutator_response(app, lambda: graphics.pending is None)
             for label, section, before, index, value, expected in (
-                    ('Interface', 'hud', 'xxx'*3 + '006' + 'xxx'*10, 3, 'Red', '001'),
+                    ('Interface', 'hud', 'xxx'*3 + '006' + 'xxx'*10 + '000050', 3, 'Red', '001'),
                     ('Camera', 'camera', '120xxxxxxxxx022xxx001', 4, '2.4', '024'),
                     ('Controls', 'controls', 'xxx000091' + 'xxx'*5 + '000001000', 2, '50.5', '101')):
                 buttons[label].invoke()
@@ -2073,6 +2073,11 @@ class DesktopTest(unittest.TestCase):
                     self.assertIn('steps', page.status.get())
                 page.fields[index].set(value)
                 after = before[:index*3] + expected + before[index*3+3:]
+                if section == 'hud':
+                    self.assertEqual([x.get() for x in page.fields[-2:]], ['Off', '50%'])
+                    page.fields[-2].set('On')
+                    page.fields[-1].set('0%')
+                    after = after[:-6] + '001000'
                 if section == 'camera':
                     self.assertEqual(page.fields[-1].get(), 'On')
                     page.fields[-1].set('Off')

@@ -459,6 +459,8 @@ local profileOptions = {
         {"VelocityCrosshairEnabled"}, {"ClampFlagOverlays"}, {"ShowDamageNumbers"}, {"DamageNumbersColor","Int",6},
         {"AlwaysShowFriendlyNames"}, {"GroundTargeter"}, {"FPSStats"}, {"NetStats"},
         {"VGSEnabled"}, {"UseLegacyVGS"},
+        {"ShowAccuracyInfo", field="ShowAccuracyInfo"},
+        {"ReticleShadowOpacity","Int",100, field="ReticleShadowOpacity"},
     },
     camera = {
         {"FieldOfView","Float",120,1,70}, {"AdaptFOVBasedOnSpeed"},
@@ -494,14 +496,18 @@ local function apply_profile(pc, payload, section)
         for i, option in ipairs(options) do
             local value = source[option[1]]
             local property = properties[option[1]]
-            -- These booleans are direct ValGameUserSettings config fields.
+            -- These typed options are direct ValGameUserSettings config fields.
             -- Do not invent factory keys or edit a conflicting saved override.
             if option.field then
                 local ok, live = pcall(function() return settings[option.field] end)
-                if factory and ok and type(live) == "boolean" and not value and not source[option.field] then
-                    value = tostring(live ~= (option.inverted == true))
-                else
-                    value = nil
+                local conflict = value or source[option.field]
+                value = nil
+                if factory and ok and not conflict then
+                    if option[2] == "Int" and math.type(live) == "integer" then
+                        value = tostring(live)
+                    elseif not option[2] and type(live) == "boolean" then
+                        value = tostring(live ~= (option.inverted == true))
+                    end
                 end
             elseif factory and not value and property then
                 local ok, live = pcall(function() return settings[property] end)
@@ -550,7 +556,8 @@ local function apply_profile(pc, payload, section)
     local attempted = 0
     local function set(change, value)
         if change.field then
-            settings[change.field] = value ~= (change.inverted == true)
+            if change.inverted then value = not value end
+            settings[change.field] = value
             return
         end
         change.apply(factory, change.key, value)
