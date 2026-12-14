@@ -213,7 +213,11 @@ class ClientPreparationTest(unittest.TestCase):
      self.assertFalse(image.exists())
  def test_selected_map_preparation_does_not_read_unrelated_bundled_assets(self):
   (self.package/'content/Maps/map.uasset').unlink()
-  package = verify_package(self.package, skip_cooked=True)
+  steps = []
+  package = verify_package(self.package, skip_cooked=True, progress=lambda n,total:steps.append((n,total)))
+  count = sum(not row['path'].startswith('content/') for row in package['files'])
+  self.assertGreater(count,0)
+  self.assertEqual(steps,[(n,count) for n in range(count+1)])
   download = self.workspace/'selected.asset'
   download.write_bytes(b'selected')
   item = {'path':'content/Community/Selected/Tile.uasset','bytes':8,'sha256':digest(download)}

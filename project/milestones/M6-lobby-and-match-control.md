@@ -205,3 +205,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: Starting window and Linux native window now show each menu start step with real counts, plus finer START_TIME marks (#493, dev/aoakeley). Unit tests pass; not yet seen on a Windows or Linux start.
 - 2026-12-14: PR #496: the Starter-file check step shows no count, so verified_file_cache.py (a shared host-client contract) is unchanged; source and peer checks pass.
 - 2026-12-14: Refs #49 on dev/t24085. Sync an existing retail background audio preference with the live toggle and restore independently after failure. Audio replay and profile tests passed. Native persistence remains unverified.
+- 2026-12-14: Refs #493 on dev/t24085. Send verified Starter file counts to both startup windows, excluding deferred map assets. 176 focused passes, six skipped. Packaged display not checked.
