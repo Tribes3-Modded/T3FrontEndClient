@@ -17,6 +17,48 @@ from release_installs import STARTER_PAGE_ENV
 
 
 class UnrealStarter(unittest.TestCase):
+    def test_home_scene_selection_and_fallback(self):
+        import phoenix_retail_start as retail
+        from community_maps import BY_ID
+        from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE, read_scene, save_scene
+        self.assertEqual(BY_ID[DESERT_MAP].package, DESERT_PACKAGE)
+        with TemporaryDirectory() as folder, patch.object(retail, '_store_map') as store, patch.object(retail, 'tell'):
+            root = Path(folder)
+            self.assertEqual(read_scene(root), 'default')
+            (root / 'home-scene.txt').write_bytes(b'../../other')
+            self.assertEqual(read_scene(root), 'default')
+            with self.assertRaises(ValueError):
+                save_scene(root, 'unknown')
+            store.return_value = (DESERT_PACKAGE,)
+            for key in ('bridge', 'oasis'):
+                save_scene(root, key)
+                self.assertEqual(retail._home_map(root, root, 'home', read_scene(root)), (DESERT_PACKAGE,))
+                store.assert_called_with(root, root, DESERT_MAP)
+            for unavailable in (RuntimeError('missing'), ('/Game/Wrong',)):
+                store.side_effect = [unavailable, ('/Game/Home',)]
+                self.assertEqual(retail._home_map(root, root, 'home', 'bridge'), ('/Game/Home',))
+                store.assert_called_with(root, root, 'home')
+            store.side_effect = OSError('failed')
+            with self.assertRaises(OSError):
+                retail._home_map(root, root, 'home', 'default')
+
+    def test_scene_changes_camera_without_replacing_travel_package(self):
+        import phoenix_retail_start as retail
+        from phoenix_retail_package import DESERT_PACKAGE
+        write = Mock()
+        with TemporaryDirectory() as folder, patch.dict('sys.modules', {
+                'client': SimpleNamespace(write_launcher_script=write), 'client_support': SimpleNamespace(REL='bin')}):
+            game = Path(folder).resolve()
+            (game / 'Topaz/Content').mkdir(parents=True)
+            for scene, package, key in (('bridge', DESERT_PACKAGE, '"bridge"'), ('oasis', DESERT_PACKAGE, '"oasis"'),
+                                        ('bridge', '/Game/Home', 'nil')):
+                artifact = game / (scene + key.replace('"', ''))
+                artifact.mkdir()
+                retail._stage_home(Path(__file__).parent, game, artifact, package, {}, scene=scene)
+                script = write.call_args.args[1]
+                self.assertIn('local MENU_MAP = ' + json.dumps(package), script)
+                self.assertIn('[' + key + ' or MENU_MAP]', script)
+
     def test_retail_start_preserves_saved_screen_mode_and_vsync(self):
         import phoenix_retail_start as retail
 

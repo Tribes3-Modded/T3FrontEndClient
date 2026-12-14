@@ -293,7 +293,7 @@ def _store_map(root, workspace, map_id):
     from direct_client import preferred_group_lobby
     from map_sync import MapSync, load_overlay
     from map_sync_contract import CONTENT_STORE_CAPABILITY
-    from community_maps import custom_definitions
+    from community_maps import BY_ID, custom_definitions
     from verified_file_cache import verify_package
 
     tell('Connecting to the community server…')
@@ -341,7 +341,7 @@ def _store_map(root, workspace, map_id):
             sync.cleanup_cached_maps()
         except Exception as exc:
             print(f'The map download cache was not trimmed: {exc}', flush=True)
-        selected = custom_definitions(definitions).get(map_id)
+        selected = custom_definitions(definitions).get(map_id, BY_ID.get(map_id))
         if selected is None or catalog.get(map_id) != row['contentHash']:
             raise ValueError('The verified menu map definition does not match the server catalog.')
         return package, overlay, catalog, definitions, objectives, selected.package
@@ -349,7 +349,23 @@ def _store_map(root, workspace, map_id):
         lobby.close()
 
 
-def _stage_home(root, game, artifact, map_package, assets):
+def _home_map(root, workspace, default_id, scene):
+    from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE
+
+    if scene in ('oasis', 'bridge'):
+        try:
+            result = _store_map(root, workspace, DESERT_MAP)
+            if result[-1] == DESERT_PACKAGE:
+                return result
+            print('The desert scene package changed. Using the default home.', flush=True)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f'Desert scene unavailable ({type(exc).__name__}). Using the default home.', flush=True)
+        tell('Loading the default home scene…')
+    return _store_map(root, workspace, default_id)
+
+
+def _stage_home(root, game, artifact, map_package, assets, *, scene='default'):
+    from phoenix_retail_package import DESERT_PACKAGE
     from client import write_launcher_script
     from client_support import REL
 
@@ -367,6 +383,7 @@ def _stage_home(root, game, artifact, map_package, assets):
     scripts = root / 'lua'
     values = {
         'EVENTS': (artifact / 'menu-events.txt').as_posix(), 'EXCHANGE': exchange.as_posix(),
+        'HOME_SCENE': scene if map_package == DESERT_PACKAGE and scene in ('bridge', 'oasis') else None,
         'MAP': map_package, 'STARTER_PANELS': artifact.as_posix(),
         'LOGO': (root / 'branding/phoenix-emblem.png').as_posix(),
         'SHOWCASE': (scripts / 'phoenix_retail_showcase.lua').as_posix(),
@@ -576,7 +593,10 @@ def start(root, host, progress=None):
         prune_menu_runs(runs, artifact, emit=notice)
         remove_per_run_games(workspace, emit=notice)
         start_mark('old-folders-cleared')
-        package, overlay, catalog, definitions, objectives, map_package = _store_map(root, workspace, map_id)
+        from phoenix_retail_package import read_scene
+        from release_installs import starter_profile
+        scene = read_scene(starter_profile())
+        package, overlay, catalog, definitions, objectives, map_package = _home_map(root, workspace, map_id, scene)
         start_mark('signed-in-and-map-checked')
         tell('Checking your TRIBES 3 game files…')
         manifest, identities, verification = verify_game(source, workspace)
@@ -607,7 +627,7 @@ def start(root, host, progress=None):
             note = copy_note(staging, game, sum(item['bytes'] for item in manifest['files']))
             if note:
                 notice(note)
-            exchange = _stage_home(root, game, artifact, map_package, assets)
+            exchange = _stage_home(root, game, artifact, map_package, assets, scene=scene)
             with ProfileSession(mode='/Script/Engine.GameModeBase', workspaces=(workspace,), source_game=source,
                                 package_root=root, bootstrap_map=map_package) as player:
                 profile = player.directory(run)

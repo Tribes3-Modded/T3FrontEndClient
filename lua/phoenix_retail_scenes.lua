@@ -30,11 +30,14 @@ local oasis = {
     captions={.529, .692, .851},
 }
 
+local bridge = platform(47884.5, -82522, 7209.63, 1.87986)
+oasis.rotate = true
 return {
+    bridge=bridge, oasis=oasis,
     ["/Game/Community/PhoenixMenu/PhoenixOasis"]=oasis,
     ["/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P"]=oasis,
     -- The converted Team 1 catwalk reverses the mission's Y axis and yaw.
-    ["/Game/Community/PhoenixMenu/PhoenixBridge"]=platform(47884.5, -82522, 7209.63, 1.87986),
+    ["/Game/Community/PhoenixMenu/PhoenixBridge"]=bridge,
     -- Keep the camera and suit lineup along the Team A spawn walkway, in front
     -- of the arena's cross-bracing.
     ["/Game/Maps/Community/DMW_Airarena_TA/Arena_DMW_Airarena_TA_P"]=

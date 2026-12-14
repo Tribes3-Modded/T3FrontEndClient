@@ -1624,6 +1624,26 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    def test_fullscreen_home_scene_persists_and_recovers_from_write_failure(self):
+        from phoenix_retail_package import HOME_SCENES, read_scene
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
+        try:
+            with TemporaryDirectory() as folder, patch('release_installs.starter_profile', return_value=Path(folder)):
+                picker = app.add_home_scene_setting(root)
+                for key in ('bridge', 'oasis', 'default'):
+                    picker.set(HOME_SCENES[key])
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(read_scene(Path(folder)), key)
+                with patch('phoenix_retail_package.save_scene', side_effect=PermissionError):
+                    picker.current(1)
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(picker.current(), 0)
+        finally:
+            root.destroy()
+
     def test_fullscreen_settings_import_map_zip_updates_map_status(self):
         root = tk.Tk()
         root.withdraw()
