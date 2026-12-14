@@ -969,7 +969,7 @@ local function tick()
             end
             local ok, reason = pcall(function()
                 local lineup = assert(loadfile(LINEUP))()
-                local scene = SCENES and assert(loadfile(SCENES))()[MENU_MAP]
+                local scene = SCENES and assert(loadfile(SCENES))()[@@HOME_SCENE@@ or MENU_MAP]
                 updateShowcase, rotateShowcase = assert(loadfile(SHOWCASE))().start(world, pc, lineup, report, scene)
             end)
             if not ok then report("ARMOR_SHOWCASE_ERROR|" .. tostring(reason)) end
