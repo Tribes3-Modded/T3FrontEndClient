@@ -29,3 +29,4 @@ Players see match results, career and ranked stats in the Starter, earn achievem
 - 2026-12-13: Refs #443. Show longest observed kill in metres on supported boards, personal records and recent games.
 - 2026-12-13: Refs #443. Add an optional Top 5 bots view to each supported player board with independent results and navigation.
 - 2026-12-13: Refs #443. Select seasons independently for Ranked and Pubs with consistent personal and bot results.
+- 2026-12-13: Refs #443. Show sortable mid-air kills and personal records when advertised. Missing observations stay blank. Per-weapon stats and live checks remain.
