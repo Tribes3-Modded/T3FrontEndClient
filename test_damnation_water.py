@@ -74,13 +74,23 @@ class DamnationWaterContactTests(unittest.TestCase):
             local sound_set,binding=...
             local factory,contact,surface,profiles,tier=assert(loadfile(liquid_runtime))()
             local prefix='/Game/Community/Water/Audio/'
-            local packs={{format=1,profiles={river_water={minimum=500,medium=800,hard=2000,
+            local packs={{format=1,profiles={river_water={minimum=500,medium=800,hard=2000,vfx={scale={medium=1.2}},
                    sounds={medium=prefix..'S.S',exit=prefix..'E.E'},attenuation=prefix..'A.A'}}},
                    {format=2,profiles={river_water={minimum=2000}}}}
             local liquid={id='TestPool',liquid_type='river_water',splash_pool_tag='CwSplash',
                           box_min_cm={-1000,-1000,-100},box_max_cm={1000,1000,0},surface_z_cm=0,
-                          overrides={minimum=600},tint={.2,.3,.4}}
+                          overrides={minimum=600,vfx={scale={exit=.45}}},tint={.2,.3,.4}}
             local row=surface(liquid,profiles(packs,function()end))
+            local clean={}
+            for k,v in pairs(liquid) do clean[k]=v end
+            clean.id,clean.tint,clean.overrides='Clean',nil,nil
+            clean.box_min_cm,clean.box_max_cm={1000,-1000,-100},{2000,1000,0}
+            local shared=profiles(packs,function()end)
+            assert(surface(liquid,shared).profile.vfx.scale.exit==.45)
+            assert(surface(clean,shared).profile.vfx.scale.exit==.6)
+            clean.overrides={vfx={scale={easy=0}}}
+            assert(not pcall(surface,clean,shared))
+            clean.overrides=nil
             assert(row.profile.minimum==600 and row.profile.medium==800)
             assert(tier(row.profile,700,'enter')=='easy' and tier(row.profile,1400,'enter')=='medium')
             assert(tier(row.profile,2205,'enter')=='hard' and tier(row.profile,2205,'exit')=='exit')
@@ -92,13 +102,15 @@ class DamnationWaterContactTests(unittest.TestCase):
             local events,sounds,cues={},{},{}
             local sound_class,attenuation_class={},{}
             local material={SetScalarParameterValue=function()end}
-            function material:SetVectorParameterValue(name,value) assert(name=='SplashColor' and value.Y==.3) end
+            material.color={R=.1,G=.8,B=.9,A=.7}
+            function material:K2_GetVectorParameterValue(name) assert(name=='SplashColor');return self.color end
+            function material:SetVectorParameterValue(name,value) assert(name=='SplashColor');self.color=value end
             local mesh={GetMaterial=function()return {}end,SetMaterial=function()end,
                         GetCollisionEnabled=function()return 0 end}
             local tag={get=function()return {ToString=function()return 'CwSplash' end}end}
             local actor={GetWorld=fromWorld,StaticMeshComponent=mesh,Tags={ForEach=function(_,f)f(1,tag)end}}
             function actor:K2_TeleportTo(p)self.impact=p; return true end
-            function actor:SetActorScale3D()end
+            function actor:SetActorScale3D(v)self.size=v.X end
             function actor:SetActorHiddenInGame(value)self.hidden=value end
             function FindAllOf(class)assert(class=='StaticMeshActor');return {actor}end
             function FName(value)return value end
@@ -132,7 +144,7 @@ class DamnationWaterContactTests(unittest.TestCase):
                 return {path=path,IsA=function(_,class)return class==kind end}
             end
             function ExecuteInGameThreadWithDelay(ms,cb)assert(ms==50);nextTick=cb end
-            local descriptor={name='TestMap',world='TestMap:',liquids={false,liquid},
+            local descriptor={name='TestMap',world='TestMap:',liquids={false,liquid,clean},
                 liquid_profile_packs=packs,sound_set=sound_set}
             if binding then
                 local cue=prefix..(binding=='missing' and 'Missing.Missing' or 'Override.Override')
@@ -147,6 +159,8 @@ class DamnationWaterContactTests(unittest.TestCase):
             tick(gs,pc);nextTick()
             if binding=='diagonal' then x=125 end
             z=-35;t=.05;nextTick()
+            assert(material.color.G==.3 and material.color.A==1)
+            assert(actor.size==((binding=='diagonal' and sound_set=='T2') and 1.4 or 1.2))
             assert(actor.impact.Z==23 and actor.hidden==false, 'splash FX still shows')
             if binding then
                 local entry=binding=='diagonal' and sound_set=='T2'
@@ -179,6 +193,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             else
                 assert(#sounds==0, 'selected TA pack should not play other splash waves')
             end
+            assert(actor.size==.45)
             local last_time=.26
             if binding=='diagonal' then
                 local previous_sounds,last_impact=#sounds,actor.impact
@@ -190,6 +205,13 @@ class DamnationWaterContactTests(unittest.TestCase):
                 x=x+12;z=-40;t=.75;nextTick()
                 assert(actor.impact~=last_impact, 'audio-only exit suppressed a later visual entry')
                 last_time=.75
+            end
+            if not sound_set then
+                x=1100;t=.40;nextTick()
+                z=-35;t=.48;nextTick()
+                assert(actor.impact.X==1100 and material.color.G==.8 and material.color.A==.7)
+                z=35;t=.50;nextTick()
+                last_time=.50
             end
             local prior_count=#sounds
             camera={X=20000,Y=20000,Z=20000}
