@@ -124,3 +124,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#323. Count only published map IDs against the 128-map limit so absent legacy editions do not reserve portable slots.
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Use T2 splash falloff per armor and entry tier, retaining authored attenuation.
 - 2026-12-13: Refs #469. Retry unavailable sound downloads via the connected host while preserving store hashes, channel and category checks. Verified locally with backend #232 and the store offline.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#7. Apply tiered splash scales and restore the original material color on pool reuse. Verified authored crossings and sound pack behavior in 56 tests.

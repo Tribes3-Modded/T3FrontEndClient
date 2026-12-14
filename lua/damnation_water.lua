@@ -108,6 +108,7 @@ end
 local defaults = {
     minimum=367.5, medium=735, hard=2205, exit=367.5, inner=1500, range=10000,
     cooldown=.20, life=.85, gain={easy=.50, medium=.71, hard=.89, exit=.42},
+    vfx={scale={easy=.7,medium=1,hard=1.4,exit=.6}},
     sounds={}, pitch_jitter=.06, volume_jitter=.10,
 }
 local land_water='/Game/Audio/SFX/PC/Player_Movement/Player_Land/Waves/Land_Water/'
@@ -178,6 +179,15 @@ local function merge_profile(base, patch)
         if range then
             assert(finite(value) and value>=range[1] and value<=range[2],'liquid_profile_number_invalid:'..key)
             result[key]=value
+        elseif key=='vfx' then
+            assert(type(value)=='table' and type(value.scale)=='table','liquid_vfx_scale_required')
+            local scale={}
+            for tier,n in pairs(result.vfx.scale) do scale[tier]=n end
+            for tier,n in pairs(value.scale) do
+                assert(tiers[tier] and finite(n) and n>0 and n<=10,'liquid_vfx_scale_invalid')
+                scale[tier]=n
+            end
+            result.vfx={scale=scale}
         elseif key=='sounds' or key=='gain' then
             assert(type(value)=='table','liquid_profile_tiers_required')
             local parts={}
@@ -268,7 +278,7 @@ local function authored_surface(item,profiles)
     if item.tint~=nil then
         assert(count_list(item.tint,3)==3,'liquid_tint_invalid')
         for _,v in ipairs(item.tint) do assert(finite(v) and v>=0 and v<=1,'liquid_tint_out_of_range') end
-        tint={X=item.tint[1],Y=item.tint[2],Z=item.tint[3]}
+        tint={R=item.tint[1],G=item.tint[2],B=item.tint[3],A=1}
     end
     -- The first Quagmire cook carries map-local wave assets until the shared
     -- profile pack supplies its own paths. Map overrides always apply last.
@@ -866,6 +876,7 @@ local function factory(env)
                     if #pool.slots==0 then return end
                     pool.next=pool.next % #pool.slots + 1
                     slot=pool.slots[pool.next]
+                    size=profile.vfx.scale[tier]
                 else
                     next_slot=next_slot % #slots + 1
                     slot=slots[next_slot]
@@ -878,7 +889,16 @@ local function factory(env)
                     mesh:SetMaterial(0, slot.material)
                 end
                 slot.time,slot.life = now,profile.life or SPLASH_SECONDS
-                if surface.tint then slot.material:SetVectorParameterValue(FName('SplashColor'),surface.tint) end
+                -- Map Tool cooks SplashColor. A single pool can serve several liquids.
+                if surface.tint or slot.original_color then
+                    local name=FName('SplashColor')
+                    if not slot.original_color then
+                        local c=slot.material:K2_GetVectorParameterValue(name)
+                        slot.original_color={R=c.R,G=c.G,B=c.B,A=c.A}
+                    end
+                    slot.material:SetVectorParameterValue(name,surface.tint or slot.original_color)
+                    if not surface.tint then slot.original_color=nil end
+                end
                 actor:SetActorScale3D({X=size, Y=size, Z=size})
                 actor:K2_TeleportTo({X=x, Y=y, Z=z+23}, rotation)
                 slot.material:SetScalarParameterValue(age_parameter, 0.07)
