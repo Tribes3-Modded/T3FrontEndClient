@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-13
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -127,3 +127,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#7. Apply tiered splash scales and restore the original material color on pool reuse. Verified authored crossings and sound pack behavior in 56 tests.
 - 2026-12-13: Refs #97. Apply a verified lobby wall policy to tagged perimeter actors for players and spectators. Preserved cooked defaults. 89 tests passed, 3 skipped. Native match pending.
 - 2026-12-13: Refs #97. Include the actual default perimeter callback in the startup audio replay after #489 so the player-state tick remains covered.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#60. Apply a camera-based underwater room at 0.6 inside authored T2 water. Check independent loop playback, spectator transitions and cleanup. 70 audio tests and 22 contracts passed. Native listening pending.

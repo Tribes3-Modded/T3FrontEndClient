@@ -545,11 +545,27 @@ class DamnationWaterContactTests(unittest.TestCase):
             local gs={GetFullName=function()return 'TestMap:PersistentLevel.State' end,GetWorld=from_world,
                 HasMatchEnded=function()return ended end,
                 PlayerArray={ForEach=function(_,f)if present then f(1,{get=function()return player end}) end end}}
-            local pc={PlayerCameraManager={GetCameraLocation=function()return {X=listener,Y=0,Z=z}end}}
+            local eye=0
+            local pc={PlayerCameraManager={GetCameraLocation=function()return {X=listener,Y=0,Z=eye}end}}
             local class={}
             local function sound_base(_,kind)return kind==class end
             local jet_wave,bubble_wave={IsA=sound_base},{IsA=sound_base}
+            local wet,entries,exits=false,0,0
+            local room={}
+            function StaticConstructObject(cls,owner)
+                assert(cls==room and owner==gs)
+                return {}
+            end
             local statics={GetTimeSeconds=function()return t end}
+            function statics:ActivateReverbEffect(context,effect,tag,priority,gain,fade)
+                assert(context==gs and tag=='PhoenixT2Water' and not wet)
+                assert(effect.GainHF==0.01 and effect.DecayTime==1.49 and gain==0.6 and fade>0)
+                wet=true;entries=entries+1
+            end
+            function statics:DeactivateReverbEffect(context,tag)
+                assert(context==gs and tag=='PhoenixT2Water' and wet)
+                wet=false;exits=exits+1
+            end
             function statics:SpawnSoundAttached(sound,c,pin,location,rotation,mode,destroy_on_detach,
                     gain,pitch,start,attenuation,concurrency,auto_destroy)
                 assert(c==capsule and pin=='None' and mode==0 and destroy_on_detach and auto_destroy)
@@ -574,6 +590,7 @@ class DamnationWaterContactTests(unittest.TestCase):
             end
             function StaticFindObject(path)
                 if path:find('GameplayStatics') then return statics end
+                if path=='/Script/Engine.ReverbEffect' then return room end
                 if path=='/Script/Engine.SoundBase' or path=='/Script/Valhalla.ValCharacter' then return class end
             end
             function FindAllOf()return {}end
@@ -601,8 +618,11 @@ class DamnationWaterContactTests(unittest.TestCase):
                 end}
             local configure=factory(env)
             configure(gs,pc);step();step()
-            assert(started==1 and stopped==0 and loop.gain==1)
-            listener=3000;step();assert(started==1 and loop.gain>0 and loop.gain<1)
+            assert(started==1 and stopped==0 and loop.gain==1 and not wet)
+            eye=-10;step();step();assert(wet and entries==1)
+            eye=-201;step();assert(not wet and exits==1)
+            eye=-10;step();assert(wet and entries==2)
+            listener=3000;step();assert(not wet and started==1 and loop.gain>0 and loop.gain<1)
             z=-10;step();assert(stopped==1 and not loop.playing) -- partly above the surface
             z=-30;step();assert(started==2)
             pawn.CharacterMovement.bIsJetpackActive=false;step();assert(stopped==2)
@@ -616,6 +636,11 @@ class DamnationWaterContactTests(unittest.TestCase):
             z=-220;step();assert(stopped==6) -- below the authored volume
             x,z=1200,-30;step();assert(started==6)
             assert(bubble_started==0)
+            listener=0;step();assert(wet and started==6)
+            ended=true;step();assert(not wet)
+            ended=false;step();assert(wet)
+            configure(nil,nil);assert(not wet and entries==exits)
+            configure(gs,pc)
             x=0
             pawn.CharacterMovement.bIsJetpackActive=false
             swim_speed=105;step();assert(bubble_started==0)
@@ -629,9 +654,10 @@ class DamnationWaterContactTests(unittest.TestCase):
             pawn.CharacterMovement.bIsJetpackActive=true;step()
             health=0;step();assert(stopped==8 and bubble_stopped==2)
             health=100;z=-10;step();assert(started==8 and bubble_started==2)
+            configure(nil,nil);assert(not wet)
             descriptor.sound_set='TA'
             configure=factory(env)
-            z=-30;configure(gs,pc);step();assert(started==8 and bubble_started==2)
+            z=-30;configure(gs,pc);step();assert(not wet and started==8 and bubble_started==2)
             assert(#errors==0,table.concat(errors,', '))
 
             descriptor.sound_set='T2'
@@ -649,7 +675,32 @@ class DamnationWaterContactTests(unittest.TestCase):
             assert(bubble_attempts==previous_attempts+2)
             assert(#errors==1 and errors[1]:find('Bubble wave temporarily unavailable',1,true))
             configure(nil,nil)
-            assert(not loop.playing and not bubble_loop.playing)
+            assert(not loop.playing and not bubble_loop.playing and not wet)
+            -- A spectator can move the camera through the surface without
+            -- a pawn or any selected loop cues. Travel retires the old tick.
+            present=false
+            descriptor.resolve_sound=nil
+            configure=factory(env)
+            configure(gs,pc);step();assert(wet)
+            eye=0;step();assert(not wet)
+            eye=-1;step();assert(wet)
+            local stale=next_tick
+            world.GetAddress=function()return 2 end
+            descriptor.sound_set='TA'
+            configure(gs,pc);stale();step();assert(not wet and entries==exits)
+            descriptor.sound_set='T2'
+            world.GetAddress=function()return 3 end
+            present=true
+            descriptor.resolve_sound=function(event)
+                if event=='armor.jet.underwater' then return {{asset='WetJet'}} end
+            end
+            env.signature=function(path)
+                if path:find('DeactivateReverbEffect',1,true) then error('missing reverb API') end
+            end
+            configure(gs,pc);step();step()
+            assert(not wet and loop.playing and #errors==2 and errors[2]:find('missing reverb API',1,true))
+            configure(nil,nil)
+            assert(not loop.playing)
         ''')
 
     def test_ambient_voices_follow_camera_distance_and_stop_after_match(self):

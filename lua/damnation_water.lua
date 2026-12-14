@@ -734,11 +734,79 @@ local function underwater_loops(env,load,jet,bubbles,breath)
     return update,clear
 end
 
+-- T2 serverAudio.cs uses the UNDERWATER room at 0.6. Translate the
+-- overlapping OpenAL EFX underwater preset fields to a private UE effect.
+local function underwater_room(env,gameplay,gs,surfaces)
+    local active,failed,tag,effect
+    local function leave()
+        if not active then return end
+        gameplay:DeactivateReverbEffect(gs,tag)
+        active=false
+    end
+    local function enter()
+        if active then return end
+        if not tag then
+            env.signature('/Script/Engine.GameplayStatics:DeactivateReverbEffect',{
+                {'WorldContextObject','ObjectProperty',0},{'TagName','NameProperty',8}})
+            env.signature('/Script/Engine.GameplayStatics:ActivateReverbEffect',{
+                {'WorldContextObject','ObjectProperty',0},{'ReverbEffect','ObjectProperty',8},
+                {'TagName','NameProperty',16},{'Priority','FloatProperty',24},
+                {'Volume','FloatProperty',28},{'FadeTime','FloatProperty',32}})
+            tag=FName('PhoenixT2Water')
+        end
+        if not env.valid(effect) then
+            local class=StaticFindObject('/Script/Engine.ReverbEffect')
+            assert(env.valid(class),'missing_reverb_class')
+            effect=StaticConstructObject(class,gs)
+            assert(env.valid(effect),'missing_reverb_effect')
+            effect.Density=0.3645
+            effect.Diffusion=1
+            effect.Gain=0.3162
+            effect.GainHF=0.01
+            effect.DecayTime=1.49
+            effect.DecayHFRatio=0.1
+            effect.ReflectionsGain=0.5963
+            effect.ReflectionsDelay=0.007
+            effect.LateGain=7.0795
+            effect.LateDelay=0.011
+            effect.AirAbsorptionGainHF=0.9943
+        end
+        active=true
+        gameplay:ActivateReverbEffect(gs,effect,tag,1,0.6,0.15)
+    end
+    local function update(pc)
+        local camera=env.valid(pc) and pc.PlayerCameraManager
+        if camera and env.valid(camera) and not gs:HasMatchEnded() then
+            local p=camera:GetCameraLocation()
+            for _,s in ipairs(surfaces) do
+                if s.water and s.zmin and p.Z>=s.zmin and p.Z<s.z
+                    and p.X>=s.xmin and p.X<=s.xmax and p.Y>=s.ymin and p.Y<=s.ymax then
+                    return enter()
+                end
+            end
+        end
+        leave()
+    end
+    return function(pc)
+        if failed and not active then return end
+        local ok,why=pcall(failed and leave or update,pc)
+        if not ok and not failed then
+            failed=true
+            pcall(leave)
+            env.report('UNDERWATER_ROOM_ERROR|'..tostring(why):sub(1,250))
+        end
+    end
+end
+
 local function factory(env)
     local valid, report = env.valid, env.report
     local current_world,current_pc
     local next_discovery,discovery_deadline
-    local clear_underwater=function()end
+    local clear_loops,room
+    local function clear_underwater()
+        if room then room(nil) end
+        if clear_loops then clear_loops() end
+    end
     local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
@@ -769,6 +837,7 @@ local function factory(env)
         local world_address = world:GetAddress()
         if current_world ~= world_address then
             clear_underwater()
+            room,clear_loops=nil,nil
             current_world=world_address
             next_discovery,discovery_deadline=0,nil
         end
@@ -815,6 +884,7 @@ local function factory(env)
                 return armor_weight(named and class_name or nil,rules,report,unresolved_armor)
             end
             local update_underwater,steps
+            if not stock and t2 then room=underwater_room(env,gameplay,game_state,surfaces) end
             if not stock and t2 and descriptor.resolve_sound then
                 steps=water_steps(descriptor.resolve_sound,valid)
                 local jet=descriptor.resolve_sound('armor.jet.underwater')
@@ -824,7 +894,7 @@ local function factory(env)
                     female=descriptor.resolve_sound(cue,cue..'.female'),
                     bioderm=descriptor.resolve_sound(cue,cue..'.bioderm')}
                 if jet or bubbles or next(breath) then
-                    update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles,breath)
+                    update_underwater,clear_loops=underwater_loops(env,load,jet,bubbles,breath)
                 end
             end
             local function splash(event,armor,now,travel_speed)
@@ -1002,10 +1072,11 @@ local function factory(env)
                     end
                 end)
                 previous = observed
+                if room then room(current_pc) end
                 if update_underwater then
                     local ok,why=pcall(update_underwater,gameplay,game_state,current_pc,surfaces,underwater_players,now)
                     if not ok then
-                        clear_underwater()
+                        clear_loops()
                         update_underwater=nil
                         report('UNDERWATER_AUDIO_ERROR|'..tostring(why))
                     end
