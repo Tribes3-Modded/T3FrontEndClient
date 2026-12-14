@@ -740,6 +740,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
+    parser.add_argument('--boundary-wall', choices=('block', 'ignore'))
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--minimap-visibility', choices=('hidden', 'hidden_if_sensorless'), help=argparse.SUPPRESS)
     parser.add_argument('--match-id')
@@ -1038,6 +1039,10 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             default_size = 'local markerScale=1.0\n'
             size = (args.flag_marker_size or load_flag_marker_size()) / 4
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
+        if args.boundary_wall is not None:
+            marker = 'local blockPerimeter=nil'
+            assert template.count(marker) == 1, 'boundary wall switch missing'
+            template = template.replace(marker, 'local blockPerimeter=' + ('true' if args.boundary_wall == 'block' else 'false'))
         if args.no_boundary_warning:
             # The lobby turned boundary warnings off for this match (#96).
             switch_on = 'local missionBoundaryWarnings=true' + chr(10)

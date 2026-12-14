@@ -84,13 +84,15 @@ class ClientPreparationTest(unittest.TestCase):
    path.write_bytes((root / name).read_bytes())
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
   valid_label = 'Palo Alto "Beta" \\ West (US West)'
-  for settings, saved_size, handoff_size, server_label in (
-      ({}, None, None, None), ({}, 3, None, valid_label), ({'thumper': [30, 70]}, 3, 4, 'Invalid\nlabel')):
+  for wall, (settings, saved_size, handoff_size, server_label) in zip((None, "block", "ignore"), (
+      ({}, None, None, None), ({}, 3, None, valid_label), ({'thumper': [30, 70]}, 3, 4, 'Invalid\nlabel')), strict=True):
    with self.subTest(settings=settings, saved_size=saved_size, handoff_size=handoff_size):
     descriptor = self.prepare()
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
             '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
             '--prepared-sha256', descriptor['sha256'], '--show-flag-indicators']
+    if wall:
+     argv += ['--boundary-wall', wall]
     if handoff_size is not None:
      argv += ['--flag-marker-size', str(handoff_size)]
     if settings:
@@ -104,6 +106,8 @@ class ClientPreparationTest(unittest.TestCase):
      script = Path(argv[0]).parent / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
      code = script.read_text(encoding='utf-8')
      LuaRuntime().compile(code)
+     wall_value = {None: 'nil', 'block': 'true', 'ignore': 'false'}[wall]
+     self.assertIn(f'local blockPerimeter={wall_value}\n', code)
      expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
      self.assertIn(f'local matchServerLabel={expected_label}\n', code)
      self.assertIn(f'local markerScale={(handoff_size or saved_size or 4) / 4}\n', code)
