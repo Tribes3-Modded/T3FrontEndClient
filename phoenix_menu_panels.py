@@ -108,6 +108,7 @@ def build_tribes_profile(desktop, panel, palette, section):
         'audio': ('Game audio', [(name, percent) for name in (
             'Master', 'Sound effects', 'Music', 'Lobby music', 'VGS', 'Announcer', 'Ambience', 'Voice'
         )] + [('Play audio in background', toggle)]),
+        'voice': ('Tribes voice chat', [('Voice chat', toggle), ('Push to talk', toggle)]),
         'hud': ('Interface', [
             ('Minimap', toggle), ('Ski mode indicator', toggle),
             ('Crosshair', toggle), ('Crosshair color', colors),
@@ -153,6 +154,9 @@ def build_tribes_profile(desktop, panel, palette, section):
     desktop.label(panel, title, 16, True).pack(anchor='w', pady=(6, 8))
     grid = tk.Frame(panel, bg=BG)
     grid.pack(fill='x')
+    if section == 'voice':
+        desktop.label(panel, 'These settings do not change Phoenix proximity voice.',
+                      10, bg=BG).pack(anchor='w', before=grid, pady=(0, 6))
     grid.columnconfigure((0, 1), weight=1, uniform=section)
     fields = panel.fields = []
     for i, (name, spec) in enumerate(specs):

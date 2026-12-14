@@ -453,6 +453,7 @@ end
 -- Numeric fields use integer steps on the wire. Bool and Int use the
 -- exact option indices from the retail SettingsInfo assets.
 local profileOptions = {
+    voice = {{"VoiceChatEnabled"}, {"PushToTalkEnabled"}},
     hud = {
         {"ShowMinimapOnHUD"}, {"ShowSkiModeOnHUD"}, {"ShowCrosshair"}, {"CrosshairColor","Int",6},
         {"VelocityCrosshairEnabled"}, {"ClampFlagOverlays"}, {"ShowDamageNumbers"}, {"DamageNumbersColor","Int",6},
@@ -482,6 +483,7 @@ local function apply_profile(pc, payload, section)
         CameraMovementIntensity="CameraMovementIntensity", InvertY="InvertYAxis",
         FPSStats="FPSStats", NetStats="NetStats", ShowDamageNumbers="ShowDamageNumbers",
         GroundTargeter="GroundTargeter",
+        VoiceChatEnabled="bValVoiceChatEnabled_SV", PushToTalkEnabled="bValPushToTalkEnabled",
     }
     local function snapshot()
         local fields = {}
@@ -693,7 +695,7 @@ local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
     local message, prefix
-    for _, section in ipairs({"display", "graphics", "audio", "hud", "camera", "controls"}) do
+    for _, section in ipairs({"display", "graphics", "audio", "voice", "hud", "camera", "controls"}) do
         message = read(section .. "-request.txt")
         if message then prefix = section; break end
     end

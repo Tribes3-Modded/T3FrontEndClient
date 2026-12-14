@@ -2009,7 +2009,22 @@ class DesktopTest(unittest.TestCase):
                 reply.write_text(page.pending + '|' + after)
                 self.wait_for_mutator_response(app, lambda: page.pending is None)
                 self.assertEqual(page.fields[index].get(), value)
+            buttons['Tribes Audio'].invoke()
+            buttons['Voice chat'].invoke()
+            self.assertFalse(window._phoenix_tribes_audio.winfo_manager())
+            request = exchange/'voice-request.txt'
+            nonce, operation = request.read_text().split('|')
+            self.assertEqual(operation, 'read')
+            (exchange/'voice-reply.txt').write_text(nonce + '|000001')
+            voice = next(p for p in window.winfo_children() if p.winfo_manager() and hasattr(p, 'fields'))
+            self.wait_for_mutator_response(app, lambda: voice.pending is None)
+            self.assertEqual([field.get() for field in voice.fields], ['Off', 'On'])
+            voice.fields[0].set('On')
+            next(b for row in voice.winfo_children() for b in row.winfo_children()
+                 if isinstance(b, tk.Button) and b['text'] == 'Apply voice').invoke()
+            self.assertEqual(request.read_text(), voice.pending + '|000001001001')
             buttons['Phoenix Settings'].invoke()
+            self.assertFalse(voice.winfo_manager())
             self.assertFalse(page.winfo_manager())
 
     def test_display_preview_is_bound_to_the_request_and_reverts_on_tab_change(self):
