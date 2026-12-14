@@ -277,13 +277,21 @@ def apply_switch(root, switch, report, *, releases=None, environ=None):
     return folder
 
 
-def run_native(root, directory, *, present=with_status_window, releases=None, wait_for_exit=None):
-    """Native end, after Steam was asked: wait for the menu, then carry out a release switch it asked for.
+def run_native(root, directory, *, present=with_status_window, releases=None, wait_for_exit=None, start_steam=None):
+    """Native end: wait for the menu, then carry out a release switch it asked for.
 
     Returns ('closed', None) when the Starter should exit (and restart if a release was selected), or
     ('classic', reason or None) for the classic launcher."""
     def work(report, cancelled):
         # One window from the menu wait to the restart (#462): the question and the download show here too.
+        if start_steam is not None:
+            if cancelled():
+                cancel_request(directory)
+                return 'classic', None
+            try:
+                start_steam()
+            except (OSError, ValueError) as exc:
+                return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
         outcome, detail = follow(directory, report, cancelled)
         if outcome != 'closed' or detail is None:
             return outcome, detail
@@ -312,6 +320,8 @@ def run_native(root, directory, *, present=with_status_window, releases=None, wa
             return ('retry' if early else 'classic'), f'Could not switch to {name}. {error}'
         return 'closed', None
 
+    if start_steam is not None:
+        return present(work, initial='Starting Phoenix Rising… ' + WAITING)
     return present(work)
 
 

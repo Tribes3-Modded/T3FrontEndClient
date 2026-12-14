@@ -21,6 +21,48 @@ SERVER = 'a' * 64
 TAG = 'test-v2026.12.11.005'
 
 
+class StartupWindow(unittest.TestCase):
+    def test_steam_sees_painted_window_and_question_survives_refresh(self):
+        try:
+            import tkinter as tk
+        except ImportError:
+            self.skipTest('Tk unavailable')
+        try:
+            window = tk.Tk()
+        except tk.TclError:
+            self.skipTest('No display')
+        seen = []
+
+        def inspect_question():
+            if len(window.winfo_children()) < 2:
+                window.after(25, inspect_question)
+                return
+            label, row = window.winfo_children()
+            seen.append(label.cget('text'))
+            row.winfo_children()[0].invoke()
+
+        def work(report, cancelled):
+            report('Waiting for Steam')
+            return report.ask('Update before launch?', ('Update now', 'Not now'))
+
+        timers = []
+        window.bind('<Destroy>', lambda event: [window.after_cancel(t) for t in timers]
+                    if event.widget is window else None)
+        start = Thread.start
+
+        def check_start(thread):
+            seen.append((window.winfo_viewable(), window.winfo_children()[0].cget('text')))
+            timers.append(window.after(150, inspect_question))
+            timers.append(window.after(3000, lambda: window.tk.call(window.protocol('WM_DELETE_WINDOW'))))
+            return start(thread)
+
+        with patch.object(tk, 'Tk', return_value=window), patch.object(Thread, 'start', check_start):
+            result = ubuntu_menu.with_status_window(work, initial='Starting Phoenix Rising',
+                                                    classic_button=False, tick=.01)
+        self.assertEqual(result, 0)
+        self.assertEqual(seen, [(1, 'Starting Phoenix Rising'), 'Update before launch?'])
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -626,7 +668,7 @@ class StarterProfile(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'Uses the Linux Starter')
 class NativeStarter(Folder):
-    def open(self, *, release=True, proved=True, option=None, active=None, steam='/usr/bin/steam'):
+    def open(self, *, release=True, proved=True, option=None, active=None, steam='/usr/bin/steam', fail=False, cancel=False):
         import ubuntu_starter
 
         state = self.top / 'state'
@@ -643,12 +685,26 @@ class NativeStarter(Folder):
                               '\t\t\t\t\t\t"LaunchOptions"\t\t"' + escaped + '"\n\t\t\t\t\t}\n\t\t\t\t}\n'
                               '\t\t\t}\n\t\t}\n\t}\n\t"friends"\n\t{\n\t\t"PersonaName"\t\t"Pilot"\n\t}\n}\n',
                               encoding='utf-8')
-        launch, run = Mock(), Mock(return_value=('closed', None))
+        events = []
+        def start(*args, **kwargs):
+            events.append('steam')
+            if fail:
+                raise OSError('Steam unavailable')
+
+        def show(work, *, initial):
+            self.assertIn('Phoenix Rising', initial)
+            events.append('window')
+            return work(Mock(), lambda: cancel)
+
+        launch, run = Mock(side_effect=start), Mock(side_effect=show)
         with (patch.object(ubuntu_menu, 'menu_release', return_value=release),
               patch.object(ubuntu_starter, 'steam_config_roots', return_value=[self.top / 'Steam']),
               patch('linux_release.active_folder', return_value=active or ubuntu_starter.ROOT),
               patch.object(ubuntu_starter.shutil, 'which', return_value=steam)):
-            result = ubuntu_starter.open_menu(state, launch=launch, run=run)
+            with patch.object(ubuntu_menu, 'follow', return_value=('closed', None)):
+                result = ubuntu_starter.open_menu(state, launch=launch, present=run)
+        if launch.called:
+            self.assertEqual(events, ['window', 'steam'])
         return result, state, launch, run
 
     def test_steam_is_handed_one_private_menu_request(self):
@@ -663,7 +719,20 @@ class NativeStarter(Folder):
         self.assertEqual((request / 'request.json').stat().st_mode & 0o777, 0o600)
         self.assertEqual(launch.call_args.args[0],
                          ['/usr/bin/steam', '-applaunch', ubuntu_starter.APP_ID, ubuntu_starter.MARKER + request.name])
-        run.assert_called_once_with(ubuntu_starter.ROOT, request)
+        run.assert_called_once()
+
+    def test_cancel_before_dispatch_never_starts_steam(self):
+        result, state, launch, _ = self.open(cancel=True)
+        self.assertEqual(result, ('classic', None))
+        launch.assert_not_called()
+        self.assertFalse(list((state / 'joins').glob('*/request.json')))
+
+    def test_failed_dispatch_withdraws_request_and_returns_reason(self):
+        result, state, launch, _ = self.open(fail=True)
+        self.assertEqual(result[0], 'classic')
+        self.assertIn('Steam unavailable', result[1])
+        launch.assert_called_once()
+        self.assertFalse(list((state / 'joins').iterdir()))
 
     def test_the_launch_option_saved_in_steam_opens_the_menu_before_any_game_was_joined(self):
         import ubuntu_starter
