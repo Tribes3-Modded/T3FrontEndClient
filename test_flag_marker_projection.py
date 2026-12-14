@@ -714,6 +714,41 @@ assert(near(position(widget).Y,lifted),'a failed read dropped the icon onto the 
 assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1,'the reason is reported once')
 ''', scale=0.5)
 
+    def test_a_kept_lift_is_rescaled_when_the_size_changes(self):
+        # #491, 904: a lift kept from 25% used to stay while a live change made the icon
+        # bigger, so its bottom sat on the flag. The kept lift now follows the size.
+        with tempfile.TemporaryDirectory() as folder:
+            path = (Path(folder) / 'flag-marker-size.json').as_posix()
+            Path(path).write_text('{"sizePercent": 25}', encoding='ascii')
+            self.placement(r'''
+local flag,target,top=home({X=7100,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(position(widget).Y+BOTTOM*0.25<=ui(top).Y-8+0.01)
+function widget.Container:GetDesiredSize() return {} end -- the reading keeps failing
+for i,percent in ipairs({50,100}) do
+    local file=assert(io.open(@@PATH@@,'wb'));file:write('{"sizePercent": '..percent..'}');file:close()
+    tick(1+i);update(widget,target)
+    assert(drawn(widget)==percent/100)
+    assert(position(widget).Y+BOTTOM*percent/100<=ui(top).Y-8+0.01,'the kept lift left the icon on the flag at '..percent)
+end
+assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1)
+'''.replace('@@PATH@@', json.dumps(path)), scale=0.25, size_file=path)
+
+    def test_a_flag_top_above_the_screen_still_lifts_the_icon(self):
+        # Spawning by your own flag: the stand target is on screen and the flag top is above
+        # the top edge. That used to be a failed read (flag_top_off_screen); now the icon is
+        # lifted as far as the top edge allows.
+        self.placement(r'''
+local flag,target,top=home({X=300,Y=0,Z=40})
+assert(ui(target).Y>0 and ui(top).Y<0)
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LIFT_KEPT'),line) end
+assert(position(widget).Y<ui(target).Y-1,'the icon was not lifted')
+assert(position(widget).Y-32*0.5>=-0.01,'the icon was lifted off the top of the screen')
+''', scale=0.5)
+
     def test_full_size_leaves_the_native_icons_alone(self):
         self.placement(r'''
 local stand=placed_widget('UI_Game_Overlay_FlagBase',world_flag({X=4200,Y=0,Z=0}))

@@ -1989,13 +1989,14 @@ local function flag_marker_placement(env)
         if type(origin.Z)~='number' or type(extent.Z)~='number' or extent.Z<=0 then return end
         return {X=origin.X,Y=origin.Y,Z=origin.Z+extent.Z}
     end
+    -- A world point in UI units; nil behind the camera. With width and height, nil off screen too.
     local function on_screen(pc,point,dpi,width,height)
         local out={}
         if not pc:ProjectWorldLocationToScreen(point,out,true) then return end
         local screen=out.ScreenLocation or out
         if type(screen.X)~='number' or type(screen.Y)~='number' then return end
         local x,y=screen.X/dpi,screen.Y/dpi
-        if x>=0 and x<=width and y>=0 and y<=height then return {X=x,Y=y} end
+        if not width or (x>=0 and x<=width and y>=0 and y<=height) then return {X=x,Y=y} end
     end
     -- The stand's flag, while it sits on this stand.
     local function home_flag(widget,target)
@@ -2006,8 +2007,8 @@ local function flag_marker_placement(env)
         return flag
     end
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
-    -- Returns the offset, or nil and a reason. 'away' (flag off its stand) and 'off_screen'
-    -- (native edge clamp) mean no lift; any other reason is a failed read this update.
+    -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
+    -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
     local function stand_lift(widget,container,target,markerScale)
         local flag=home_flag(widget,target)
         if not flag then return nil,'away' end
@@ -2019,9 +2020,12 @@ local function flag_marker_placement(env)
         if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return nil,'viewport' end
         local width,height=viewport.X/dpi,viewport.Y/dpi
         local from=on_screen(pc,target,dpi,width,height)
-        local to=on_screen(pc,top,dpi,width,height)
         if not from then return nil,'off_screen' end
-        if not to then return nil,'flag_top_off_screen' end
+        -- The flag top only has to be in front of the camera. Close to the stand (as at a
+        -- spawn by your own flag) it is often above the top edge while the stand target is on
+        -- screen; requiring it on screen dropped the lift there (#491).
+        local to=on_screen(pc,top,dpi)
+        if not to then return nil,'flag_top_behind' end
         local size=container:GetDesiredSize()
         if type(size.Y)~='number' then return nil,'icon_size' end
         -- The stand icon is centred on the native target, and retail draws the distance
@@ -2038,9 +2042,20 @@ local function flag_marker_placement(env)
                 end
             end
         end
-        local lift=from.Y-to.Y+margin+bottom*(markerScale or 1)
-        if lift<=0 then return nil,'clear' end
-        return {X=to.X-from.X,Y=-lift}
+        -- The lift in parts that do not depend on the size: the gap from the stand target up
+        -- to the flag top, and the icon's unscaled bottom edge. lift = gap + bottom * size.
+        return {X=to.X-from.X,gap=from.Y-to.Y+margin,bottom=bottom,top=from.Y,half=size.Y/2}
+    end
+    -- The last good lift parts per icon, so a failed read rescales them to the current size
+    -- instead of keeping a pixel lift made for another size (#491).
+    local kept=setmetatable({},{__mode='k'})
+    local function lift_for(parts,markerScale,clamp)
+        local scale=markerScale or 1
+        local lift=parts.gap+parts.bottom*scale
+        if lift<=0 then return {X=0,Y=0} end
+        -- Keep the icon's top edge on screen when the flag reaches above it.
+        if clamp then lift=math.min(lift,math.max(0,parts.top-parts.half*scale)) end
+        return {X=parts.X,Y=-lift}
     end
 
     return function(widget,target,markerScale)
@@ -2060,18 +2075,23 @@ local function flag_marker_placement(env)
         -- translation. It is absolute, so it cannot build up.
         -- A failed read keeps the last lift rather than dropping the icon onto the flag
         -- (#491); each such reason is reported once.
-        local offset,why=stand_lift(widget,container,target,markerScale)
+        local parts,why=stand_lift(widget,container,target,markerScale)
         local transform=read(container,'RenderTransform')
         local current=transform and read(transform,'Translation')
-        if not offset then
-            if why~='away' and why~='off_screen' and why~='clear' then
-                if not missing['lift'..why] then
-                    missing['lift'..why]=true
-                    report('FLAG_STAND_LIFT_KEPT|reason='..why)
-                end
-                return
-            end
+        local offset
+        if parts then
+            kept[container]=parts
+            offset=lift_for(parts,markerScale,true)
+        elseif why=='away' or why=='off_screen' then
+            kept[container]=nil
             offset={X=0,Y=0}
+        else
+            if not missing['lift'..why] then
+                missing['lift'..why]=true
+                report('FLAG_STAND_LIFT_KEPT|reason='..why)
+            end
+            if not kept[container] then return end
+            offset=lift_for(kept[container],markerScale)
         end
         if current and type(current.X)=='number' and same(current,offset) then return end
         container:SetRenderTranslation({X=offset.X,Y=offset.Y})
