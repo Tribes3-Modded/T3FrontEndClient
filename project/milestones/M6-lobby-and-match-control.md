@@ -200,3 +200,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49. Fullscreen Interface, Camera and Controls pages use the retail option order, bounds, saved game and controller input values, and typed settings calls. Guard stale values and roll back rejected edits.
 - 2026-12-13: Refs #49. Add resolution and display mode previews with game-side timeout, token-bound confirmation, travel rollback and saved mode and VSync on restart.
 - 2026-12-13: Refs #49 and #345. Keep fullscreen settings builders in phoenix_menu_panels so the launcher stays under the updater size guard.
+- 2026-12-13: Refs #49. Add retail voice chat and push-to-talk under fullscreen Tribes Audio. Preserve missing values and reject stale changes. Device selection remains open.

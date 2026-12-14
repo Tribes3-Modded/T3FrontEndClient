@@ -129,6 +129,16 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(apply_profile(pc,controls..nextControls,'controls')==nextControls)
             assert(data.ADSMode=='1' and tonumber(input.MouseLookSensitivity)==50.5)
             assert(read('hud')==good)
+            assert(read('voice')=='xxxxxx')
+            assert(not pcall(apply_profile,pc,'xxxxxx001001','voice'))
+            settings.bValVoiceChatEnabled_SV=false
+            settings.bValPushToTalkEnabled=true
+            assert(read('voice')=='000001')
+            assert(not pcall(apply_profile,pc,'000001001002','voice'))
+            assert(read('voice')=='000001')
+            assert(apply_profile(pc,'000001001000','voice')=='001000')
+            assert(data.VoiceChatEnabled=='true' and data.PushToTalkEnabled=='false')
+            assert(not pcall(apply_profile,pc,'000001000000','voice'))
         """)
 
     def test_audio_native_round_trip_ownership_and_rollback(self):

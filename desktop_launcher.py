@@ -4418,6 +4418,9 @@ class Desktop:
 
             audio = window._phoenix_tribes_audio = tk.Frame(window, bg=BG)
             build_tribes_profile(self, audio, palette, 'audio')
+            voice = tk.Frame(window, bg=BG)
+            build_tribes_profile(self, voice, palette, 'voice')
+            audio_tabs = tk.Frame(window, bg=BG)
             categories = tk.Frame(window, bg=BG)
             display = tk.Frame(window, bg=BG)
             build_tribes_display(self, display, palette)
@@ -4430,13 +4433,17 @@ class Desktop:
                 if group is not display:
                     display.cancel_preview()
                 categories.pack_forget()
-                for page in (columns, audio, *sections.values()):
+                audio_tabs.pack_forget()
+                for page in (columns, audio, voice, *sections.values()):
                     page.pack_forget()
                 if group in sections.values():
                     categories.pack(fill='x')
+                elif group in (audio, voice):
+                    audio_tabs.pack(fill='x')
                 for page, button in tabs:
-                    selected = page is group or (page is graphics and group in sections.values()
-                                                  and button.master is switch)
+                    selected = page is group or (button.master is switch and (
+                        (page is graphics and group in sections.values()) or
+                        (page is audio and group is voice)))
                     button.surface = self.skin_color(ACCENT if selected else '#263e52')
                     ink = '#151310' if selected else TEXT
                     button.configure(state='normal', fg=ink, activeforeground=ink)
@@ -4447,6 +4454,7 @@ class Desktop:
             tabs = []
             for bar, pages in ((switch, ((columns, 'Phoenix Settings'), (graphics, 'Tribes Settings'),
                                          (audio, 'Tribes Audio'))),
+                               (audio_tabs, ((audio, 'Volume'), (voice, 'Voice chat'))),
                                (categories, ((graphics, 'Graphics'), (display, 'Display'), (sections['hud'], 'Interface'),
                                              (sections['camera'], 'Camera'), (sections['controls'], 'Controls')))):
                 for page, title in pages:
