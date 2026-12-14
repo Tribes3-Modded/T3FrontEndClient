@@ -62,6 +62,8 @@ end
 function f.flag(team,foreign)
     local flag=object('flag',foreign and otherWorld or world)
     flag.r_TeamId=team
+    flag.heldBy={bReturned=true}
+    function flag:GetHeldBy() return self.heldBy end
     f.flags[#f.flags+1]=flag
     return flag
 end
@@ -77,7 +79,16 @@ end
 function f.marker(class,flag)
     local widget=object(class,world)
     local stand=class=='UI_Game_Overlay_FlagBase'
-    if not stand then widget.CachedActor=flag end
+    if not stand then
+        widget.CachedActor=flag
+        widget.CachedHolderInfo={bReturned=true}
+        widget.heldCalls=0
+        -- The retail callback: the widget caches the holder state it was given.
+        function widget:OnFlagHeldChanged(_,info)
+            self.heldCalls=self.heldCalls+1
+            rawset(self,'CachedHolderInfo',{bReturned=info.bReturned,Holder=info.Holder})
+        end
+    end
     widget.scaleWrites=0
     local slot={position={X=0,Y=0},alignment=stand and {X=0,Y=0} or {X=0.5,Y=1},writes=0}
     function slot:IsValid() return true end
@@ -142,6 +153,8 @@ class RetailFlagOverlayTest(unittest.TestCase):
         start = source.index('local function flag_marker_placement(env)')
         end = source.index('local shockLanceVisualFailed', start)
         adapter = source[start:end]
+        helper = source.index('local function flag_hud_holder(flag,info,previousAttachment)')
+        adapter = source[helper:source.index('\nlocal ', helper + 10)] + '\n' + adapter
         if scale is not None:
             adapter = adapter.replace('local markerScale=1.0', f'local markerScale={scale}', 1)
         setup = """
@@ -149,7 +162,7 @@ local errors={}
 f.reports={}
 f.registrations=0
 local function policy_env()
-    return {enabled=ENABLED,scope=function()end,valid=valid,signature=function() end,
+    return {enabled=ENABLED,scope=function()end,valid=valid,signature=function() end,flag_holder=flag_hud_holder,
     register=function(path,pre,post) f.registrations=f.registrations+1;f.hooks[path]=post end,report=function(line)
     f.reports[#f.reports+1]=line
     if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
@@ -365,6 +378,81 @@ tick(7);tick(11)
 assert(overlay.binds==1 and #errors==1)
 return true
 ''')
+
+    # #416: no icon on a dropped flag since dbaa3de (Dec 4) removed the held-state refresh.
+    HELD = r"""
+local enemy=object('pawn',world)
+enemy.bInitialized=true
+function enemy:IsAlive() return true end
+local function attach(flag,holder)
+    local root={parent=holder and {GetOwner=function() return holder end,IsValid=function() return true end}}
+    function root:IsValid() return true end
+    function root:GetAttachParent() return self.parent end
+    flag.RootComponent=root
+    function flag:GetOwner() return holder end
+end
+local one,two=f.flag(1),f.flag(2)
+attach(two,nil)
+local overlay=f.overlay()
+tick(1)
+local widget=overlay.Flags.items[2]
+assert(widget.CachedActor==two and widget.heldCalls==0,'a flag at home needs no refresh')
+-- Pickup: the native callback ran, so the widget already matches.
+two.heldBy={bReturned=false,Holder=enemy}
+attach(two,enemy)
+widget:OnFlagHeldChanged(two,two.heldBy)
+local native=widget.heldCalls
+tick(2)
+assert(widget.heldCalls==native,'a current widget must not be refreshed')
+"""
+
+    def test_drop_without_the_native_callback_refreshes_the_moving_flag_icon(self):
+        self.run_lua(self.HELD + r"""
+-- Drop: the flag detaches, the replicated holder still names the thrower, and no
+-- native callback reaches the widget.
+attach(two,nil)
+tick(3)
+assert(widget.heldCalls==native+1,'dropped flag widget was not refreshed')
+assert(widget.CachedHolderInfo.bReturned==false and widget.CachedHolderInfo.Holder==nil,
+    'widget still thinks the flag is carried')
+tick(4);tick(5)
+assert(widget.heldCalls==native+1,'refreshed again with nothing changed')
+-- Return to the stand, again without a native callback.
+two.heldBy={bReturned=true}
+tick(6)
+assert(widget.heldCalls==native+2 and widget.CachedHolderInfo.bReturned==true)
+assert(#errors==0)
+return true
+""", scale=0.5)
+
+    def test_dead_carrier_drop_refreshes_the_moving_flag_icon(self):
+        self.run_lua(self.HELD + r"""
+function enemy:IsAlive() return false end -- the carrier died; holder data is stale
+tick(3)
+assert(widget.heldCalls==native+1 and widget.CachedHolderInfo.Holder==nil)
+assert(#errors==0)
+return true
+""")
+
+    def test_unreadable_holder_cache_still_refreshes_on_change_and_says_so(self):
+        self.run_lua(self.HELD + r"""
+rawset(widget,'OnFlagHeldChanged',function(self,_,info) self.heldCalls=self.heldCalls+1 end)
+rawset(widget,'CachedHolderInfo',nil)
+tick(3) -- first look records the state
+local base=widget.heldCalls
+attach(two,nil)
+tick(4)
+assert(widget.heldCalls==base+1,'drop not refreshed without the cached holder')
+tick(5)
+assert(widget.heldCalls==base+1)
+local n=0
+for _,line in ipairs(f.reports) do
+    if line=='FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=CachedHolderInfo' then n=n+1 end
+end
+assert(n==1 and #errors==0)
+return true
+""")
+
 
 PLACEMENT = r'''
 f.view,f.dpi={W=3440,H=1440},1.0
