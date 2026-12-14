@@ -11,6 +11,71 @@ MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
 
 
 class MenuGraphicsTests(unittest.TestCase):
+    def test_profile_categories_use_native_types_and_reject_stale_or_unavailable_edits(self):
+        LuaRuntime().execute("""
+            local function valid(obj) return obj ~= nil end
+            local function FName(name) return name end
+            local data = {FPSStats='true', CrosshairColor='1', ShowSkiModeOnHUD='false',
+                          FieldOfView='105.0', ADSMode='0'}
+            local input={MouseLookSensitivity='45.5'}
+            local settings={SavedSettingsConfig={}, Gamma=2.2, FOV=90, InvertYAxis=false}
+            function settings.SavedSettingsConfig:ForEach(cb)
+                for k,v in pairs(data) do cb(k,v) end
+            end
+            function settings:SaveSettings() end
+            local function StaticFindObject() return {GetGameUserSettings=function() return settings end} end
+            local hud={GetAddress=function() return 44 end}
+            local pc={MyHUD=hud,PlayerInput={SavedSettingsConfig={}}}
+            function pc.PlayerInput.SavedSettingsConfig:ForEach(cb)
+                for k,v in pairs(input) do cb(k,v) end
+            end
+            local factory={writes=0}
+            function factory:GetClass()
+                return {GetFullName=function() return "Class /Script/RallyHereStart.RHSettingsDataFactory" end}
+            end
+            function factory:GetOuter() return hud end
+            for _,kind in ipairs({"Bool","Int","Float"}) do
+                factory["ApplySettingAs"..kind]=function(self,key,v)
+                    if kind=="Bool" then assert(type(v)=="boolean")
+                    elseif kind=="Int" then assert(math.type(v)=="integer")
+                    else assert(type(v)=="number") end
+                    self.pending=v
+                end
+                factory["SaveSettingAs"..kind]=function(self,key)
+                    self.writes=self.writes+1
+                    if key=="MouseLookSensitivity" then input[key]=tostring(self.pending); return end
+                    if key=="CrosshairColor" and self.pending==4 then return end
+                    data[key]=tostring(self.pending)
+                end
+            end
+            local function FindAllOf() return {factory} end
+        """ + MENU[MENU.index('local function profile_context'):MENU.index('local nextGraphicsCheck')] + """
+            local function read(section) return apply_profile(pc,"read",section) end
+            local function edit(value,i,part) return value:sub(1,i*3-3)..part..value:sub(i*3+1) end
+            local hud=read('hud')
+            assert(#hud==42 and hud:sub(4,6)=='000' and hud:sub(10,12)=='001' and hud:sub(31,33)=='001')
+            assert(not pcall(apply_profile,pc,hud..edit(hud,1,'001'),'hud'))
+            assert(not pcall(apply_profile,pc,hud..edit(hud,4,'007'),'hud'))
+            assert(factory.writes==0)
+            local bad=edit(edit(hud,2,'001'),4,'004')
+            assert(not pcall(apply_profile,pc,hud..bad,'hud'))
+            assert(read('hud')==hud)
+            local good=edit(edit(hud,11,'000'),4,'006')
+            assert(apply_profile(pc,hud..good,'hud')==good and data.FPSStats=="false" and data.CrosshairColor=="6")
+            assert(not pcall(apply_profile,pc,hud..hud,'hud'))
+            local camera=read('camera')
+            assert(camera=='105xxxxxxxxx022xxx')
+            assert(not pcall(apply_profile,pc,camera..edit(camera,1,'121'),'camera'))
+            local nextCamera=edit(edit(camera,1,'070'),5,'025')
+            assert(apply_profile(pc,camera..nextCamera,'camera')==nextCamera and tonumber(data.Gamma)==2.5)
+            local controls=read('controls')
+            assert(controls:sub(1,9)=='000000091')
+            local nextControls=edit(edit(controls,3,'101'),2,'001')
+            assert(apply_profile(pc,controls..nextControls,'controls')==nextControls)
+            assert(data.ADSMode=='1' and tonumber(input.MouseLookSensitivity)==50.5)
+            assert(read('hud')==good)
+        """)
+
     def test_audio_native_round_trip_ownership_and_rollback(self):
         LuaRuntime().execute("""
             local function valid(obj) return obj ~= nil end
@@ -40,7 +105,7 @@ class MenuGraphicsTests(unittest.TestCase):
                 if self.pending ~= .78 then levels[name]=tostring(self.pending) end
             end
             local function FindAllOf() return {factory} end
-        """ + MENU[MENU.index('local function apply_audio'):MENU.index('local nextGraphicsCheck')] + """
+        """ + MENU[MENU.index('local function profile_context'):MENU.index('local nextGraphicsCheck')] + """
             local before="037000023xxxxxxxxxxxx1000"
             local after="045000023xxxxxxxxxxxx1001"
             assert(apply_audio(pc,"read")==before)
