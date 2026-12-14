@@ -391,6 +391,7 @@ class DirectClient(CommunityClient):
         self.career_life = False
         self.career_seasons = False
         self.career_bots = False
+        self.career_midairs = False
         self.career_distance = False
         self.pug_discord_supported = False
         self.public_transport_state = None
@@ -439,6 +440,8 @@ class DirectClient(CommunityClient):
         self.career_seasons = self.career_boards and type(seasons) is int and seasons == 1
         bots = caps.get('careerBots')
         self.career_bots = self.career_boards and type(bots) is int and bots == 1
+        midairs = caps.get('careerMidairs')
+        self.career_midairs = self.career_boards and type(midairs) is int and midairs == 1
         distance = caps.get('careerDistance')
         self.career_distance = self.career_boards and type(distance) is int and distance == 1
         life = caps.get('careerLife')
@@ -2376,6 +2379,8 @@ class RankedPugPanel:
             columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
         if getattr(self.lobby, 'career_distance', False):
             columns += (('longestKillM', 'Longest kill (m)', 154),)
+        if getattr(self.lobby, 'career_midairs', False):
+            columns += (('midairKills', 'Mid-air kills', 132),)
         view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
         tree.tag_configure('self', foreground='#ffcb7c')
         view.titles = {key: title for key, title, _ in columns}
@@ -2396,7 +2401,9 @@ class RankedPugPanel:
                 text = (text + ' · ' if text else '') + 'Sampled peak speed. Metal uses the average of match peaks.'
             if column and column != '#0':
                 key = tree.column(column, 'id')
-                if key == 'longestKillM':
+                if key == 'midairKills':
+                    text = (text + ' · ' if text else '') + 'Kills against airborne players. Only fully observed games count.'
+                elif key == 'longestKillM':
                     text = (text + ' · ' if text else '') + 'Player separation at the kill. Metal uses the mean of match records.'
                 elif key == 'avgLifeMs':
                     text = (text + ' · ' if text else '') + 'Observed time alive divided by observed lives.'
@@ -2483,7 +2490,18 @@ class RankedPugPanel:
             columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
         if getattr(self.lobby, 'career_distance', False):
             columns += (('longestKillM', 'Longest kill (m)', 154),)
+        if getattr(self.lobby, 'career_midairs', False):
+            columns += (('midairKills', 'Mid-air kills', 132),)
         view.table = self.career_tree(tk, ttk, view, background, columns, expand=True)
+
+    @staticmethod
+    def midair_kills(stats):
+        value = stats.get('midairKills')
+        if value is None:
+            return '—'
+        if type(value) is not int or not 0 <= value <= stats['kills']:
+            raise ValueError('Invalid mid-air kill count')
+        return str(value)
 
     @staticmethod
     def kill_distance(stats):
@@ -2567,6 +2585,9 @@ class RankedPugPanel:
                 records += (f"\nBest match avg life {self.life_time(best.get('avgLifeMs'))}"
                             f"   ·   Longest life {self.life_time(best.get('longestLifeMs'))}")
             rows = []
+            midairs = 'midairKills' in view.table['columns']
+            if midairs:
+                records += f'   ·   Mid-air kills {self.midair_kills(best)}'
             distance = 'longestKillM' in view.table['columns']
             if distance:
                 records += f'   ·   Longest kill (m) {self.kill_distance(best)}'
@@ -2584,6 +2605,8 @@ class RankedPugPanel:
                     rows[-1] += self.match_life_times(stats)
                 if distance:
                     rows[-1] += (self.kill_distance(stats),)
+                if midairs:
+                    rows[-1] += (self.midair_kills(stats),)
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
@@ -2646,7 +2669,7 @@ class RankedPugPanel:
                     if key == 'matches':
                         values.append(player[key])
                         continue
-                    if key in ('longestKillM', 'topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
+                    if key in ('midairKills', 'longestKillM', 'topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
                         values.append('—')
                         continue
                     rank = player['ranks'][key]
@@ -2656,6 +2679,9 @@ class RankedPugPanel:
                     if key == 'topSpeedKmh':
                         badge = symbol if player['speedMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.peak_speed(player)} {badge}')
+                    elif key == 'midairKills':
+                        badge = symbol if player['midairMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.midair_kills(player)} {badge}')
                     elif key == 'longestKillM':
                         badge = symbol if player['distanceMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.kill_distance(player)} {badge}')
