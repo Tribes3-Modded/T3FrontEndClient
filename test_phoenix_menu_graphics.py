@@ -11,6 +11,52 @@ MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
 
 
 class MenuGraphicsTests(unittest.TestCase):
+    def test_audio_native_round_trip_ownership_and_rollback(self):
+        LuaRuntime().execute("""
+            local function valid(obj) return obj ~= nil end
+            local function FName(name) return name end
+            local levels = {MasterSoundVolume="0.37", SFXSoundVolume="0", VoiceSoundVolume="1",
+                            MusicSoundVolume="0.234", FieldOfView="100", VGSSoundVolume="1.5"}
+            local settings = {SavedSettingsConfig={}, background=false, saves=0}
+            function settings.SavedSettingsConfig:ForEach(cb)
+                for k,v in pairs(levels) do cb({get=function() return k end}, {ToString=function() return v end}) end
+            end
+            function settings:GetBackgroundAudio() return self.background end
+            function settings:SetBackgroundAudio(enabled) self.background=enabled end
+            function settings:SaveSettings() self.saves=self.saves+1 end
+            local function StaticFindObject() return {GetGameUserSettings=function() return settings end} end
+            local hud={GetAddress=function() return 44 end}
+            local pc={MyHUD=hud}
+            local factory={writes=0}
+            function factory:GetClass()
+                return {GetFullName=function() return "Class /Script/RallyHereStart.RHSettingsDataFactory" end}
+            end
+            function factory:GetOuter() return hud end
+            function factory:ApplySettingAsFloat(name, value)
+                self.writes=self.writes+1
+                self.pending=value
+            end
+            function factory:SaveSettingAsFloat(name)
+                if self.pending ~= .78 then levels[name]=tostring(self.pending) end
+            end
+            local function FindAllOf() return {factory} end
+        """ + MENU[MENU.index('local function apply_audio'):MENU.index('local nextGraphicsCheck')] + """
+            local before="037000023xxxxxxxxxxxx1000"
+            local after="045000023xxxxxxxxxxxx1001"
+            assert(apply_audio(pc,"read")==before)
+            assert(not pcall(apply_audio,pc,before.."101"..after:sub(4)))
+            assert(not pcall(apply_audio,pc,before..after:gsub("xxx","030",1)))
+            assert(factory.writes==0)
+            assert(apply_audio(pc,before..after)==after and settings.background)
+            assert(factory.writes==1 and settings.saves==1 and levels.MusicSoundVolume=="0.234")
+            assert(not pcall(apply_audio,pc,before..before) and factory.writes==1)
+            assert(not pcall(apply_audio,pc,after.."078"..before:sub(4)))
+            assert(apply_audio(pc,"read")==after and settings.background)
+            pc.MyHUD={GetAddress=function() return 45 end}
+            assert(apply_audio(pc,"read")==string.rep("x",24).."1")
+            assert(not pcall(apply_audio,pc,after..before))
+        """)
+
     def test_menu_returns_graphics_before_both_travel_paths(self):
         lua = LuaRuntime()
         lua.compile(re.sub(r'@@[A-Z_]+@@', '"fixture"', MENU))

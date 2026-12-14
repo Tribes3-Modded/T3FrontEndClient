@@ -4398,6 +4398,114 @@ class Desktop:
         window.resizable(False, False)
         return window
 
+    def build_tribes_audio(self, panel):
+        from phoenix_menu_panels import atomic_bytes
+
+        self.label(panel, 'Game audio', 16, True).pack(anchor='w', pady=(6, 8))
+        grid = tk.Frame(panel, bg=BG)
+        grid.pack(fill='x')
+        grid.columnconfigure((0, 1), weight=1, uniform='audio')
+        fields = panel.fields = []
+        levels = tuple(f'{i}%' for i in range(0, 101, 5))
+        names = ('Master', 'Sound effects', 'Music', 'Lobby music', 'VGS', 'Announcer',
+                 'Ambience', 'Voice', 'Play audio in background')
+        for i, name in enumerate(names):
+            row, col = divmod(i, 2)
+            card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
+            card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
+            self.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
+            field = ttk.Combobox(card, values=levels if i < 8 else ('Off', 'On'), state='disabled', width=10)
+            field.pack(fill='x')
+            fields.append(field)
+        actions = tk.Frame(panel, bg=BG)
+        actions.pack(fill='x', pady=(10, 0))
+        apply = self.button(actions, 'Apply audio', lambda: request(True))
+        reload = self.button(actions, 'Reload', lambda: request(False), False)
+        apply.pack(side='left', padx=(0, 6))
+        reload.pack(side='left')
+        apply.configure(state='disabled')
+        status = panel.status = tk.StringVar(panel)
+        tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, anchor='w', justify='left',
+                 wraplength=440, font=('Segoe UI', 10)).pack(fill='x', pady=8)
+        panel.pending = None
+
+        def request(save):
+            if panel.pending:
+                return
+            payload = 'read'
+            if save:
+                parts = []
+                for i, field in enumerate(fields[:8]):
+                    if panel.loaded[i*3:i*3+3] == 'xxx':
+                        parts.append('xxx')
+                        continue
+                    value = field.get().strip().removesuffix('%')
+                    if not re.fullmatch(r'[0-9]{1,3}', value) or int(value) > 100:
+                        status.set(f'Enter a whole percentage from 0 to 100 for {names[i]}.')
+                        return
+                    parts.append(value.zfill(3))
+                parts.append('x' if panel.loaded[-1] == 'x' else str(fields[-1].current()))
+                payload = panel.loaded + ''.join(parts)
+            nonce = secrets.token_hex(8)
+            exchange = self.embedded.request.parent / 'exchange'
+            command = exchange / 'audio-request.txt'
+            reply = exchange / 'audio-reply.txt'
+            try:
+                atomic_bytes(command, (nonce + '|' + payload).encode('ascii'))
+            except OSError:
+                status.set('Cannot reach the game. Try Reload.')
+                return
+            for field in (*fields, apply, reload):
+                field.configure(state='disabled')
+            panel.pending = nonce
+            status.set('Applying audio…' if save else 'Reading audio settings…')
+
+            def poll(remaining):
+                try:
+                    with reply.open('rb') as stream:
+                        answer = stream.read(64).decode('ascii')
+                except (OSError, UnicodeError):
+                    answer = ''
+                if not answer.startswith(nonce + '|'):
+                    if remaining:
+                        self.schedule_ui(100, poll, remaining-1)
+                        return
+                    answer = ''
+                    try:
+                        if command.read_bytes() == (nonce + '|' + payload).encode('ascii'):
+                            command.unlink()
+                    except OSError:
+                        pass
+                panel.pending = None
+                reload.configure(state='normal')
+                values = answer.partition('|')[2]
+                if not re.fullmatch(r'(?:0[0-9]{2}|100|xxx){8}[01x]', values) or (save and values != payload[25:]):
+                    status.set('Could not confirm game audio. Reload before editing.')
+                    return
+                panel.loaded = values
+                for i, field in enumerate(fields):
+                    part = values[i*3:i*3+3]
+                    if part.startswith('x'):
+                        field.set('Unavailable')
+                    elif i == 8:
+                        field.current(int(part))
+                        field.configure(state='readonly')
+                    else:
+                        field.set(f'{int(part)}%')
+                        field.configure(state='normal')
+                if values != 'x'*25:
+                    apply.configure(state='normal')
+                if values == 'x'*25:
+                    status.set('Audio settings unavailable. Try Reload from the home screen.')
+                elif 'x' in values:
+                    status.set(('Audio applied. ' if save else '') + 'Only values reported by the game can be edited.')
+                else:
+                    status.set('Audio applied.' if save else 'Choose a level or type a percentage from 0 to 100.')
+
+            self.schedule_ui(100, poll, 50)
+
+        panel.load_settings = lambda: request(False)
+
     def build_tribes_settings(self, panel):
         # The running game owns its profile. Use the private menu exchange,
         # never edit a live GameUserSettings.ini from the Starter.
@@ -4594,22 +4702,26 @@ class Desktop:
             graphics = tk.Frame(window, bg=BG)
             self.build_tribes_settings(graphics)
 
-            def show_group(tribes):
-                columns.pack_forget()
-                graphics.pack_forget()
-                (graphics if tribes else columns).pack(fill='x', pady=(4, 0))
-                for button, selected in ((phoenix, not tribes), (original, tribes)):
+            audio = window._phoenix_tribes_audio = tk.Frame(window, bg=BG)
+            self.build_tribes_audio(audio)
+
+            def show_group(group):
+                for page, button in tabs:
+                    page.pack_forget()
+                    selected = page is group
                     button.surface = self.skin_color(ACCENT if selected else '#263e52')
                     ink = '#151310' if selected else TEXT
                     button.configure(state='normal', fg=ink, activeforeground=ink)
-                if tribes:
-                    graphics.load_settings()
+                group.pack(fill='x', pady=(4, 0))
+                if group is not columns:
+                    group.load_settings()
 
-            phoenix = self.button(switch, 'Phoenix Settings', lambda: show_group(False), False)
-            original = self.button(switch, 'Tribes Settings', lambda: show_group(True), False)
-            phoenix.pack(side='left', padx=(0, 6))
-            original.pack(side='left')
-            show_group(False)
+            tabs = []
+            for page, title in ((columns, 'Phoenix Settings'), (graphics, 'Tribes Settings'), (audio, 'Tribes Audio')):
+                button = self.button(switch, title, lambda page=page: show_group(page), False)
+                button.pack(side='left', padx=(0, 6))
+                tabs.append((page, button))
+            show_group(columns)
             window._phoenix_tribes_settings = graphics
             profile = tk.Frame(columns, bg=BG, padx=10, pady=8)
             game = tk.Frame(columns, bg=BG, padx=10, pady=8)

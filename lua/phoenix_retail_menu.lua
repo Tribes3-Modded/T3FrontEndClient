@@ -409,18 +409,103 @@ local function apply_graphics(payload)
     return payload
 end
 
+-- Read the same player-local values that client.lua restores on match entry.
+-- The factory belongs to the current HUD. Never apply via a stale world.
+local function apply_audio(pc, payload)
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    assert(valid(settings))
+    local keys = {"MasterSoundVolume", "SFXSoundVolume", "MusicSoundVolume", "LobbyMusicSoundVolume",
+                  "VGSSoundVolume", "AnnouncerSoundVolume", "AmbienceSoundVolume", "VoiceSoundVolume"}
+    local hud, factory = pc.MyHUD
+    if valid(hud) then
+        for _, candidate in ipairs(FindAllOf("RHSettingsDataFactory") or {}) do
+            if valid(candidate) and candidate:GetClass():GetFullName() == "Class /Script/RallyHereStart.RHSettingsDataFactory" then
+                local owner = candidate:GetOuter()
+                if valid(owner) and owner:GetAddress() == hud:GetAddress() then
+                    assert(not factory, "Ambiguous audio settings")
+                    factory = candidate
+                end
+            end
+        end
+    end
+    local function text(item)
+        local ok, value = pcall(function() return item:get() end)
+        if not ok then value = item end
+        return type(value) == "string" and value or value:ToString()
+    end
+    local function snapshot()
+        local raw, fields = {}, {}
+        if factory then
+            settings.SavedSettingsConfig:ForEach(function(k, v)
+                raw[text(k)] = tonumber(text(v))
+            end)
+        end
+        for i, name in ipairs(keys) do
+            local level = raw[name]
+            fields[i] = level and level >= 0 and level <= 1 and string.format("%03d", math.floor(level*100+.5)) or "xxx"
+        end
+        local ok, background = pcall(function() return settings:GetBackgroundAudio() end)
+        fields[9] = ok and type(background) == "boolean" and (background and "1" or "0") or "x"
+        return table.concat(fields), raw, background
+    end
+    local original, raw, background = snapshot()
+    if payload == "read" then return original end
+    assert(#payload == 50 and payload:sub(1,25) == original, "Reload changed audio settings")
+    local wanted = payload:sub(26)
+    if wanted == original then return original end
+    local changes = {}
+    for i, name in ipairs(keys) do
+        local at = 3*i-2
+        local part = wanted:sub(at,at+2)
+        local before = original:sub(at,at+2)
+        if part ~= before then
+            assert(before ~= "xxx" and part:match("^%d%d%d$") and tonumber(part) <= 100)
+            changes[#changes+1] = {name=FName(name), old=raw[name], new=tonumber(part)/100}
+        end
+    end
+    local toggle = wanted:sub(25) ~= original:sub(25)
+    if toggle then assert(original:sub(25) ~= "x" and wanted:sub(25):match("^[01]$")) end
+    local function write(restore)
+        for _, change in ipairs(changes) do
+            factory:ApplySettingAsFloat(change.name, restore and change.old or change.new)
+            factory:SaveSettingAsFloat(change.name)
+        end
+        if toggle then
+            local enabled = wanted:sub(25) == "1"
+            if restore then enabled = background end
+            settings:SetBackgroundAudio(enabled)
+        end
+        assert(snapshot() == (restore and original or wanted), "Audio readback failed")
+        settings:SaveSettings()
+    end
+    local ok, reason = pcall(write, false)
+    if not ok then
+        pcall(write, true)
+        error(reason)
+    end
+    return wanted
+end
+
 local nextGraphicsCheck = 0
 local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
     local message = read("graphics-request.txt")
-    if not message or not os.remove(EXCHANGE .. "/graphics-request.txt") then return end
+    local audio = not message
+    if audio then message = read("audio-request.txt") end
+    local prefix = audio and "audio" or "graphics"
+    if not message or not os.remove(EXCHANGE .. "/" .. prefix .. "-request.txt") then return end
     local nonce, payload = message:match("^([0-9a-f]+)|([a-z0-9]+)$")
     if not nonce or #nonce ~= 16 then return end
-    local ok, result = pcall(apply_graphics, payload)
-    if not payload:match("^read") then menu_graphics(pc, true) end
-    if not ok then report("GRAPHICS_SETTINGS_ERROR|" .. tostring(result)) end
-    local path = EXCHANGE .. "/graphics-reply.txt"
+    local ok, result
+    if audio then
+        ok, result = pcall(apply_audio, pc, payload)
+    else
+        ok, result = pcall(apply_graphics, payload)
+        if not payload:match("^read") then menu_graphics(pc, true) end
+    end
+    if not ok then report(prefix:upper() .. "_SETTINGS_ERROR|" .. tostring(result)) end
+    local path = EXCHANGE .. "/" .. prefix .. "-reply.txt"
     local file = assert(io.open(path .. ".tmp", "wb"))
     file:write(nonce, "|", ok and result or "error")
     file:close()
