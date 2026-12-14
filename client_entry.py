@@ -1039,6 +1039,14 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             default_size = 'local markerScale=1.0\n'
             size = (args.flag_marker_size or load_flag_marker_size()) / 4
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
+            if not args.flag_marker_size:
+                # Follow the saved size during the match too (#491). A size passed on the
+                # command line (the Linux join worker) stays fixed for the match.
+                from player_profile import flag_marker_size_path
+                size_file = 'local markerSizeFile=nil\n'
+                assert template.count(size_file) == 1, 'flag marker size file switch missing'
+                live = json.dumps(flag_marker_size_path().as_posix(), ensure_ascii=False)
+                template = template.replace(size_file, f'local markerSizeFile={live}\n', 1)
         if args.boundary_wall is not None:
             marker = 'local blockPerimeter=nil'
             assert template.count(marker) == 1, 'boundary wall switch missing'

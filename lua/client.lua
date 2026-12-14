@@ -1968,11 +1968,13 @@ local function flag_marker_placement(env)
     end
     local function same(a,b) return a.X==b.X and a.Y==b.Y end
 
+    -- The size can change during a match (#491), so 100% also restores the native scale.
     local function apply_size(container,slot,markerScale)
-        if not markerScale or markerScale==1 then return end
+        markerScale=markerScale or 1
         local transform=read(container,'RenderTransform')
         local scale=transform and read(transform,'Scale')
         if scale and read(scale,'X')==markerScale and read(scale,'Y')==markerScale then return end
+        if not scale and markerScale==1 then return end
         local pivot=slot:GetAlignment()
         container:SetRenderTransformPivot({X=pivot.X,Y=pivot.Y})
         container:SetRenderScale({X=markerScale,Y=markerScale})
@@ -2004,20 +2006,24 @@ local function flag_marker_placement(env)
         return flag
     end
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
+    -- Returns the offset, or nil and a reason. 'away' (flag off its stand) and 'off_screen'
+    -- (native edge clamp) mean no lift; any other reason is a failed read this update.
     local function stand_lift(widget,container,target,markerScale)
         local flag=home_flag(widget,target)
-        local top=flag and flag_top(flag)
-        if not top then return end
+        if not flag then return nil,'away' end
+        local top=flag_top(flag)
+        if not top then return nil,'flag_bounds' end
         local pc=widget:GetOwningPlayer()
         local viewport=layout:GetViewportSize(pc)
         local dpi=layout:GetViewportScale(pc)
-        if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return end
+        if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return nil,'viewport' end
         local width,height=viewport.X/dpi,viewport.Y/dpi
         local from=on_screen(pc,target,dpi,width,height)
         local to=on_screen(pc,top,dpi,width,height)
-        if not from or not to then return end
+        if not from then return nil,'off_screen' end
+        if not to then return nil,'flag_top_off_screen' end
         local size=container:GetDesiredSize()
-        if type(size.Y)~='number' then return end
+        if type(size.Y)~='number' then return nil,'icon_size' end
         -- The stand icon is centred on the native target, and retail draws the distance
         -- text below it (DistanceText at +24). The lowest of the two is the bottom edge.
         local bottom=size.Y/2
@@ -2033,7 +2039,7 @@ local function flag_marker_placement(env)
             end
         end
         local lift=from.Y-to.Y+margin+bottom*(markerScale or 1)
-        if lift<=0 then return end
+        if lift<=0 then return nil,'clear' end
         return {X=to.X-from.X,Y=-lift}
     end
 
@@ -2052,9 +2058,21 @@ local function flag_marker_placement(env)
         -- The game owns Container's slot position and can rewrite it after this update,
         -- which undid the earlier slot lift at range (#416); retail never sets this
         -- translation. It is absolute, so it cannot build up.
-        local offset=stand_lift(widget,container,target,markerScale) or {X=0,Y=0}
+        -- A failed read keeps the last lift rather than dropping the icon onto the flag
+        -- (#491); each such reason is reported once.
+        local offset,why=stand_lift(widget,container,target,markerScale)
         local transform=read(container,'RenderTransform')
         local current=transform and read(transform,'Translation')
+        if not offset then
+            if why~='away' and why~='off_screen' and why~='clear' then
+                if not missing['lift'..why] then
+                    missing['lift'..why]=true
+                    report('FLAG_STAND_LIFT_KEPT|reason='..why)
+                end
+                return
+            end
+            offset={X=0,Y=0}
+        end
         if current and type(current.X)=='number' and same(current,offset) then return end
         container:SetRenderTranslation({X=offset.X,Y=offset.Y})
         return true
@@ -2065,6 +2083,24 @@ end
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local markerScale=1.0
+    -- The Starter's saved size (1-4 quarters), reread once a second so a change made
+    -- during a match applies to it (#491). nil when the size was fixed at launch.
+    local markerSizeFile=nil
+    local sizeCheckedAt
+    local function follow_saved_size()
+        if not markerSizeFile then return end
+        local second=os.time()
+        if second==sizeCheckedAt then return end
+        sizeCheckedAt=second
+        local file=io.open(markerSizeFile,'rb')
+        if not file then return end
+        local text=file:read(16)
+        file:close()
+        local quarters=tonumber(type(text)=='string' and text:match('^%s*([1-4])%s*$'))
+        if not quarters or quarters/4==markerScale then return end
+        markerScale=quarters/4
+        report('FLAG_MARKER_SIZE_CHANGED|size='..markerScale)
+    end
     local prefix='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'
     local objectiveClass=prefix..'UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C'
     local standClass=prefix..'UI_Game_Overlay_FlagBase.UI_Game_Overlay_FlagBase_C'
@@ -2292,6 +2328,7 @@ local function flag_marker_policy(env)
         report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..markerScale)
     end
     return function(pc,ps,gs)
+        follow_saved_size()
         if not place then guarded(placementState,install_placement) end
         guarded(overlayState,refresh,pc,ps,gs)
     end

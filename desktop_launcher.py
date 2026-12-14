@@ -4745,7 +4745,13 @@ class Desktop:
         size_label = tk.StringVar(window, value=f'In-world flag marker size · {size.get() * 25}%')
         tk.Label(window, textvariable=size_label, bg=BG, fg=TEXT,
                  font=('Segoe UI', 11, 'bold'), anchor='w').pack(fill='x')
-        size_status = tk.StringVar(window, value='Applies the next time you join a match with flag indicators enabled.')
+        # Windows games reread the saved size every second; the Linux join fixes it at
+        # launch (#491). Either way the player is told when it takes effect.
+        live = sys.platform == 'win32'
+        applies = ('Changes apply right away, also in a match you are playing.' if live else
+                   'Changes apply when you next join a match. A match you are in keeps its size.')
+        rule = ' Shown only when the lobby has Flag indicators on.'
+        size_status = tk.StringVar(window, value=applies + rule)
 
         def save_marker_size(*_):
             selected = size.get()
@@ -4755,7 +4761,8 @@ class Desktop:
             except (OSError, ProfileError) as exc:
                 size_status.set(f'Could not save flag marker size. {exc}')
             else:
-                size_status.set('Saved for your next match with flag indicators enabled.')
+                size_status.set(('Saved. ' + applies + rule) if live else
+                                ('Saved. Leave and rejoin the match to see the new size.' + rule))
 
         slider = tk.Scale(window, from_=1, to=4, resolution=1, orient='horizontal', variable=size,
                           showvalue=False, highlightthickness=0, bg=BG, fg=TEXT, troughcolor=PANEL,
