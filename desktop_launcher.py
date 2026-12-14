@@ -81,6 +81,8 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
     if caps.get('matchLimitsEnabled') is True:
         limits = DEFAULT_TDM_LIMITS if tdm else DEFAULT_MATCH_LIMITS
         preset['matchLimits'] = limits if defaults else room.get('matchLimits', limits)
+    if caps.get('teamBalanceLimitEnabled') is True and type(room.get('teamBalanceLimit')) is int:
+        preset['teamBalanceLimit'] = 1 if defaults else room['teamBalanceLimit']
     if caps.get('waitForAllPlayersEnabled') is True and type(room.get('waitForAllPlayers')) is bool:
         preset['waitForAllPlayers'] = False if defaults else room['waitForAllPlayers']
     return preset
@@ -1519,6 +1521,15 @@ class Desktop:
         self.room_lock_toggle = checkbox(access, 2, 'Lock lobby after start', self.room_locked,
                                         lambda: self.call_action('rules', locked=self.room_locked.get()))
 
+        self.balance_row = tk.Frame(access, bg=PANEL)
+        self.balance_row.grid(row=3, column=0, sticky='ew', pady=(4, 0))
+        self.label(self.balance_row, 'Max team size difference', 9, bg=PANEL).pack(side='left')
+        self.balance_limit = ttk.Combobox(self.balance_row, width=4, state='disabled',
+                                          values=tuple(str(n) for n in range(1, 13)))
+        self.balance_limit.pack(side='right')
+        self.balance_limit.bind('<<ComboboxSelected>>', lambda _: self.call_action(
+            'rules', teamBalanceLimit=int(self.balance_limit.get())))
+
         match = section('Match start and limits', 0, 1)
         self.wait_for_all_toggle = checkbox(match, 1, 'Wait for all players to load', self.wait_for_all_players,
                                            lambda: self.call_action('rules', waitForAllPlayers=self.wait_for_all_players.get()))
@@ -1577,7 +1588,7 @@ class Desktop:
                  anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
 
         self.mutator_sections = (
-            (access, (self.spectator_toggle, self.room_lock_toggle)),
+            (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
             (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots)),
             (environment, (self.weather_row, self.boundary_row)),
@@ -3460,6 +3471,9 @@ class Desktop:
             except (OSError, ValueError) as exc:
                 self.show_rule_set_status(f'Could not load rule set. {exc}')
                 return
+            if 'teamBalanceLimit' in preset and self.caps.get('teamBalanceLimitEnabled') is not True:
+                self.show_rule_set_status('This server does not support team balance limits.')
+                return
             if 'waitForAllPlayers' in preset and self.caps.get('waitForAllPlayersEnabled') is not True:
                 self.show_rule_set_status('This server does not support the wait-for-all-players rule in this rule set.')
                 return
@@ -3500,6 +3514,14 @@ class Desktop:
             self.room_lock_toggle.configure(state='normal' if editable else 'disabled')
         else:
             self.room_lock_toggle.grid_remove()
+        limit = room.get('teamBalanceLimit') if room else None
+        balance = self.caps.get('teamBalanceLimitEnabled') is True and type(limit) is int and 1 <= limit <= 12
+        if balance:
+            self.balance_row.grid()
+            self.balance_limit.set(str(limit))
+            self.balance_limit.configure(state='readonly' if editable else 'disabled')
+        else:
+            self.balance_row.grid_remove()
         wait_for_all = room.get('waitForAllPlayers') if room else None
         if self.caps.get('waitForAllPlayersEnabled') is True and type(wait_for_all) is bool:
             self.wait_for_all_players.set(wait_for_all)
@@ -3508,7 +3530,7 @@ class Desktop:
         else:
             self.wait_for_all_toggle.grid_remove()
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
-        supports_presets = room is not None and (match_rules or type(wait_for_all) is bool
+        supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool
                                                 or self.caps.get('matchLimitsEnabled') is True
                                                 or room.get('boundaryOverridesEnabled') is True or type(default) is bool)
         self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')

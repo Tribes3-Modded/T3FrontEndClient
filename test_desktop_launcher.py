@@ -34,6 +34,8 @@ class FakeLobby:
         elif operation=='map': self.room['map']=data['map']
         elif operation == 'rules' and 'locked' in data:
             self.room['locked'] = data['locked']
+        elif operation == 'rules' and 'teamBalanceLimit' in data:
+            self.room['teamBalanceLimit'] = data['teamBalanceLimit']
         elif operation == 'rules' and 'waitForAllPlayers' in data:
             self.room['waitForAllPlayers'] = data['waitForAllPlayers']
         elif operation=='start': self.room['phase']='ready'
@@ -1548,6 +1550,42 @@ class DesktopTest(unittest.TestCase):
             app.render(dict(lobby.room, phase='starting', locked=True))
             self.assertIn('Locked', app.room_heading.get())
             self.assertEqual(app.room_lock_toggle.cget('state'), 'disabled')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    def test_team_balance_limit_is_a_capability_gated_leader_preset(self):
+        from desktop_launcher import lobby_rule_snapshot
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+
+        def wait_idle():
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertFalse(app.busy)
+
+        try:
+            wait_idle()
+            lobby.room['teamBalanceLimit'] = 1
+            app.render(lobby.room)
+            self.assertFalse(app.balance_row.winfo_manager())
+            self.assertNotIn('teamBalanceLimit', lobby_rule_snapshot(lobby.room, app.caps))
+            app.caps['teamBalanceLimitEnabled'] = True
+            app.render(lobby.room)
+            self.assertEqual(str(app.balance_limit.cget('state')), 'readonly')
+            app.balance_limit.current(1)
+            app.balance_limit.event_generate('<<ComboboxSelected>>')
+            wait_idle()
+            self.assertIn(('rules', {'teamBalanceLimit': 2}), lobby.calls)
+            self.assertEqual(lobby_rule_snapshot(lobby.room, app.caps)['teamBalanceLimit'], 2)
+            self.assertEqual(lobby_rule_snapshot(lobby.room, app.caps, defaults=True)['teamBalanceLimit'], 1)
+            for room in (dict(lobby.room, playerId='two'), dict(lobby.room, phase='starting')):
+                app.render(room)
+                self.assertEqual(str(app.balance_limit.cget('state')), 'disabled')
         finally:
             app.close()
             app.close_worker.join(2)
