@@ -1956,7 +1956,6 @@ local function flag_marker_placement(env)
     local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
     assert(valid(layout) and valid(system),'flag_marker_placement_libraries_required')
     local missing={}
-    local lifted=setmetatable({},{__mode='k'})
 
     local function read(object,key)
         local ok,value=pcall(function() return object[key] end)
@@ -2019,8 +2018,21 @@ local function flag_marker_placement(env)
         if not from or not to then return end
         local size=container:GetDesiredSize()
         if type(size.Y)~='number' then return end
-        -- The stand icon is centred on the native target; half its drawn height clears it.
-        local lift=from.Y-to.Y+margin+size.Y*(markerScale or 1)/2
+        -- The stand icon is centred on the native target, and retail draws the distance
+        -- text below it (DistanceText at +24). The lowest of the two is the bottom edge.
+        local bottom=size.Y/2
+        local text=read(widget,'DistanceText')
+        local textSlot=valid(text) and read(text,'Slot')
+        if valid(textSlot) then
+            local shown=text:GetVisibility()
+            if shown~=1 and shown~=2 then
+                local at,textSize=textSlot:GetPosition(),text:GetDesiredSize()
+                if type(at.Y)=='number' and type(textSize.Y)=='number' then
+                    bottom=math.max(bottom,at.Y+textSize.Y)
+                end
+            end
+        end
+        local lift=from.Y-to.Y+margin+bottom*(markerScale or 1)
         if lift<=0 then return end
         return {X=to.X-from.X,Y=-lift}
     end
@@ -2036,23 +2048,15 @@ local function flag_marker_placement(env)
         if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
         apply_size(container,slot,markerScale)
         if kind~='stand' or type(target)~='table' or type(target.X)~='number' then return end
-        -- The game writes Container's position on each update; keep that as the base so a
-        -- lift is never added to an earlier one.
-        local position=slot:GetPosition()
-        local state=lifted[container]
-        local base=position
-        if state and same(position,state.written) then base=state.base end
-        local offset=stand_lift(widget,container,target,markerScale)
-        if not offset then
-            if state then
-                if same(position,state.written) then slot:SetPosition({X=base.X,Y=base.Y}) end
-                lifted[container]=nil
-            end
-            return
-        end
-        local written={X=base.X+offset.X,Y=base.Y+offset.Y}
-        slot:SetPosition(written)
-        lifted[container]={base={X=base.X,Y=base.Y},written=written}
+        -- Lift with Container's render translation, as the size uses its render scale.
+        -- The game owns Container's slot position and can rewrite it after this update,
+        -- which undid the earlier slot lift at range (#416); retail never sets this
+        -- translation. It is absolute, so it cannot build up.
+        local offset=stand_lift(widget,container,target,markerScale) or {X=0,Y=0}
+        local transform=read(container,'RenderTransform')
+        local current=transform and read(transform,'Translation')
+        if current and type(current.X)=='number' and same(current,offset) then return end
+        container:SetRenderTranslation({X=offset.X,Y=offset.Y})
         return true
     end
 end

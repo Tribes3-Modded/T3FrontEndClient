@@ -104,7 +104,20 @@ function f.marker(class,flag)
         self.RenderTransform.Scale={X=scale.X,Y=scale.Y}
     end
     function container:GetDesiredSize() return {X=67,Y=64} end
+    container.translationWrites=0
+    function container:SetRenderTranslation(t)
+        self.RenderTransform.Translation={X=t.X,Y=t.Y}
+        self.translationWrites=self.translationWrites+1
+    end
     widget.Container=container
+    -- Retail draws the distance text below the icon: top at +24, about 19.5 tall (probed).
+    local text={Slot={}}
+    function text:IsValid() return true end
+    function text:GetVisibility() return 4 end
+    function text:GetDesiredSize() return {X=25.5,Y=19.5} end
+    function text.Slot:IsValid() return true end
+    function text.Slot:GetPosition() return {X=0,Y=24} end
+    widget.DistanceText=text
     local outer={}
     function outer:IsValid() return true end
     function outer:GetPosition() return {X=0,Y=0} end
@@ -484,7 +497,12 @@ local function placed_widget(class,flag)
     rawset(widget,'GetOwningPlayer',function() return pc end)
     return widget
 end
-local function position(widget) return widget.Container.Slot.position end
+local function position(widget)
+    local p,t=widget.Container.Slot.position,widget.Container.RenderTransform.Translation
+    return {X=p.X+t.X,Y=p.Y+t.Y}
+end
+-- The marker's lowest drawn edge below the point the game places: the distance text.
+local BOTTOM=24+19.5
 -- The retail write: Container's slot at the target's screen point, or held at the edge.
 local function native_write(widget,target)
     local front,screen=project(target)
@@ -554,7 +572,8 @@ for _,view in ipairs({{W=1920,H=1080},{W=2560,H=1440},{W=3440,H=1440}}) do
             for _=1,3 do
                 update(widget,target)
                 local pos=position(widget)
-                local bottom=pos.Y+64*scale/2
+                local bottom=pos.Y+BOTTOM*scale
+                assert(widget.Container.Slot.writes==0,'lift moved the slot the game owns')
                 assert(near(pos.X,ui(target).X),'stand icon left its flag')
                 assert(bottom<=ui(top).Y-8+0.01,'stand icon still covers the flag')
                 assert(near(bottom,ui(top).Y-8) or near(pos.Y,ui(target).Y),'lift is not just enough')
@@ -565,6 +584,35 @@ for _,view in ipairs({{W=1920,H=1080},{W=2560,H=1440},{W=3440,H=1440}}) do
     end
 end
 '''.replace('@@SCALE@@', str(quarter / 4)), scale=quarter / 4)
+
+    def test_far_home_flag_is_cleared_by_the_icon_and_its_distance_text(self):
+        # DMW .007: at 95 m the icon and its distance covered the flag. The game aims
+        # the stand icon about 55 cm above the flag top.
+        self.placement(r'''
+f.view,f.dpi={W=2560,H=1440},1.0
+for _,range in ipairs({9500,30000,1300}) do
+    local flag=world_flag({X=range,Y=200,Z=-300})
+    local top={X=range,Y=200,Z=-300+200}
+    local target={X=range,Y=200,Z=-300+255}
+    local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+    for _=1,3 do
+        update(widget,target)
+        local pos=position(widget)
+        assert(pos.Y+BOTTOM<=ui(top).Y-8+0.01,'distance text still covers the flag at '..range)
+        assert(pos.Y+32<ui(top).Y,'icon still covers the flag at '..range)
+    end
+end
+''')
+
+    def test_lift_survives_the_game_rewriting_its_slot_after_the_update(self):
+        self.placement(r'''
+local flag,target,top=home({X=9500,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+native_write(widget,target) -- the game writes Container's slot again later in the frame
+assert(position(widget).Y+BOTTOM*0.5<=ui(top).Y-8+0.01,'the game undid the lift')
+assert(widget.Container.Slot.writes==0)
+''', scale=0.5)
 
     def test_lift_never_builds_up_when_the_game_skips_a_write(self):
         self.placement(r'''
@@ -577,6 +625,9 @@ for _=1,5 do hook(widget,target) end -- updates where the game did not rewrite C
 assert(near(position(widget).Y,first.Y) and near(position(widget).X,first.X),'lift built up')
 update(widget,target)
 assert(near(position(widget).Y,first.Y),'lift changed after a fresh native write')
+local writes=widget.Container.translationWrites
+update(widget,target)
+assert(widget.Container.translationWrites==writes,'an unchanged lift is rewritten every update')
 ''', scale=0.5)
 
     def test_size_scales_the_container_about_the_point_the_game_places(self):
@@ -612,7 +663,7 @@ for _,v in ipairs({{X=3000,Y=-200,Z=190},{X=2500,Y=400,Z=-60}}) do -- carried, d
     local widget=placed_widget('UI_Game_Overlay_FlagObjective',world_flag(v))
     update(widget,v)
     assert(near(position(widget).X,ui(v).X) and near(position(widget).Y,ui(v).Y))
-    assert(widget.Container.Slot.writes==0,'moving flag icon was moved')
+    assert(widget.Container.Slot.writes==0 and widget.Container.translationWrites==0,'moving flag icon was moved')
     assert(drawn(widget)==0.5)
 end
 ''', scale=0.5)
