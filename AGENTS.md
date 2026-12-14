@@ -166,6 +166,14 @@ Steps for any agent before committing:
 
 CI enforces the parts a machine can check: `python tools/project_milestones.py check` validates the files, and `python tools/check_commit_message.py --tracker` fails a branch or pull request whose commits name a milestone whose file the branch never changed. The judgement parts (an honest progress line, issues kept in step) are every agent's responsibility. Report the milestone updates to the user along with the change explanation.
 
+## Player settings apply now
+
+Every setting a player can change (Starter, in-game menu, Linux Starter) takes effect in the current session, including a match already running (DeadManWalking, Dec 14, #491).
+
+- If a setting truly cannot apply until later, the control says so plainly beside it, with exactly what the player must do (for example "Leave and rejoin the match to see the new size").
+- A control that does nothing in the current situation says why (for example "Shown only when the lobby has Flag indicators on").
+- A setting that silently waits for the next launch is a bug.
+
 ## Checks
 
 Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py"`. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.

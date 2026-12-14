@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-13
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -25,6 +25,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #202 HUD: Flag icon jitters while following the carrier
 - [ ] #206 HUD: Clamp flag does not keep the icon on the left or right edge
 - [ ] #203 Show the current score target on the CTF HUD
+- [ ] #491 Flag marker size does not apply during a match, and the home icon can drop onto the flag
 - [ ] #416 Flag indicators missing on Arx Novena and detached on Drydock
 
 ## Progress log
@@ -45,3 +46,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-13: Refs #416, dev/aoakeley. A native probe (Katabatic, dev kit, read only) showed the game places flag icons through the inner Container panel during UpdatePosition_Vector only, and home stands have CachedFlag and no Content; .006 resized a missing part and lifted nothing. Marker size now scales Container about the point the game places; home stand icons are lifted above the flag mesh from the game's latest position, so the lift cannot build up; one hook per game process. The dropped state was not covered by the probe; needs DMW's in-game check.
 - 2026-12-13: Refs #416, dev/aoakeley. .007: marker size confirmed fixed by DMW, but dropped flags still had no icon. Regression from dbaa3de (Dec 4), which dropped the held-state refresh for the in-world moving-flag widget; the replicated holder can still name the thrower after a drop, so the widget stayed in its carried state and drew nothing. The moving-flag widget is now refreshed with OnFlagHeldChanged from the same corrected holder state the minimap uses, only when its CachedHolderInfo differs. Needs DMW's in-game drop check.
 - 2026-12-13: Refs #416, dev/aoakeley (PR #486, 2nd commit). .007: at range the home icon and its distance still covered the flag. The lift now uses Container's render translation (the game owns and can rewrite the slot position; the size's render scale on the same Container survives), and the bottom edge counts the distance text drawn below the icon (+24, ~19.5 tall). Not checked in game; whether the old slot lift was being overwritten is unproven.
+- 2026-12-14: Flag marker size now applies during a match on Windows (Linux says rejoin), 100% restores the native size, and a failed read keeps the home icon lift (#491, dev/aoakeley). Lua tests pass; not yet seen in a native match.

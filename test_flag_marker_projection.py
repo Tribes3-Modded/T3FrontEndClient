@@ -1,5 +1,7 @@
 """Exercise the late-binding adapter around the retail world flag widgets."""
 from pathlib import Path
+import json
+import tempfile
 import unittest
 
 from lupa.lua54 import LuaRuntime
@@ -161,7 +163,7 @@ end
 
 
 class RetailFlagOverlayTest(unittest.TestCase):
-    def run_lua(self, case, scale=None, *, enabled=True):
+    def run_lua(self, case, scale=None, *, enabled=True, size_file=None):
         source = SOURCE.read_text(encoding='utf-8')
         start = source.index('local function flag_marker_placement(env)')
         end = source.index('local shockLanceVisualFailed', start)
@@ -170,6 +172,8 @@ class RetailFlagOverlayTest(unittest.TestCase):
         adapter = source[helper:source.index('\nlocal ', helper + 10)] + '\n' + adapter
         if scale is not None:
             adapter = adapter.replace('local markerScale=1.0', f'local markerScale={scale}', 1)
+        if size_file is not None:
+            adapter = adapter.replace('local markerSizeFile=nil', f'local markerSizeFile={json.dumps(size_file)}', 1)
         setup = """
 local errors={}
 f.reports={}
@@ -546,7 +550,7 @@ end
 class FlagMarkerPlacementTest(unittest.TestCase):
     """#416: marker size and the home-stand lift on the probed retail widgets."""
 
-    def placement(self, body, scale=1.0):
+    def placement(self, body, scale=1.0, size_file=None):
         RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
 f.overlay();tick(1)
 assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..@@SIZE@@,
@@ -555,7 +559,7 @@ assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_posi
 assert(f.hooks[root..'UpdatePosition_Vector'] and not f.hooks[root..'UpdatePosition'],
     'the game only calls UpdatePosition_Vector')
 assert(#errors==0)
-''' + body + '\nassert(#errors==0)\nreturn true', scale=scale)
+''' + body + '\nassert(#errors==0)\nreturn true', scale=scale, size_file=size_file)
 
     def test_home_stand_icon_clears_its_flag_at_every_size_view_and_ui_scale(self):
         for quarter in (1, 2, 3, 4):
@@ -647,6 +651,47 @@ local writes=moving.scaleWrites
 update(moving,{X=3000,Y=100,Z=0})
 assert(moving.scaleWrites==writes,'size is rewritten only after a reset')
 ''', scale=0.25)
+
+    def test_size_changed_during_a_match_applies_without_rejoining(self):
+        # DMW Dec 14 (#491): 25% in the Starter did nothing to the match he was playing.
+        with tempfile.TemporaryDirectory() as folder:
+            path = (Path(folder) / 'flag-marker-size.json').as_posix()
+            Path(path).write_text('4', encoding='ascii')
+            self.placement(r'''
+local function save(quarters)
+    local file=assert(io.open(@@PATH@@,'wb'));file:write(quarters);file:close()
+end
+local flag,target,top=home({X=4200,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(stand,target)
+assert(stand.scaleWrites==0,'100% must leave the native size alone')
+local full=position(stand).Y
+save('1');tick(1);update(stand,target)
+assert(drawn(stand)==1,'the size is reread at most once a second')
+tick(2);update(stand,target)
+assert(drawn(stand)==0.25,'a size saved during the match was ignored')
+assert(reported('FLAG_MARKER_SIZE_CHANGED|size=0.25')==1)
+assert(position(stand).Y>full,'the smaller icon needs a smaller lift')
+assert(position(stand).Y+BOTTOM*0.25<=ui(top).Y-8+0.01,'the smaller icon covers the flag')
+save('4');tick(3);update(stand,target)
+assert(drawn(stand)==1,'going back to 100% kept the old size')
+assert(near(position(stand).Y,full),'going back to 100% kept the old lift')
+save('junk');tick(4);update(stand,target)
+assert(drawn(stand)==1)
+'''.replace('@@PATH@@', json.dumps(path)), size_file=path)
+
+    def test_a_failed_read_keeps_the_lift_instead_of_covering_the_flag(self):
+        self.placement(r'''
+local flag,target=home({X=7100,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+local lifted=position(widget).Y
+assert(lifted<ui(target).Y)
+function widget.Container:GetDesiredSize() return {} end
+for _=1,3 do update(widget,target) end
+assert(near(position(widget).Y,lifted),'a failed read dropped the icon onto the flag')
+assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1,'the reason is reported once')
+''', scale=0.5)
 
     def test_full_size_leaves_the_native_icons_alone(self):
         self.placement(r'''

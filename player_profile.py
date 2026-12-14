@@ -560,6 +560,11 @@ def _recover(path, root, raw, reason, good, fallback):
     return restored
 
 
+def flag_marker_size_path():
+    """The saved marker size file; the game rereads it during a match (#491)."""
+    return _child(user_profile_root(), FLAG_MARKER_SIZE_FILE)
+
+
 def load_flag_marker_size():
     """Return the local player's marker size in quarters."""
     try:
