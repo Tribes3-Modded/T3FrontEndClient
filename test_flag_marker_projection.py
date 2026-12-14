@@ -680,6 +680,44 @@ save('junk');tick(4);update(stand,target)
 assert(drawn(stand)==1)
 '''.replace('@@PATH@@', json.dumps(path)), size_file=path)
 
+    def test_size_raised_mid_match_lifts_the_bigger_icon_clear_of_the_flag(self):
+        # DMW Dec 14 (#491): joined at 25%, raised the size during the match, and the icon covered the flag.
+        for quarters in ('2', '4'):
+            with self.subTest(size=quarters), tempfile.TemporaryDirectory() as folder:
+                path = (Path(folder) / 'flag-marker-size.json').as_posix()
+                Path(path).write_text('1', encoding='ascii')
+                self.placement(r'''
+local flag,target,top=home({X=8700,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(stand,target)
+assert(position(stand).Y+BOTTOM*0.25<=ui(top).Y-8+0.01,'25% icon covers the flag')
+local file=assert(io.open(@@PATH@@,'wb'));file:write('@@Q@@');file:close()
+tick(2);update(stand,target)
+local scale=@@Q@@/4
+assert(drawn(stand)==scale,'the new size was not applied')
+assert(position(stand).Y+BOTTOM*scale<=ui(top).Y-8+0.01,'the bigger icon covers the flag')
+'''.replace('@@PATH@@', json.dumps(path)).replace('@@Q@@', quarters), scale=0.25, size_file=path)
+
+    def test_a_rebuilt_stand_icon_without_its_flag_link_still_clears_the_flag(self):
+        # After a mid-match setting change the game rebuilt the stand icon; with no flag link it got no lift.
+        self.placement(r'''
+local flag,target,top=home({X=8700,Y=0,Z=0})
+local other=world_flag({X=30000,Y=6000,Z=0})
+f.flags={other,flag}
+for _,link in ipairs({'none','other'}) do
+    local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+    rawset(stand,'CachedFlag',link=='other' and other or nil)
+    update(stand,target);update(stand,target)
+    assert(position(stand).Y+BOTTOM*0.5<=ui(top).Y-8+0.01,'a rebuilt icon covers the flag ('..link..')')
+end
+assert(reported('FLAG_STAND_FLAG_RELINKED|reason=no_flag')==1)
+assert(reported('FLAG_STAND_FLAG_RELINKED|reason=other_flag')==1)
+flag.at={X=20000,Y=4000,Z=0} -- taken: the icon goes back to the game's own point
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(stand,target)
+assert(near(position(stand).Y,ui(target).Y),'a lift was kept for a flag that left its stand')
+''', scale=0.5)
+
     def test_a_failed_read_keeps_the_lift_instead_of_covering_the_flag(self):
         self.placement(r'''
 local flag,target=home({X=7100,Y=0,Z=0})
