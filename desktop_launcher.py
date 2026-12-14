@@ -4738,7 +4738,8 @@ class Desktop:
         tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 
     def add_flag_marker_percent_setting(self, window):
-        from player_profile import ProfileError, load_flag_marker_percent, save_flag_marker_percent
+        from player_profile import (FLAG_MARKER_MAX, FLAG_MARKER_MIN, ProfileError, load_flag_marker_percent,
+                                    save_flag_marker_percent, snap_flag_marker_percent)
 
         tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
         size = tk.IntVar(window, value=load_flag_marker_percent())
@@ -4754,8 +4755,17 @@ class Desktop:
         size_status = tk.StringVar(window, value=applies + rule)
 
         def save_marker_size(*_):
-            # The slider holds the real percent, the same value the game reads (#491).
-            selected = min(100, max(25, round(size.get() / 25) * 25))
+            # The slider holds the real percent, the same value the game reads (#491), any whole
+            # number from 25 to 100; near a notch (25/50/75/100) it settles on the notch.
+            try:
+                selected = snap_flag_marker_percent(size.get())
+            except (tk.TclError, ValueError):
+                return
+            if selected != size.get():
+                # Tcl runs no trace while this one runs, so the notch is set once it returns; that
+                # write comes back here and is saved.
+                window.after_idle(lambda: size.set(selected))
+                return
             size_label.set(f'In-world flag marker size · {selected}%')
             try:
                 save_flag_marker_percent(selected)
@@ -4765,18 +4775,19 @@ class Desktop:
                 size_status.set(('Saved. ' + applies + rule) if live else
                                 ('Saved. Leave and rejoin the match to see the new size.' + rule))
 
-        slider = tk.Scale(window, from_=25, to=100, resolution=25, orient='horizontal', variable=size,
-                          showvalue=False, highlightthickness=0, bg=BG, fg=TEXT, troughcolor=PANEL,
-                          length=260, label='25% to 100%')
+        slider = tk.Scale(window, from_=FLAG_MARKER_MIN, to=FLAG_MARKER_MAX, resolution=1, orient='horizontal',
+                          variable=size, showvalue=False, highlightthickness=0, bg=BG, fg=TEXT,
+                          troughcolor=PANEL, length=260, label='25% to 100%', tickinterval=25)
         if self.embedded:
             slider.configure(troughcolor='#293949', bg='#ffb45c', activebackground='#ffcb87',
-                             width=9, sliderlength=16, sliderrelief='flat', borderwidth=0, label='')
+                             width=9, sliderlength=16, sliderrelief='flat', borderwidth=0, label='',
+                             tickinterval=0)  # the notch row below marks 25/50/75/100
         slider.pack(anchor='w')
         if self.embedded:
-            steps = tk.Frame(window, bg=BG, width=260, height=window.winfo_pixels('.22i'))
+            steps = tk.Frame(window, bg=BG, width=260, height=window.winfo_pixels('.4i'))
             steps.pack(anchor='w')
             for index, label in enumerate(('25%', '50%', '75%', '100%')):
-                tk.Label(steps, text=label, bg=BG, fg=MUTED, font=('Segoe UI', 9)).place(
+                tk.Label(steps, text='|\n' + label, bg=BG, fg=MUTED, font=('Segoe UI', 9)).place(  # a notch
                     relx=index/3, anchor='nw' if index == 0 else 'ne' if index == 3 else 'n')
         size.trace_add('write', save_marker_size)
         tk.Label(window, textvariable=size_status, bg=BG, fg=MUTED, font=('Segoe UI', 10),

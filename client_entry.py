@@ -732,7 +732,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
-    parser.add_argument('--flag-marker-percent', type=int, choices=(25, 50, 75, 100), help=argparse.SUPPRESS)
+    parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)

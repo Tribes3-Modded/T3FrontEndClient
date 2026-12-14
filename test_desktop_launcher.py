@@ -1637,12 +1637,18 @@ class DesktopTest(unittest.TestCase):
                     panel = app.settings_window
                     slider = next(widget for widget in panel.winfo_children() if isinstance(widget, tk.Scale))
                     self.assertEqual((slider.get(), float(slider.cget('to'))), (100, 100))
-                    for percent in (25, 50, 75):  # the slider holds the real percent (#491)
-                        slider.set(percent)
+                    # The slider holds the real percent (#491): any whole number, snapping near a notch.
+                    for moved, percent in ((25, 25), (37, 37), (48, 50), (61, 61), (73, 75)):
+                        slider.set(moved)
                         root.update()
+                        root.update()  # the snap writes the notch back, and the slider redraws
+                        self.assertEqual(slider.get(), percent)
                         self.assertEqual(load_flag_marker_percent(), percent)
                         self.assertEqual(json.loads((first / 'flag-marker-size.json').read_text()),
                                          {'sizePercent': percent})
+                        shown = [panel.getvar(str(widget.cget('textvariable'))) for widget in panel.winfo_children()
+                                 if isinstance(widget, tk.Label) and str(widget.cget('textvariable'))]
+                        self.assertIn(f'In-world flag marker size · {percent}%', shown)
                     panel.destroy()
                     app.show_settings()
                     reopened = next(widget for widget in app.settings_window.winfo_children()

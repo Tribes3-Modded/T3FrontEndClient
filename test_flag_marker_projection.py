@@ -685,7 +685,7 @@ end
     def test_every_slider_step_gives_the_same_scale_live_as_at_a_cold_join(self):
         # DMW Dec 14 (#491): the setting is saved as the real percent; the live reread and the join read it
         # the same way, and a raised size still clears the flag.
-        for percent in (25, 50, 75, 100):
+        for percent in (25, 37, 50, 75, 100):
             with self.subTest(percent=percent), tempfile.TemporaryDirectory() as folder:
                 path = (Path(folder) / 'flag-marker-size.json').as_posix()
                 Path(path).write_text('{"sizePercent": 25}', encoding='ascii')

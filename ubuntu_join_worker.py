@@ -103,7 +103,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
     flag_marker_percent = request.get('flag_marker_percent', DEFAULT_FLAG_MARKER_PERCENT)
-    if type(flag_marker_percent) is not int or flag_marker_percent not in (25, 50, 75, 100):
+    if type(flag_marker_percent) is not int or not 25 <= flag_marker_percent <= 100:
         raise ValueError('Invalid flag marker size in Clan Wars handoff.')
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'

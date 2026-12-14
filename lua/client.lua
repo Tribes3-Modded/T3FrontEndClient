@@ -2083,7 +2083,7 @@ end
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local markerScale=1.0
-    -- The Starter's saved size, {"sizePercent": 50}, reread once a second so a change made
+    -- The Starter's saved size, {"sizePercent": 37} (25-100), reread once a second so a change made
     -- during a match applies to it (#491). nil when the size was fixed at launch.
     local markerSizeFile=nil
     local sizeCheckedAt
@@ -2097,7 +2097,7 @@ local function flag_marker_policy(env)
         local text=file:read(64)
         file:close()
         local percent=tonumber(type(text)=='string' and text:match('^%s*{%s*"sizePercent"%s*:%s*(%d+)%s*}%s*$'))
-        if percent~=25 and percent~=50 and percent~=75 and percent~=100 then return end
+        if not percent or percent<25 or percent>100 then return end
         if percent/100==markerScale then return end
         markerScale=percent/100
         report('FLAG_MARKER_SIZE_CHANGED|size='..markerScale)
