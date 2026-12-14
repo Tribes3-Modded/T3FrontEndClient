@@ -2945,6 +2945,66 @@ end
 local clientWorld=nil
 local lastJoin=0
 -- client_entry sets this false for --no-boundary-warning (lobby boundary warn_players=false, #96).
+local configurePerimeter=(function()
+local blockPerimeter=nil
+local applied
+-- BEGIN lobby perimeter
+local function apply_perimeter(world,block,valid,signature,report)
+ local function same(a,b)
+  return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() and a:GetFullName()==b:GetFullName()
+ end
+ local plans={}
+ local tag=FName('T3MissionPerimeter')
+ for _,kind in ipairs({{'TriggerBox','CollisionComponent'},{'StaticMeshActor','StaticMeshComponent'}}) do
+  for _,actor in ipairs(FindAllOf(kind[1]) or {}) do
+   if valid(actor) and same(actor:GetWorld(),world) and actor:ActorHasTag(tag) then
+    assert(actor:GetClass():GetFullName()=='Class /Script/Engine.'..kind[1],'boundary_wall_class')
+    local component=actor[kind[2]]
+    assert(valid(component) and same(component:GetOwner(),actor) and same(component:GetWorld(),world),
+           'boundary_wall_component')
+    plans[#plans+1]={component=component}
+   end
+  end
+ end
+ if #plans==0 then report('BOUNDARY_WALL_UNAVAILABLE|reason=no_perimeter');return end
+ local prefix='/Script/Engine.PrimitiveComponent:'
+ signature(prefix..'GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
+ signature(prefix..'GetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'ReturnValue','ByteProperty',1}})
+ signature(prefix..'SetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'NewResponse','ByteProperty',1}})
+ -- Map Tool mission_perimeter_collision.lua: change only the pawn channel. Keep vehicle and trace settings.
+ local pawn,desired=2,block and 2 or 0
+ for _,plan in ipairs(plans) do
+  assert(plan.component:GetCollisionObjectType()==0,'boundary_wall_not_static')
+  plan.previous=plan.component:GetCollisionResponseToChannel(pawn)
+  assert(plan.previous==0 or plan.previous==1 or plan.previous==2,'boundary_wall_response')
+ end
+ local changed={}
+ local ok,err=pcall(function()
+  for _,plan in ipairs(plans) do
+   if plan.previous~=desired then
+    changed[#changed+1]=plan
+    plan.component:SetCollisionResponseToChannel(pawn,desired)
+    assert(plan.component:GetCollisionResponseToChannel(pawn)==desired,'boundary_wall_readback')
+   end
+  end
+ end)
+ if not ok then
+  for _,plan in ipairs(changed) do
+   pcall(function() plan.component:SetCollisionResponseToChannel(pawn,plan.previous) end)
+  end
+  error(err)
+ end
+ report(('BOUNDARY_WALL_READY|block=%s|faces=%d|changed=%d'):format(tostring(block),#plans,#changed))
+end
+-- END lobby perimeter
+return function(world)
+ if blockPerimeter==nil or same_object(applied,world) then return end
+ applied=world
+ local ok,why=pcall(apply_perimeter,world,blockPerimeter,valid,signature,report)
+ if not ok then report('BOUNDARY_WALL_ERROR|'..tostring(why):sub(1,180)) end
+end
+end)()
+
 local missionBoundaryWarnings=true
 -- Embedded in the signed client script so an update needs no new package path.
 local warn_mission_boundary=(function()
@@ -5374,6 +5434,7 @@ local function client_tick(sys)
         if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)
         else refresh_match_server_label(nil,nil) end
     end)
+    if sessionReady and same_object(world,gs:GetWorld()) then configurePerimeter(world) end
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)

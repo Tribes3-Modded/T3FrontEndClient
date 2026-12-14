@@ -391,6 +391,8 @@ class CommunityGame:
                 argv.append('--no-weather')
             if target.get('minimapVisibility'):
                 argv += ['--minimap-visibility', target['minimapVisibility']]
+            if 'boundaryWall' in target:
+                argv += ['--boundary-wall', 'block' if target['boundaryWall'] else 'ignore']
             if (target.get('boundary') or {}).get('warn_players') is False:
                 argv.append('--no-boundary-warning')
             if public_name is not None:

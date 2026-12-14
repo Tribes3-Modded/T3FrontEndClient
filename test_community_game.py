@@ -456,6 +456,12 @@ class CommunityGameTest(unittest.TestCase):
                 with self.subTest(observer=observer):
                     legacy = client._validated_target(match, 'Stonehenge', spectator=observer)
                     self.assertNotIn('minimapVisibility', legacy)
+                    self.assertNotIn('boundaryWall', legacy)
+                    for block in (True, False):
+                        target = client._validated_target(dict(match, boundaryWall=block), 'Stonehenge', spectator=observer)
+                        self.assertIs(target['boundaryWall'], block)
+                    with self.assertRaisesRegex(CommunityError, 'Invalid boundary wall'):
+                        client._validated_target(dict(match, boundaryWall=1), 'Stonehenge', spectator=observer)
                     hidden = client._validated_target(dict(match, minimapVisibility='hidden'), 'Stonehenge',
                                                       spectator=observer)
                     self.assertEqual(hidden['minimapVisibility'], 'hidden')
@@ -494,13 +500,19 @@ class CommunityGameTest(unittest.TestCase):
                 self.game.owner.run_owned_job = run
                 target = dict(self.lobby.match_target())
                 target.pop('boundary', None)
+                target.pop('boundaryWall', None)
                 if boundary is not None:
                     target['boundary'] = boundary
+                    target['boundaryWall'] = expected
                 self.lobby.match_target = lambda target=target: dict(target)
                 self.game.start()
                 self.assertTrue(done.wait(2))
                 self.game.wait(2)
                 self.assertEqual('--no-boundary-warning' in captured, expected)
+                if boundary is None:
+                    self.assertNotIn('--boundary-wall', captured)
+                else:
+                    self.assertEqual(captured[captured.index('--boundary-wall') + 1], 'block' if expected else 'ignore')
 
     def test_unconfirmed_cleanup_is_quarantined(self):
         self.game.owner.run_owned_job = lambda *a,**k: {'status':'terminal','exit_code':0,'job_active_processes_at_parent_exit':1}

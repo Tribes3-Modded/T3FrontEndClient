@@ -630,6 +630,10 @@ class CommunityClient:
             if match['minimapVisibility'] not in ('hidden', 'hidden_if_sensorless'):
                 raise CommunityError('Invalid match minimap policy.')
             target['minimapVisibility'] = match['minimapVisibility']
+        if 'boundaryWall' in match:
+            if type(match['boundaryWall']) is not bool:
+                raise CommunityError('Invalid boundary wall policy.')
+            target['boundaryWall'] = match['boundaryWall']
         if match.get('boundary') is not None:
             try:
                 target['boundary'] = validated_boundary(match['boundary'])
