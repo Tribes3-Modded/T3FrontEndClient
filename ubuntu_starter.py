@@ -262,7 +262,7 @@ class GameHandoff:
 
     def _send(self, role, **values):
         from community_transport import CommunityError
-        from player_profile import load_flag_marker_size
+        from player_profile import load_flag_marker_percent
         with self.lock:
             if self.snapshot()['status'] in ACTIVE:
                 raise CommunityError('A Clan Wars game is already open.')
@@ -286,7 +286,7 @@ class GameHandoff:
                 details = dict(connection=self.lobby.connection, role=role,
                                code=self.lobby.code, token=self.lobby.token, player=self.lobby.player_id,
                                direct_session=self.lobby.direct_session,
-                               flag_marker_size=load_flag_marker_size(),
+                               flag_marker_percent=load_flag_marker_percent(),
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
             write_private(request/'request.json', details)
@@ -735,7 +735,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 self.add_release_channel_setting(settings)
                 if self.cluster_picker is not None:
                     self.cluster_picker.add_local_list_setting(settings)
-            self.add_flag_marker_size_setting(settings)
+            self.add_flag_marker_percent_setting(settings)
             self.button(settings, 'About this launcher', lambda: messagebox.showinfo(
                 'About this launcher',
                 f'Clan Wars connects to {lobby.authority} for lobbies and matches. '

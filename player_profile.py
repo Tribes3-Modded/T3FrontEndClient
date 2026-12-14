@@ -38,7 +38,10 @@ RETAIL_INPUT_KEYS = {'customactionkeymappings', 'savedsettingsconfig'}
 RETAIL_PROMPT_FILE = 'retail-import-prompt.json'
 FLAG_MARKER_SIZE_FILE = 'flag-marker-size.json'
 LAST_GOOD_DIRECTORY = 'last-good'  # one verified copy per managed settings file (#427)
-DEFAULT_FLAG_MARKER_SIZE = 4
+# The in-world flag marker size is saved as the real percent, {"sizePercent": 50} (#491). Files from
+# before held the slider's step (1-4); they are converted once on load.
+FLAG_MARKER_PERCENTS = (25, 50, 75, 100)
+DEFAULT_FLAG_MARKER_PERCENT = 100
 
 # The signed builder embeds the remaining Starter skin artwork here.
 STARTER_SKIN_ART = {}
@@ -565,22 +568,35 @@ def flag_marker_size_path():
     return _child(user_profile_root(), FLAG_MARKER_SIZE_FILE)
 
 
-def load_flag_marker_size():
-    """Return the local player's marker size in quarters."""
+def load_flag_marker_percent():
+    """The local player's flag marker size in percent: 25, 50, 75 or 100.
+
+    A file from before #491 held the slider's step (1-4); it is converted to the percent once and written
+    back, so the game's live reread and every later start read the same value."""
     try:
-        size = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
+        value = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
     except (OSError, ValueError):
-        return DEFAULT_FLAG_MARKER_SIZE
-    return size if type(size) is int and 1 <= size <= 4 else DEFAULT_FLAG_MARKER_SIZE
+        return DEFAULT_FLAG_MARKER_PERCENT
+    if isinstance(value, dict) and type(value.get('sizePercent')) is int \
+            and value['sizePercent'] in FLAG_MARKER_PERCENTS:
+        return value['sizePercent']
+    if type(value) is int and 1 <= value <= 4:  # the old step
+        percent = value * 25
+        try:
+            save_flag_marker_percent(percent)
+        except (OSError, ProfileError):
+            pass  # read as the percent this time; the next load tries the conversion again
+        return percent
+    return DEFAULT_FLAG_MARKER_PERCENT
 
 
-def save_flag_marker_size(size):
-    if type(size) is not int or not 1 <= size <= 4:
-        raise ProfileError('Choose a flag marker size between 25% and 100%.')
+def save_flag_marker_percent(percent):
+    if type(percent) is not int or percent not in FLAG_MARKER_PERCENTS:
+        raise ProfileError('Choose a flag marker size of 25%, 50%, 75% or 100%.')
     profile = user_profile_root()
     path = _child(profile, FLAG_MARKER_SIZE_FILE)
     profile.mkdir(parents=True, exist_ok=True)
-    _atomic(path, json.dumps(size).encode('ascii'))
+    _atomic(path, json.dumps({'sizePercent': percent}).encode('ascii'))
 
 
 def load_projectile_settings():

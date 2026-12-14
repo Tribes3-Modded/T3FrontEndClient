@@ -4531,7 +4531,7 @@ class Desktop:
             self.add_map_archive_setting(game, status)
         tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),
                  justify='left', wraplength=420, anchor='w').pack(fill='x', pady=(12, 0))
-        self.add_flag_marker_size_setting(game)
+        self.add_flag_marker_percent_setting(game)
         self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
         if not self.embedded:
@@ -4737,12 +4737,12 @@ class Desktop:
         update()
         tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=(10, 14))
 
-    def add_flag_marker_size_setting(self, window):
-        from player_profile import ProfileError, load_flag_marker_size, save_flag_marker_size
+    def add_flag_marker_percent_setting(self, window):
+        from player_profile import ProfileError, load_flag_marker_percent, save_flag_marker_percent
 
         tk.Frame(window, bg=PANEL, height=1).pack(fill='x', pady=14)
-        size = tk.IntVar(window, value=load_flag_marker_size())
-        size_label = tk.StringVar(window, value=f'In-world flag marker size · {size.get() * 25}%')
+        size = tk.IntVar(window, value=load_flag_marker_percent())
+        size_label = tk.StringVar(window, value=f'In-world flag marker size · {size.get()}%')
         tk.Label(window, textvariable=size_label, bg=BG, fg=TEXT,
                  font=('Segoe UI', 11, 'bold'), anchor='w').pack(fill='x')
         # Windows games reread the saved size every second; the Linux join fixes it at
@@ -4754,17 +4754,18 @@ class Desktop:
         size_status = tk.StringVar(window, value=applies + rule)
 
         def save_marker_size(*_):
-            selected = size.get()
-            size_label.set(f'In-world flag marker size · {selected * 25}%')
+            # The slider holds the real percent, the same value the game reads (#491).
+            selected = min(100, max(25, round(size.get() / 25) * 25))
+            size_label.set(f'In-world flag marker size · {selected}%')
             try:
-                save_flag_marker_size(selected)
+                save_flag_marker_percent(selected)
             except (OSError, ProfileError) as exc:
                 size_status.set(f'Could not save flag marker size. {exc}')
             else:
                 size_status.set(('Saved. ' + applies + rule) if live else
                                 ('Saved. Leave and rejoin the match to see the new size.' + rule))
 
-        slider = tk.Scale(window, from_=1, to=4, resolution=1, orient='horizontal', variable=size,
+        slider = tk.Scale(window, from_=25, to=100, resolution=25, orient='horizontal', variable=size,
                           showvalue=False, highlightthickness=0, bg=BG, fg=TEXT, troughcolor=PANEL,
                           length=260, label='25% to 100%')
         if self.embedded:

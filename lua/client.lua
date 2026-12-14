@@ -1998,33 +1998,12 @@ local function flag_marker_placement(env)
         if x>=0 and x<=width and y>=0 and y<=height then return {X=x,Y=y} end
     end
     -- The stand's flag, while it sits on this stand.
-    -- A stand icon the game rebuilt mid-match (seen after changing a setting from the menu,
-    -- #491) can lose its flag link or point at the other flag. Without a flag the icon got no
-    -- lift and sat on the flag, so the flag that sits on this stand is found instead.
-    local relinked=setmetatable({},{__mode='k'})
-    local function on_stand(flag,target)
-        if not valid(flag) then return end
-        local at=flag:K2_GetActorLocation()
-        if type(at)~='table' or type(at.X)~='number' then return end
-        if (at.X-target.X)^2+(at.Y-target.Y)^2<=400^2 then return flag end
-    end
     local function home_flag(widget,target)
-        local cached=read(widget,'CachedFlag')
-        local flag=on_stand(cached,target) or on_stand(relinked[widget],target)
-        if flag then return flag end
-        for _,candidate in ipairs(FindAllOf('TopPickup_Flag') or {}) do
-            flag=on_stand(candidate,target)
-            if flag then
-                relinked[widget]=flag
-                local why=valid(cached) and 'other_flag' or 'no_flag'
-                if not missing['relink'..why] then
-                    missing['relink'..why]=true
-                    report('FLAG_STAND_FLAG_RELINKED|reason='..why)
-                end
-                return flag
-            end
-        end
-        if not valid(cached) then unavailable('UI_Game_Overlay_FlagBase_C','CachedFlag') end
+        local flag=read(widget,'CachedFlag')
+        if not valid(flag) then unavailable('UI_Game_Overlay_FlagBase_C','CachedFlag');return end
+        local at=flag:K2_GetActorLocation()
+        if (at.X-target.X)^2+(at.Y-target.Y)^2>400^2 then return end
+        return flag
     end
     -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
     -- Returns the offset, or nil and a reason. 'away' (flag off its stand) and 'off_screen'
@@ -2104,7 +2083,7 @@ end
 local function flag_marker_policy(env)
     local valid,report=env.valid,env.report
     local markerScale=1.0
-    -- The Starter's saved size (1-4 quarters), reread once a second so a change made
+    -- The Starter's saved size, {"sizePercent": 50}, reread once a second so a change made
     -- during a match applies to it (#491). nil when the size was fixed at launch.
     local markerSizeFile=nil
     local sizeCheckedAt
@@ -2115,11 +2094,12 @@ local function flag_marker_policy(env)
         sizeCheckedAt=second
         local file=io.open(markerSizeFile,'rb')
         if not file then return end
-        local text=file:read(16)
+        local text=file:read(64)
         file:close()
-        local quarters=tonumber(type(text)=='string' and text:match('^%s*([1-4])%s*$'))
-        if not quarters or quarters/4==markerScale then return end
-        markerScale=quarters/4
+        local percent=tonumber(type(text)=='string' and text:match('^%s*{%s*"sizePercent"%s*:%s*(%d+)%s*}%s*$'))
+        if percent~=25 and percent~=50 and percent~=75 and percent~=100 then return end
+        if percent/100==markerScale then return end
+        markerScale=percent/100
         report('FLAG_MARKER_SIZE_CHANGED|size='..markerScale)
     end
     local prefix='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'

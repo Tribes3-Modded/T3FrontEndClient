@@ -1623,7 +1623,7 @@ class DesktopTest(unittest.TestCase):
             app.close_worker.join(2)
 
     def test_flag_marker_size_is_saved_per_profile(self):
-        from player_profile import load_flag_marker_size
+        from player_profile import load_flag_marker_percent
 
         root = tk.Tk()
         root.withdraw()
@@ -1636,18 +1636,20 @@ class DesktopTest(unittest.TestCase):
                     app.show_settings()
                     panel = app.settings_window
                     slider = next(widget for widget in panel.winfo_children() if isinstance(widget, tk.Scale))
-                    self.assertEqual((slider.get(), float(slider.cget('to'))), (4, 4))
-                    for step in (1, 2, 3):
-                        slider.set(step)
+                    self.assertEqual((slider.get(), float(slider.cget('to'))), (100, 100))
+                    for percent in (25, 50, 75):  # the slider holds the real percent (#491)
+                        slider.set(percent)
                         root.update()
-                        self.assertEqual(load_flag_marker_size(), step)
+                        self.assertEqual(load_flag_marker_percent(), percent)
+                        self.assertEqual(json.loads((first / 'flag-marker-size.json').read_text()),
+                                         {'sizePercent': percent})
                     panel.destroy()
                     app.show_settings()
                     reopened = next(widget for widget in app.settings_window.winfo_children()
                                     if isinstance(widget, tk.Scale))
-                    self.assertEqual(reopened.get(), 3)
+                    self.assertEqual(reopened.get(), 75)
                 with patch('player_profile.user_profile_root', return_value=second):
-                    self.assertEqual(load_flag_marker_size(), 4)
+                    self.assertEqual(load_flag_marker_percent(), 100)
         finally:
             app.close()
             app.close_worker.join(2)

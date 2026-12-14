@@ -85,7 +85,7 @@ class ClientPreparationTest(unittest.TestCase):
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
   valid_label = 'Palo Alto "Beta" \\ West (US West)'
   for wall, (settings, saved_size, handoff_size, server_label) in zip((None, "block", "ignore"), (
-      ({}, None, None, None), ({}, 3, None, valid_label), ({'thumper': [30, 70]}, 3, 4, 'Invalid\nlabel')), strict=True):
+      ({}, None, None, None), ({}, 75, None, valid_label), ({'thumper': [30, 70]}, 75, 100, 'Invalid\nlabel')), strict=True):
    with self.subTest(settings=settings, saved_size=saved_size, handoff_size=handoff_size):
     descriptor = self.prepare()
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
@@ -94,7 +94,7 @@ class ClientPreparationTest(unittest.TestCase):
     if wall:
      argv += ['--boundary-wall', wall]
     if handoff_size is not None:
-     argv += ['--flag-marker-size', str(handoff_size)]
+     argv += ['--flag-marker-percent', str(handoff_size)]
     if settings:
      argv += ['--projectile-inheritance', json.dumps(settings)]
     if server_label is not None:
@@ -110,7 +110,7 @@ class ClientPreparationTest(unittest.TestCase):
      self.assertIn(f'local blockPerimeter={wall_value}\n', code)
      expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
      self.assertIn(f'local matchServerLabel={expected_label}\n', code)
-     self.assertIn(f'local markerScale={(handoff_size or saved_size or 4) / 4}\n', code)
+     self.assertIn(f'local markerScale={(handoff_size or saved_size or 100) / 100}\n', code)
      self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:
       self.assertEqual(payload.read_bytes(), b'T3PROJECTILE1\nthumper|30|70\n')
@@ -131,8 +131,8 @@ class ClientPreparationTest(unittest.TestCase):
           patch.dict(sys.modules, {'owned_native_session': SimpleNamespace(run_owned_job=run_owned_job)}),
           redirect_stdout(io.StringIO())):
      if saved_size is not None:
-      from player_profile import save_flag_marker_size
-      save_flag_marker_size(saved_size)
+      from player_profile import save_flag_marker_percent
+      save_flag_marker_percent(saved_size)
      profile.return_value.__enter__.return_value.directory.side_effect = lambda run: run / 'profile'
      client_entry.main()
     self.assertEqual(len(launched), 1)

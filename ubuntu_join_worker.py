@@ -98,12 +98,12 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         return serve_menu(directory, package, game_dir, workspace, request)
     from direct_client import DirectClient, DirectGame
     from map_sync import MapSync
-    from player_profile import DEFAULT_FLAG_MARKER_SIZE
+    from player_profile import DEFAULT_FLAG_MARKER_PERCENT
 
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
-    flag_marker_size = request.get('flag_marker_size', DEFAULT_FLAG_MARKER_SIZE)
-    if type(flag_marker_size) is not int or not 1 <= flag_marker_size <= 4:
+    flag_marker_percent = request.get('flag_marker_percent', DEFAULT_FLAG_MARKER_PERCENT)
+    if type(flag_marker_percent) is not int or flag_marker_percent not in (25, 50, 75, 100):
         raise ValueError('Invalid flag marker size in Clan Wars handoff.')
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'
@@ -174,7 +174,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         # StableGame binds the desktop Job receipt to this workspace path.
         game = DirectGame(lobby, package, game_dir, workspace,
                           workspace/'direct-desktop-control', map_sync=sync,
-                          flag_marker_size=flag_marker_size, weapon_state=state)
+                          flag_marker_percent=flag_marker_percent, weapon_state=state)
         failure = []
         def join():
             try:
