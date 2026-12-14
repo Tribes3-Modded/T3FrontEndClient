@@ -62,16 +62,22 @@ def proximity_prompt(key):
     return f'Hold {PTT_KEY_NAMES[key]} to talk'
 
 
-def read_proximity_key(path):
-    if path is not None:
-        try:
-            settings = read_json(path, 1024)
-            key = settings.get('key') if isinstance(settings, dict) else None
-            if type(key) is int and key in PTT_KEY_NAMES:
-                return key
-        except (OSError, ValueError):
-            pass
-    return DEFAULT_PTT_KEY
+def read_proximity_settings(path):
+    if path is None:
+        return DEFAULT_PTT_KEY, True
+    try:
+        settings = read_json(path, 1024)
+    except FileNotFoundError:
+        return DEFAULT_PTT_KEY, True
+    except (OSError, ValueError):
+        return DEFAULT_PTT_KEY, False
+    if not isinstance(settings, dict):
+        return DEFAULT_PTT_KEY, False
+    key = settings.get('key')
+    if type(key) is not int or key not in PTT_KEY_NAMES:
+        key = DEFAULT_PTT_KEY
+    # Old profiles stored only a binding. Never unmute on a malformed flag.
+    return key, settings.get('enabled', type(settings.get('key')) is int) is True
 
 
 def choose_proximity_key(parent, save):
@@ -375,10 +381,9 @@ class DirectClient(CommunityClient):
         self.connection=d;self.access_token=d['access_token'];self.direct_session=secrets.token_hex(16);self.proxies={}
         self.proximity_supported = False
         self.proximity_enabled = threading.Event()
-        self.proximity_enabled.set()
         self.proximity_settings = proximity_settings
-        self.proximity_key = read_proximity_key(proximity_settings)
-        self.proximity_status = proximity_prompt(self.proximity_key)
+        self.proximity_key, enabled = read_proximity_settings(proximity_settings)
+        self._apply_proximity_voice(enabled)
         self.public_supported = self.public_only = False
         self.armor_supported = False
         self.weapon_finishes_supported = False
@@ -563,6 +568,15 @@ class DirectClient(CommunityClient):
         self._public('leave')
 
     def set_proximity_voice(self, enabled):
+        # Mute immediately even if the disk is full. Never enable on a failed save.
+        if not enabled:
+            self._apply_proximity_voice(False)
+        if self.proximity_settings is not None:
+            write_json(self.proximity_settings, {'key': self.proximity_key, 'enabled': enabled})
+        if enabled:
+            self._apply_proximity_voice(True)
+
+    def _apply_proximity_voice(self, enabled):
         if enabled:
             self.proximity_enabled.set()
             self.proximity_status = proximity_prompt(self.proximity_key)
@@ -574,7 +588,7 @@ class DirectClient(CommunityClient):
         if type(key) is not int or key not in PTT_KEY_NAMES:
             raise ValueError('Unsupported proximity voice key.')
         if self.proximity_settings is not None:
-            write_json(self.proximity_settings, {'key': key})
+            write_json(self.proximity_settings, {'key': key, 'enabled': self.proximity_enabled.is_set()})
         self.proximity_key = key
         if self.proximity_enabled.is_set():
             self.proximity_status = proximity_prompt(key)
@@ -4865,7 +4879,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             key = tk.StringVar(window, value=f'Change binding ({PTT_KEY_NAMES[lobby.proximity_key]})')
 
             def toggle():
-                lobby.set_proximity_voice(enabled.get())
+                try:
+                    lobby.set_proximity_voice(enabled.get())
+                except OSError:
+                    enabled.set(lobby.proximity_enabled.is_set())
+                    messagebox.showwarning('Proximity voice', 'Voice is muted for this session. '
+                                           'Could not save the setting. Check it after reconnecting.', parent=window)
                 self.refresh_voice_notice()
                 if hasattr(self, 'tool_tips'):
                     self.tool_tips.event('setting_changed', 'proximity_voice')

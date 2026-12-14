@@ -16,13 +16,21 @@ IMPORT_INIS = ('Input.ini', 'GameUserSettings.ini', 'EnhancedInput.ini', 'Scalab
 IMPORT_LIMIT = 6 * 1024 * 1024
 
 
-def voice_preferences(path):
+def voice_preferences(path, previous=None):
     from direct_network import read_json
     try:
         value = read_json(path, 1024)
+    except FileNotFoundError:
+        return {} if previous is None else previous
     except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+        value = None
+    if isinstance(value, dict):
+        if type(value.get('enabled')) is bool:
+            return value
+        if 'enabled' not in value and type(value.get('key')) is int:
+            # A legacy key-only update must not override a live mute.
+            return value if previous is None else dict(value, enabled=previous['enabled'])
+    return {'enabled': False} if previous is None else previous
 
 
 def steam_retail_local_data(prefix):
@@ -152,13 +160,13 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
             if not getattr(lobby, 'proximity_supported', False):
                 return
             from direct_client import DEFAULT_PTT_KEY, PTT_KEY_NAMES
-            preferences = voice_preferences(voice_path)
+            preferences = voice_preferences(voice_path, previous_voice)
             key = preferences.get('key', DEFAULT_PTT_KEY)
-            choice = (key if type(key) is int and key in PTT_KEY_NAMES else DEFAULT_PTT_KEY,
-                      preferences.get('enabled') is not False)
+            choice = {'key': key if type(key) is int and key in PTT_KEY_NAMES else DEFAULT_PTT_KEY,
+                      'enabled': preferences.get('enabled') is not False}
             if choice != previous_voice:
-                lobby.bind_proximity_key(choice[0])
-                lobby.set_proximity_voice(choice[1])
+                lobby.bind_proximity_key(choice['key'])
+                lobby.set_proximity_voice(choice['enabled'])
                 previous_voice = choice
 
         refresh_voice()

@@ -14,7 +14,27 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from ubuntu_join_worker import serve, status
+from ubuntu_join_worker import serve, status, voice_preferences
+
+
+class VoicePreferencesTest(unittest.TestCase):
+    def test_live_poll_keeps_mute_through_read_failures(self):
+        previous = {'enabled': False, 'key': 75}
+        with patch.dict(sys.modules, {'direct_network': SimpleNamespace(read_json=Mock())}):
+            read = sys.modules['direct_network'].read_json
+            for error in (OSError('busy'), ValueError('invalid'), FileNotFoundError()):
+                read.side_effect = error
+                self.assertEqual(voice_preferences('voice', previous), previous)
+            self.assertEqual(voice_preferences('voice'), {})
+            read.side_effect = None
+            read.return_value = {'key': 74}
+            self.assertEqual(voice_preferences('voice', previous), {'enabled': False, 'key': 74})
+            for bad in ([], {}, {'enabled': 'false'}):
+                read.return_value = bad
+                self.assertEqual(voice_preferences('voice', previous), previous)
+                self.assertFalse(voice_preferences('voice')['enabled'])
+            read.return_value = {'enabled': True, 'key': 74}
+            self.assertEqual(voice_preferences('voice', previous), read.return_value)
 
 if sys.platform == 'linux':
     from ubuntu_starter import (APP_ID, HANDOFF_WAIT, MARKER, SNAP_LOCK, GameHandoff, deferred_release_offer, dispatch,

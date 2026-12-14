@@ -57,7 +57,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #471 Show start request progress before the first host reply
 - [ ] #474 Show large game archive verification progress
 - [ ] #477 Show the Linux Starting window before Steam opens
-- [ ] #493 Starting window shows no step while the menu starts
+- [x] #493 Starting window shows no step while the menu starts
+- [ ] #499 Keep proximity voice muted after reconnects and binding changes
 
 ## Progress log
 
@@ -206,3 +207,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: PR #496: the Starter-file check step shows no count, so verified_file_cache.py (a shared host-client contract) is unchanged; source and peer checks pass.
 - 2026-12-14: Refs #49 on dev/t24085. Sync an existing retail background audio preference with the live toggle and restore independently after failure. Audio replay and profile tests passed. Native persistence remains unverified.
 - 2026-12-14: Refs #493 on dev/t24085. Send verified Starter file counts to both startup windows, excluding deferred map assets. 176 focused passes, six skipped. Packaged display not checked.
+- 2026-12-14: Refs #499 on dev/t24085. Preserve proximity mute and binding across reconnects, retain the Linux worker choice after read failures and show save errors. Local fixtures passed, no microphone or multiplayer test. Verified #493 in 54f65c7 and backend 59bf3e5.
