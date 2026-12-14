@@ -708,15 +708,22 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 saved_key = prefs.get('key')
                 key = tk.StringVar(settings, keys[saved_key] if type(saved_key) is int and saved_key in keys
                                    else keys[direct_client.DEFAULT_PTT_KEY])
-                voice_status = tk.StringVar(settings)
+                timing = 'Changes apply within a second during a match.'
+                voice_status = tk.StringVar(settings, timing)
+
+                saved_voice = (enabled.get(), key.get())
 
                 def save_voice():
+                    nonlocal saved_voice
                     try:
                         write_json(storage/VOICE_FILE, {'enabled': enabled.get(), 'key': key_names[key.get()]})
-                    except (OSError, ValueError, KeyError) as exc:
-                        voice_status.set(str(exc))
+                    except (OSError, ValueError, KeyError):
+                        enabled.set(saved_voice[0])
+                        key.set(saved_voice[1])
+                        voice_status.set('Could not save. The previous voice setting is still in use.')
                         return
-                    voice_status.set('Proximity voice on.' if enabled.get() else 'Proximity voice off.')
+                    saved_voice = (enabled.get(), key.get())
+                    voice_status.set(('Proximity voice on. ' if enabled.get() else 'Proximity voice off. ') + timing)
                     self.refresh_voice_notice()
                     if self.tool_tips is not None:
                         self.tool_tips.event('setting_changed', 'proximity_voice')
