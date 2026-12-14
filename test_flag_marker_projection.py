@@ -15,6 +15,8 @@ local libraries={
     ['/Script/Engine.Default__KismetSystemLibrary']={},
     ['/Script/Topaz.TopPickup_Flag']={},
     ['/Script/Topaz.TopFlagStand']={},
+    ['/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C']={},
+    ['/Script/Engine.Default__GameplayStatics']={},
 }
 local kismet=libraries['/Script/Engine.Default__KismetSystemLibrary']
 function kismet:GetConsoleVariableFloatValue(key) return f.cvars[key] end
@@ -69,12 +71,32 @@ function f.flag(team,foreign)
     f.flags[#f.flags+1]=flag
     return flag
 end
-function f.stand(team)
-    local stand=object('base',world)
+function f.stand(team,w)
+    local stand=object('base',w or world)
     stand.TeamNum=team or 1
     f.stands[#f.stands+1]=stand
     return stand
 end
+-- What the client builds from replicated r_FlagStandData on maps whose stands never replicate.
+local function FName(name) return {name=name} end
+local function LoadAsset() return nil end
+f.spawned={}
+local spawner=libraries['/Script/Engine.Default__GameplayStatics']
+function spawner:BeginDeferredActorSpawnFromClass(context,class,transform)
+    assert(class==libraries['/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C'])
+    local stand=f.stand(0,context:GetWorld())
+    stand.TeamNum=nil
+    stand.at=transform.Translation
+    stand.local_copy=true
+    function stand:SetActorEnableCollision(on) self.collision=on end
+    function stand:K2_DestroyActor()
+        self.invalid=true
+        for i,other in ipairs(f.stands) do if other==self then table.remove(f.stands,i) break end end
+    end
+    f.spawned[#f.spawned+1]=stand
+    return stand
+end
+function spawner:FinishSpawningActor(actor) actor.finished=true;return actor end
 -- The retail widgets as a native probe recorded them (#416, Dec 13): the game places the
 -- icon through the inner Container panel's slot; the widget's own slot never moves. Home
 -- stand widgets have CachedFlag and no Content; moving flag widgets have CachedActor.
@@ -267,6 +289,88 @@ tick(5)
 assert(overlay.binds==2 and overlay.Flags.items[2].CachedActor==replacement)
 tick(8)
 assert(overlay.binds==2 and overlay.standBinds==1)
+return true
+''')
+
+    def test_custom_map_gets_local_stands_once_from_the_game_state(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=100,Y=-5,Z=40}},{TeamId=2,Location={X=-100,Y=-5,Z=40}}}
+local overlay=f.overlay()
+tick(1)
+assert(#f.spawned==2,'expected one local stand per listed team')
+for _,stand in ipairs(f.spawned) do
+    assert(stand.finished and stand.collision==false,'local stand must finish spawning with collision off')
+    local team=stand.TeamNum
+    assert(stand.TeamDefinition.name==(team==1 and 'TeamA' or 'TeamB'))
+    assert(stand.at.X==(team==1 and 100 or -100) and stand.at.Z==40)
+end
+assert(overlay.standBinds==1 and #overlay.FlagStands.items==2)
+tick(2);tick(5);tick(30)
+assert(#f.spawned==2 and overlay.standBinds==1,'local stands are made once, not on every retry')
+local made=0
+for _,line in ipairs(f.reports) do if line:find('FLAG_STAND_LOCAL|team=',1,true) then made=made+1 end end
+assert(made==2,'each local stand is reported once')
+return true
+''')
+
+    def test_retail_map_stands_are_left_alone(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2);f.stand(1);f.stand(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1);tick(5)
+assert(#f.spawned==0 and overlay.standBinds==1)
+return true
+''')
+
+    def test_late_joiner_waits_for_the_stand_data(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local overlay=f.overlay()
+tick(1)
+assert(#f.spawned==0 and overlay.standBinds==0)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}}}
+tick(1.5)
+assert(#f.spawned==0,'checks at most once a second')
+tick(2)
+assert(#f.spawned==1 and f.spawned[1].TeamNum==1)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+tick(3)
+assert(#f.spawned==2 and f.spawned[2].TeamNum==2)
+return true
+''')
+
+    def test_server_stand_arriving_later_replaces_the_local_one(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1)
+local mine=f.spawned[1].TeamNum==1 and f.spawned[1] or f.spawned[2]
+local server=f.stand(1)
+tick(2)
+assert(mine.invalid and not server.invalid and #f.stands==2)
+assert(#f.spawned==2,'no new local stand for a team the server stand covers')
+local replaced=false
+for _,line in ipairs(f.reports) do if line=='FLAG_STAND_LOCAL_REPLACED|team=1' then replaced=true end end
+assert(replaced)
+return true
+''')
+
+    def test_map_change_drops_the_old_local_stands(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+f.overlay()
+tick(1)
+local first={f.spawned[1],f.spawned[2]}
+function pc:GetWorld() return otherWorld end
+function gs:GetWorld() return otherWorld end
+f.overlay(false,true)
+tick(2)
+assert(first[1].invalid and first[2].invalid,'old map stands are destroyed')
+assert(#f.spawned==4 and f.spawned[3]:GetWorld()==otherWorld and f.spawned[4]:GetWorld()==otherWorld)
 return true
 ''')
 

@@ -2127,6 +2127,7 @@ local function flag_marker_policy(env)
     local standClass=prefix..'UI_Game_Overlay_FlagBase.UI_Game_Overlay_FlagBase_C'
     local activeOverlay,objectiveRetry,standRetry
     local standState,pickupState
+    local localStandState={name='local_stands'}
 
     local function is_widget(widget,class)
         return valid(widget) and widget:GetClass():GetFullName()==class
@@ -2219,6 +2220,85 @@ local function flag_marker_policy(env)
             end
         end
         if teams[1] or teams[2] then return teams end
+    end
+
+    -- #416: on maps whose objectives the host spawns while the match runs (every Map Tool map),
+    -- the server's flag stands never reach the client, so the retail binders build no home or
+    -- moving flag icons (local probe, Dec 14: 0 widgets after binding by hand). The game state
+    -- still replicates each stand's place and team (r_FlagStandData), as retail keeps it. Give
+    -- the client the stand a level would have: one local BP_FlagStand per listed team that has
+    -- none, created once per map, collision off. The retail stand blueprint holds only trigger
+    -- volumes and no mesh, so it adds nothing visible; scoring stays on the server's own stand.
+    -- Retail maps place their stands in the level, so nothing is created there. A stand of the
+    -- server's that reaches the client later replaces the local one.
+    local standAsset='/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C'
+    local localStands={byTeam={},checkAt=nil}
+    local function each(array,action)
+        if type(array)=='table' then
+            for _,item in ipairs(array) do action(item) end
+        elseif array then
+            array:ForEach(function(_,item) action(item:get()) end)
+        end
+    end
+    local function listed_stands(gs)
+        local rows={}
+        each(gs.r_FlagStandData,function(row)
+            local team,at=row.TeamId,row.Location
+            if (team==1 or team==2) and not rows[team] and at
+                and type(at.X)=='number' and type(at.Y)=='number' and type(at.Z)=='number' then
+                rows[team]={X=at.X,Y=at.Y,Z=at.Z}
+            end
+        end)
+        return rows
+    end
+    local function remove_local_stand(team)
+        local stand=localStands.byTeam[team]
+        localStands.byTeam[team]=nil
+        if valid(stand) then pcall(function() stand:K2_DestroyActor() end) end
+    end
+    local function spawn_local_stand(pc,team,at)
+        local class=StaticFindObject(standAsset)
+        if not valid(class) then class=LoadAsset(standAsset) end
+        assert(valid(class),'flag_stand_class_required')
+        local api=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        assert(valid(api),'flag_stand_spawner_required')
+        local transform={Rotation={X=0,Y=0,Z=0,W=1},Translation=at,Scale3D={X=1,Y=1,Z=1}}
+        local stand=api:BeginDeferredActorSpawnFromClass(pc,class,transform,1,nil,0)
+        assert(valid(stand),'flag_stand_spawn_failed')
+        stand.TeamNum=team
+        stand.TeamDefinition=FName(team==1 and 'TeamA' or 'TeamB')
+        stand:SetActorEnableCollision(false)
+        stand=api:FinishSpawningActor(stand,transform,0)
+        assert(valid(stand),'flag_stand_finish_failed')
+        stand:SetActorEnableCollision(false)
+        return stand
+    end
+    local function ensure_local_stands(pc,world,gs,now)
+        if not same_object(localStands.world,world) then
+            for team in pairs(localStands.byTeam) do remove_local_stand(team) end
+            localStands={world=world,byTeam={},checkAt=nil}
+        end
+        if localStands.checkAt and now<localStands.checkAt then return end
+        localStands.checkAt=now+1
+        local server={}
+        for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+            if valid(stand) and same_object(stand:GetWorld(),world)
+                and not same_object(stand,localStands.byTeam[stand.TeamNum]) then
+                server[stand.TeamNum]=true
+            end
+        end
+        for team in pairs(localStands.byTeam) do
+            if server[team] or not valid(localStands.byTeam[team]) then
+                remove_local_stand(team)
+                if server[team] then report('FLAG_STAND_LOCAL_REPLACED|team='..team) end
+            end
+        end
+        for team,at in pairs(listed_stands(gs)) do
+            if not server[team] and not localStands.byTeam[team] then
+                localStands.byTeam[team]=spawn_local_stand(pc,team,at)
+                report(('FLAG_STAND_LOCAL|team=%d|at=%.0f,%.0f,%.0f'):format(team,at.X,at.Y,at.Z))
+            end
+        end
     end
 
     -- During replication either native canvas may fail independently. Keep
@@ -2317,6 +2397,7 @@ local function flag_marker_policy(env)
         if not valid(overlay) then return end
 
         local now=gs:GetServerWorldTimeSeconds()
+        guarded(localStandState,ensure_local_stands,pc,world,gs,now)
         guarded(standState,refresh_stands,overlay,world,now)
         guarded(pickupState,refresh_pickups,overlay,world,now,gs)
     end
