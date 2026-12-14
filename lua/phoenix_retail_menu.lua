@@ -583,22 +583,53 @@ local function apply_audio(pc, payload)
     end
     local toggle = wanted:sub(25) ~= original:sub(25)
     if toggle then assert(original:sub(25) ~= "x" and wanted:sub(25):match("^[01]$")) end
-    local function write(restore)
-        for _, change in ipairs(changes) do
-            factory:ApplySettingAsFloat(change.name, restore and change.old or change.new)
-            factory:SaveSettingAsFloat(change.name)
+    -- A retail profile can reapply its saved preference over the live flag.
+    -- Leave profiles without an override on the original native setter.
+    local preference = "BackgroundAudioEnabled"
+    local function as_flag(value)
+        value = value:lower()
+        assert(value == "true" or value == "false" or value == "1" or value == "0")
+        return value == "true" or value == "1"
+    end
+    local key, previous
+    if toggle and raw[preference] then
+        previous = as_flag(raw[preference])
+        assert(factory.ApplySettingAsBool and factory.SaveSettingAsBool)
+        key = FName(preference)
+    end
+    local function volume(change, level)
+        factory:ApplySettingAsFloat(change.name, level)
+        factory:SaveSettingAsFloat(change.name)
+    end
+    local function persist(enabled)
+        factory:ApplySettingAsBool(key, enabled)
+        factory:SaveSettingAsBool(key)
+        assert(as_flag(saved()[preference]) == enabled, "Background preference readback failed")
+    end
+    local attempted, touched = 0, false
+    local ok, reason = pcall(function()
+        for i, change in ipairs(changes) do
+            attempted = i
+            volume(change, change.new)
         end
         if toggle then
+            touched = true
             local enabled = wanted:sub(25) == "1"
-            if restore then enabled = background end
+            if key then persist(enabled) end
             settings:SetBackgroundAudio(enabled)
         end
-        assert(snapshot() == (restore and original or wanted), "Audio readback failed")
+        assert(snapshot() == wanted, "Audio readback failed")
         settings:SaveSettings()
-    end
-    local ok, reason = pcall(write, false)
+    end)
     if not ok then
-        pcall(write, true)
+        -- The saved preference may differ from the live flag. A rejected
+        -- factory write must not block restoration of the other values.
+        if touched then
+            if key then pcall(persist, previous) end
+            pcall(function() settings:SetBackgroundAudio(background) end)
+        end
+        for i=attempted,1,-1 do pcall(volume, changes[i], changes[i].old) end
+        pcall(function() settings:SaveSettings() end)
         error(reason)
     end
     return wanted
