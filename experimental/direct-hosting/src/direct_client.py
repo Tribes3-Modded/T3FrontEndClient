@@ -1977,12 +1977,15 @@ class PublicCTFPanel:
         choices = state.get('joinChoices')
         rejoin = state.get('rejoin') is True
         has_roster = isinstance(teams, dict)
+        summary = state.get('teamCounts')
+        has_counts = isinstance(summary, dict) and all(
+            type(summary.get(side)) is int and 0 <= summary[side] <= 64 for side in ('blue', 'red'))
         counts = {}
         for team, (label, heading, names) in self.team_lists.items():
             roster = teams.get(team, []) if has_roster else []
             players = tuple(name for name in roster if isinstance(name, str)) if isinstance(roster, list) else ()
-            counts[team] = len(players)
-            heading.configure(text=f'{label} ({len(players)})' if has_roster else label)
+            counts[team] = summary[team] if has_counts and not has_roster else len(players)
+            heading.configure(text=f'{label} ({counts[team]})' if has_roster or has_counts else label)
             if names.get(0, 'end') != players:
                 names.delete(0, 'end')
                 for name in players:
@@ -2002,7 +2005,7 @@ class PublicCTFPanel:
                 label = 'Rejoin' if rejoin else 'Auto Balance'
             else:
                 label = f'Join {"A" if team == "blue" else "B"}'
-                if has_roster:
+                if has_roster or has_counts:
                     label += f' ({counts[team]})'
             button.configure(text=label, state='normal' if enabled else 'disabled')
             if team == 'auto' and self.play_now is not None:
