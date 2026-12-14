@@ -4398,353 +4398,6 @@ class Desktop:
         window.resizable(False, False)
         return window
 
-    def build_tribes_profile(self, panel, section):
-        from phoenix_menu_panels import atomic_bytes
-
-        toggle = ('Off', 'On')
-        colors = ('White', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple')
-        # A tuple of strings is a native choice list. Numeric controls use
-        # (minimum step, maximum step, steps per unit, display suffix).
-        percent = (0, 100, 1, '%')
-        mouse, stick, aim = (2, 400, 2, ''), (20, 400, 2, ''), (10, 200, 1, '')
-        groups = {
-            'audio': ('Game audio', [(name, percent) for name in (
-                'Master', 'Sound effects', 'Music', 'Lobby music', 'VGS', 'Announcer', 'Ambience', 'Voice'
-            )] + [('Play audio in background', toggle)]),
-            'hud': ('Interface', [
-                ('Minimap', toggle), ('Ski mode indicator', toggle),
-                ('Crosshair', toggle), ('Crosshair color', colors),
-                ('Velocity crosshair', toggle), ('Clamp flag overlays', toggle),
-                ('Damage numbers', toggle), ('Damage number color', colors),
-                ('Friendly names', ('When targeted', 'When visible')), ('Ground targeter', toggle),
-                ('FPS stats', toggle), ('Network stats', toggle),
-                ('VGS', toggle), ('Legacy VGS', toggle)]),
-            'camera': ('Camera and display', [
-                ('Field of view', (70, 120, 1, '')), ('Adjust FOV with speed', toggle),
-                ('Camera movement', percent), ('Motion blur', toggle),
-                ('Gamma', (19, 25, 10, '')), ('Safe frame', (90, 100, 1, '%'))]),
-            'controls': ('Mouse and controller', [
-                ('Invert Y axis', toggle), ('Aim down sights', ('Hold', 'Toggle')),
-                ('Mouse sensitivity', mouse), ('Mouse aiming sensitivity', mouse),
-                ('Controller horizontal', stick), ('Controller vertical', stick),
-                ('Controller aiming X', aim), ('Controller aiming Y', aim)]),
-        }
-        title, specs = groups[section]
-        widths = [3] * len(specs)
-        if section == 'audio':
-            widths[-1] = 1  # Keep the original background audio flag.
-        size = sum(widths)
-
-        def numeric(spec):
-            return isinstance(spec[0], int)
-
-        def display(spec, step):
-            return f'{step / spec[2]:g}{spec[3]}'
-
-        def valid_step(spec, step):
-            if numeric(spec):
-                return spec[0] <= step <= spec[1]
-            return 0 <= step < len(spec)
-
-        def choices(spec):
-            if not numeric(spec):
-                return spec
-            low, high, factor, _ = spec
-            stride = 1 if high-low <= 20 else 5*factor
-            return tuple(display(spec, step) for step in sorted({low, high, *range(high, low, -stride)}))
-
-        self.label(panel, title, 16, True).pack(anchor='w', pady=(6, 8))
-        grid = tk.Frame(panel, bg=BG)
-        grid.pack(fill='x')
-        grid.columnconfigure((0, 1), weight=1, uniform=section)
-        fields = panel.fields = []
-        for i, (name, spec) in enumerate(specs):
-            row, col = divmod(i, 2)
-            card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
-            card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
-            self.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
-            field = ttk.Combobox(card, values=choices(spec), state='disabled', width=10)
-            field.pack(fill='x')
-            fields.append(field)
-        actions = tk.Frame(panel, bg=BG)
-        actions.pack(fill='x', pady=(10, 0))
-        apply = self.button(actions, f'Apply {section}', lambda: request(True))
-        reload = self.button(actions, 'Reload', lambda: request(False), False)
-        apply.pack(side='left', padx=(0, 6))
-        reload.pack(side='left')
-        apply.configure(state='disabled')
-        status = panel.status = tk.StringVar(panel)
-        tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, anchor='w', justify='left',
-                 wraplength=440, font=('Segoe UI', 10)).pack(fill='x', pady=8)
-        panel.pending = None
-
-        def request(save):
-            if panel.pending:
-                return
-            payload = 'read'
-            if save:
-                parts = []
-                for i, (field, (name, spec)) in enumerate(zip(fields, specs)):
-                    old = panel.loaded[i*3:i*3+3]
-                    if old.startswith('x'):
-                        parts.append(old)
-                        continue
-                    if numeric(spec):
-                        value = field.get().strip().removesuffix(spec[3])
-                        number = float(value)*spec[2] if re.fullmatch(r'[0-9]{1,3}(?:[.][0-9]{1,2})?', value) else -1.0
-                        if not number.is_integer() or not valid_step(spec, number):
-                            status.set(f'{name} needs {display(spec, spec[0])} to {display(spec, spec[1])} '
-                                       f'in steps of {display(spec, 1)}.')
-                            return
-                        step = int(number)
-                    else:
-                        step = field.current()
-                        if not valid_step(spec, step):
-                            status.set(f'Choose an option for {name}.')
-                            return
-                    parts.append(str(step).zfill(widths[i]))
-                payload = panel.loaded + ''.join(parts)
-            nonce = secrets.token_hex(8)
-            exchange = self.embedded.request.parent / 'exchange'
-            command = exchange / f'{section}-request.txt'
-            reply = exchange / f'{section}-reply.txt'
-            try:
-                atomic_bytes(command, (nonce + '|' + payload).encode('ascii'))
-            except OSError:
-                status.set('Cannot reach the game. Try Reload.')
-                return
-            for field in (*fields, apply, reload):
-                field.configure(state='disabled')
-            panel.pending = nonce
-            status.set('Applying changes…' if save else 'Reading game settings…')
-
-            def poll(remaining):
-                try:
-                    with reply.open('rb') as stream:
-                        answer = stream.read(64).decode('ascii')
-                except (OSError, UnicodeError):
-                    answer = ''
-                if not answer.startswith(nonce + '|'):
-                    if remaining:
-                        self.schedule_ui(100, poll, remaining-1)
-                        return
-                    answer = ''
-                    try:
-                        if command.read_bytes() == (nonce + '|' + payload).encode('ascii'):
-                            command.unlink()
-                    except OSError:
-                        pass
-                panel.pending = None
-                reload.configure(state='normal')
-                values = answer.partition('|')[2]
-                parts = [values[i*3:i*3+3] for i in range(len(fields))]
-                if (len(values) != size or (save and values != payload[size:]) or
-                        any(part != 'x'*width and not (part.isdigit() and valid_step(spec, int(part)))
-                            for part, width, (_, spec) in zip(parts, widths, specs))):
-                    status.set(f'Could not confirm game {section}. Reload before editing.')
-                    return
-                panel.loaded = values
-                for field, part, (_, spec) in zip(fields, parts, specs):
-                    if part.startswith('x'):
-                        field.set('Unavailable')
-                    elif numeric(spec):
-                        field.set(display(spec, int(part)))
-                        field.configure(state='normal')
-                    else:
-                        field.current(int(part))
-                        field.configure(state='readonly')
-                if values == 'x'*size:
-                    status.set('Settings unavailable. Try Reload from the home screen.')
-                    return
-                apply.configure(state='normal')
-                status.set(('Changes applied. ' if save else '') +
-                           ('Only values reported by the game can be edited.' if 'x' in values else 'Settings loaded.'))
-
-            self.schedule_ui(100, poll, 50)
-
-        panel.load_settings = lambda: request(False)
-
-    def build_tribes_settings(self, panel):
-        # The running game owns its profile. Use the private menu exchange,
-        # never edit a live GameUserSettings.ini from the Starter.
-        from phoenix_menu_panels import atomic_bytes
-
-        labels = ('View distance', 'Textures', 'Shadows', 'Anti-aliasing', 'Effects', 'Post processing',
-                  'Global illumination', 'Reflections', 'Foliage', 'Shading', 'VSync', 'Dynamic resolution')
-        levels = ('Low', 'Medium', 'High', 'Epic', 'Cinematic')
-        heading = tk.Frame(panel, bg=BG)
-        heading.pack(fill='x', pady=(6, 4))
-        self.label(heading, 'Game graphics', 16, True).pack(side='left')
-        limits = ('Unlimited', '30', '60', '75', '90', '120', '144', '165', '180', '240', '360')
-        fps = panel.game_fps = ttk.Combobox(heading, values=limits, state='disabled', width=12)
-        fps.pack(side='right')
-        self.label(heading, 'Match FPS limit', 10, True).pack(side='right', padx=8)
-        scale_row = tk.Frame(panel, bg=BG)
-        scale_row.pack(fill='x')
-        self.label(scale_row, 'Quality preset', 10, True).pack(side='left', padx=(0, 8))
-        preset = panel.quality_preset = ttk.Combobox(scale_row, values=levels, state='disabled', width=12)
-        preset.pack(side='left')
-        scales = ('Default', '50%', '60%', '66.67%', '70%', '75%', '80%', '85%', '90%', '95%', '100%')
-        scale = panel.game_scale = ttk.Combobox(scale_row, values=scales, state='disabled', width=12)
-        scale.pack(side='right')
-        self.label(scale_row, 'Match render scale', 10, True).pack(side='right', padx=8)
-        grid = tk.Frame(panel, bg=BG)
-        grid.pack(fill='x', pady=10)
-        grid.columnconfigure((0, 1), weight=1, uniform='graphics')
-        inputs = []
-        for index, name in enumerate(labels):
-            row, col = divmod(index, 2)
-            card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
-            card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
-            self.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
-            choice = ttk.Combobox(card, values=levels if index < 10 else ('Off', 'On'),
-                                  state='disabled', width=10)
-            choice.pack(fill='x')
-            inputs.append(choice)
-        status = tk.StringVar(panel)
-        panel.fields, panel.status = inputs, status
-
-        # Presets only edit the visible quality groups. The game still validates
-        # and saves the entire selection on Apply, including older protocols.
-        def show_preset(event=None):
-            selected = {field.get() for field in inputs[:10] if field.instate(['readonly'])}
-            preset.set(selected.pop() if len(selected) == 1 else 'Custom')
-
-        def choose_preset(event):
-            level = preset.current()
-            if level >= 0 and preset.instate(['readonly']):
-                for field in inputs[:10]:
-                    if field.instate(['readonly']):
-                        field.current(level)
-
-        preset.bind('<<ComboboxSelected>>', choose_preset)
-        for field in inputs[:10]:
-            field.bind('<<ComboboxSelected>>', show_preset)
-
-        actions = tk.Frame(panel, bg=BG)
-        actions.pack(fill='x')
-        apply = self.button(actions, 'Apply graphics', lambda: request(True))
-        reload = self.button(actions, 'Reload', lambda: request(False), False)
-        apply.pack(side='left', padx=(0, 6))
-        reload.pack(side='left')
-        tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, anchor='w', justify='left',
-                 wraplength=440, font=('Segoe UI', 10)).pack(fill='x', pady=8)
-        panel.pending = None
-        panel.loaded = ''
-        apply.configure(state='disabled')
-
-        def request(save, version=4):
-            if panel.pending:
-                return
-            path = getattr(self.embedded, 'request', None)
-            nonce = secrets.token_hex(8)
-            payload = 'read' if version == 1 else f'read{version}'
-            pattern = r'[0-4]{6}(?:[0-4x]{4}[01x]{2}(?:(?:[0-9]{3}|xxx)(?:0[0-9]{4}|10000|xxxxx)?)?)?'
-            if save:
-                payload = ''.join('x' if old == 'x' else str(field.current())
-                                  for old, field in zip(panel.loaded, inputs))
-                if len(panel.loaded) >= 15:
-                    limit = fps.get().strip()
-                    if panel.loaded[12:15] == 'xxx':
-                        payload += 'xxx'
-                    elif limit == 'Unlimited':
-                        payload += '000'
-                    elif re.fullmatch('[0-9]{1,3}', limit):
-                        payload += limit.zfill(3)
-                    else:
-                        status.set('Enter a whole FPS limit from 0 to 999. Zero means Unlimited.')
-                        return
-                if len(panel.loaded) == 20:
-                    if panel.loaded[15:] == 'xxxxx':
-                        payload += 'xxxxx'
-                    elif scale.get().strip() == 'Default':
-                        payload += '00000'
-                    else:
-                        percent = scale.get().strip().removesuffix('%')
-                        if not re.fullmatch(r'[0-9]{1,3}(?:[.][0-9]{1,2})?', percent):
-                            status.set('Enter a render scale of 50–100% with up to two decimal places.')
-                            return
-                        value = round(float(percent) * 100)
-                        if not 5000 <= value <= 10000 and value != int(panel.loaded[15:]):
-                            status.set('Choose Default or enter a render scale of 50–100%.')
-                            return
-                        payload += f'{value:05d}'
-                if not re.fullmatch(pattern, payload) or len(payload) != len(panel.loaded):
-                    return
-            fps.configure(state='disabled')
-            scale.configure(state='disabled')
-            preset.configure(state='disabled')
-            for field in inputs:
-                field.configure(state='disabled')
-            apply.configure(state='disabled')
-            if not path:
-                status.set('Open the in-game menu to read TRIBES graphics settings.')
-                return
-            exchange = path.parent / 'exchange'
-            command = exchange / 'graphics-request.txt'
-            reply = exchange / 'graphics-reply.txt'
-            try:
-                atomic_bytes(command, (nonce + '|' + payload).encode('ascii'))
-            except OSError:
-                status.set('Cannot reach the game. Try Reload.')
-                return
-            status.set('Applying graphics…' if save else 'Reading game settings…')
-            reload.configure(state='disabled')
-            panel.pending = nonce
-
-            def poll(remaining):
-                try:
-                    with reply.open('rb') as stream:
-                        answer = stream.read(64).decode('ascii')
-                except (OSError, UnicodeError):
-                    answer = ''
-                if not answer.startswith(nonce + '|'):
-                    if remaining:
-                        self.schedule_ui(100, poll, remaining-1)
-                        return
-                    try:
-                        command.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                    answer = ''
-                panel.pending = None
-                reload.configure(state='normal')
-                values = answer.partition('|')[2]
-                if not save and version > 1 and values == 'error':
-                    request(False, version - 1)
-                    return
-                if not re.fullmatch(pattern, values) or (save and values != payload):
-                    status.set('Could not confirm game graphics. Try Reload from the home screen.')
-                    return
-                panel.loaded = values
-                if len(values) == 20 and values[15:] != 'xxxxx':
-                    value = int(values[15:])
-                    label = f'{value / 100:g}%' if value else 'Default'
-                    scale.configure(values=scales if label in scales else (*scales, label), state='normal')
-                    scale.set(label)
-                else:
-                    scale.set('Unavailable')
-                if len(values) >= 15 and values[12:15] != 'xxx':
-                    limit = str(int(values[12:15])) if values[12:15] != '000' else 'Unlimited'
-                    fps.configure(values=limits if limit in limits else (*limits, limit), state='normal')
-                    fps.set(limit)
-                else:
-                    fps.set('Unavailable')
-                for field, value in zip(inputs, values.ljust(len(inputs), 'x')):
-                    if value == 'x':
-                        field.set('Unavailable')
-                    else:
-                        field.current(int(value))
-                        field.configure(state='readonly')
-                apply.configure(state='normal')
-                preset.configure(state='readonly')
-                show_preset()
-                status.set('Graphics applied.' if save else 'Current game settings loaded.')
-
-            self.schedule_ui(100, poll, 50)
-
-        panel.load_settings = lambda: request(False)
-
     def show_settings(self):
         from player_profile import ProfileError, import_retail_settings
 
@@ -4758,17 +4411,24 @@ class Desktop:
             switch.pack(fill='x', pady=(0, 8))
             columns = tk.Frame(window, bg=BG)
             graphics = tk.Frame(window, bg=BG)
-            self.build_tribes_settings(graphics)
+            from phoenix_menu_panels import build_tribes_display, build_tribes_profile, build_tribes_settings
+
+            palette = BG, PANEL, MUTED
+            build_tribes_settings(self, graphics, palette)
 
             audio = window._phoenix_tribes_audio = tk.Frame(window, bg=BG)
-            self.build_tribes_profile(audio, 'audio')
+            build_tribes_profile(self, audio, palette, 'audio')
             categories = tk.Frame(window, bg=BG)
-            sections = window._phoenix_tribes_sections = {'graphics': graphics}
+            display = tk.Frame(window, bg=BG)
+            build_tribes_display(self, display, palette)
+            sections = window._phoenix_tribes_sections = {'graphics': graphics, 'display': display}
             for name in ('hud', 'camera', 'controls'):
                 page = sections[name] = tk.Frame(window, bg=BG)
-                self.build_tribes_profile(page, name)
+                build_tribes_profile(self, page, palette, name)
 
             def show_group(group):
+                if group is not display:
+                    display.cancel_preview()
                 categories.pack_forget()
                 for page in (columns, audio, *sections.values()):
                     page.pack_forget()
@@ -4787,7 +4447,7 @@ class Desktop:
             tabs = []
             for bar, pages in ((switch, ((columns, 'Phoenix Settings'), (graphics, 'Tribes Settings'),
                                          (audio, 'Tribes Audio'))),
-                               (categories, ((graphics, 'Graphics'), (sections['hud'], 'Interface'),
+                               (categories, ((graphics, 'Graphics'), (display, 'Display'), (sections['hud'], 'Interface'),
                                              (sections['camera'], 'Camera'), (sections['controls'], 'Controls')))):
                 for page, title in pages:
                     button = self.button(bar, title, lambda page=page: show_group(page), False)

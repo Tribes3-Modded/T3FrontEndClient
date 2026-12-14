@@ -395,7 +395,7 @@ class RetailSession:
                 path.unlink(missing_ok=True)
 
 
-def _start_game(root, game, map_package, profile, artifact, exchange, host, kept=None):
+def _start_game(root, game, map_package, profile, artifact, exchange, host, kept=None, *, fullscreen_default=True):
     from client_support import REL, engine_command_line, save
     from owned_native_session import run_owned_job
 
@@ -403,9 +403,13 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     quit_requested = Event()
     command = [str(game / REL / 'TribesRivals.exe'), f'{map_package}?game=/Script/Engine.GameModeBase',
                '-offline', '-httpproxy=127.0.0.1:1', '-DefaultPlatformService=NULL', '-nosteam', '-noSteamV2', '-noeos',
-               '-Port=0', '-MULTIHOME=127.0.0.1', '-NoSplash', '-NoStartupMovies', '-fullscreen', '-d3d11', '-NoVSync',
+               '-Port=0', '-MULTIHOME=127.0.0.1', '-NoSplash', '-NoStartupMovies', '-d3d11',
                f'-UserDir={profile}',
                f'-abslog={artifact / "Unreal.log"}']
+    # Match the direct client's first-run default. Command-line overrides
+    # otherwise replace the player's saved display mode and VSync on restart.
+    if fullscreen_default:
+        command.append('-fullscreen')
     # Limit only the home scene. Match travel reuses this process.
     window = window_commands().lstrip(',')
     if window:
@@ -532,7 +536,7 @@ def start(root, host, progress=None):
                 start_mark('game-starting')
                 try:
                     result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,
-                                                         kept)
+                                                         kept, fullscreen_default=player.fullscreen_default)
                 except Exception:
                     try:
                         receipt = json.loads((artifact / 'native/execution.json').read_bytes())

@@ -602,12 +602,98 @@ local function apply_audio(pc, payload)
     return wanted
 end
 
+-- Keep the timeout in the game. A hidden, stalled or closed Starter cannot
+-- confirm a display preview. Never let another SaveSettings persist it.
+local displayTrial
+local function display_value(settings)
+    local size = settings:GetScreenResolution()
+    local mode = math.tointeger(settings:GetFullscreenMode())
+    assert(mode and mode >= 0 and mode <= 2 and size.X > 0 and size.Y > 0)
+    return string.format("%dx%dx%d", mode, size.X, size.Y)
+end
+
+local function restore_display()
+    if not displayTrial then return end
+    local trial = displayTrial
+    local settings = trial.settings
+    -- A failed native setter must not block every future menu tick.
+    displayTrial = nil
+    local ok = pcall(function()
+        settings:SetFullscreenMode(trial.mode)
+        settings:SetScreenResolution({X=trial.width, Y=trial.height})
+        settings:ApplyResolutionSettings(false)
+        assert(display_value(settings) == trial.before)
+    end)
+    if not ok then
+        settings:RevertVideoMode()
+        settings:ApplyResolutionSettings(false)
+        assert(display_value(settings) == trial.before, "Display restore failed")
+    end
+end
+
+local function expire_display()
+    if displayTrial and (activePage ~= "settings" or os.time() >= displayTrial.deadline) then
+        restore_display()
+    end
+end
+
+local function apply_display(pc, payload, nonce)
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    assert(valid(settings))
+    expire_display()
+    if payload == "read" then
+        restore_display()
+        return display_value(settings)
+    end
+    if displayTrial then
+        local trial = displayTrial
+        if payload == "undo"..trial.id then
+            restore_display()
+            return display_value(settings)
+        end
+        assert(payload == "keep"..trial.id, "Unknown display preview")
+        local ok, why = pcall(function()
+            assert(display_value(settings) == trial.target, "Display mode changed")
+            settings:ConfirmVideoMode()
+            settings:SaveSettings()
+        end)
+        if not ok then
+            restore_display()
+            settings:ConfirmVideoMode()
+            settings:SaveSettings()
+            error(why)
+        end
+        displayTrial = nil
+        return trial.target
+    end
+    local stamp, before, target, mode, width, height =
+        payload:match("^try(%d+)a(%dx%d+x%d+)a(([012])x(%d+)x(%d+))$")
+    assert(stamp and math.abs(os.time()-tonumber(stamp)) <= 5 and display_value(settings) == before,
+           "Stale display preview")
+    mode, width, height = tonumber(mode), tonumber(width), tonumber(height)
+    assert(width >= 1024 and width <= 16384 and height >= 720 and height <= 16384
+           and width*height <= 7680*4320, "Invalid screen size")
+    local size = settings:GetScreenResolution()
+    assert(settings.SetScreenResolution and settings.SetFullscreenMode and settings.ApplyResolutionSettings
+           and settings.ConfirmVideoMode and settings.SaveSettings)
+    displayTrial = {id=nonce, settings=settings, before=before, target=target, deadline=os.time()+15,
+                    mode=settings:GetFullscreenMode(), width=size.X, height=size.Y}
+    local ok, why = pcall(function()
+        settings:SetFullscreenMode(mode)
+        settings:SetScreenResolution({X=width, Y=height})
+        settings:ApplyResolutionSettings(false)
+        assert(display_value(settings) == target, "Display preview rejected")
+    end)
+    if not ok then restore_display(); error(why) end
+    return "preview"..target
+end
+
 local nextGraphicsCheck = 0
 local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
     local message, prefix
-    for _, section in ipairs({"graphics", "audio", "hud", "camera", "controls"}) do
+    for _, section in ipairs({"display", "graphics", "audio", "hud", "camera", "controls"}) do
         message = read(section .. "-request.txt")
         if message then prefix = section; break end
     end
@@ -615,7 +701,11 @@ local function check_graphics(pc)
     local nonce, payload = message:match("^([0-9a-f]+)|([a-z0-9]+)$")
     if not nonce or #nonce ~= 16 then return end
     local ok, result
-    if profileOptions[prefix] then
+    if prefix == "display" then
+        ok, result = pcall(apply_display, pc, payload, nonce)
+    elseif displayTrial then
+        ok, result = false, "Confirm or revert the display preview first"
+    elseif profileOptions[prefix] then
         ok, result = pcall(apply_profile, pc, payload, prefix)
     elseif prefix == "audio" then
         ok, result = pcall(apply_audio, pc, payload)
@@ -700,6 +790,7 @@ local function check_retail_match(pc, standalone)
     local id, target, spectator
     if request then id, target, spectator = request:match("^([a-f0-9]+)|(127%.0%.0%.1:%d+)|([01])\n$") end
     if not id or #id ~= 32 or id == lastRetailMatch then return end
+    restore_display()
     lastRetailMatch = id
     retailMatch = {id=id, started=os.time()}
     local ok, error = pcall(install_match_runtime, retailMatch)
@@ -720,6 +811,7 @@ local function check_retail_match(pc, standalone)
 end
 
 local function tick()
+    expire_display()
     system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
     widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -897,6 +989,7 @@ local function tick()
         if action == "PAGE" and pages[argument] then
             select_page(argument)
         elseif action == "QUIT" or action == "REFRESH" or action == "MODE" then
+            if action == "QUIT" then restore_display() end
             send(action, argument)
         elseif action == "JOIN" and not pendingJoin then
             if argument:match("^[%w_%-]+$") then
@@ -921,6 +1014,7 @@ local function tick()
                 menu:SetProgress(0.0, detail)
                 redraw()
             elseif kind == "READY" and detail:match("^127%.0%.0%.1:%d+$") then
+                restore_display()
                 menu:SetProgress(1.0, "Connecting to the match")
                 widgets:SetInputMode_GameOnly(pc, false)
                 pc.bShowMouseCursor = false
