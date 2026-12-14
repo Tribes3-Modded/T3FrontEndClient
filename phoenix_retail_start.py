@@ -319,9 +319,9 @@ def _store_map(root, workspace, map_id):
         with following('Downloading the menu map', lambda: getattr(sync, 'progress', None)):
             revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
         start_mark('menu-map-ready')
+        # verified_file_cache.py is a shared host-client contract, so this step shows no count (#493).
         tell('Verifying your Starter files…')
-        package = verify_package(root, skip_cooked=True,
-                                 progress=lambda done, total: tell('Verifying your Starter files', done, total))
+        package = verify_package(root, skip_cooked=True)
         start_mark('starter-files-verified')
         tell('Loading the map list…')
         overlay, catalog, definitions, objectives = load_overlay(workspace, revision, package)

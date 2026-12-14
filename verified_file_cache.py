@@ -176,12 +176,11 @@ def metrics():
     return _PROCESS_CACHE.snapshot()
 
 
-def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False, progress=None):
+def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False):
     """Verify every current manifest member; reuse only this process's hashes.
 
     Callers' content census/ownership checks remain separate. Manifest bytes are
     always read fresh, bounded and checked again at the end of the operation.
-    ``progress(done, total)``, when given, hears the count every 32 files and at the end (#493).
     """
     root = Path(root).resolve(strict=True)
     manifest_path = root / 'package-manifest.json'
@@ -198,9 +197,7 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False,
     if not isinstance(items, list) or not 1 <= len(items) <= limit:
         raise ValueError('Invalid package inventory.')
     seen = set()
-    for index, item in enumerate(items):
-        if progress is not None and index % 32 == 0:
-            progress(index, len(items))
+    for item in items:
         if not isinstance(item, dict) or not isinstance(item.get('path'), str):
             raise ValueError('Invalid package inventory entry.')
         name = item['path']
@@ -221,8 +218,6 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False,
             raise ValueError('Missing, escaped or changed package file: ' + name)
         if digest(path, force=force) != expected:
             raise ValueError('Package file failed verification: ' + name)
-    if progress is not None:
-        progress(len(items), len(items))
     with manifest_path.open('rb') as stream:
         current_raw = stream.read(MAX_PACKAGE_MANIFEST_BYTES + 1)
     if identity(manifest_path) != before or current_raw != raw:

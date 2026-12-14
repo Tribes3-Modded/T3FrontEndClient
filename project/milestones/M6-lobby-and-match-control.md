@@ -203,3 +203,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49 and #345. Keep fullscreen settings builders in phoenix_menu_panels so the launcher stays under the updater size guard.
 - 2026-12-13: Refs #49. Add retail voice chat and push-to-talk under fullscreen Tribes Audio. Preserve missing values and reject stale changes. Device selection remains open.
 - 2026-12-14: Starting window and Linux native window now show each menu start step with real counts, plus finer START_TIME marks (#493, dev/aoakeley). Unit tests pass; not yet seen on a Windows or Linux start.
+- 2026-12-14: PR #496: the Starter-file check step shows no count, so verified_file_cache.py (a shared host-client contract) is unchanged; source and peer checks pass.

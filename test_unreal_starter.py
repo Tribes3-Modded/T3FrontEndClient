@@ -765,9 +765,7 @@ class MenuGameFolder(unittest.TestCase):
             time.sleep(.6)  # the step follows the download's count while it runs
             return 'e' * 64
 
-        def verify(_root, *, skip_cooked, progress):
-            progress(0, 64)
-            progress(64, 64)
+        def verify(_root, *, skip_cooked):
             return {}
 
         sync.revision_for.side_effect = download
@@ -785,8 +783,7 @@ class MenuGameFolder(unittest.TestCase):
             phoenix_retail_start._store_map(self.root, self.workspace, 'home')
         self.assertEqual(told, ['Connecting to the community server…', 'Checking for updates…',
                                 'Checking the menu map…', 'Downloading the menu map: 3 of 7',
-                                'Verifying your Starter files…', 'Verifying your Starter files: 0 of 64',
-                                'Verifying your Starter files: 64 of 64', 'Loading the map list…'])
+                                'Verifying your Starter files…', 'Loading the map list…'])
         self.assertIn((3, 7), bars)  # a real count gives the window a real bar
         self.assertEqual(bars[0], (None, None))  # a server call keeps the moving bar
         stages = [line.split('|')[1] for line in self.lines if line.startswith('START_TIME|')]
@@ -812,21 +809,6 @@ class MenuGameFolder(unittest.TestCase):
         with patch('starting_popup.say') as say:
             phoenix_retail_start.tell('Verifying your Starter files', 32, 64)
         say.assert_called_once_with('Verifying your Starter files: 32 of 64', done=32, total=64)
-
-    def test_the_starter_file_check_reports_its_count(self):
-        import hashlib
-        from verified_file_cache import verify_package
-        root = self.top / 'package'
-        root.mkdir()
-        files = []
-        for index in range(40):
-            data = f'file {index}'.encode()
-            (root / f'f{index}.txt').write_bytes(data)
-            files.append({'path': f'f{index}.txt', 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
-        (root / 'package-manifest.json').write_text(json.dumps({'files': files}), encoding='utf-8')
-        counts = []
-        verify_package(root, progress=lambda done, total: counts.append((done, total)))
-        self.assertEqual(counts, [(0, 40), (32, 40), (40, 40)])
 
     def test_no_note_is_made_from_a_staging_summary_that_cannot_be_read(self):
         from phoenix_retail_start import copy_note
