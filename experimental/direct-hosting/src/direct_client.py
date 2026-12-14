@@ -391,6 +391,7 @@ class DirectClient(CommunityClient):
         self.career_life = False
         self.career_seasons = False
         self.career_bots = False
+        self.career_base_stats = False
         self.career_midairs = False
         self.career_distance = False
         self.pug_discord_supported = False
@@ -440,6 +441,8 @@ class DirectClient(CommunityClient):
         self.career_seasons = self.career_boards and type(seasons) is int and seasons == 1
         bots = caps.get('careerBots')
         self.career_bots = self.career_boards and type(bots) is int and bots == 1
+        base_stats = caps.get('careerBaseStats')
+        self.career_base_stats = self.career_boards and type(base_stats) is int and base_stats == 1
         midairs = caps.get('careerMidairs')
         self.career_midairs = self.career_boards and type(midairs) is int and midairs == 1
         distance = caps.get('careerDistance')
@@ -2344,6 +2347,17 @@ class RankedPugPanel:
               ('Ni', 'Nickel'), ('Sn', 'Tin'), ('Ag', 'Silver'), ('Pd', 'Palladium'), ('Pt', 'Platinum'),
               ('Au', 'Gold'), ('Rh', 'Rhodium'))
 
+    base_columns = (('baseRepair', 'Base repair', 132), ('baseDestruction', 'Base destruction', 160))
+
+    @staticmethod
+    def base_value(stats, key):
+        value = stats.get(key)
+        if value is None:
+            return '—'
+        if type(value) is not int or value < 0:
+            raise ValueError('Invalid base counter')
+        return str(value)
+
     def build_board(self, tk, ttk, parent, background, pool):
         view = self.stats_views['board-' + pool] = tk.Frame(parent, bg=background)
         view.offset, view.sort = 0, 'overall'
@@ -2381,6 +2395,8 @@ class RankedPugPanel:
             columns += (('longestKillM', 'Longest kill (m)', 154),)
         if getattr(self.lobby, 'career_midairs', False):
             columns += (('midairKills', 'Mid-air kills', 132),)
+        if getattr(self.lobby, 'career_base_stats', False):
+            columns += self.base_columns
         view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
         tree.tag_configure('self', foreground='#ffcb7c')
         view.titles = {key: title for key, title, _ in columns}
@@ -2401,7 +2417,9 @@ class RankedPugPanel:
                 text = (text + ' · ' if text else '') + 'Sampled peak speed. Metal uses the average of match peaks.'
             if column and column != '#0':
                 key = tree.column(column, 'id')
-                if key == 'midairKills':
+                if key in ('baseRepair', 'baseDestruction'):
+                    text = (text + ' · ' if text else '') + 'Retail base stat across all assets. Metal uses the average per reporting game.'
+                elif key == 'midairKills':
                     text = (text + ' · ' if text else '') + 'Kills against airborne players. Only fully observed games count.'
                 elif key == 'longestKillM':
                     text = (text + ' · ' if text else '') + 'Player separation at the kill. Metal uses the mean of match records.'
@@ -2492,6 +2510,8 @@ class RankedPugPanel:
             columns += (('longestKillM', 'Longest kill (m)', 154),)
         if getattr(self.lobby, 'career_midairs', False):
             columns += (('midairKills', 'Mid-air kills', 132),)
+        if getattr(self.lobby, 'career_base_stats', False):
+            columns += self.base_columns
         view.table = self.career_tree(tk, ttk, view, background, columns, expand=True)
 
     @staticmethod
@@ -2585,12 +2605,16 @@ class RankedPugPanel:
                 records += (f"\nBest match avg life {self.life_time(best.get('avgLifeMs'))}"
                             f"   ·   Longest life {self.life_time(best.get('longestLifeMs'))}")
             rows = []
+            base = 'baseRepair' in view.table['columns']
             midairs = 'midairKills' in view.table['columns']
             if midairs:
                 records += f'   ·   Mid-air kills {self.midair_kills(best)}'
             distance = 'longestKillM' in view.table['columns']
             if distance:
                 records += f'   ·   Longest kill (m) {self.kill_distance(best)}'
+            if base:
+                records += '\n' + '   ·   '.join(f'{title} {self.base_value(best, key)}'
+                                                  for key, title, _ in self.base_columns)
             for game in recent:
                 if game['kind'] not in (('ranked',) if pool == 'ranked' else ('public', 'private')):
                     raise ValueError
@@ -2607,6 +2631,8 @@ class RankedPugPanel:
                     rows[-1] += (self.kill_distance(stats),)
                 if midairs:
                     rows[-1] += (self.midair_kills(stats),)
+                if base:
+                    rows[-1] += tuple(self.base_value(stats, key) for key, _, _ in self.base_columns)
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
@@ -2669,7 +2695,7 @@ class RankedPugPanel:
                     if key == 'matches':
                         values.append(player[key])
                         continue
-                    if key in ('midairKills', 'longestKillM', 'topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
+                    if key in ('baseRepair', 'baseDestruction', 'midairKills', 'longestKillM', 'topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
                         values.append('—')
                         continue
                     rank = player['ranks'][key]
@@ -2679,6 +2705,9 @@ class RankedPugPanel:
                     if key == 'topSpeedKmh':
                         badge = symbol if player['speedMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.peak_speed(player)} {badge}')
+                    elif key in ('baseRepair', 'baseDestruction'):
+                        badge = symbol if player[key + 'Matches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.base_value(player, key)} {badge}')
                     elif key == 'midairKills':
                         badge = symbol if player['midairMatches'] >= response['minimumMatches'] else 'Fe *'
                         values.append(f'{self.midair_kills(player)} {badge}')
