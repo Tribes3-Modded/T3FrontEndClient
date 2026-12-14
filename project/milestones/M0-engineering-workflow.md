@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-08
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -31,3 +31,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-08: Refs backend #123. Verify paired manifest paths and pins before content hashes. Replace assertion-based validation with unconditional checks so optimized Python still rejects drift. Keep the Starter and backend checkers identical.
 - 2026-12-09: Refs #159. Apply the approved v3 icon to the extracted Windows Starter Client Files folder on launch, preserving existing Explorer customization. No changes to the ZIP root.
 - 2026-12-09: Refs #159. Let Windows Starter players create branded Stable and Test Start menu shortcuts from Settings using the existing base installation and channel arguments.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#625. Record the two required GitHub Actions contexts on test and their relationship to workflow job names. Verified effective rules on both repositories.
