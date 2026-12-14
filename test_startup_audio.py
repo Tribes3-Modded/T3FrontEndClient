@@ -17,6 +17,7 @@ class StartupAudioTest(unittest.TestCase):
         server_label = SOURCE[SOURCE.index('local matchServerLabel=nil'):
                               SOURCE.index('local function refresh_ctf_score_bar(')]
         sound = SOURCE[SOURCE.index('local apply_saved_sound_settings='):SOURCE.index('local update_match_music=')]
+        perimeter = SOURCE[SOURCE.index('local configurePerimeter='):SOURCE.index('local missionBoundaryWarnings=true')]
         tick = SOURCE[SOURCE.index('local function client_tick('):SOURCE.index('\nlocal schedule\n')]
         tick = (tick.replace('@@SPECTATOR_RUNTIME@@', '"spectator fixture"')
                 .replace('@@SPECTATOR_MATERIAL_RUNTIME@@', '"materials fixture"'))
@@ -110,13 +111,12 @@ local function loaded(path)
 end
 local function FName(text) return {ToString=function() return text end} end
 local function noop() end
-local configure_perimeter = noop
 local configure_geometry, configure_community_lighting, configure_stock_clouds = noop, noop, noop
 local configure_weather, configure_base_lighting, configure_water = noop, noop, noop
 local configure_draft_interior_lighting, configure_force_field_colors = noop, noop
 local spectatorRuntime = {tick=noop}
 local sys = {IsStandalone=function() return true end}
-''' + match + '\n' + score_bar + server_label + sound + '\n' + tick + '''
+''' + match + '\n' + score_bar + server_label + sound + '\n' + perimeter + tick + '''
 return {
     tick=function() client_tick(sys) end,
     travel=travel,
