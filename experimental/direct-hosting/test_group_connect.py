@@ -539,6 +539,81 @@ class FakeServer:
         return Client()
 
 
+class ConnectUnlisted(unittest.TestCase):
+    release = dict(channel='test', version='2026.12.11.001', client='test-v2026.12.11.001')
+    link = 'phoenix-test://dev.example.org:8443/' + 'f'*32
+
+    def connect(self, **change):
+        from direct_client import DirectClient, UnlistedConnection
+        from community_transport import CommunityError
+        challenge = pi.new_challenge()
+        offer = dict(hostId='f'*32, release=self.release, address='8.8.8.8', firstPort=18000, lastPort=18001)
+        offer.update(change)
+        client = Mock()
+        client.return_value._request.side_effect = [
+            dict(challenge=challenge, directJoin=offer), dict(registered=True, access_token='A'*43)]
+        with tempfile.TemporaryDirectory() as temp, patch('code_sets.running_release', return_value=self.release), \
+                patch('socket.gethostbyname', return_value='8.8.8.8'), patch.object(gc, 'player_seed', return_value=b'a'*32):
+            if change:
+                with self.assertRaises((CommunityError, ValueError)):
+                    gc.connect_unlisted(self.link, ROOT, temp, client=client)
+                self.assertEqual(client.return_value._request.call_count, 1)
+                return
+            connection = gc.connect_unlisted(self.link, ROOT, temp, client=client)
+            self.assertEqual(list(Path(temp).iterdir()), [])
+            self.assertIsInstance(connection, UnlistedConnection)
+            self.assertEqual(connection['last_udp_port'], 18001)
+            first, signed = client.return_value._request.call_args_list
+            self.assertEqual(first.args[1], dict(directJoin=dict(hostId='f'*32, client=self.release['client'])))
+            pi.check_login(signed.args[1], 'dev.example.org:8443', challenge)
+            lobby = DirectClient(connection)
+            try:
+                self.assertIsInstance(lobby.connection, UnlistedConnection)
+                for caps in ({}, dict(release=self.release, careerStats=1)):
+                    with self.assertRaises(CommunityError):
+                        lobby.apply_direct_capabilities(caps)
+                lobby.apply_direct_capabilities(dict(release=self.release))
+                for extra in (dict(port=18002), dict(port=18000, communityHost=True)):
+                    with self.assertRaisesRegex(CommunityError, 'endpoint differs|cannot redirect'):
+                        lobby._validated_target(dict(address='8.8.8.8', **extra), 'Pilot')
+            finally:
+                lobby.close()
+
+    def test_failure_screen_can_connect_without_a_directory_or_saved_file(self):
+        import direct_client as dc
+        lobby, selected = Mock(), ('unlisted:example.org:443', 'Unlisted · example.org:443')
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(dc, 'ask_after_connect_failure', return_value=('direct', None)),
+              patch.object(dc, 'ask_dev_link', return_value=self.link),
+              patch.object(dc, 'dev_link_lobby', return_value=(lobby, selected, {})) as connect):
+            result = dc.recover_from_connect_failure(None, dc.ConnectReport('test'), root=ROOT,
+                                                     profile=folder, saved=None, local_available=False)
+            self.assertEqual(result, ('connected', (lobby, selected)))
+            connect.assert_called_once()
+
+    def test_direct_login_keeps_exact_range_and_authority(self):
+        self.connect()
+
+    def test_bad_offers_never_receive_a_signature(self):
+        for change in (dict(hostId='b'*32), dict(release={}), dict(address='1.1.1.1'),
+                       dict(firstPort=80), dict(lastPort=18020), dict(lastPort=True)):
+            with self.subTest(change=change):
+                self.connect(**change)
+
+    def test_stable_missing_release_and_invalid_links_fail_before_dns(self):
+        with patch('socket.gethostbyname') as resolve:
+            for release in (None, dict(channel='stable'), self.release):
+                with patch('code_sets.running_release', return_value=release):
+                    for link in ('dev.example.org', self.link + '?token=x', self.link.replace('8443','99999'),
+                                 self.link.replace('dev.', 'user@dev.'), self.link[:-1]):
+                        with self.assertRaises(ValueError):
+                            gc.connect_unlisted(link, ROOT, ROOT)
+                    if release != self.release:
+                        with self.assertRaises(ValueError):
+                            gc.connect_unlisted(self.link, ROOT, ROOT)
+            resolve.assert_not_called()
+
+
 class ConnectListed(unittest.TestCase):
     def test_key_login_returns_a_connection(self):
         servers = json.loads(GROUP_RAW)['servers']

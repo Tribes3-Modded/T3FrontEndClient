@@ -365,6 +365,10 @@ def validate_connection(d,*,local_test=False):
         raise ValueError('Invalid invitation credential.')
     return dict(d)
 
+class UnlistedConnection(dict):
+    """In-memory only. Never write this session into the server directory."""
+
+
 class DirectClient(CommunityClient):
     address_error = 'A direct host must have a public IPv4 address.'
     reconnect_requires_new_game = True
@@ -378,6 +382,9 @@ class DirectClient(CommunityClient):
         d=validate_connection(connection,local_test=self.local_host or test_source is not None)
         super().__init__(d['hostname'],d['https_port'],d['public_address'],dict(DIRECT_BRIDGE_POLICY),
                          ssl_context=ssl_context,test_source=test_source)
+        self.unlisted = isinstance(connection, UnlistedConnection)
+        if self.unlisted:
+            d = UnlistedConnection(d)
         self.connection=d;self.access_token=d['access_token'];self.direct_session=secrets.token_hex(16);self.proxies={}
         self.proximity_supported = False
         self.proximity_enabled = threading.Event()
@@ -429,6 +436,11 @@ class DirectClient(CommunityClient):
         return caps
 
     def apply_direct_capabilities(self, caps):
+        if self.unlisted:
+            from code_sets import running_release, server_release
+            release = running_release(ROOT)
+            if not release or release['channel'] != 'test' or server_release(caps) != release or caps.get('careerStats'):
+                raise CommunityError('Direct join requires the same Dev release and no shared stats.')
         identity = server_display_identity(caps.get('serverIdentity'))
         self.announced_server_label = f'{identity["name"]} ({identity["region"]})' if identity is not None else None
         self.proximity_supported = os.name == 'nt' and caps.get('proximityVoice') == VOICE_PROTOCOL
@@ -679,10 +691,12 @@ class DirectClient(CommunityClient):
         allowed_ports = (range(first, last + 1),)
         # Stock invitations survive capacity increases and migration between the
         # two Friend Host ranges. Custom ranges keep their original bounds.
-        if not self.local_host and first in MATCH_UDP_BASES and last < first + MATCH_SLOT_LIMIT:
+        if not self.local_host and not self.unlisted and first in MATCH_UDP_BASES and last < first + MATCH_SLOT_LIMIT:
             allowed_ports = tuple(range(base, base + MATCH_SLOT_LIMIT) for base in MATCH_UDP_BASES)
         remote = isinstance(match, dict) and match.get('communityHost') is True and not public and not spectator
         if remote:
+            if self.unlisted:
+                raise CommunityError('An unlisted server cannot redirect this match.')
             if self.local_host:
                 raise CommunityError('This local host cannot hand off to another server.')
             try:
@@ -3633,6 +3647,27 @@ OPEN_LOBBY_RETRY_SECONDS = 6
 OPEN_LOBBY_MAX_AGE_SECONDS = 36
 
 
+def ask_dev_link(parent):
+    from tkinter import simpledialog
+    return simpledialog.askstring('Direct join · Dev only',
+        'Paste a phoenix-test:// link from a host you trust.\n'
+        'Unlisted servers are outside the approved directory.\n'
+        'Use the same Dev version. Shared stats are unavailable.', parent=parent)
+
+
+def dev_link_lobby(link, root, profile, *, proximity=None):
+    import group_connect
+    connection = group_connect.connect_unlisted(link, root, profile)
+    lobby = DirectClient(connection, proximity_settings=proximity)
+    try:
+        caps = lobby.capabilities()
+        address = f'{lobby.hostname}:{lobby.port}'
+        return lobby, ('unlisted:' + address, 'Unlisted · ' + address), caps
+    except BaseException:
+        lobby.close()
+        raise
+
+
 class RegionalServerPicker:
     open_lobby_channel = None
     connecting = False
@@ -3691,6 +3726,8 @@ class RegionalServerPicker:
             refresh.pack(side='left')
             if channel:
                 channel.pack(side='left', padx=(8, 0))
+        if channel_text and release_channel.current(ROOT) == 'test':
+            desktop.button(desktop.server_toolbar, 'Direct join…', self.direct_join, False).pack(anchor='w')
         self.status = desktop.label(desktop.server_toolbar, '', 10, color=MUTED, bg=PANEL)
         self.status.bind('<Configure>', lambda event: self.status.configure(wraplength=max(event.width, 1)))
         self.render(None)
@@ -3702,6 +3739,38 @@ class RegionalServerPicker:
             self.status.pack(fill='x')
         else:
             self.status.pack_forget()
+
+    def direct_join(self):
+        if self.connecting or not self.available():
+            self.show_notice('Leave your current lobby or match before joining directly.')
+            return
+        link = ask_dev_link(self.menu.winfo_toplevel())
+        if not link or self.connecting or not self.available():
+            return
+
+        def work():
+            try:
+                lobby, selected, caps = dev_link_lobby(link, ROOT, self.profile)
+                with closing(lobby):
+                    return lobby.connection, selected, caps, ''
+            except (OSError, ValueError, CommunityError) as exc:
+                return None, None, None, str(exc) or 'Direct join failed.'
+
+        def ready(result):
+            self.connecting = False
+            connection, selected, caps, error = result
+            if error or not self.available():
+                self.show_notice(error or 'Finish your current activity before connecting.')
+                return
+            self.switch_capabilities = caps
+            self.switch_action = None
+            self.on_switch(connection, selected)
+
+        self.connecting = True
+        self.show_notice('Checking the unlisted Dev host…')
+        if not self.desktop.run_async(work, ready):
+            self.connecting = False
+            self.show_notice('Starter is busy. Try again in a moment.')
 
     def add_local_list_setting(self, panel):
         import tkinter as tk
@@ -3771,6 +3840,9 @@ class RegionalServerPicker:
         if not versioned or primary[0] is not None:
             choices.insert(0, primary)
         current = self.selected[0] if self.selected else primary[0]
+        if self.selected and str(current).startswith('unlisted:'):
+            # Display the active session only. Never add it to directory rows or remote queries.
+            choices.insert(0, (current, self.selected[1], None))
         if versioned and self.selected and not any(ident == current for ident, _, _ in choices):
             lobby = self.desktop.lobby
             current = next((ident for ident, _, endpoint in choices
@@ -4052,7 +4124,7 @@ class RegionalServerPicker:
                         connection = group_connect.connect_listed(
                             endpoint, group_connect.player_seed(self.profile), ssl_context=self.coordinator.context)
                     except CommunityError:
-                        if action is not None:
+                        if action is not None or getattr(self.coordinator, 'unlisted', False) is True:
                             raise
                         connection = connect_regional(self.coordinator, ident, endpoint)
                 with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as candidate:
@@ -4455,6 +4527,8 @@ def ask_after_connect_failure(parent, report, *, local_available, retry, log_pat
     links.pack(fill='x', pady=(12, 0))
     link(links, 'Open log', open_log)
     link(links, 'Open log folder', lambda: open_log(folder=True))
+    if report.channel == 'test':
+        extra_buttons.append(link(links, 'Direct join…', lambda: finish(('direct', None))))
     if invitation:
         extra_buttons.append(link(links, 'I have an invitation file from my host…',
                                   lambda: finish(('invitation', None))))
@@ -4503,6 +4577,15 @@ def recover_from_connect_failure(parent, report, *, root, profile, saved, local_
     while True:
         choice, value = ask_after_connect_failure(parent, report, local_available=local_available, retry=retry,
                                                   log_path=log_path, starter=starter, invitation=saved is not None)
+        if choice == 'direct':
+            link = ask_dev_link(parent)
+            if link:
+                try:
+                    lobby, selected, _ = dev_link_lobby(link, root, profile, proximity=proximity)
+                    return 'connected', (lobby, selected)
+                except (CommunityError, OSError, ValueError) as exc:
+                    messagebox.showerror('Direct join', str(exc), parent=parent)
+            continue
         if choice != 'invitation':
             return choice, value
         filename = choose_invitation_file(parent)

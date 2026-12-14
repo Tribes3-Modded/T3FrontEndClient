@@ -1,7 +1,7 @@
 # M8: Self-hosting, local play and environments (client side)
 
 - Status: in progress
-- Updated: 2026-12-13
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -127,3 +127,5 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-11: Shared start-verification files pinned with the backend (#573 follow-up, backend PR pending): map_catalog/compare_map_packages accept only=<map>, verified_file_cache ignores ctime-only changes. dev/aoakeley; client suite passes; no Starter behaviour change.
 - 2026-12-11: Refs Tribes3-Modded/T3BackEndServer#573. Match the host digest cache and contract pin. The 116 focused tests passed on Windows and on Ubuntu with four platform skips. The packaged host Start fixture still checks only the selected map and its shared files.
 - 2026-12-13: README Linux row gives the Steam launch-option steps and line format, matching the release pages (dev/aoakeley). Docs only; not tried on a Linux machine.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Add Dev direct join to the server toolbar and failed sign-in window. Verify release, host, pinned address and exact ports before use. Stable remains unchanged. Verified simulated sign-in, picker isolation, port checks and Linux recovery.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Model an approved server in the ranked capability fixture that skips DirectClient initialization.
