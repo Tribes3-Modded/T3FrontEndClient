@@ -324,6 +324,18 @@ assert(#f.spawned==0 and overlay.standBinds==1)
 return true
 ''')
 
+    def test_retail_level_stands_without_a_replicated_team_are_left_alone(self):
+        # #511: the host writes TeamNum on the server only, so retail level stands read 0 here.
+        self.run_lua(r'''
+f.flag(1);f.flag(2);f.stand(0);f.stand(0)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+f.overlay()
+tick(1);tick(5);tick(30)
+assert(#f.spawned==0,'a map with its own stands gets no local stands')
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LOCAL',1,true)) end
+return true
+''')
+
     def test_late_joiner_waits_for_the_stand_data(self):
         self.run_lua(r'''
 f.flag(1);f.flag(2)
@@ -347,14 +359,14 @@ f.flag(1);f.flag(2)
 gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
 local overlay=f.overlay()
 tick(1)
-local mine=f.spawned[1].TeamNum==1 and f.spawned[1] or f.spawned[2]
-local server=f.stand(1)
+local server=f.stand(0) -- its team may not replicate (#511)
 tick(2)
-assert(mine.invalid and not server.invalid and #f.stands==2)
-assert(#f.spawned==2,'no new local stand for a team the server stand covers')
-local replaced=false
-for _,line in ipairs(f.reports) do if line=='FLAG_STAND_LOCAL_REPLACED|team=1' then replaced=true end end
-assert(replaced)
+assert(f.spawned[1].invalid and f.spawned[2].invalid and not server.invalid)
+tick(5)
+assert(#f.spawned==2,'no new local stands once the map stands arrive')
+local replaced=0
+for _,line in ipairs(f.reports) do if line:find('FLAG_STAND_LOCAL_REPLACED|team=',1,true) then replaced=replaced+1 end end
+assert(replaced==2)
 return true
 ''')
 
