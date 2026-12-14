@@ -185,7 +185,7 @@ CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'i
 
 
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
@@ -201,6 +201,11 @@ def validated_match_rule_preset(value):
         result['weather'] = weather
     if 'boundary' in value:
         result['boundary'] = None if value['boundary'] is None else validated_boundary(value['boundary'])
+    if 'teamBalanceLimit' in value:
+        limit = value['teamBalanceLimit']
+        if type(limit) is not int or not 1 <= limit <= 12:
+            raise ValueError('Choose a team balance limit from 1 to 12 players.')
+        result['teamBalanceLimit'] = limit
     if 'waitForAllPlayers' in value:
         if type(value['waitForAllPlayers']) is not bool:
             raise ValueError('Use a checkbox to set whether to wait for all players.')
