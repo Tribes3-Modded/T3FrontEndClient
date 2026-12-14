@@ -290,6 +290,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_shared_ranked_capability_is_versioned_and_requests_need_no_lobby_token(self):
         client = DirectClient.__new__(DirectClient)
+        client.unlisted = False
         for version in (True, 2, None, 1):
             client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
                                               'careerLife': version, 'careerDistance': version, 'careerMidairs': version, 'careerBaseStats': version, 'careerBots': version,
