@@ -108,11 +108,24 @@ class MenuGraphicsTests(unittest.TestCase):
             local function read(section) return apply_profile(pc,"read",section) end
             local function edit(value,i,part) return value:sub(1,i*3-3)..part..value:sub(i*3+1) end
             local hud=read('hud')
-            assert(#hud==42 and hud:sub(4,6)=='000' and hud:sub(10,12)=='001' and hud:sub(31,33)=='001')
+            assert(hud:sub(-6)=='xxxxxx')
+            settings.ShowAccuracyInfo=false
+            settings.ReticleShadowOpacity=50
+            hud=read('hud')
+            assert(hud:sub(-6)=='000050')
+            assert(not pcall(apply_profile,pc,hud..edit(hud,16,'101'),'hud'))
+            local changed=edit(edit(hud,15,'001'),16,'000')
+            assert(apply_profile(pc,hud..changed,'hud')==changed)
+            assert(settings.ShowAccuracyInfo and settings.ReticleShadowOpacity==0)
+            assert(apply_profile(pc,changed..hud,'hud')==hud)
+            data.ReticleShadowOpacity='90'
+            assert(read('hud'):sub(-3)=='xxx')
+            data.ReticleShadowOpacity=nil
+            assert(#hud==48 and hud:sub(4,6)=='000' and hud:sub(10,12)=='001' and hud:sub(31,33)=='001')
             assert(not pcall(apply_profile,pc,hud..edit(hud,1,'001'),'hud'))
             assert(not pcall(apply_profile,pc,hud..edit(hud,4,'007'),'hud'))
             assert(factory.writes==0)
-            local bad=edit(edit(hud,2,'001'),4,'004')
+            local bad=edit(edit(edit(hud,2,'001'),4,'004'),16,'100')
             assert(not pcall(apply_profile,pc,hud..bad,'hud'))
             assert(read('hud')==hud)
             local good=edit(edit(hud,11,'000'),4,'006')

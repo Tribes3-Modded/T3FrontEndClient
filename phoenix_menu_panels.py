@@ -116,7 +116,8 @@ def build_tribes_profile(desktop, panel, palette, section):
             ('Damage numbers', toggle), ('Damage number color', colors),
             ('Friendly names', ('When targeted', 'When visible')), ('Ground targeter', toggle),
             ('FPS stats', toggle), ('Network stats', toggle),
-            ('VGS', toggle), ('Legacy VGS', toggle)]),
+            ('VGS', toggle), ('Legacy VGS', toggle),
+            ('Show accuracy info', toggle), ('Crosshair shadow opacity', percent)]),
         'camera': ('Camera and display', [
             ('Field of view', (70, 120, 1, '')), ('Adjust FOV with speed', toggle),
             ('Camera movement', percent), ('Motion blur', toggle),
@@ -223,7 +224,7 @@ def build_tribes_profile(desktop, panel, palette, section):
         def poll(remaining):
             try:
                 with reply.open('rb') as stream:
-                    answer = stream.read(64).decode('ascii')
+                    answer = stream.read(len(nonce) + 1 + size + 1).decode('ascii')
             except (OSError, UnicodeError):
                 answer = ''
             if not answer.startswith(nonce + '|'):
