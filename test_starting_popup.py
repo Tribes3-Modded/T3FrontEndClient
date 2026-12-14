@@ -385,3 +385,47 @@ class OnWindows(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LightHeartedLines(unittest.TestCase):
+    """#493: a smaller line rotates under the real step; it never replaces the step, an error or a question."""
+
+    def test_the_shipped_lines_load_short_and_include_the_flags(self):
+        lines = starting_popup.load_quips(ROOT)
+        self.assertGreaterEqual(len(lines), 20)
+        self.assertIn('Sending flags out for cleaning…', lines)
+        self.assertTrue(all(0 < len(line) <= 80 for line in lines))
+
+    def test_a_missing_or_broken_file_gives_no_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(starting_popup.load_quips(folder), [])
+            Path(folder, starting_popup.QUIPS).write_text('{"lines": [3, "", "' + 'x' * 90 + '", "Ok…"]}',
+                                                           encoding='utf-8')
+            self.assertEqual(starting_popup.load_quips(folder), ['Ok…'])
+            Path(folder, starting_popup.QUIPS).write_text('not json', encoding='utf-8')
+            self.assertEqual(starting_popup.load_quips(folder), [])
+
+    def test_lines_rotate_every_few_seconds_while_the_window_shows(self):
+        desktop, clock = FakeDesktop([[]] * 600 + [[(400, 'tribesrivals.exe', 1920, 1080)]]), Clock()
+        shown = []
+        desktop.show_quip = lambda line: shown.append((round(clock.now, 1), line))
+        desktop.windows = lambda: [(400, 'tribesrivals.exe', 1920, 1080)] if clock.now > 11 else []
+        with patch('starting_popup.load_quips', return_value=['One…', 'Two…']):
+            starting_popup.run(OWNER, emit=lambda _line: None, desktop=desktop, clock=clock, sleep=clock.sleep)
+        self.assertEqual([line for _, line in shown], ['One…', 'Two…', 'One…'])
+        self.assertGreaterEqual(shown[0][0], starting_popup.QUIP_FIRST)
+        self.assertGreaterEqual(shown[1][0] - shown[0][0], starting_popup.QUIP_EVERY - .1)
+
+    def test_errors_and_questions_hide_the_line(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder, \
+                patch('starting_popup.tempfile.gettempdir', return_value=folder), \
+                patch('starting_popup.showing', return_value=True):
+            path = starting_popup.talk_path(OWNER, 'say')
+            starting_popup.say('Checking for updates…', owner=OWNER)
+            self.assertTrue(starting_popup.read_talk(path)['quips'])
+            starting_popup.say('The update failed. Starting your current release.', owner=OWNER, quips=False)
+            self.assertFalse(starting_popup.read_talk(path)['quips'])
+            starting_popup.say('Update now?', buttons=('Yes', 'No'), owner=OWNER)
+            self.assertFalse(starting_popup.read_talk(path)['quips'])

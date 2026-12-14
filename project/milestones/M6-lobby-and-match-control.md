@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-13
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -57,6 +57,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #471 Show start request progress before the first host reply
 - [ ] #474 Show large game archive verification progress
 - [ ] #477 Show the Linux Starting window before Steam opens
+- [ ] #493 Starting window shows no step while the menu starts
 
 ## Progress log
 
@@ -201,3 +202,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-13: Refs #49. Add resolution and display mode previews with game-side timeout, token-bound confirmation, travel rollback and saved mode and VSync on restart.
 - 2026-12-13: Refs #49 and #345. Keep fullscreen settings builders in phoenix_menu_panels so the launcher stays under the updater size guard.
 - 2026-12-13: Refs #49. Add retail voice chat and push-to-talk under fullscreen Tribes Audio. Preserve missing values and reject stale changes. Device selection remains open.
+- 2026-12-14: Starting window and Linux native window now show each menu start step with real counts, plus finer START_TIME marks (#493, dev/aoakeley). Unit tests pass; not yet seen on a Windows or Linux start.

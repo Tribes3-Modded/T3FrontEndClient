@@ -443,8 +443,10 @@ def serve_menu(directory, package, game_dir, workspace, request, *, open_menu=No
             from phoenix_unreal_start import close_starter_after_menu as open_menu
         if request.get('release_checked') is True:
             os.environ[SKIP_RELEASE_ENV] = '1'
-        from phoenix_retail_start import NATIVE_ASKS_ENV
+        from phoenix_retail_start import NATIVE_ASKS_ENV, set_teller
         os.environ[NATIVE_ASKS_ENV] = '1'  # the native Starter asks in its own window, not a Proton box
+        # Each start step shows in the native Starter's window, as on Windows (#493).
+        set_teller(lambda words, _done, _total: menu.report('starting', progress=words))
 
         def prelaunch_switch(update):
             if not (directory / CANCEL_FILE).exists():
@@ -459,6 +461,11 @@ def serve_menu(directory, package, game_dir, workspace, request, *, open_menu=No
         os.environ.pop(SKIP_RELEASE_ENV, None)
         os.environ.pop('PHOENIX_RELEASE_ASKED_NATIVE', None)
         startup_paths.installation_options = original
+        try:
+            from phoenix_retail_start import set_teller
+            set_teller(None)
+        except Exception:  # noqa: BLE001
+            pass
     if not opened:
         menu.report('failed', error=NOT_A_MENU_RELEASE)
         return 1
