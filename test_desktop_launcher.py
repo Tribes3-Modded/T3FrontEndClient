@@ -1990,8 +1990,8 @@ class DesktopTest(unittest.TestCase):
             self.wait_for_mutator_response(app, lambda: graphics.pending is None)
             for label, section, before, index, value, expected in (
                     ('Interface', 'hud', 'xxx'*3 + '006' + 'xxx'*10, 3, 'Red', '001'),
-                    ('Camera', 'camera', '120xxxxxxxxx022xxx', 4, '2.4', '024'),
-                    ('Controls', 'controls', 'xxx000091' + 'xxx'*5, 2, '50.5', '101')):
+                    ('Camera', 'camera', '120xxxxxxxxx022xxx001', 4, '2.4', '024'),
+                    ('Controls', 'controls', 'xxx000091' + 'xxx'*5 + '000001000', 2, '50.5', '101')):
                 buttons[label].invoke()
                 page = window._phoenix_tribes_sections[section]
                 self.assertTrue(page.winfo_manager())
@@ -2011,8 +2011,17 @@ class DesktopTest(unittest.TestCase):
                     self.assertIsNone(page.pending)
                     self.assertIn('steps', page.status.get())
                 page.fields[index].set(value)
-                apply.invoke()
                 after = before[:index*3] + expected + before[index*3+3:]
+                if section == 'camera':
+                    self.assertEqual(page.fields[-1].get(), 'On')
+                    page.fields[-1].set('Off')
+                    after = after[:-3] + '000'
+                if section == 'controls':
+                    self.assertEqual([x.get() for x in page.fields[-3:]], ['Off', 'On', 'Off'])
+                    for field, choice in zip(page.fields[-3:], ('On', 'Off', 'On')):
+                        field.set(choice)
+                    after = after[:-9] + '001000001'
+                apply.invoke()
                 self.assertEqual(command.read_text(), page.pending + '|' + before + after)
                 reply.write_text(page.pending + '|' + after)
                 self.wait_for_mutator_response(app, lambda: page.pending is None)
