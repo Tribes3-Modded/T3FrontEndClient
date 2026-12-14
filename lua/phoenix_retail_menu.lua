@@ -464,12 +464,15 @@ local profileOptions = {
         {"FieldOfView","Float",120,1,70}, {"AdaptFOVBasedOnSpeed"},
         {"CameraMovementIntensity","Float",100,100}, {"MotionBlurEnabled"},
         {"Gamma","Float",25,10,19}, {"SafeFrameScale","Float",100,100,90},
+        {"CameraBob", field="bDisableCameraBob", inverted=true},
     },
     controls = {
         {"InvertY"}, {"ADSMode","Int",1},
         {"MouseLookSensitivity","Float",400,2,2}, {"MouseLookSensitivityADS","Float",400,2,2},
         {"GamepadLookSensitivityX","Float",400,2,20}, {"GamepadLookSensitivityY","Float",400,2,20},
         {"GamepadLookSensitivityADSX","Float",200,1,10}, {"GamepadLookSensitivityADSY","Float",200,1,10},
+        {"AutoSprint", field="AutoSprint"}, {"ManualJetpackThrust", field="ManualJetpackThrust"},
+        {"DeployablePreview", field="bDeployablePreview"},
     },
 }
 
@@ -491,7 +494,16 @@ local function apply_profile(pc, payload, section)
         for i, option in ipairs(options) do
             local value = source[option[1]]
             local property = properties[option[1]]
-            if factory and not value and property then
+            -- These booleans are direct ValGameUserSettings config fields.
+            -- Do not invent factory keys or edit a conflicting saved override.
+            if option.field then
+                local ok, live = pcall(function() return settings[option.field] end)
+                if factory and ok and type(live) == "boolean" and not value and not source[option.field] then
+                    value = tostring(live ~= (option.inverted == true))
+                else
+                    value = nil
+                end
+            elseif factory and not value and property then
                 local ok, live = pcall(function() return settings[property] end)
                 if ok and (type(live) == "boolean" or type(live) == "number") then value = tostring(live) end
             end
@@ -525,13 +537,22 @@ local function apply_profile(pc, payload, section)
                 if kind == "Int" then return math.tointeger(value) end
                 return tonumber(value)/(option[4] or 1)
             end
-            changes[#changes+1] = {key=FName(option[1]), old=decode(before), new=decode(after),
-                apply=assert(factory["ApplySettingAs"..kind]), save=assert(factory["SaveSettingAs"..kind])}
+            local change = {old=decode(before), new=decode(after), field=option.field, inverted=option.inverted}
+            if not option.field then
+                change.key = FName(option[1])
+                change.apply = assert(factory["ApplySettingAs"..kind])
+                change.save = assert(factory["SaveSettingAs"..kind])
+            end
+            changes[#changes+1] = change
         end
     end
     if #changes == 0 then return original end
     local attempted = 0
     local function set(change, value)
+        if change.field then
+            settings[change.field] = value ~= (change.inverted == true)
+            return
+        end
         change.apply(factory, change.key, value)
         change.save(factory, change.key)
     end

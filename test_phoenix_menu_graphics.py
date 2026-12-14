@@ -119,10 +119,40 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(apply_profile(pc,hud..good,'hud')==good and data.FPSStats=="false" and data.CrosshairColor=="6")
             assert(not pcall(apply_profile,pc,hud..hud,'hud'))
             local camera=read('camera')
-            assert(camera=='105xxxxxxxxx022xxx')
+            assert(camera=='105xxxxxxxxx022xxxxxx')
+            settings.bDisableCameraBob=false
+            camera=read('camera')
+            assert(camera:sub(-3)=='001')
+            local steady=edit(camera,7,'000')
+            assert(apply_profile(pc,camera..steady,'camera')==steady and settings.bDisableCameraBob)
+            camera=steady
             assert(not pcall(apply_profile,pc,camera..edit(camera,1,'121'),'camera'))
             local nextCamera=edit(edit(camera,1,'070'),5,'025')
             assert(apply_profile(pc,camera..nextCamera,'camera')==nextCamera and tonumber(data.Gamma)==2.5)
+            local missing=read('controls')
+            assert(#missing==33 and missing:sub(-9)=='xxxxxxxxx')
+            assert(not pcall(apply_profile,pc,missing..edit(missing,9,'001'),'controls'))
+            settings.AutoSprint=false
+            settings.ManualJetpackThrust=true
+            settings.bDeployablePreview=false
+            local initial=read('controls')
+            assert(initial:sub(-9)=='000001000')
+            local changed=edit(edit(edit(initial,9,'001'),10,'000'),11,'001')
+            local save=settings.SaveSettings
+            settings.SaveSettings=function() error('write failed') end
+            assert(not pcall(apply_profile,pc,initial..changed,'controls'))
+            settings.SaveSettings=save
+            assert(read('controls')==initial)
+            assert(apply_profile(pc,initial..changed,'controls')==changed)
+            assert(settings.AutoSprint and not settings.ManualJetpackThrust and settings.bDeployablePreview)
+            assert(not pcall(apply_profile,pc,initial..changed,'controls'))
+            assert(data.AutoSprint==nil and input.AutoSprint==nil)
+            data.AutoSprint='false'
+            assert(read('controls'):sub(-9,-7)=='xxx')
+            data.AutoSprint=nil
+            settings.AutoSprint=1
+            assert(read('controls'):sub(-9,-7)=='xxx')
+            settings.AutoSprint=true
             local controls=read('controls')
             assert(controls:sub(1,9)=='000000091')
             local nextControls=edit(edit(controls,3,'101'),2,'001')

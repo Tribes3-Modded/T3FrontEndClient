@@ -120,12 +120,13 @@ def build_tribes_profile(desktop, panel, palette, section):
         'camera': ('Camera and display', [
             ('Field of view', (70, 120, 1, '')), ('Adjust FOV with speed', toggle),
             ('Camera movement', percent), ('Motion blur', toggle),
-            ('Gamma', (19, 25, 10, '')), ('Safe frame', (90, 100, 1, '%'))]),
+            ('Gamma', (19, 25, 10, '')), ('Safe frame', (90, 100, 1, '%')), ('Camera bob', toggle)]),
         'controls': ('Mouse and controller', [
             ('Invert Y axis', toggle), ('Aim down sights', ('Hold', 'Toggle')),
             ('Mouse sensitivity', mouse), ('Mouse aiming sensitivity', mouse),
             ('Controller horizontal', stick), ('Controller vertical', stick),
-            ('Controller aiming X', aim), ('Controller aiming Y', aim)]),
+            ('Controller aiming X', aim), ('Controller aiming Y', aim),
+            ('Auto sprint', toggle), ('Manual jetpack thrust', toggle), ('Deployable preview', toggle)]),
     }
     title, specs = groups[section]
     widths = [3] * len(specs)
