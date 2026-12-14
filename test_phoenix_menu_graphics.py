@@ -182,6 +182,38 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(not pcall(apply_audio,pc,before..before) and factory.writes==1)
             assert(not pcall(apply_audio,pc,after.."078"..before:sub(4)))
             assert(apply_audio(pc,"read")==after and settings.background)
+
+            -- A retail profile may persist a separate background preference.
+            levels.BackgroundAudioEnabled="true"
+            function factory:ApplySettingAsBool(name, enabled)
+                assert(name=="BackgroundAudioEnabled" and type(enabled)=="boolean")
+                settings.background=enabled
+                self.pendingBool=enabled
+            end
+            function factory:SaveSettingAsBool(name)
+                assert(not self.reject, "write refused")
+                levels[name]=tostring(self.pendingBool)
+            end
+            local muted=after:sub(1,24).."0"
+            assert(apply_audio(pc,after..muted)==muted)
+            assert(levels.BackgroundAudioEnabled=="false" and not settings.background)
+            factory.reject=true
+            assert(not pcall(apply_audio,pc,muted..after))
+            assert(not settings.background and levels.BackgroundAudioEnabled=="false")
+            factory.reject=false
+            assert(apply_audio(pc,muted..after)==after)
+            assert(levels.BackgroundAudioEnabled=="true" and settings.background)
+            levels.BackgroundAudioEnabled="false"
+            assert(not pcall(apply_audio,pc,after.."078"..muted:sub(4)))
+            assert(settings.background and levels.BackgroundAudioEnabled=="false")
+            assert(apply_audio(pc,"read")==after)
+            factory.reject=true
+            assert(not pcall(apply_audio,pc,after..muted))
+            assert(settings.background and levels.BackgroundAudioEnabled=="false")
+            factory.reject=false
+            levels.BackgroundAudioEnabled="unknown"
+            assert(not pcall(apply_audio,pc,after..muted))
+            assert(levels.BackgroundAudioEnabled=="unknown" and settings.background)
             pc.MyHUD={GetAddress=function() return 45 end}
             assert(apply_audio(pc,"read")==string.rep("x",24).."1")
             assert(not pcall(apply_audio,pc,after..before))
