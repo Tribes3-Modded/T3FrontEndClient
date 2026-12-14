@@ -16,6 +16,9 @@ The Starter can also talk through it (#462), so a launch has one window: ``say``
 real progress, and ``ask`` puts a question with buttons in the band and waits for the answer. They go through
 two small files named after the Starter's process id (``talk_path``). While the Starter talks, the time limit
 counts from its last line, and a question never times out on the window's side.
+
+Under the step the picture window rotates a smaller light-hearted line from ``starting_quips.json`` (#493).
+The step stays the main line and is always the real one; no line shows with a question or an error.
 """
 import json
 import os
@@ -36,6 +39,9 @@ CLOSE = 'Local\\PhoenixRisingStartingWindowV1-{}'  # set by the Starter with tha
 ART = 'branding/phoenix-starting.jpg'  # beside this file, in a release and in the source
 WIDTH = 720  # of the window at 100% display scaling; its shape is 16:9
 BAND, WORDS, VERSION, BAR, TRACK = 0x212325, 0xEEF0F2, 0xEDB24D, 0xFE8C1F, 0x373639  # red, green, blue
+QUIP = 0x9EA3A8  # the light-hearted line: quieter than the step
+QUIPS = 'starting_quips.json'  # beside this file, in a release and in the source
+QUIP_FIRST, QUIP_EVERY = 2.0, 4.0  # seconds before the first line, and between lines
 
 _close_event = None  # kept open by the Starter, so the event outlives a window that has not started yet
 _process = None  # the window's process, so the Starter knows whether it can talk through it
@@ -63,14 +69,16 @@ def showing():
         return False
 
 
-def say(words=None, *, done=None, total=None, buttons=(), owner=None):
+def say(words=None, *, done=None, total=None, buttons=(), owner=None, quips=True):
     """Starter: show ``words`` (None: the usual title) with progress ``done`` of ``total`` (None: the moving
-    bar), and ``buttons`` in place of the bar. Returns False when no window is showing; never raises."""
+    bar), and ``buttons`` in place of the bar. ``quips=False`` (an error) hides the light-hearted line, as
+    buttons do. Returns False when no window is showing; never raises."""
     if not showing():
         return False
     try:
         owner = os.getpid() if owner is None else owner
-        talk = {'words': words, 'done': done, 'total': total, 'buttons': list(buttons), 'time': time.time()}
+        talk = {'words': words, 'done': done, 'total': total, 'buttons': list(buttons), 'time': time.time(),
+                'quips': bool(quips)}
         _atomic(talk_path(owner, 'say'), json.dumps(talk).encode('utf-8'))
         return True
     except Exception as exc:  # noqa: BLE001 - the Starter falls back to its own windows
@@ -126,7 +134,7 @@ def read_talk(path):
     if not (isinstance(total, int) and total > 0 and isinstance(done, int)):
         done = total = None
     return {'words': words[:200] if words else None, 'done': done, 'total': total, 'buttons': buttons,
-            'time': float(talk['time'])}
+            'time': float(talk['time']), 'quips': talk.get('quips') is not False and not buttons}
 
 
 def enabled(environ=None):
@@ -148,6 +156,22 @@ def _kernel():
     kernel.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                                   ctypes.POINTER(wintypes.DWORD))
     return kernel
+
+
+def load_quips(folder):
+    """The light-hearted lines beside this file, shuffled; [] when there are none or the file is unreadable."""
+    import random
+
+    try:
+        with open(os.path.join(str(folder), QUIPS), 'rb') as stream:
+            lines = json.loads(stream.read(65536)).get('lines')
+    except (OSError, ValueError, AttributeError):
+        return []
+    if not isinstance(lines, list):
+        return []
+    lines = [line.strip() for line in lines[:200] if isinstance(line, str) and 0 < len(line.strip()) <= 80]
+    random.shuffle(lines)
+    return lines
 
 
 def release_version(folder):
@@ -177,7 +201,10 @@ def layout(scale, screen):
             'words': (0, art, width, band * 42 // 100),
             'bar': ((width - bar[0]) // 2, art + band * 42 // 100, *bar),
             'version': (0, art + band * 64 // 100, width - width * 16 // 1000, band - band * 64 // 100),
-            'words_size': max(12, width * 16 // WIDTH), 'version_size': max(10, width * 13 // WIDTH)}
+            # Centred under the bar, clear of the version in the corner.
+            'quip': (width * 14 // 100, art + band * 60 // 100, width * 66 // 100, band - band * 60 // 100),
+            'words_size': max(12, width * 16 // WIDTH), 'version_size': max(10, width * 13 // WIDTH),
+            'quip_size': max(10, width * 13 // WIDTH)}
 
 
 def interpreter(root, executable=None):
@@ -278,6 +305,7 @@ class Desktop:
         self.process = self.kernel.OpenProcess(0x00100000, False, owner)  # SYNCHRONIZE
         self.frame = self.bar = self.label = self.box = self.art = None
         self.version, self.words, self.buttons, self.clicked = '', None, [], None
+        self.quip, self.quips_shown = None, True
 
     def replace_older(self, sleep):
         """Close a window an earlier Starter left (it started this release), then listen for the next one."""
@@ -353,7 +381,7 @@ class Desktop:
         except (AttributeError, OSError):
             return 1.0
 
-    def picture(self, box, art, version, words=TITLE):
+    def picture(self, box, art, version, words=TITLE, quip=None):
         """One bitmap for the whole window: the picture scaled to the top, the band, the words and the
         version. Windows draws it (GDI+), so the Starter needs no picture library of its own."""
         c = self.ctypes
@@ -415,6 +443,8 @@ class Desktop:
             write(words, ('Segoe UI', 'Arial'), box['words_size'], box['words'], WORDS, 1)
             if version:
                 write(version, ('Consolas', 'Courier New'), box['version_size'], box['version'], VERSION, 2)
+            if quip and 'quip' in box:
+                write(quip, ('Segoe UI', 'Arial'), box['quip_size'], box['quip'], QUIP, 1)
             bitmap = c.c_void_p()
             call('GdipCreateHBITMAPFromBitmap', target, c.byref(bitmap), c.c_uint32(0xFF000000 | BAND))
             plus.GdipDeleteGraphics(canvas)
@@ -512,16 +542,14 @@ class Desktop:
     def update(self, talk):
         """Show the Starter's latest line: its words, its progress, and its buttons in place of the bar."""
         user, words = self.user, talk['words'] or TITLE
-        if words != self.words:
-            self.words = words
+        quips = talk.get('quips', True)
+        if words != self.words or quips != self.quips_shown:
+            self.words, self.quips_shown = words, quips
             if self.label:
                 user.SetWindowTextW.argtypes = (self.wintypes.HWND, self.wintypes.LPCWSTR)
                 user.SetWindowTextW(self.label, '\n' + words)
-            elif self.art:
-                bitmap = self.picture(self.box, self.art, self.version, words)
-                old = user.SendMessageW(self.frame, 0x172, 0, bitmap)  # STM_SETIMAGE
-                if old:
-                    self.ctypes.WinDLL('gdi32').DeleteObject(self.ctypes.c_void_p(old))
+            else:
+                self.redraw()
         if talk['buttons'] != self.buttons:
             for button in getattr(self, 'controls', []):
                 user.DestroyWindow(button)
@@ -542,6 +570,22 @@ class Desktop:
                 user.ShowWindow(self.bar, 0 if self.buttons else 5)  # SW_HIDE / SW_SHOW
         if not self.buttons:
             self._bar(talk['done'], talk['total'])
+
+    def redraw(self):
+        """Draw the picture again with the current step and, unless hidden, the light-hearted line."""
+        if not self.art or self.label:
+            return
+        bitmap = self.picture(self.box, self.art, self.version, self.words or TITLE,
+                              self.quip if self.quips_shown else None)
+        old = self.user.SendMessageW(self.frame, 0x172, 0, bitmap)  # STM_SETIMAGE
+        if old:
+            self.ctypes.WinDLL('gdi32').DeleteObject(self.ctypes.c_void_p(old))
+
+    def show_quip(self, line):
+        """The next light-hearted line, under the step. The plain window has no room for it."""
+        self.quip = line
+        if self.quips_shown:
+            self.redraw()
 
     def take_click(self):
         """A button released over itself since the last look. The window has no procedure of its own, so its
@@ -609,10 +653,22 @@ def run(owner, *, emit=print, desktop=None, clock=None, sleep=None):
         emit(f'Starting window not shown: {why}.')
         return why
     window = desktop.create_window()
+    quips = load_quips(os.path.dirname(os.path.abspath(__file__)))
+    quip_at, quip_index = clock() + QUIP_FIRST, 0
     try:
         look_at = 0.0
         while True:
             desktop.pump()
+            if quips and clock() >= quip_at:
+                quip_at = clock() + QUIP_EVERY
+                try:
+                    show = getattr(desktop, 'show_quip', None)
+                    if show is not None:
+                        show(quips[quip_index % len(quips)])
+                    quip_index += 1
+                except Exception as exc:  # noqa: BLE001 - the line is extra; the window keeps its job
+                    emit(f'Starting window could not show its next line: {exc}')
+                    quips = []
             try:
                 listen()
             except Exception as exc:  # noqa: BLE001 - the words are extra; the window keeps its job

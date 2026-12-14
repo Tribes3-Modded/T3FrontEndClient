@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -667,6 +668,8 @@ class MenuGameFolder(unittest.TestCase):
                 self.own.append(game)
             emit(f'Session: {run}')
             emit('BULK_STAGE|' + self.staging)
+            for done in (0, 128, 341):
+                emit(f'CLIENT_PREPARATION_PROGRESS|{done}/341')
             emit('BULK_STAGE_SUMMARY|' + json.dumps(self.counts))
             executable = game / REL / 'TribesRivals.exe'
             executable.parent.mkdir(parents=True, exist_ok=True)
@@ -741,6 +744,72 @@ class MenuGameFolder(unittest.TestCase):
         self.assertIn(f'The Steam library is on another drive, so Phoenix Rising keeps one copy of the game '
                       f'(9.2 GB) at {cache}. It is made once and reused.', self.lines)
 
+    def test_the_starting_window_shows_each_game_step_in_order(self):
+        # DMW Dec 14 (#493): the Starting window showed only a moving bar for about 12 s.
+        import phoenix_retail_start
+        told = []
+        with patch.object(phoenix_retail_start, '_teller', lambda words, done, total: told.append(words)):
+            self.start_menu()
+        self.assertEqual(told, ['Checking your TRIBES 3 game files…', 'Preparing the game files…',
+                                'Preparing the game files: 0 of 341', 'Preparing the game files: 128 of 341',
+                                'Preparing the game files: 341 of 341', 'Starting TRIBES 3…'])
+
+    def test_the_server_and_map_steps_are_shown_and_timed(self):
+        import phoenix_retail_start
+        told, bars = [], []
+        sync = Mock(session_enabled=True, store=True, progress=None)
+        sync.map_index.return_value = [{'id': 'home', 'contentHash': 'c' * 64, 'manifestHash': 'd' * 64}]
+
+        def download(*_):
+            sync.progress = (3, 7)
+            time.sleep(.6)  # the step follows the download's count while it runs
+            return 'e' * 64
+
+        def verify(_root, *, skip_cooked):
+            return {}
+
+        sync.revision_for.side_effect = download
+        with (patch.object(phoenix_retail_start, '_teller',
+                           lambda words, done, total: (told.append(words), bars.append((done, total)))),
+              patch.object(phoenix_retail_start, '_start_origin', None),
+              patch('builtins.print', lambda *line, **_: self.lines.append(line[0])),
+              patch.dict('sys.modules', {'direct_client': SimpleNamespace(
+                  preferred_group_lobby=lambda _: (Mock(), None))}),
+              patch('map_sync.MapSync', return_value=sync),
+              patch('map_sync.load_overlay', return_value=([], {'home': 'c' * 64}, {'home': {}}, False)),
+              patch('verified_file_cache.verify_package', side_effect=verify),
+              patch('community_maps.custom_definitions',
+                    return_value={'home': SimpleNamespace(package='/Game/Home')})):
+            phoenix_retail_start._store_map(self.root, self.workspace, 'home')
+        self.assertEqual(told, ['Connecting to the community server…', 'Checking for updates…',
+                                'Checking the menu map…', 'Downloading the menu map: 3 of 7',
+                                'Verifying your Starter files…', 'Loading the map list…'])
+        self.assertIn((3, 7), bars)  # a real count gives the window a real bar
+        self.assertEqual(bars[0], (None, None))  # a server call keeps the moving bar
+        stages = [line.split('|')[1] for line in self.lines if line.startswith('START_TIME|')]
+        self.assertEqual(stages[-5:], ['server-connected', 'release-checked', 'map-list-read', 'menu-map-ready',
+                                       'starter-files-verified'])
+
+    def test_a_status_line_never_stops_a_start(self):
+        import phoenix_retail_start
+        with (patch.object(phoenix_retail_start, '_teller', Mock(side_effect=OSError('window gone'))),
+              patch('builtins.print', lambda *line, **_: self.lines.append(line[0]))):
+            phoenix_retail_start.tell('Checking for updates…')
+        self.assertEqual(self.lines, ['Start step not shown: window gone'])
+        told = []
+        with patch.object(phoenix_retail_start, '_teller', lambda *args: told.append(args)):
+            phoenix_retail_start.tell('Preparing the game files', 5, 0)  # no real total: words only
+            phoenix_retail_start.tell('Preparing the game files', 400, 341)
+        self.assertEqual(told, [('Preparing the game files', None, None),
+                                ('Preparing the game files: 341 of 341', 400, 341)])
+
+    @unittest.skipUnless(os.name == 'nt', 'the Starting window is Windows only')
+    def test_windows_shows_the_steps_in_the_starting_window(self):
+        import phoenix_retail_start
+        with patch('starting_popup.say') as say:
+            phoenix_retail_start.tell('Verifying your Starter files', 32, 64)
+        say.assert_called_once_with('Verifying your Starter files: 32 of 64', done=32, total=64)
+
     def test_no_note_is_made_from_a_staging_summary_that_cannot_be_read(self):
         from phoenix_retail_start import copy_note
         self.assertIsNone(copy_note([], self.top, 1))
@@ -775,7 +844,8 @@ class MenuGameFolder(unittest.TestCase):
                 self.assertEqual(order, ['home map read'] if failure else ['home map read', 'trimmed'])
         self.assertEqual(sync.cleanup_cached_maps.call_count, 2)
         self.assertEqual(lobby.close.call_count, 2)
-        self.assertEqual(self.lines, ['The map download cache was not trimmed: cache is locked'])
+        self.assertEqual([line for line in self.lines if not line.startswith('START_TIME|')],
+                         ['The map download cache was not trimmed: cache is locked'])
 
     def test_the_switch_gives_the_menu_a_folder_of_its_own_as_before(self):
         from client_preparation import StableGame, lock_stable_game

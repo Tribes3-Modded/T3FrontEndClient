@@ -418,6 +418,24 @@ class InsideProton(Folder):
         stages = [line.split('|')[1] for line in lines if line.startswith('START_TIME|')]
         self.assertEqual(stages, ['starter-opened', 'proton-request-read', 'menu-on-screen'])
 
+    def test_each_start_step_shows_in_the_native_window(self):
+        # #493: the Linux splash says what the Windows menu start is doing, not one fixed line.
+        seen = []
+
+        def open_menu(_root, *, host, prelaunch_switch):
+            from phoenix_retail_start import tell
+            tell('Checking for updates…')
+            seen.append(ubuntu_menu.read_status(host.__self__.directory)['progress'])
+            tell('Preparing the game files', 128, 341)
+            seen.append(ubuntu_menu.read_status(host.__self__.directory)['progress'])
+            return True
+
+        code, outcome, _ = self.serve(open_menu)
+        self.assertEqual((code, outcome['status']), (0, 'finished'))
+        self.assertEqual(seen, ['Checking for updates…', 'Preparing the game files: 128 of 341'])
+        import phoenix_retail_start
+        self.assertIsNone(phoenix_retail_start._teller)  # the next start speaks for itself again
+
     def test_a_time_that_cannot_be_written_never_stops_the_menu(self):
         with (patch('phoenix_retail_start.start_mark', side_effect=OSError('log is full')),
               patch('traceback.print_exc')):

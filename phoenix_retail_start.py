@@ -51,6 +51,63 @@ def start_mark(stage, *, earlier=(), clock=time.time, emit=None):
         pass  # the times are for reading afterwards; a start never fails over one
 
 
+# What the player sees while the menu starts (#493): each step in plain words, with a count where one is
+# known. Windows shows it in the Starting window; the Linux Proton end hands a teller that writes it to the
+# native Starter's window.
+_teller = None
+
+
+def set_teller(teller):
+    """Linux Proton end: ``teller(words, done, total)`` gets every step line; None restores the default."""
+    global _teller
+    _teller = teller
+
+
+def tell(words, done=None, total=None):
+    """Show the step the start is on. ``done`` of ``total`` gives a real bar; without them the window keeps its
+    moving bar. Never raises: a start never fails over a status line."""
+    if isinstance(total, int) and total > 0 and isinstance(done, int):
+        words = f'{words}: {min(done, total)} of {total}'
+    else:
+        done = total = None
+    try:
+        if _teller is not None:
+            _teller(words, done, total)
+        elif os.name == 'nt':
+            import starting_popup
+            starting_popup.say(words, done=done, total=total)
+    except Exception as exc:  # noqa: BLE001
+        print(f'Start step not shown: {exc}', flush=True)
+
+
+class following:
+    """While a step runs, show the count ``read()`` returns as (done, total) every quarter second."""
+
+    def __init__(self, words, read, *, interval=.25):
+        self.words, self.read, self.interval = words, read, interval
+        self.stop = Event()
+        self.thread = Thread(target=self.run, name='Start step progress', daemon=True)
+
+    def run(self):
+        shown = None
+        while not self.stop.wait(self.interval):
+            try:
+                value = self.read()
+            except Exception:  # noqa: BLE001
+                value = None
+            if isinstance(value, tuple) and len(value) == 2 and value != shown:
+                shown = value
+                tell(self.words, *value)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.thread.join()
+
+
 BORDERLESS_ENV = 'PHOENIX_MENU_BORDERLESS'
 
 
@@ -175,7 +232,7 @@ def update_notice(error, *, popup=None, sleep=time.sleep):
     words = 'The update failed. Starting your current release.'
     if popup is None:
         import starting_popup as popup
-    if popup.say(f'{words} {" ".join(str(error).split())[:120]}'):
+    if popup.say(f'{words} {" ".join(str(error).split())[:120]}', quips=False):  # no joke under an error
         sleep(NOTICE_SECONDS)
         popup.say(None)
         return
@@ -239,12 +296,17 @@ def _store_map(root, workspace, map_id):
     from community_maps import custom_definitions
     from verified_file_cache import verify_package
 
+    tell('Connecting to the community server…')
     lobby, selected = preferred_group_lobby(root)
     if lobby is None:
         raise RuntimeError('Connect to a community server to download the menu home map.')
     try:
         caps = lobby.capabilities()
+        start_mark('server-connected')
+        tell('Checking for updates…')
         check_release(root, caps, selected)
+        start_mark('release-checked')
+        tell('Checking the menu map…')
         sync = MapSync(lobby, root, workspace)
         sync.start(caps.get('mapFileSync'), session_version=caps.get('mapSessionSync'),
                    content_store=caps.get(CONTENT_STORE_CAPABILITY))
@@ -253,8 +315,15 @@ def _store_map(root, workspace, map_id):
         row = next((row for row in sync.map_index() if row['id'] == map_id), None)
         if row is None:
             raise RuntimeError(f'The server map catalog does not contain {map_id}.')
-        revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
+        start_mark('map-list-read')
+        with following('Downloading the menu map', lambda: getattr(sync, 'progress', None)):
+            revision = sync.revision_for(map_id, row['contentHash'], row['manifestHash'])
+        start_mark('menu-map-ready')
+        # verified_file_cache.py is a shared host-client contract, so this step shows no count (#493).
+        tell('Verifying your Starter files…')
         package = verify_package(root, skip_cooked=True)
+        start_mark('starter-files-verified')
+        tell('Loading the map list…')
         overlay, catalog, definitions, objectives = load_overlay(workspace, revision, package)
         # The map download cache is trimmed only while the kept game's lock is free, and from here on the menu
         # holds that lock until it closes (#394). So trim it now; the home map just read is the newest and stays.
@@ -481,6 +550,9 @@ def start(root, host, progress=None):
             run = Path(message.removeprefix('Session: '))
         if message.startswith(('BULK_STAGE|', 'BULK_STAGE_SUMMARY|')):
             staging.append(message)
+        counted = re.fullmatch(r'CLIENT_PREPARATION_PROGRESS\|(\d+)/(\d+)', message)
+        if counted:
+            tell('Preparing the game files', int(counted[1]), int(counted[2]))
         print(message, flush=True)
 
     def staged(kept):
@@ -497,8 +569,10 @@ def start(root, host, progress=None):
         start_mark('old-folders-cleared')
         package, overlay, catalog, definitions, objectives, map_package = _store_map(root, workspace, map_id)
         start_mark('signed-in-and-map-checked')
+        tell('Checking your TRIBES 3 game files…')
         manifest, identities, verification = verify_game(source, workspace)
         start_mark('game-files-checked')
+        tell('Preparing the game files…')
         # The menu runs the one kept game that classic matches use (#394): the executable's path never changes,
         # so Windows, the graphics driver and the firewall see one program, and a later start stages only what
         # changed. The lock is held until the game's Job has ended; a match joined meanwhile only adds its maps
@@ -534,6 +608,7 @@ def start(root, host, progress=None):
                 if progress is not None:
                     progress['game_started'] = True  # from here a failure is the game's, not the start's
                 start_mark('game-starting')
+                tell('Starting TRIBES 3…')
                 try:
                     result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,
                                                          kept, fullscreen_default=player.fullscreen_default)

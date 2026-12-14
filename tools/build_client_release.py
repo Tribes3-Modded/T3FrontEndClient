@@ -88,6 +88,7 @@ RELEASE_FILES = {
     'starter_shortcut.py': 'starter_shortcut.py',  # the desktop shortcut with the v3 icon (#166)
     'starting_popup.py': 'starting_popup.py',  # "Starting Phoenix Rising" until the game has a window
     'branding/phoenix-starting.jpg': 'branding/phoenix-starting.jpg',  # the picture that window shows
+    'starting_quips.json': 'starting_quips.json',  # the light-hearted lines under its step (#493)
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_channel.py': 'release_channel.py',  # the Stable/Beta switch (#154)
     'sound_packs.py': 'sound_packs.py',  # the sound pack downloader (T3BackEndServer#117)
