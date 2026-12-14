@@ -102,6 +102,8 @@ The T3BackEndServer repository holds the reference setup (shared skills, the age
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
+GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for merges into `test`. A PR is required with zero required approvals. Keep the job names in sync with the Protect test ruleset when editing workflows. Run `gh pr checks <number> --required` to diagnose a blocked merge, then check all runs as described above.
+
 ## Live server approval
 
 Commit the source in the relevant repos and verify the push on GitHub first. Then send Chris the issue and commit or PR links, the target server, what would go live, the verification results, and any restart or player impact. Wait for his explicit approval for that deployment before uploading, staging, or applying changes on a live server or restarting it. Follow the approved scope and timing, and record the approval and live verification on the issue.
