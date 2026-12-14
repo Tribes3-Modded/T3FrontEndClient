@@ -16,6 +16,19 @@ from release_installs import STARTER_PAGE_ENV
 
 
 class UnrealStarter(unittest.TestCase):
+    def test_retail_start_preserves_saved_screen_mode_and_vsync(self):
+        import phoenix_retail_start as retail
+
+        with TemporaryDirectory() as temp, patch.object(retail, 'window_commands', return_value=''):
+            base = Path(temp)
+            for first_run in (True, False):
+                host = Mock(return_value={'exit_code': 0})
+                retail._start_game(base, base, '/Game/Menu', base, base, base, host,
+                                   fullscreen_default=first_run)
+                args = host.call_args.args[1]
+                self.assertEqual('-fullscreen' in args, first_run)
+                self.assertNotIn('-NoVSync', args)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -659,7 +672,7 @@ class MenuGameFolder(unittest.TestCase):
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.write_bytes(b'game')
 
-        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept):
+        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept, *, fullscreen_default):
             self.assertTrue((game / REL / 'TribesRivals.exe').is_file())
             self.sessions.append(kept)
             started.append((game / REL / 'TribesRivals.exe', artifact))

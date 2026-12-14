@@ -4564,6 +4564,131 @@ class Desktop:
 
         panel.load_settings = lambda: request(False)
 
+    def build_tribes_display(self, panel):
+        from phoenix_menu_panels import atomic_bytes
+
+        self.label(panel, 'Display', 16, True).pack(anchor='w', pady=(6, 8))
+        modes = ('Fullscreen', 'Borderless fullscreen', 'Windowed')
+        sizes = ('1024x768', '1280x720', '1280x800', '1366x768', '1600x900', '1920x1080',
+                 '1920x1200', '2560x1080', '2560x1440', '2560x1600', '3440x1440', '3840x2160')
+        for title, options, name in (('Screen mode', modes, 'mode'), ('Resolution', sizes, 'resolution')):
+            self.label(panel, title, 10, True).pack(anchor='w', pady=(8, 4))
+            field = ttk.Combobox(panel, values=options, state='disabled')
+            field.pack(fill='x')
+            setattr(panel, name, field)
+        mode, resolution = panel.mode, panel.resolution
+        actions = tk.Frame(panel, bg=BG)
+        actions.pack(fill='x', pady=(12, 6))
+        preview = self.button(actions, 'Preview', lambda: request('try'))
+        keep = self.button(actions, 'Keep', lambda: request('keep'))
+        undo = self.button(actions, 'Revert', lambda: request('undo'), False)
+        reload = self.button(actions, 'Reload', lambda: request('read'), False)
+        for button in (preview, keep, undo, reload):
+            button.pack(side='left', padx=(0, 6))
+        status = panel.status = tk.StringVar(panel)
+        tk.Label(panel, textvariable=status, bg=BG, fg=MUTED, anchor='w', justify='left',
+                 wraplength=420, font=('Segoe UI', 10)).pack(fill='x', pady=8)
+        panel.pending = panel.trial = panel.loaded = None
+
+        def controls():
+            editing = panel.loaded and not panel.pending and not panel.trial
+            mode.configure(state='readonly' if editing else 'disabled')
+            resolution.configure(state='normal' if editing and mode.current() != 1 else 'disabled')
+            preview.configure(state='normal' if editing else 'disabled')
+            for button in (keep, undo):
+                button.configure(state='normal' if panel.trial and not panel.pending else 'disabled')
+            reload.configure(state='disabled' if panel.pending or panel.trial else 'normal')
+
+        def native_size(event=None):
+            if mode.current() == 1:
+                resolution.set(f'{panel.winfo_screenwidth()}x{panel.winfo_screenheight()}')
+            controls()
+
+        mode.bind('<<ComboboxSelected>>', native_size)
+
+        def countdown(token, deadline):
+            if panel.trial != token or panel.pending:
+                return
+            seconds = int(deadline - time.monotonic())
+            if seconds <= 0:
+                request('undo')
+                return
+            status.set(f'Keep this display? Reverting in {seconds} seconds.')
+            self.schedule_ui(250, countdown, token, deadline)
+
+        def request(action):
+            if panel.pending:
+                return
+            path = getattr(self.embedded, 'request', None)
+            if not path:
+                status.set('Open the in-game menu to read display settings.')
+                return
+            exchange = path.parent / 'exchange'
+            command, reply = exchange/'display-request.txt', exchange/'display-reply.txt'
+            payload = action
+            if action == 'try':
+                size = re.fullmatch(r'([0-9]{3,5}) *[xX×] *([0-9]{3,5})', resolution.get().strip())
+                if (not size or not 1024 <= int(size[1]) <= 16384 or not 720 <= int(size[2]) <= 16384
+                        or int(size[1])*int(size[2]) > 7680*4320 or mode.current() < 0):
+                    status.set('Enter at least 1024x720 and no more pixels than 8K UHD.')
+                    return
+                target = f'{mode.current()}x{int(size[1])}x{int(size[2])}'
+                if target == panel.loaded:
+                    status.set('Already using this display setting.')
+                    return
+                payload = f'try{int(time.time())}a{panel.loaded}a{target}'
+            elif action in ('keep', 'undo'):
+                if not panel.trial:
+                    return
+                payload += panel.trial
+            token = secrets.token_hex(8)
+            started = time.monotonic()
+            try:
+                atomic_bytes(command, (token + '|' + payload).encode('ascii'))
+            except OSError:
+                status.set('Cannot reach the game. Unconfirmed changes will revert.')
+                return
+            panel.pending = token
+            controls()
+            status.set('Waiting for the game…')
+
+            def poll():
+                try:
+                    with reply.open('rb') as stream:
+                        result = stream.read(64).decode('ascii')
+                except (OSError, UnicodeError):
+                    result = ''
+                if not result.startswith(token + '|') and time.monotonic() - started < 5:
+                    self.schedule_ui(100, poll)
+                    return
+                panel.pending = panel.trial = None
+                if action == 'try' and result == token + '|preview' + target:
+                    panel.trial = token
+                    controls()
+                    if panel.winfo_manager():
+                        countdown(token, started + 15)
+                    else:
+                        request('undo')
+                    return
+                value = result.partition('|')[2]
+                match = re.fullmatch(r'([012])x([0-9]{1,5})x([0-9]{1,5})', value)
+                if not match or not result.startswith(token + '|') or action == 'try':
+                    panel.loaded = None
+                    status.set('Display change unconfirmed. Reload to check the current mode.')
+                else:
+                    panel.loaded = value
+                    mode.current(int(match[1]))
+                    resolution.set(f'{match[2]}x{match[3]}')
+                    status.set({'keep': 'Display saved.', 'undo': 'Previous display restored.',
+                                'read': 'Preview changes before saving. Unconfirmed changes revert automatically.'}[action])
+                controls()
+
+            self.schedule_ui(100, poll)
+
+        panel.load_settings = lambda: request('read')
+        panel.cancel_preview = lambda: request('undo')
+        controls()
+
     def build_tribes_settings(self, panel):
         # The running game owns its profile. Use the private menu exchange,
         # never edit a live GameUserSettings.ini from the Starter.
@@ -4763,12 +4888,16 @@ class Desktop:
             audio = window._phoenix_tribes_audio = tk.Frame(window, bg=BG)
             self.build_tribes_profile(audio, 'audio')
             categories = tk.Frame(window, bg=BG)
-            sections = window._phoenix_tribes_sections = {'graphics': graphics}
+            display = tk.Frame(window, bg=BG)
+            self.build_tribes_display(display)
+            sections = window._phoenix_tribes_sections = {'graphics': graphics, 'display': display}
             for name in ('hud', 'camera', 'controls'):
                 page = sections[name] = tk.Frame(window, bg=BG)
                 self.build_tribes_profile(page, name)
 
             def show_group(group):
+                if group is not display:
+                    display.cancel_preview()
                 categories.pack_forget()
                 for page in (columns, audio, *sections.values()):
                     page.pack_forget()
@@ -4787,7 +4916,7 @@ class Desktop:
             tabs = []
             for bar, pages in ((switch, ((columns, 'Phoenix Settings'), (graphics, 'Tribes Settings'),
                                          (audio, 'Tribes Audio'))),
-                               (categories, ((graphics, 'Graphics'), (sections['hud'], 'Interface'),
+                               (categories, ((graphics, 'Graphics'), (display, 'Display'), (sections['hud'], 'Interface'),
                                              (sections['camera'], 'Camera'), (sections['controls'], 'Controls')))):
                 for page, title in pages:
                     button = self.button(bar, title, lambda page=page: show_group(page), False)

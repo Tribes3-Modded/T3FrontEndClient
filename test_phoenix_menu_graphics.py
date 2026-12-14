@@ -11,6 +11,61 @@ MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
 
 
 class MenuGraphicsTests(unittest.TestCase):
+    def test_display_preview_times_out_without_starter_and_only_keeps_current_token(self):
+        LuaRuntime().execute("""
+            local activePage, now = "settings", 1000
+            local os = {time=function() return now end}
+            local function valid(obj) return obj ~= nil end
+            local s={mode=0,size={X=1920,Y=1080},saves=0,confirmed=0}
+            function s:GetScreenResolution() return self.size end
+            function s:GetFullscreenMode() return self.mode end
+            function s:SetScreenResolution(value) self.size=value end
+            function s:SetFullscreenMode(value) self.mode=value end
+            function s:ApplyResolutionSettings(overrides)
+                assert(overrides==false)
+                if self.size.X==1440 then self.mode=0 end
+            end
+            function s:ConfirmVideoMode() self.confirmed=self.mode end
+            function s:SaveSettings()
+                if self.fail then self.fail=false;error("save failed") end
+                self.saves=self.saves+1
+            end
+            local function StaticFindObject() return {GetGameUserSettings=function() return s end} end
+        """ + MENU[MENU.index('local displayTrial'):MENU.index('local nextGraphicsCheck')] + """
+            local function display(payload,id) return apply_display({},payload,id or 'a') end
+            local initial='0x1920x1080'
+            local target='2x1280x720'
+            local function preview(id)
+                assert(display('try'..now..'a'..initial..'a'..target,id)=='preview'..target)
+            end
+            assert(display('read')==initial)
+            for _,bad in ipairs({'try990a0x1920x1080a2x1280x720','try1000a1x1920x1080a2x1280x720',
+                'try1000a0x1920x1080a3x1280x720','try1000a0x1920x1080a2x800x600',
+                'try1000a0x1920x1080a2x1440x900','try1000a0x1920x1080a2x16384x16384'}) do
+                assert(not pcall(display,bad) and display_value(s)==initial)
+            end
+            preview('a')
+            assert(s.saves==0 and s.confirmed==0)
+            now=1015
+            expire_display()
+            assert(display_value(s)==initial and not pcall(display,'keepa'))
+            preview('b')
+            assert(not pcall(display,'keepa') and display('undob')==initial)
+            preview('c')
+            activePage='home'
+            expire_display()
+            assert(display_value(s)==initial and s.saves==0)
+            activePage='settings'
+            preview('d')
+            s.fail=true
+            assert(not pcall(display,'keepd') and display_value(s)==initial and s.confirmed==0)
+            preview('e')
+            assert(display('keepe')==target and s.confirmed==2 and s.saves==2)
+            now=1200
+            expire_display()
+            assert(display('read')==target)
+        """)
+
     def test_profile_categories_use_native_types_and_reject_stale_or_unavailable_edits(self):
         LuaRuntime().execute("""
             local function valid(obj) return obj ~= nil end
