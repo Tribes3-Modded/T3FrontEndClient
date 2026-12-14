@@ -71,21 +71,34 @@ function f.stand(team)
     f.stands[#f.stands+1]=stand
     return stand
 end
+-- The retail widgets as a native probe recorded them (#416, Dec 13): the game places the
+-- icon through the inner Container panel's slot; the widget's own slot never moves. Home
+-- stand widgets have CachedFlag and no Content; moving flag widgets have CachedActor.
 function f.marker(class,flag)
     local widget=object(class,world)
-    widget.CachedActor=flag
+    local stand=class=='UI_Game_Overlay_FlagBase'
+    if not stand then widget.CachedActor=flag end
     widget.scaleWrites=0
-    local content={RenderTransform={Translation={X=0,Y=0},Scale={X=1,Y=1}}}
-    function content:IsValid() return true end
-    function content:GetAddress() return self end
-    function content:SetRenderTransformPivot(pivot) widget.pivot=pivot end
-    function content:SetRenderScale(scale)
-        widget.scale=scale
+    local slot={position={X=0,Y=0},alignment=stand and {X=0,Y=0} or {X=0.5,Y=1},writes=0}
+    function slot:IsValid() return true end
+    function slot:GetPosition() return {X=self.position.X,Y=self.position.Y} end
+    function slot:SetPosition(p) self.position={X=p.X,Y=p.Y};self.writes=self.writes+1 end
+    function slot:GetAlignment() return {X=self.alignment.X,Y=self.alignment.Y} end
+    local container={Slot=slot,RenderTransform={Translation={X=0,Y=0},Scale={X=1,Y=1}}}
+    function container:IsValid() return true end
+    function container:SetRenderTransformPivot(pivot) widget.pivot={X=pivot.X,Y=pivot.Y} end
+    function container:SetRenderScale(scale)
+        widget.scale={X=scale.X,Y=scale.Y}
         widget.scaleWrites=widget.scaleWrites+1
         self.RenderTransform.Scale={X=scale.X,Y=scale.Y}
     end
-    function content:GetDesiredSize() return {X=64,Y=80} end
-    widget.Content=content
+    function container:GetDesiredSize() return {X=67,Y=64} end
+    widget.Container=container
+    local outer={}
+    function outer:IsValid() return true end
+    function outer:GetPosition() return {X=0,Y=0} end
+    function outer:SetPosition() error('moved the widget slot the game never writes (#416)') end
+    widget.Slot=outer
     function widget:SetRenderScale()
         error('marker size scaled the whole native widget and its placement (#416)')
     end
@@ -134,11 +147,15 @@ class RetailFlagOverlayTest(unittest.TestCase):
         setup = """
 local errors={}
 f.reports={}
-local observe=flag_marker_policy({enabled=ENABLED,scope=function()end,valid=valid,signature=function() end,
-    register=function(path,pre,post) f.hooks[path]=post end,report=function(line)
+f.registrations=0
+local function policy_env()
+    return {enabled=ENABLED,scope=function()end,valid=valid,signature=function() end,
+    register=function(path,pre,post) f.registrations=f.registrations+1;f.hooks[path]=post end,report=function(line)
     f.reports[#f.reports+1]=line
     if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
-end})
+end}
+end
+local observe=flag_marker_policy(policy_env())
 local function tick(now)
     f.now=now
     observe(pc,ps,gs)
@@ -350,13 +367,12 @@ return true
 ''')
 
 PLACEMENT = r'''
-f.view={W=3440,H=1440}
+f.view,f.dpi={W=3440,H=1440},1.0
 local function project(p)
     if p.X<=0 then return false end
     local focal=(f.view.W/2)/math.tan(math.rad(60))
     return true,{X=f.view.W/2+focal*p.Y/p.X,Y=f.view.H/2-focal*p.Z/p.X}
 end
-local flagKind,standKind=libraries['/Script/Topaz.TopPickup_Flag'],libraries['/Script/Topaz.TopFlagStand']
 local layoutLib=libraries['/Script/UMG.Default__WidgetLayoutLibrary']
 function layoutLib:GetViewportSize() return {X=f.view.W,Y=f.view.H} end
 function layoutLib:GetViewportScale() return f.dpi end
@@ -369,50 +385,35 @@ function pc:ProjectWorldLocationToScreen(point,out)
     out.ScreenLocation=screen or {X=0,Y=0}
     return front
 end
-local function actor(kind,at)
-    local a={at=at}
-    function a:IsA(k) return k==kind end
-    function a:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
-    return a
-end
 local function world_flag(at)
-    local flag=actor(flagKind,at)
-    flag.Mesh={base=at}
+    local flag={at=at,Mesh={base=at}}
+    function flag:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
     return flag
 end
-local function placed_widget(class)
-    local widget=f.marker(class)
-    rawset(widget,'Slot',{position={X=0,Y=0}})
-    function widget.Slot:GetPosition() return {X=self.position.X,Y=self.position.Y} end
-    function widget.Slot:SetPosition(p) self.position={X=p.X,Y=p.Y} end
+local function placed_widget(class,flag)
+    local widget=f.marker(class,flag)
+    if class=='UI_Game_Overlay_FlagBase' then rawset(widget,'CachedFlag',flag) end
     rawset(widget,'GetOwningPlayer',function() return pc end)
-    rawset(widget,'GetDesiredSize',function() return {X=64,Y=120} end)
     return widget
 end
--- The retail native write: the icon centred on its target, or clamped to the edge.
--- The retail update also rewrites its icon group's whole render transform, which
--- resets a size written earlier (test-v2026.12.13.005).
+local function position(widget) return widget.Container.Slot.position end
+-- The retail write: Container's slot at the target's screen point, or held at the edge.
 local function native_write(widget,target)
-    local content=rawget(widget,'Content')
-    if content then
-        content.RenderTransform={Translation={X=0,Y=0},Scale={X=1,Y=1}}
-        rawset(widget,'scale',{X=1,Y=1})
-    end
     local front,screen=project(target)
     local x,y=front and screen.X/f.dpi,front and screen.Y/f.dpi
     if not x or x<0 or x>f.view.W/f.dpi or y<0 or y>f.view.H/f.dpi then
         x,y=f.view.W/f.dpi-32,f.view.H/f.dpi/2
     end
-    widget.Slot.position={X=x,Y=y}
+    widget.Container.Slot.position={X=x,Y=y}
+    if f.resetScale then widget.Container.RenderTransform.Scale={X=1,Y=1} end
 end
 local root='/Script/ValhallaUI.ValRHUIGameOverlay:'
-local function update_actor(widget,target)
-    native_write(widget,target:K2_GetActorLocation())
-    f.hooks[root..'UpdatePosition']({get=function() return widget end},{},{get=function() return target end})
-end
-local function update_vector(widget,v)
-    native_write(widget,v)
+local function hook(widget,v)
     f.hooks[root..'UpdatePosition_Vector']({get=function() return widget end},{},{get=function() return v end})
+end
+local function update(widget,v)
+    native_write(widget,v)
+    hook(widget,v)
 end
 local function ui(point)
     local _,screen=project(point)
@@ -420,25 +421,37 @@ local function ui(point)
 end
 local function near(a,b) return math.abs(a-b)<0.01 end
 local function drawn(widget)
-    local scale=widget.Content.RenderTransform.Scale
+    local scale=widget.Container.RenderTransform.Scale
     return scale.X,scale.Y
+end
+-- A home flag on its stand, and the stand target the game aims at (below the flag top here).
+local function home(at)
+    local flag=world_flag(at)
+    return flag,{X=at.X,Y=at.Y,Z=at.Z+150},{X=at.X,Y=at.Y,Z=at.Z+200}
+end
+local function reported(text)
+    local n=0
+    for _,line in ipairs(f.reports) do if line==text then n=n+1 end end
+    return n
 end
 '''
 
 
 class FlagMarkerPlacementTest(unittest.TestCase):
-    """#416: each icon sits on its flag at every marker size, viewport and UI scale."""
+    """#416: marker size and the home-stand lift on the probed retail widgets."""
 
     def placement(self, body, scale=1.0):
         RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
 f.overlay();tick(1)
-assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position|size='..@@SIZE@@,
+assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..@@SIZE@@,
     'the log must show the size the runtime saw')
 '''.replace('@@SIZE@@', repr(scale)) + r'''
-assert(f.hooks[root..'UpdatePosition'] and f.hooks[root..'UpdatePosition_Vector'] and #errors==0)
+assert(f.hooks[root..'UpdatePosition_Vector'] and not f.hooks[root..'UpdatePosition'],
+    'the game only calls UpdatePosition_Vector')
+assert(#errors==0)
 ''' + body + '\nassert(#errors==0)\nreturn true', scale=scale)
 
-    def test_icon_stays_on_its_flag_and_only_its_size_changes(self):
+    def test_home_stand_icon_clears_its_flag_at_every_size_view_and_ui_scale(self):
         for quarter in (1, 2, 3, 4):
             with self.subTest(size=quarter * 25):
                 self.placement(r'''
@@ -446,120 +459,130 @@ local scale=@@SCALE@@
 for _,view in ipairs({{W=1920,H=1080},{W=2560,H=1440},{W=3440,H=1440}}) do
     for _,dpi in ipairs({1.0,1.3333,2.0}) do
         f.view,f.dpi=view,dpi
-        -- Close (about 42 m) and far (about 670 m) loose flags.
+        -- Close (about 42 m) and far (about 670 m) home flags.
         for _,at in ipairs({{X=4200,Y=300,Z=-150},{X=66800,Y=1200,Z=400}}) do
-            local flag=world_flag(at)
-            local widget=placed_widget('UI_Game_Overlay_FlagObjective')
-            rawset(widget,'CachedActor',flag)
-            -- Every native update resets the icon group; the size must survive each one.
+            local flag,target,top=home(at)
+            local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
             for _=1,3 do
-                update_actor(widget,flag)
+                update(widget,target)
+                local pos=position(widget)
+                local bottom=pos.Y+64*scale/2
+                assert(near(pos.X,ui(target).X),'stand icon left its flag')
+                assert(bottom<=ui(top).Y-8+0.01,'stand icon still covers the flag')
+                assert(near(bottom,ui(top).Y-8) or near(pos.Y,ui(target).Y),'lift is not just enough')
                 local x,y=drawn(widget)
-                assert(x==scale and y==scale,'the saved marker size did not survive the native update')
+                assert(x==scale and y==scale,'marker size not applied')
             end
-            if scale==1 then
-                assert(widget.scaleWrites==0,'full size leaves the native icon alone')
-            else
-                assert(widget.pivot.X==0.5 and widget.pivot.Y==0.5,
-                    'marker size must scale the icon about its own centre')
-            end
-            local top=ui({X=at.X,Y=at.Y,Z=at.Z+200})
-            local pos=widget.Slot.position
-            local bottom=pos.Y+80*scale/2
-            assert(near(pos.X,top.X),'icon left its flag')
-            assert(near(bottom,top.Y-8),'icon bottom is not just above the flag top')
-            assert(bottom<ui(at).Y,'icon covers the flag')
         end
     end
 end
 '''.replace('@@SCALE@@', str(quarter / 4)), scale=quarter / 4)
 
-    def test_carried_flag_keeps_the_native_carrier_target(self):
+    def test_lift_never_builds_up_when_the_game_skips_a_write(self):
         self.placement(r'''
-f.dpi=1.3333
-local flag=world_flag({X=3000,Y=0,Z=0})
-flag.r_HeldBy={}
-local widget=placed_widget('UI_Game_Overlay_FlagObjective')
-rawset(widget,'CachedActor',flag)
-local holder={X=3000,Y=-200,Z=190}
-update_vector(widget,holder)
-assert(near(widget.Slot.position.X,ui(holder).X) and near(widget.Slot.position.Y,ui(holder).Y))
-assert(drawn(widget)==0.5,'a carried flag icon keeps the saved size')
+local flag,target,top=home({X=4200,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+local first={X=position(widget).X,Y=position(widget).Y}
+assert(first.Y<ui(target).Y,'close stand icon must be lifted')
+for _=1,5 do hook(widget,target) end -- updates where the game did not rewrite Container
+assert(near(position(widget).Y,first.Y) and near(position(widget).X,first.X),'lift built up')
+update(widget,target)
+assert(near(position(widget).Y,first.Y),'lift changed after a fresh native write')
 ''', scale=0.5)
 
-    def test_off_screen_flag_keeps_the_native_edge_clamp(self):
+    def test_size_scales_the_container_about_the_point_the_game_places(self):
+        self.placement(r'''
+f.resetScale=true
+local flag,target=home({X=4200,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+local moving=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3000,Y=100,Z=0}))
+for _=1,3 do
+    update(stand,target);update(moving,{X=3000,Y=100,Z=0})
+    assert(drawn(stand)==0.25 and drawn(moving)==0.25,'size lost after a native reset')
+end
+assert(stand.pivot.X==0 and stand.pivot.Y==0)
+assert(moving.pivot.X==0.5 and moving.pivot.Y==1)
+f.resetScale=false
+local writes=moving.scaleWrites
+update(moving,{X=3000,Y=100,Z=0})
+assert(moving.scaleWrites==writes,'size is rewritten only after a reset')
+''', scale=0.25)
+
+    def test_full_size_leaves_the_native_icons_alone(self):
+        self.placement(r'''
+local stand=placed_widget('UI_Game_Overlay_FlagBase',world_flag({X=4200,Y=0,Z=0}))
+local moving=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3000,Y=0,Z=0}))
+update(stand,{X=4200,Y=0,Z=150});update(moving,{X=3000,Y=0,Z=0})
+assert(stand.scaleWrites==0 and moving.scaleWrites==0)
+''')
+
+    def test_moving_flag_icons_keep_the_native_position(self):
         self.placement(r'''
 f.dpi=1.3333
-local flag=world_flag({X=1000,Y=9000,Z=0})
-local widget=placed_widget('UI_Game_Overlay_FlagObjective')
-rawset(widget,'CachedActor',flag)
-update_actor(widget,flag)
-assert(near(widget.Slot.position.X,f.view.W/f.dpi-32) and near(widget.Slot.position.Y,f.view.H/f.dpi/2))
-assert(drawn(widget)==0.5,'an edge-clamped icon keeps the saved size')
+for _,v in ipairs({{X=3000,Y=-200,Z=190},{X=2500,Y=400,Z=-60}}) do -- carried, dropped
+    local widget=placed_widget('UI_Game_Overlay_FlagObjective',world_flag(v))
+    update(widget,v)
+    assert(near(position(widget).X,ui(v).X) and near(position(widget).Y,ui(v).Y))
+    assert(widget.Container.Slot.writes==0,'moving flag icon was moved')
+    assert(drawn(widget)==0.5)
+end
 ''', scale=0.5)
 
-    def test_home_stand_icon_clears_its_flag_and_an_empty_stand_keeps_its_target(self):
+    def test_stand_icon_off_screen_keeps_the_native_edge_clamp(self):
         self.placement(r'''
-f.dpi=1.0
-local stand=actor(standKind,{X=5000,Y=0,Z=-200})
-local flag=world_flag({X=5000,Y=0,Z=-120})
-local widget=placed_widget('UI_Game_Overlay_FlagBase')
-rawset(widget,'CachedFlag',flag)
-update_actor(widget,stand)
-assert(near(widget.Slot.position.Y+80*0.75/2,ui({X=5000,Y=0,Z=80}).Y-8))
-flag.at={X=20000,Y=4000,Z=0} -- taken away from the stand
-update_actor(widget,stand)
-assert(near(widget.Slot.position.X,ui(stand.at).X) and near(widget.Slot.position.Y,ui(stand.at).Y))
-assert(drawn(widget)==0.75,'a home stand icon keeps the saved size')
+local flag,target=home({X=1000,Y=9000,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(near(position(widget).X,f.view.W/f.dpi-32) and near(position(widget).Y,f.view.H/f.dpi/2))
+''', scale=0.5)
+
+    def test_stand_whose_flag_left_keeps_the_native_target_and_drops_the_old_lift(self):
+        self.placement(r'''
+local flag,target=home({X=5000,Y=0,Z=-200})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(position(widget).Y<ui(target).Y)
+flag.at={X=20000,Y=4000,Z=0} -- taken from the stand
+hook(widget,target) -- the game skipped its write this time
+assert(near(position(widget).Y,ui(target).Y),'old lift left behind')
+update(widget,target)
+assert(near(position(widget).X,ui(target).X) and near(position(widget).Y,ui(target).Y))
 ''', scale=0.75)
 
     def test_other_overlays_and_other_players_widgets_are_left_alone(self):
         self.placement(r'''
-f.dpi=1.0
-local flag=world_flag({X=4000,Y=0,Z=0})
-local other=placed_widget('UI_Game_Overlay_Generator')
-update_actor(other,flag)
-local remote=placed_widget('UI_Game_Overlay_FlagObjective')
-rawset(remote,'CachedActor',flag)
-rawset(remote,'GetOwningPlayer',function() return {IsLocalPlayerController=function() return false end} end)
-update_actor(remote,flag)
-local native=ui(flag:K2_GetActorLocation())
-assert(near(other.Slot.position.Y,native.Y) and near(remote.Slot.position.Y,native.Y))
-assert(other.scaleWrites==0 and remote.scaleWrites==0,'only the local flag icons are resized')
+local flag,target=home({X=4000,Y=0,Z=0})
+local other=placed_widget('UI_Game_Overlay_Generator',flag)
+update(other,target)
+local remote=placed_widget('UI_Game_Overlay_FlagBase',flag)
+rawset(remote,'GetOwningPlayer',function() return {IsLocalPlayerController=function() return false end,IsValid=function() return true end} end)
+update(remote,target)
+assert(near(position(other).Y,ui(target).Y) and near(position(remote).Y,ui(target).Y))
+assert(other.scaleWrites==0 and remote.scaleWrites==0,'only the local flag icons are changed')
 ''', scale=0.5)
 
-    def test_size_is_rewritten_only_after_a_native_reset_and_reported_once(self):
+    def test_missing_retail_names_are_reported_once_with_the_widget_class(self):
         self.placement(r'''
-f.dpi=1.0
-local flag=world_flag({X=4000,Y=0,Z=0})
-local widget=placed_widget('UI_Game_Overlay_FlagObjective')
-rawset(widget,'CachedActor',flag)
-update_actor(widget,flag)
-local hook=f.hooks[root..'UpdatePosition']
-local writes=widget.scaleWrites
--- An update that leaves the icon group alone needs no second write.
-hook({get=function() return widget end},{},{get=function() return flag end})
-assert(widget.scaleWrites==writes)
-update_actor(widget,flag);update_actor(widget,flag)
-local found=0
-for _,line in ipairs(f.reports) do
-    if line:find('FLAG_MARKER_SIZE_REAPPLIED|size=0.25|found=1',1,true) then found=found+1 end
-end
-assert(found==1,'a native reset is reported once')
-''', scale=0.25)
+local flag,target=home({X=4000,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+rawset(stand,'CachedFlag',nil)
+update(stand,target);update(stand,target)
+assert(reported('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagBase_C|missing=CachedFlag')==1)
+local bare=placed_widget('UI_Game_Overlay_FlagObjective',flag)
+rawset(bare,'Container',nil)
+hook(bare,target);hook(bare,target)
+assert(reported('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=Container')==1)
+''', scale=0.5)
 
-    def test_missing_icon_group_keeps_full_size_and_says_so(self):
+    def test_one_hook_per_game_process_across_matches(self):
         self.placement(r'''
-f.dpi=1.0
-local flag=world_flag({X=4000,Y=0,Z=0})
-local widget=placed_widget('UI_Game_Overlay_FlagObjective')
-rawset(widget,'CachedActor',flag)
-rawset(widget,'Content',nil)
-rawset(widget,'GetDesiredSize',function() return {X=64,Y=80} end)
-update_actor(widget,flag);update_actor(widget,flag)
-local found=0
-for _,line in ipairs(f.reports) do
-    if line=='FLAG_MARKER_SIZE_UNAVAILABLE|size=0.5|reason=no_icon_group' then found=found+1 end
-end
-assert(found==1)
+local second=flag_marker_policy(policy_env())
+second(pc,ps,gs)
+assert(f.registrations==1,'a later match added a second native hook')
+assert(reported('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size=0.5')==2)
+local flag,target=home({X=4200,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(drawn(widget)==0.5 and position(widget).Y<ui(target).Y,'the current match handles the hook')
 ''', scale=0.5)
