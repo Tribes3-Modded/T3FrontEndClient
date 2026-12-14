@@ -212,3 +212,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#19. Show public team counts before joining without exposing roster names. 13 Starter tests passed.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#19. Add a host-supported max team difference to Lobby access and rule presets. 79 desktop tests passed.
 - 2026-12-14: Refs #507. Choose Air Arena, Rollercoaster Oasis or Bridge in fullscreen Phoenix Settings. Resolve the saved scene on startup with verified catalog assets and default fallback.
+- 2026-12-14: Refs #507. Exercise a denied scene file replacement and verify the saved choice and temporary file cleanup.

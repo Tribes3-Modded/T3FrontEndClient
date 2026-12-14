@@ -1637,10 +1637,13 @@ class DesktopTest(unittest.TestCase):
                     picker.set(HOME_SCENES[key])
                     picker.event_generate('<<ComboboxSelected>>')
                     self.assertEqual(read_scene(Path(folder)), key)
-                with patch('phoenix_retail_package.save_scene', side_effect=PermissionError):
+                with patch.object(Path, 'replace', side_effect=PermissionError) as replace:
                     picker.current(1)
                     picker.event_generate('<<ComboboxSelected>>')
+                    replace.assert_called_once()
                     self.assertEqual(picker.current(), 0)
+                    self.assertEqual(read_scene(Path(folder)), 'default')
+                    self.assertFalse(list(Path(folder).glob('*.tmp')))
         finally:
             root.destroy()
 
