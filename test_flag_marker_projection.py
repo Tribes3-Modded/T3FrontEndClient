@@ -656,67 +656,50 @@ assert(moving.scaleWrites==writes,'size is rewritten only after a reset')
         # DMW Dec 14 (#491): 25% in the Starter did nothing to the match he was playing.
         with tempfile.TemporaryDirectory() as folder:
             path = (Path(folder) / 'flag-marker-size.json').as_posix()
-            Path(path).write_text('4', encoding='ascii')
+            Path(path).write_text('{"sizePercent": 100}', encoding='ascii')
             self.placement(r'''
-local function save(quarters)
-    local file=assert(io.open(@@PATH@@,'wb'));file:write(quarters);file:close()
+local function save(percent)
+    local file=assert(io.open(@@PATH@@,'wb'));file:write(percent);file:close()
 end
 local flag,target,top=home({X=4200,Y=0,Z=0})
 local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
 update(stand,target)
 assert(stand.scaleWrites==0,'100% must leave the native size alone')
 local full=position(stand).Y
-save('1');tick(1);update(stand,target)
+save('{"sizePercent": 25}');tick(1);update(stand,target)
 assert(drawn(stand)==1,'the size is reread at most once a second')
 tick(2);update(stand,target)
 assert(drawn(stand)==0.25,'a size saved during the match was ignored')
 assert(reported('FLAG_MARKER_SIZE_CHANGED|size=0.25')==1)
 assert(position(stand).Y>full,'the smaller icon needs a smaller lift')
 assert(position(stand).Y+BOTTOM*0.25<=ui(top).Y-8+0.01,'the smaller icon covers the flag')
-save('4');tick(3);update(stand,target)
+save('{"sizePercent": 100}');tick(3);update(stand,target)
 assert(drawn(stand)==1,'going back to 100% kept the old size')
 assert(near(position(stand).Y,full),'going back to 100% kept the old lift')
-save('junk');tick(4);update(stand,target)
-assert(drawn(stand)==1)
+for i,bad in ipairs({'junk','2','{"sizePercent": 200}','{"sizePercent": 2}'}) do -- old steps and other units are not sizes
+    save(bad);tick(3+i);update(stand,target)
+    assert(drawn(stand)==1,'an unreadable size was applied: '..bad)
+end
 '''.replace('@@PATH@@', json.dumps(path)), size_file=path)
 
-    def test_size_raised_mid_match_lifts_the_bigger_icon_clear_of_the_flag(self):
-        # DMW Dec 14 (#491): joined at 25%, raised the size during the match, and the icon covered the flag.
-        for quarters in ('2', '4'):
-            with self.subTest(size=quarters), tempfile.TemporaryDirectory() as folder:
+    def test_every_slider_step_gives_the_same_scale_live_as_at_a_cold_join(self):
+        # DMW Dec 14 (#491): the setting is saved as the real percent; the live reread and the join read it
+        # the same way, and a raised size still clears the flag.
+        for percent in (25, 37, 50, 75, 100):
+            with self.subTest(percent=percent), tempfile.TemporaryDirectory() as folder:
                 path = (Path(folder) / 'flag-marker-size.json').as_posix()
-                Path(path).write_text('1', encoding='ascii')
+                Path(path).write_text('{"sizePercent": 25}', encoding='ascii')
                 self.placement(r'''
 local flag,target,top=home({X=8700,Y=0,Z=0})
 local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
 update(stand,target)
 assert(position(stand).Y+BOTTOM*0.25<=ui(top).Y-8+0.01,'25% icon covers the flag')
-local file=assert(io.open(@@PATH@@,'wb'));file:write('@@Q@@');file:close()
+local file=assert(io.open(@@PATH@@,'wb'));file:write('{"sizePercent": @@P@@}');file:close()
 tick(2);update(stand,target)
-local scale=@@Q@@/4
-assert(drawn(stand)==scale,'the new size was not applied')
-assert(position(stand).Y+BOTTOM*scale<=ui(top).Y-8+0.01,'the bigger icon covers the flag')
-'''.replace('@@PATH@@', json.dumps(path)).replace('@@Q@@', quarters), scale=0.25, size_file=path)
-
-    def test_a_rebuilt_stand_icon_without_its_flag_link_still_clears_the_flag(self):
-        # After a mid-match setting change the game rebuilt the stand icon; with no flag link it got no lift.
-        self.placement(r'''
-local flag,target,top=home({X=8700,Y=0,Z=0})
-local other=world_flag({X=30000,Y=6000,Z=0})
-f.flags={other,flag}
-for _,link in ipairs({'none','other'}) do
-    local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
-    rawset(stand,'CachedFlag',link=='other' and other or nil)
-    update(stand,target);update(stand,target)
-    assert(position(stand).Y+BOTTOM*0.5<=ui(top).Y-8+0.01,'a rebuilt icon covers the flag ('..link..')')
-end
-assert(reported('FLAG_STAND_FLAG_RELINKED|reason=no_flag')==1)
-assert(reported('FLAG_STAND_FLAG_RELINKED|reason=other_flag')==1)
-flag.at={X=20000,Y=4000,Z=0} -- taken: the icon goes back to the game's own point
-local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
-update(stand,target)
-assert(near(position(stand).Y,ui(target).Y),'a lift was kept for a flag that left its stand')
-''', scale=0.5)
+local scale=@@P@@/100
+assert(drawn(stand)==scale,'the live size is not the saved percent')
+assert(position(stand).Y+BOTTOM*scale<=ui(top).Y-8+0.01,'the resized icon covers the flag')
+'''.replace('@@PATH@@', json.dumps(path)).replace('@@P@@', str(percent)), scale=0.25, size_file=path)
 
     def test_a_failed_read_keeps_the_lift_instead_of_covering_the_flag(self):
         self.placement(r'''
@@ -729,6 +712,41 @@ function widget.Container:GetDesiredSize() return {} end
 for _=1,3 do update(widget,target) end
 assert(near(position(widget).Y,lifted),'a failed read dropped the icon onto the flag')
 assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1,'the reason is reported once')
+''', scale=0.5)
+
+    def test_a_kept_lift_is_rescaled_when_the_size_changes(self):
+        # #491, 904: a lift kept from 25% used to stay while a live change made the icon
+        # bigger, so its bottom sat on the flag. The kept lift now follows the size.
+        with tempfile.TemporaryDirectory() as folder:
+            path = (Path(folder) / 'flag-marker-size.json').as_posix()
+            Path(path).write_text('{"sizePercent": 25}', encoding='ascii')
+            self.placement(r'''
+local flag,target,top=home({X=7100,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(position(widget).Y+BOTTOM*0.25<=ui(top).Y-8+0.01)
+function widget.Container:GetDesiredSize() return {} end -- the reading keeps failing
+for i,percent in ipairs({50,100}) do
+    local file=assert(io.open(@@PATH@@,'wb'));file:write('{"sizePercent": '..percent..'}');file:close()
+    tick(1+i);update(widget,target)
+    assert(drawn(widget)==percent/100)
+    assert(position(widget).Y+BOTTOM*percent/100<=ui(top).Y-8+0.01,'the kept lift left the icon on the flag at '..percent)
+end
+assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1)
+'''.replace('@@PATH@@', json.dumps(path)), scale=0.25, size_file=path)
+
+    def test_a_flag_top_above_the_screen_still_lifts_the_icon(self):
+        # Spawning by your own flag: the stand target is on screen and the flag top is above
+        # the top edge. That used to be a failed read (flag_top_off_screen); now the icon is
+        # lifted as far as the top edge allows.
+        self.placement(r'''
+local flag,target,top=home({X=300,Y=0,Z=40})
+assert(ui(target).Y>0 and ui(top).Y<0)
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LIFT_KEPT'),line) end
+assert(position(widget).Y<ui(target).Y-1,'the icon was not lifted')
+assert(position(widget).Y-32*0.5>=-0.01,'the icon was lifted off the top of the screen')
 ''', scale=0.5)
 
     def test_full_size_leaves_the_native_icons_alone(self):

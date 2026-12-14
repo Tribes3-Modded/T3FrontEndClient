@@ -732,7 +732,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
-    parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
+    parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
@@ -975,7 +975,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
     loopback_http_failure_preflight()
-    from player_profile import ProfileSession, load_flag_marker_size
+    from player_profile import ProfileSession, load_flag_marker_percent
     from client_bootstrap import apply as bootstrap_runtime, map_name as bootstrap_map
     from community_maps import BY_ID, custom_definitions
     definitions = {**BY_ID, **custom_definitions(package.get('map_definitions', {})),
@@ -1037,9 +1037,9 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             template = template.replace('local matchServerLabel=nil\n', f'local matchServerLabel={label_literal}\n', 1)
         if args.show_flag_indicators:
             default_size = 'local markerScale=1.0\n'
-            size = (args.flag_marker_size or load_flag_marker_size()) / 4
+            size = (args.flag_marker_percent or load_flag_marker_percent()) / 100
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
-            if not args.flag_marker_size:
+            if not args.flag_marker_percent:
                 # Follow the saved size during the match too (#491). A size passed on the
                 # command line (the Linux join worker) stays fixed for the match.
                 from player_profile import flag_marker_size_path
