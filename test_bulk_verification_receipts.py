@@ -11,6 +11,19 @@ from verified_file_cache import VerifiedFileCache, identity
 import verified_file_cache
 
 
+class ArchiveProgressTest(unittest.TestCase):
+    def test_original_game_always_reads_and_reports_actual_archive_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(verified_file_cache, 'ARCHIVE_THRESHOLD', 1):
+            path = Path(tmp) / 'game.pak'
+            data = b'x' * (4 * 1024 * 1024)
+            for content in (data, data, data[:-1] + b'y'):
+                path.write_bytes(content)
+                with patch.object(verified_file_cache, '_report_archive') as report:
+                    actual = verified_file_cache.original_game_digest(path)
+                self.assertEqual(actual, hashlib.sha256(content).hexdigest())
+                self.assertEqual([c.args[0] for c in report.call_args_list], [25, 50, 75, 99])
+
+
 class BulkReceiptTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

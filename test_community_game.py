@@ -53,6 +53,23 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('try again', result['error'])
         cancel.assert_called_once()
 
+    def test_archive_read_progress_reaches_preparation_and_match(self):
+        artifacts = self.game.artifacts / 'archive'
+        (artifacts / 'owner').mkdir(parents=True)
+        log = artifacts / 'owner/stdout.log'
+        lines = 'CLIENT_STARTUP|phase=verifying_game\nGAME_ARCHIVE_PROGRESS|42\nGAME_ARCHIVE_PROGRESS|101\n'
+        log.write_text(lines)
+        self.game.preparation_artifacts = artifacts
+        self.game.preparation_status = 'preparing'
+        self.game.status = 'starting'
+        self.game.startup_phase = 'preparing_client'
+        self.assertEqual(self.game.snapshot()['progress'], 'Checking game archive (42%)')
+        self.game.current_artifacts = artifacts
+        self.game._session(artifacts)
+        self.assertEqual(self.game.snapshot()['progress'], 'Checking game archive (42%)')
+        log.write_text(lines + 'CLIENT_STARTUP|phase=staging_game\n')
+        self.assertEqual(self.game.snapshot()['progress'], 'Preparing your isolated game session…')
+
     def test_file_progress_reaches_join_status_and_invalid_counts_are_ignored(self):
         artifacts=self.game.artifacts/'prepare';(artifacts/'owner').mkdir(parents=True)
         log=artifacts/'owner/stdout.log'

@@ -14,7 +14,7 @@ from client_preparation import (MAX_PREPARED_IDENTITIES, empty_client_job, logge
 from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
-from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase
+from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase, archive_caption
 
 PUBLIC_CONNECT_SECONDS = 150
 JOIN_REQUEST = 'JOIN_REQUESTED'
@@ -66,6 +66,7 @@ class CommunityGame:
         self.failure_reason = None
         self.cancellation_written = False
         self.startup_phase = None
+        self.archive_caption = None
         self.startup_failure = None
         self.preparation_status = 'idle'
         self.preparation_error = None
@@ -510,6 +511,7 @@ class CommunityGame:
             lines = log.read_text(errors='replace').splitlines()
             phase = observed_phase(lines)
             if phase is not None: self.startup_phase = phase
+            self.archive_caption = archive_caption(lines) if phase == 'verifying_game' else None
             failure = observed_failure(lines)
             if failure is not None: self.startup_failure = failure
             for line in lines:
@@ -642,6 +644,8 @@ class CommunityGame:
                 self._request_cancel()
             preparation=self.preparation_snapshot()
             progress=PHASES.get(self.startup_phase) if self.status=='starting' else None
+            if self.status == 'starting' and self.startup_phase == 'verifying_game':
+                progress = self.archive_caption or progress
             if self.status == 'finished' and self.scoreboard_return:
                 progress = 'Match ended. Back in the lobby.'
             if self.status=='starting' and self.startup_phase=='preparing_client' and preparation['status']=='preparing':
@@ -671,7 +675,10 @@ class CommunityGame:
                 if log.is_file():
                     if log.stat().st_size>1048576:raise CommunityError('Preparation output exceeded its bound.')
                     lines=log.read_text(errors='replace').splitlines()
-                    progress=PHASES.get(observed_phase(lines))
+                    phase = observed_phase(lines)
+                    progress = PHASES.get(phase)
+                    if phase == 'verifying_game':
+                        progress = archive_caption(lines) or progress
                     for line in reversed(lines):
                         match=re.fullmatch(r'CLIENT_PREPARATION_PROGRESS\|([0-9]{1,5})/([0-9]{1,5})',line)
                         if match:

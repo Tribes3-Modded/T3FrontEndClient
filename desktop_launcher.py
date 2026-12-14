@@ -740,27 +740,8 @@ class LobbyStart:
     started_at: float = field(default_factory=time.monotonic)
     sent: threading.Event = field(default_factory=threading.Event)
 
-    def trace(self, stage):
-        elapsed = time.monotonic() - self.started_at
-        try:
-            print(f'MATCH_START_REQUEST|stage={stage}|elapsed_seconds={elapsed:.3f}|utc={time.time():.3f}',
-                  flush=True)
-        except (OSError, ValueError):
-            pass  # A closed diagnostic stream must not interrupt the request.
-
     def request_match(self):
-        def sent():
-            self.sent.set()
-            self.trace('sent')
-
-        self.trace('dispatch')
-        try:
-            room = self.lobby.request_match_start(self.request_id, self.seat, on_sent=sent)
-        except Exception:
-            self.trace('failed')
-            raise
-        self.trace('received')
-        return room
+        return self.lobby.request_match_start(self.request_id, self.seat, on_sent=self.sent.set)
 
     def caption(self):
         if self.cancelled.is_set():

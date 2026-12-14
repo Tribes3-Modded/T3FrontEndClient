@@ -216,11 +216,7 @@ class DesktopTest(unittest.TestCase):
                 reply.set()
                 wait_for(lambda: 'Checking server files (2s elapsed)' in app.phase.get())
                 self.assertEqual(conn.request.call_count, 1)
-                trace = str(log.call_args_list)
-                for stage in ('dispatch', 'sent', 'received'):
-                    self.assertIn('MATCH_START_REQUEST|stage=' + stage, trace)
-                for secret in (lobby.token, lobby.code, app.lobby_start.request_id):
-                    self.assertNotIn(secret, trace)
+                log.assert_not_called()
         finally:
             send.set()
             reply.set()
