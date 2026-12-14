@@ -370,7 +370,7 @@ def wait_for_menu_exit(state, *, timeout=30):
             time.sleep(.2)
 
 
-def open_menu(state, *, launch=subprocess.Popen, run=None):
+def open_menu(state, *, launch=subprocess.Popen, present=None):
     """Start a test release in the in-game menu, as the Windows Starter does (ubuntu_menu).
 
     Returns None when this launch has no menu, ('closed', None) after the menu ran, or ('classic', reason)
@@ -396,18 +396,21 @@ def open_menu(state, *, launch=subprocess.Popen, run=None):
         request = shared/'joins'/identifier
         request.mkdir(mode=0o700, parents=True)
         write_private(request/'request.json', ubuntu_menu.menu_request(opened=ubuntu_menu.process_started()))
+    except (OSError, ValueError) as exc:
+        return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
+
+    def start_steam():
         try:
             launch([steam, '-applaunch', APP_ID, MARKER+identifier],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
+        except (OSError, ValueError):
             (request/'request.json').unlink(missing_ok=True)
             request.rmdir()
             raise
-    except (OSError, ValueError) as exc:
-        return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
-    if run is not None:
-        return run(ROOT, request)
-    return ubuntu_menu.run_native(ROOT, request, wait_for_exit=lambda: wait_for_menu_exit(state))
+
+    return ubuntu_menu.run_native(ROOT, request, start_steam=start_steam,
+                                  present=present or ubuntu_menu.with_status_window,
+                                  wait_for_exit=lambda: wait_for_menu_exit(state))
 
 
 def dispatch(command):

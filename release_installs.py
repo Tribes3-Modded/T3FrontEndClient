@@ -570,7 +570,7 @@ def entry_script(folder):
 SKIP_RELEASE_ENV = 'PHOENIX_STARTER_RELEASE_CHECKED'  # one restart, never saved
 
 
-def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tick=.2):
+def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tick=.2, initial=''):
     """Run ``work(report, cancelled)`` on a thread behind a small window that shows its latest line.
 
     ``report(None)`` hides the window: the game is on screen. Closing the window or its button asks the
@@ -578,7 +578,7 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
 
     ``report.ask(question, buttons)`` puts a question in this same window (#462: one window on launch) and
     returns the clicked button's index, the last one if the window was closed, or None without a display."""
-    state = {'line': '', 'done': False, 'ask': None}
+    state = {'line': initial, 'done': False, 'ask': None}
     stop = threading.Event()
     window = None
 
@@ -611,9 +611,11 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
         window = tk.Tk()
     except Exception:  # noqa: BLE001 - no Tk or no display: the console still says what is happening
         window = None
-    worker.start()
     if window is None:
-        printed = ''
+        if initial:
+            print(initial, flush=True)
+        printed = initial
+        worker.start()
         while not state['done']:
             if state['line'] and state['line'] != printed:
                 printed = state['line']
@@ -623,7 +625,7 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
         window.title(title)
         window.configure(bg='#0d1927', padx=22, pady=18)
         window.resizable(False, False)
-        label = tk.Label(window, text='', bg='#0d1927', fg='#eff7ff', wraplength=440, justify='left',
+        label = tk.Label(window, text=initial, bg='#0d1927', fg='#eff7ff', wraplength=440, justify='left',
                          anchor='w', width=58)
         label.pack(fill='x')
         if classic_button:
@@ -631,20 +633,31 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
                 anchor='w', pady=(14, 0))
         window.protocol('WM_DELETE_WINDOW', stop.set)
         visible = True
+        asking = False
+        raised_until = None
 
         def refresh():
-            nonlocal visible
+            nonlocal visible, asking, raised_until
             if state['done']:
                 window.destroy()
                 return
+            if raised_until is not None and time.monotonic() >= raised_until:
+                window.attributes('-topmost', False)
+                raised_until = None
+            if asking:
+                window.after(int(tick * 1000), refresh)
+                return
             asked = state['ask']
             if asked is not None:
+                asking = True
                 state['ask'] = None
                 label.configure(text=asked['question'])
                 row = tk.Frame(window, bg='#0d1927')
                 row.pack(anchor='w', pady=(14, 0))
 
                 def answer(index):
+                    nonlocal asking
+                    asking = False
                     row.destroy()
                     asked['answer'] = index
                     asked['event'].set()
@@ -655,6 +668,7 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
                 if not visible:
                     window.deiconify()
                     visible = True
+                window.lift()
                 window.after(int(tick * 1000), refresh)
                 return
             line = state['line']
@@ -668,6 +682,13 @@ def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tic
                     visible = True
             window.after(int(tick * 1000), refresh)
 
+        if initial:
+            # Paint before Steam can raise its own startup dialog (#477).
+            window.update_idletasks()
+            window.lift()
+            window.attributes('-topmost', True)
+            raised_until = time.monotonic() + 4
+        worker.start()
         refresh()
         window.mainloop()
     worker.join()
