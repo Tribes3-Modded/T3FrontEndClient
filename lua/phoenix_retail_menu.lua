@@ -411,18 +411,16 @@ end
 
 -- Read the same player-local values that client.lua restores on match entry.
 -- The factory belongs to the current HUD. Never apply via a stale world.
-local function apply_audio(pc, payload)
+local function profile_context(pc)
     local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
     assert(valid(settings))
-    local keys = {"MasterSoundVolume", "SFXSoundVolume", "MusicSoundVolume", "LobbyMusicSoundVolume",
-                  "VGSSoundVolume", "AnnouncerSoundVolume", "AmbienceSoundVolume", "VoiceSoundVolume"}
     local hud, factory = pc.MyHUD
     if valid(hud) then
         for _, candidate in ipairs(FindAllOf("RHSettingsDataFactory") or {}) do
             if valid(candidate) and candidate:GetClass():GetFullName() == "Class /Script/RallyHereStart.RHSettingsDataFactory" then
                 local owner = candidate:GetOuter()
                 if valid(owner) and owner:GetAddress() == hud:GetAddress() then
-                    assert(not factory, "Ambiguous audio settings")
+                    assert(not factory, "Ambiguous game settings")
                     factory = candidate
                 end
             end
@@ -433,15 +431,133 @@ local function apply_audio(pc, payload)
         if not ok then value = item end
         return type(value) == "string" and value or value:ToString()
     end
-    local function snapshot()
-        local raw, fields = {}, {}
+    local function saved(includeInput)
+        local values = {}
+        local function collect(k, v) values[text(k)] = text(v) end
         if factory then
-            settings.SavedSettingsConfig:ForEach(function(k, v)
-                raw[text(k)] = tonumber(text(v))
-            end)
+            settings.SavedSettingsConfig:ForEach(collect)
+            if includeInput then
+                -- Mouse and stick sensitivity live in ValPlayerInput (Input.ini).
+                -- Never use another local controller's input profile.
+                pcall(function()
+                    local input = pc.PlayerInput
+                    if valid(input) then input.SavedSettingsConfig:ForEach(collect) end
+                end)
+            end
         end
+        return values
+    end
+    return settings, factory, saved
+end
+
+-- Numeric fields use integer steps on the wire. Bool and Int use the
+-- exact option indices from the retail SettingsInfo assets.
+local profileOptions = {
+    hud = {
+        {"ShowMinimapOnHUD"}, {"ShowSkiModeOnHUD"}, {"ShowCrosshair"}, {"CrosshairColor","Int",6},
+        {"VelocityCrosshairEnabled"}, {"ClampFlagOverlays"}, {"ShowDamageNumbers"}, {"DamageNumbersColor","Int",6},
+        {"AlwaysShowFriendlyNames"}, {"GroundTargeter"}, {"FPSStats"}, {"NetStats"},
+        {"VGSEnabled"}, {"UseLegacyVGS"},
+    },
+    camera = {
+        {"FieldOfView","Float",120,1,70}, {"AdaptFOVBasedOnSpeed"},
+        {"CameraMovementIntensity","Float",100,100}, {"MotionBlurEnabled"},
+        {"Gamma","Float",25,10,19}, {"SafeFrameScale","Float",100,100,90},
+    },
+    controls = {
+        {"InvertY"}, {"ADSMode","Int",1},
+        {"MouseLookSensitivity","Float",400,2,2}, {"MouseLookSensitivityADS","Float",400,2,2},
+        {"GamepadLookSensitivityX","Float",400,2,20}, {"GamepadLookSensitivityY","Float",400,2,20},
+        {"GamepadLookSensitivityADSX","Float",200,1,10}, {"GamepadLookSensitivityADSY","Float",200,1,10},
+    },
+}
+
+local function apply_profile(pc, payload, section)
+    local options = assert(profileOptions[section])
+    local settings, factory, saved = profile_context(pc)
+    -- Unmodified retail options may have a reflected value but no entry
+    -- in SavedSettingsConfig. Only use known, typed game profile fields.
+    local properties = {
+        FieldOfView="FOV", AdaptFOVBasedOnSpeed="AdaptFOVBasedOnSpeed", Gamma="Gamma",
+        CameraMovementIntensity="CameraMovementIntensity", InvertY="InvertYAxis",
+        FPSStats="FPSStats", NetStats="NetStats", ShowDamageNumbers="ShowDamageNumbers",
+        GroundTargeter="GroundTargeter",
+    }
+    local function snapshot()
+        local fields = {}
+        local source = saved(section == "controls")
+        for i, option in ipairs(options) do
+            local value = source[option[1]]
+            local property = properties[option[1]]
+            if factory and not value and property then
+                local ok, live = pcall(function() return settings[property] end)
+                if ok and (type(live) == "boolean" or type(live) == "number") then value = tostring(live) end
+            end
+            local number
+            if not option[2] then
+                value = value and value:lower()
+                if value == "true" or value == "1" then number = 1 end
+                if value == "false" or value == "0" then number = 0 end
+            elseif tonumber(value) then
+                local scaled = tonumber(value)*(option[4] or 1)
+                if math.abs(scaled-math.floor(scaled+.5)) < .0001 then number = math.floor(scaled+.5) end
+            end
+            fields[i] = number and number >= (option[5] or 0) and number <= (option[3] or 1)
+                and string.format("%03d",number) or "xxx"
+        end
+        return table.concat(fields)
+    end
+    local original = snapshot()
+    if payload == "read" then return original end
+    assert(factory and #payload == 2*#original and payload:sub(1,#original) == original, "Reload settings")
+    local target = payload:sub(#original+1)
+    local changes = {}
+    for i, option in ipairs(options) do
+        local before, after = original:sub(i*3-2,i*3), target:sub(i*3-2,i*3)
+        if before ~= after then
+            assert(before ~= "xxx" and after:match("^%d%d%d$"))
+            assert(tonumber(after) >= (option[5] or 0) and tonumber(after) <= (option[3] or 1))
+            local kind = option[2] or "Bool"
+            local function decode(value)
+                if kind == "Bool" then return value == "001" end
+                if kind == "Int" then return math.tointeger(value) end
+                return tonumber(value)/(option[4] or 1)
+            end
+            changes[#changes+1] = {key=FName(option[1]), old=decode(before), new=decode(after),
+                apply=assert(factory["ApplySettingAs"..kind]), save=assert(factory["SaveSettingAs"..kind])}
+        end
+    end
+    if #changes == 0 then return original end
+    local attempted = 0
+    local function set(change, value)
+        change.apply(factory, change.key, value)
+        change.save(factory, change.key)
+    end
+    local ok, reason = pcall(function()
+        for i, change in ipairs(changes) do
+            attempted = i
+            set(change, change.new)
+        end
+        assert(snapshot() == target, "Game rejected settings")
+        settings:SaveSettings()
+    end)
+    if not ok then
+        for i=attempted,1,-1 do pcall(set, changes[i], changes[i].old) end
+        pcall(function() settings:SaveSettings() end)
+        error(reason)
+    end
+    return target
+end
+
+local function apply_audio(pc, payload)
+    local settings, factory, saved = profile_context(pc)
+    local keys = {"MasterSoundVolume", "SFXSoundVolume", "MusicSoundVolume", "LobbyMusicSoundVolume",
+                  "VGSSoundVolume", "AnnouncerSoundVolume", "AmbienceSoundVolume", "VoiceSoundVolume"}
+    local function snapshot()
+        local raw, fields = saved(), {}
         for i, name in ipairs(keys) do
-            local level = raw[name]
+            local level = tonumber(raw[name])
+            raw[name] = level
             fields[i] = level and level >= 0 and level <= 1 and string.format("%03d", math.floor(level*100+.5)) or "xxx"
         end
         local ok, background = pcall(function() return settings:GetBackgroundAudio() end)
@@ -490,15 +606,18 @@ local nextGraphicsCheck = 0
 local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
-    local message = read("graphics-request.txt")
-    local audio = not message
-    if audio then message = read("audio-request.txt") end
-    local prefix = audio and "audio" or "graphics"
+    local message, prefix
+    for _, section in ipairs({"graphics", "audio", "hud", "camera", "controls"}) do
+        message = read(section .. "-request.txt")
+        if message then prefix = section; break end
+    end
     if not message or not os.remove(EXCHANGE .. "/" .. prefix .. "-request.txt") then return end
     local nonce, payload = message:match("^([0-9a-f]+)|([a-z0-9]+)$")
     if not nonce or #nonce ~= 16 then return end
     local ok, result
-    if audio then
+    if profileOptions[prefix] then
+        ok, result = pcall(apply_profile, pc, payload, prefix)
+    elseif prefix == "audio" then
         ok, result = pcall(apply_audio, pc, payload)
     else
         ok, result = pcall(apply_graphics, payload)

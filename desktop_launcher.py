@@ -4398,28 +4398,77 @@ class Desktop:
         window.resizable(False, False)
         return window
 
-    def build_tribes_audio(self, panel):
+    def build_tribes_profile(self, panel, section):
         from phoenix_menu_panels import atomic_bytes
 
-        self.label(panel, 'Game audio', 16, True).pack(anchor='w', pady=(6, 8))
+        toggle = ('Off', 'On')
+        colors = ('White', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple')
+        # A tuple of strings is a native choice list. Numeric controls use
+        # (minimum step, maximum step, steps per unit, display suffix).
+        percent = (0, 100, 1, '%')
+        mouse, stick, aim = (2, 400, 2, ''), (20, 400, 2, ''), (10, 200, 1, '')
+        groups = {
+            'audio': ('Game audio', [(name, percent) for name in (
+                'Master', 'Sound effects', 'Music', 'Lobby music', 'VGS', 'Announcer', 'Ambience', 'Voice'
+            )] + [('Play audio in background', toggle)]),
+            'hud': ('Interface', [
+                ('Minimap', toggle), ('Ski mode indicator', toggle),
+                ('Crosshair', toggle), ('Crosshair color', colors),
+                ('Velocity crosshair', toggle), ('Clamp flag overlays', toggle),
+                ('Damage numbers', toggle), ('Damage number color', colors),
+                ('Friendly names', ('When targeted', 'When visible')), ('Ground targeter', toggle),
+                ('FPS stats', toggle), ('Network stats', toggle),
+                ('VGS', toggle), ('Legacy VGS', toggle)]),
+            'camera': ('Camera and display', [
+                ('Field of view', (70, 120, 1, '')), ('Adjust FOV with speed', toggle),
+                ('Camera movement', percent), ('Motion blur', toggle),
+                ('Gamma', (19, 25, 10, '')), ('Safe frame', (90, 100, 1, '%'))]),
+            'controls': ('Mouse and controller', [
+                ('Invert Y axis', toggle), ('Aim down sights', ('Hold', 'Toggle')),
+                ('Mouse sensitivity', mouse), ('Mouse aiming sensitivity', mouse),
+                ('Controller horizontal', stick), ('Controller vertical', stick),
+                ('Controller aiming X', aim), ('Controller aiming Y', aim)]),
+        }
+        title, specs = groups[section]
+        widths = [3] * len(specs)
+        if section == 'audio':
+            widths[-1] = 1  # Keep the original background audio flag.
+        size = sum(widths)
+
+        def numeric(spec):
+            return isinstance(spec[0], int)
+
+        def display(spec, step):
+            return f'{step / spec[2]:g}{spec[3]}'
+
+        def valid_step(spec, step):
+            if numeric(spec):
+                return spec[0] <= step <= spec[1]
+            return 0 <= step < len(spec)
+
+        def choices(spec):
+            if not numeric(spec):
+                return spec
+            low, high, factor, _ = spec
+            stride = 1 if high-low <= 20 else 5*factor
+            return tuple(display(spec, step) for step in sorted({low, high, *range(high, low, -stride)}))
+
+        self.label(panel, title, 16, True).pack(anchor='w', pady=(6, 8))
         grid = tk.Frame(panel, bg=BG)
         grid.pack(fill='x')
-        grid.columnconfigure((0, 1), weight=1, uniform='audio')
+        grid.columnconfigure((0, 1), weight=1, uniform=section)
         fields = panel.fields = []
-        levels = tuple(f'{i}%' for i in range(0, 101, 5))
-        names = ('Master', 'Sound effects', 'Music', 'Lobby music', 'VGS', 'Announcer',
-                 'Ambience', 'Voice', 'Play audio in background')
-        for i, name in enumerate(names):
+        for i, (name, spec) in enumerate(specs):
             row, col = divmod(i, 2)
             card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
             card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
             self.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
-            field = ttk.Combobox(card, values=levels if i < 8 else ('Off', 'On'), state='disabled', width=10)
+            field = ttk.Combobox(card, values=choices(spec), state='disabled', width=10)
             field.pack(fill='x')
             fields.append(field)
         actions = tk.Frame(panel, bg=BG)
         actions.pack(fill='x', pady=(10, 0))
-        apply = self.button(actions, 'Apply audio', lambda: request(True))
+        apply = self.button(actions, f'Apply {section}', lambda: request(True))
         reload = self.button(actions, 'Reload', lambda: request(False), False)
         apply.pack(side='left', padx=(0, 6))
         reload.pack(side='left')
@@ -4435,21 +4484,30 @@ class Desktop:
             payload = 'read'
             if save:
                 parts = []
-                for i, field in enumerate(fields[:8]):
-                    if panel.loaded[i*3:i*3+3] == 'xxx':
-                        parts.append('xxx')
+                for i, (field, (name, spec)) in enumerate(zip(fields, specs)):
+                    old = panel.loaded[i*3:i*3+3]
+                    if old.startswith('x'):
+                        parts.append(old)
                         continue
-                    value = field.get().strip().removesuffix('%')
-                    if not re.fullmatch(r'[0-9]{1,3}', value) or int(value) > 100:
-                        status.set(f'Enter a whole percentage from 0 to 100 for {names[i]}.')
-                        return
-                    parts.append(value.zfill(3))
-                parts.append('x' if panel.loaded[-1] == 'x' else str(fields[-1].current()))
+                    if numeric(spec):
+                        value = field.get().strip().removesuffix(spec[3])
+                        number = float(value)*spec[2] if re.fullmatch(r'[0-9]{1,3}(?:[.][0-9]{1,2})?', value) else -1.0
+                        if not number.is_integer() or not valid_step(spec, number):
+                            status.set(f'{name} needs {display(spec, spec[0])} to {display(spec, spec[1])} '
+                                       f'in steps of {display(spec, 1)}.')
+                            return
+                        step = int(number)
+                    else:
+                        step = field.current()
+                        if not valid_step(spec, step):
+                            status.set(f'Choose an option for {name}.')
+                            return
+                    parts.append(str(step).zfill(widths[i]))
                 payload = panel.loaded + ''.join(parts)
             nonce = secrets.token_hex(8)
             exchange = self.embedded.request.parent / 'exchange'
-            command = exchange / 'audio-request.txt'
-            reply = exchange / 'audio-reply.txt'
+            command = exchange / f'{section}-request.txt'
+            reply = exchange / f'{section}-reply.txt'
             try:
                 atomic_bytes(command, (nonce + '|' + payload).encode('ascii'))
             except OSError:
@@ -4458,7 +4516,7 @@ class Desktop:
             for field in (*fields, apply, reload):
                 field.configure(state='disabled')
             panel.pending = nonce
-            status.set('Applying audio…' if save else 'Reading audio settings…')
+            status.set('Applying changes…' if save else 'Reading game settings…')
 
             def poll(remaining):
                 try:
@@ -4479,28 +4537,28 @@ class Desktop:
                 panel.pending = None
                 reload.configure(state='normal')
                 values = answer.partition('|')[2]
-                if not re.fullmatch(r'(?:0[0-9]{2}|100|xxx){8}[01x]', values) or (save and values != payload[25:]):
-                    status.set('Could not confirm game audio. Reload before editing.')
+                parts = [values[i*3:i*3+3] for i in range(len(fields))]
+                if (len(values) != size or (save and values != payload[size:]) or
+                        any(part != 'x'*width and not (part.isdigit() and valid_step(spec, int(part)))
+                            for part, width, (_, spec) in zip(parts, widths, specs))):
+                    status.set(f'Could not confirm game {section}. Reload before editing.')
                     return
                 panel.loaded = values
-                for i, field in enumerate(fields):
-                    part = values[i*3:i*3+3]
+                for field, part, (_, spec) in zip(fields, parts, specs):
                     if part.startswith('x'):
                         field.set('Unavailable')
-                    elif i == 8:
+                    elif numeric(spec):
+                        field.set(display(spec, int(part)))
+                        field.configure(state='normal')
+                    else:
                         field.current(int(part))
                         field.configure(state='readonly')
-                    else:
-                        field.set(f'{int(part)}%')
-                        field.configure(state='normal')
-                if values != 'x'*25:
-                    apply.configure(state='normal')
-                if values == 'x'*25:
-                    status.set('Audio settings unavailable. Try Reload from the home screen.')
-                elif 'x' in values:
-                    status.set(('Audio applied. ' if save else '') + 'Only values reported by the game can be edited.')
-                else:
-                    status.set('Audio applied.' if save else 'Choose a level or type a percentage from 0 to 100.')
+                if values == 'x'*size:
+                    status.set('Settings unavailable. Try Reload from the home screen.')
+                    return
+                apply.configure(state='normal')
+                status.set(('Changes applied. ' if save else '') +
+                           ('Only values reported by the game can be edited.' if 'x' in values else 'Settings loaded.'))
 
             self.schedule_ui(100, poll, 50)
 
@@ -4703,12 +4761,22 @@ class Desktop:
             self.build_tribes_settings(graphics)
 
             audio = window._phoenix_tribes_audio = tk.Frame(window, bg=BG)
-            self.build_tribes_audio(audio)
+            self.build_tribes_profile(audio, 'audio')
+            categories = tk.Frame(window, bg=BG)
+            sections = window._phoenix_tribes_sections = {'graphics': graphics}
+            for name in ('hud', 'camera', 'controls'):
+                page = sections[name] = tk.Frame(window, bg=BG)
+                self.build_tribes_profile(page, name)
 
             def show_group(group):
-                for page, button in tabs:
+                categories.pack_forget()
+                for page in (columns, audio, *sections.values()):
                     page.pack_forget()
-                    selected = page is group
+                if group in sections.values():
+                    categories.pack(fill='x')
+                for page, button in tabs:
+                    selected = page is group or (page is graphics and group in sections.values()
+                                                  and button.master is switch)
                     button.surface = self.skin_color(ACCENT if selected else '#263e52')
                     ink = '#151310' if selected else TEXT
                     button.configure(state='normal', fg=ink, activeforeground=ink)
@@ -4717,10 +4785,14 @@ class Desktop:
                     group.load_settings()
 
             tabs = []
-            for page, title in ((columns, 'Phoenix Settings'), (graphics, 'Tribes Settings'), (audio, 'Tribes Audio')):
-                button = self.button(switch, title, lambda page=page: show_group(page), False)
-                button.pack(side='left', padx=(0, 6))
-                tabs.append((page, button))
+            for bar, pages in ((switch, ((columns, 'Phoenix Settings'), (graphics, 'Tribes Settings'),
+                                         (audio, 'Tribes Audio'))),
+                               (categories, ((graphics, 'Graphics'), (sections['hud'], 'Interface'),
+                                             (sections['camera'], 'Camera'), (sections['controls'], 'Controls')))):
+                for page, title in pages:
+                    button = self.button(bar, title, lambda page=page: show_group(page), False)
+                    button.pack(side='left', padx=(0, 6))
+                    tabs.append((page, button))
             show_group(columns)
             window._phoenix_tribes_settings = graphics
             profile = tk.Frame(columns, bg=BG, padx=10, pady=8)

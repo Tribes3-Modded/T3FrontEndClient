@@ -1964,6 +1964,54 @@ class DesktopTest(unittest.TestCase):
             buttons['Phoenix Settings'].invoke()
             self.assertFalse(audio.winfo_manager())
 
+    def test_tribes_settings_categories_validate_steps_and_load_saved_choices(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            exchange = base/'exchange'
+            exchange.mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
+                       if isinstance(b, tk.Button)}
+            buttons['Tribes Settings'].invoke()
+            graphics = window._phoenix_tribes_settings
+            (exchange/'graphics-reply.txt').write_text(graphics.pending + '|321123')
+            self.wait_for_mutator_response(app, lambda: graphics.pending is None)
+            for label, section, before, index, value, expected in (
+                    ('Interface', 'hud', 'xxx'*3 + '006' + 'xxx'*10, 3, 'Red', '001'),
+                    ('Camera', 'camera', '120xxxxxxxxx022xxx', 4, '2.4', '024'),
+                    ('Controls', 'controls', 'xxx000091' + 'xxx'*5, 2, '50.5', '101')):
+                buttons[label].invoke()
+                page = window._phoenix_tribes_sections[section]
+                self.assertTrue(page.winfo_manager())
+                self.assertFalse(graphics.winfo_manager())
+                command = exchange/f'{section}-request.txt'
+                reply = exchange/f'{section}-reply.txt'
+                self.assertEqual(command.read_text(), page.pending + '|read')
+                reply.write_text(page.pending + '|' + before)
+                self.wait_for_mutator_response(app, lambda: page.pending is None)
+                apply = next(b for row in page.winfo_children() for b in row.winfo_children()
+                             if isinstance(b, tk.Button) and b['text'] == 'Apply ' + section)
+                if section == 'hud':
+                    self.assertEqual(page.fields[index].get(), 'Purple')
+                else:
+                    page.fields[index].set('2.35')
+                    apply.invoke()
+                    self.assertIsNone(page.pending)
+                    self.assertIn('steps', page.status.get())
+                page.fields[index].set(value)
+                apply.invoke()
+                after = before[:index*3] + expected + before[index*3+3:]
+                self.assertEqual(command.read_text(), page.pending + '|' + before + after)
+                reply.write_text(page.pending + '|' + after)
+                self.wait_for_mutator_response(app, lambda: page.pending is None)
+                self.assertEqual(page.fields[index].get(), value)
+            buttons['Phoenix Settings'].invoke()
+            self.assertFalse(page.winfo_manager())
+
     def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
         app = self.new_mutator_starter(MutatorLobby())
         with TemporaryDirectory() as temp:
