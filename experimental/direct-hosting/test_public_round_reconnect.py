@@ -97,6 +97,16 @@ class PublicNameTest(unittest.TestCase):
         panel.show_team_reason(button, 'red')
         self.assertIn('unbalance', panel.tooltip.winfo_children()[0].cget('text'))
         panel.hide_team_reason()
+        panel.render_teams({'teamCounts': {'blue': 0, 'red': 3},
+                            'joinChoices': {'auto': None, 'blue': 'Wait 10s before switching teams again.',
+                                            'red': None}}, True)
+        self.assertEqual(panel.team_lists['red'][2].get(0, 'end'), ())
+        self.assertEqual(panel.team_lists['blue'][1].cget('text'), 'Team A (0)')
+        self.assertEqual(button.cget('text'), 'Join B (3)')
+        self.assertEqual(panel.team_buttons['blue'].cget('state'), 'disabled')
+        self.assertEqual(panel.team_buttons['auto'].cget('state'), 'normal')
+        panel.render_teams({'teamCounts': {'blue': True, 'red': 3}}, True)
+        self.assertEqual(button.cget('text'), 'Join B')
         panel.render_teams(dict(state, rejoin=True, joinChoices={
             'auto': None, 'blue': 'Rejoin your previous team.', 'red': 'Rejoin your previous team.'
         }), True)

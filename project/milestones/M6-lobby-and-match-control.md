@@ -209,3 +209,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: Refs #493 on dev/t24085. Send verified Starter file counts to both startup windows, excluding deferred map assets. 176 focused passes, six skipped. Packaged display not checked.
 - 2026-12-14: Refs #499 on dev/t24085. Preserve proximity mute and binding across reconnects, retain the Linux worker choice after read failures and show save errors. Local fixtures passed, no microphone or multiplayer test. Verified #493 in 54f65c7 and backend 59bf3e5.
 - 2026-12-14: Refs #49. Fullscreen controls and camera expose four typed retail booleans. Verified mixed changes, rollback, disabled fields and camera inversion. 90 passes, 7 skips. Native persistence still needs a restart check.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#19. Show public team counts before joining without exposing roster names. 13 Starter tests passed.
