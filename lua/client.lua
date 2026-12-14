@@ -2229,8 +2229,8 @@ local function flag_marker_policy(env)
     -- the client the stand a level would have: one local BP_FlagStand per listed team that has
     -- none, created once per map, collision off. The retail stand blueprint holds only trigger
     -- volumes and no mesh, so it adds nothing visible; scoring stays on the server's own stand.
-    -- Retail maps place their stands in the level, so nothing is created there. A stand of the
-    -- server's that reaches the client later replaces the local one.
+    -- Retail maps place their stands in the level, so nothing is created while the client has
+    -- any stand of the map's own; one that reaches the client later replaces the local ones.
     local standAsset='/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C'
     local localStands={byTeam={},checkAt=nil}
     local function each(array,action)
@@ -2280,21 +2280,27 @@ local function flag_marker_policy(env)
         end
         if localStands.checkAt and now<localStands.checkAt then return end
         localStands.checkAt=now+1
-        local server={}
+        -- Any stand of the map's own means its stands reach this client. Retail level stands
+        -- read TeamNum 0 here, as the host writes it on the server only (#511), so
+        -- the team is never used to decide this.
+        local mapStands=false
         for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
             if valid(stand) and same_object(stand:GetWorld(),world)
-                and not same_object(stand,localStands.byTeam[stand.TeamNum]) then
-                server[stand.TeamNum]=true
+                and not same_object(stand,localStands.byTeam[1])
+                and not same_object(stand,localStands.byTeam[2]) then
+                mapStands=true
+                break
             end
         end
         for team in pairs(localStands.byTeam) do
-            if server[team] or not valid(localStands.byTeam[team]) then
+            if mapStands or not valid(localStands.byTeam[team]) then
                 remove_local_stand(team)
-                if server[team] then report('FLAG_STAND_LOCAL_REPLACED|team='..team) end
+                if mapStands then report('FLAG_STAND_LOCAL_REPLACED|team='..team) end
             end
         end
+        if mapStands then return end
         for team,at in pairs(listed_stands(gs)) do
-            if not server[team] and not localStands.byTeam[team] then
+            if not localStands.byTeam[team] then
                 localStands.byTeam[team]=spawn_local_stand(pc,team,at)
                 report(('FLAG_STAND_LOCAL|team=%d|at=%.0f,%.0f,%.0f'):format(team,at.X,at.Y,at.Z))
             end
