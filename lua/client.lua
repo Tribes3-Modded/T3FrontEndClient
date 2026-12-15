@@ -1568,6 +1568,10 @@ local ctfFlagHud=(function()
     local mapMarkerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Flag.UI_Game_Minimap_Flag_C'
     local mapIconClass='WidgetBlueprintGeneratedClass '..directory..'WBP_Game_MinimapFlagIcon.WBP_Game_MinimapFlagIcon_C'
     local mapPlayerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Player.UI_Game_Minimap_Player_C'
+    -- #524: the minimap shows the flag at all times (DMW, Dec 14). Retail hides a carried flag's
+    -- icon and badges the carrier's marker; we keep both. Retail shows nothing on your own arrow
+    -- while you carry; DMW wants the flag there too. This one switch controls that case.
+    local CARRIED_FLAG_ON_OWN_ARROW=true
     local worldIdentity,controllerIdentity
     local retry={}
     local mapWidgets={}
@@ -1911,9 +1915,16 @@ local ctfFlagHud=(function()
                         local icon=marker.WBP_Game_MinimapFlagIcon
                         if class_is(icon,mapIconClass) and same_object(icon.CachedActor,row.flag) then
                             local loose=not valid(row.holder)
-                            if not matches(icon,row) or icon.ShouldUpdateLocation~=loose
-                                or icon:IsVisible()~=loose then
+                            local show=loose or CARRIED_FLAG_ON_OWN_ARROW or not same_object(row.holder,pc.Pawn)
+                            if not matches(icon,row) or (show and (not icon.ShouldUpdateLocation or not icon:IsVisible()))
+                                or (not show and (icon.ShouldUpdateLocation or icon:IsVisible())) then
                                 icon:OnFlagHeldChanged(row.flag,row.info,row.info)
+                            end
+                            if show and not loose then
+                                -- The native update hides a carried flag. Keep it shown and let
+                                -- UpdateFlags move it with the attached flag (d10ab58, Nov 29).
+                                if not icon.ShouldUpdateLocation then icon.ShouldUpdateLocation=true end
+                                if not icon:IsVisible() then icon:SetVisibility(4) end
                             end
                         end
                     end
