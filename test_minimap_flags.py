@@ -261,6 +261,36 @@ assert(icon.visible and away.location==2 and icon.Text.value=='')
 return true
 '''
 
+    def test_both_flags_show_in_every_state_at_once(self):
+        # #34 lost home and dropped flags while carried ones showed (d10ab58); 13ae302 fixed
+        # that but lost the carried flag (#524). Every state must hold together.
+        self.run_lua(r'''
+local own,enemy=f.flag(1),f.flag(2)
+local map=f.map()
+local me,them=f.pawn(),f.pawn()
+f.pc.Pawn=me
+local function update(now) minimapFlagHud(f.pc,f.world,now) end
+local function at(m,v) return math.abs(m.location-v)<1e-8 end
+update(1)
+local ownMarker,enemyMarker=map.Flags:GetChildAt(0),map.Flags:GetChildAt(1)
+local ownIcon,enemyIcon=ownMarker.WBP_Game_MinimapFlagIcon,enemyMarker.WBP_Game_MinimapFlagIcon
+assert(ownIcon.visible and ownMarker.location==1,'home: own flag')
+assert(enemyIcon.visible and enemyMarker.location==2,'home: enemy flag')
+enemy:take(me);enemy.position=330 -- you carry the enemy flag
+own:take(them);own.position=480    -- they carry yours
+update(2)
+assert(enemyIcon.visible and at(enemyMarker,3.3),'carried by you: on your arrow')
+assert(ownIcon.visible and at(ownMarker,4.8),'carried by another player: follows them')
+enemy:drop(610)                    -- you drop it; yours is still carried
+update(3)
+assert(enemyIcon.visible and at(enemyMarker,6.1) and enemyIcon.Text.value=='DROPPED','dropped')
+assert(ownIcon.visible and at(ownMarker,4.8),'carried beside a dropped flag')
+own:reset();enemy:reset()          -- both returned home
+update(4)
+assert(ownIcon.visible and ownMarker.location==1 and enemyIcon.visible and enemyMarker.location==2,'returned')
+return true
+''')
+
     def test_own_carried_flag_follows_your_arrow_with_the_switch_on(self):
         self.run_lua('local OWN_ARROW=true\n' + self.OWN_CARRY)
 
