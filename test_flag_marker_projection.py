@@ -705,8 +705,9 @@ function pc:ProjectWorldLocationToScreen(point,out)
     return front
 end
 local function world_flag(at)
-    local flag={at=at,Mesh={base=at}}
+    local flag={at=at,Mesh={base=at},heldBy={bReturned=true}}
     function flag:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
+    function flag:GetHeldBy() return self.heldBy end
     return flag
 end
 local function placed_widget(class,flag)
@@ -1002,6 +1003,30 @@ hook(widget,target) -- the game skipped its write this time
 assert(near(position(widget).Y,ui(target).Y),'old lift left behind')
 update(widget,target)
 assert(near(position(widget).X,ui(target).X) and near(position(widget).Y,ui(target).Y))
+''', scale=0.75)
+
+    def test_stand_icon_is_lifted_only_while_its_flag_is_home_by_state(self):
+        # #522: a flag carried or dropped next to its stand is not home; the stand icon
+        # stays at ground level. Returned, it is lifted again.
+        self.placement(r'''
+local flag,target=home({X=5000,Y=0,Z=-200})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+local function lifted() update(widget,target);return position(widget).Y<ui(target).Y-1 end
+local function ground() return near(position(widget).X,ui(target).X) and near(position(widget).Y,ui(target).Y) end
+assert(lifted(),'home flag must lift the stand icon')
+flag.heldBy={bReturned=false,Holder={}} -- picked up, still within 1 m of the stand
+flag.at={X=flag.at.X+60,Y=flag.at.Y+60,Z=flag.at.Z}
+assert(not lifted() and ground(),'carried flag next to its stand lifted the icon')
+flag.heldBy={bReturned=false} -- dropped right next to the stand
+assert(not lifted() and ground(),'dropped flag next to its stand lifted the icon')
+flag.at={X=20000,Y=4000,Z=0} -- dropped far away
+assert(not lifted() and ground())
+flag.heldBy={bReturned=true};flag.at={X=5000,Y=0,Z=-200} -- returned
+assert(lifted(),'returned flag must lift the icon again')
+flag.heldBy={} -- unreadable state: keep the last lift rather than drop onto the flag
+local before=position(widget).Y
+update(widget,target)
+assert(near(position(widget).Y,before),'unreadable state dropped the lift')
 ''', scale=0.75)
 
     def test_other_overlays_and_other_players_widgets_are_left_alone(self):

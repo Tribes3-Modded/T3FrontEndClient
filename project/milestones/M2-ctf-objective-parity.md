@@ -30,6 +30,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #511 Retail maps get extra local flag stands (#503 regression)
 - [ ] #516 Dropped flag has no icon while on screen
 - [ ] #517 Map Tool maps: no moving-flag icon and no stand lift
+- [ ] #522 Stand icon lifted while its flag is carried or dropped near the stand
 
 ## Progress log
 
@@ -58,3 +59,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Refs #511, #416, dev/aoakeley. #503 also made local flag stands on retail maps: the client read the level stands' TeamNum as 0 (host-only write) and thought both teams lacked one (Drydock .005 log). Local stands are now made only when the client has no TopFlagStand of the map's own. Unit tests pass; needs a retail CTF check in game (no FLAG_STAND_LOCAL line).
 - 2026-12-14: Refs #516 and #517. Refresh the dropped icon once and supply missing flag widgets only for client-created stands. Native rendering still needs a Dev Starter match.
 - 2026-12-14: Refs #517, PR #521. #520's client-built moving-flag widgets now use the retail binder's fixed 100x30 slot instead of auto-size; the icon panel is anchored to the widget's bottom edge, which an auto-sized (empty) widget moves, so native placement could land off retail's. Unit tests only. #516 cause (what our host drops vs retail) still under investigation.
+- 2026-12-14: Refs #522, #416. The stand icon lift now follows the flag's own state (returned), not 4 m distance, so a flag carried or dropped next to its stand leaves the stand icon at ground level (DMW acceptance list). Unit tests only; not yet seen in game.

@@ -1999,9 +1999,16 @@ local function flag_marker_placement(env)
         if not width or (x>=0 and x<=width and y>=0 and y<=height) then return {X=x,Y=y} end
     end
     -- The stand's flag, while it sits on this stand.
+    -- #522: home is the flag's own state (returned, not held). Distance alone lifted the icon
+    -- over a flag carried or dropped within 4 m of its stand; it stays only as a guard
+    -- against a flag that is not this stand's. nil and a reason when the state is unreadable.
     local function home_flag(widget,target)
         local flag=read(widget,'CachedFlag')
         if not valid(flag) then unavailable('UI_Game_Overlay_FlagBase_C','CachedFlag');return end
+        local info=flag:GetHeldBy()
+        local returned=info and read(info,'bReturned')
+        if type(returned)~='boolean' then return nil,'held_state' end
+        if not returned then return end
         local at=flag:K2_GetActorLocation()
         if (at.X-target.X)^2+(at.Y-target.Y)^2>400^2 then return end
         return flag
@@ -2010,8 +2017,8 @@ local function flag_marker_placement(env)
     -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
     -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
     local function stand_lift(widget,container,target,markerScale)
-        local flag=home_flag(widget,target)
-        if not flag then return nil,'away' end
+        local flag,why=home_flag(widget,target)
+        if not flag then return nil,why or 'away' end
         local top=flag_top(flag)
         if not top then return nil,'flag_bounds' end
         local pc=widget:GetOwningPlayer()
