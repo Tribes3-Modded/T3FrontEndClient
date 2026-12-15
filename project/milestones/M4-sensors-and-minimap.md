@@ -18,6 +18,7 @@ The client radar and minimap show what the host's sensors and power state allow.
 
 - [ ] #34 Minimap flag icons at home, while carried, and after a drop
 - [ ] #52 Duplicate minimap flags and stale player chevron colors during a match
+- [ ] #510 Minimap opens zoomed in 1.5x on Map Tool maps (zoom factor not frame-relative)
 - [ ] #63 Team radar goes offline on the client while a backup sensor still works
 - [ ] #205 Give enemy pings aim tolerance while respecting cover
 - [ ] #307 Use the custom frame on the in-game radar
@@ -42,3 +43,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-09: Refs #46 and backend #288. Apply host minimap visibility during private game launch for players and spectators while preserving authored visibility. Native rendering remains pending.
 - 2026-12-09: Refs #46 and backend #288. Verify zero sensors in older map layouts before hiding the minimap. Keep the per-match flag separate from authored settings and turret recovery. Native rendering remains pending.
 - 2026-12-14: Refs #510. Interpret map zoom as frame multipliers and preserve explicit defaults when limits are omitted. 67 focused tests and 22 shared contracts passed. Beggars Run in-game check pending.
+- 2026-12-14: #510: added a test that retail minimaps keep their native zoom and map scale untouched by map.json zoom (DMW: retail size is right). dev/aoakeley PR into test; radar tests pass.
