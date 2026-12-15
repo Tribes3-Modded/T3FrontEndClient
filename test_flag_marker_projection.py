@@ -736,6 +736,107 @@ assert(#errors==0)
 return true
 """, scale=0.5)
 
+    # #534: retail hides a loose flag's icon near the camera and only shows it again on a held
+    # change or a view change (Drydock probe, Dec 14). The client shows it again once the flag
+    # is on screen and more than 3 m from the camera.
+    FAR = HELD + r"""
+pc.PlayerCameraManager={IsValid=function() return true end,GetCameraLocation=function() return {X=0,Y=0,Z=150} end}
+two.at={X=120,Y=0,Z=150}
+function two:K2_GetActorLocation() return self.at end
+local nativeHeld=widget.OnFlagHeldChanged
+-- The native callback shows the icon; the native near hide is modelled by the test.
+rawset(widget,'OnFlagHeldChanged',function(self,flag,info,old)
+    nativeHeld(self,flag,info,old)
+    rawset(self,'bIsDisplayed',true)
+end)
+rawset(widget,'bIsDisplayed',false)
+rawset(widget,'bIsOffScreen',false)
+local function hide() rawset(widget,'bIsDisplayed',false) end
+-- Throw: the drop release shows the icon once, then the native near hide collapses it.
+attach(two,nil)
+two.heldBy={bReturned=false}
+tick(3)
+local released=widget.heldCalls
+assert(released==native+1 and widget.bIsDisplayed==true,'drop release did not show the icon')
+hide()
+"""
+
+    def test_loose_flag_near_the_camera_stays_hidden(self):
+        self.run_lua(self.FAR + r"""
+tick(4);tick(5)
+assert(widget.heldCalls==released and widget.bIsDisplayed==false,'near hide overridden')
+two.at={X=290,Y=0,Z=150}
+tick(6)
+assert(widget.heldCalls==released,'woke inside the 3 m margin')
+assert(#errors==0)
+return true
+""")
+
+    def test_loose_flag_far_on_screen_and_hidden_is_shown_again(self):
+        self.run_lua(self.FAR + r"""
+two.at={X=2500,Y=0,Z=150}
+tick(4)
+assert(widget.heldCalls==released+1 and widget.bIsDisplayed==true,'far loose flag stayed hidden')
+assert(widget.CachedHolderInfo.bReturned==false and widget.CachedHolderInfo.Holder==nil)
+tick(5);tick(6)
+assert(widget.heldCalls==released+1,'shown icon woken again')
+-- Off screen the native icon handles itself.
+hide();rawset(widget,'bIsOffScreen',true)
+tick(7)
+assert(widget.heldCalls==released+1,'woke an off-screen icon')
+assert(#errors==0)
+return true
+""")
+
+    def test_far_wake_that_does_not_take_is_retried_at_most_once_a_second(self):
+        self.run_lua(self.FAR + r"""
+rawset(widget,'OnFlagHeldChanged',function(self,flag,info,old) nativeHeld(self,flag,info,old) end)
+two.at={X=2500,Y=0,Z=150}
+tick(4);tick(4.5);tick(4.9)
+assert(widget.heldCalls==released+1,'woke more than once in a second')
+tick(5)
+assert(widget.heldCalls==released+2)
+assert(#errors==0)
+return true
+""")
+
+    def test_carried_and_home_flags_are_not_woken_by_distance(self):
+        self.run_lua(self.FAR + r"""
+-- Carried by another player, far away, icon hidden by the native carried rule.
+two.heldBy={bReturned=false,Holder=enemy}
+attach(two,enemy)
+widget:OnFlagHeldChanged(two,two.heldBy)
+hide()
+two.at={X=2500,Y=0,Z=150}
+local carried=widget.heldCalls
+tick(4);tick(6)
+assert(widget.heldCalls==carried and widget.bIsDisplayed==false,'carried flag woken by distance')
+-- Returned home: the existing held-state sync is unchanged, distance adds nothing.
+two.heldBy={bReturned=true}
+attach(two,nil)
+widget:OnFlagHeldChanged(two,two.heldBy)
+hide()
+local home=widget.heldCalls
+tick(8);tick(10)
+assert(widget.heldCalls==home,'home flag woken by distance')
+assert(#errors==0)
+return true
+""")
+
+    def test_far_wake_without_a_camera_or_display_state_does_nothing(self):
+        self.run_lua(self.FAR + r"""
+two.at={X=2500,Y=0,Z=150}
+rawset(widget,'bIsDisplayed',nil)
+tick(4)
+assert(widget.heldCalls==released,'woke without the native display state')
+rawset(widget,'bIsDisplayed',false)
+pc.PlayerCameraManager=nil
+tick(6)
+assert(widget.heldCalls==released,'woke without a camera')
+assert(#errors==0)
+return true
+""")
+
     def test_dead_carrier_drop_refreshes_the_moving_flag_icon(self):
         self.run_lua(self.HELD + r"""
 function enemy:IsAlive() return false end -- the carrier died; holder data is stale
