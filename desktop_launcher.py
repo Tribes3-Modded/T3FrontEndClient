@@ -33,7 +33,7 @@ from community_transport import (
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
     decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
-from community_maps import BY_ID, LEGACY_MAPS, options, read_options
+from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
@@ -46,7 +46,16 @@ except ImportError:  # an install from before map credits: maps list and launch 
 LAST_LOBBY_RULES = 'last-lobby-rules.json'
 LAST_LOBBY_ACCESS = 'last-lobby-access.json'
 DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
-DEFAULT_TDM_LIMITS = {'scoreLimit': 25, 'matchMinutes': 10}
+# Mirror match_roster.MATCH_MODE_RULES. Arena times rounds separately
+# from the whole-match clock and does not use a kill limit.
+MODE_LIMITS = {
+    CAPTURE_THE_FLAG: DEFAULT_MATCH_LIMITS,
+    TEAM_DEATHMATCH: {'scoreLimit': 25, 'matchMinutes': 10},
+    TA_ARENA: {'scoreLimit': None, 'matchMinutes': 60},
+}
+# Local preferences only. Exported presets and the wire keep matchLimits.
+# Older untagged values have no mode information. Retain them for CTF.
+LIMIT_KEYS = {CAPTURE_THE_FLAG: 'matchLimits', TEAM_DEATHMATCH: 'tdmLimits', TA_ARENA: 'arenaLimits'}
 
 
 def read_lobby_preferences(path):
@@ -79,7 +88,7 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
         settings = DEFAULT_LOBBY_RULES if defaults else {**DEFAULT_LOBBY_RULES, **room.get('rules', {})}
         preset['rules'] = {key: settings[key] for key in sorted(rules)}
     if caps.get('matchLimitsEnabled') is True:
-        limits = DEFAULT_TDM_LIMITS if tdm else DEFAULT_MATCH_LIMITS
+        limits = MODE_LIMITS.get(room.get('matchMode'), DEFAULT_MATCH_LIMITS)
         preset['matchLimits'] = limits if defaults else room.get('matchLimits', limits)
     if caps.get('teamBalanceLimitEnabled') is True and type(room.get('teamBalanceLimit')) is int:
         preset['teamBalanceLimit'] = 1 if defaults else room['teamBalanceLimit']
@@ -3375,12 +3384,20 @@ class Desktop:
         saved_rules = saved.get('rules')
         if rules:
             saved['rules'] = {**(saved_rules if isinstance(saved_rules, dict) else {}), **rules}
+        if 'matchLimits' in applied:
+            key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
+            limits = applied.pop('matchLimits')
+            if key:
+                saved[key] = limits
         saved.update(applied, version=1)
         self.write_lobby_preferences(self.lobby_rules_path, saved)
 
     def restore_lobby_mutators(self, room):
         supported = lobby_rule_snapshot(room, self.caps)
-        preset = filter_lobby_rules(read_lobby_preferences(self.lobby_rules_path), supported)
+        saved = read_lobby_preferences(self.lobby_rules_path)
+        key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
+        saved['matchLimits'] = saved.get(key)
+        preset = filter_lobby_rules(saved, supported)
         self.apply_lobby_preferences(room, preset, read_lobby_preferences(self.lobby_access_path))
 
     def reset_lobby_mutators(self):
@@ -3434,7 +3451,11 @@ class Desktop:
 
         def applied(current):
             if reset:
-                self.write_lobby_preferences(self.lobby_rules_path, None)
+                saved = read_lobby_preferences(self.lobby_rules_path)
+                mode = room.get('matchMode', CAPTURE_THE_FLAG)
+                other = {key: saved[key] for code, key in LIMIT_KEYS.items()
+                         if code != mode and key in saved and saved.get('version') == 1}
+                self.write_lobby_preferences(self.lobby_rules_path, {'version': 1, **other} if other else None)
                 self.write_lobby_preferences(self.lobby_access_path, None)
                 self.lock_lobby.set(False)
             self.render(current)
@@ -3470,6 +3491,10 @@ class Desktop:
                     preset = decode_match_rule_preset(stream.read(MAX_RULE_PRESET_BYTES + 1))
             except (OSError, ValueError) as exc:
                 self.show_rule_set_status(f'Could not load rule set. {exc}')
+                return
+            if (self.room.get('matchMode') == TA_ARENA
+                    and preset.get('matchLimits', {}).get('scoreLimit') is not None):
+                self.show_rule_set_status('Arena uses rounds. Choose a rule set without a score limit.')
                 return
             if 'teamBalanceLimit' in preset and self.caps.get('teamBalanceLimitEnabled') is not True:
                 self.show_rule_set_status('This server does not support team balance limits.')
@@ -3579,16 +3604,18 @@ class Desktop:
             self.limits_row.grid()
         unit = MODE_SCORE_UNITS.get(room.get('matchMode'), 'caps')
         self.score_limit_label.configure(text=f'Score limit ({unit})')
-        limits = room.get('matchLimits', DEFAULT_MATCH_LIMITS)
+        limits = room.get('matchLimits', MODE_LIMITS.get(room.get('matchMode'), DEFAULT_MATCH_LIMITS))
         score, minutes = limits['scoreLimit'], limits['matchMinutes']
         score_label = 'Unlimited' if score == 0 else str(score) if score is not None else 'Map default'
         self.score_limit.set(score_label)
         self.match_minutes.set(str(minutes) if minutes is not None else 'Map default')
-        for control in (self.score_limit, self.match_minutes):
-            control.configure(state='readonly' if editable else 'disabled')
+        self.score_limit.configure(state='readonly' if editable and room.get('matchMode') != TA_ARENA else 'disabled')
+        self.match_minutes.configure(state='readonly' if editable else 'disabled')
 
     def change_match_limits(self, _event=None):
         score, minutes = self.score_limit.get(), self.match_minutes.get()
+        if self.room and self.room.get('matchMode') == TA_ARENA:
+            score = 'Map default'
         self.call_action('rules', matchLimits={
             'scoreLimit': None if score == 'Map default' else 0 if score == 'Unlimited' else int(score),
             'matchMinutes': None if minutes == 'Map default' else int(minutes),
