@@ -4791,8 +4791,7 @@ end)()
 -- sent in our matches: the host flew discs with the category default (100% forward) while the
 -- client predicted 0% (kit probe, Dec 15). Send the saved values once per pawn, on a team change
 -- and whenever they change. Repeating the same values is harmless if the game also sends them.
--- Each send is logged with the category number and the server clock, so the host's RECEIVED
--- lines can be told apart from sends the game makes itself (#740 follow-up).
+-- Sends are not logged here: the send/receive log is a TEST-ONLY probe kept off test (#740).
 local inheritanceSetting=(function()
  local rpcPath='/Script/Valhalla.ValPlayerController:ServerSetProjectileInheritanceSetting'
  local enumPaths={'/Script/Valhalla.EProjectileVelocityInheritanceCategory','/Script/Topaz.EProjectileVelocityInheritanceCategory'}
@@ -4801,7 +4800,6 @@ local inheritanceSetting=(function()
   {'ForwardInheritance',{FloatProperty=true,DoubleProperty=true}},
   {'LateralInheritance',{FloatProperty=true,DoubleProperty=true}}}
  local enumValues,failed,sentPawn,sentTeam,sentValues
- local sends=0
  local function text(parameter)
   local remote,value=pcall(function() return parameter:get() end)
   if not remote then value=parameter end
@@ -4835,11 +4833,6 @@ local inheritanceSetting=(function()
    assert(type(values[category])=='number','inheritance_category_missing='..category)
   end
   enumValues=values
-  local listed={}
-  for label,value in pairs(values) do listed[#listed+1]={value,label} end
-  table.sort(listed,function(a,b) return a[1]<b[1] end)
-  for i,row in ipairs(listed) do listed[i]=row[2]..'='..tostring(row[1]) end
-  report('PROJECTILE_INHERITANCE_CATEGORIES|'..table.concat(listed,'|'))
  end
  -- The saved percentages exactly as the game's menu stores them. A category the player never
  -- changed has no forward key: the game keeps its own default there, so it is not sent.
@@ -4861,11 +4854,7 @@ local inheritanceSetting=(function()
   end
   return values
  end
- local function clock(gs)
-  local ok,now=pcall(function() return gs:GetServerWorldTimeSeconds() end)
-  return ok and type(now)=='number' and ('%.3f'):format(now) or 'na'
- end
- return function(pc,gs)
+ return function(pc)
   if failed or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
   local pawn=pc.Pawn
   if not valid(pawn) then return end
@@ -4884,15 +4873,9 @@ local inheritanceSetting=(function()
      changed[#changed+1]=category
     end
    end
-   local reason=newPawn and 'pawn' or newTeam and 'team' or 'change'
    for _,category in ipairs(changed) do
     local value=values[category]
     pc:ServerSetProjectileInheritanceSetting(enumValues[category],value[1],value[2])
-    if sends<64 then
-     sends=sends+1
-     report(('PROJECTILE_INHERITANCE_SETTING_SENT|category=%s|cat=%d|forward=%s|lateral=%s|reason=%s|team=%s|st=%s'):format(
-      category,enumValues[category],tostring(value[1]),tostring(value[2]),reason,tostring(team),clock(gs)))
-    end
    end
    sentPawn,sentTeam,sentValues=pawn:GetAddress(),team,values
   end)
@@ -6019,7 +6002,7 @@ local function client_tick(sys)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
     end
     ensure_flag_release_handoff(gs)
-    inheritanceSetting(pc,gs)
+    inheritanceSetting(pc)
     if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
     if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
