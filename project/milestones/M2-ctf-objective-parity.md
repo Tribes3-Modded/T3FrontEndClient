@@ -28,6 +28,8 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #491 Flag marker size does not apply during a match, and the home icon can drop onto the flag
 - [ ] #416 Flag indicators missing on Arx Novena and detached on Drydock
 - [ ] #511 Retail maps get extra local flag stands (#503 regression)
+- [ ] #516 Dropped flag has no icon while on screen
+- [ ] #517 Map Tool maps: no moving-flag icon and no stand lift
 
 ## Progress log
 
@@ -55,3 +57,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Flag icons on Map Tool maps (#416, dev/aoakeley): the host's runtime-spawned flag stands never reach clients, so the retail binders built no icons (local probe Dec 14). The client now creates one local, non-colliding BP_FlagStand per team listed in the replicated r_FlagStandData, once per map, replaced if a server stand arrives. Unit tests only; icons not yet seen in a native match.
 - 2026-12-14: Refs #511, #416, dev/aoakeley. #503 also made local flag stands on retail maps: the client read the level stands' TeamNum as 0 (host-only write) and thought both teams lacked one (Drydock .005 log). Local stands are now made only when the client has no TopFlagStand of the map's own. Unit tests pass; needs a retail CTF check in game (no FLAG_STAND_LOCAL line).
 - 2026-12-14: Refs #516 and #517. Refresh the dropped icon once and supply missing flag widgets only for client-created stands. Native rendering still needs a Dev Starter match.
+- 2026-12-14: Refs #517, PR #521. #520's client-built moving-flag widgets now use the retail binder's fixed 100x30 slot instead of auto-size; the icon panel is anchored to the widget's bottom edge, which an auto-sized (empty) widget moves, so native placement could land off retail's. Unit tests only. #516 cause (what our host drops vs retail) still under investigation.
