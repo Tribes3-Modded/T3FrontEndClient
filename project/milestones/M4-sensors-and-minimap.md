@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-09
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -41,3 +41,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-08: Refs Tribes3-Modded/Tribes3MapTool#57. Recover the stock turret minimap icons for author-named converted maps using verified equipment counts and the existing native team, world, projection and duplicate checks.
 - 2026-12-09: Refs #46 and backend #288. Apply host minimap visibility during private game launch for players and spectators while preserving authored visibility. Native rendering remains pending.
 - 2026-12-09: Refs #46 and backend #288. Verify zero sensors in older map layouts before hiding the minimap. Keep the per-match flag separate from authored settings and turret recovery. Native rendering remains pending.
+- 2026-12-14: Refs #510. Interpret map zoom as frame multipliers and preserve explicit defaults when limits are omitted. 67 focused tests and 22 shared contracts passed. Beggars Run in-game check pending.

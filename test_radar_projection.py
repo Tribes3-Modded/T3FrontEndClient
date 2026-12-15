@@ -314,8 +314,8 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertEqual(f.component.OrthoWidth, 60000)
         world_to_canvas = 1024 / 60000
         self.assertAlmostEqual(f.widget.MapScale, world_to_canvas)
-        self.assertAlmostEqual(f.widget.CachedZoom, 1.7)
-        self.assertAlmostEqual(f.widget.DefaultMinZoom, 1.25)
+        self.assertAlmostEqual(f.widget.CachedZoom, 1.4)
+        self.assertAlmostEqual(f.widget.DefaultMinZoom, 0.5)
         self.assertAlmostEqual(f.widget.DefaultMaxZoom, 2)
         self.assertAlmostEqual(f.widget.CachedMapRotationAngle, 35)
         self.assertEqual((f.frame.size.X, f.frame.size.Y), (420, 260))
@@ -329,6 +329,38 @@ class RadarProjectionTest(unittest.TestCase):
         f.widget.TargetZoom = 1.8
         self.assertTrue(f.tick())
         self.assertAlmostEqual(f.widget.TargetZoom, 1.8)
+
+    def test_map_zoom_is_relative_to_the_authored_frame(self):
+        for native in (0.75, 1, 1.5):
+            with self.subTest(native=native):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{extent={90000,90000},zoom={min=.5,default=1,max=3}}"
+                ))
+                f.widget.DefaultZoom = native
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.MapScale * f.widget.CachedZoom, 1024 / 90000)
+                self.assertAlmostEqual(f.widget.DefaultMinZoom * native, 0.5)
+                self.assertAlmostEqual(f.widget.DefaultMaxZoom * native, 3)
+                # The reported bases sit at 18% and 83% of the frame.
+                for fraction in (0.18, 0.83):
+                    offset = (fraction - 0.5) * 90000
+                    self.assertAlmostEqual(0.5 + offset * f.widget.MapScale * f.widget.CachedZoom / 1024,
+                                           fraction)
+                f.widget.TargetZoom = 4 / native
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.TargetZoom * native, 3)
+
+    def test_omitted_zoom_limits_allow_the_authored_default(self):
+        for default in (0.5, 1, 6):
+            with self.subTest(default=default):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{extent={90000,90000},zoom={default=%s}}" % default
+                ))
+                f.widget.DefaultZoom = 1.5
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.TargetZoom * 1.5, default)
+                self.assertLessEqual(f.widget.DefaultMinZoom, f.widget.TargetZoom)
+                self.assertGreaterEqual(f.widget.DefaultMaxZoom, f.widget.TargetZoom)
 
     def test_png_import_failure_uses_the_aligned_live_capture(self):
         f = self.fixture(*MAPS[-1], minimap=(

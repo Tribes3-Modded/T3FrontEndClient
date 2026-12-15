@@ -3664,13 +3664,17 @@ return function(env)
   end
   if minimap.zoom then
    local zoom=minimap.zoom
-   local function to_native(factor) return (1+factor/2)/widget.DefaultZoom end
+   -- MapScale already includes DefaultZoom. A factor of one must show
+   -- exactly the authored frame, including on widgets with non-unit zoom.
+   local function to_native(factor) return factor/widget.DefaultZoom end
    local low=zoom.min and to_native(zoom.min) or widget.DefaultMinZoom
    local high=zoom.max and to_native(zoom.max) or widget.DefaultMaxZoom
-   if not zoom.min then low=math.min(low,high) end
-   if not zoom.max then high=math.max(high,low) end
+   -- An omitted limit must not clamp an explicit map default.
+   local initial=zoom.default and to_native(zoom.default)
+   if not zoom.min then low=math.min(low,initial or high) end
+   if not zoom.max then high=math.max(high,initial or low) end
    widget.DefaultMinZoom,widget.DefaultMaxZoom=low,high
-   local wanted=initialize and zoom.default and to_native(zoom.default) or widget.TargetZoom
+   local wanted=initialize and initial or widget.TargetZoom
    local target=math.max(low,math.min(high,wanted))
    if initialize or target~=widget.TargetZoom then
     widget.CachedZoom,widget.TargetZoom=target,target
