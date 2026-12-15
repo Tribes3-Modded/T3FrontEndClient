@@ -2184,6 +2184,24 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(page.mode.get(), 'Fullscreen')
             self.assertIsNone(page.trial)
 
+    def test_fullscreen_import_is_deferred_and_cancellable(self):
+        import player_profile as profiles
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp, patch.object(profiles, 'user_profile_root', return_value=Path(temp)), \
+                patch.object(profiles, 'import_retail_settings') as importer:
+            app.embedded = SimpleNamespace(request=Path(temp)/'panel-page.txt')
+            app.game_status = 'running'
+            app.show_settings()
+            panel = app.settings_window._phoenix_game_settings
+            button = next(b for b in panel.winfo_children() if isinstance(b, tk.Button)
+                          and b['text'] == 'Import on next launch')
+            button.invoke()
+            self.assertTrue(profiles.retail_import_queued())
+            self.assertEqual(button['text'], 'Cancel queued import')
+            button.invoke()
+            self.assertFalse(profiles.retail_import_queued())
+            importer.assert_not_called()
+
     def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
         app = self.new_mutator_starter(MutatorLobby())
         with TemporaryDirectory() as temp:
