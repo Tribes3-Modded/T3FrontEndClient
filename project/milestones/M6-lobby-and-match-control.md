@@ -214,3 +214,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: Refs #507. Choose Air Arena, Rollercoaster Oasis or Bridge in fullscreen Phoenix Settings. Resolve the saved scene on startup with verified catalog assets and default fallback.
 - 2026-12-14: Refs #507. Exercise a denied scene file replacement and verify the saved choice and temporary file cleanup.
 - 2026-12-14: Refs #49. Expose accuracy info and crosshair shadow opacity in fullscreen Interface settings. Verify typed profile edits, rollback and expanded reply length. Native restart pending.
+- 2026-12-14: Refs #46 item 16. Restore correct Arena limits and keep remembered limits separate by mode. Legacy limits retained for CTF. 89 Starter tests, 85 host tests and 22 contracts passed. Native game check pending.

@@ -2332,6 +2332,60 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(bar.winfo_manager())
         self.assertEqual(app.roster_empty['red'].winfo_manager(), 'place')
 
+    def test_arena_limits_reset_and_restore_by_mode(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby()
+        app = self.new_mutator_starter(lobby)
+        ctf = {'scoreLimit': 5, 'matchMinutes': 12}
+        tdm = {'scoreLimit': 40, 'matchMinutes': 15}
+        arena = {'scoreLimit': None, 'matchMinutes': 60}
+        saved = {'version': 1, 'matchLimits': ctf, 'weather': False}
+        app.lobby_rules_path.write_text(json.dumps(saved), encoding='utf-8')
+        original = lobby.create
+
+        def create(*args, **kwargs):
+            room = original(*args, **kwargs)
+            room.update(matchMode='ta_arena', matchLimits=arena.copy())
+            return room
+
+        lobby.create = create
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertEqual(lobby_rule_snapshot(app.room, app.caps, defaults=True)['matchLimits'], arena)
+        self.assertFalse(app.room['weather'])
+        self.assertEqual(app.room['matchLimits'], arena)
+        self.assertTrue(app.score_limit.instate(['disabled']))
+        self.assertTrue(app.match_minutes.instate(['readonly']))
+        app.match_minutes.set('30')
+        app.change_match_limits()
+        shorter = {'scoreLimit': None, 'matchMinutes': 30}
+        self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == shorter)
+        deathmatch = dict(app.room, matchMode='tdm', matchLimits=tdm)
+        app.remember_lobby_edit(deathmatch, 'rules', {'matchLimits': tdm})
+        with patch.object(app, 'apply_lobby_preferences') as apply:
+            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', shorter)]:
+                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
+                self.assertEqual(apply.call_args.args[1]['matchLimits'], limits)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'limits.json'
+            with patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)), \
+                    patch.object(app, 'call_action') as action:
+                path.write_text(json.dumps({'version': 1, 'matchLimits': tdm}), encoding='utf-8')
+                app.load_rule_preset()
+                action.assert_not_called()
+                self.assertIn('Arena uses rounds', app.mutator_feedback.get())
+                path.write_text(json.dumps({'version': 1, 'matchLimits': arena}), encoding='utf-8')
+                app.load_rule_preset()
+                action.assert_called_once_with('rules', preset={'version': 1, 'matchLimits': arena})
+        app.reset_lobby_mutators()
+        self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == arena)
+        self.assertIsNone(app.room['weather'])
+        with patch.object(app, 'apply_lobby_preferences') as apply:
+            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
+                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
+                self.assertEqual(apply.call_args.args[1].get('matchLimits'), limits)
+
     def test_fullscreen_remembers_applies_and_resets_mutators_after_restart(self):
         lobby = MutatorLobby()
         first = self.new_mutator_starter(lobby)
