@@ -324,17 +324,21 @@ libraries['/Script/UMG.Default__WidgetBlueprintLibrary']={Create=function(_,cont
     return f.marker(name,false)
 end}
 local items=overlay.Flags.items
+local sized={}
 function overlay.Flags:AddChildToCanvas(widget)
     table.insert(items,widget)
     rawset(widget,'RemoveFromParent',function(self)
         for i,w in ipairs(items) do if w==self then table.remove(items,i);break end end
     end)
-    return {SetAutoSize=function(_,enabled) assert(enabled) end}
+    -- #517: the retail binder's fixed 100x30 slot, never auto-sized.
+    return {SetSize=function(_,size) sized[#sized+1]=size end,
+        SetAutoSize=function() error('auto-sized slot moves the icon off the retail anchor') end}
 end
 function overlay:BindFlagObjectives() self.binds=self.binds+1 end
 tick(1)
 assert(#errors==0,errors[1])
 assert(overlay.binds==1 and #items==2 and created==2)
+assert(#sized==2 and sized[1].X==100 and sized[1].Y==30 and sized[2].X==100 and sized[2].Y==30)
 assert(items[1].CachedActor==a and items[2].CachedActor==b)
 assert(items[1].heldCalls==1 and items[2].heldCalls==1)
 for _,w in ipairs(overlay.FlagStands.items) do

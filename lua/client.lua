@@ -2441,7 +2441,10 @@ local function flag_marker_policy(env)
                 local slot=panel:AddChildToCanvas(w)
                 if valid(slot) then
                     fallback[team]=w
-                    slot:SetAutoSize(true)
+                    -- The retail binder's slot: 100x30, not auto-sized (probe, Dec 13). The icon
+                    -- panel is anchored to the widget's bottom edge, which an auto-sized (empty)
+                    -- widget moves, so the native placement would not land as on retail (#517).
+                    slot:SetSize({X=100,Y=30})
                 end
             end
         end
