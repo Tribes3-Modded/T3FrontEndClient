@@ -32,6 +32,10 @@ f.scores={[1]=25,[2]=25}
 f.players={}
 local function list(items) return {ForEach=function(self,fn) for i,item in ipairs(items()) do fn(i,{get=function() return item end}) end end} end
 f.gs={GetServerWorldTimeSeconds=function() return f.now end}
+-- The host's gameplay phase: its tag and end time (PhaseTimeRemaining is a server time stamp).
+function f.phase(tag,ends)
+    f.gs.r_GameplayPhaseInfo={Phase={TagName={ToString=function() return tag end}},PhaseTimeRemaining=ends}
+end
 f.gs.r_CurrentTeamScores=list(function()
     return {{TeamNum=1,Score=f.scores[1]},{TeamNum=2,Score=f.scores[2]}}
 end)
@@ -190,7 +194,62 @@ class RoundsGoalHudTest(unittest.TestCase):
         f.refresh()
         self.assertEqual((clock()[1], bar.timer.opacity), (1, 1))
 
-    def test_joining_a_live_round_keeps_the_native_clock_until_the_next_round(self):
+    def test_round_one_first_seen_live_runs_the_hosts_round_clock(self):
+        # #741: round 1 goes live on the host tick its countdown starts, so the client never sees it before "Fight!".
+        # The host's round phase (round_phases.lua) ends 600 s after "Fight!"; the clock counts that down.
+        f = self.fixture()
+        bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
+        clock = lambda: (f.overlay(28).value, f.overlay(28).visibility)
+        f.phase('GamePhase.GameplayStartPhase', 100 + 600)
+        f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1, live=True)
+        f.refresh()
+        self.assertEqual((clock(), bar.timer.opacity, bar.urgent.opacity), (('10:00', 3), 0, 0))
+        f.now = 100 + 13.2  # DeadManWalking's 59:47 moment on GameServer01
+        f.refresh()
+        self.assertEqual(clock()[0], '9:47')
+        f.now = 100 + 600.5
+        f.refresh()
+        self.assertEqual(clock()[0], '0:00')
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 1)  # round over: the clock stops
+        f.now = 100 + 610
+        f.refresh()
+        self.assertEqual(clock()[0], '0:00')
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2)  # round 2's countdown shows the full round
+        f.refresh()
+        self.assertEqual(clock()[0], '10:00')
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2, live=True)  # Fight!: the host sets round 2's phase
+        f.phase('GamePhase.GameplayStartPhase', 100 + 630 + 600)
+        f.now = 100 + 630 + 61.5
+        f.refresh()
+        self.assertEqual(clock()[0], '8:59')
+
+    def test_joining_a_live_round_shows_the_time_left_in_it(self):
+        f = self.fixture()
+        bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
+        f.phase('GamePhase.GameplayStartPhase', 100 + 250.2)
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2, live=True)
+        f.refresh()
+        self.assertEqual((f.overlay(28).value, bar.timer.opacity), ('4:11', 0))
+
+    def test_a_match_long_phase_is_not_a_round_clock(self):
+        # A host without round phases keeps the whole match's 60:00 phase: the clock counts from the live flag.
+        f = self.fixture()
+        f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
+        f.phase('GamePhase.GameplayStartPhase', 100 + 3590)
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2)
+        f.refresh()
+        f.gs.r_ScoreToWin = rounds_goal(2, (1, 0), 2, live=True)
+        f.refresh()
+        self.assertEqual(f.overlay(28).value, '10:00')
+        f.now = 100 + 61.5
+        f.refresh()
+        self.assertEqual(f.overlay(28).value, '8:59')
+        f.phase('GamePhase.GameplayEndedPhase', 100 + 70)  # another phase is never read as the round
+        f.now = 100 + 62
+        f.refresh()
+        self.assertEqual(f.overlay(28).value, '8:58')
+
+    def test_a_host_without_round_phases_keeps_the_native_clock_for_a_missed_round_start(self):
         f = self.fixture()
         bar = f.addBar(f.world, '/Engine/Transient.Visor.WidgetTree_1.WBP_Game_ScoreBar_TDM_C_5')
         f.gs.r_ScoreToWin = rounds_goal(2, (0, 0), 1, live=True)
