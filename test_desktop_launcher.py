@@ -1645,7 +1645,9 @@ class DesktopTest(unittest.TestCase):
                     self.assertEqual(read_scene(Path(folder)), 'default')
                     self.assertFalse(list(Path(folder).glob('*.tmp')))
         finally:
-            root.destroy()
+            app.close()
+            app.close_worker.join(timeout=2)
+            self.assertFalse(app.close_worker.is_alive())
 
     def test_fullscreen_settings_import_map_zip_updates_map_status(self):
         root = tk.Tk()
