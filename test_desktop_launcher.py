@@ -12,7 +12,8 @@ import tkinter.font as tkfont
 import unittest
 from unittest.mock import Mock, patch
 
-from desktop_launcher import Desktop, LOBBY_LOCK_RULES_ENABLED
+from desktop_launcher import (Desktop, GAME_DEFAULT_READOUT, LOBBY_LOCK_RULES_ENABLED,
+                              UNSAVED_PROJECTILE_STATUS)
 from community_transport import CommunityConnectionError, CommunityError, RESULT_STATS
 from community_maps import options
 
@@ -1776,6 +1777,12 @@ class DesktopTest(unittest.TestCase):
             forward, lateral = (widget for widget in children if isinstance(widget, tk.Scale))
             readouts = [label for header in children if isinstance(header, tk.Frame)
                         for label in header.winfo_children() if label.cget('textvariable')]
+            status = next(widget for widget in children if isinstance(widget, tk.Label)
+                          and widget.cget('textvariable') and widget.cget('wraplength'))
+
+            def status_text():
+                root.update()
+                return status.cget('text')
 
             self.assertEqual(select.get(), 'Assault Rifle')
             self.assertEqual((forward.get(), lateral.get()), (37, 84))
@@ -1783,11 +1790,18 @@ class DesktopTest(unittest.TestCase):
                 self.assertEqual((slider.cget('from'), slider.cget('to'), slider.cget('resolution')),
                                  (0.0, 100.0, 1.0))
 
+            self.assertEqual(status_text(), '')
             forward.set(0)
             lateral.set(100)
             self.assertEqual([label.cget('text') for label in readouts], ['0%', '100%'])
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
             self.assertEqual(load_projectile_settings()['assaultrifle'], [37, 84])
             save.invoke()
+            self.assertEqual(status_text(), 'Saved Assault Rifle.')
+            lateral.set(99)
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
+            lateral.set(100)
+            self.assertEqual(status_text(), '')
 
             select.set('Bolt Launcher')
             select.event_generate('<<ComboboxSelected>>')
@@ -1795,9 +1809,25 @@ class DesktopTest(unittest.TestCase):
             defaults.invoke()
             self.assertEqual([slider.cget('state') for slider in (forward, lateral)],
                              ['disabled', 'disabled'])
-            self.assertEqual([label.cget('text') for label in readouts], ['', ''])
+            # Parked sliders must never read as a saved 0% (#541).
+            self.assertEqual([label.cget('text') for label in readouts],
+                             [GAME_DEFAULT_READOUT, GAME_DEFAULT_READOUT])
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
             save.invoke()
             self.assertEqual(load_projectile_settings(), {'assaultrifle': [0, 100]})
+
+            # A weapon that was never saved shows the game default, not 0%, until it is saved.
+            select.set('Bolt Launcher')
+            select.event_generate('<<ComboboxSelected>>')
+            self.assertEqual([label.cget('text') for label in readouts],
+                             [GAME_DEFAULT_READOUT, GAME_DEFAULT_READOUT])
+            self.assertEqual(status_text(), '')
+            defaults.invoke()
+            self.assertEqual([label.cget('text') for label in readouts], ['0%', '0%'])
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
+            save.invoke()
+            self.assertEqual(load_projectile_settings()['boltlauncher'], [0, 0])
+            self.assertEqual(status_text(), 'Saved Bolt Launcher.')
 
     def test_match_rules_controls_respect_map_and_leader(self):
         root = tk.Tk()
