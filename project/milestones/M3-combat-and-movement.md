@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-15
 - Target: not set
 - Repos: client, backend
 
@@ -22,6 +22,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 
 - [ ] #216 Detect and equip the private Holiday Showdown champions skin pack
 - [ ] #541 Inheritance dialog shows game defaults as 0/0 and hides unsaved changes
+- [ ] #551 Game resends default projectile inheritance around team assignment (follows Tribes3-Modded/T3BackEndServer#740)
 
 ## Progress log
 
@@ -42,3 +43,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-10: Closed #41 after verifying on Starter test c5eb554 and backend test bb97182 that all 27 projectile families accept both inheritance axes. The official retail guide identifies Shotgun and Shock Lance as hitscan. Grenade Launcher firing behavior stays under backend #391.
 - 2026-12-14: Client #541: Starter inheritance dialog now labels greyed sliders 'Game default (not set)' and marks unsaved changes (dev/aoakeley). Dialog test covers it; not checked in the running Starter.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#740 on dev/aoakeley: send the game's own per-category projectile inheritance to the host (ServerSetProjectileInheritanceSetting) once per pawn and on change. Fixture tests only; GS01 check pending.
+- 2026-12-15: #551 on dev/aoakeley: inheritance SENT lines carry cat=N, team and server clock, the category list is logged once, and a team change resends the saved set. Fixture tests only; GS01 check pending.
