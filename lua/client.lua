@@ -2456,7 +2456,20 @@ local function flag_marker_policy(env)
     -- icon (away) from it. Local stands are not in that registry, so pass the same
     -- corrected state through the stand's own handler: once when it is spawned, then on
     -- every change. Without it a home flag showed the away icon (Arx Novena, Dec 15).
-    local function sync_local_stands(teams)
+    -- #545: the game can create or replace a stand's widget after that call (it ran before
+    -- the pawn and HUD were ready on GS01), and the new widget keeps the away default. So
+    -- each widget bound to a local stand gets the current state once, whenever it appears.
+    local resyncReported={}
+    local function bound_widget(panel,stand)
+        if not valid(panel) then return end
+        for i=0,panel:GetChildrenCount()-1 do
+            local w=panel:GetChildAt(i)
+            if is_widget(w,standClass) and same_object(w.CachedTopFlagStandActor,stand) then
+                return w:GetAddress()
+            end
+        end
+    end
+    local function sync_local_stands(panel,teams)
         local prior=standSeen
         standSeen={}
         if not teams then return end
@@ -2467,6 +2480,7 @@ local function flag_marker_policy(env)
                 local seen=prior[key]
                 if not seen or not same_object(seen.flag,flag) then seen={flag=flag} end
                 standSeen[key]=seen
+                local widget=bound_widget(panel,stand)
                 local info=flag:GetHeldBy()
                 if type(info.bReturned)=='boolean' then
                     local holder,attachment=env.flag_holder(flag,info,seen.attachment)
@@ -2476,9 +2490,15 @@ local function flag_marker_policy(env)
                     elseif valid(holder) then state={bReturned=false,Holder=holder}
                     else state={bReturned=false} end
                     local id=tostring(state.bReturned)..'|'..(valid(holder) and tostring(holder:GetAddress()) or '')
-                    if seen.id~=id then
+                    local newWidget=seen.id~=nil and widget~=nil and widget~=seen.widget
+                    if seen.id~=id or newWidget then
                         stand:OnFlagHeldByChanged(flag,state,state)
+                        if newWidget and seen.id==id and not resyncReported[team] then
+                            resyncReported[team]=true
+                            report('FLAG_STAND_LOCAL_RESYNC|team='..team..'|reason=widget')
+                        end
                         seen.id=id
+                        seen.widget=widget
                     end
                 end
             end
@@ -2544,7 +2564,7 @@ local function flag_marker_policy(env)
     local function refresh_pickups(overlay,world,now,gs)
         local teams=ctf_flags(world,gs)
         repair_local_stands(overlay.FlagStands,teams)
-        sync_local_stands(teams)
+        sync_local_stands(overlay.FlagStands,teams)
         retire_fallbacks(overlay.Flags,teams)
         if teams and valid(overlay.Flags) and (not objectiveRetry or now>=objectiveRetry)
             and needs_binding(overlay.Flags,objectiveClass,teams) then
@@ -2587,6 +2607,7 @@ local function flag_marker_policy(env)
         if not same_object(overlay,activeOverlay) then
             heldSeen={}
             standSeen={}
+            resyncReported={} -- report it again for a rejoin in the same game process
             retire_fallbacks(nil,nil)
             activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
             standState={name='stands'}
