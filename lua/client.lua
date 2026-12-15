@@ -4629,6 +4629,16 @@ return function(env)
  local world=env.world
  local active,reported=true,false
  local pending={}
+ local samples=0
+ -- Compare local and replicated coordinates in the same origin. Sampling
+ -- never extends the correction window or schedules any extra callbacks.
+ local function sample(flag,release,age,from,to)
+  if not env.clock or samples>=120 or age<(release.nextSample or 0) then return end
+  release.nextSample=age+0.095
+  samples=samples+1
+  report(('FLAG_FLIGHT|side=client|team=%s|server=%.3f|age=%.3f|cm=%.1f,%.1f,%.1f|rep=%.1f,%.1f,%.1f'):format(
+   tostring(flag.r_TeamId),env.clock(),age,from.X,from.Y,from.Z,to.X,to.Y,to.Z))
+ end
  local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
  local function bounded_vector(v)
   return type(v.X)=='number' and math.abs(v.X)<1e8
@@ -4649,10 +4659,11 @@ return function(env)
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
      or flag:HasAuthority() or not same(flag:GetWorld(),world) then return end
   scope()
+  pending[flag:GetAddress()]=nil
   local root,holder=flag.RootComponent,flag.r_HeldBy
   if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
      or not valid(holder) then return end
-  pending[flag:GetAddress()]={flag=flag,root=root,at=statics:GetTimeSeconds(world)}
+  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),at=statics:GetTimeSeconds(world)}
  end
  local function on_movement(context)
   local flag=context:get()
@@ -4660,15 +4671,27 @@ return function(env)
   local id=flag:GetAddress()
   local release=pending[id]
   if not release then return end
-  pending[id]=nil
-  if not same(flag,release.flag) or not same(flag.RootComponent,release.root)
-     or valid(release.root:GetAttachParent()) or valid(flag:GetOwner())
-     or statics:GetTimeSeconds(world)-release.at>0.20 then return end
+  local age=statics:GetTimeSeconds(world)-release.at
+  if age<0 or age>1 or flag:HasAuthority() or not same(flag:GetWorld(),world)
+     or not same(flag,release.flag) or not same(flag.RootComponent,release.root)
+     or valid(release.root:GetAttachParent()) then pending[id]=nil;return end
+  local owner=flag:GetOwner()
+  if valid(owner) then
+   -- Owner and attachment notifications can land in separate packets.
+   if release.consumed or age>0.20 or owner:GetAddress()~=release.holder then pending[id]=nil end
+   return
+  end
+  local seed=not release.consumed and age<=0.20
+  release.consumed=true
+  if not env.clock or samples>=120 then pending[id]=nil end
   local location=flag.ReplicatedMovement.Location
   if not bounded_vector(location) then return end
   local to=statics:RebaseZeroOriginOntoLocal(flag,{X=location.X,Y=location.Y,Z=location.Z})
   if not bounded_vector(to) then return end
   local from=flag:K2_GetActorLocation()
+  if not bounded_vector(from) then return end
+  pcall(sample,flag,release,age,from,to)
+  if not seed then return end
   local distance=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2
   if distance<1 or distance>300^2 then return end
   if flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) and not reported then
@@ -4708,7 +4731,8 @@ local function ensure_flag_release_handoff(gs)
   flagReleaseService=nil
  end
  flagReleaseWorld=world
- local ok,service=pcall(flagReleaseFactory,{valid=valid,scope=scope,signature=signature,report=report,world=world})
+ local ok,service=pcall(flagReleaseFactory,{valid=valid,scope=scope,signature=signature,report=report,world=world,
+  clock=function() return gs:GetServerWorldTimeSeconds() end})
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end
