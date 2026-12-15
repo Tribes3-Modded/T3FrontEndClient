@@ -347,6 +347,29 @@ class ClientPreparationTest(unittest.TestCase):
    self.assertEqual(mod.read_text(), 'return "second"')
    self.assertEqual((mod.parents[2]/'mods.txt').read_text(), 'CommunityLauncher : 1\n')
    self.assertEqual(list(self.workspace.glob('lobby-install-*')),[stable.lobby])
+ def test_next_join_keeps_the_previous_matchs_client_events(self):
+  # #538: each preparation recreates the kept client's session folder, which erased the last match's events.
+  from client_preparation import PREVIOUS_EVENTS_LIMIT
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   (stable.lobby/'events.txt').write_text('match one\n')
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   self.assertEqual((stable.lobby/'events-prev.txt').read_text(),'match one\n')
+   self.assertFalse((stable.lobby/'events.txt').exists())
+   (stable.lobby/'events.txt').write_text('match two\n')
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   self.assertEqual((stable.lobby/'events-prev.txt').read_text(),'match two\n')
+   # Only the last 1 MiB of a long run is kept.
+   (stable.lobby/'events.txt').write_bytes(b'x'*16+b'y'*PREVIOUS_EVENTS_LIMIT)
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   self.assertEqual((stable.lobby/'events-prev.txt').read_bytes(),b'y'*PREVIOUS_EVENTS_LIMIT)
+  with self.stable() as stable:
+   # A match that wrote no events leaves nothing to keep.
+   self.prepare(stable=stable)
+   self.assertFalse((stable.lobby/'events-prev.txt').exists())
  def test_stable_preparation_references_shared_objectives_without_copying_them(self):
   cache=self.workspace/'map-downloads';cache.mkdir()
   rows=[]
