@@ -4578,7 +4578,33 @@ class Desktop:
             if self.retail_import_complete is not None:
                 self.retail_import_complete(result)
 
-        self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
+        if self.embedded:
+            from player_profile import queue_retail_import, retail_import_queued
+
+            def refresh_import():
+                try:
+                    queued = retail_import_queued()
+                except (OSError, ProfileError) as exc:
+                    deferred.configure(state='disabled')
+                    status.set(str(exc))
+                    return
+                deferred.configure(text='Cancel queued import' if queued else 'Import on next launch')
+                status.set('Retail import queued. Exit and relaunch Phoenix to apply it.' if queued else
+                           'The game saves on exit. Import before it starts next time to keep your changes.')
+
+            def toggle_import():
+                try:
+                    queue_retail_import(not retail_import_queued())
+                except (OSError, ProfileError) as exc:
+                    status.set(str(exc))
+                    return
+                refresh_import()
+
+            deferred = self.button(game, 'Import on next launch', toggle_import)
+            deferred.pack(anchor='w')
+            refresh_import()
+        else:
+            self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
         self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
                     False).pack(anchor='w', pady=(8, 0))
         if self.map_sync is not None:

@@ -552,7 +552,7 @@ def start(root, host, progress=None):
                                     stage)
     from client_support import discover_game, verify_game
     from native_resource_gate import native_resources
-    from player_profile import ProfileSession, retail_slate_override
+    from player_profile import ProfileError, ProfileSession, apply_queued_retail_import, retail_slate_override
     from startup_paths import installation_options
 
     map_id, assets = _load_package(root)
@@ -628,6 +628,14 @@ def start(root, host, progress=None):
             if note:
                 notice(note)
             exchange = _stage_home(root, game, artifact, map_package, assets, scene=scene)
+            try:
+                imported = apply_queued_retail_import(workspaces=(workspace,))
+            except (OSError, ProfileError) as exc:
+                notice(f'Retail import failed: {exc}')
+                tell('Retail import failed. See the Starter log for details.')
+            else:
+                if imported is not None:
+                    notice('Retail import complete. Updated: ' + (', '.join(imported) or 'no changes'))
             with ProfileSession(mode='/Script/Engine.GameModeBase', workspaces=(workspace,), source_game=source,
                                 package_root=root, bootstrap_map=map_package) as player:
                 profile = player.directory(run)

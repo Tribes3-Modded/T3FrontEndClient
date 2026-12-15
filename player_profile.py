@@ -998,6 +998,35 @@ def _read_existing(path):
         return None
 
 
+def _import_request():
+    return _child(user_profile_root(), 'retail-import.next')
+
+
+def retail_import_queued():
+    return _read_existing(_import_request()) == b'import-v1'
+
+
+def queue_retail_import(enabled):
+    path = _import_request()
+    if enabled:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic(path, b'import-v1')
+    else:
+        path.unlink(missing_ok=True)
+
+
+def apply_queued_retail_import(*, workspaces=()):
+    """Claim once before startup. Never replay a failed import over later edits."""
+    if not retail_import_queued():
+        return
+    _require_closed_game()
+    try:
+        _import_request().unlink()
+    except FileNotFoundError:
+        return  # Another startup already claimed the request.
+    return import_retail_settings(workspaces=workspaces)
+
+
 def retail_import_prompt_pending(settings_dir):
     path = _child(settings_dir, RETAIL_PROMPT_FILE)
     try:

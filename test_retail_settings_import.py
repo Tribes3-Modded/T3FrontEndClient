@@ -156,6 +156,38 @@ class RetailSettingsImportTests(unittest.TestCase):
             (config / 'EnhancedInput.ini').write_bytes(b'[Bindings]\nKey=Value\n')
             self.assertEqual(steam_retail_local_data(prefix), local if user == 'steamuser' else None)
 
+    def test_queued_import_uses_final_settings_once_and_keeps_backups(self):
+        self.existing()
+        with patch.object(profiles, 'user_profile_root', return_value=self.root):
+            self.game.return_value = True
+            profiles.queue_retail_import(True)
+            game = self.profile / 'GameUserSettings.ini'
+            self.assertIn('DesiredFOV=90', game.read_text(encoding='utf-16'))
+            with self.assertRaises(profiles.ProfileBusy):
+                profiles.apply_queued_retail_import()
+            self.assertTrue(profiles.retail_import_queued())
+            final = game.read_bytes() + 'AfterExit=1\n'.encode('utf-16-le')
+            game.write_bytes(final)
+            self.game.return_value = False
+            profiles.apply_queued_retail_import()
+            self.assertFalse(profiles.retail_import_queued())
+            self.assertIn('DesiredFOV=105', game.read_text(encoding='utf-16'))
+            self.assertIn('AfterExit=1', game.read_text(encoding='utf-16'))
+            self.assertTrue(any(p.read_bytes() == final for p in (self.root/'backups').rglob('*') if p.is_file()))
+            game.write_bytes(final)
+            profiles.apply_queued_retail_import()
+            self.assertEqual(game.read_bytes(), final)
+
+    def test_missing_retail_cannot_block_repeated_launches(self):
+        with patch.object(profiles, 'user_profile_root', return_value=self.root):
+            profiles.queue_retail_import(True)
+            for path in self.retail.iterdir():
+                path.unlink()
+            with self.assertRaisesRegex(profiles.ProfileError, 'No saved retail'):
+                profiles.apply_queued_retail_import()
+            self.assertFalse(profiles.retail_import_queued())
+            profiles.apply_queued_retail_import()
+
     def test_running_game_blocks_automatic_writes(self):
         self.game.return_value = True
         with self.assertRaises(profiles.ProfileBusy), profiles.ProfileSession(mode='', root=self.root):

@@ -726,6 +726,7 @@ class MenuGameFolder(unittest.TestCase):
 
         @contextmanager
         def profile(**_):
+            queued.assert_called_once_with(workspaces=(self.workspace.resolve(),))
             yield Mock(directory=Mock(return_value=self.top / 'profile'))
 
         with (patch.object(os, 'environ', {'LOCALAPPDATA': str(self.top / 'local'), **self.switches}),
@@ -740,6 +741,7 @@ class MenuGameFolder(unittest.TestCase):
               patch('client_support.verify_game',
                     return_value=({'files': [{'bytes': 9_000_000_000}, {'bytes': 234_141_681}]}, {}, 'verified')),
               patch('native_resource_gate.native_resources', return_value=nullcontext()),
+              patch('player_profile.apply_queued_retail_import', return_value=None) as queued,
               patch('player_profile.ProfileSession', profile),
               patch('player_profile.retail_slate_override', return_value=lambda: None),
               patch('client_preparation.stage', stage)):
