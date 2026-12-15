@@ -2341,6 +2341,7 @@ local function flag_marker_policy(env)
         end
     end
 
+    local standSeen={} -- local stand address -> last held state passed to it (#526)
     local function refresh_stands(overlay,world,now)
         local stands=overlay.FlagStands
         if valid(stands) and (not standRetry or now>=standRetry) then
@@ -2349,6 +2350,7 @@ local function flag_marker_policy(env)
             if actors and needs_binding(stands,standClass,actors) then
                 standRetry=now+3
                 overlay:UpdateFlagStands()
+                standSeen={} -- new stand widgets get the current state again (#526)
             end
         end
     end
@@ -2407,6 +2409,40 @@ local function flag_marker_policy(env)
                 if team and same_object(stand,localStands.byTeam[team])
                     and not same_object(w.CachedFlag,teams[team]) then
                     w.CachedFlag=teams[team]
+                end
+            end
+        end
+    end
+
+    -- #526: real stands get each held change from the game state (TopFlagStand:
+    -- OnFlagHeldByChanged), and their widget picks the flag icon (home) or the stand
+    -- icon (away) from it. Local stands are not in that registry, so pass the same
+    -- corrected state through the stand's own handler: once when it is spawned, then on
+    -- every change. Without it a home flag showed the away icon (Arx Novena, Dec 15).
+    local function sync_local_stands(teams)
+        local prior=standSeen
+        standSeen={}
+        if not teams then return end
+        for team,stand in pairs(localStands.byTeam) do
+            local flag=teams[team]
+            if valid(stand) and valid(flag) then
+                local key=stand:GetAddress()
+                local seen=prior[key]
+                if not seen or not same_object(seen.flag,flag) then seen={flag=flag} end
+                standSeen[key]=seen
+                local info=flag:GetHeldBy()
+                if type(info.bReturned)=='boolean' then
+                    local holder,attachment=env.flag_holder(flag,info,seen.attachment)
+                    seen.attachment=attachment
+                    local state
+                    if info.bReturned then state={bReturned=true}
+                    elseif valid(holder) then state={bReturned=false,Holder=holder}
+                    else state={bReturned=false} end
+                    local id=tostring(state.bReturned)..'|'..(valid(holder) and tostring(holder:GetAddress()) or '')
+                    if seen.id~=id then
+                        stand:OnFlagHeldByChanged(flag,state,state)
+                        seen.id=id
+                    end
                 end
             end
         end
@@ -2471,6 +2507,7 @@ local function flag_marker_policy(env)
     local function refresh_pickups(overlay,world,now,gs)
         local teams=ctf_flags(world,gs)
         repair_local_stands(overlay.FlagStands,teams)
+        sync_local_stands(teams)
         retire_fallbacks(overlay.Flags,teams)
         if teams and valid(overlay.Flags) and (not objectiveRetry or now>=objectiveRetry)
             and needs_binding(overlay.Flags,objectiveClass,teams) then
@@ -2509,6 +2546,7 @@ local function flag_marker_policy(env)
         local overlay=owned_overlay(pc,world)
         if not same_object(overlay,activeOverlay) then
             heldSeen={}
+            standSeen={}
             retire_fallbacks(nil,nil)
             activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
             standState={name='stands'}
