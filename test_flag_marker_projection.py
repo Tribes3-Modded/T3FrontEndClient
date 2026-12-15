@@ -109,7 +109,10 @@ function spawner:FinishSpawningActor(actor) actor.finished=true;return actor end
 function f.marker(class,flag)
     local widget=object(class,world)
     local stand=class=='UI_Game_Overlay_FlagBase'
-    if not stand then
+    if stand then
+        function widget:IsFriendly() return false end
+        function widget:OnFlagHeldChanged() end
+    else
         widget.CachedActor=flag
         widget.CachedHolderInfo={bReturned=true}
         widget.heldCalls=0
@@ -553,6 +556,79 @@ tick(7)
 assert(#stand[1].held==4 and stand[1].held[4].bReturned==false,'drop still sent')
 tick(8)
 assert(#stand[1].held==4)
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_local_stand_widget_uses_its_own_pickup_cache_and_late_team(self):
+        self.run_lua(r'''
+local one,two=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=75}},{TeamId=2,Location={X=2,Y=2,Z=75}}}
+local overlay=f.overlay()
+local friendly=nil
+local function icon(stand)
+    local w=f.marker('UI_Game_Overlay_FlagBase')
+    rawset(w,'CachedTopFlagStandActor',stand)
+    rawset(w,'CachedFlag',false)
+    local switch={index=8,calls=0,cache={}}
+    function switch:GetActiveWidgetIndex() return self.index end
+    rawset(w,'BackgroundSwitcher',switch)
+    rawset(w,'CachedCTFType',0)
+    rawset(w,'IsFriendly',function(self) return self.CachedFlag==friendly end)
+    -- Retail UpdateFlagState reads Team Definition[CachedFlag].bReturned.
+    rawset(w,'OnFlagHeldChanged',function(self,flag,info)
+        assert(flag==self.CachedFlag,'wrong cache key')
+        switch.calls=switch.calls+1
+        switch.cache[flag]=info
+        local home=switch.cache[self.CachedFlag].bReturned
+        switch.index=self:IsFriendly() and (home and 2 or 7) or (home and 0 or 8)
+    end)
+    return w
+end
+local byTeam={}
+function overlay:UpdateFlagStands()
+    for _,s in ipairs(f.spawned) do byTeam[s.TeamNum]=icon(s) end
+    self.FlagStands.items=byTeam
+end
+tick(1)
+local own,enemy=byTeam[1].BackgroundSwitcher,byTeam[2].BackgroundSwitcher
+assert(enemy.index==0,'stand callback alone left GRAB empty')
+friendly=one
+tick(2)
+assert(own.index==2,'late team assignment did not refresh DEFEND')
+local calls=own.calls
+tick(3);tick(4)
+assert(own.calls==calls and enemy.calls==1,'healthy widgets should not be replayed')
+own.index=8
+tick(5)
+assert(own.index==2,'stale home display did not recover')
+local runner=object('pawn',world)
+function two:GetOwner() return runner end
+two.heldBy={bReturned=false,Holder=runner}
+tick(6)
+assert(enemy.index==8 and enemy.cache[two].Holder==runner,'carrier lost')
+two.heldBy={bReturned=false}
+tick(7)
+assert(enemy.index==8 and not enemy.cache[two].Holder,'drop showed home or kept holder')
+byTeam[2]=icon(byTeam[2].CachedTopFlagStandActor)
+tick(8)
+enemy=byTeam[2].BackgroundSwitcher
+assert(enemy.calls==1 and enemy.index==8,'rejoin while away')
+two.heldBy={bReturned=true}
+tick(9)
+assert(enemy.index==0,'return did not restore GRAB')
+-- A callback failure on one side cannot swallow its transition or block the other.
+local ready=byTeam[1].OnFlagHeldChanged
+byTeam[1].OnFlagHeldChanged=function() error('widget not ready') end
+one.heldBy={bReturned=false}
+two.heldBy={bReturned=false}
+tick(10)
+assert(enemy.index==8 and own.index==2,'failure isolated to the unavailable widget')
+byTeam[1].OnFlagHeldChanged=ready
+tick(11)
+assert(own.index==7,'missed friendly drop was not retried')
+tick(12)
+assert(own.index==7 and enemy.index==8,'away icons must stay away')
 assert(#errors==0,errors[1])
 return true
 ''')

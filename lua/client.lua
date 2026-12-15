@@ -2465,11 +2465,45 @@ local function flag_marker_policy(env)
         for i=0,panel:GetChildrenCount()-1 do
             local w=panel:GetChildAt(i)
             if is_widget(w,standClass) and same_object(w.CachedTopFlagStandActor,stand) then
-                return w:GetAddress()
+                return w
             end
         end
     end
-    local function sync_local_stands(panel,teams)
+
+    -- #554: UpdateFlagState reads HolderInfo from the widget's own map keyed by
+    -- CachedFlag. The stand actor callback does not populate that map. Replay
+    -- the native widget event, leaving scoring, labels and art to the Blueprint.
+    local function refresh_stand_icon(w,flag,state,seen,changed,now)
+        if not valid(w) or not same_object(w.CachedFlag,flag) then
+            seen.iconAt=nil
+            return
+        end
+        if not changed and seen.iconAt and now<seen.iconAt then return end
+        seen.iconAt=now+0.5
+        -- A new widget may not yet expose its switcher or team getter. Seed
+        -- it first, and retry a failed delivery without replaying healthy icons.
+        if changed or seen.pending then
+            seen.pending=true
+            w:OnFlagHeldChanged(flag,state,state)
+            seen.pending=false
+            seen.friendly=w:IsFriendly()
+            seen.stale=false
+            return
+        end
+        local friendly=w:IsFriendly()
+        local stale=false
+        if state.bReturned and w.CachedCTFType==0 and valid(w.BackgroundSwitcher) then
+            local index=w.BackgroundSwitcher:GetActiveWidgetIndex()
+            stale=index==7 or index==8
+        end
+        if friendly~=seen.friendly or (stale and not seen.stale) then
+            w:OnFlagHeldChanged(flag,state,state)
+        end
+        seen.friendly=friendly
+        seen.stale=stale
+    end
+
+    local function sync_local_stands(panel,teams,now)
         local prior=standSeen
         standSeen={}
         if not teams then return end
@@ -2480,7 +2514,8 @@ local function flag_marker_policy(env)
                 local seen=prior[key]
                 if not seen or not same_object(seen.flag,flag) then seen={flag=flag} end
                 standSeen[key]=seen
-                local widget=bound_widget(panel,stand)
+                local w=bound_widget(panel,stand)
+                local widget=w and w:GetAddress()
                 local info=flag:GetHeldBy()
                 if type(info.bReturned)=='boolean' then
                     local holder,attachment=env.flag_holder(flag,info,seen.attachment)
@@ -2491,14 +2526,20 @@ local function flag_marker_policy(env)
                     else state={bReturned=false} end
                     local id=tostring(state.bReturned)..'|'..(valid(holder) and tostring(holder:GetAddress()) or '')
                     local newWidget=seen.id~=nil and widget~=nil and widget~=seen.widget
-                    if seen.id~=id or newWidget then
+                    local changed=seen.id~=id or newWidget
+                    if changed then
                         stand:OnFlagHeldByChanged(flag,state,state)
                         if newWidget and seen.id==id and not resyncReported[team] then
                             resyncReported[team]=true
                             report('FLAG_STAND_LOCAL_RESYNC|team='..team..'|reason=widget')
                         end
                         seen.id=id
-                        seen.widget=widget
+                    end
+                    seen.widget=widget
+                    local ok,why=pcall(refresh_stand_icon,w,flag,state,seen,changed,now)
+                    if not ok and not seen.iconError then
+                        seen.iconError=true
+                        report('FLAG_STAND_ICON_ERROR|team='..team..'|'..tostring(why):sub(1,180))
                     end
                 end
             end
@@ -2564,7 +2605,7 @@ local function flag_marker_policy(env)
     local function refresh_pickups(overlay,world,now,gs)
         local teams=ctf_flags(world,gs)
         repair_local_stands(overlay.FlagStands,teams)
-        sync_local_stands(overlay.FlagStands,teams)
+        sync_local_stands(overlay.FlagStands,teams,now)
         retire_fallbacks(overlay.Flags,teams)
         if teams and valid(overlay.Flags) and (not objectiveRetry or now>=objectiveRetry)
             and needs_binding(overlay.Flags,objectiveClass,teams) then
