@@ -509,6 +509,54 @@ assert(#errors==0,errors[1])
 return true
 ''')
 
+    def test_stand_widget_created_after_the_first_sync_gets_the_state(self):
+        # #545: the sync ran before the HUD was ready (GS01, Dec 15); the widget the game
+        # created afterwards kept the away icon until that flag's state next changed.
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+function overlay:UpdateFlagStands() self.standBinds=self.standBinds+1 end -- HUD not ready: no widgets yet
+tick(1)
+local stand={}
+for _,s in ipairs(f.spawned) do stand[s.TeamNum]=s end
+assert(#stand[1].held==1 and #stand[2].held==1,'state passed at spawn, before any widget')
+tick(2)
+assert(#stand[1].held==1,'no widget yet: nothing more to send')
+-- The game now builds the stand widgets itself, without our rebind.
+local function widget(s)
+    local w=f.marker('UI_Game_Overlay_FlagBase')
+    rawset(w,'CachedTopFlagStandActor',s);rawset(w,'CachedFlag',false)
+    return w
+end
+local keep=widget(stand[2])
+overlay.FlagStands.items={widget(stand[1]),keep}
+tick(3)
+assert(#stand[1].held==2 and stand[1].held[2].bReturned==true,'new widget got the home state')
+assert(#stand[2].held==2 and stand[2].held[2].bReturned==true)
+tick(4);tick(5)
+assert(#stand[1].held==2 and #stand[2].held==2,'the same widget gets it once')
+assert(overlay.standBinds==1,'no rebind of our own was needed')
+-- The game replaces one stand's widget.
+overlay.FlagStands.items={widget(stand[1]),keep}
+tick(6)
+assert(#stand[1].held==3,'replacement widget got the state')
+assert(#stand[2].held==2,'the unchanged widget is left alone')
+local count=0
+for _,line in ipairs(f.reports) do
+    if line=='FLAG_STAND_LOCAL_RESYNC|team=1|reason=widget' then count=count+1 end
+end
+assert(count==1,'resync reported once per match')
+-- A real change still goes out once.
+f.flags[1].heldBy={bReturned=false}
+tick(7)
+assert(#stand[1].held==4 and stand[1].held[4].bReturned==false,'drop still sent')
+tick(8)
+assert(#stand[1].held==4)
+assert(#errors==0,errors[1])
+return true
+''')
+
     def test_retail_stands_never_get_the_local_held_state(self):
         self.run_lua(r'''
 f.flag(1);f.flag(2)
