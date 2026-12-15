@@ -2323,28 +2323,7 @@ local function flag_marker_policy(env)
         end
     end
 
-    -- #517: a stand widget made for a local stand has no CachedFlag, so the lift never finds
-    -- the flag on it. Give it its team's flag, as a level stand's widget has on retail.
-    -- Only widgets of the local stands are touched.
-    local function attach_local_stand_flags(stands,world,gs)
-        if not (localStands.byTeam[1] or localStands.byTeam[2]) then return end
-        local flags=ctf_flags(world,gs)
-        if not flags then return end
-        for index=0,stands:GetChildrenCount()-1 do
-            local child=stands:GetChildAt(index)
-            if is_widget(child,standClass) then
-                local stand=child.CachedTopFlagStandActor
-                for team,own in pairs(localStands.byTeam) do
-                    if valid(own) and same_object(stand,own) and not same_object(child.CachedFlag,flags[team]) then
-                        child.CachedFlag=flags[team]
-                        report('FLAG_STAND_LOCAL_FLAG|team='..team)
-                    end
-                end
-            end
-        end
-    end
-
-    local function refresh_stands(overlay,world,now,gs)
+    local function refresh_stands(overlay,world,now)
         local stands=overlay.FlagStands
         if valid(stands) and (not standRetry or now>=standRetry) then
             local actors=flag_stands(world)
@@ -2353,7 +2332,6 @@ local function flag_marker_policy(env)
                 standRetry=now+3
                 overlay:UpdateFlagStands()
             end
-            attach_local_stand_flags(stands,world,gs)
         end
     end
 
@@ -2362,19 +2340,19 @@ local function flag_marker_policy(env)
     -- The replicated holder can still name the thrower after the flag detaches, so the
     -- widget stays in its last carried state and draws nothing (no icon on a dropped flag
     -- since dbaa3de, Dec 4). Refresh it from the same corrected holder state the minimap
-    -- uses, only when the widget's cached state differs. Position and size are untouched.
-    local heldSeen=setmetatable({},{__mode='k'})
+    -- uses. A matching cache can still hide the dropped icon (#516).
+    -- Track native addresses across temporary Lua wrappers, pruning each pass.
+    local heldSeen={}
     local holderUnreadable=false
-    local function sync_held_state(widget)
+    local function sync_held_state(widget,seen,seed)
         local flag=widget.CachedActor
         if not valid(flag) then return end
         local info=flag:GetHeldBy()
         if type(info.bReturned)~='boolean' then return end
-        local seen=heldSeen[widget] or {}
-        heldSeen[widget]=seen
-        local holder,attachment,released=env.flag_holder(flag,info,seen.attachment)
+        local holder,attachment=env.flag_holder(flag,info,seen.attachment)
         seen.attachment=attachment
-        if released then info={bReturned=false} end
+        local dropped=not info.bReturned and not valid(holder)
+        if dropped then info={bReturned=false} end
         local ok,current=pcall(function() return widget.CachedHolderInfo end)
         local stale
         if ok and current~=nil and type(current.bReturned)=='boolean' then
@@ -2391,65 +2369,113 @@ local function flag_marker_policy(env)
             stale=seen.key~=key
             seen.key=key
         end
-        -- #517: a widget built here is seeded once from the flag's current state.
-        if seen.seed then stale=true end
-        if stale then widget:OnFlagHeldChanged(flag,info,info) end
-        seen.seed=nil
+        -- Replaying the replicated struct leaves the on-screen panel collapsed.
+        -- A clean release wakes it once even when retail already cleared Holder.
+        if seed or (dropped and not seen.dropped) or (not dropped and stale) then
+            widget:OnFlagHeldChanged(flag,info,info)
+        end
+        seen.dropped=dropped
     end
 
-    -- #517: on maps that use local stands the retail BindFlagObjectives builds no moving-flag
-    -- widget (local probe, Dec 14: none even with both flags and both local stands). Build
-    -- the widget the binder builds on retail: a UI_Game_Overlay_FlagObjective in the Flags
-    -- canvas with the retail slot size and CachedActor set to the flag, seeded through
-    -- OnFlagHeldChanged. The widget's own Tick then places it as on retail. Maps whose
-    -- binder makes the widgets (every map with stands of its own) never reach this.
-    local objectiveAsset='/Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C'
-    local localObjectives={}
-    local function add_local_objectives(overlay,pc,teams)
-        local flags=overlay.Flags
-        local bound={}
-        for index=0,flags:GetChildrenCount()-1 do
-            local child=flags:GetChildAt(index)
-            local actor=is_widget(child,objectiveClass) and child.CachedActor
-            if valid(actor) then bound[actor.r_TeamId]=actor end
-        end
-        for team,flag in pairs(teams) do
-            if valid(localStands.byTeam[team]) and not same_object(bound[team],flag) then
-                local old=localObjectives[team]
-                localObjectives[team]=nil
-                if valid(old) then old:RemoveFromParent() end
-                local class=StaticFindObject(objectiveAsset)
-                if not valid(class) then class=LoadAsset(objectiveAsset) end
-                assert(valid(class),'flag_objective_class_required')
-                local factory=StaticFindObject('/Script/UMG.Default__WidgetBlueprintLibrary')
-                assert(valid(factory),'flag_objective_factory_required')
-                local widget=factory:Create(pc,class,pc)
-                assert(valid(widget),'flag_objective_create_failed')
-                widget.CachedActor=flag
-                local slot=flags:AddChildToCanvas(widget)
-                assert(valid(slot),'flag_objective_slot_failed')
-                slot:SetSize({X=100,Y=30}) -- the retail binder's slot (probe, Dec 13)
-                localObjectives[team]=widget
-                heldSeen[widget]={seed=true}
-                report('FLAG_OBJECTIVE_LOCAL|team='..team)
+    -- Map Tool stands exist only on this client. Leave the game-state registry alone.
+    local fallback={}
+    local function repair_local_stands(panel,teams)
+        if not valid(panel) or not teams or not next(localStands.byTeam) then return end
+        for i=0,panel:GetChildrenCount()-1 do
+            local w=panel:GetChildAt(i)
+            if is_widget(w,standClass) then
+                local stand=w.CachedTopFlagStandActor
+                local team=valid(stand) and stand.TeamNum
+                if team and same_object(stand,localStands.byTeam[team])
+                    and not same_object(w.CachedFlag,teams[team]) then
+                    w.CachedFlag=teams[team]
+                end
             end
         end
     end
 
-    local function refresh_pickups(overlay,world,now,gs,pc)
-        local teams=valid(overlay.Flags) and ctf_flags(world,gs)
-        if teams and (not objectiveRetry or now>=objectiveRetry)
+    local function retire_fallbacks(panel,teams)
+        for team,w in pairs(fallback) do
+            local keep=valid(w) and valid(panel) and teams and valid(localStands.byTeam[team])
+                and same_object(w.CachedActor,teams[team])
+            local present=false
+            if keep then
+                for i=0,panel:GetChildrenCount()-1 do
+                    local child=panel:GetChildAt(i)
+                    if same_object(child,w) then present=true
+                    elseif is_widget(child,objectiveClass) and same_object(child.CachedActor,teams[team]) then
+                        keep=false -- native binder caught up
+                    end
+                end
+            end
+            if not keep or not present then
+                if valid(w) then w:RemoveFromParent() end
+                fallback[team]=nil
+            end
+        end
+    end
+
+    local function fill_missing(overlay,teams)
+        local panel=overlay.Flags
+        if not valid(panel) or not next(localStands.byTeam) then return end
+        local bound={}
+        for i=0,panel:GetChildrenCount()-1 do
+            local child=panel:GetChildAt(i)
+            if not is_widget(child,objectiveClass) then return end
+            local actor=child.CachedActor
+            local team=valid(actor) and actor.r_TeamId
+            if not team or not same_object(actor,teams[team]) or bound[team] then return end
+            bound[team]=true
+        end
+        for team=1,2 do
+            if not bound[team] and valid(localStands.byTeam[team]) then
+                local path=objectiveClass:match('^%S+ (.+)$')
+                local class=StaticFindObject(path)
+                if not valid(class) then class=LoadAsset(path) end
+                local library=StaticFindObject('/Script/UMG.Default__WidgetBlueprintLibrary')
+                if not valid(class) or not valid(library) then return end
+                local pc=overlay:GetOwningPlayer()
+                local w=library:Create(pc,class,pc)
+                if not is_widget(w,objectiveClass) then return end
+                w.CachedActor=teams[team]
+                local slot=panel:AddChildToCanvas(w)
+                if valid(slot) then
+                    fallback[team]=w
+                    slot:SetAutoSize(true)
+                end
+            end
+        end
+    end
+
+    local function refresh_pickups(overlay,world,now,gs)
+        local teams=ctf_flags(world,gs)
+        repair_local_stands(overlay.FlagStands,teams)
+        retire_fallbacks(overlay.Flags,teams)
+        if teams and valid(overlay.Flags) and (not objectiveRetry or now>=objectiveRetry)
             and needs_binding(overlay.Flags,objectiveClass,teams) then
             objectiveRetry=now+3
             overlay:BindFlagObjectives()
             report('FLAG_MARKERS_NATIVE_REBOUND')
+            retire_fallbacks(overlay.Flags,teams)
+            fill_missing(overlay,teams)
         end
-        if teams then add_local_objectives(overlay,pc,teams) end
         local flags=overlay.Flags
+        local prior=heldSeen
+        heldSeen={}
         if valid(flags) then
             for index=0,flags:GetChildrenCount()-1 do
                 local widget=flags:GetChildAt(index)
-                if is_widget(widget,objectiveClass) then sync_held_state(widget) end
+                if is_widget(widget,objectiveClass) and valid(widget.CachedActor) then
+                    local key=widget:GetAddress()
+                    local seen=prior[key]
+                    if not seen or not same_object(seen.flag,widget.CachedActor) then
+                        seen={flag=widget.CachedActor}
+                    end
+                    heldSeen[key]=seen
+                    local seed=not seen.seeded and same_object(widget,fallback[widget.CachedActor.r_TeamId])
+                    sync_held_state(widget,seen,seed)
+                    if seen.dropped~=nil then seen.seeded=true end
+                end
             end
         end
     end
@@ -2461,8 +2487,9 @@ local function flag_marker_policy(env)
         if not same_object(world,gs:GetWorld()) then return end
         local overlay=owned_overlay(pc,world)
         if not same_object(overlay,activeOverlay) then
+            heldSeen={}
+            retire_fallbacks(nil,nil)
             activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
-            localObjectives={}
             standState={name='stands'}
             pickupState={name='pickups'}
         end
@@ -2470,8 +2497,8 @@ local function flag_marker_policy(env)
 
         local now=gs:GetServerWorldTimeSeconds()
         guarded(localStandState,ensure_local_stands,pc,world,gs,now)
-        guarded(standState,refresh_stands,overlay,world,now,gs)
-        guarded(pickupState,refresh_pickups,overlay,world,now,gs,pc)
+        guarded(standState,refresh_stands,overlay,world,now)
+        guarded(pickupState,refresh_pickups,overlay,world,now,gs)
     end
 
     local overlayState={name='overlay'}

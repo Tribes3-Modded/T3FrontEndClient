@@ -17,8 +17,6 @@ local libraries={
     ['/Script/Topaz.TopFlagStand']={},
     ['/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C']={},
     ['/Script/Engine.Default__GameplayStatics']={},
-    ['/Script/UMG.Default__WidgetBlueprintLibrary']={},
-    ['/Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C']={},
 }
 local kismet=libraries['/Script/Engine.Default__KismetSystemLibrary']
 function kismet:GetConsoleVariableFloatValue(key) return f.cvars[key] end
@@ -37,14 +35,6 @@ local function panel()
     local p={items={}}
     function p:GetChildrenCount() return #self.items end
     function p:GetChildAt(index) return self.items[index+1] end
-    function p:AddChildToCanvas(child)
-        self.items[#self.items+1]=child
-        child.parent=self
-        local slot={}
-        function slot:IsValid() return true end
-        function slot:SetSize(size) child.slotSize={X=size.X,Y=size.Y} end
-        return slot
-    end
     return p
 end
 local function object(class,w)
@@ -107,23 +97,6 @@ function spawner:BeginDeferredActorSpawnFromClass(context,class,transform)
     return stand
 end
 function spawner:FinishSpawningActor(actor) actor.finished=true;return actor end
--- The widget factory: a fresh retail moving-flag widget with default (unset) state.
-f.created={}
-local factory=libraries['/Script/UMG.Default__WidgetBlueprintLibrary']
-function factory:Create(context,class,owner)
-    assert(class==libraries['/Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C'])
-    assert(context==pc and owner==pc)
-    local widget=f.marker('UI_Game_Overlay_FlagObjective')
-    rawset(widget,'CachedHolderInfo',{bReturned=false})
-    rawset(widget,'writable',{CachedActor=true})
-    rawset(widget,'RemoveFromParent',function(self)
-        local items=self.parent and self.parent.items or {}
-        for i,item in ipairs(items) do if item==self then table.remove(items,i) break end end
-        rawset(self,"removed",true)
-    end)
-    f.created[#f.created+1]=widget
-    return widget
-end
 -- The retail widgets as a native probe recorded them (#416, Dec 13): the game places the
 -- icon through the inner Container panel's slot; the widget's own slot never moves. Home
 -- stand widgets have CachedFlag and no Content; moving flag widgets have CachedActor.
@@ -178,9 +151,7 @@ function f.marker(class,flag)
         error('marker size scaled the whole native widget and its placement (#416)')
     end
     return setmetatable(widget,{__newindex=function(o,key,value)
-        local writable=rawget(o,'writable')
-        assert(key=='scale' or key=='pivot' or key=='parent' or key=='slotSize' or (writable and writable[key]),
-            'adapter rewrote native widget state: '..key)
+        assert(key=='scale' or key=='pivot','adapter rewrote native widget state: '..key)
         rawset(o,key,value)
     end})
 end
@@ -192,8 +163,6 @@ function f.overlay(foreignOwner,otherArena)
     function overlay:BindFlagObjectives()
         self.binds=self.binds+1
         self.Flags.items={}
-        -- #517: on Map Tool maps the retail binder builds no widget (probe, Dec 14).
-        if f.binderBuildsNone then return end
         for _,ref in ipairs(gs:GetFlagPickups()) do
             self.Flags.items[#self.Flags.items+1]=f.marker('UI_Game_Overlay_FlagObjective',ref:get())
         end
@@ -205,7 +174,7 @@ function f.overlay(foreignOwner,otherArena)
             if valid(stand) then
                 local widget=f.marker('UI_Game_Overlay_FlagBase')
                 rawset(widget,'CachedTopFlagStandActor',stand)
-                if stand.local_copy then rawset(widget,'writable',{CachedFlag=true}) end
+                rawset(widget,'CachedFlag',false)
                 self.FlagStands.items[#self.FlagStands.items+1]=widget
             end
         end
@@ -321,6 +290,73 @@ tick(5)
 assert(overlay.binds==2 and overlay.Flags.items[2].CachedActor==replacement)
 tick(8)
 assert(overlay.binds==2 and overlay.standBinds==1)
+return true
+''')
+
+    def test_empty_retail_binder_never_creates_local_widgets(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+f.stand(1);f.stand(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+function overlay:BindFlagObjectives() self.binds=self.binds+1 end
+function LoadAsset() error('unexpected fallback asset load') end
+tick(1);tick(5)
+assert(overlay.binds==2 and #overlay.Flags.items==0 and #f.spawned==0)
+assert(#overlay.FlagStands.items==2)
+for _,w in ipairs(overlay.FlagStands.items) do assert(not w.CachedFlag) end
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_custom_map_fills_only_missing_objectives_and_yields_to_retail(self):
+        self.run_lua(r'''
+local a,b=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+local name='UI_Game_Overlay_FlagObjective'
+local path='/Game/UI/Components/Game/Overlays/'..name..'.'..name..'_C'
+libraries[path]={}
+local created=0
+libraries['/Script/UMG.Default__WidgetBlueprintLibrary']={Create=function(_,context,class,owner)
+    assert(context==pc and class==libraries[path] and owner==pc)
+    created=created+1
+    return f.marker(name,false)
+end}
+local items=overlay.Flags.items
+function overlay.Flags:AddChildToCanvas(widget)
+    table.insert(items,widget)
+    rawset(widget,'RemoveFromParent',function(self)
+        for i,w in ipairs(items) do if w==self then table.remove(items,i);break end end
+    end)
+    return {SetAutoSize=function(_,enabled) assert(enabled) end}
+end
+function overlay:BindFlagObjectives() self.binds=self.binds+1 end
+tick(1)
+assert(#errors==0,errors[1])
+assert(overlay.binds==1 and #items==2 and created==2)
+assert(items[1].CachedActor==a and items[2].CachedActor==b)
+assert(items[1].heldCalls==1 and items[2].heldCalls==1)
+for _,w in ipairs(overlay.FlagStands.items) do
+    assert(w.CachedFlag.r_TeamId==w.CachedTopFlagStandActor.TeamNum)
+end
+tick(5)
+assert(created==2 and items[1].heldCalls==1)
+local native=f.marker(name,a)
+table.insert(items,native)
+tick(6)
+assert(#items==2 and items[2]==native)
+b.invalid=true
+local replacement=f.flag(2)
+tick(10)
+assert(#items==2 and items[1]==native and items[2].CachedActor==replacement and created==3)
+for _,w in ipairs(overlay.FlagStands.items) do
+    if w.CachedTopFlagStandActor.TeamNum==2 then assert(w.CachedFlag==replacement) end
+end
+f.stand(0)
+tick(15)
+assert(#items==1 and items[1]==native and created==3)
+assert(#errors==0,errors[1])
 return true
 ''')
 
@@ -571,6 +607,32 @@ tick(2)
 assert(widget.heldCalls==native,'a current widget must not be refreshed')
 """
 
+    def test_collapsed_drop_with_matching_cached_state_gets_one_clean_release(self):
+        self.run_lua(self.HELD + r'''
+local function drop(now)
+    attach(two,nil)
+    two.heldBy={bReturned=false,replicated=true}
+    widget.CachedHolderInfo={bReturned=false}
+    local before=widget.heldCalls
+    local original=widget.OnFlagHeldChanged
+    widget.OnFlagHeldChanged=function(self,flag,info,old)
+        assert(flag==two and info~=two.heldBy and info.bReturned==false and not info.Holder)
+        assert(not info.replicated)
+        original(self,flag,info,old)
+    end
+    tick(now);collectgarbage();tick(now+1)
+    assert(widget.heldCalls==before+1,'matching dropped cache still needs exactly one release')
+    widget.OnFlagHeldChanged=original
+end
+drop(3)
+two.heldBy={bReturned=true};tick(5)
+drop(6)
+two.heldBy={bReturned=false,Holder=enemy};attach(two,enemy);tick(8)
+drop(9)
+assert(#errors==0)
+return true
+''')
+
     def test_drop_without_the_native_callback_refreshes_the_moving_flag_icon(self):
         self.run_lua(self.HELD + r"""
 -- Drop: the flag detaches, the replicated holder still names the thrower, and no
@@ -596,75 +658,6 @@ function enemy:IsAlive() return false end -- the carrier died; holder data is st
 tick(3)
 assert(widget.heldCalls==native+1 and widget.CachedHolderInfo.Holder==nil)
 assert(#errors==0)
-return true
-""")
-
-    LOCAL = r"""
-local one,two=f.flag(1),f.flag(2)
-gs.r_FlagStandData={{TeamId=1,Location={X=100,Y=-5,Z=40}},{TeamId=2,Location={X=-100,Y=-5,Z=40}}}
-f.binderBuildsNone=true
-local overlay=f.overlay()
-local function count(prefix)
-    local n=0
-    for _,line in ipairs(f.reports) do if line:find(prefix,1,true) then n=n+1 end end
-    return n
-end
-local function widget_for(flag)
-    local found
-    for _,item in ipairs(overlay.Flags.items) do
-        if item.CachedActor==flag then assert(not found,'two widgets for one flag');found=item end
-    end
-    return found
-end
-"""
-
-    def test_map_tool_map_gets_the_moving_flag_widgets_the_binder_did_not_build(self):
-        # #517: with local stands the retail binder builds no moving-flag widget.
-        self.run_lua(self.LOCAL + r"""
-tick(1)
-assert(#f.spawned==2 and overlay.binds==1)
-assert(#f.created==2 and #overlay.Flags.items==2,'one moving widget per flag')
-for _,flag in ipairs({one,two}) do
-    local widget=widget_for(flag)
-    assert(widget,'flag has no moving widget')
-    assert(widget.slotSize.X==100 and widget.slotSize.Y==30,'retail slot size')
-    assert(widget.heldCalls==1 and widget.CachedHolderInfo.bReturned==true,'widget not seeded with the home state')
-end
-tick(2);tick(5);tick(9)
-assert(#f.created==2 and overlay.binds==1,'healthy widgets must not be rebuilt')
-assert(count('FLAG_OBJECTIVE_LOCAL|team=')==2 and count('FLAG_MARKERS_NATIVE_REBOUND')==1)
--- A replaced pickup: the native binder runs again, then the widgets are rebuilt once.
-two.invalid=true
-local replacement=f.flag(2)
-tick(10)
-assert(overlay.binds==2 and #overlay.Flags.items==2 and widget_for(replacement) and widget_for(one))
-assert(#errors==0)
-return true
-""")
-
-    def test_local_stand_widgets_get_their_flag_for_the_lift(self):
-        self.run_lua(self.LOCAL + r"""
-tick(1)
-assert(#overlay.FlagStands.items==2)
-for _,widget in ipairs(overlay.FlagStands.items) do
-    local team=widget.CachedTopFlagStandActor.TeamNum
-    assert(widget.CachedFlag==(team==1 and one or two),'stand widget has no flag')
-end
-tick(2);tick(5)
-assert(count('FLAG_STAND_LOCAL_FLAG|team=')==2,'each stand widget is given its flag once')
-assert(#errors==0)
-return true
-""")
-
-    def test_maps_with_their_own_stands_never_get_local_widgets(self):
-        # Retail stays as the game builds it, even if its binder builds nothing.
-        self.run_lua(r"""
-f.flag(1);f.flag(2);f.stand(0);f.stand(0)
-gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
-f.binderBuildsNone=true
-local overlay=f.overlay()
-tick(1);tick(5);tick(9)
-assert(#f.spawned==0 and #f.created==0 and #overlay.Flags.items==0)
 return true
 """)
 
