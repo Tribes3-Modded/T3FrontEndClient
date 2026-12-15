@@ -1029,6 +1029,9 @@ def team_banner(parent, name, team, color, emblem):
     return title
 
 
+GAME_DEFAULT_READOUT = 'Game default (not set)'
+UNSAVED_PROJECTILE_STATUS = 'Not saved yet. Press "Save weapon setting" to use it in your next match.'
+
 class Desktop:
     embedded = False
 
@@ -4923,7 +4926,16 @@ class Desktop:
             for slider, value, readout in controls:
                 slider.configure(state='disabled' if use_defaults else 'normal',
                                  bg=PANEL if use_defaults else MUTED)
-                readout.set('' if use_defaults else f'{value.get()}%')
+                # A disabled slider still sits at 0, which read as a saved 0% (#541).
+                readout.set(GAME_DEFAULT_READOUT if use_defaults else f'{value.get()}%')
+            key = labels.get(weapon.get())
+            if key is None:
+                return
+            shown = None if use_defaults else [forward.get(), lateral.get()]
+            if shown != settings.get(key):
+                status.set(UNSAVED_PROJECTILE_STATUS)
+            elif status.get() == UNSAVED_PROJECTILE_STATUS:
+                status.set('')
 
         for variable in (stock, forward, lateral):
             variable.trace_add('write', update_controls)
