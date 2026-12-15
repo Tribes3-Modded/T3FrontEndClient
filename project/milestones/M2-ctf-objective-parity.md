@@ -31,6 +31,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #516 Dropped flag has no icon while on screen
 - [ ] #517 Map Tool maps: no moving-flag icon and no stand lift
 - [ ] #522 Stand icon lifted while its flag is carried or dropped near the stand
+- [ ] #526 Map Tool maps: home flag shows the stand icon, not the flag icon
 
 ## Progress log
 
@@ -60,3 +61,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Refs #516 and #517. Refresh the dropped icon once and supply missing flag widgets only for client-created stands. Native rendering still needs a Dev Starter match.
 - 2026-12-14: Refs #517, PR #521. #520's client-built moving-flag widgets now use the retail binder's fixed 100x30 slot instead of auto-size; the icon panel is anchored to the widget's bottom edge, which an auto-sized (empty) widget moves, so native placement could land off retail's. Unit tests only. #516 cause (what our host drops vs retail) still under investigation.
 - 2026-12-14: Refs #522, #416. The stand icon lift now follows the flag's own state (returned), not 4 m distance, so a flag carried or dropped next to its stand leaves the stand icon at ground level (DMW acceptance list). Unit tests only; not yet seen in game.
+- 2026-12-14: Refs #526, #416. Local flag stands on Map Tool maps now get each flag's held state through their own OnFlagHeldByChanged, at spawn and on every change, so a home flag shows the flag icon, not the stand icon (DMW, Arx Novena, test-v2026.12.15.001). Unit tests only; not yet seen in game.

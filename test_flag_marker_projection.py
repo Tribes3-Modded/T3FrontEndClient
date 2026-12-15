@@ -89,6 +89,12 @@ function spawner:BeginDeferredActorSpawnFromClass(context,class,transform)
     stand.at=transform.Translation
     stand.local_copy=true
     function stand:SetActorEnableCollision(on) self.collision=on end
+    stand.held={}
+    -- The stand's own held-change handler, which real stands get from the game state.
+    function stand:OnFlagHeldByChanged(flag,info,last)
+        assert(info==last)
+        self.held[#self.held+1]={flag=flag,bReturned=info.bReturned,Holder=info.Holder}
+    end
     function stand:K2_DestroyActor()
         self.invalid=true
         for i,other in ipairs(f.stands) do if other==self then table.remove(f.stands,i) break end end
@@ -439,6 +445,80 @@ assert(#f.spawned==2,'no new local stands once the map stands arrive')
 local replaced=0
 for _,line in ipairs(f.reports) do if line:find('FLAG_STAND_LOCAL_REPLACED|team=',1,true) then replaced=replaced+1 end end
 assert(replaced==2)
+return true
+''')
+
+    def test_local_stands_get_the_held_state_at_spawn_and_on_every_change(self):
+        # #526: local stands are not in the game state's registry; without the held state
+        # their widget kept the away (stand) icon over a home flag (Arx Novena, Dec 15).
+        self.run_lua(r'''
+local one,two=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=100,Y=-5,Z=40}},{TeamId=2,Location={X=-100,Y=-5,Z=40}}}
+f.overlay()
+tick(1)
+local stand={}
+for _,s in ipairs(f.spawned) do stand[s.TeamNum]=s end
+local function last(s) return s.held[#s.held] end
+-- home: passed once at spawn
+assert(#stand[1].held==1 and last(stand[1]).flag==one and last(stand[1]).bReturned==true,'home at spawn')
+assert(#stand[2].held==1 and last(stand[2]).flag==two and last(stand[2]).bReturned==true)
+tick(2);tick(3)
+assert(#stand[1].held==1 and #stand[2].held==1,'unchanged state is not resent')
+-- carried
+local runner=object('pawn',world)
+runner.bInitialized=true
+function runner:IsAlive() return true end
+function two:GetOwner() return runner end
+two.heldBy={bReturned=false,Holder=runner}
+tick(4)
+assert(#stand[2].held==2 and last(stand[2]).bReturned==false and last(stand[2]).Holder==runner,'carried')
+assert(#stand[1].held==1,'the other stand is left alone')
+-- dropped
+function two:GetOwner() return nil end
+two.heldBy={bReturned=false}
+tick(5)
+assert(#stand[2].held==3 and last(stand[2]).bReturned==false and last(stand[2]).Holder==nil,'dropped')
+-- a holder the flag still names after it detached counts as dropped, as for the moving widget
+runner.alive=false
+function runner:IsAlive() return false end
+two.heldBy={bReturned=false,Holder=runner}
+tick(6)
+assert(#stand[2].held==3,'dead holder is still the dropped state')
+-- returned
+two.heldBy={bReturned=true}
+tick(7)
+assert(#stand[2].held==4 and last(stand[2]).bReturned==true,'returned')
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_rebuilt_stand_widgets_get_the_local_stand_state_again(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1)
+local first=f.spawned[1]
+assert(#first.held==1)
+overlay.FlagStands.items={} -- the HUD lost its stand widgets
+tick(5)
+assert(overlay.standBinds==2,'stand widgets rebound')
+tick(6)
+assert(#first.held==2 and first.held[2].bReturned==true,'state passed again after the rebind')
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_retail_stands_never_get_the_local_held_state(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local a,b=f.stand(1),f.stand(2)
+function a:OnFlagHeldByChanged() error('retail stand written') end
+function b:OnFlagHeldByChanged() error('retail stand written') end
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+f.overlay()
+tick(1);tick(5)
+assert(#f.spawned==0 and #errors==0,errors[1])
 return true
 ''')
 
