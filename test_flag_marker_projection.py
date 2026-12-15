@@ -174,6 +174,7 @@ function f.overlay(foreignOwner,otherArena)
             if valid(stand) then
                 local widget=f.marker('UI_Game_Overlay_FlagBase')
                 rawset(widget,'CachedTopFlagStandActor',stand)
+                rawset(widget,'CachedFlag',false)
                 self.FlagStands.items[#self.FlagStands.items+1]=widget
             end
         end
@@ -289,6 +290,73 @@ tick(5)
 assert(overlay.binds==2 and overlay.Flags.items[2].CachedActor==replacement)
 tick(8)
 assert(overlay.binds==2 and overlay.standBinds==1)
+return true
+''')
+
+    def test_empty_retail_binder_never_creates_local_widgets(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+f.stand(1);f.stand(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+function overlay:BindFlagObjectives() self.binds=self.binds+1 end
+function LoadAsset() error('unexpected fallback asset load') end
+tick(1);tick(5)
+assert(overlay.binds==2 and #overlay.Flags.items==0 and #f.spawned==0)
+assert(#overlay.FlagStands.items==2)
+for _,w in ipairs(overlay.FlagStands.items) do assert(not w.CachedFlag) end
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_custom_map_fills_only_missing_objectives_and_yields_to_retail(self):
+        self.run_lua(r'''
+local a,b=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+local name='UI_Game_Overlay_FlagObjective'
+local path='/Game/UI/Components/Game/Overlays/'..name..'.'..name..'_C'
+libraries[path]={}
+local created=0
+libraries['/Script/UMG.Default__WidgetBlueprintLibrary']={Create=function(_,context,class,owner)
+    assert(context==pc and class==libraries[path] and owner==pc)
+    created=created+1
+    return f.marker(name,false)
+end}
+local items=overlay.Flags.items
+function overlay.Flags:AddChildToCanvas(widget)
+    table.insert(items,widget)
+    rawset(widget,'RemoveFromParent',function(self)
+        for i,w in ipairs(items) do if w==self then table.remove(items,i);break end end
+    end)
+    return {SetAutoSize=function(_,enabled) assert(enabled) end}
+end
+function overlay:BindFlagObjectives() self.binds=self.binds+1 end
+tick(1)
+assert(#errors==0,errors[1])
+assert(overlay.binds==1 and #items==2 and created==2)
+assert(items[1].CachedActor==a and items[2].CachedActor==b)
+assert(items[1].heldCalls==1 and items[2].heldCalls==1)
+for _,w in ipairs(overlay.FlagStands.items) do
+    assert(w.CachedFlag.r_TeamId==w.CachedTopFlagStandActor.TeamNum)
+end
+tick(5)
+assert(created==2 and items[1].heldCalls==1)
+local native=f.marker(name,a)
+table.insert(items,native)
+tick(6)
+assert(#items==2 and items[2]==native)
+b.invalid=true
+local replacement=f.flag(2)
+tick(10)
+assert(#items==2 and items[1]==native and items[2].CachedActor==replacement and created==3)
+for _,w in ipairs(overlay.FlagStands.items) do
+    if w.CachedTopFlagStandActor.TeamNum==2 then assert(w.CachedFlag==replacement) end
+end
+f.stand(0)
+tick(15)
+assert(#items==1 and items[1]==native and created==3)
+assert(#errors==0,errors[1])
 return true
 ''')
 
@@ -538,6 +606,32 @@ local native=widget.heldCalls
 tick(2)
 assert(widget.heldCalls==native,'a current widget must not be refreshed')
 """
+
+    def test_collapsed_drop_with_matching_cached_state_gets_one_clean_release(self):
+        self.run_lua(self.HELD + r'''
+local function drop(now)
+    attach(two,nil)
+    two.heldBy={bReturned=false,replicated=true}
+    widget.CachedHolderInfo={bReturned=false}
+    local before=widget.heldCalls
+    local original=widget.OnFlagHeldChanged
+    widget.OnFlagHeldChanged=function(self,flag,info,old)
+        assert(flag==two and info~=two.heldBy and info.bReturned==false and not info.Holder)
+        assert(not info.replicated)
+        original(self,flag,info,old)
+    end
+    tick(now);collectgarbage();tick(now+1)
+    assert(widget.heldCalls==before+1,'matching dropped cache still needs exactly one release')
+    widget.OnFlagHeldChanged=original
+end
+drop(3)
+two.heldBy={bReturned=true};tick(5)
+drop(6)
+two.heldBy={bReturned=false,Holder=enemy};attach(two,enemy);tick(8)
+drop(9)
+assert(#errors==0)
+return true
+''')
 
     def test_drop_without_the_native_callback_refreshes_the_moving_flag_icon(self):
         self.run_lua(self.HELD + r"""
