@@ -3830,7 +3830,13 @@ return function(env)
   if ok and valid(texture) then return texture end
   report('MINIMAP_PNG_FALLBACK|map='..env.descriptor.name)
  end
- local function configure_framing(widget,initialize)
+ local function near(a,b)
+  return finite(a) and finite(b) and math.abs(a-b)<=math.max(.01,math.abs(b)*1e-6)
+ end
+ local function same_point(a,b)
+  return a and b and near(a.X,b.X) and near(a.Y,b.Y)
+ end
+ local function configure_framing(widget,record,initialize)
   local width=state.capture_width
   local scale=1024/width
   if initialize or math.abs(widget.CachedMapScale-scale)>math.max(1e-8,scale*1e-6) then
@@ -3861,12 +3867,21 @@ return function(env)
    local theta=math.rad(minimap.rotation_deg+90)
    widget:RotateMapToVector({X=math.cos(theta),Y=math.sin(theta)})
   end
-  if initialize and minimap.center and not widget.DefaultRadar then
+  if widget.DefaultRadar then
+   record.applied_center=nil
+  elseif minimap.center then
    local translation={X=-minimap.center[1]*widget.MapScale,Y=-minimap.center[2]*widget.MapScale}
-   widget.DefaultMapTranslation,widget.TargetTranslation=translation,translation
-   widget:UpdateTranslation(0,false)
+   local prior,target=widget.DefaultMapTranslation,widget.TargetTranslation
+   -- Compare before changing the default. A distinct target is a player pan.
+   local centered=not record.applied_center or same_point(target,prior) or same_point(target,record.applied_center)
+   if not same_point(prior,translation) then widget.DefaultMapTranslation=translation end
+   if centered and (initialize or not same_point(target,translation)) then
+    widget.TargetTranslation=translation
+    widget:UpdateTranslation(0,false)
+   end
+   record.applied_center=translation
   end
-  if initialize and minimap.frame then
+  if minimap.frame then
    local tree=widget:GetOuter()
    local frame=valid(tree) and tree:GetOuter() or nil
    if valid(frame) and frame:GetClass():GetFullName()==
@@ -3874,11 +3889,19 @@ return function(env)
     local retainer=frame.RetainerBox_0
     local slot=valid(retainer) and retainer.Slot or nil
     if valid(slot) then
-     slot:SetAutoSize(false)
-     slot:SetSize({X=minimap.frame.width,Y=minimap.frame.height})
+     local size=slot:GetSize()
+     if slot:GetAutoSize() or not near(size.X,minimap.frame.width) or not near(size.Y,minimap.frame.height) then
+      slot:SetAutoSize(false)
+      slot:SetSize({X=minimap.frame.width,Y=minimap.frame.height})
+     end
     end
    end
   end
+ end
+ local function background_visible(widget)
+  local visibility=widget.MapTexture:GetVisibility()
+  local placeholder=valid(widget.EmptyTexture) and widget.EmptyTexture:GetVisibility() or 1
+  return (visibility==0 or visibility==3 or visibility==4) and (placeholder==1 or placeholder==2)
  end
  local function configure_texture(widget,record)
   local image=state.texture
@@ -3886,23 +3909,23 @@ return function(env)
   local material=widget.Material
   if valid(image) and not record.png_failed then
    local ok=pcall(function()
-    if not same(background.Brush.ResourceObject,image) then
+    if not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
      background:SetBrushFromTexture(image,false)
      if valid(widget.EmptyTexture) then widget.EmptyTexture:SetVisibility(1) end
      background:SetVisibility(4)
     end
    end)
-   if not ok then
+   if not ok or not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
     record.png_failed=true
-    widget:UpdateTexture()
     report('MINIMAP_BRUSH_FALLBACK|map='..env.descriptor.name)
    end
   end
   if record.png_failed then image=nil end
-  if not same(background.Brush.ResourceObject,image) and not same(background.Brush.ResourceObject,material) then
+  if not valid(image) and (not same(background.Brush.ResourceObject,material) or not background_visible(widget)) then
    widget:UpdateTexture()
+   if not same(background.Brush.ResourceObject,material) or not background_visible(widget) then return end
   end
-  if not (valid(image) or minimap.center or minimap.scale or minimap.extent) then return end
+  if not minimap or not (valid(image) or minimap.center or minimap.scale or minimap.extent) then return end
   local bounds=valid(image) and minimap.image_bounds or nil
   local position=state.capture_center
   local spanX,spanY=state.capture_width,state.capture_width
@@ -4198,24 +4221,19 @@ return function(env)
      state.widgets[key]={widget=widget,name=widget:GetFullName(),prior=prior}
      widget.MinimapCapture=state.capture
      widget:UpdateSublevel()
-     if minimap then configure_framing(widget,true) end
+     if minimap then configure_framing(widget,state.widgets[key],true) end
      local baseScale=1024/state.capture_width
      assert(finite(widget.CachedMapScale) and math.abs(widget.CachedMapScale-baseScale)<=math.max(1e-8,baseScale*1e-6),
             'radar_client_native_widget_scale_mismatch')
      local expectedScale=widget.CachedMapScale*(minimap and widget.DefaultZoom or 1)
      assert(finite(widget.MapScale) and math.abs(widget.MapScale-expectedScale)<=math.max(1e-8,expectedScale*1e-6),
             'radar_client_marker_scale_mismatch')
-     assert(same(widget.MapTexture.Brush.ResourceObject,widget.Material),'radar_client_native_material_binding_mismatch')
      report('BASE_RADAR_CLIENT_WIDGET_BOUND|widget='..widget:GetFullName()..'|cachedScale='..widget.CachedMapScale..'|mapScale='..widget.MapScale..'|projectionWidthCm='..state.capture_width..'|zoom='..tostring(widget.CachedZoom))
     end
     if state.widgets[key] then
      assert(same(widget.MinimapCapture,state.capture),'radar_client_widget_binding_changed')
-     if minimap then
-      configure_framing(widget,false)
-      configure_texture(widget,state.widgets[key])
-     else
-      assert(same(widget.MapTexture.Brush.ResourceObject,widget.Material),'radar_client_widget_binding_changed')
-     end
+     if minimap then configure_framing(widget,state.widgets[key],false) end
+     configure_texture(widget,state.widgets[key])
      projected=projected+1
      recover_minimap_data(gs,widget,state.widgets[key])
      if not state.manual_capture then
