@@ -59,6 +59,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #477 Show the Linux Starting window before Steam opens
 - [x] #493 Starting window shows no step while the menu starts
 - [ ] #499 Keep proximity voice muted after reconnects and binding changes
+- [ ] #543 In-game "Import settings from retail" always refuses because the game is running
 
 ## Progress log
 
@@ -218,3 +219,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: Refs #507. Close the fullscreen home scene fixture through Desktop.close and wait for its worker. Two-test replay and 89 launcher and boundary tests passed without the stale Tk callbacks.
 - 2026-12-14: Refs #527. Defer the fallback Escape binding until gameplay ends, keep callbacks inactive during live play, and reacquire result widgets after the delay. Native exit code 3 remains unconfirmed.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#741. Arena round clock reads the host's round phase end time while a round is live, so round 1 (live on first sight) and mid-round joiners show TA's 10:00 clock; hosts without round phases keep the old live-flag clock. Branch dev/aoakeley. Lua unit tests pass; not checked in game.
+- 2026-12-14: Added client #543 (in-game retail settings import always refuses while the game runs); issue only, no code yet.
