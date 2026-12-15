@@ -32,6 +32,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #517 Map Tool maps: no moving-flag icon and no stand lift
 - [ ] #522 Stand icon lifted while its flag is carried or dropped near the stand
 - [ ] #526 Map Tool maps: home flag shows the stand icon, not the flag icon
+- [ ] #534 Dropped flag icon disappears mid-flight on Map Tool maps
 
 ## Progress log
 
@@ -63,3 +64,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Refs #522, #416. The stand icon lift now follows the flag's own state (returned), not 4 m distance, so a flag carried or dropped next to its stand leaves the stand icon at ground level (DMW acceptance list). Unit tests only; not yet seen in game.
 - 2026-12-14: Refs #526, #416. Local flag stands on Map Tool maps now get each flag's held state through their own OnFlagHeldByChanged, at spawn and on every change, so a home flag shows the flag icon, not the stand icon (DMW, Arx Novena, test-v2026.12.15.001). Unit tests only; not yet seen in game.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#727. Keep the original 200 ms seed eligible across delayed owner clear. Record bounded first-second local and replicated positions. Four directional replays passed.
+- 2026-12-14: Refs #534, dev/aoakeley. A Drydock probe (Dec 14, retail-bound icon with our sync off, next to a client-built twin) showed retail itself hides a loose flag's icon while it is on screen within about 1.5 m of the camera, and shows it again only on a held change or a view change: after a forward throw it stayed hidden 8.6 s through the flight and on the ground. Both icon kinds behaved alike. By DMW's choice, an improvement over retail: our held-state sync now shows a loose flag's hidden icon again once it is on screen and more than 3 m from the camera (same native call, at most once a second), for retail-bound and client-built icons. Near, carried and home icons are unchanged. Unit tests only; not checked in game.

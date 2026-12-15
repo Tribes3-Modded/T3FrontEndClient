@@ -2364,7 +2364,23 @@ local function flag_marker_policy(env)
     -- Track native addresses across temporary Lua wrappers, pruning each pass.
     local heldSeen={}
     local holderUnreadable=false
-    local function sync_held_state(widget,seen,seed)
+    -- #534: retail hides a loose flag's icon while it is on screen within about 1.5 m of the
+    -- camera (just after a throw or drop) and shows it again only on a held-state change or a
+    -- view change; a flag thrown forward stays on screen and can stay hidden for its whole
+    -- flight and on the ground (Drydock probe, Dec 14). Deliberately better than retail: show
+    -- it again once it is on screen and clear of the near zone, through the same native call.
+    -- The 3 m margin keeps clear of the native near hide, which stays.
+    local wakeDistance=300
+    local function hidden_far(widget,flag,camera)
+        if not camera then return false end
+        local ok,displayed,offScreen=pcall(function() return widget.bIsDisplayed,widget.bIsOffScreen end)
+        if not ok or displayed~=false or offScreen==true then return false end
+        local at=flag:K2_GetActorLocation()
+        local dx,dy,dz=at.X-camera.X,at.Y-camera.Y,at.Z-camera.Z
+        return dx*dx+dy*dy+dz*dz>wakeDistance*wakeDistance
+    end
+
+    local function sync_held_state(widget,seen,seed,camera,now)
         local flag=widget.CachedActor
         if not valid(flag) then return end
         local info=flag:GetHeldBy()
@@ -2393,6 +2409,10 @@ local function flag_marker_policy(env)
         -- A clean release wakes it once even when retail already cleared Holder.
         if seed or (dropped and not seen.dropped) or (not dropped and stale) then
             widget:OnFlagHeldChanged(flag,info,info)
+            seen.wokeAt=now
+        elseif dropped and (not seen.wokeAt or now-seen.wokeAt>=1) and hidden_far(widget,flag,camera) then
+            widget:OnFlagHeldChanged(flag,info,info)
+            seen.wokeAt=now
         end
         seen.dropped=dropped
     end
@@ -2519,6 +2539,9 @@ local function flag_marker_policy(env)
         end
         local flags=overlay.Flags
         local prior=heldSeen
+        local camera
+        local manager=overlay:GetOwningPlayer().PlayerCameraManager
+        if valid(manager) then camera=manager:GetCameraLocation() end
         heldSeen={}
         if valid(flags) then
             for index=0,flags:GetChildrenCount()-1 do
@@ -2531,7 +2554,7 @@ local function flag_marker_policy(env)
                     end
                     heldSeen[key]=seen
                     local seed=not seen.seeded and same_object(widget,fallback[widget.CachedActor.r_TeamId])
-                    sync_held_state(widget,seen,seed)
+                    sync_held_state(widget,seen,seed,camera,now)
                     if seen.dropped~=nil then seen.seeded=true end
                 end
             end
