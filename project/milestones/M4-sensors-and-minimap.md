@@ -22,6 +22,7 @@ The client radar and minimap show what the host's sensors and power state allow.
 - [ ] #63 Team radar goes offline on the client while a backup sensor still works
 - [ ] #205 Give enemy pings aim tolerance while respecting cover
 - [ ] #307 Use the custom frame on the in-game radar
+- [ ] #524 Minimap hides the flag while it is carried
 
 ## Progress log
 
@@ -44,3 +45,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-09: Refs #46 and backend #288. Verify zero sensors in older map layouts before hiding the minimap. Keep the per-match flag separate from authored settings and turret recovery. Native rendering remains pending.
 - 2026-12-14: Refs #510. Interpret map zoom as frame multipliers and preserve explicit defaults when limits are omitted. 67 focused tests and 22 shared contracts passed. Beggars Run in-game check pending.
 - 2026-12-14: #510: added a test that retail minimaps keep their native zoom and map scale untouched by map.json zoom (DMW: retail size is right). dev/aoakeley PR into test; radar tests pass.
+- 2026-12-14: Refs #524, #416. The minimap keeps a carried flag's icon on its carrier (d10ab58's approach, dropped by 13ae302 on Dec 4) next to retail's carrier badge; your own arrow is one switch, on (DMW, Dec 14). Unit tests only; not yet seen in game.
