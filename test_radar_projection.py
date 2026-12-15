@@ -549,8 +549,12 @@ class RadarProjectionTest(unittest.TestCase):
 
     def test_retail_and_map_owned_capture_keep_native_behavior(self):
         retail = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000, retail=True)
+        native = ('CachedZoom', 'TargetZoom', 'DefaultZoom', 'DefaultMinZoom', 'DefaultMaxZoom', 'MapScale')
+        before = {name: retail.widget[name] for name in native}
         self.assertTrue(retail.tick())
         self.assertEqual(retail.spawns, 0)
+        # #510: retail minimaps keep the native size and zoom; map.json zoom never touches them.
+        self.assertEqual({name: retail.widget[name] for name in native}, before)
         authored = self.fixture(*MAPS[1])
         authored.add_map_capture()
         self.assertTrue(authored.tick())
