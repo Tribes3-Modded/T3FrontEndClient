@@ -1113,17 +1113,34 @@ local refresh_rounds_goal=(function()
     end
 
     -- TA's round clock: 10:00 from each round's start, counting down from "Fight!" (the goal's live flag); it stops
-    -- when the round ends. A player who joins during a live round keeps the native clock until the next round.
-    local function round_clock(round,live,now)
+    -- when the round ends. While a round is live the time left is the host's own round phase: the shared host round
+    -- phases (round_phases.lua, #700) end the native gameplay phase each round's length after its "Fight!", round 1
+    -- included. Round 1 goes live on the host tick its countdown starts, so the client first sees it already live and
+    -- cannot time it itself (#741); a player who joins mid-round gets the real time left the same way.
+    -- A host without round phases leaves the whole match's phase (60:00) there: then the clock counts from the live
+    -- flag the client saw, and a round whose start was missed keeps the native clock until the next round.
+    local function phase_left(gs,now)
+        local info=gs.r_GameplayPhaseInfo
+        if not info or info.Phase.TagName:ToString()~='GamePhase.GameplayStartPhase' then return nil end
+        local left=info.PhaseTimeRemaining-now -- PhaseTimeRemaining is the phase's end time
+        if left>ROUND_SECONDS+2 then return nil end
+        return math.max(0,left)
+    end
+    local function round_clock(round,live,now,gs)
         if round~=clockRound then
-            -- A new round. If it is already live, its start was missed (joined mid-round): no clock until the next.
             clockRound,liveSince=round,nil
             clockText=not live and '10:00' or nil
         end
-        if clockText and live then
-            liveSince=liveSince or now
-            local left=math.max(0,math.ceil(ROUND_SECONDS-(now-liveSince)))
-            clockText=string.format('%d:%02d',left//60,left%60)
+        if live then
+            local left=phase_left(gs,now)
+            if not left and clockText then
+                liveSince=liveSince or now
+                left=math.max(0,ROUND_SECONDS-(now-liveSince))
+            end
+            if left then
+                left=math.ceil(left)
+                clockText=string.format('%d:%02d',left//60,left%60)
+            end
         end
         return clockText
     end
@@ -1184,7 +1201,7 @@ local refresh_rounds_goal=(function()
             text=string.format('Round %d  |  Rounds %d-%d  |  First to %d',round,mine,other,rounds)
         end
         set_text(goal,text)
-        local clock=round>0 and round_clock(round,live,now) or nil
+        local clock=round>0 and round_clock(round,live,now,gs) or nil
         show_clock(clock~=nil)
         draw('clock',clock)
         local scores=team_scores(gs)
