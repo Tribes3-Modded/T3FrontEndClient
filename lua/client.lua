@@ -4784,6 +4784,110 @@ return function(env)
  end}
 end
 end)()
+-- BEGIN_INHERITANCE_SETTING_SYNC
+-- #740: the game's own Settings page saves projectile inheritance per category in
+-- GameUserSettings (SpinfusorForwardInheritance and so on). The client predicts its shots with
+-- it, but the host only learns it through ServerSetProjectileInheritanceSetting, which nothing
+-- sent in our matches: the host flew discs with the category default (100% forward) while the
+-- client predicted 0% (kit probe, Dec 15). Send the saved values once per pawn and whenever
+-- they change. Repeating the same values is harmless if the game also sends them.
+local inheritanceSetting=(function()
+ local rpcPath='/Script/Valhalla.ValPlayerController:ServerSetProjectileInheritanceSetting'
+ local enumPaths={'/Script/Valhalla.EProjectileVelocityInheritanceCategory','/Script/Topaz.EProjectileVelocityInheritanceCategory'}
+ local categories={'Spinfusor','BoltLauncher','Chaingun','Thumper','PlasmaGun','Honorfusor'}
+ local parameters={{'InheritanceCategory',{EnumProperty=true,ByteProperty=true}},
+  {'ForwardInheritance',{FloatProperty=true,DoubleProperty=true}},
+  {'LateralInheritance',{FloatProperty=true,DoubleProperty=true}}}
+ local enumValues,failed,sentPawn,sentValues
+ local sends=0
+ local function text(parameter)
+  local remote,value=pcall(function() return parameter:get() end)
+  if not remote then value=parameter end
+  return type(value)=='string' and value or value:ToString()
+ end
+ local function check()
+  if enumValues then return end
+  local fn=StaticFindObject(rpcPath)
+  assert(valid(fn),'inheritance_setting_rpc_missing')
+  local n=0
+  fn:ForEachProperty(function(property)
+   n=n+1
+   local expected=assert(parameters[n],'inheritance_setting_extra_parameter')
+   local full=property:GetFullName()
+   local kind,name=full:match('^(%S+) '),full:match(':([%w_]+)$')
+   assert(name==expected[1] and expected[2][kind],'inheritance_setting_parameter_changed='..tostring(full))
+  end)
+  assert(n==#parameters,'inheritance_setting_parameter_count='..n)
+  local enum
+  for _,path in ipairs(enumPaths) do
+   enum=StaticFindObject(path)
+   if valid(enum) then break end
+  end
+  assert(valid(enum),'inheritance_category_enum_missing')
+  local values={}
+  enum:ForEachName(function(name,value)
+   local label=text(name)
+   values[label:match('::(.+)$') or label]=value
+  end)
+  for _,category in ipairs(categories) do
+   assert(type(values[category])=='number','inheritance_category_missing='..category)
+  end
+  enumValues=values
+ end
+ -- The saved percentages exactly as the game's menu stores them. A category the player never
+ -- changed has no forward key: the game keeps its own default there, so it is not sent.
+ -- The menu shows a missing lateral key as 0.
+ local function saved()
+  local defaults=StaticFindObject('/Script/Engine.Default__GameUserSettings')
+  if not valid(defaults) then return end
+  local settings=defaults:GetGameUserSettings()
+  if not valid(settings) then return end
+  local raw={}
+  settings.SavedSettingsConfig:ForEach(function(key,value) raw[text(key)]=text(value) end)
+  local values={}
+  for _,category in ipairs(categories) do
+   local forward=tonumber(raw[category..'ForwardInheritance'])
+   local lateral=tonumber(raw[category..'LateralInheritance'] or '0')
+   if forward and lateral and forward>=0 and forward<=100 and lateral>=0 and lateral<=100 then
+    values[category]={forward,lateral}
+   end
+  end
+  return values
+ end
+ return function(pc)
+  if failed or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+  local pawn=pc.Pawn
+  if not valid(pawn) then return end
+  local ok,why=pcall(function()
+   check()
+   local values=saved()
+   if not values then return end
+   local newPawn=sentPawn~=pawn:GetAddress()
+   local changed={}
+   for _,category in ipairs(categories) do
+    local now,before=values[category],sentValues and sentValues[category]
+    if now and (newPawn or not before or before[1]~=now[1] or before[2]~=now[2]) then
+     changed[#changed+1]=category
+    end
+   end
+   for _,category in ipairs(changed) do
+    local value=values[category]
+    pc:ServerSetProjectileInheritanceSetting(enumValues[category],value[1],value[2])
+    if sends<32 then
+     sends=sends+1
+     report(('PROJECTILE_INHERITANCE_SETTING_SENT|category=%s|forward=%s|lateral=%s|reason=%s'):format(
+      category,tostring(value[1]),tostring(value[2]),newPawn and 'pawn' or 'change'))
+    end
+   end
+   sentPawn,sentValues=pawn:GetAddress(),values
+  end)
+  if not ok then
+   failed=true
+   report('PROJECTILE_INHERITANCE_SETTING_UNAVAILABLE|'..tostring(why):sub(1,300))
+  end
+ end
+end)()
+-- END_INHERITANCE_SETTING_SYNC
 local flagReleaseService,flagReleaseWorld
 local function ensure_flag_release_handoff(gs)
  local world=gs:GetWorld()
@@ -5900,6 +6004,7 @@ local function client_tick(sys)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
     end
     ensure_flag_release_handoff(gs)
+    inheritanceSetting(pc)
     if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
     if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
