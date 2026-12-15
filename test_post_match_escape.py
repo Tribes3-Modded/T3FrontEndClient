@@ -63,7 +63,8 @@ Key={ESCAPE=27}
 function StaticFindObject()return {}end
 function RegisterHook(_,callback)hide=callback end
 function RegisterKeyBind(k,callback)assert(k==27);key=callback;bindings=bindings+1 end
-function ExecuteInGameThread(callback)callback()end
+local queued=0
+function ExecuteInGameThread(callback)queued=queued+1;callback()end
 function ExecuteInGameThreadWithDelay(delay,callback)
  assert(delay>0);deferred[#deferred+1]=callback
 end
@@ -73,7 +74,12 @@ local function tick()
 end
 '''
         exercise = '''
-bind_post_match_escape();bind_post_match_escape();assert(bindings==1)
+phase='GamePhase.GameplayStartPhase'
+for _=1,50 do bind_post_match_escape(gs) end
+assert(bindings==0 and not key and not hide,'installed a results hook during gameplay')
+phase='GamePhase.OvertimePhase';bind_post_match_escape(gs);assert(bindings==0)
+phase=resultPhase
+bind_post_match_escape(gs);bind_post_match_escape(gs);assert(bindings==1)
 phase='GamePhase.GameplayStartPhase';key();assert(#deferred==0 and calls==0)
 phase=resultPhase;resultWorld=foreign;key();assert(#deferred==0 and calls==0)
 resultWorld=world;remote=false;key();assert(#deferred==0 and calls==0)
@@ -84,5 +90,21 @@ route='Result';key();key();tick();assert(calls==1 and reports==1 and route=='Sta
 hide({get=function()return menu end});route='Result'
 key();assert(#deferred==1);tick();assert(calls==1)
 route='Result';key();phase='GamePhase.GameplayStartPhase';tick();assert(calls==1)
+bind_post_match_escape(gs)
+local before=queued
+for _=1,50 do
+ key()
+ hide({get=function()error('inspected live menu')end})
+end
+assert(queued==before and #deferred==0 and calls==1)
+phase=resultPhase;bind_post_match_escape(gs);key()
+local old=result
+result=setmetatable({GetAddress=function()return 999 end},{__index=old})
+local read=old.GetAddress
+old.GetAddress=function()error('read retired result')end
+tick();assert(calls==1)
+result=old;old.GetAddress=read
+key();tick()
+assert(calls==2 and bindings==1)
 '''
         lua.execute(setup + SOURCE[start:end] + exercise)

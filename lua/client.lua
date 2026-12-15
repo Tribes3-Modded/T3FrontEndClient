@@ -4506,8 +4506,15 @@ local refresh_radar_border=(function()
 end)()
 
 local postMatchEscapeBound=false
-local observe_post_match_result
-local function bind_post_match_escape()
+local observe_post_match_result,postMatchEscapeActive
+local function bind_post_match_escape(gs)
+ -- Escape belongs to the retail pause menu until results. On a later match
+ -- the callbacks may still be registered, but must not enqueue or inspect UI.
+ postMatchEscapeActive=false
+ if stopped or not valid(gs) or gs:HasAuthority() then return end
+ local info=gs.r_GameplayPhaseInfo
+ if not info or info.Phase.TagName:ToString()~='GamePhase.GameplayEndedPhase' then return end
+ postMatchEscapeActive=true
  if postMatchEscapeBound then return end
  local path='/Game/UI/RallyHereUpdates/UI_Scene_Result_Frontier_RH_v2.UI_Scene_Result_Frontier_RH_v2_C'
  local menuClass='WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C'
@@ -4521,7 +4528,7 @@ local function bind_post_match_escape()
  end
  local function results_world()
   scope()
-  if stopped or failed then return end
+  if not postMatchEscapeActive or stopped or failed then return end
   local gs=state()
   if not valid(gs) or gs:HasAuthority()
    or gs.r_GameplayPhaseInfo.Phase.TagName:ToString()~='GamePhase.GameplayEndedPhase' then return end
@@ -4563,17 +4570,20 @@ local function bind_post_match_escape()
   end)
  end
  local function on_escape()
-  if closing or pending or failed or stopped then return end
+  if not postMatchEscapeActive or closing or pending or failed or stopped then return end
   pending=true
   local queued,reason=pcall(ExecuteInGameThread,function()
    local ok,why=pcall(function()
     local result=active_result()
     if not result then pending=false;return end
+    -- Retain identity only. A native menu transition can destroy the result widget.
+    local address,name=result:GetAddress(),result:GetFullName()
     -- Let the normal press/release handler take the menu route first.
     ExecuteInGameThreadWithDelay(175,function()
      pending=false
      local handled,err=pcall(function()
-      if not same(result,active_result()) then return end
+      local result=active_result()
+      if not valid(result) or result:GetAddress()~=address or result:GetFullName()~=name then return end
       if not checked then signature(path..':OnNavigateMenu',{});checked=true end
       result:OnNavigateMenu()
       if not reported and result:GetViewManager():GetTopViewRoute():ToString()=='StartMenu' then
@@ -4590,6 +4600,7 @@ local function bind_post_match_escape()
  local ok,why=pcall(function()
   signature(menuHide,{})
   RegisterHook(menuHide,function(context)
+   if not postMatchEscapeActive or stopped or failed then return end
    local observed,err=pcall(function()
     local world=results_world()
     local widget=context:get()
@@ -5695,6 +5706,7 @@ local thirdPersonSki=(function()
 end)()
 
 local function client_tick(sys)
+    postMatchEscapeActive=false -- disarm callbacks during travel and early returns
     if not externalTravel and joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
         if #modes==1 and valid(modes[1]) and modes[1]:GetFullName():find('/Game/Maps/Active/Drydock/Arena_Drydock_P.Arena_Drydock_P:',1,true) and sys:IsStandalone(modes[1]) then
@@ -5800,8 +5812,8 @@ local function client_tick(sys)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
     end
     ensure_flag_release_handoff(gs)
-    bind_post_match_escape()
-    if observe_post_match_result then observe_post_match_result() end
+    if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
+    if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
     local r=player_record(pc,ps)
     if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
