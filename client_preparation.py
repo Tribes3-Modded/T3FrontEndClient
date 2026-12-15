@@ -637,9 +637,13 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
    if os.path.lexists(stable.ready):
     prior=_prior_bulk(stable.ready,emit)
     stable.ready.unlink()  # Any partial update invalidates every previous descriptor.
+  previous=None
   if os.path.lexists(run):
-   shutil.rmtree(staged_session(workspace,run,package=root))
+   previous=_previous_events(staged_session(workspace,run,package=root))
+   shutil.rmtree(run)
   run.mkdir()
+  if previous is not None:
+   (run/PREVIOUS_EVENTS).write_bytes(previous)
  else:
   run=workspace/('client-'+uuid.uuid4().hex[:12]);run.mkdir()
   game=run/'game'
@@ -798,6 +802,22 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  result={'path':str(path),'sha256':sha}
  emit('CLIENT_PREPARED|'+json.dumps(result,separators=(',',':')))
  return result
+
+
+# Each match recreates the kept client's session folder, which held the last match's events (#538).
+PREVIOUS_EVENTS='events-prev.txt'
+PREVIOUS_EVENTS_LIMIT=1048576
+
+
+def _previous_events(run):
+    """The finished match's client events, kept across the next preparation: the last 1 MiB of a regular file."""
+    path=run/'events.txt'
+    if path.is_symlink() or path.is_junction() or not path.is_file():
+        return None
+    with path.open('rb') as stream:
+        size=os.fstat(stream.fileno()).st_size
+        stream.seek(max(0,size-PREVIOUS_EVENTS_LIMIT))
+        return stream.read(PREVIOUS_EVENTS_LIMIT)
 
 
 def _staged_session_path(workspace, path, package):

@@ -43,6 +43,7 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - [ ] #345 Starter launcher is 157 bytes under the 1 MiB signed-update cap
 - [ ] #261 Spectate blocked by the same stale game reservation (same fix as #263)
 - [ ] #248 Remember Starter window size and position between sessions (#142 is a duplicate)
+- [ ] #538 Keep the previous match's client events.txt instead of deleting it at the next match
 
 ## Progress log
 
@@ -129,3 +130,4 @@ Players can host and join locally, Starter updates stay verified, and developmen
 - 2026-12-13: README Linux row gives the Steam launch-option steps and line format, matching the release pages (dev/aoakeley). Docs only; not tried on a Linux machine.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Add Dev direct join to the server toolbar and failed sign-in window. Verify release, host, pinned address and exact ports before use. Stable remains unchanged. Verified simulated sign-in, picker isolation, port checks and Linux recovery.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#278. Model an approved server in the ranked capability fixture that skips DirectClient initialization.
+- 2026-12-14: Refs #538, dev/aoakeley. The kept client's session folder (lobby-install-<key>) is recreated at every match preparation, which deleted the previous match's client events.txt (the Bella Omega start-icon report on Dec 15 was lost this way). The preparation now keeps it as events-prev.txt in the new folder: the last 1 MiB of a regular file, one match back. Unit test covers two matches in a row, the 1 MiB tail and a match with no events. Not checked with the Starter.
