@@ -3922,6 +3922,57 @@ return function(env)
   return valid(frame) and frame:GetClass():GetFullName()==
    'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C'
  end
+ -- Centre the HUD minimap on the local pawn, clamped to the play area so the view never
+ -- centres outside the map. Returns false when there is no pawn to follow.
+ local function follow_pawn(widget,record,initialize)
+  local pawn=state.pc.Pawn
+  local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
+  if not (at and finite(at.X) and finite(at.Y)) then return false end
+  local x,y=at.X,at.Y
+  if minimap.extent then
+   local cx,cy=minimap.center and minimap.center[1] or 0,minimap.center and minimap.center[2] or 0
+   local hx,hy=minimap.extent[1]/2,minimap.extent[2]/2
+   x=math.max(cx-hx,math.min(cx+hx,x))
+   y=math.max(cy-hy,math.min(cy+hy,y))
+  end
+  local translation={X=-x*widget.MapScale,Y=-y*widget.MapScale}
+  if initialize or not same_point(widget.TargetTranslation,translation) then
+   widget.DefaultMapTranslation=translation
+   widget.TargetTranslation=translation
+   widget:UpdateTranslation(0,false)
+  end
+  record.applied_center=translation
+  return true
+ end
+ -- #560: the client tick runs once a second, so a moving view jumped. Follow every
+ -- frame until the widget, world or pawn goes; an error is reported once and
+ -- leaves the 1 s follow in place.
+ local function start_follow(widget,record)
+  if record.follow_loop or record.follow_failed then return end
+  local owner,loop=state,{}
+  record.follow_loop=loop
+  local function frame()
+   if record.follow_loop~=loop then return end
+   local ok,keep=pcall(function()
+    return not retired and state==owner and same(widget,record.widget) and not widget.DefaultRadar
+     and follow_pawn(widget,record,false)
+   end)
+   if ok and keep then
+    ok,keep=pcall(ExecuteInGameThreadAfterFrames,1,frame)
+    if ok then return end
+   end
+   record.follow_loop=nil
+   if not ok then
+    record.follow_failed=true
+    report('MINIMAP_FOLLOW_ERROR|'..tostring(keep):sub(1,200))
+   end
+  end
+  local ok,why=pcall(ExecuteInGameThreadAfterFrames,1,frame)
+  if not ok then
+   record.follow_loop=nil;record.follow_failed=true
+   report('MINIMAP_FOLLOW_ERROR|'..tostring(why):sub(1,200))
+  end
+ end
  local function configure_framing(widget,record,initialize)
   local width=state.capture_width
   local scale=1024/width
@@ -3954,28 +4005,13 @@ return function(env)
    widget:RotateMapToVector({X=math.cos(theta),Y=math.sin(theta)})
   end
   -- #556: the HUD minimap follows the local pawn. Retail never did; the full-screen
-  -- map keeps its authored centre and the player's pan. The point is clamped to
-  -- the play area, so the view never centres outside the map.
+  -- map keeps its authored centre and the player's pan. #560: the 1 s tick only
+  -- starts a per-frame loop; it also keeps following if that loop has failed.
   local hud=is_hud_minimap(widget)
-  local pawn=hud and state.pc.Pawn or nil
-  local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
   if widget.DefaultRadar then
    record.applied_center=nil
-  elseif at and finite(at.X) and finite(at.Y) then
-   local x,y=at.X,at.Y
-   if minimap.extent then
-    local cx,cy=minimap.center and minimap.center[1] or 0,minimap.center and minimap.center[2] or 0
-    local hx,hy=minimap.extent[1]/2,minimap.extent[2]/2
-    x=math.max(cx-hx,math.min(cx+hx,x))
-    y=math.max(cy-hy,math.min(cy+hy,y))
-   end
-   local translation={X=-x*widget.MapScale,Y=-y*widget.MapScale}
-   if initialize or not same_point(widget.TargetTranslation,translation) then
-    widget.DefaultMapTranslation=translation
-    widget.TargetTranslation=translation
-    widget:UpdateTranslation(0,false)
-   end
-   record.applied_center=translation
+  elseif hud and follow_pawn(widget,record,initialize) then
+   start_follow(widget,record)
   elseif minimap.center then
    local translation={X=-minimap.center[1]*widget.MapScale,Y=-minimap.center[2]*widget.MapScale}
    local prior,target=widget.DefaultMapTranslation,widget.TargetTranslation
