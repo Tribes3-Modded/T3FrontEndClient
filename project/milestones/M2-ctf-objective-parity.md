@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-15
+- Updated: 2026-12-16
 - Target: not set
 - Repos: client, backend
 
@@ -69,3 +69,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#727. Remove flight sampling from Starter after backend #738. Retain a single correction within 200 ms.
 - 2026-12-14: Client #545 on dev/aoakeley: each stand widget bound to a Map Tool local stand now gets the current held state once when it appears or is replaced, with a FLAG_STAND_LOCAL_RESYNC event. Fixture test fails on old code; native rejoin on GS01 not yet checked.
 - 2026-12-15: Refs #554 and #545. Seed the widget holder cache for client-created stands and refresh on binding, team and holder changes. Regression fixture covers late team, widget replacement and callback retry. Native TA and T2 comparisons pending.
+- 2026-12-16: Refs Tribes3-Modded/T3BackEndServer#740. Ease the local thrower flag mesh into the replicated path over 120 ms without delaying pickup collision. Test moving throws, immediate catches, native pose overrides and cleanup. Live verification pending.
