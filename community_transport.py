@@ -47,7 +47,7 @@ OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
 
-DEFAULT_LOBBY_RULES = {'flagIndicators': False, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
+DEFAULT_LOBBY_RULES = {'flagIndicators': True, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
 MAX_SCORE_LIMIT = 50
 MAX_MATCH_MINUTES = 60
 DEFAULT_MATCH_LIMITS = {'scoreLimit': None, 'matchMinutes': None}

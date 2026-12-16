@@ -97,6 +97,18 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
     return preset
 
 
+def fresh_lobby_rules(room, caps):
+    """True while a new room still holds the host's default mutators.
+
+    Hosts released before flag indicators defaulted to on create Capture the Flag rooms with them
+    off, so that value also counts as untouched here."""
+    current = lobby_rule_snapshot(room, caps)
+    defaults = lobby_rule_snapshot(room, caps, defaults=True)
+    if current.get('rules', {}).get('flagIndicators') is False and 'flagIndicators' in defaults.get('rules', {}):
+        current['rules'] = dict(current['rules'], flagIndicators=defaults['rules']['flagIndicators'])
+    return current == defaults
+
+
 def filter_lobby_rules(preferences, supported):
     if type(preferences.get('version')) is not int or preferences['version'] != 1:
         return {'version': 1}
@@ -1615,7 +1627,7 @@ class Desktop:
             tk.Label(notices, textvariable=variable, bg=BG, fg=MUTED, justify='left',
                      wraplength=420, anchor='w', font=('Segoe UI', 9)).pack(fill='x')
         self.button(footer, 'Close', self.close_mutators).pack(side='right', padx=(12, 0))
-        self.reset_mutators_button = self.button(footer, 'Reset to defaults', self.reset_lobby_mutators)
+        self.reset_mutators_button = self.button(footer, 'Reset to defaults', self.confirm_reset_lobby_mutators)
         self.reset_mutators_button.pack(side='right')
 
     def skin_color(self, color):
@@ -2815,7 +2827,7 @@ class Desktop:
             self.render(room)
             self.show_panel('lobbies')
             if (lobby_setup_leader(room) and len(room['players']) == 1
-                    and lobby_rule_snapshot(room, self.caps) == lobby_rule_snapshot(room, self.caps, defaults=True)
+                    and fresh_lobby_rules(room, self.caps)
                     and room.get('allowSpectators', True) is True
                     and room.get('locked', False) == bool(options.get('locked', False))):
                 self.restore_lobby_mutators(room)
@@ -3401,7 +3413,45 @@ class Desktop:
         key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
         saved['matchLimits'] = saved.get(key)
         preset = filter_lobby_rules(saved, supported)
+        if 'flagIndicators' in supported.get('rules', {}):
+            # Unless the player chose otherwise, turn flag indicators on even when an older host
+            # created the room with them off.
+            preset.setdefault('rules', {}).setdefault('flagIndicators', DEFAULT_LOBBY_RULES['flagIndicators'])
         self.apply_lobby_preferences(room, preset, read_lobby_preferences(self.lobby_access_path))
+
+    def confirm_reset_lobby_mutators(self):
+        """Ask before Reset to defaults, which sits beside Close. Cancel changes nothing."""
+        if self.controls_busy or self.pending_map is not None or not lobby_setup_leader(self.room):
+            return
+        existing = getattr(self, 'reset_confirm_window', None)
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            return
+        window = self.reset_confirm_window = tk.Toplevel(self.mutators_window, bg=BG, padx=22, pady=18)
+        window.title('Reset to defaults')
+        window.transient(self.mutators_window)
+        window.resizable(False, False)
+        self.label(window, 'Are you sure?', 16, True).pack(anchor='w')
+        detail = self.label(window, 'Every lobby mutator goes back to its default, and the mutators saved on '
+                            'this PC are forgotten.', 10, color=MUTED)
+        detail.configure(wraplength=360, justify='left')
+        detail.pack(anchor='w', pady=(5, 14))
+
+        def answer(reset):
+            window.destroy()
+            self.reset_confirm_window = None
+            if reset:
+                self.reset_lobby_mutators()
+
+        buttons = tk.Frame(window, bg=BG)
+        buttons.pack(fill='x')
+        cancel = self.button(buttons, 'Cancel', lambda: answer(False))
+        cancel.pack(side='right', padx=(12, 0))
+        self.button(buttons, 'Reset', lambda: answer(True), False).pack(side='right')
+        window.protocol('WM_DELETE_WINDOW', lambda: answer(False))
+        window.bind('<Escape>', lambda _event: answer(False))
+        window.grab_set()
+        cancel.focus_set()
 
     def reset_lobby_mutators(self):
         room = self.room

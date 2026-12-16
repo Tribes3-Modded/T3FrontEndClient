@@ -46,9 +46,10 @@ class FakeLobby:
 
 
 class MutatorLobby(FakeLobby):
-    def __init__(self, *, capacity=24, **caps):
+    def __init__(self, *, capacity=24, flag_default=True, **caps):
         super().__init__()
         self.capacity = capacity
+        self.flag_default = flag_default  # False: a host from before flag indicators defaulted to on
         self.caps = {'matchStartEnabled': True, 'matchRulesEnabled': True, 'matchLimitsEnabled': True,
                      'fallDamageEnabled': True, 'privateLobbyAdmission': True,
                      LOBBY_LOCK_RULES_ENABLED: True, 'waitForAllPlayersEnabled': True,
@@ -65,7 +66,7 @@ class MutatorLobby(FakeLobby):
                      'locked': locked, 'allowSpectators': True, 'weather': None, 'weatherDefault': True,
                      'boundary': None, 'boundaryDefault': None, 'waitForAllPlayers': False,
                      'matchLimits': {'scoreLimit': None, 'matchMinutes': None},
-                     'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': False,
+                     'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': self.flag_default,
                                'fallDamage': False}}
         return self.room
 
@@ -2474,6 +2475,7 @@ class DesktopTest(unittest.TestCase):
 
         restarted.render(next_lobby.room)
         restarted.reset_mutators_button.invoke()
+        self.confirm_reset(restarted, 'Reset')
         self.wait_for_mutator_response(restarted, lambda: not restarted.lobby_rules_path.exists())
         self.assertFalse(restarted.lobby_access_path.exists())
         self.assertFalse(restarted.lock_lobby.get())
@@ -2487,7 +2489,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_restore_drops_invalid_unsupported_and_over_capacity_rules(self):
         lobby = MutatorLobby(capacity=2, fallDamageEnabled=False, matchLimitsEnabled=False,
-                             waitForAllPlayersEnabled=False)
+                             waitForAllPlayersEnabled=False, flag_default=False)
         app = self.new_mutator_starter(lobby)
         saved = {'version': 1, 'unknown': True, 'matchLimits': {'scoreLimit': 8, 'matchMinutes': 20},
                  'rules': {'futureRule': True, 'fallDamage': True, 'botCount': 6,
@@ -2504,6 +2506,60 @@ class DesktopTest(unittest.TestCase):
                  if operation == 'rules' and 'preset' in data]
         self.assertEqual(calls, [{'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}},
                                  {'version': 1, 'weather': False, 'rules': {'flagIndicators': True}}])
+
+    def confirm_reset(self, app, choice):
+        window = app.reset_confirm_window
+        self.assertIsNotNone(window)
+        texts = {child.cget('text'): child for frame in window.winfo_children()
+                 for child in frame.winfo_children() if isinstance(child, tk.Button)}
+        self.assertIn('Reset', texts)
+        self.assertIn('Cancel', texts)
+        texts[choice].invoke()
+        self.assertIsNone(app.reset_confirm_window)
+
+    def test_reset_to_defaults_asks_first_and_cancel_changes_nothing(self):
+        lobby = MutatorLobby()
+        app = self.new_mutator_starter(lobby)
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertTrue(app.room['rules']['flagIndicators'])
+        preset = {'version': 1, 'rules': {'fallDamage': True, 'botCount': 2, 'flagIndicators': False}}
+        app.call_action('rules', preset=preset)
+        self.wait_for_mutator_response(app, lambda: app.room['rules']['fallDamage'] is True)
+        saved = app.lobby_rules_path.read_bytes()
+        room, calls = app.room, list(lobby.calls)
+
+        app.reset_mutators_button.invoke()
+        self.confirm_reset(app, 'Cancel')
+        app.root.update()
+        self.assertEqual(lobby.calls, calls)
+        self.assertIs(app.room, room)
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
+
+        app.reset_mutators_button.invoke()
+        app.reset_mutators_button.invoke()  # a second click reuses the open question
+        self.confirm_reset(app, 'Reset')
+        self.wait_for_mutator_response(app, lambda: not app.lobby_rules_path.exists())
+        self.assertEqual(app.room['rules'], {'botCount': 0, 'retailCapturePoint': True,
+                                             'flagIndicators': True, 'fallDamage': False})
+
+    def test_flag_indicators_turn_on_in_rooms_from_older_hosts(self):
+        lobby = MutatorLobby(flag_default=False)
+        app = self.new_mutator_starter(lobby)
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None and app.room['rules']['flagIndicators'])
+        self.assertEqual([data for operation, data, *_ in lobby.calls if operation == 'rules'],
+                         [{'preset': {'version': 1, 'rules': {'flagIndicators': True}}}])
+        self.assertFalse(app.lobby_rules_path.exists())
+
+        # A player who turned them off keeps that choice.
+        lobby = MutatorLobby(flag_default=False)
+        app = self.new_mutator_starter(lobby)
+        app.lobby_rules_path.write_text('{"version": 1, "rules": {"flagIndicators": false}}', encoding='utf-8')
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertFalse(app.room['rules']['flagIndicators'])
+        self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
 
     def test_recovered_lobby_keeps_existing_rules_on_create(self):
         lobby = MutatorLobby()
