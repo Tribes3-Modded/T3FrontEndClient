@@ -688,6 +688,9 @@ class CommunityClient:
                             or sum(counts.values()) != item['playerCount']):
                         raise CommunityError('Invalid player admission details.')
                 seen.add(item['id']);result.append(dict(item))
+            blocks = value.get('matchTeamBlocks', {})
+            if not isinstance(blocks, dict) or not blocks.keys() <= seen:
+                raise CommunityError('Invalid live team choices.')
             if not rosters.keys() <= seen:
                 raise CommunityError('Invalid live match rosters.')
             if not limits.keys() <= seen:
@@ -695,6 +698,13 @@ class CommunityClient:
             if not modes.keys() <= seen:
                 raise CommunityError('Invalid live match modes.')
             for item in result:
+                if item['id'] in blocks:
+                    reasons = blocks[item['id']]
+                    if (not isinstance(reasons, dict) or not reasons.keys() <= {'auto', 'blue', 'red'}
+                            or any(not isinstance(reason, str) or not 1 <= len(reason) <= 160
+                                   or not reason.isprintable() for reason in reasons.values())):
+                        raise CommunityError('Invalid live team choices.')
+                    item['teamBlocks'] = dict(reasons)
                 if item['id'] in modes:
                     item['matchMode'] = modes[item['id']]
                 roster = rosters.get(item['id'])

@@ -3577,7 +3577,9 @@ class ClusterLobbyBrowser:
         if not self.embedded and not self.live_join_row.winfo_manager():
             self.live_join_row.pack(side='left', before=self.spectate_button)
         self.live_join_button.configure(text='Join lobby' if target.get('setup') else 'Join match',
-                                        state='normal' if available and target.get('canJoin') else 'disabled')
+                                        state='normal' if available and target.get('canJoin')
+                                        and not self.live_team_reason(target) else 'disabled')
+        self.live_join_reason.set(target.get('joinReason') or self.live_team_reason(target))
         self.live_team.configure(state='readonly' if available and target.get('canJoin')
                                  and not target.get('setup') else 'disabled')
         self.spectate_button.configure(state='normal' if available and target.get('canSpectate') else 'disabled')

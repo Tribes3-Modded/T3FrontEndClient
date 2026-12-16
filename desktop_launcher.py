@@ -5114,6 +5114,7 @@ class Desktop:
         self.live_join_row = tk.Frame(actions, bg=PANEL)
         self.live_team = ttk.Combobox(self.live_join_row, width=12, state='disabled')
         self.live_team.pack(side='left', padx=(0, 5))
+        self.live_team.bind('<<ComboboxSelected>>', lambda _: self.render_live_controls(), add='+')
         self.live_join_button = self.button(self.live_join_row, 'Join match', self.join_live_selected)
         self.live_join_button.pack(side='left', padx=(0, 5))
         self.live_join_tip = None
@@ -5203,6 +5204,12 @@ class Desktop:
     def live_browser_supported(self):
         return self.caps.get('spectateEnabled') is True or self.live_join_supported()
 
+    def live_team_reason(self, target):
+        if not target or target.get('setup') or target.get('rejoin'):
+            return ''
+        team = ('auto', 'blue', 'red')[max(0, self.live_team.current())]
+        return target.get('teamBlocks', {}).get(team, '')
+
     def render_live_controls(self):
         supported=self.caps.get('spectateEnabled')is True
         player_admission = self.live_join_supported()
@@ -5230,8 +5237,9 @@ class Desktop:
         ready = bool(target and target.get('canJoin') and (setup or self.caps.get('gameClientReady'))
                      and not (active or self.watch_id or self.controls_busy or self.closing))
         action = 'Join lobby' if setup else 'Rejoin' if returning else 'Join match'
-        self.live_join_button.configure(text=action, state='normal' if ready else 'disabled')
-        self.live_join_reason.set(target.get('joinReason', '') if target else '')
+        reason = (target.get('joinReason') or self.live_team_reason(target)) if target else ''
+        self.live_join_button.configure(text=action, state='normal' if ready and not reason else 'disabled')
+        self.live_join_reason.set(reason)
         if (returning and not target.get('locked') and self.caps.get('lobbyBotFill')
                 and not self.live_join_reason.get() and self.room
                 and (self.room.get('match') or {}).get('id') == target.get('id')
