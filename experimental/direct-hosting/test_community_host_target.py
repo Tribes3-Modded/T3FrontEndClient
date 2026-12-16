@@ -546,6 +546,20 @@ class CommunityHostTargetTests(unittest.TestCase):
                 self.assertEqual(app.live_list.selection(), (remote['browser_key'],))
                 self.assertEqual(app.live_list.set(remote['browser_key'], 'ping'), '85 ms')
                 self.assertEqual(app.live_status.get(), '')
+                running = dict(remote, setup=False, spectatorCount=0, spectatorCapacity=25,
+                               teamBlocks={'red': 'Wait 8s'}, teamCounts={'blue': 2, 'red': 0})
+                app.cluster_picker.open_lobby_rows.return_value = [running]
+                app.render_live_matches([local], ping=25)
+                app.live_team.current(2)
+                app.render_live_controls()
+                self.assertEqual(app.live_join_reason.get(), 'Wait 8s')
+                self.assertEqual(app.live_join_button.cget('state'), 'disabled')
+                app.join_live_selected()
+                app.cluster_picker.connect_to_open_lobby.assert_called_once()
+                app.live_team.current(1)
+                app.render_live_controls()
+                app.join_live_selected()
+                app.cluster_picker.connect_to_open_lobby.assert_called_with(running, 'join', 'blue')
             finally:
                 app.close()
                 app.close_worker.join(3)
