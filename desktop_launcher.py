@@ -1587,7 +1587,9 @@ class Desktop:
         self.bot_spinner = ttk.Spinbox(bots, from_=1, to=MAX_LOBBY_BOTS, textvariable=self.bot_count,
                                        width=3, state='disabled', command=self.change_bots,
                                        style='Mutators.TSpinbox')
-        self.bot_spinner.grid(row=0, column=1, padx=(6, 0))
+        self.bot_units = self.label(bots, 'Fill to (per team)', 9, bg=PANEL)
+        self.bot_units.grid(row=0, column=1, padx=(8, 0))
+        self.bot_spinner.grid(row=0, column=2, padx=(6, 0))
 
         environment = section('Map and environment', 1, 1)
         self.weather_row = tk.Frame(environment, bg=PANEL)
@@ -3594,7 +3596,10 @@ class Desktop:
             self.room_lock_toggle.grid_remove()
         limit = room.get('teamBalanceLimit') if room else None
         balance = self.caps.get('teamBalanceLimitEnabled') is True and type(limit) is int and 1 <= limit <= 12
-        if balance:
+        fill = self.caps.get('lobbyBotFill') is True
+        self.bot_units.configure(text='Fill to (per team)' if fill else 'Total bots')
+        free_choice = fill and room and not room.get('locked') and room.get('rules', {}).get('botCount', 0)
+        if balance and not free_choice:
             self.balance_row.grid()
             self.balance_limit.set(str(limit))
             self.balance_limit.configure(state='readonly' if editable else 'disabled')
@@ -5227,6 +5232,11 @@ class Desktop:
         action = 'Join lobby' if setup else 'Rejoin' if returning else 'Join match'
         self.live_join_button.configure(text=action, state='normal' if ready else 'disabled')
         self.live_join_reason.set(target.get('joinReason', '') if target else '')
+        if (returning and not target.get('locked') and self.caps.get('lobbyBotFill')
+                and not self.live_join_reason.get() and self.room
+                and (self.room.get('match') or {}).get('id') == target.get('id')
+                and self.room.get('rules', {}).get('botCount')):
+            self.live_join_reason.set('To switch, leave the match and lobby, then pick a team here after your seat clears.')
         if not self.live_join_reason.get():
             self.hide_live_join_tip()
         counts = target.get('teamCounts', {}) if target else {}

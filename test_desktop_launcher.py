@@ -1585,6 +1585,17 @@ class DesktopTest(unittest.TestCase):
             self.assertIn(('rules', {'teamBalanceLimit': 2}), lobby.calls)
             self.assertEqual(lobby_rule_snapshot(lobby.room, app.caps)['teamBalanceLimit'], 2)
             self.assertEqual(lobby_rule_snapshot(lobby.room, app.caps, defaults=True)['teamBalanceLimit'], 1)
+            self.assertEqual(app.bot_units.cget('text'), 'Total bots')
+            app.caps.update(lobbyBotFill=True, matchRulesEnabled=True)
+            from community_transport import DEFAULT_LOBBY_RULES
+            filled = dict(lobby.room, locked=False, rules=dict(DEFAULT_LOBBY_RULES, botCount=5))
+            app.render(filled)
+            self.assertEqual(app.bot_units.cget('text'), 'Fill to (per team)')
+            self.assertEqual(app.bot_count.get(), '5')
+            self.assertFalse(app.balance_row.winfo_manager())
+            self.assertEqual(lobby_rule_snapshot(filled, app.caps)['rules']['botCount'], 5)
+            app.render(dict(filled, locked=True))
+            self.assertTrue(app.balance_row.winfo_manager())
             for room in (dict(lobby.room, playerId='two'), dict(lobby.room, phase='starting')):
                 app.render(room)
                 self.assertEqual(str(app.balance_limit.cget('state')), 'disabled')
