@@ -3922,12 +3922,102 @@ return function(env)
   return valid(frame) and frame:GetClass():GetFullName()==
    'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C'
  end
+ -- #569: the game places radar sensor and turret icons once, when it binds them. Retail
+ -- never moved the HUD minimap after that; the #556 follow moves it every frame, and
+ -- the icons stayed put in the frame while the map slid under them. Measure once,
+ -- from the widget tree, whether each layer moves with the map. If it stays, shift
+ -- each icon by the translation applied since it was placed. If the layer already
+ -- moves, or the game re-places the icons itself, leave it alone.
+ local staticLayers={'RadarSensors','Turrets'}
+ local function chain_offset(w)
+  local x,y,depth=0,0,0
+  while valid(w) and depth<32 do
+   local transform=w.RenderTransform
+   local t=transform and transform.Translation
+   if t and finite(t.X) and finite(t.Y) then x,y=x+t.X,y+t.Y end
+   local slot=w.Slot
+   if valid(slot) and slot:GetClass():GetFName():ToString()=='CanvasPanelSlot' then
+    local p=slot:GetPosition();x,y=x+p.X,y+p.Y
+   end
+   w=w:GetParent();depth=depth+1
+  end
+  return {X=x,Y=y}
+ end
+ local function layer_icons(canvas)
+  local icons={}
+  for index=0,canvas:GetChildrenCount()-1 do
+   local child=canvas:GetChildAt(index)
+   local slot=valid(child) and child.Slot or nil
+   if not (valid(slot) and slot.GetPosition) then return nil end
+   icons[#icons+1]={key=child:GetAddress(),slot=slot}
+  end
+  return #icons>0 and icons or nil
+ end
+ local function same_icons(a,b)
+  if #a~=#b then return false end
+  for index=1,#a do if a[index].key~=b[index].key then return false end end
+  return true
+ end
+ local function measure_layer(widget,canvas,layer,now)
+  local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
+  if dx*dx+dy*dy<64 then return nil end
+  for _,icon in ipairs(layer.icons) do
+   if not same_point(icon.slot:GetPosition(),icon.base) then return 'native' end
+  end
+  local map,here=chain_offset(widget.MapTexture),chain_offset(canvas)
+  local mx,my=map.X-layer.map.X,map.Y-layer.map.Y
+  local lx,ly=here.X-layer.here.X,here.Y-layer.here.Y
+  local moved=math.sqrt(mx*mx+my*my)
+  if moved<4 then return 'unknown' end
+  if math.sqrt(lx*lx+ly*ly)<=moved*.1 then return 'pin' end
+  if math.sqrt((lx-mx)^2+(ly-my)^2)<=moved*.1 then return 'native' end
+  return 'unknown'
+ end
+ local function pin_static_layers(widget,record)
+  if record.layers_failed then return end
+  local ok,why=pcall(function()
+   local now=widget.TargetTranslation
+   if not (now and finite(now.X) and finite(now.Y)) then return end
+   record.layers=record.layers or {}
+   for _,name in ipairs(staticLayers) do
+    local canvas=widget[name]
+    local icons=valid(canvas) and layer_icons(canvas) or nil
+    local layer=record.layers[name]
+    if icons and not (layer and same_icons(layer.icons,icons)) then
+     -- A new or rebuilt set was placed at the current translation.
+     for _,icon in ipairs(icons) do local p=icon.slot:GetPosition();icon.base={X=p.X,Y=p.Y} end
+     layer={icons=icons,at={X=now.X,Y=now.Y},mode=layer and layer.mode}
+     if not layer.mode then layer.map,layer.here=chain_offset(widget.MapTexture),chain_offset(canvas) end
+     record.layers[name]=layer
+    end
+    if icons and layer then
+     if not layer.mode then
+      layer.mode=measure_layer(widget,canvas,layer,now)
+      if layer.mode then report('MINIMAP_STATIC_LAYER|layer='..name..'|mode='..layer.mode..'|map='..env.descriptor.name) end
+     end
+     if layer.mode=='pin' then
+      local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
+      for _,icon in ipairs(layer.icons) do
+       local want={X=icon.base.X+dx,Y=icon.base.Y+dy}
+       if not same_point(icon.slot:GetPosition(),want) then icon.slot:SetPosition(want) end
+      end
+     end
+    end
+   end
+  end)
+  if not ok then
+   record.layers_failed=true
+   report('MINIMAP_STATIC_LAYER_ERROR|'..tostring(why):sub(1,200))
+  end
+ end
  -- Centre the HUD minimap on the local pawn, clamped to the play area so the view never
  -- centres outside the map. Returns false when there is no pawn to follow.
  local function follow_pawn(widget,record,initialize)
   local pawn=state.pc.Pawn
   local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
   if not (at and finite(at.X) and finite(at.Y)) then return false end
+  -- Register icons bound at the current translation before it changes.
+  pin_static_layers(widget,record)
   local x,y=at.X,at.Y
   if minimap.extent then
    local cx,cy=minimap.center and minimap.center[1] or 0,minimap.center and minimap.center[2] or 0
@@ -3942,6 +4032,7 @@ return function(env)
    widget:UpdateTranslation(0,false)
   end
   record.applied_center=translation
+  pin_static_layers(widget,record)
   return true
  end
  -- #560: the client tick runs once a second, so a moving view jumped. Follow every
@@ -4023,6 +4114,8 @@ return function(env)
     widget:UpdateTranslation(0,false)
    end
    record.applied_center=translation
+   -- #569: icons placed while following go back with the view.
+   if hud then pin_static_layers(widget,record) end
   end
   if minimap.frame and hud then
    local frame=widget:GetOuter():GetOuter()
@@ -4384,6 +4477,8 @@ return function(env)
       report('BASE_RADAR_CLIENT_CAPTURE_REQUESTED|source=bound_community_map')
      end
      if env.descriptor.radars_per_team~=0 and bind_native_radars(widget,state.widgets[key]) then bound=bound+1 end
+     -- #569: register icons bound this tick at the translation they were placed with.
+     if minimap and not widget.DefaultRadar and is_hud_minimap(widget) then pin_static_layers(widget,state.widgets[key]) end
     end
    end
   end

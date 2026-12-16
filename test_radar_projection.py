@@ -329,6 +329,7 @@ class RadarProjectionTest(unittest.TestCase):
             row.minimap = lua.execute("return " + minimap)
         lua.globals().descriptor = row
         lua.globals().authored = size
+        self.lua = lua
         start = SOURCE.index('local function community_radar_group(')
         end = SOURCE.index('local releaseRadarRuntime=releaseRadarRuntimeFactory(', start)
         return lua.execute(SOURCE[start:end] + FIXTURE)
@@ -464,6 +465,110 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertAlmostEqual(f.widget.TargetTranslation.X, -20000*f.widget.MapScale)
         errors = [r for r in f.reports.values() if str(r).startswith('MINIMAP_FOLLOW_ERROR|')]
         self.assertEqual(len(errors), 1, errors)
+
+    STATIC_LAYER_TREE = '''
+function(f, inside, replace_on_move)
+    -- #569: a native-shaped widget tree. UpdateTranslation moves a map panel; the
+    -- radar sensor layer sits inside or beside it; BindRadarSensors places icons
+    -- once at actor*MapScale plus whatever translation the layer does not get.
+    local w,n=f.widget,0
+    local canvasClass={GetFName=function() return {ToString=function() return 'CanvasPanelSlot' end} end}
+    local function node(name,parent)
+        n=n+1;local id=100000+n
+        local o={name=name,parent=parent,RenderTransform={Translation={X=0,Y=0}}}
+        function o:GetAddress() return id end
+        function o:GetParent() return self.parent end
+        local s={position={X=0,Y=0},writes=0}
+        function s:GetClass() return canvasClass end
+        function s:GetPosition() return {X=self.position.X,Y=self.position.Y} end
+        function s:SetPosition(v) self.position={X=v.X,Y=v.Y};self.writes=self.writes+1 end
+        o.Slot=s
+        return o
+    end
+    local root=node('root');root.Slot=nil
+    local panel=node('map panel',root)
+    local art=w.MapTexture.Slot
+    function w.MapTexture:GetParent() return panel end
+    function art:GetClass() return canvasClass end
+    function art:GetPosition() return self.position or {X=0,Y=0} end
+    local layer=node('RadarSensors',inside and panel or root)
+    layer.icons={}
+    function layer:GetChildrenCount() return #self.icons end
+    function layer:GetChildAt(i) return self.icons[i+1] end
+    function layer:ClearChildren() self.icons={} end
+    w.RadarSensors=layer
+    f.sensor_at={{20000,0},{-20000,5000}}
+    local function place(widget)
+        local t=inside and {X=0,Y=0} or widget.CachedMapTranslation or {X=0,Y=0}
+        for i,p in ipairs(f.sensor_at) do
+            layer.icons[i].Slot:SetPosition({X=p[1]*widget.MapScale+t.X,Y=p[2]*widget.MapScale+t.Y})
+        end
+    end
+    function w:BindRadarSensors()
+        layer.icons={}
+        for i in ipairs(f.sensor_at) do layer.icons[i]=node('radar icon',layer) end
+        place(self)
+        f.binds=(f.binds or 0)+1
+    end
+    local update=w.UpdateTranslation
+    function w:UpdateTranslation(d,i)
+        update(self,d,i)
+        local t=self.CachedMapTranslation
+        panel.RenderTransform.Translation={X=t.X,Y=t.Y}
+        if replace_on_move and #layer.icons>0 then place(self) end
+    end
+    function f.visible(i)
+        local o,x,y=layer.icons[i],0,0
+        while o do
+            local t=o.RenderTransform.Translation;x,y=x+t.X,y+t.Y
+            if o.Slot then local p=o.Slot.position;x,y=x+p.X,y+p.Y end
+            o=o.parent
+        end
+        return {X=x,Y=y}
+    end
+    function f.icon_writes()
+        local total=0
+        for _,icon in ipairs(layer.icons) do total=total+icon.Slot.writes end
+        return total
+    end
+end
+'''
+
+    def assert_icons_on_their_sensors(self, f, msg):
+        w = f.widget
+        for i, (x, y) in enumerate(((20000, 0), (-20000, 5000)), start=1):
+            seen = f.visible(i)
+            self.assertAlmostEqual(seen.X, x*w.MapScale + w.CachedMapTranslation.X, places=6, msg=msg)
+            self.assertAlmostEqual(seen.Y, y*w.MapScale + w.CachedMapTranslation.Y, places=6, msg=msg)
+
+    def test_sensor_icons_stay_on_their_sensors_while_the_hud_minimap_follows(self):
+        # #569: icons bound once stayed in the frame while the followed map slid under them.
+        for inside, replace in ((False, False), (True, False), (False, True)):
+            with self.subTest(layer_inside_map_panel=inside, game_replaces_icons=replace):
+                f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+                self.lua.eval(self.STATIC_LAYER_TREE)(f, inside, replace)
+                f.add_teams()
+                f.add_radars()
+                f.set_pawn(10000, 2000)
+                self.assertTrue(f.tick())
+                self.assertEqual(f.binds, 1)
+                self.assert_icons_on_their_sensors(f, 'bound')
+                for step in range(1, 6):
+                    f.set_pawn(10000 + 3000*step, 2000 - 1500*step)
+                    f.next_frame()
+                    self.assert_icons_on_their_sensors(f, f'frame {step}')
+                self.assertTrue(f.tick())
+                self.assert_icons_on_their_sensors(f, 'tick')
+                f.set_pawn(None, None)
+                f.next_frame()
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.TargetTranslation.X, -1500*f.widget.MapScale)
+                self.assert_icons_on_their_sensors(f, 'authored centre without a pawn')
+                modes = [r for r in f.reports.values() if str(r).startswith('MINIMAP_STATIC_LAYER')]
+                want = 'native' if inside or replace else 'pin'
+                self.assertEqual(modes, [f'MINIMAP_STATIC_LAYER|layer=RadarSensors|mode={want}|map={MAPS[-1][0]}'])
+                if inside:
+                    self.assertEqual(f.icon_writes(), 2, 'a layer that already moves is never shifted')
 
     def test_fullscreen_map_ignores_the_pawn_and_keeps_pan(self):
         f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},frame={width=420,height=260}}")
