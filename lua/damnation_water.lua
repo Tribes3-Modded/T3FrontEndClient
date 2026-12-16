@@ -108,6 +108,7 @@ end
 local defaults = {
     minimum=367.5, medium=735, hard=2205, exit=367.5, inner=1500, range=10000,
     cooldown=.20, life=.85, gain={easy=.50, medium=.71, hard=.89, exit=.42},
+    vfx={scale={easy=.7,medium=1,hard=1.4,exit=.6}},
     sounds={}, pitch_jitter=.06, volume_jitter=.10,
 }
 local land_water='/Game/Audio/SFX/PC/Player_Movement/Player_Land/Waves/Land_Water/'
@@ -178,6 +179,15 @@ local function merge_profile(base, patch)
         if range then
             assert(finite(value) and value>=range[1] and value<=range[2],'liquid_profile_number_invalid:'..key)
             result[key]=value
+        elseif key=='vfx' then
+            assert(type(value)=='table' and type(value.scale)=='table','liquid_vfx_scale_required')
+            local scale={}
+            for tier,n in pairs(result.vfx.scale) do scale[tier]=n end
+            for tier,n in pairs(value.scale) do
+                assert(tiers[tier] and finite(n) and n>0 and n<=10,'liquid_vfx_scale_invalid')
+                scale[tier]=n
+            end
+            result.vfx={scale=scale}
         elseif key=='sounds' or key=='gain' then
             assert(type(value)=='table','liquid_profile_tiers_required')
             local parts={}
@@ -212,6 +222,7 @@ local function merge_profile(base, patch)
             error('liquid_profile_field_unknown:'..tostring(key))
         end
     end
+    if patch.inner or patch.range or patch.attenuation then result.authored_range=true end
     assert(result.minimum<=result.medium and result.medium<=result.hard and result.inner<result.range,
            'liquid_profile_threshold_order')
     return result
@@ -267,7 +278,7 @@ local function authored_surface(item,profiles)
     if item.tint~=nil then
         assert(count_list(item.tint,3)==3,'liquid_tint_invalid')
         for _,v in ipairs(item.tint) do assert(finite(v) and v>=0 and v<=1,'liquid_tint_out_of_range') end
-        tint={X=item.tint[1],Y=item.tint[2],Z=item.tint[3]}
+        tint={R=item.tint[1],G=item.tint[2],B=item.tint[3],A=1}
     end
     -- The first Quagmire cook carries map-local wave assets until the shared
     -- profile pack supplies its own paths. Map overrides always apply last.
@@ -275,7 +286,10 @@ local function authored_surface(item,profiles)
     local local_sounds
     if type(item.proposed_global_assets)=='table' and item.proposed_global_assets.sounds~=nil then
         local_sounds=merge_profile(defaults,{sounds=item.proposed_global_assets.sounds}).sounds
-        profile=merge_profile(merge_profile(defaults,{sounds=local_sounds}),profile)
+        profile=merge_profile(profile,{})
+        local shared_sounds=profile.sounds
+        profile.sounds=local_sounds
+        profile=merge_profile(profile,{sounds=shared_sounds})
     end
     if item.overrides~=nil then profile=merge_profile(profile,item.overrides) end
     local water=item.liquid_type=='stagnant_water' or item.liquid_type=='river_water'
@@ -367,13 +381,20 @@ local function asset_loader(valid,report,load_asset)
 end
 
 local function spatial_audio(valid,report,load)
-    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates,pack_only)
+    return function(gameplay,context,pc,profile,tier,location,rotation,fallback_sound,armor,candidates,pack_only,t2_water)
         local camera=valid(pc) and pc.PlayerCameraManager
         if not valid(camera) then return end
         local listener=camera:GetCameraLocation()
         local dx,dy,dz=listener.X-location.X,listener.Y-location.Y,listener.Z-location.Z
         local distance=math.sqrt(dx*dx+dy*dy+dz*dz)
-        if distance>=profile.range then return end
+        local inner,outer=profile.inner,profile.range
+        if t2_water and not profile.authored_range then
+            -- T2 AudioClose3d, except light hard entry uses AudioDefault3d.
+            -- Convert metres at the same 1.05 scale as player movement.
+            if tier=='hard' and armor=='light' then inner,outer=2100,10500
+            else inner,outer=1050,6300 end
+        end
+        if distance>=outer then return end
         local sound,spec
         for _,candidate in ipairs(candidates or {}) do
             sound=load(candidate.asset,'/Script/Engine.SoundBase')
@@ -387,7 +408,7 @@ local function spatial_audio(valid,report,load)
         local attenuation=(spec and load(spec.attenuation,'/Script/Engine.SoundAttenuation'))
             or load(profile.attenuation,'/Script/Engine.SoundAttenuation')
         local concurrency=load(profile.concurrency,'/Script/Engine.SoundConcurrency')
-        local range_gain=attenuation and 1 or math.min(1,(profile.range-distance)/(profile.range-profile.inner))
+        local range_gain=attenuation and 1 or math.min(1,(outer-distance)/(outer-inner))
         local gain,base_pitch=profile.gain[tier],1
         local volume_jitter,pitch_jitter=profile.volume_jitter,profile.pitch_jitter
         if spec then
@@ -525,7 +546,56 @@ local function pack_ambience(env,load)
     end, clear
 end
 
-local function underwater_loops(env,load,jet,bubbles)
+-- The pack has paired waves but no client foot-contact notifications.
+-- Carry stride distance only across consecutive grounded samples in the same water.
+local function water_steps(resolve,valid)
+    local cues={}
+    for _,weight in ipairs({'light','medium','heavy'}) do
+        for _,depth in ipairs({'water','wade','uw'}) do
+            if depth~='wade' or weight=='light' then
+                local key='armor.footstep.'..weight..'.'..depth..'.'
+                local left,right=resolve(key..'lf'),resolve(key..'rf')
+                if left and right then cues[weight..depth]={left,right} end
+            end
+        end
+    end
+    if not next(cues) then return end
+    local close={range=6300,inner=1050,gain={step=1}}
+    local closest={range=3150,inner=525,gain={step=1}}
+    return function(pawn,surfaces,sample,old,height,dt,now,weight_for)
+        local water
+        for _,s in ipairs(surfaces) do
+            if s.water and s.zmin and sample.Z+height>=s.zmin and sample.Z<s.z
+                and sample.X>=s.xmin and sample.X<=s.xmax and sample.Y>=s.ymin and sample.Y<=s.ymax then
+                water=s
+                break
+            end
+        end
+        if not water or pawn:GetHealth()<=0 then return end
+        local movement=pawn.CharacterMovement
+        if not valid(movement) or movement:IsMovingOnGround()~=true or movement.bIsJetpackActive
+            or movement:IsSkiing() then return end
+        sample.water=water
+        if not old or old.water~=water or dt<=0 or dt>=.23 then return end
+        local distance=math.sqrt((sample.X-old.X)^2+(sample.Y-old.Y)^2)
+        if distance<10*dt or distance>2000*dt+15 or math.abs(sample.Z-old.Z)>height then return end
+        sample.stride=(old.stride or 0)+distance
+        sample.foot=old.foot or 1
+        sample.due=old.due
+        if sample.stride<100 or now<(sample.due or 0) then return end
+        sample.stride=sample.stride%100
+        sample.due=now+.18
+        local foot=sample.foot
+        sample.foot=3-foot
+        local armor=weight_for(pawn)
+        local depth=water.z-sample.Z
+        local kind=depth>2*height and 'uw' or armor=='light' and depth>=height and 'wade' or 'water'
+        local pair=cues[armor..kind]
+        if pair then return pair[foot],kind=='uw' and closest or close end
+    end
+end
+
+local function underwater_loops(env,load,jet,bubbles,breath)
     local valid=env.valid
     local stop_distance,inner_distance=5250,1050 -- T2 CloseLooping3d, scaled by 1.05.
     local bubble_speed_squared=105^2 -- The Torque player starts bubbles above 1 m/s.
@@ -542,6 +612,22 @@ local function underwater_loops(env,load,jet,bubbles)
             local v=pawn:GetVelocity()
             return v.X*v.X+v.Y*v.Y+v.Z*v.Z>bubble_speed_squared
         end}
+    end
+    if breath and next(breath) then
+        -- T2 ClosestLooping3d. Use only explicit armor mesh tokens. Do not
+        -- infer a voice from armor weight, team or the player's name.
+        local function variant(pawn)
+            local mesh=valid(pawn.Mesh) and pawn.Mesh:GetSkeletalMeshAsset()
+            if not mesh or not valid(mesh) then return end
+            local name='_'..mesh:GetFName():ToString():lower()..'_'
+            if name:find('_bioderm_',1,true) then return breath.bioderm end
+            if name:find('_female_',1,true) then return breath.female end
+        end
+        loops[#loops+1]={name='breath',inner=525,outer=3150,active=function()return true end,
+            select=function(pawn)
+                local ok,result=pcall(variant,pawn)
+                return ok and result or breath.default
+            end}
     end
     local voices={}
     local checked=false
@@ -611,12 +697,19 @@ local function underwater_loops(env,load,jet,bubbles)
             if distance_squared<stop_distance*stop_distance and submerged(row,surfaces) and row.pawn:GetHealth()>0 then
                 local player_voices=voices[key] or {}
                 voices[key]=player_voices
-                local gain=math.min(1,(stop_distance-math.sqrt(distance_squared))/(stop_distance-inner_distance))
+                local distance=math.sqrt(distance_squared)
                 for index,loop in ipairs(loops) do
                     local voice=player_voices[index]
-                    if loop.active(row.pawn) then
-                        local ok,updated=pcall(refresh,gameplay,row.capsule,loop.candidates,voice,gain,now)
+                    local outer,inner=loop.outer or stop_distance,loop.inner or inner_distance
+                    local candidates=loop.candidates
+                    if loop.select and distance<outer then
+                        candidates=voice and voice.candidates or loop.select(row.pawn)
+                    end
+                    if candidates and distance<outer and loop.active(row.pawn) then
+                        local gain=math.min(1,(outer-distance)/(outer-inner))
+                        local ok,updated=pcall(refresh,gameplay,row.capsule,candidates,voice,gain,now)
                         if ok then
+                            updated.candidates=candidates
                             player_voices[index]=updated
                         else
                             stop(voice)
@@ -641,11 +734,79 @@ local function underwater_loops(env,load,jet,bubbles)
     return update,clear
 end
 
+-- T2 serverAudio.cs uses the UNDERWATER room at 0.6. Translate the
+-- overlapping OpenAL EFX underwater preset fields to a private UE effect.
+local function underwater_room(env,gameplay,gs,surfaces)
+    local active,failed,tag,effect
+    local function leave()
+        if not active then return end
+        gameplay:DeactivateReverbEffect(gs,tag)
+        active=false
+    end
+    local function enter()
+        if active then return end
+        if not tag then
+            env.signature('/Script/Engine.GameplayStatics:DeactivateReverbEffect',{
+                {'WorldContextObject','ObjectProperty',0},{'TagName','NameProperty',8}})
+            env.signature('/Script/Engine.GameplayStatics:ActivateReverbEffect',{
+                {'WorldContextObject','ObjectProperty',0},{'ReverbEffect','ObjectProperty',8},
+                {'TagName','NameProperty',16},{'Priority','FloatProperty',24},
+                {'Volume','FloatProperty',28},{'FadeTime','FloatProperty',32}})
+            tag=FName('PhoenixT2Water')
+        end
+        if not env.valid(effect) then
+            local class=StaticFindObject('/Script/Engine.ReverbEffect')
+            assert(env.valid(class),'missing_reverb_class')
+            effect=StaticConstructObject(class,gs)
+            assert(env.valid(effect),'missing_reverb_effect')
+            effect.Density=0.3645
+            effect.Diffusion=1
+            effect.Gain=0.3162
+            effect.GainHF=0.01
+            effect.DecayTime=1.49
+            effect.DecayHFRatio=0.1
+            effect.ReflectionsGain=0.5963
+            effect.ReflectionsDelay=0.007
+            effect.LateGain=7.0795
+            effect.LateDelay=0.011
+            effect.AirAbsorptionGainHF=0.9943
+        end
+        active=true
+        gameplay:ActivateReverbEffect(gs,effect,tag,1,0.6,0.15)
+    end
+    local function update(pc)
+        local camera=env.valid(pc) and pc.PlayerCameraManager
+        if camera and env.valid(camera) and not gs:HasMatchEnded() then
+            local p=camera:GetCameraLocation()
+            for _,s in ipairs(surfaces) do
+                if s.water and s.zmin and p.Z>=s.zmin and p.Z<s.z
+                    and p.X>=s.xmin and p.X<=s.xmax and p.Y>=s.ymin and p.Y<=s.ymax then
+                    return enter()
+                end
+            end
+        end
+        leave()
+    end
+    return function(pc)
+        if failed and not active then return end
+        local ok,why=pcall(failed and leave or update,pc)
+        if not ok and not failed then
+            failed=true
+            pcall(leave)
+            env.report('UNDERWATER_ROOM_ERROR|'..tostring(why):sub(1,250))
+        end
+    end
+end
+
 local function factory(env)
     local valid, report = env.valid, env.report
     local current_world,current_pc
     local next_discovery,discovery_deadline
-    local clear_underwater=function()end
+    local clear_loops,room
+    local function clear_underwater()
+        if room then room(nil) end
+        if clear_loops then clear_loops() end
+    end
     local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
@@ -676,6 +837,7 @@ local function factory(env)
         local world_address = world:GetAddress()
         if current_world ~= world_address then
             clear_underwater()
+            room,clear_loops=nil,nil
             current_world=world_address
             next_discovery,discovery_deadline=0,nil
         end
@@ -714,11 +876,26 @@ local function factory(env)
             local unresolved_armor={}
             local t2=descriptor and descriptor.sound_set=='T2'
             local detected_water=t2 and merge_profile(stock_water,t2_timing) or stock_water
-            local update_underwater
+            local function weight_for(pawn)
+                local named,class_name=pcall(function()
+                    local class=pawn:GetClass()
+                    return valid(class) and class:GetFName():ToString() or nil
+                end)
+                return armor_weight(named and class_name or nil,rules,report,unresolved_armor)
+            end
+            local update_underwater,steps
+            if not stock and t2 then room=underwater_room(env,gameplay,game_state,surfaces) end
             if not stock and t2 and descriptor.resolve_sound then
+                steps=water_steps(descriptor.resolve_sound,valid)
                 local jet=descriptor.resolve_sound('armor.jet.underwater')
                 local bubbles=descriptor.resolve_sound('armor.underwater.bubbles')
-                if jet or bubbles then update_underwater,clear_underwater=underwater_loops(env,load,jet,bubbles) end
+                local cue='armor.underwater.breath'
+                local breath={default=descriptor.resolve_sound(cue),
+                    female=descriptor.resolve_sound(cue,cue..'.female'),
+                    bioderm=descriptor.resolve_sound(cue,cue..'.bioderm')}
+                if jet or bubbles or next(breath) then
+                    update_underwater,clear_loops=underwater_loops(env,load,jet,bubbles,breath)
+                end
             end
             local function splash(event,armor,now,travel_speed)
                 local surface,x,y,speed,direction=event.surface,event.x,event.y,event.speed,event.direction
@@ -745,7 +922,7 @@ local function factory(env)
                     -- A verified Ascend environment pack can leave water splashes intentionally silent.
                     local pack_only=kind=='water' and descriptor and descriptor.sound_set=='TA'
                     sound_spawned=play_audio(gameplay,game_state,pc,profile,tier,{X=x,Y=y,Z=z},rotation,
-                                             fallback_sound,armor,candidates,pack_only)
+                                             fallback_sound,armor,candidates,pack_only,t2 and kind=='water')
                 end
                 if not event.visual then return end
                 local size=math.min(1.55,0.66+speed/4600)
@@ -769,6 +946,7 @@ local function factory(env)
                     if #pool.slots==0 then return end
                     pool.next=pool.next % #pool.slots + 1
                     slot=pool.slots[pool.next]
+                    size=profile.vfx.scale[tier]
                 else
                     next_slot=next_slot % #slots + 1
                     slot=slots[next_slot]
@@ -781,7 +959,16 @@ local function factory(env)
                     mesh:SetMaterial(0, slot.material)
                 end
                 slot.time,slot.life = now,profile.life or SPLASH_SECONDS
-                if surface.tint then slot.material:SetVectorParameterValue(FName('SplashColor'),surface.tint) end
+                -- Map Tool cooks SplashColor. A single pool can serve several liquids.
+                if surface.tint or slot.original_color then
+                    local name=FName('SplashColor')
+                    if not slot.original_color then
+                        local c=slot.material:K2_GetVectorParameterValue(name)
+                        slot.original_color={R=c.R,G=c.G,B=c.B,A=c.A}
+                    end
+                    slot.material:SetVectorParameterValue(name,surface.tint or slot.original_color)
+                    if not surface.tint then slot.original_color=nil end
+                end
                 actor:SetActorScale3D({X=size, Y=size, Z=size})
                 actor:K2_TeleportTo({X=x, Y=y, Z=z+23}, rotation)
                 slot.material:SetScalarParameterValue(age_parameter, 0.07)
@@ -821,6 +1008,20 @@ local function factory(env)
                             end
                             observed[key] = sample
                             local old = previous[key]
+                            if steps then
+                                local ok,why=pcall(function()
+                                    if game_state:HasMatchEnded() then return end
+                                    local cues,profile=steps(pawn,surfaces,sample,old,half_height,dt,now,weight_for)
+                                    if cues then
+                                        play_audio(gameplay,game_state,current_pc,profile,'step',
+                                            {X=sample.X,Y=sample.Y,Z=sample.Z},rotation,nil,nil,cues,true)
+                                    end
+                                end)
+                                if not ok then
+                                    report('LIQUID_STEP_ERROR|'..tostring(why))
+                                    steps=nil
+                                end
+                            end
                             sample.next_splash=old and old.next_splash
                             sample.next_exit_sound=old and old.next_exit_sound
                             local splash_ready=now>=(sample.next_splash or 0)
@@ -851,11 +1052,7 @@ local function factory(env)
                                     end
                                     if event then
                                         local surface=event.surface
-                                        local named,class_name=pcall(function()
-                                            local class=pawn:GetClass()
-                                            return valid(class) and class:GetFName():ToString() or nil
-                                        end)
-                                        local armor=armor_weight(named and class_name or nil,rules,report,unresolved_armor)
+                                        local armor=weight_for(pawn)
                                         if surface.profile then
                                             if not surface.failed then
                                                 local ok,why=pcall(splash,event,armor,now,travel_speed)
@@ -875,10 +1072,11 @@ local function factory(env)
                     end
                 end)
                 previous = observed
+                if room then room(current_pc) end
                 if update_underwater then
                     local ok,why=pcall(update_underwater,gameplay,game_state,current_pc,surfaces,underwater_players,now)
                     if not ok then
-                        clear_underwater()
+                        clear_loops()
                         update_underwater=nil
                         report('UNDERWATER_AUDIO_ERROR|'..tostring(why))
                     end

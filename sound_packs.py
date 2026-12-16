@@ -1,6 +1,6 @@
 """Download the released sound packs a map asks for from the content store (T3BackEndServer#117).
 
-Hosts keep only each pack's pack.json and never serve packs (T3BackEndServer#230). A Starter fetches them itself
+Hosts can mirror verified packs outside the match bundle (T3BackEndServer#232). A Starter fetches them first
 from the content store the server advertises (``contentStore``), reading its own channel's index:
 ``index/production.json`` for Stable and ``index/test.json`` for Beta (release_channel.py).
 
@@ -17,6 +17,7 @@ where the sound catalog finds it.
 Nothing here may block a join: a missing, unreleased or failed pack uses retail T3 sounds for its category.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 from http.client import HTTPException
 import json
@@ -341,6 +342,8 @@ def _atomic_write(path, raw):
     try:
         with temporary.open('xb') as stream:
             stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())  # A crash must leave the old record or the new one, never zeros (#427).
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -357,7 +360,10 @@ class SoundPackSync:
     """Fetch one source set's released packs from the content store, once per version."""
 
     def __init__(self, store, cache, *, opener=None, cancelled=None, client_version=None,
-                 workers=WORKERS, budget=SYNC_SECONDS, clock=time.monotonic, disk_reserve=None, emit=print):
+                 workers=WORKERS, budget=SYNC_SECONDS, clock=time.monotonic, disk_reserve=None, emit=print,
+                 host_open=None):
+        self.host_open = host_open
+        self.host_only = False
         base, prefix = store
         self.base = f'{base}/{prefix.strip("/") + "/" if prefix else ""}'
         self.cache = cache
@@ -377,19 +383,43 @@ class SoundPackSync:
         if self.deadline is not None and self.clock() > self.deadline:
             raise SoundPackError('Sound pack download ran out of time; it continues on the next join.')
 
-    def _get(self, key, limit):
-        request = urllib.request.Request(self.base + key, headers={'User-Agent': AGENT})
-        for attempt in range(BUSY_RETRIES + 1):
-            self._check()
-            try:
-                response = self.open(request, timeout=TIMEOUT)
-                break
-            except urllib.error.HTTPError as error:
-                if error.code not in BUSY_STATUSES or attempt == BUSY_RETRIES:
-                    raise SoundPackError(f'The content store answered {error.code} for {key}.') from error
-                delay = _retry_after(error.headers.get('Retry-After') if error.headers else None)
-                self.cancelled.wait(delay if delay is not None else attempt + 1)
-        with response:
+    @contextmanager
+    def _response(self, key, digest):
+        self._check()
+        response = None
+        if not self.host_only:
+            request = urllib.request.Request(self.base + key, headers={'User-Agent': AGENT})
+            for attempt in range(BUSY_RETRIES + 1):
+                self._check()
+                try:
+                    response = self.open(request, timeout=TIMEOUT)
+                    break
+                except urllib.error.HTTPError as error:
+                    error.close()
+                    if error.code not in BUSY_STATUSES or attempt == BUSY_RETRIES:
+                        if self.host_open is None:
+                            raise SoundPackError(f'The content store answered {error.code} for {key}.') from error
+                        break
+                    delay = _retry_after(error.headers.get('Retry-After') if error.headers else None)
+                    self.cancelled.wait(delay if delay is not None else attempt + 1)
+                except (OSError, HTTPException):
+                    if self.host_open is None:
+                        raise
+                    break
+        if response is not None:
+            with response:
+                yield response
+            return
+        self._check()
+        # Only an unavailable index delegates selection to the connected host.
+        # An available store index pins every fallback request by digest.
+        if digest is None:
+            self.host_only = True
+        with self.host_open(self.cache.channel, digest or 'index.json', self._check) as response:
+            yield response
+
+    def _get(self, key, limit, sha=None):
+        with self._response(key, sha) as response:
             if response.status != 200:
                 raise SoundPackError(f'The content store returned an unexpected answer for {key}.')
             raw = response.read(limit + 1)
@@ -398,7 +428,7 @@ class SoundPackSync:
             return raw
 
     def _document(self, key, limit, sha=None):
-        raw = self._get(key, limit)
+        raw = self._get(key, limit, sha)
         if sha is not None and hashlib.sha256(raw).hexdigest() != sha:
             raise SoundPackError(f'{key} failed SHA-256 verification.')
         try:
@@ -414,19 +444,7 @@ class SoundPackSync:
         temporary = output.with_name(output.name + '.' + uuid.uuid4().hex + '.tmp')
         checksum = hashlib.sha256()
         try:
-            request = urllib.request.Request(self.base + f'files/{row["sha256"]}', headers={'User-Agent': AGENT})
-            response = None
-            for attempt in range(BUSY_RETRIES + 1):
-                self._check()
-                try:
-                    response = self.open(request, timeout=TIMEOUT)
-                    break
-                except urllib.error.HTTPError as error:
-                    if error.code not in BUSY_STATUSES or attempt == BUSY_RETRIES:
-                        raise SoundPackError(f'The content store answered {error.code} for a pack file.') from error
-                    delay = _retry_after(error.headers.get('Retry-After') if error.headers else None)
-                    self.cancelled.wait(delay if delay is not None else attempt + 1)
-            with response, temporary.open('xb') as stream:
+            with self._response('files/' + row['sha256'], row['sha256']) as response, temporary.open('xb') as stream:
                 if response.status != 200 or response.length not in (None, row['bytes']):
                     raise SoundPackError('The content store returned an unexpected pack file.')
                 remaining = row['bytes']
@@ -446,6 +464,7 @@ class SoundPackSync:
 
     def sync(self, sound_set):
         """Install this set's released packs; returns {pack id: version} of the packs now installed."""
+        self.host_only = False
         self.deadline = self.clock() + self.budget
         channel = self.cache.channel
         _, index = self._document(f'index/{channel}.json', MAX_INDEX)

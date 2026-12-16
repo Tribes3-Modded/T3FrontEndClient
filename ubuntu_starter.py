@@ -262,7 +262,7 @@ class GameHandoff:
 
     def _send(self, role, **values):
         from community_transport import CommunityError
-        from player_profile import load_flag_marker_size
+        from player_profile import load_flag_marker_percent
         with self.lock:
             if self.snapshot()['status'] in ACTIVE:
                 raise CommunityError('A Clan Wars game is already open.')
@@ -286,7 +286,7 @@ class GameHandoff:
                 details = dict(connection=self.lobby.connection, role=role,
                                code=self.lobby.code, token=self.lobby.token, player=self.lobby.player_id,
                                direct_session=self.lobby.direct_session,
-                               flag_marker_size=load_flag_marker_size(),
+                               flag_marker_percent=load_flag_marker_percent(),
                                match_server_label=getattr(self.lobby, 'match_server_label', None),
                                **values)
             write_private(request/'request.json', details)
@@ -355,7 +355,22 @@ class GameHandoff:
                 self._cancel()
 
 
-def open_menu(state, *, launch=subprocess.Popen, run=None):
+def wait_for_menu_exit(state, *, timeout=30):
+    # Proton writes finished just before the Steam dispatcher releases
+    # this lock. Both Snap and regular Steam lock the same inode.
+    from ubuntu_startup import StarterBusy
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with exclusive(state / 'steam-session.lock'):
+                return
+        except StarterBusy:
+            if time.monotonic() >= deadline:
+                raise StarterBusy('Steam is still closing the last session. Try again when it exits.')
+            time.sleep(.2)
+
+
+def open_menu(state, *, launch=subprocess.Popen, present=None):
     """Start a test release in the in-game menu, as the Windows Starter does (ubuntu_menu).
 
     Returns None when this launch has no menu, ('closed', None) after the menu ran, or ('classic', reason)
@@ -381,16 +396,21 @@ def open_menu(state, *, launch=subprocess.Popen, run=None):
         request = shared/'joins'/identifier
         request.mkdir(mode=0o700, parents=True)
         write_private(request/'request.json', ubuntu_menu.menu_request(opened=ubuntu_menu.process_started()))
+    except (OSError, ValueError) as exc:
+        return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
+
+    def start_steam():
         try:
             launch([steam, '-applaunch', APP_ID, MARKER+identifier],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
+        except (OSError, ValueError):
             (request/'request.json').unlink(missing_ok=True)
             request.rmdir()
             raise
-    except (OSError, ValueError) as exc:
-        return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
-    return (run or ubuntu_menu.run_native)(ROOT, request)
+
+    return ubuntu_menu.run_native(ROOT, request, start_steam=start_steam,
+                                  present=present or ubuntu_menu.with_status_window,
+                                  wait_for_exit=lambda: wait_for_menu_exit(state))
 
 
 def dispatch(command):
@@ -438,6 +458,16 @@ def dispatch(command):
             argv, env, session = prepare_launch(ROOT, [part for part in command if part not in markers],
                                                isolated_env, workspace=state/'game-files', state_directory=state,
                                                join_directory=request)
+            # Proton runs the community game in a separate prefix. Read preferences
+            # from Steam's original prefix only when its player is unambiguous.
+            env.pop('T3_RETAIL_LOCAL_APP_DATA', None)
+            from ubuntu_join_worker import steam_retail_local_data
+            retail = steam_retail_local_data(os.environ.get('STEAM_COMPAT_DATA_PATH'))
+            if retail:
+                from linux_launcher import mapped_path, proton_drives
+                local = mapped_path(retail, proton_drives(compat))
+                if local:
+                    env['T3_RETAIL_LOCAL_APP_DATA'] = local
             env[START_TIMES_ENV] = handoff_times(asked, handed, time.time())  # written to bridge.log
             with log_path.open('wb') as log:
                 code = run_in_terminal(argv, env, ROOT, log)
@@ -571,6 +601,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 if self.maps_panel is not None:
                     self.maps_panel.pack_forget()
                 return
+            if name in ('lobbies', 'live') and lobby.public_only:
+                name = 'public'
             panel = {'armor': self.armor_panel, 'public': self.public_panel}.get(name)
             if panel is not None:
                 self.current_panel = name
@@ -676,15 +708,22 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 saved_key = prefs.get('key')
                 key = tk.StringVar(settings, keys[saved_key] if type(saved_key) is int and saved_key in keys
                                    else keys[direct_client.DEFAULT_PTT_KEY])
-                voice_status = tk.StringVar(settings)
+                timing = 'Changes apply within a second during a match.'
+                voice_status = tk.StringVar(settings, timing)
+
+                saved_voice = (enabled.get(), key.get())
 
                 def save_voice():
+                    nonlocal saved_voice
                     try:
                         write_json(storage/VOICE_FILE, {'enabled': enabled.get(), 'key': key_names[key.get()]})
-                    except (OSError, ValueError, KeyError) as exc:
-                        voice_status.set(str(exc))
+                    except (OSError, ValueError, KeyError):
+                        enabled.set(saved_voice[0])
+                        key.set(saved_voice[1])
+                        voice_status.set('Could not save. The previous voice setting is still in use.')
                         return
-                    voice_status.set('Proximity voice on.' if enabled.get() else 'Proximity voice off.')
+                    saved_voice = (enabled.get(), key.get())
+                    voice_status.set(('Proximity voice on. ' if enabled.get() else 'Proximity voice off. ') + timing)
                     self.refresh_voice_notice()
                     if self.tool_tips is not None:
                         self.tool_tips.event('setting_changed', 'proximity_voice')
@@ -703,7 +742,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 self.add_release_channel_setting(settings)
                 if self.cluster_picker is not None:
                     self.cluster_picker.add_local_list_setting(settings)
-            self.add_flag_marker_size_setting(settings)
+            self.add_flag_marker_percent_setting(settings)
             self.button(settings, 'About this launcher', lambda: messagebox.showinfo(
                 'About this launcher',
                 f'Clan Wars connects to {lobby.authority} for lobbies and matches. '
@@ -897,6 +936,18 @@ def main(args=None, *, owned_state=None, on_ready=None):
         notice = None
         if versioned and not parsed.check_lobby:
             menu = open_menu(state)
+            if menu is not None and menu[0] == 'retry':
+                # A pre-game switch failed. Ask Steam once for the current
+                # release, carrying the one-shot guard in the new request.
+                # No reason: the player chose "Not now" in the launch window (#462), so no second window.
+                if menu[1]:
+                    print(menu[1], file=sys.stderr)
+                    try:
+                        from tkinter import messagebox
+                        messagebox.showwarning('Phoenix Rising', menu[1] + '\nStarting your current release.')
+                    except Exception:
+                        pass  # Keep the logged reason on a headless start.
+                menu = open_menu(state)
             if menu is not None:
                 if menu[0] == 'closed':
                     return 0  # ubuntu_startup restarts into a release selected from the menu
@@ -932,7 +983,7 @@ def main(args=None, *, owned_state=None, on_ready=None):
                 capabilities = coordinator.capabilities()
                 coordinator.live_matches()
                 print(f'Connected to Phoenix Rising. {len(coordinator.server_maps)} maps; '
-                      f'Public CTF: {capabilities.get("publicCTF") is True}. Proton was not started.')
+                      f'Public lobby: {capabilities.get("publicCTF") is True}. Proton was not started.')
                 return 0
             if not versioned:
                 lobby, selected = direct_client.preferred_regional_lobby(coordinator)

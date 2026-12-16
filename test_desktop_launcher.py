@@ -12,7 +12,8 @@ import tkinter.font as tkfont
 import unittest
 from unittest.mock import Mock, patch
 
-from desktop_launcher import Desktop, LOBBY_LOCK_RULES_ENABLED
+from desktop_launcher import (Desktop, GAME_DEFAULT_READOUT, LOBBY_LOCK_RULES_ENABLED,
+                              UNSAVED_PROJECTILE_STATUS)
 from community_transport import CommunityConnectionError, CommunityError, RESULT_STATS
 from community_maps import options
 
@@ -34,6 +35,8 @@ class FakeLobby:
         elif operation=='map': self.room['map']=data['map']
         elif operation == 'rules' and 'locked' in data:
             self.room['locked'] = data['locked']
+        elif operation == 'rules' and 'teamBalanceLimit' in data:
+            self.room['teamBalanceLimit'] = data['teamBalanceLimit']
         elif operation == 'rules' and 'waitForAllPlayers' in data:
             self.room['waitForAllPlayers'] = data['waitForAllPlayers']
         elif operation=='start': self.room['phase']='ready'
@@ -43,9 +46,10 @@ class FakeLobby:
 
 
 class MutatorLobby(FakeLobby):
-    def __init__(self, *, capacity=24, **caps):
+    def __init__(self, *, capacity=24, flag_default=True, **caps):
         super().__init__()
         self.capacity = capacity
+        self.flag_default = flag_default  # False: a host from before flag indicators defaulted to on
         self.caps = {'matchStartEnabled': True, 'matchRulesEnabled': True, 'matchLimitsEnabled': True,
                      'fallDamageEnabled': True, 'privateLobbyAdmission': True,
                      LOBBY_LOCK_RULES_ENABLED: True, 'waitForAllPlayersEnabled': True,
@@ -62,7 +66,7 @@ class MutatorLobby(FakeLobby):
                      'locked': locked, 'allowSpectators': True, 'weather': None, 'weatherDefault': True,
                      'boundary': None, 'boundaryDefault': None, 'waitForAllPlayers': False,
                      'matchLimits': {'scoreLimit': None, 'matchMinutes': None},
-                     'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': False,
+                     'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': self.flag_default,
                                'fallDamage': False}}
         return self.room
 
@@ -172,6 +176,57 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=2)
 
+    def test_fullscreen_start_tracks_send_and_reply_before_host_progress(self):
+        from community_transport import CommunityClient
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        lobby.capabilities = lambda: {'lobbyStartCancellation': True, 'matchStartEnabled': True}
+        lobby.code, lobby.token, lobby.player_id = 'ABC234', 'private-token', 'one'
+        client = CommunityClient('community.test', 18443, '100.101.0.1', {})
+        lobby.request_match_start = client.request_match_start
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        send, reply = Event(), Event()
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 3
+            while not condition() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertTrue(condition(), app.phase.get())
+
+        try:
+            wait_for(lambda: not app.busy)
+            app.render(lobby.room)
+            with patch('community_transport.PinnedHTTPSConnection') as connection, patch('desktop_launcher.print') as log:
+                conn = connection.return_value
+                conn.request.side_effect = lambda *a, **kw: send.wait(4)
+                response = Mock(status=200)
+                response.getheader.return_value = 'application/json'
+                room = dict(lobby.room, phase='starting', match={'id': 'm', 'status': 'starting',
+                                                                 'progress': 'Checking server files (2s elapsed)'})
+                response.read.return_value = json.dumps({'room': room}).encode()
+                conn.getresponse.side_effect = lambda: reply.wait(4) and response
+                app.start_button.invoke()
+                self.assertIn('Sending start request', app.phase.get())
+                send.set()
+                wait_for(lambda: 'Waiting for server reply' in app.phase.get())
+                app.lobby_start.started_at = time.monotonic() - 7
+                app.poll_lobby_start()
+                self.assertIn('7s elapsed', app.phase.get())
+                app.render(lobby.room)
+                self.assertIn('Waiting for server reply', app.phase.get())
+                reply.set()
+                wait_for(lambda: 'Checking server files (2s elapsed)' in app.phase.get())
+                self.assertEqual(conn.request.call_count, 1)
+                log.assert_not_called()
+        finally:
+            send.set()
+            reply.set()
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_fullscreen_cancel_match_remains_available_until_host_confirms_cleanup(self):
         root = tk.Tk()
         root.withdraw()
@@ -198,10 +253,12 @@ class DesktopTest(unittest.TestCase):
             app.start_button.invoke()
             request_id = app.lobby_start.request_id
             wait_for(lambda: app.room['phase'] == 'starting')
-            lobby.request_match_start.assert_called_once_with(request_id, seat)
+            lobby.request_match_start.assert_called_once()
+            self.assertEqual(lobby.request_match_start.call_args.args, (request_id, seat))
             self.assertEqual(app.leave_button.cget('text'), 'Cancel')
             app.leave_button.invoke()
             wait_for(lambda: 'Cancellation is unconfirmed' in app.status.get())
+            self.assertIn('Select Cancel to clear', app.phase.get())
             self.assertEqual(app.leave_button.cget('state'), 'normal')
             self.assertEqual(lobby.code, seat[0])
             app.leave_button.invoke()
@@ -1415,6 +1472,18 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(str(app.live_team.cget('state')), 'disabled')
             app.render_live_matches([dict(locked, locked=False, canJoin=True, joinReason='')])
             self.assertEqual(str(app.live_team.cget('state')), 'readonly')
+            blocked = dict(locked, locked=False, canJoin=True, joinReason='', teamBlocks={'red': 'Wait 10s'})
+            app.render_live_matches([blocked])
+            app.live_team.current(2)
+            app.live_team.event_generate('<<ComboboxSelected>>')
+            self.assertEqual(app.live_join_button.cget('state'), 'disabled')
+            self.assertEqual(app.live_join_reason.get(), 'Wait 10s')
+            self.assertEqual(str(app.live_team.cget('state')), 'readonly')
+            app.live_team.current(1)
+            app.live_team.event_generate('<<ComboboxSelected>>')
+            self.assertEqual(app.live_join_button.cget('state'), 'normal')
+            self.assertEqual(app.live_join_reason.get(), '')
+            app.render_live_matches([dict(locked, locked=False, canJoin=True, joinReason='')])
             app.live_team.current(2)
             with patch.object(app, 'run_async') as enter, patch.object(lobby, 'join_match', create=True) as join:
                 app.join_live_selected()
@@ -1499,6 +1568,53 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    def test_team_balance_limit_is_a_capability_gated_leader_preset(self):
+        from desktop_launcher import lobby_rule_snapshot
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+
+        def wait_idle():
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertFalse(app.busy)
+
+        try:
+            wait_idle()
+            lobby.room['teamBalanceLimit'] = 1
+            app.render(lobby.room)
+            self.assertFalse(app.balance_row.winfo_manager())
+            self.assertNotIn('teamBalanceLimit', lobby_rule_snapshot(lobby.room, app.caps))
+            app.caps['teamBalanceLimitEnabled'] = True
+            app.render(lobby.room)
+            self.assertEqual(str(app.balance_limit.cget('state')), 'readonly')
+            app.balance_limit.current(1)
+            app.balance_limit.event_generate('<<ComboboxSelected>>')
+            wait_idle()
+            self.assertIn(('rules', {'teamBalanceLimit': 2}), lobby.calls)
+            self.assertEqual(lobby_rule_snapshot(lobby.room, app.caps)['teamBalanceLimit'], 2)
+            self.assertEqual(lobby_rule_snapshot(lobby.room, app.caps, defaults=True)['teamBalanceLimit'], 1)
+            self.assertEqual(app.bot_units.cget('text'), 'Total bots')
+            app.caps.update(lobbyBotFill=True, matchRulesEnabled=True)
+            from community_transport import DEFAULT_LOBBY_RULES
+            filled = dict(lobby.room, locked=False, rules=dict(DEFAULT_LOBBY_RULES, botCount=5))
+            app.render(filled)
+            self.assertEqual(app.bot_units.cget('text'), 'Fill to (per team)')
+            self.assertEqual(app.bot_count.get(), '5')
+            self.assertFalse(app.balance_row.winfo_manager())
+            self.assertEqual(lobby_rule_snapshot(filled, app.caps)['rules']['botCount'], 5)
+            app.render(dict(filled, locked=True))
+            self.assertTrue(app.balance_row.winfo_manager())
+            for room in (dict(lobby.room, playerId='two'), dict(lobby.room, phase='starting')):
+                app.render(room)
+                self.assertEqual(str(app.balance_limit.cget('state')), 'disabled')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_wait_for_all_players_requires_capability_and_setup_leader(self):
         root = tk.Tk()
         root.withdraw()
@@ -1532,6 +1648,31 @@ class DesktopTest(unittest.TestCase):
         finally:
             app.close()
             app.close_worker.join(2)
+
+    def test_fullscreen_home_scene_persists_and_recovers_from_write_failure(self):
+        from phoenix_retail_package import HOME_SCENES, read_scene
+        root = tk.Tk()
+        root.withdraw()
+        root._phoenix_embedded = True
+        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
+        try:
+            with TemporaryDirectory() as folder, patch('release_installs.starter_profile', return_value=Path(folder)):
+                picker = app.add_home_scene_setting(root)
+                for key in ('bridge', 'oasis', 'default'):
+                    picker.set(HOME_SCENES[key])
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(read_scene(Path(folder)), key)
+                with patch.object(Path, 'replace', side_effect=PermissionError) as replace:
+                    picker.current(1)
+                    picker.event_generate('<<ComboboxSelected>>')
+                    replace.assert_called_once()
+                    self.assertEqual(picker.current(), 0)
+                    self.assertEqual(read_scene(Path(folder)), 'default')
+                    self.assertFalse(list(Path(folder).glob('*.tmp')))
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+            self.assertFalse(app.close_worker.is_alive())
 
     def test_fullscreen_settings_import_map_zip_updates_map_status(self):
         root = tk.Tk()
@@ -1570,7 +1711,7 @@ class DesktopTest(unittest.TestCase):
             app.close_worker.join(2)
 
     def test_flag_marker_size_is_saved_per_profile(self):
-        from player_profile import load_flag_marker_size
+        from player_profile import load_flag_marker_percent
 
         root = tk.Tk()
         root.withdraw()
@@ -1583,18 +1724,26 @@ class DesktopTest(unittest.TestCase):
                     app.show_settings()
                     panel = app.settings_window
                     slider = next(widget for widget in panel.winfo_children() if isinstance(widget, tk.Scale))
-                    self.assertEqual((slider.get(), float(slider.cget('to'))), (4, 4))
-                    for step in (1, 2, 3):
-                        slider.set(step)
+                    self.assertEqual((slider.get(), float(slider.cget('to'))), (100, 100))
+                    # The slider holds the real percent (#491): any whole number, snapping near a notch.
+                    for moved, percent in ((25, 25), (37, 37), (48, 50), (61, 61), (73, 75)):
+                        slider.set(moved)
                         root.update()
-                        self.assertEqual(load_flag_marker_size(), step)
+                        root.update()  # the snap writes the notch back, and the slider redraws
+                        self.assertEqual(slider.get(), percent)
+                        self.assertEqual(load_flag_marker_percent(), percent)
+                        self.assertEqual(json.loads((first / 'flag-marker-size.json').read_text()),
+                                         {'sizePercent': percent})
+                        shown = [panel.getvar(str(widget.cget('textvariable'))) for widget in panel.winfo_children()
+                                 if isinstance(widget, tk.Label) and str(widget.cget('textvariable'))]
+                        self.assertIn(f'In-world flag marker size · {percent}%', shown)
                     panel.destroy()
                     app.show_settings()
                     reopened = next(widget for widget in app.settings_window.winfo_children()
                                     if isinstance(widget, tk.Scale))
-                    self.assertEqual(reopened.get(), 3)
+                    self.assertEqual(reopened.get(), 75)
                 with patch('player_profile.user_profile_root', return_value=second):
-                    self.assertEqual(load_flag_marker_size(), 4)
+                    self.assertEqual(load_flag_marker_percent(), 100)
         finally:
             app.close()
             app.close_worker.join(2)
@@ -1652,6 +1801,12 @@ class DesktopTest(unittest.TestCase):
             forward, lateral = (widget for widget in children if isinstance(widget, tk.Scale))
             readouts = [label for header in children if isinstance(header, tk.Frame)
                         for label in header.winfo_children() if label.cget('textvariable')]
+            status = next(widget for widget in children if isinstance(widget, tk.Label)
+                          and widget.cget('textvariable') and widget.cget('wraplength'))
+
+            def status_text():
+                root.update()
+                return status.cget('text')
 
             self.assertEqual(select.get(), 'Assault Rifle')
             self.assertEqual((forward.get(), lateral.get()), (37, 84))
@@ -1659,11 +1814,18 @@ class DesktopTest(unittest.TestCase):
                 self.assertEqual((slider.cget('from'), slider.cget('to'), slider.cget('resolution')),
                                  (0.0, 100.0, 1.0))
 
+            self.assertEqual(status_text(), '')
             forward.set(0)
             lateral.set(100)
             self.assertEqual([label.cget('text') for label in readouts], ['0%', '100%'])
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
             self.assertEqual(load_projectile_settings()['assaultrifle'], [37, 84])
             save.invoke()
+            self.assertEqual(status_text(), 'Saved Assault Rifle.')
+            lateral.set(99)
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
+            lateral.set(100)
+            self.assertEqual(status_text(), '')
 
             select.set('Bolt Launcher')
             select.event_generate('<<ComboboxSelected>>')
@@ -1671,9 +1833,25 @@ class DesktopTest(unittest.TestCase):
             defaults.invoke()
             self.assertEqual([slider.cget('state') for slider in (forward, lateral)],
                              ['disabled', 'disabled'])
-            self.assertEqual([label.cget('text') for label in readouts], ['', ''])
+            # Parked sliders must never read as a saved 0% (#541).
+            self.assertEqual([label.cget('text') for label in readouts],
+                             [GAME_DEFAULT_READOUT, GAME_DEFAULT_READOUT])
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
             save.invoke()
             self.assertEqual(load_projectile_settings(), {'assaultrifle': [0, 100]})
+
+            # A weapon that was never saved shows the game default, not 0%, until it is saved.
+            select.set('Bolt Launcher')
+            select.event_generate('<<ComboboxSelected>>')
+            self.assertEqual([label.cget('text') for label in readouts],
+                             [GAME_DEFAULT_READOUT, GAME_DEFAULT_READOUT])
+            self.assertEqual(status_text(), '')
+            defaults.invoke()
+            self.assertEqual([label.cget('text') for label in readouts], ['0%', '0%'])
+            self.assertEqual(status_text(), UNSAVED_PROJECTILE_STATUS)
+            save.invoke()
+            self.assertEqual(load_projectile_settings()['boltlauncher'], [0, 0])
+            self.assertEqual(status_text(), 'Saved Bolt Launcher.')
 
     def test_match_rules_controls_respect_map_and_leader(self):
         root = tk.Tk()
@@ -1842,6 +2020,446 @@ class DesktopTest(unittest.TestCase):
         app.name.set('One')
         return app
 
+    def test_fullscreen_play_now_reuses_public_admission_and_team_limits(self):
+        sys.path.insert(0, str(Path(__file__).parent/'experimental/direct-hosting/src'))
+        self.addCleanup(sys.path.pop, 0)
+        from direct_client import PublicCTFPanel
+        lobby = MutatorLobby()
+        lobby.public_only = False
+        app = self.new_mutator_starter(lobby)
+        app.show_panel = Mock()
+        panel = PublicCTFPanel(tk, app, lobby)
+        self.assertIs(panel.play_now.master.master.master, app.server_toolbar)
+        self.assertFalse(any(child.cget('text') == 'Public CTF' for child in app.sidebar.winfo_children()
+                             if isinstance(child, tk.Button)))
+        panel.submit = Mock()
+        panel.render_teams({'joinChoices': {'auto': 'Full'}}, True)
+        panel.play_now.invoke()
+        panel.submit.assert_not_called()
+        panel.render_teams({'joinChoices': {'auto': None}, 'rejoin': True}, True)
+        self.assertEqual(panel.play_now['text'], 'REJOIN')
+        app.game = Mock()
+        panel.play_now.invoke()
+        app.show_panel.assert_called_once_with('public')
+        self.assertEqual(panel.submit.call_args.args[0], 'start')
+        panel.submit.call_args.args[1]()
+        app.game.start_public.assert_called_once_with('One', team='auto')
+        panel.pending.add('start')
+        panel.play_now.invoke()
+        self.assertEqual(panel.submit.call_count, 1)
+        app.game = None
+
+    def test_fullscreen_tribes_audio_preserves_unavailable_and_rejects_stale_reply(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            exchange = base/'exchange'
+            exchange.mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
+                       if isinstance(b, tk.Button)}
+            buttons['Tribes Audio'].invoke()
+            audio = window._phoenix_tribes_audio
+            self.assertTrue(audio.winfo_manager())
+            command, reply = exchange/'audio-request.txt', exchange/'audio-reply.txt'
+            self.assertEqual(command.read_text(), audio.pending + '|read')
+            before = '037000023xxxxxxxxxxxx1000'
+            reply.write_text(audio.pending + '|' + before)
+            self.wait_for_mutator_response(app, lambda: audio.pending is None)
+            self.assertEqual([field.get() for field in audio.fields[:3]], ['37%', '0%', '23%'])
+            self.assertTrue(audio.fields[3].instate(['disabled']))
+            self.assertEqual(audio.fields[7].get(), '100%')
+            apply = next(b for row in audio.winfo_children() for b in row.winfo_children()
+                         if isinstance(b, tk.Button) and b['text'] == 'Apply audio')
+            audio.fields[0].set('101')
+            apply.invoke()
+            self.assertIsNone(audio.pending)
+            audio.fields[0].set('45%')
+            audio.fields[8].current(1)
+            apply.invoke()
+            after = '045000023xxxxxxxxxxxx1001'
+            self.assertEqual(command.read_text(), audio.pending + '|' + before + after)
+            reply.write_text(audio.pending + '|' + before)
+            self.wait_for_mutator_response(app, lambda: audio.pending is None)
+            self.assertEqual(apply['state'], 'disabled')
+            self.assertIn('Reload', audio.status.get())
+            buttons['Phoenix Settings'].invoke()
+            self.assertFalse(audio.winfo_manager())
+
+    def test_tribes_settings_categories_validate_steps_and_load_saved_choices(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            exchange = base/'exchange'
+            exchange.mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
+                       if isinstance(b, tk.Button)}
+            buttons['Tribes Settings'].invoke()
+            graphics = window._phoenix_tribes_settings
+            (exchange/'graphics-reply.txt').write_text(graphics.pending + '|321123')
+            self.wait_for_mutator_response(app, lambda: graphics.pending is None)
+            for label, section, before, index, value, expected in (
+                    ('Interface', 'hud', 'xxx'*3 + '006' + 'xxx'*10 + '000050', 3, 'Red', '001'),
+                    ('Camera', 'camera', '120xxxxxxxxx022xxx001', 4, '2.4', '024'),
+                    ('Controls', 'controls', 'xxx000091' + 'xxx'*5 + '000001000', 2, '50.5', '101')):
+                buttons[label].invoke()
+                page = window._phoenix_tribes_sections[section]
+                self.assertTrue(page.winfo_manager())
+                self.assertFalse(graphics.winfo_manager())
+                command = exchange/f'{section}-request.txt'
+                reply = exchange/f'{section}-reply.txt'
+                self.assertEqual(command.read_text(), page.pending + '|read')
+                reply.write_text(page.pending + '|' + before)
+                self.wait_for_mutator_response(app, lambda: page.pending is None)
+                apply = next(b for row in page.winfo_children() for b in row.winfo_children()
+                             if isinstance(b, tk.Button) and b['text'] == 'Apply ' + section)
+                if section == 'hud':
+                    self.assertEqual(page.fields[index].get(), 'Purple')
+                else:
+                    page.fields[index].set('2.35')
+                    apply.invoke()
+                    self.assertIsNone(page.pending)
+                    self.assertIn('steps', page.status.get())
+                page.fields[index].set(value)
+                after = before[:index*3] + expected + before[index*3+3:]
+                if section == 'hud':
+                    self.assertEqual([x.get() for x in page.fields[-2:]], ['Off', '50%'])
+                    page.fields[-2].set('On')
+                    page.fields[-1].set('0%')
+                    after = after[:-6] + '001000'
+                if section == 'camera':
+                    self.assertEqual(page.fields[-1].get(), 'On')
+                    page.fields[-1].set('Off')
+                    after = after[:-3] + '000'
+                if section == 'controls':
+                    self.assertEqual([x.get() for x in page.fields[-3:]], ['Off', 'On', 'Off'])
+                    for field, choice in zip(page.fields[-3:], ('On', 'Off', 'On')):
+                        field.set(choice)
+                    after = after[:-9] + '001000001'
+                apply.invoke()
+                self.assertEqual(command.read_text(), page.pending + '|' + before + after)
+                reply.write_text(page.pending + '|' + after)
+                self.wait_for_mutator_response(app, lambda: page.pending is None)
+                self.assertEqual(page.fields[index].get(), value)
+            buttons['Tribes Audio'].invoke()
+            buttons['Voice chat'].invoke()
+            self.assertFalse(window._phoenix_tribes_audio.winfo_manager())
+            request = exchange/'voice-request.txt'
+            nonce, operation = request.read_text().split('|')
+            self.assertEqual(operation, 'read')
+            (exchange/'voice-reply.txt').write_text(nonce + '|000001')
+            voice = next(p for p in window.winfo_children() if p.winfo_manager() and hasattr(p, 'fields'))
+            self.wait_for_mutator_response(app, lambda: voice.pending is None)
+            self.assertEqual([field.get() for field in voice.fields], ['Off', 'On'])
+            voice.fields[0].set('On')
+            next(b for row in voice.winfo_children() for b in row.winfo_children()
+                 if isinstance(b, tk.Button) and b['text'] == 'Apply voice').invoke()
+            self.assertEqual(request.read_text(), voice.pending + '|000001001001')
+            buttons['Phoenix Settings'].invoke()
+            self.assertFalse(voice.winfo_manager())
+            self.assertFalse(page.winfo_manager())
+
+    def test_display_preview_is_bound_to_the_request_and_reverts_on_tab_change(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            exchange = base/'exchange'
+            exchange.mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            page = window._phoenix_tribes_sections['display']
+            buttons = {b['text']: b for parent in (window, page) for row in parent.winfo_children()
+                       for b in row.winfo_children() if isinstance(b, tk.Button)}
+            command, reply = exchange/'display-request.txt', exchange/'display-reply.txt'
+
+            def answer(value):
+                reply.write_text(page.pending + '|' + value)
+                self.wait_for_mutator_response(app, lambda: page.pending is None)
+
+            buttons['Tribes Settings'].invoke()
+            graphics = window._phoenix_tribes_settings
+            (exchange/'graphics-reply.txt').write_text(graphics.pending + '|321123')
+            self.wait_for_mutator_response(app, lambda: graphics.pending is None)
+            buttons['Display'].invoke()
+            answer('0x1920x1080')
+            self.assertEqual(page.mode.get(), 'Fullscreen')
+            page.mode.current(2)
+            page.resolution.set('800x600')
+            buttons['Preview'].invoke()
+            self.assertIsNone(page.pending)
+            page.resolution.set('1280x720')
+            buttons['Preview'].invoke()
+            token = page.pending
+            self.assertTrue(command.read_text().endswith('a0x1920x1080a2x1280x720'))
+            answer('preview2x1280x720')
+            self.assertEqual(page.trial, token)
+            buttons['Tribes Audio'].invoke()
+            self.assertEqual(command.read_text(), page.pending + '|undo' + token)
+            answer('0x1920x1080')
+            self.assertEqual(page.mode.get(), 'Fullscreen')
+            self.assertIsNone(page.trial)
+
+    def test_fullscreen_import_is_deferred_and_cancellable(self):
+        import player_profile as profiles
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp, patch.object(profiles, 'user_profile_root', return_value=Path(temp)), \
+                patch.object(profiles, 'import_retail_settings') as importer:
+            app.embedded = SimpleNamespace(request=Path(temp)/'panel-page.txt')
+            app.game_status = 'running'
+            app.show_settings()
+            panel = app.settings_window._phoenix_game_settings
+            button = next(b for b in panel.winfo_children() if isinstance(b, tk.Button)
+                          and b['text'] == 'Import on next launch')
+            button.invoke()
+            self.assertTrue(profiles.retail_import_queued())
+            self.assertEqual(button['text'], 'Cancel queued import')
+            button.invoke()
+            self.assertFalse(profiles.retail_import_queued())
+            importer.assert_not_called()
+
+    def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base/'exchange').mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            profile = window._phoenix_game_settings.master.winfo_children()[0]
+            key = next(b for b in profile.winfo_children() if isinstance(b, tk.Button) and b['text'] == 'Player key')
+            key.invoke()
+            self.assertEqual((base/'manage-player-key.next').read_bytes(), b'')
+            self.assertFalse((base/'player-identity.json').exists())
+            buttons = {b['text']: b for row in window.winfo_children() for b in row.winfo_children()
+                       if isinstance(b, tk.Button)}
+            buttons['Tribes Settings'].invoke()
+            game = window._phoenix_tribes_settings
+            self.assertTrue(game.winfo_manager())
+            request = base/'exchange/graphics-request.txt'
+            self.assertEqual(request.read_text(), game.pending + '|read4')
+            previous = game.pending
+            (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
+            self.wait_for_mutator_response(app, lambda: game.pending != previous)
+            self.assertEqual(request.read_text(), game.pending + '|read3')
+            previous = game.pending
+            (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
+            self.wait_for_mutator_response(app, lambda: game.pending != previous)
+            self.assertEqual(request.read_text(), game.pending + '|read2')
+            previous = game.pending
+            (base/'exchange/graphics-reply.txt').write_text(previous + '|error')
+            self.wait_for_mutator_response(app, lambda: game.pending != previous)
+            self.assertEqual(request.read_text(), game.pending + '|read')
+            (base/'exchange/graphics-reply.txt').write_text(game.pending + '|321123')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual([x.current() for x in game.fields[:6]], [3, 2, 1, 1, 2, 3])
+            preset = game.quality_preset
+            self.assertEqual(preset.get(), 'Custom')
+            preset.set('High')
+            preset.event_generate('<<ComboboxSelected>>')
+            self.assertEqual([x.current() for x in game.fields[:6]], [2] * 6)
+            self.assertTrue(all(x.instate(['disabled']) for x in game.fields[6:]))
+            game.load_settings()
+            (base/'exchange/graphics-reply.txt').write_text(game.pending + '|321123432x10')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual([x.get() for x in game.fields[6:]],
+                             ['Cinematic', 'Epic', 'High', 'Unavailable', 'On', 'Off'])
+            game.fields[10].current(0)
+            apply = next(b for row in game.winfo_children() for b in row.winfo_children()
+                         if isinstance(b, tk.Button) and b['text'] == 'Apply graphics')
+            apply.invoke()
+            self.assertEqual(request.read_text(), game.pending + '|321123432x00')
+            (base/'exchange/graphics-reply.txt').write_text(game.pending + '|321123432x00')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.status.get(), 'Graphics applied.')
+            self.assertTrue(game.game_fps.instate(['disabled']))
+            game.load_settings()
+            reply = base/'exchange/graphics-reply.txt'
+            reply.write_text(game.pending + '|321123432x00137')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_fps.get(), '137')
+            self.assertIn('137', game.game_fps['values'])
+            for name, code in [('120', '120'), ('60', '060'), ('Unlimited', '000')]:
+                game.game_fps.set(name)
+                apply.invoke()
+                expected = game.pending + '|321123432x00' + code
+                self.assertEqual(request.read_text(), expected)
+                reply.write_text(expected)
+                self.wait_for_mutator_response(app, lambda: game.pending is None)
+                self.assertEqual(game.game_fps.get(), name)
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x00xxx')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertTrue(game.game_fps.instate(['disabled']))
+            self.assertEqual(game.game_fps.get(), 'Unavailable')
+            self.assertTrue(game.game_scale.instate(['disabled']))
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x0006006667')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_scale.get(), '66.67%')
+            self.assertEqual(game.game_fps.get(), '60')
+            game.game_scale.set('75%')
+            apply.invoke()
+            expected = game.pending + '|321123432x0006007500'
+            self.assertEqual(request.read_text(), expected)
+            reply.write_text(expected)
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_scale.get(), '75%')
+            self.assertTrue(game.game_fps.instate(['!readonly', '!disabled']))
+            self.assertTrue(game.game_scale.instate(['!readonly', '!disabled']))
+            previous = request.read_bytes()
+            for field, invalid, message in (
+                    (game.game_fps, ('', '-1', '1000', 'xxx', '1.5'), 'FPS'),
+                    (game.game_scale, ('', '49.99%', '100.01', '77.555', 'nan', 'xxxxx'), 'scale')):
+                original = field.get()
+                for value in invalid:
+                    field.set(value)
+                    apply.invoke()
+                    self.assertIsNone(game.pending)
+                    self.assertIn(message, game.status.get())
+                    self.assertEqual(request.read_bytes(), previous)
+                field.set(original)
+            for fps, scale, suffix in [('141', '83.25', '14108325'), ('0', 'Default', '00000000'),
+                                       ('60', '75%', '06007500')]:
+                game.game_fps.set(fps)
+                game.game_scale.set(scale)
+                apply.invoke()
+                expected = game.pending + '|321123432x00' + suffix
+                self.assertEqual(request.read_text(), expected)
+                reply.write_text(expected)
+                self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(preset.get(), 'Custom')
+            before = request.read_bytes()
+            preset.set('Epic')
+            preset.event_generate('<<ComboboxSelected>>')
+            self.assertEqual(game.fields[9].get(), 'Unavailable')
+            self.assertEqual(request.read_bytes(), before)
+            apply.invoke()
+            self.assertTrue(preset.instate(['disabled']))
+            expected = game.pending + '|333333333x0006007500'
+            self.assertEqual(request.read_text(), expected)
+            reply.write_text(expected)
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(preset.get(), 'Epic')
+            game.fields[0].current(1)
+            game.fields[0].event_generate('<<ComboboxSelected>>')
+            self.assertEqual(preset.get(), 'Custom')
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x0012004200')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertEqual(game.game_scale.get(), '42%')
+            game.game_fps.set('90')
+            apply.invoke()
+            expected = game.pending + '|321123432x0009004200'
+            self.assertEqual(request.read_text(), expected)
+            reply.write_text(expected)
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            game.load_settings()
+            reply.write_text(game.pending + '|321123432x00120xxxxx')
+            self.wait_for_mutator_response(app, lambda: game.pending is None)
+            self.assertTrue(game.game_scale.instate(['disabled']))
+            self.assertEqual(game.game_fps.get(), '120')
+            buttons['Phoenix Settings'].invoke()
+            self.assertFalse(game.winfo_manager())
+            self.assertTrue(window._phoenix_game_settings.master.winfo_manager())
+
+    def test_fullscreen_team_states_keep_selection_and_scroll_when_needed(self):
+        lobby = MutatorLobby(gameClientReady=True)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        room['players'][0]['team'] = 'blue'
+        app.root.geometry('960x650')
+        app.root.deiconify()
+        app.render(room)
+        app.root.update_idletasks()
+        self.assertEqual(app.roster_empty['red'].winfo_manager(), 'place')
+        self.assertFalse(app.roster_empty['blue'].title)
+        self.assertEqual(app.match_fields.columnconfigure(1)['weight'], 0)
+        self.assertEqual(int(app.rosters[None]['height']), 3)
+        self.assertGreater(app.rosters[None].winfo_height(), 50)
+        self.assertGreater(app.rosters['red'].winfo_height(), app.rosters[None].winfo_height())
+        self.assertTrue(app.start_button.winfo_ismapped())
+        self.assertNotEqual(app.start_button['background'], app.stop_button['background'])
+        red = app.rosters['red']
+        bar = next(w for w in red.master.winfo_children() if w.winfo_class() == 'TScrollbar')
+        self.assertFalse(bar.winfo_manager())
+        room['players'].extend(dict(name=f'P{i}', id=str(i), team='red', leader=False) for i in range(20))
+        app.render_rosters(room)
+        app.root.update_idletasks()
+        self.assertFalse(app.roster_empty['red'].winfo_manager())
+        self.assertTrue(bar.winfo_manager())
+        red.selection_set(2)
+        app.render_rosters(room)
+        self.assertEqual(app.selected_player(), '2')
+        del room['players'][1:]
+        app.render_rosters(room)
+        app.root.update_idletasks()
+        self.assertFalse(bar.winfo_manager())
+        self.assertEqual(app.roster_empty['red'].winfo_manager(), 'place')
+
+    def test_arena_limits_reset_and_restore_by_mode(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby()
+        app = self.new_mutator_starter(lobby)
+        ctf = {'scoreLimit': 5, 'matchMinutes': 12}
+        tdm = {'scoreLimit': 40, 'matchMinutes': 15}
+        arena = {'scoreLimit': None, 'matchMinutes': 60}
+        saved = {'version': 1, 'matchLimits': ctf, 'weather': False}
+        app.lobby_rules_path.write_text(json.dumps(saved), encoding='utf-8')
+        original = lobby.create
+
+        def create(*args, **kwargs):
+            room = original(*args, **kwargs)
+            room.update(matchMode='ta_arena', matchLimits=arena.copy())
+            return room
+
+        lobby.create = create
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertEqual(lobby_rule_snapshot(app.room, app.caps, defaults=True)['matchLimits'], arena)
+        self.assertFalse(app.room['weather'])
+        self.assertEqual(app.room['matchLimits'], arena)
+        self.assertTrue(app.score_limit.instate(['disabled']))
+        self.assertTrue(app.match_minutes.instate(['readonly']))
+        app.match_minutes.set('30')
+        app.change_match_limits()
+        shorter = {'scoreLimit': None, 'matchMinutes': 30}
+        self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == shorter)
+        deathmatch = dict(app.room, matchMode='tdm', matchLimits=tdm)
+        app.remember_lobby_edit(deathmatch, 'rules', {'matchLimits': tdm})
+        with patch.object(app, 'apply_lobby_preferences') as apply:
+            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', shorter)]:
+                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
+                self.assertEqual(apply.call_args.args[1]['matchLimits'], limits)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'limits.json'
+            with patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)), \
+                    patch.object(app, 'call_action') as action:
+                path.write_text(json.dumps({'version': 1, 'matchLimits': tdm}), encoding='utf-8')
+                app.load_rule_preset()
+                action.assert_not_called()
+                self.assertIn('Arena uses rounds', app.mutator_feedback.get())
+                path.write_text(json.dumps({'version': 1, 'matchLimits': arena}), encoding='utf-8')
+                app.load_rule_preset()
+                action.assert_called_once_with('rules', preset={'version': 1, 'matchLimits': arena})
+        app.reset_lobby_mutators()
+        self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == arena)
+        self.assertIsNone(app.room['weather'])
+        with patch.object(app, 'apply_lobby_preferences') as apply:
+            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
+                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
+                self.assertEqual(apply.call_args.args[1].get('matchLimits'), limits)
+
     def test_fullscreen_remembers_applies_and_resets_mutators_after_restart(self):
         lobby = MutatorLobby()
         first = self.new_mutator_starter(lobby)
@@ -1880,6 +2498,7 @@ class DesktopTest(unittest.TestCase):
 
         restarted.render(next_lobby.room)
         restarted.reset_mutators_button.invoke()
+        self.confirm_reset(restarted, 'Reset')
         self.wait_for_mutator_response(restarted, lambda: not restarted.lobby_rules_path.exists())
         self.assertFalse(restarted.lobby_access_path.exists())
         self.assertFalse(restarted.lock_lobby.get())
@@ -1893,7 +2512,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_restore_drops_invalid_unsupported_and_over_capacity_rules(self):
         lobby = MutatorLobby(capacity=2, fallDamageEnabled=False, matchLimitsEnabled=False,
-                             waitForAllPlayersEnabled=False)
+                             waitForAllPlayersEnabled=False, flag_default=False)
         app = self.new_mutator_starter(lobby)
         saved = {'version': 1, 'unknown': True, 'matchLimits': {'scoreLimit': 8, 'matchMinutes': 20},
                  'rules': {'futureRule': True, 'fallDamage': True, 'botCount': 6,
@@ -1910,6 +2529,60 @@ class DesktopTest(unittest.TestCase):
                  if operation == 'rules' and 'preset' in data]
         self.assertEqual(calls, [{'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}},
                                  {'version': 1, 'weather': False, 'rules': {'flagIndicators': True}}])
+
+    def confirm_reset(self, app, choice):
+        window = app.reset_confirm_window
+        self.assertIsNotNone(window)
+        texts = {child.cget('text'): child for frame in window.winfo_children()
+                 for child in frame.winfo_children() if isinstance(child, tk.Button)}
+        self.assertIn('Reset', texts)
+        self.assertIn('Cancel', texts)
+        texts[choice].invoke()
+        self.assertIsNone(app.reset_confirm_window)
+
+    def test_reset_to_defaults_asks_first_and_cancel_changes_nothing(self):
+        lobby = MutatorLobby()
+        app = self.new_mutator_starter(lobby)
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertTrue(app.room['rules']['flagIndicators'])
+        preset = {'version': 1, 'rules': {'fallDamage': True, 'botCount': 2, 'flagIndicators': False}}
+        app.call_action('rules', preset=preset)
+        self.wait_for_mutator_response(app, lambda: app.room['rules']['fallDamage'] is True)
+        saved = app.lobby_rules_path.read_bytes()
+        room, calls = app.room, list(lobby.calls)
+
+        app.reset_mutators_button.invoke()
+        self.confirm_reset(app, 'Cancel')
+        app.root.update()
+        self.assertEqual(lobby.calls, calls)
+        self.assertIs(app.room, room)
+        self.assertEqual(app.lobby_rules_path.read_bytes(), saved)
+
+        app.reset_mutators_button.invoke()
+        app.reset_mutators_button.invoke()  # a second click reuses the open question
+        self.confirm_reset(app, 'Reset')
+        self.wait_for_mutator_response(app, lambda: not app.lobby_rules_path.exists())
+        self.assertEqual(app.room['rules'], {'botCount': 0, 'retailCapturePoint': True,
+                                             'flagIndicators': True, 'fallDamage': False})
+
+    def test_flag_indicators_turn_on_in_rooms_from_older_hosts(self):
+        lobby = MutatorLobby(flag_default=False)
+        app = self.new_mutator_starter(lobby)
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None and app.room['rules']['flagIndicators'])
+        self.assertEqual([data for operation, data, *_ in lobby.calls if operation == 'rules'],
+                         [{'preset': {'version': 1, 'rules': {'flagIndicators': True}}}])
+        self.assertFalse(app.lobby_rules_path.exists())
+
+        # A player who turned them off keeps that choice.
+        lobby = MutatorLobby(flag_default=False)
+        app = self.new_mutator_starter(lobby)
+        app.lobby_rules_path.write_text('{"version": 1, "rules": {"flagIndicators": false}}', encoding='utf-8')
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        self.assertFalse(app.room['rules']['flagIndicators'])
+        self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
 
     def test_recovered_lobby_keeps_existing_rules_on_create(self):
         lobby = MutatorLobby()
@@ -2153,6 +2826,103 @@ class DesktopTest(unittest.TestCase):
             wait(lambda:not app.busy and app.name.get()=='Newest Steam')
             self.assertIn(('join','ABC234','Newest Steam'),lobby.calls)
         finally: app.close()
+
+    def test_removed_player_returns_to_play_with_owner_notice(self):
+        from community_transport import LOBBY_REMOVED
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            app.render(dict(lobby.room, playerId='two'))
+            with patch.object(app, 'refresh_live_matches'):
+                app.messages.put((None, None, CommunityError(LOBBY_REMOVED, 'session_invalid')))
+                root.after_cancel(app.poll_handle)
+                app.poll()
+                self.assertIsNone(app.room)
+                self.assertTrue(app.entry_open)
+                self.assertEqual(app.status.get(), LOBBY_REMOVED)
+        finally:
+            app.close()
+
+    def test_owner_kick_requires_another_player_and_confirmation(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 5
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.02)
+            room = lobby.room
+            app.render(room)
+            self.assertFalse(app.kick_button.winfo_manager())
+            room['kickEnabled'] = True
+            app.render(room)
+            self.assertEqual(app.kick_button.winfo_manager(), 'grid')
+            with patch.object(app, 'call_action') as send, patch('desktop_launcher.messagebox.askyesno') as confirm:
+                app.rosters[None].selection_set(0)
+                app.kick_selected()
+                confirm.assert_not_called()
+                app.rosters[None].selection_clear(0, 'end')
+                app.rosters[None].selection_set(1)
+                confirm.return_value = False
+                app.kick_selected()
+                send.assert_not_called()
+                confirm.return_value = True
+                app.kick_selected()
+                send.assert_called_once_with('kick', playerId='two', matchId=None)
+            app.render(dict(room, playerId='two'))
+            self.assertFalse(app.kick_button.winfo_manager())
+        finally:
+            app.close()
+
+    def test_private_grace_labels_and_owner_controls_follow_the_current_match(self):
+        root = tk.Tk()
+        root.attributes('-alpha', 0)
+        lobby, game = FakeLobby(), FakeGame()
+        app = Desktop(root, lobby, lambda _: game)
+        try:
+            # The startup capabilities request holds the controls busy until poll() delivers it; acting before
+            # then depended on how long the first update took (failed on a fast CI runner, PR #431).
+            end = time.monotonic() + 5
+            while app.busy and time.monotonic() < end:
+                root.update()
+                time.sleep(.02)
+            self.assertFalse(app.busy, 'The startup capabilities request did not complete.')
+            room = lobby.room
+            room.update(phase='ready', match={'id': 'a'*32, 'map': room['map'], 'status': 'ready',
+                        'connectGrace': {'elapsedSeconds': 52, 'limitSeconds': 90,
+                                         'players': {'one': 'inGame', 'two': 'waiting'}}})
+            app.render(room)
+            # Exercise this snapshot before the scheduled fake launcher poll
+            # can replace it with a different room or start background work.
+            self.assertFalse(app.controls_busy)
+            self.assertIn('38 s left', app.grace_label.cget('text'))
+            self.assertIn('Not connected yet', app.rosters[None].get(1))
+            self.assertIn('In game', app.rosters[None].get(0))
+            with patch.object(app, 'call_action') as send:
+                app.grace_choice.current(3)
+                app.change_grace()
+                send.assert_called_once_with('connect-grace', matchId='a'*32, seconds=180)
+                app.start_without.invoke()
+                send.assert_called_with('connect-grace', matchId='a'*32, seconds=0)
+            room['playerId'] = 'two'
+            room['match']['connectGrace']['players']['two'] = 'loading'
+            app.render(room)
+            self.assertFalse(app.grace_controls.winfo_manager())
+            self.assertIn('Loading', app.rosters[None].get(1))
+            del room['match']['connectGrace']
+            app.render(room)
+            self.assertFalse(app.grace_row.winfo_manager())
+            self.assertNotIn('Loading', app.rosters[None].get(1))
+        finally:
+            app.close()
 
     def test_roster_refresh_preserves_selected_player_and_scroll(self):
         root=tk.Tk();root.attributes('-alpha',0);root.geometry('850x650')

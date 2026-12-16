@@ -163,13 +163,21 @@ def _matches_file(path, sha, size):
         return False
 
 
+def _write_synced(path, data):
+    """Flush and fsync before the caller renames: a crash must never publish zero-filled bytes (#427)."""
+    with open(path, 'xb') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def store_object(objects, sha, data):
     target = objects / sha
     if _matches_file(target, sha, len(data)):
         return target
     temporary = objects / f'.{sha}.{uuid.uuid4().hex}.tmp'
     try:
-        temporary.write_bytes(data)
+        _write_synced(temporary, data)
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -356,8 +364,11 @@ def select(root, tag, *, channel=KEEP):
     if channel is not None:
         data['channel'] = channel
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    temporary.write_text(json.dumps(data) + '\n', encoding='utf-8')
-    os.replace(temporary, path)
+    try:
+        _write_synced(temporary, (json.dumps(data) + '\n').encode('utf-8'))
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _selection(root):
@@ -554,6 +565,136 @@ def starter_profile():
 def entry_script(folder):
     """The Starter entry script of a Client Files folder, or None."""
     return next((Path(folder) / name for name in ENTRIES if (Path(folder) / name).is_file()), None)
+
+
+SKIP_RELEASE_ENV = 'PHOENIX_STARTER_RELEASE_CHECKED'  # one restart, never saved
+
+
+def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tick=.2, initial=''):
+    """Run ``work(report, cancelled)`` on a thread behind a small window that shows its latest line.
+
+    ``report(None)`` hides the window: the game is on screen. Closing the window or its button asks the
+    work to stop. Without a display the lines go to the console.
+
+    ``report.ask(question, buttons)`` puts a question in this same window (#462: one window on launch) and
+    returns the clicked button's index, the last one if the window was closed, or None without a display."""
+    state = {'line': initial, 'done': False, 'ask': None}
+    stop = threading.Event()
+    window = None
+
+    def report(line):
+        state['line'] = line
+
+    def ask(question, buttons):
+        if window is None:
+            return None
+        asked = {'question': question, 'buttons': list(buttons), 'answer': None, 'event': threading.Event()}
+        state['ask'] = asked
+        while not asked['event'].wait(.1):
+            if stop.is_set() or state['done']:
+                return len(asked['buttons']) - 1
+        return asked['answer']
+
+    report.ask = ask
+
+    def run():
+        try:
+            state['result'] = work(report, stop.is_set)
+        except Exception as error:  # noqa: BLE001 - reported by the caller's thread
+            state['error'] = error
+        finally:
+            state['done'] = True
+
+    worker = threading.Thread(target=run, name='Phoenix menu wait')
+    try:
+        import tkinter as tk
+        window = tk.Tk()
+    except Exception:  # noqa: BLE001 - no Tk or no display: the console still says what is happening
+        window = None
+    if window is None:
+        if initial:
+            print(initial, flush=True)
+        printed = initial
+        worker.start()
+        while not state['done']:
+            if state['line'] and state['line'] != printed:
+                printed = state['line']
+                print(printed, flush=True)
+            time.sleep(tick)
+    else:
+        window.title(title)
+        window.configure(bg='#0d1927', padx=22, pady=18)
+        window.resizable(False, False)
+        label = tk.Label(window, text=initial, bg='#0d1927', fg='#eff7ff', wraplength=440, justify='left',
+                         anchor='w', width=58)
+        label.pack(fill='x')
+        if classic_button:
+            tk.Button(window, text='Open the classic launcher instead', command=stop.set).pack(
+                anchor='w', pady=(14, 0))
+        window.protocol('WM_DELETE_WINDOW', stop.set)
+        visible = True
+        asking = False
+        raised_until = None
+
+        def refresh():
+            nonlocal visible, asking, raised_until
+            if state['done']:
+                window.destroy()
+                return
+            if raised_until is not None and time.monotonic() >= raised_until:
+                window.attributes('-topmost', False)
+                raised_until = None
+            if asking:
+                window.after(int(tick * 1000), refresh)
+                return
+            asked = state['ask']
+            if asked is not None:
+                asking = True
+                state['ask'] = None
+                label.configure(text=asked['question'])
+                row = tk.Frame(window, bg='#0d1927')
+                row.pack(anchor='w', pady=(14, 0))
+
+                def answer(index):
+                    nonlocal asking
+                    asking = False
+                    row.destroy()
+                    asked['answer'] = index
+                    asked['event'].set()
+
+                for index, text in enumerate(asked['buttons']):
+                    tk.Button(row, text=text, command=lambda index=index: answer(index)).pack(
+                        side='left', padx=(0, 10))
+                if not visible:
+                    window.deiconify()
+                    visible = True
+                window.lift()
+                window.after(int(tick * 1000), refresh)
+                return
+            line = state['line']
+            if line is None and visible:
+                window.withdraw()
+                visible = False
+            elif line is not None:
+                label.configure(text=line)
+                if not visible:
+                    window.deiconify()
+                    visible = True
+            window.after(int(tick * 1000), refresh)
+
+        if initial:
+            # Paint before Steam can raise its own startup dialog (#477).
+            window.update_idletasks()
+            window.lift()
+            window.attributes('-topmost', True)
+            raised_until = time.monotonic() + 4
+        worker.start()
+        refresh()
+        window.mainloop()
+    worker.join()
+    if 'error' in state:
+        raise state['error']
+    return state['result']
 
 
 def built_as_release(root):

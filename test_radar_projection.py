@@ -108,7 +108,9 @@ widget.Material=object('Map material')
 local function slot()
     local s={}
     function s:SetPosition(value) self.position=value end
-    function s:SetSize(value) self.size=value end
+    function s:SetSize(value) self.size=value;self.writes=(self.writes or 0)+1 end
+    function s:GetSize() return self.size or {X=0,Y=0} end
+    function s:GetAutoSize() return self.automatic or false end
     function s:SetAlignment(value) self.alignment=value end
     function s:SetAnchors(value) self.anchors=value end
     function s:SetAutoSize(value) self.automatic=value end
@@ -120,8 +122,11 @@ function widget.MapTexture:SetBrushFromTexture(texture,matchSize)
     self.Brush.ResourceObject=texture
 end
 function widget.MapTexture:SetVisibility(value) self.visibility=value end
-widget.EmptyTexture={SetVisibility=widget.MapTexture.SetVisibility}
+widget.MapTexture.GetVisibility=widget.GetVisibility
+widget.MapTexture.visibility=4
+widget.EmptyTexture={SetVisibility=widget.MapTexture.SetVisibility,GetVisibility=widget.GetVisibility,visibility=1}
 f.frame=slot()
+function f.point(x,y) return {X=x,Y=y} end
 local wrapper=object('minimap root')
 function wrapper:GetClass()
     return object('WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C')
@@ -144,6 +149,9 @@ function widget:UpdateTranslation(delta,interpolate)
     self.CachedMapTranslation=self.TargetTranslation
 end
 function widget:UpdateTexture()
+    self.refreshes=(self.refreshes or 0)+1
+    self.MapTexture:SetVisibility(4)
+    self.EmptyTexture:SetVisibility(1)
     self.MapTexture.Brush.ResourceObject=self.Material
 end
 widget.RadarSensors={children=0,GetChildrenCount=function(self) return self.children end}
@@ -267,6 +275,28 @@ function f.retire()
     function gs:GetFullName() return 'a different remote level' end
     return runtime.tick(pc,gs)
 end
+f.queued={}
+function ExecuteInGameThreadAfterFrames(frames,fn)
+    assert(frames==1)
+    if f.frames_fail then error('frames refused') end
+    f.queued[#f.queued+1]=fn
+end
+function f.next_frame()
+    local due=f.queued;f.queued={}
+    for _,fn in ipairs(due) do fn() end
+    return #f.queued
+end
+function f.set_pawn(x,y)
+    if x==nil then pc.Pawn=nil return end
+    local pawn=object('Local pawn')
+    function pawn:K2_GetActorLocation() return {X=x,Y=y,Z=0} end
+    pc.Pawn=pawn
+end
+function f.make_fullscreen()
+    local other=object('fullscreen root')
+    function other:GetClass() return object('WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_FullscreenMap.UI_Game_FullscreenMap_C') end
+    function widget:GetOuter() return {GetOuter=function()return other end} end
+end
 f.teams=teams
 f.widget=widget
 f.player_state=pc.PlayerState
@@ -314,8 +344,8 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertEqual(f.component.OrthoWidth, 60000)
         world_to_canvas = 1024 / 60000
         self.assertAlmostEqual(f.widget.MapScale, world_to_canvas)
-        self.assertAlmostEqual(f.widget.CachedZoom, 1.7)
-        self.assertAlmostEqual(f.widget.DefaultMinZoom, 1.25)
+        self.assertAlmostEqual(f.widget.CachedZoom, 1.4)
+        self.assertAlmostEqual(f.widget.DefaultMinZoom, 0.5)
         self.assertAlmostEqual(f.widget.DefaultMaxZoom, 2)
         self.assertAlmostEqual(f.widget.CachedMapRotationAngle, 35)
         self.assertEqual((f.frame.size.X, f.frame.size.Y), (420, 260))
@@ -329,6 +359,183 @@ class RadarProjectionTest(unittest.TestCase):
         f.widget.TargetZoom = 1.8
         self.assertTrue(f.tick())
         self.assertAlmostEqual(f.widget.TargetZoom, 1.8)
+
+    def test_native_reset_restores_center_and_frame_without_undoing_pan(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},frame={width=420,height=260}}")
+        self.assertTrue(f.tick())
+        w = f.widget
+        w.DefaultMapTranslation = w.TargetTranslation = f.point(0, 0)
+        f.frame.SetSize(f.frame, f.point(200, 200))
+        f.frame.automatic = True
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        self.assertAlmostEqual(w.DefaultMapTranslation.Y, 4000*w.MapScale)
+        self.assertEqual((f.frame.size.X, f.frame.size.Y, f.frame.automatic), (420, 260, False))
+        writes = f.frame.writes
+        w.TargetTranslation = f.point(42, 57)
+        w.TargetZoom = 1.5
+        self.assertTrue(f.tick())
+        self.assertEqual((w.TargetTranslation["X"], w.TargetTranslation["Y"], w.TargetZoom), (42, 57, 1.5))
+        self.assertEqual(f.frame.writes, writes)
+
+    def test_hud_minimap_follows_the_local_pawn(self):
+        # #556: retail never followed; the HUD minimap now centres on the player each tick.
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},rotation_deg=35,frame={width=420,height=260}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -10000*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, -2000*w.MapScale)
+        self.assertAlmostEqual(w.CachedMapTranslation.X, -10000*w.MapScale)
+        self.assertAlmostEqual(w.CachedMapRotationAngle, 35)
+        self.assertEqual((f.frame.size.X, f.frame.size.Y), (420, 260))
+        f.set_pawn(-20000, 15000)
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(w.TargetTranslation.X, 20000*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, -15000*w.MapScale)
+        self.assertAlmostEqual(w.DefaultMapTranslation.Y, -15000*w.MapScale)
+
+    def test_hud_follow_is_clamped_to_the_play_area(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(100000, -90000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -46500*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, 34000*w.MapScale)
+
+    def test_hud_without_a_pawn_keeps_the_authored_center(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.set_pawn(None, None)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, 4000*w.MapScale)
+
+    def test_hud_follow_runs_every_frame_between_ticks(self):
+        # #560: the client tick is 1 s; the follow loop moves the view each frame.
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertEqual(len(f.queued), 1, 'one loop')
+        self.assertTrue(f.tick())
+        self.assertEqual(len(f.queued), 1, 'a later tick does not start a second loop')
+        for step in range(1, 4):
+            f.set_pawn(10000 + 300*step, 2000)
+            self.assertEqual(f.next_frame(), 1)
+            self.assertAlmostEqual(w.TargetTranslation.X, -(10000 + 300*step)*w.MapScale)
+            self.assertAlmostEqual(w.CachedMapTranslation.X, -(10000 + 300*step)*w.MapScale)
+        f.set_pawn(100000, -90000)
+        f.next_frame()
+        self.assertAlmostEqual(w.TargetTranslation.X, -46500*w.MapScale, msg='clamped each frame')
+
+    def test_follow_loop_stops_without_a_pawn_and_restarts_on_respawn(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.set_pawn(None, None)
+        self.assertEqual(f.next_frame(), 0, 'loop ends with the pawn')
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        f.set_pawn(-5000, 0)
+        self.assertTrue(f.tick())
+        self.assertEqual(len(f.queued), 1, 'restarted after respawn')
+        self.assertAlmostEqual(w.TargetTranslation.X, 5000*w.MapScale)
+
+    def test_follow_loop_stops_when_the_runtime_retires(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        self.assertTrue(f.retire())
+        f.set_pawn(20000, 2000)
+        self.assertEqual(f.next_frame(), 0)
+        self.assertAlmostEqual(f.widget.TargetTranslation.X, -10000*f.widget.MapScale)
+
+    def test_follow_loop_error_is_reported_once_and_the_tick_still_follows(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.frames_fail = True
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.set_pawn(20000, 2000)
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(f.widget.TargetTranslation.X, -20000*f.widget.MapScale)
+        errors = [r for r in f.reports.values() if str(r).startswith('MINIMAP_FOLLOW_ERROR|')]
+        self.assertEqual(len(errors), 1, errors)
+
+    def test_fullscreen_map_ignores_the_pawn_and_keeps_pan(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},frame={width=420,height=260}}")
+        f.make_fullscreen()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        self.assertIsNone(f.frame.size, 'the HUD frame size is not applied to the full-screen map')
+        w.TargetTranslation = f.point(42, 57)
+        self.assertTrue(f.tick())
+        self.assertEqual((w.TargetTranslation["X"], w.TargetTranslation["Y"]), (42, 57))
+        self.assertEqual(len(f.queued), 0, 'no follow loop for the full-screen map')
+
+    def test_placeholder_clears_even_when_the_correct_brush_is_still_bound(self):
+        for image in ("", ",image_file='valid.png'"):
+            with self.subTest(image=image):
+                f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}" + image + "}")
+                self.assertTrue(f.tick())
+                w = f.widget
+                brush = w.MapTexture.Brush.ResourceObject
+                w.EmptyTexture.visibility = 0
+                w.MapTexture.visibility = 2
+                self.assertTrue(f.tick())
+                self.assertEqual((w.EmptyTexture.visibility, w.MapTexture.visibility), (1, 4))
+                self.assertEqual(w.MapTexture.Brush.ResourceObject.GetFullName(w.MapTexture.Brush.ResourceObject), brush.GetFullName(brush))
+                count = w.refreshes
+                self.assertTrue(f.tick())
+                self.assertEqual(w.refreshes, count)
+
+    def test_missing_initial_brush_recovers_without_authored_settings(self):
+        f = self.fixture(*MAPS[-1])
+        w = f.widget
+        w.MapTexture.Brush.ResourceObject = None
+        w.EmptyTexture.visibility = 0
+        self.assertTrue(f.tick())
+        self.assertEqual((w.refreshes, w.EmptyTexture.visibility), (1, 1))
+        self.assertIsNotNone(w.MapTexture.Brush.ResourceObject)
+        self.assertTrue(f.tick())
+        self.assertEqual(w.refreshes, 1)
+
+    def test_map_zoom_is_relative_to_the_authored_frame(self):
+        for native in (0.75, 1, 1.5):
+            with self.subTest(native=native):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{extent={90000,90000},zoom={min=.5,default=1,max=3}}"
+                ))
+                f.widget.DefaultZoom = native
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.MapScale * f.widget.CachedZoom, 1024 / 90000)
+                self.assertAlmostEqual(f.widget.DefaultMinZoom * native, 0.5)
+                self.assertAlmostEqual(f.widget.DefaultMaxZoom * native, 3)
+                # The reported bases sit at 18% and 83% of the frame.
+                for fraction in (0.18, 0.83):
+                    offset = (fraction - 0.5) * 90000
+                    self.assertAlmostEqual(0.5 + offset * f.widget.MapScale * f.widget.CachedZoom / 1024,
+                                           fraction)
+                f.widget.TargetZoom = 4 / native
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.TargetZoom * native, 3)
+
+    def test_omitted_zoom_limits_allow_the_authored_default(self):
+        for default in (0.5, 1, 6):
+            with self.subTest(default=default):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{extent={90000,90000},zoom={default=%s}}" % default
+                ))
+                f.widget.DefaultZoom = 1.5
+                self.assertTrue(f.tick())
+                self.assertAlmostEqual(f.widget.TargetZoom * 1.5, default)
+                self.assertLessEqual(f.widget.DefaultMinZoom, f.widget.TargetZoom)
+                self.assertGreaterEqual(f.widget.DefaultMaxZoom, f.widget.TargetZoom)
 
     def test_png_import_failure_uses_the_aligned_live_capture(self):
         f = self.fixture(*MAPS[-1], minimap=(
@@ -517,8 +724,12 @@ class RadarProjectionTest(unittest.TestCase):
 
     def test_retail_and_map_owned_capture_keep_native_behavior(self):
         retail = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000, retail=True)
+        native = ('CachedZoom', 'TargetZoom', 'DefaultZoom', 'DefaultMinZoom', 'DefaultMaxZoom', 'MapScale')
+        before = {name: retail.widget[name] for name in native}
         self.assertTrue(retail.tick())
         self.assertEqual(retail.spawns, 0)
+        # #510: retail minimaps keep the native size and zoom; map.json zoom never touches them.
+        self.assertEqual({name: retail.widget[name] for name in native}, before)
         authored = self.fixture(*MAPS[1])
         authored.add_map_capture()
         self.assertTrue(authored.tick())

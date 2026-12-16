@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-10
+- Updated: 2026-12-15
 - Target: not set
 - Repos: client, backend
 
@@ -21,6 +21,8 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - [ ] #60 Blink cues play twice and can precede arrival at high ping
 
 - [ ] #216 Detect and equip the private Holiday Showdown champions skin pack
+- [ ] #541 Inheritance dialog shows game defaults as 0/0 and hides unsaved changes
+- [ ] #551 Game resends default projectile inheritance around team assignment (follows Tribes3-Modded/T3BackEndServer#740)
 
 ## Progress log
 
@@ -39,3 +41,7 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-02: Issue #60 follow-up staged from test 3ef9509 for dev/t24085. A private Damnation Blink trial with 240 ms added RTT measured 357 ms input-to-departure on current test and 105 ms with the local cue, with host-authoritative arrival and no owner snapback in either case. The host pawn remained damageable with unchanged capsule collision at the move and 300 ms afterward. Rendered feedback and opposing-player hits still need a playtest.
 - 2026-12-04: On dev/t24085, restore the r45 third-person ski pose for the local player on current test. Read native movement state, repair the stock animation proxy only during a mismatch, and restore its prior threading setting on exit. Five focused tests cover native blending, camera and pawn changes, and safe cleanup. The archived observer capture lacks the ski state even when the host is skiing. A fresh two-client render check remains pending.
 - 2026-12-10: Closed #41 after verifying on Starter test c5eb554 and backend test bb97182 that all 27 projectile families accept both inheritance axes. The official retail guide identifies Shotgun and Shock Lance as hitscan. Grenade Launcher firing behavior stays under backend #391.
+- 2026-12-14: Client #541: Starter inheritance dialog now labels greyed sliders 'Game default (not set)' and marks unsaved changes (dev/aoakeley). Dialog test covers it; not checked in the running Starter.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#740 on dev/aoakeley: send the game's own per-category projectile inheritance to the host (ServerSetProjectileInheritanceSetting) once per pawn and on change. Fixture tests only; GS01 check pending.
+- 2026-12-15: #551 on dev/aoakeley: inheritance SENT lines carry cat=N, team and server clock, the category list is logged once, and a team change resends the saved set. Fixture tests only; GS01 check pending.
+- 2026-12-15: #551: diagnostic inheritance SENT and category-list log lines removed from test as test-only (Tribes3-Modded/T3BackEndServer#751); sends on pawn, change and team change kept. TEST-ONLY probe copy kept outside the repo. Unit tests only.

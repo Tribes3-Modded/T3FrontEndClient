@@ -157,13 +157,54 @@ def server_rows(servers):
 
 def connect_listed(target, seed, *, ssl_context=None, client=None):
     """Log in to one listed server with the player's key; returns its connection settings."""
+    return _login(target, seed, ssl_context, client)
+
+
+def connect_unlisted(link, root, profile, *, ssl_context=None, client=None):
+    """Dev only. Resolve once and retain normal HTTPS certificate validation."""
+    import re
+    import socket
+    from code_sets import running_release
+    from direct_client import UnlistedConnection
+    from direct_network import validate_endpoint, valid_public_address
+
+    release = running_release(root)
+    if not release or release['channel'] != 'test':
+        raise ValueError('Direct join requires a Dev Starter.')
+    match = re.fullmatch(r'phoenix-test://([A-Za-z0-9.-]{1,253}):([1-9][0-9]{0,4})/([a-f0-9]{32})', link.strip())
+    if not match or int(match[2]) > 65535 or any(
+            not re.fullmatch('[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', part)
+            for part in match[1].split('.')):
+        raise ValueError('Paste the complete Dev link including port and Host ID.')
+    host, port = match[1].lower(), int(match[2])
+    address = valid_public_address(socket.gethostbyname(host))
+    target = validate_endpoint(dict(hostname=host, https_port=port, public_address=address,
+                                    first_udp_port=1024, last_udp_port=1024))
+    probe = dict(hostId=match[3], client=release['client'])
+    connection = _login(target, player_seed(profile), ssl_context, client, probe=probe, release=release)
+    return UnlistedConnection(connection)
+
+
+def _login(target, seed, ssl_context, client, *, probe=None, release=None):
     from direct_client import CommunityError, DirectClient, validate_connection
     from direct_network import ENROLL_ROUTE
     client = client or DirectClient
     route = ENROLL_ROUTE.removeprefix('/api/')
     provisional = dict(target, format=1, access_token=secrets.token_urlsafe(32))
     with closing(client(provisional, ssl_context=ssl_context)) as candidate:
-        challenge = candidate._request(route, {'playerChallenge': True}, use_lobby_token=False).get('challenge')
+        body = {'directJoin': probe} if probe else {'playerChallenge': True}
+        reply = candidate._request(route, body, use_lobby_token=False)
+        challenge = reply.get('challenge')
+        if probe:
+            from direct_network import MATCH_SLOT_LIMIT, validate_endpoint
+            offer = reply.get('directJoin')
+            if (not isinstance(offer, dict) or offer.get('hostId') != probe['hostId']
+                    or offer.get('release') != release or offer.get('address') != target['public_address']):
+                raise CommunityError('The Dev host identity, address or release did not match.')
+            target = validate_endpoint(dict(target, first_udp_port=offer.get('firstPort'),
+                                             last_udp_port=offer.get('lastPort')))
+            if target['last_udp_port'] - target['first_udp_port'] >= MATCH_SLOT_LIMIT:
+                raise CommunityError('The Dev host announced too many match ports.')
         authority = f'{target["hostname"].lower()}:{target["https_port"]}'
         try:
             request = player_identity.login_request(seed, authority, challenge)

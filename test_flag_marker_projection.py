@@ -1,5 +1,7 @@
 """Exercise the late-binding adapter around the retail world flag widgets."""
 from pathlib import Path
+import json
+import tempfile
 import unittest
 
 from lupa.lua54 import LuaRuntime
@@ -7,7 +9,19 @@ from lupa.lua54 import LuaRuntime
 
 SOURCE = Path(__file__).with_name('lua') / 'client.lua'
 FIXTURE = r'''
-local f={flags={},stands={},overlays={},now=0}
+local f={flags={},stands={},overlays={},now=0,hooks={},cvars={['r.ScreenPercentage']=100}}
+local libraries={
+    ['/Script/UMG.Default__WidgetLayoutLibrary']={},
+    ['/Script/Engine.Default__KismetSystemLibrary']={},
+    ['/Script/Topaz.TopPickup_Flag']={},
+    ['/Script/Topaz.TopFlagStand']={},
+    ['/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C']={},
+    ['/Script/Engine.Default__GameplayStatics']={},
+}
+local kismet=libraries['/Script/Engine.Default__KismetSystemLibrary']
+function kismet:GetConsoleVariableFloatValue(key) return f.cvars[key] end
+local function StaticFindObject(path) return libraries[path] end
+local os={time=function() return f.now end}
 local world,otherWorld={},{}
 local function valid(o) return type(o)=='table' and not o.invalid end
 local function same_object(a,b) return valid(a) and valid(b) and a==b end
@@ -40,25 +54,113 @@ function pc:IsLocalPlayerController() return true end
 local ps={r_TeamId=1}
 local gs=object('game',world)
 function gs:GetServerWorldTimeSeconds() return f.now end
+function gs:GetFlagPickups()
+    local refs={}
+    for _,flag in ipairs(f.pickups or f.flags) do
+        if valid(flag) and flag:GetWorld()==world then
+            refs[#refs+1]={get=function() return flag end}
+        end
+    end
+    return refs
+end
 function f.flag(team,foreign)
     local flag=object('flag',foreign and otherWorld or world)
     flag.r_TeamId=team
+    flag.heldBy={bReturned=true}
+    function flag:GetHeldBy() return self.heldBy end
     f.flags[#f.flags+1]=flag
     return flag
 end
-function f.stand()
-    f.stands[#f.stands+1]=object('base',world)
+function f.stand(team,w)
+    local stand=object('base',w or world)
+    stand.TeamNum=team or 1
+    f.stands[#f.stands+1]=stand
+    return stand
 end
+-- What the client builds from replicated r_FlagStandData on maps whose stands never replicate.
+local function FName(name) return {name=name} end
+local function LoadAsset() return nil end
+f.spawned={}
+local spawner=libraries['/Script/Engine.Default__GameplayStatics']
+function spawner:BeginDeferredActorSpawnFromClass(context,class,transform)
+    assert(class==libraries['/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C'])
+    local stand=f.stand(0,context:GetWorld())
+    stand.TeamNum=nil
+    stand.at=transform.Translation
+    stand.local_copy=true
+    function stand:SetActorEnableCollision(on) self.collision=on end
+    stand.held={}
+    -- The stand's own held-change handler, which real stands get from the game state.
+    function stand:OnFlagHeldByChanged(flag,info,last)
+        assert(info==last)
+        self.held[#self.held+1]={flag=flag,bReturned=info.bReturned,Holder=info.Holder}
+    end
+    function stand:K2_DestroyActor()
+        self.invalid=true
+        for i,other in ipairs(f.stands) do if other==self then table.remove(f.stands,i) break end end
+    end
+    f.spawned[#f.spawned+1]=stand
+    return stand
+end
+function spawner:FinishSpawningActor(actor) actor.finished=true;return actor end
+-- The retail widgets as a native probe recorded them (#416, Dec 13): the game places the
+-- icon through the inner Container panel's slot; the widget's own slot never moves. Home
+-- stand widgets have CachedFlag and no Content; moving flag widgets have CachedActor.
 function f.marker(class,flag)
     local widget=object(class,world)
-    widget.CachedActor=flag
+    local stand=class=='UI_Game_Overlay_FlagBase'
+    if stand then
+        function widget:IsFriendly() return false end
+        function widget:OnFlagHeldChanged() end
+    else
+        widget.CachedActor=flag
+        widget.CachedHolderInfo={bReturned=true}
+        widget.heldCalls=0
+        -- The retail callback: the widget caches the holder state it was given.
+        function widget:OnFlagHeldChanged(_,info)
+            self.heldCalls=self.heldCalls+1
+            rawset(self,'CachedHolderInfo',{bReturned=info.bReturned,Holder=info.Holder})
+        end
+    end
     widget.scaleWrites=0
-    function widget:SetRenderScale(scale)
-        self.scale=scale
-        self.scaleWrites=self.scaleWrites+1
+    local slot={position={X=0,Y=0},alignment=stand and {X=0,Y=0} or {X=0.5,Y=1},writes=0}
+    function slot:IsValid() return true end
+    function slot:GetPosition() return {X=self.position.X,Y=self.position.Y} end
+    function slot:SetPosition(p) self.position={X=p.X,Y=p.Y};self.writes=self.writes+1 end
+    function slot:GetAlignment() return {X=self.alignment.X,Y=self.alignment.Y} end
+    local container={Slot=slot,RenderTransform={Translation={X=0,Y=0},Scale={X=1,Y=1}}}
+    function container:IsValid() return true end
+    function container:SetRenderTransformPivot(pivot) widget.pivot={X=pivot.X,Y=pivot.Y} end
+    function container:SetRenderScale(scale)
+        widget.scale={X=scale.X,Y=scale.Y}
+        widget.scaleWrites=widget.scaleWrites+1
+        self.RenderTransform.Scale={X=scale.X,Y=scale.Y}
+    end
+    function container:GetDesiredSize() return {X=67,Y=64} end
+    container.translationWrites=0
+    function container:SetRenderTranslation(t)
+        self.RenderTransform.Translation={X=t.X,Y=t.Y}
+        self.translationWrites=self.translationWrites+1
+    end
+    widget.Container=container
+    -- Retail draws the distance text below the icon: top at +24, about 19.5 tall (probed).
+    local text={Slot={}}
+    function text:IsValid() return true end
+    function text:GetVisibility() return 4 end
+    function text:GetDesiredSize() return {X=25.5,Y=19.5} end
+    function text.Slot:IsValid() return true end
+    function text.Slot:GetPosition() return {X=0,Y=24} end
+    widget.DistanceText=text
+    local outer={}
+    function outer:IsValid() return true end
+    function outer:GetPosition() return {X=0,Y=0} end
+    function outer:SetPosition() error('moved the widget slot the game never writes (#416)') end
+    widget.Slot=outer
+    function widget:SetRenderScale()
+        error('marker size scaled the whole native widget and its placement (#416)')
     end
     return setmetatable(widget,{__newindex=function(o,key,value)
-        assert(key=='scale','adapter rewrote native widget state: '..key)
+        assert(key=='scale' or key=='pivot','adapter rewrote native widget state: '..key)
         rawset(o,key,value)
     end})
 end
@@ -70,15 +172,21 @@ function f.overlay(foreignOwner,otherArena)
     function overlay:BindFlagObjectives()
         self.binds=self.binds+1
         self.Flags.items={}
-        for _,flag in ipairs(f.flags) do
-            if valid(flag) and flag:GetWorld()==world then
-                self.Flags.items[#self.Flags.items+1]=f.marker('UI_Game_Overlay_FlagObjective',flag)
-            end
+        for _,ref in ipairs(gs:GetFlagPickups()) do
+            self.Flags.items[#self.Flags.items+1]=f.marker('UI_Game_Overlay_FlagObjective',ref:get())
         end
     end
     function overlay:UpdateFlagStands()
         self.standBinds=self.standBinds+1
-        self.FlagStands.items={f.marker('UI_Game_Overlay_FlagBase')}
+        self.FlagStands.items={}
+        for _,stand in ipairs(f.stands) do
+            if valid(stand) then
+                local widget=f.marker('UI_Game_Overlay_FlagBase')
+                rawset(widget,'CachedTopFlagStandActor',stand)
+                rawset(widget,'CachedFlag',false)
+                self.FlagStands.items[#self.FlagStands.items+1]=widget
+            end
+        end
     end
     f.overlays[#f.overlays+1]=overlay
     return overlay
@@ -87,21 +195,74 @@ end
 
 
 class RetailFlagOverlayTest(unittest.TestCase):
-    def run_lua(self, case, scale=None):
+    def run_lua(self, case, scale=None, *, enabled=True, size_file=None):
         source = SOURCE.read_text(encoding='utf-8')
-        start = source.index('local function enabled_flag_markers(env)')
+        start = source.index('local function flag_marker_placement(env)')
         end = source.index('local shockLanceVisualFailed', start)
         adapter = source[start:end]
+        helper = source.index('local function flag_hud_holder(flag,info,previousAttachment)')
+        adapter = source[helper:source.index('\nlocal ', helper + 10)] + '\n' + adapter
         if scale is not None:
             adapter = adapter.replace('local markerScale=1.0', f'local markerScale={scale}', 1)
+        if size_file is not None:
+            adapter = adapter.replace('local markerSizeFile=nil', f'local markerSizeFile={json.dumps(size_file)}', 1)
         setup = """
-local observe=enabled_flag_markers({valid=valid,report=function()end})
+local errors={}
+f.reports={}
+f.registrations=0
+local function policy_env()
+    return {enabled=ENABLED,scope=function()end,valid=valid,signature=function() end,flag_holder=flag_hud_holder,
+    register=function(path,pre,post) f.registrations=f.registrations+1;f.hooks[path]=post end,report=function(line)
+    f.reports[#f.reports+1]=line
+    if line:find('OPTIONAL_FLAG_MARKER_ERROR',1,true) then errors[#errors+1]=line end
+end}
+end
+local observe=flag_marker_policy(policy_env())
 local function tick(now)
     f.now=now
     observe(pc,ps,gs)
 end
 """
-        self.assertTrue(LuaRuntime().execute(FIXTURE + adapter + setup + case))
+        self.assertTrue(LuaRuntime().execute(FIXTURE + adapter + setup.replace("ENABLED", str(enabled).lower()) + case))
+
+    def test_disabled_indicators_hide_home_and_moving_flags_only_for_the_local_hud(self):
+        self.run_lua(r'''
+local function canvas(name,w)
+    local item=object(name,w or world)
+    function item:SetVisibility(value) self.visibility=value end
+    return item
+end
+local function hud(foreign)
+    local overlay=f.overlay(foreign)
+    overlay.Flags=canvas('Moving')
+    overlay.FlagStands=canvas('Home')
+    overlay.Minimap=canvas('Radar')
+    return overlay
+end
+local own=hud(false)
+local moving=own.Flags
+own.Flags=nil
+pc.PlayerState=ps
+tick(1)
+assert(own.FlagStands.visibility==1 and not own.Minimap.visibility,'home canvas stayed visible')
+own.Flags=moving
+local other=hud(true)
+tick(1)
+assert(moving.visibility==1 and not other.Flags.visibility and not other.FlagStands.visibility)
+own.Flags=canvas('Stale',otherWorld)
+own.FlagStands=canvas('Replacement')
+tick(1)
+assert(not own.Flags.visibility and own.FlagStands.visibility==1)
+own.FlagStands=nil
+own.Flags=canvas('MovingOnly')
+local duplicate=hud(false)
+tick(1)
+assert(not own.Flags.visibility and not duplicate.Flags.visibility)
+duplicate.invalid=true
+tick(1)
+assert(own.Flags.visibility==1)
+return true
+''', enabled=False)
 
     def test_stock_widgets_keep_native_layout_and_lifetime(self):
         self.run_lua(r'''
@@ -141,6 +302,385 @@ assert(overlay.binds==2 and overlay.standBinds==1)
 return true
 ''')
 
+    def test_empty_retail_binder_never_creates_local_widgets(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+f.stand(1);f.stand(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+function overlay:BindFlagObjectives() self.binds=self.binds+1 end
+function LoadAsset() error('unexpected fallback asset load') end
+tick(1);tick(5)
+assert(overlay.binds==2 and #overlay.Flags.items==0 and #f.spawned==0)
+assert(#overlay.FlagStands.items==2)
+for _,w in ipairs(overlay.FlagStands.items) do assert(not w.CachedFlag) end
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_custom_map_fills_only_missing_objectives_and_yields_to_retail(self):
+        self.run_lua(r'''
+local a,b=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+local name='UI_Game_Overlay_FlagObjective'
+local path='/Game/UI/Components/Game/Overlays/'..name..'.'..name..'_C'
+libraries[path]={}
+local created=0
+libraries['/Script/UMG.Default__WidgetBlueprintLibrary']={Create=function(_,context,class,owner)
+    assert(context==pc and class==libraries[path] and owner==pc)
+    created=created+1
+    return f.marker(name,false)
+end}
+local items=overlay.Flags.items
+local sized={}
+function overlay.Flags:AddChildToCanvas(widget)
+    table.insert(items,widget)
+    rawset(widget,'RemoveFromParent',function(self)
+        for i,w in ipairs(items) do if w==self then table.remove(items,i);break end end
+    end)
+    -- #517: the retail binder's fixed 100x30 slot, never auto-sized.
+    return {SetSize=function(_,size) sized[#sized+1]=size end,
+        SetAutoSize=function() error('auto-sized slot moves the icon off the retail anchor') end}
+end
+function overlay:BindFlagObjectives() self.binds=self.binds+1 end
+tick(1)
+assert(#errors==0,errors[1])
+assert(overlay.binds==1 and #items==2 and created==2)
+assert(#sized==2 and sized[1].X==100 and sized[1].Y==30 and sized[2].X==100 and sized[2].Y==30)
+assert(items[1].CachedActor==a and items[2].CachedActor==b)
+assert(items[1].heldCalls==1 and items[2].heldCalls==1)
+for _,w in ipairs(overlay.FlagStands.items) do
+    assert(w.CachedFlag.r_TeamId==w.CachedTopFlagStandActor.TeamNum)
+end
+tick(5)
+assert(created==2 and items[1].heldCalls==1)
+local native=f.marker(name,a)
+table.insert(items,native)
+tick(6)
+assert(#items==2 and items[2]==native)
+b.invalid=true
+local replacement=f.flag(2)
+tick(10)
+assert(#items==2 and items[1]==native and items[2].CachedActor==replacement and created==3)
+for _,w in ipairs(overlay.FlagStands.items) do
+    if w.CachedTopFlagStandActor.TeamNum==2 then assert(w.CachedFlag==replacement) end
+end
+f.stand(0)
+tick(15)
+assert(#items==1 and items[1]==native and created==3)
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_custom_map_gets_local_stands_once_from_the_game_state(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=100,Y=-5,Z=40}},{TeamId=2,Location={X=-100,Y=-5,Z=40}}}
+local overlay=f.overlay()
+tick(1)
+assert(#f.spawned==2,'expected one local stand per listed team')
+for _,stand in ipairs(f.spawned) do
+    assert(stand.finished and stand.collision==false,'local stand must finish spawning with collision off')
+    local team=stand.TeamNum
+    assert(stand.TeamDefinition.name==(team==1 and 'TeamA' or 'TeamB'))
+    assert(stand.at.X==(team==1 and 100 or -100) and stand.at.Z==40)
+end
+assert(overlay.standBinds==1 and #overlay.FlagStands.items==2)
+tick(2);tick(5);tick(30)
+assert(#f.spawned==2 and overlay.standBinds==1,'local stands are made once, not on every retry')
+local made=0
+for _,line in ipairs(f.reports) do if line:find('FLAG_STAND_LOCAL|team=',1,true) then made=made+1 end end
+assert(made==2,'each local stand is reported once')
+return true
+''')
+
+    def test_retail_map_stands_are_left_alone(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2);f.stand(1);f.stand(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1);tick(5)
+assert(#f.spawned==0 and overlay.standBinds==1)
+return true
+''')
+
+    def test_retail_level_stands_without_a_replicated_team_are_left_alone(self):
+        # #511: the host writes TeamNum on the server only, so retail level stands read 0 here.
+        self.run_lua(r'''
+f.flag(1);f.flag(2);f.stand(0);f.stand(0)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+f.overlay()
+tick(1);tick(5);tick(30)
+assert(#f.spawned==0,'a map with its own stands gets no local stands')
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LOCAL',1,true)) end
+return true
+''')
+
+    def test_late_joiner_waits_for_the_stand_data(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local overlay=f.overlay()
+tick(1)
+assert(#f.spawned==0 and overlay.standBinds==0)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}}}
+tick(1.5)
+assert(#f.spawned==0,'checks at most once a second')
+tick(2)
+assert(#f.spawned==1 and f.spawned[1].TeamNum==1)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+tick(3)
+assert(#f.spawned==2 and f.spawned[2].TeamNum==2)
+return true
+''')
+
+    def test_server_stand_arriving_later_replaces_the_local_one(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1)
+local server=f.stand(0) -- its team may not replicate (#511)
+tick(2)
+assert(f.spawned[1].invalid and f.spawned[2].invalid and not server.invalid)
+tick(5)
+assert(#f.spawned==2,'no new local stands once the map stands arrive')
+local replaced=0
+for _,line in ipairs(f.reports) do if line:find('FLAG_STAND_LOCAL_REPLACED|team=',1,true) then replaced=replaced+1 end end
+assert(replaced==2)
+return true
+''')
+
+    def test_local_stands_get_the_held_state_at_spawn_and_on_every_change(self):
+        # #526: local stands are not in the game state's registry; without the held state
+        # their widget kept the away (stand) icon over a home flag (Arx Novena, Dec 15).
+        self.run_lua(r'''
+local one,two=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=100,Y=-5,Z=40}},{TeamId=2,Location={X=-100,Y=-5,Z=40}}}
+f.overlay()
+tick(1)
+local stand={}
+for _,s in ipairs(f.spawned) do stand[s.TeamNum]=s end
+local function last(s) return s.held[#s.held] end
+-- home: passed once at spawn
+assert(#stand[1].held==1 and last(stand[1]).flag==one and last(stand[1]).bReturned==true,'home at spawn')
+assert(#stand[2].held==1 and last(stand[2]).flag==two and last(stand[2]).bReturned==true)
+tick(2);tick(3)
+assert(#stand[1].held==1 and #stand[2].held==1,'unchanged state is not resent')
+-- carried
+local runner=object('pawn',world)
+runner.bInitialized=true
+function runner:IsAlive() return true end
+function two:GetOwner() return runner end
+two.heldBy={bReturned=false,Holder=runner}
+tick(4)
+assert(#stand[2].held==2 and last(stand[2]).bReturned==false and last(stand[2]).Holder==runner,'carried')
+assert(#stand[1].held==1,'the other stand is left alone')
+-- dropped
+function two:GetOwner() return nil end
+two.heldBy={bReturned=false}
+tick(5)
+assert(#stand[2].held==3 and last(stand[2]).bReturned==false and last(stand[2]).Holder==nil,'dropped')
+-- a holder the flag still names after it detached counts as dropped, as for the moving widget
+runner.alive=false
+function runner:IsAlive() return false end
+two.heldBy={bReturned=false,Holder=runner}
+tick(6)
+assert(#stand[2].held==3,'dead holder is still the dropped state')
+-- returned
+two.heldBy={bReturned=true}
+tick(7)
+assert(#stand[2].held==4 and last(stand[2]).bReturned==true,'returned')
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_rebuilt_stand_widgets_get_the_local_stand_state_again(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+tick(1)
+local first=f.spawned[1]
+assert(#first.held==1)
+overlay.FlagStands.items={} -- the HUD lost its stand widgets
+tick(5)
+assert(overlay.standBinds==2,'stand widgets rebound')
+tick(6)
+assert(#first.held==2 and first.held[2].bReturned==true,'state passed again after the rebind')
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_stand_widget_created_after_the_first_sync_gets_the_state(self):
+        # #545: the sync ran before the HUD was ready (GS01, Dec 15); the widget the game
+        # created afterwards kept the away icon until that flag's state next changed.
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+local overlay=f.overlay()
+function overlay:UpdateFlagStands() self.standBinds=self.standBinds+1 end -- HUD not ready: no widgets yet
+tick(1)
+local stand={}
+for _,s in ipairs(f.spawned) do stand[s.TeamNum]=s end
+assert(#stand[1].held==1 and #stand[2].held==1,'state passed at spawn, before any widget')
+tick(2)
+assert(#stand[1].held==1,'no widget yet: nothing more to send')
+-- The game now builds the stand widgets itself, without our rebind.
+local function widget(s)
+    local w=f.marker('UI_Game_Overlay_FlagBase')
+    rawset(w,'CachedTopFlagStandActor',s);rawset(w,'CachedFlag',false)
+    return w
+end
+local keep=widget(stand[2])
+overlay.FlagStands.items={widget(stand[1]),keep}
+tick(3)
+assert(#stand[1].held==2 and stand[1].held[2].bReturned==true,'new widget got the home state')
+assert(#stand[2].held==2 and stand[2].held[2].bReturned==true)
+tick(4);tick(5)
+assert(#stand[1].held==2 and #stand[2].held==2,'the same widget gets it once')
+assert(overlay.standBinds==1,'no rebind of our own was needed')
+-- The game replaces one stand's widget.
+overlay.FlagStands.items={widget(stand[1]),keep}
+tick(6)
+assert(#stand[1].held==3,'replacement widget got the state')
+assert(#stand[2].held==2,'the unchanged widget is left alone')
+local count=0
+for _,line in ipairs(f.reports) do
+    if line=='FLAG_STAND_LOCAL_RESYNC|team=1|reason=widget' then count=count+1 end
+end
+assert(count==1,'resync reported once per match')
+-- A real change still goes out once.
+f.flags[1].heldBy={bReturned=false}
+tick(7)
+assert(#stand[1].held==4 and stand[1].held[4].bReturned==false,'drop still sent')
+tick(8)
+assert(#stand[1].held==4)
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_local_stand_widget_uses_its_own_pickup_cache_and_late_team(self):
+        self.run_lua(r'''
+local one,two=f.flag(1),f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=75}},{TeamId=2,Location={X=2,Y=2,Z=75}}}
+local overlay=f.overlay()
+local friendly=nil
+local function icon(stand)
+    local w=f.marker('UI_Game_Overlay_FlagBase')
+    rawset(w,'CachedTopFlagStandActor',stand)
+    rawset(w,'CachedFlag',false)
+    local switch={index=8,calls=0,cache={}}
+    function switch:GetActiveWidgetIndex() return self.index end
+    rawset(w,'BackgroundSwitcher',switch)
+    rawset(w,'CachedCTFType',0)
+    rawset(w,'IsFriendly',function(self) return self.CachedFlag==friendly end)
+    -- Retail UpdateFlagState reads Team Definition[CachedFlag].bReturned.
+    rawset(w,'OnFlagHeldChanged',function(self,flag,info)
+        assert(flag==self.CachedFlag,'wrong cache key')
+        switch.calls=switch.calls+1
+        switch.cache[flag]=info
+        local home=switch.cache[self.CachedFlag].bReturned
+        switch.index=self:IsFriendly() and (home and 2 or 7) or (home and 0 or 8)
+    end)
+    return w
+end
+local byTeam={}
+function overlay:UpdateFlagStands()
+    for _,s in ipairs(f.spawned) do byTeam[s.TeamNum]=icon(s) end
+    self.FlagStands.items=byTeam
+end
+tick(1)
+local own,enemy=byTeam[1].BackgroundSwitcher,byTeam[2].BackgroundSwitcher
+assert(enemy.index==0,'stand callback alone left GRAB empty')
+friendly=one
+tick(2)
+assert(own.index==2,'late team assignment did not refresh DEFEND')
+local calls=own.calls
+tick(3);tick(4)
+assert(own.calls==calls and enemy.calls==1,'healthy widgets should not be replayed')
+own.index=8
+tick(5)
+assert(own.index==2,'stale home display did not recover')
+local runner=object('pawn',world)
+function two:GetOwner() return runner end
+two.heldBy={bReturned=false,Holder=runner}
+tick(6)
+assert(enemy.index==8 and enemy.cache[two].Holder==runner,'carrier lost')
+two.heldBy={bReturned=false}
+tick(7)
+assert(enemy.index==8 and not enemy.cache[two].Holder,'drop showed home or kept holder')
+byTeam[2]=icon(byTeam[2].CachedTopFlagStandActor)
+tick(8)
+enemy=byTeam[2].BackgroundSwitcher
+assert(enemy.calls==1 and enemy.index==8,'rejoin while away')
+two.heldBy={bReturned=true}
+tick(9)
+assert(enemy.index==0,'return did not restore GRAB')
+-- A callback failure on one side cannot swallow its transition or block the other.
+local ready=byTeam[1].OnFlagHeldChanged
+byTeam[1].OnFlagHeldChanged=function() error('widget not ready') end
+one.heldBy={bReturned=false}
+two.heldBy={bReturned=false}
+tick(10)
+assert(enemy.index==8 and own.index==2,'failure isolated to the unavailable widget')
+byTeam[1].OnFlagHeldChanged=ready
+tick(11)
+assert(own.index==7,'missed friendly drop was not retried')
+tick(12)
+assert(own.index==7 and enemy.index==8,'away icons must stay away')
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_retail_stands_never_get_the_local_held_state(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local a,b=f.stand(1),f.stand(2)
+function a:OnFlagHeldByChanged() error('retail stand written') end
+function b:OnFlagHeldByChanged() error('retail stand written') end
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+f.overlay()
+tick(1);tick(5)
+assert(#f.spawned==0 and #errors==0,errors[1])
+return true
+''')
+
+    def test_map_change_drops_the_old_local_stands(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=1}},{TeamId=2,Location={X=2,Y=2,Z=2}}}
+f.overlay()
+tick(1)
+local first={f.spawned[1],f.spawned[2]}
+function pc:GetWorld() return otherWorld end
+function gs:GetWorld() return otherWorld end
+f.overlay(false,true)
+tick(2)
+assert(first[1].invalid and first[2].invalid,'old map stands are destroyed')
+assert(#f.spawned==4 and f.spawned[3]:GetWorld()==otherWorld and f.spawned[4]:GetWorld()==otherWorld)
+return true
+''')
+
+    def test_home_stands_do_not_wait_for_pickup_panel_or_both_pickups(self):
+        self.run_lua(r'''
+local overlay=f.overlay()
+local panel=overlay.Flags
+overlay.Flags=nil
+f.stand(1);f.stand(2)
+tick(1)
+assert(overlay.standBinds==1 and overlay.binds==0 and #errors==0)
+overlay.Flags=panel
+f.flag(1)
+overlay.FlagStands.items={}
+tick(4)
+assert(overlay.standBinds==2 and overlay.binds==0)
+f.flag(2)
+tick(5)
+assert(overlay.standBinds==2 and overlay.binds==1 and #errors==0)
+return true
+''', scale=0.5)
+
     def test_leaves_other_players_and_unrelated_widgets_alone(self):
         self.run_lua(r'''
 f.flag(1);f.flag(2);f.flag(2,true)
@@ -161,21 +701,672 @@ assert(overlay.binds==1)
 return true
 ''')
 
-    def test_saved_size_scales_the_outer_widget_once_including_after_rebind(self):
+    def test_follows_game_state_when_old_pickup_is_still_in_the_world(self):
         self.run_lua(r'''
-local one,two=f.flag(1),f.flag(2)
-f.stand()
+local a,old=f.flag(1),f.flag(2)
 local overlay=f.overlay()
-tick(1);tick(2)
-local home=overlay.Flags.items[1]
-local stand=overlay.FlagStands.items[1]
-assert(home.scale.X==0.25 and home.scale.Y==0.25 and home.scaleWrites==1)
-assert(stand.scale.X==0.25 and stand.scaleWrites==1)
-two.invalid=true
-f.flag(2)
-tick(4);tick(5)
-local replacement=overlay.Flags.items[2]
-assert(replacement.scale.X==0.25 and replacement.scaleWrites==1)
-assert(stand.scaleWrites==1)
+tick(1)
+local current=f.flag(2)
+f.pickups={a,current}
+tick(5);tick(9)
+assert(overlay.binds==2 and overlay.Flags.items[2].CachedActor==current)
 return true
+''', scale=0.5)
+
+    def test_repairs_partial_and_replaced_home_stands_without_rebinding_healthy_widgets(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local a=f.stand(1)
+local overlay=f.overlay()
+tick(1)
+assert(#overlay.FlagStands.items==1)
+local b=f.stand(2)
+tick(2)
+assert(overlay.standBinds==1)
+tick(4)
+assert(overlay.FlagStands.items[2].CachedTopFlagStandActor==b)
+b.invalid=true
+local current=f.stand(2)
+tick(7);tick(11)
+assert(overlay.standBinds==3 and overlay.binds==1)
+assert(overlay.FlagStands.items[2].CachedTopFlagStandActor==current)
+local unrelated=f.marker('Unrelated')
+overlay.FlagStands.items={unrelated}
+tick(15)
+assert(overlay.standBinds==3 and overlay.FlagStands.items[1]==unrelated)
+return true
+''')
+
+    def test_failed_home_binding_does_not_starve_pickup_markers(self):
+        self.run_lua(r'''
+f.stand(1);f.stand(2);f.flag(1);f.flag(2)
+local overlay=f.overlay()
+local bind=overlay.UpdateFlagStands
+function overlay:UpdateFlagStands() error('stand not ready') end
+tick(1);tick(2);tick(4)
+assert(#errors==1 and overlay.binds==1 and #overlay.Flags.items==2)
+overlay.UpdateFlagStands=bind
+tick(7)
+assert(overlay.standBinds==1 and overlay.binds==1)
+return true
+''', scale=0.5)
+
+    def test_pickup_failure_does_not_delay_new_stands_or_replacement_overlay(self):
+        self.run_lua(r'''
+local overlay=f.overlay()
+local read=gs.GetFlagPickups
+function gs:GetFlagPickups() error('pickup not ready') end
+tick(1)
+f.stand(1);f.stand(2)
+tick(2)
+assert(overlay.standBinds==1 and #errors==1)
+overlay.invalid=true
+local replacement=f.overlay()
+gs.GetFlagPickups=read
+f.flag(1);f.flag(2)
+tick(2.5)
+assert(replacement.binds==1 and replacement.standBinds==1)
+return true
+''')
+
+    def test_transient_replication_error_retries_without_spamming_the_log(self):
+        self.run_lua(r'''
+f.flag(1);f.flag(2)
+local overlay=f.overlay()
+local read,calls=gs.GetFlagPickups,0
+function gs:GetFlagPickups()
+    calls=calls+1
+    error('object not ready')
+end
+tick(1);tick(2);tick(4)
+assert(calls==2 and #errors==1 and overlay.binds==0)
+gs.GetFlagPickups=read
+tick(5)
+assert(overlay.binds==0)
+tick(7);tick(11)
+assert(overlay.binds==1 and #errors==1)
+return true
+''')
+
+    # #416: no icon on a dropped flag since dbaa3de (Dec 4) removed the held-state refresh.
+    HELD = r"""
+local enemy=object('pawn',world)
+enemy.bInitialized=true
+function enemy:IsAlive() return true end
+local function attach(flag,holder)
+    local root={parent=holder and {GetOwner=function() return holder end,IsValid=function() return true end}}
+    function root:IsValid() return true end
+    function root:GetAttachParent() return self.parent end
+    flag.RootComponent=root
+    function flag:GetOwner() return holder end
+end
+local one,two=f.flag(1),f.flag(2)
+attach(two,nil)
+local overlay=f.overlay()
+tick(1)
+local widget=overlay.Flags.items[2]
+assert(widget.CachedActor==two and widget.heldCalls==0,'a flag at home needs no refresh')
+-- Pickup: the native callback ran, so the widget already matches.
+two.heldBy={bReturned=false,Holder=enemy}
+attach(two,enemy)
+widget:OnFlagHeldChanged(two,two.heldBy)
+local native=widget.heldCalls
+tick(2)
+assert(widget.heldCalls==native,'a current widget must not be refreshed')
+"""
+
+    def test_collapsed_drop_with_matching_cached_state_gets_one_clean_release(self):
+        self.run_lua(self.HELD + r'''
+local function drop(now)
+    attach(two,nil)
+    two.heldBy={bReturned=false,replicated=true}
+    widget.CachedHolderInfo={bReturned=false}
+    local before=widget.heldCalls
+    local original=widget.OnFlagHeldChanged
+    widget.OnFlagHeldChanged=function(self,flag,info,old)
+        assert(flag==two and info~=two.heldBy and info.bReturned==false and not info.Holder)
+        assert(not info.replicated)
+        original(self,flag,info,old)
+    end
+    tick(now);collectgarbage();tick(now+1)
+    assert(widget.heldCalls==before+1,'matching dropped cache still needs exactly one release')
+    widget.OnFlagHeldChanged=original
+end
+drop(3)
+two.heldBy={bReturned=true};tick(5)
+drop(6)
+two.heldBy={bReturned=false,Holder=enemy};attach(two,enemy);tick(8)
+drop(9)
+assert(#errors==0)
+return true
+''')
+
+    def test_drop_without_the_native_callback_refreshes_the_moving_flag_icon(self):
+        self.run_lua(self.HELD + r"""
+-- Drop: the flag detaches, the replicated holder still names the thrower, and no
+-- native callback reaches the widget.
+attach(two,nil)
+tick(3)
+assert(widget.heldCalls==native+1,'dropped flag widget was not refreshed')
+assert(widget.CachedHolderInfo.bReturned==false and widget.CachedHolderInfo.Holder==nil,
+    'widget still thinks the flag is carried')
+tick(4);tick(5)
+assert(widget.heldCalls==native+1,'refreshed again with nothing changed')
+-- Return to the stand, again without a native callback.
+two.heldBy={bReturned=true}
+tick(6)
+assert(widget.heldCalls==native+2 and widget.CachedHolderInfo.bReturned==true)
+assert(#errors==0)
+return true
+""", scale=0.5)
+
+    # #534: retail hides a loose flag's icon near the camera and only shows it again on a held
+    # change or a view change (Drydock probe, Dec 14). The client shows it again once the flag
+    # is on screen and more than 3 m from the camera.
+    FAR = HELD + r"""
+pc.PlayerCameraManager={IsValid=function() return true end,GetCameraLocation=function() return {X=0,Y=0,Z=150} end}
+two.at={X=120,Y=0,Z=150}
+function two:K2_GetActorLocation() return self.at end
+local nativeHeld=widget.OnFlagHeldChanged
+-- The native callback shows the icon; the native near hide is modelled by the test.
+rawset(widget,'OnFlagHeldChanged',function(self,flag,info,old)
+    nativeHeld(self,flag,info,old)
+    rawset(self,'bIsDisplayed',true)
+end)
+rawset(widget,'bIsDisplayed',false)
+rawset(widget,'bIsOffScreen',false)
+local function hide() rawset(widget,'bIsDisplayed',false) end
+-- Throw: the drop release shows the icon once, then the native near hide collapses it.
+attach(two,nil)
+two.heldBy={bReturned=false}
+tick(3)
+local released=widget.heldCalls
+assert(released==native+1 and widget.bIsDisplayed==true,'drop release did not show the icon')
+hide()
+"""
+
+    def test_loose_flag_near_the_camera_stays_hidden(self):
+        self.run_lua(self.FAR + r"""
+tick(4);tick(5)
+assert(widget.heldCalls==released and widget.bIsDisplayed==false,'near hide overridden')
+two.at={X=290,Y=0,Z=150}
+tick(6)
+assert(widget.heldCalls==released,'woke inside the 3 m margin')
+assert(#errors==0)
+return true
+""")
+
+    def test_loose_flag_far_on_screen_and_hidden_is_shown_again(self):
+        self.run_lua(self.FAR + r"""
+two.at={X=2500,Y=0,Z=150}
+tick(4)
+assert(widget.heldCalls==released+1 and widget.bIsDisplayed==true,'far loose flag stayed hidden')
+assert(widget.CachedHolderInfo.bReturned==false and widget.CachedHolderInfo.Holder==nil)
+tick(5);tick(6)
+assert(widget.heldCalls==released+1,'shown icon woken again')
+-- Off screen the native icon handles itself.
+hide();rawset(widget,'bIsOffScreen',true)
+tick(7)
+assert(widget.heldCalls==released+1,'woke an off-screen icon')
+assert(#errors==0)
+return true
+""")
+
+    def test_far_wake_that_does_not_take_is_retried_at_most_once_a_second(self):
+        self.run_lua(self.FAR + r"""
+rawset(widget,'OnFlagHeldChanged',function(self,flag,info,old) nativeHeld(self,flag,info,old) end)
+two.at={X=2500,Y=0,Z=150}
+tick(4);tick(4.5);tick(4.9)
+assert(widget.heldCalls==released+1,'woke more than once in a second')
+tick(5)
+assert(widget.heldCalls==released+2)
+assert(#errors==0)
+return true
+""")
+
+    def test_carried_and_home_flags_are_not_woken_by_distance(self):
+        self.run_lua(self.FAR + r"""
+-- Carried by another player, far away, icon hidden by the native carried rule.
+two.heldBy={bReturned=false,Holder=enemy}
+attach(two,enemy)
+widget:OnFlagHeldChanged(two,two.heldBy)
+hide()
+two.at={X=2500,Y=0,Z=150}
+local carried=widget.heldCalls
+tick(4);tick(6)
+assert(widget.heldCalls==carried and widget.bIsDisplayed==false,'carried flag woken by distance')
+-- Returned home: the existing held-state sync is unchanged, distance adds nothing.
+two.heldBy={bReturned=true}
+attach(two,nil)
+widget:OnFlagHeldChanged(two,two.heldBy)
+hide()
+local home=widget.heldCalls
+tick(8);tick(10)
+assert(widget.heldCalls==home,'home flag woken by distance')
+assert(#errors==0)
+return true
+""")
+
+    def test_far_wake_without_a_camera_or_display_state_does_nothing(self):
+        self.run_lua(self.FAR + r"""
+two.at={X=2500,Y=0,Z=150}
+rawset(widget,'bIsDisplayed',nil)
+tick(4)
+assert(widget.heldCalls==released,'woke without the native display state')
+rawset(widget,'bIsDisplayed',false)
+pc.PlayerCameraManager=nil
+tick(6)
+assert(widget.heldCalls==released,'woke without a camera')
+assert(#errors==0)
+return true
+""")
+
+    def test_dead_carrier_drop_refreshes_the_moving_flag_icon(self):
+        self.run_lua(self.HELD + r"""
+function enemy:IsAlive() return false end -- the carrier died; holder data is stale
+tick(3)
+assert(widget.heldCalls==native+1 and widget.CachedHolderInfo.Holder==nil)
+assert(#errors==0)
+return true
+""")
+
+    def test_unreadable_holder_cache_still_refreshes_on_change_and_says_so(self):
+        self.run_lua(self.HELD + r"""
+rawset(widget,'OnFlagHeldChanged',function(self,_,info) self.heldCalls=self.heldCalls+1 end)
+rawset(widget,'CachedHolderInfo',nil)
+tick(3) -- first look records the state
+local base=widget.heldCalls
+attach(two,nil)
+tick(4)
+assert(widget.heldCalls==base+1,'drop not refreshed without the cached holder')
+tick(5)
+assert(widget.heldCalls==base+1)
+local n=0
+for _,line in ipairs(f.reports) do
+    if line=='FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=CachedHolderInfo' then n=n+1 end
+end
+assert(n==1 and #errors==0)
+return true
+""")
+
+
+PLACEMENT = r'''
+f.view,f.dpi={W=3440,H=1440},1.0
+local function project(p)
+    if p.X<=0 then return false end
+    local focal=(f.view.W/2)/math.tan(math.rad(60))
+    return true,{X=f.view.W/2+focal*p.Y/p.X,Y=f.view.H/2-focal*p.Z/p.X}
+end
+local layoutLib=libraries['/Script/UMG.Default__WidgetLayoutLibrary']
+function layoutLib:GetViewportSize() return {X=f.view.W,Y=f.view.H} end
+function layoutLib:GetViewportScale() return f.dpi end
+function kismet:GetComponentBounds(mesh,origin,extent)
+    origin.Origin={X=mesh.base.X,Y=mesh.base.Y,Z=mesh.base.Z+100}
+    extent.BoxExtent={X=20,Y=20,Z=100} -- a 2 m flag above its pivot
+end
+function pc:ProjectWorldLocationToScreen(point,out)
+    local front,screen=project(point)
+    out.ScreenLocation=screen or {X=0,Y=0}
+    return front
+end
+local function world_flag(at)
+    local flag={at=at,Mesh={base=at},heldBy={bReturned=true}}
+    function flag:K2_GetActorLocation() return {X=self.at.X,Y=self.at.Y,Z=self.at.Z} end
+    function flag:GetHeldBy() return self.heldBy end
+    return flag
+end
+local function placed_widget(class,flag)
+    local widget=f.marker(class,flag)
+    if class=='UI_Game_Overlay_FlagBase' then rawset(widget,'CachedFlag',flag) end
+    rawset(widget,'GetOwningPlayer',function() return pc end)
+    return widget
+end
+local function position(widget)
+    local p,t=widget.Container.Slot.position,widget.Container.RenderTransform.Translation
+    return {X=p.X+t.X,Y=p.Y+t.Y}
+end
+-- The marker's lowest drawn edge below the point the game places: the distance text.
+local BOTTOM=24+19.5
+-- The retail write: Container's slot at the target's screen point, or held at the edge.
+local function native_write(widget,target)
+    local front,screen=project(target)
+    local x,y=front and screen.X/f.dpi,front and screen.Y/f.dpi
+    if not x or x<0 or x>f.view.W/f.dpi or y<0 or y>f.view.H/f.dpi then
+        x,y=f.view.W/f.dpi-32,f.view.H/f.dpi/2
+    end
+    widget.Container.Slot.position={X=x,Y=y}
+    if f.resetScale then widget.Container.RenderTransform.Scale={X=1,Y=1} end
+end
+local root='/Script/ValhallaUI.ValRHUIGameOverlay:'
+local function hook(widget,v)
+    f.hooks[root..'UpdatePosition_Vector']({get=function() return widget end},{},{get=function() return v end})
+end
+local function update(widget,v)
+    native_write(widget,v)
+    hook(widget,v)
+end
+local function ui(point)
+    local _,screen=project(point)
+    return {X=screen.X/f.dpi,Y=screen.Y/f.dpi}
+end
+local function near(a,b) return math.abs(a-b)<0.01 end
+local function drawn(widget)
+    local scale=widget.Container.RenderTransform.Scale
+    return scale.X,scale.Y
+end
+-- A home flag on its stand, and the stand target the game aims at (below the flag top here).
+local function home(at)
+    local flag=world_flag(at)
+    return flag,{X=at.X,Y=at.Y,Z=at.Z+150},{X=at.X,Y=at.Y,Z=at.Z+200}
+end
+local function reported(text)
+    local n=0
+    for _,line in ipairs(f.reports) do if line==text then n=n+1 end end
+    return n
+end
+'''
+
+
+class FlagMarkerPlacementTest(unittest.TestCase):
+    """#416: marker size and the home-stand lift on the probed retail widgets."""
+
+    def placement(self, body, scale=1.0, size_file=None):
+        RetailFlagOverlayTest.run_lua(self, PLACEMENT + r'''
+f.overlay();tick(1)
+assert(f.reports[1]=='FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..@@SIZE@@,
+    'the log must show the size the runtime saw')
+'''.replace('@@SIZE@@', repr(scale)) + r'''
+assert(f.hooks[root..'UpdatePosition_Vector'] and not f.hooks[root..'UpdatePosition'],
+    'the game only calls UpdatePosition_Vector')
+assert(#errors==0)
+''' + body + '\nassert(#errors==0)\nreturn true', scale=scale, size_file=size_file)
+
+    def test_home_stand_icon_clears_its_flag_at_every_size_view_and_ui_scale(self):
+        for quarter in (1, 2, 3, 4):
+            with self.subTest(size=quarter * 25):
+                self.placement(r'''
+local scale=@@SCALE@@
+for _,view in ipairs({{W=1920,H=1080},{W=2560,H=1440},{W=3440,H=1440}}) do
+    for _,dpi in ipairs({1.0,1.3333,2.0}) do
+        f.view,f.dpi=view,dpi
+        -- Close (about 42 m) and far (about 670 m) home flags.
+        for _,at in ipairs({{X=4200,Y=300,Z=-150},{X=66800,Y=1200,Z=400}}) do
+            local flag,target,top=home(at)
+            local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+            for _=1,3 do
+                update(widget,target)
+                local pos=position(widget)
+                local bottom=pos.Y+BOTTOM*scale
+                assert(widget.Container.Slot.writes==0,'lift moved the slot the game owns')
+                assert(near(pos.X,ui(target).X),'stand icon left its flag')
+                assert(bottom<=ui(top).Y-8+0.01,'stand icon still covers the flag')
+                assert(near(bottom,ui(top).Y-8) or near(pos.Y,ui(target).Y),'lift is not just enough')
+                local x,y=drawn(widget)
+                assert(x==scale and y==scale,'marker size not applied')
+            end
+        end
+    end
+end
+'''.replace('@@SCALE@@', str(quarter / 4)), scale=quarter / 4)
+
+    def test_far_home_flag_is_cleared_by_the_icon_and_its_distance_text(self):
+        # DMW .007: at 95 m the icon and its distance covered the flag. The game aims
+        # the stand icon about 55 cm above the flag top.
+        self.placement(r'''
+f.view,f.dpi={W=2560,H=1440},1.0
+for _,range in ipairs({9500,30000,1300}) do
+    local flag=world_flag({X=range,Y=200,Z=-300})
+    local top={X=range,Y=200,Z=-300+200}
+    local target={X=range,Y=200,Z=-300+255}
+    local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+    for _=1,3 do
+        update(widget,target)
+        local pos=position(widget)
+        assert(pos.Y+BOTTOM<=ui(top).Y-8+0.01,'distance text still covers the flag at '..range)
+        assert(pos.Y+32<ui(top).Y,'icon still covers the flag at '..range)
+    end
+end
+''')
+
+    def test_lift_survives_the_game_rewriting_its_slot_after_the_update(self):
+        self.placement(r'''
+local flag,target,top=home({X=9500,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+native_write(widget,target) -- the game writes Container's slot again later in the frame
+assert(position(widget).Y+BOTTOM*0.5<=ui(top).Y-8+0.01,'the game undid the lift')
+assert(widget.Container.Slot.writes==0)
+''', scale=0.5)
+
+    def test_lift_never_builds_up_when_the_game_skips_a_write(self):
+        self.placement(r'''
+local flag,target,top=home({X=4200,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+local first={X=position(widget).X,Y=position(widget).Y}
+assert(first.Y<ui(target).Y,'close stand icon must be lifted')
+for _=1,5 do hook(widget,target) end -- updates where the game did not rewrite Container
+assert(near(position(widget).Y,first.Y) and near(position(widget).X,first.X),'lift built up')
+update(widget,target)
+assert(near(position(widget).Y,first.Y),'lift changed after a fresh native write')
+local writes=widget.Container.translationWrites
+update(widget,target)
+assert(widget.Container.translationWrites==writes,'an unchanged lift is rewritten every update')
+''', scale=0.5)
+
+    def test_size_scales_the_container_about_the_point_the_game_places(self):
+        self.placement(r'''
+f.resetScale=true
+local flag,target=home({X=4200,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+local moving=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3000,Y=100,Z=0}))
+for _=1,3 do
+    update(stand,target);update(moving,{X=3000,Y=100,Z=0})
+    assert(drawn(stand)==0.25 and drawn(moving)==0.25,'size lost after a native reset')
+end
+assert(stand.pivot.X==0 and stand.pivot.Y==0)
+assert(moving.pivot.X==0.5 and moving.pivot.Y==1)
+f.resetScale=false
+local writes=moving.scaleWrites
+update(moving,{X=3000,Y=100,Z=0})
+assert(moving.scaleWrites==writes,'size is rewritten only after a reset')
 ''', scale=0.25)
+
+    def test_size_changed_during_a_match_applies_without_rejoining(self):
+        # DMW Dec 14 (#491): 25% in the Starter did nothing to the match he was playing.
+        with tempfile.TemporaryDirectory() as folder:
+            path = (Path(folder) / 'flag-marker-size.json').as_posix()
+            Path(path).write_text('{"sizePercent": 100}', encoding='ascii')
+            self.placement(r'''
+local function save(percent)
+    local file=assert(io.open(@@PATH@@,'wb'));file:write(percent);file:close()
+end
+local flag,target,top=home({X=4200,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(stand,target)
+assert(stand.scaleWrites==0,'100% must leave the native size alone')
+local full=position(stand).Y
+save('{"sizePercent": 25}');tick(1);update(stand,target)
+assert(drawn(stand)==1,'the size is reread at most once a second')
+tick(2);update(stand,target)
+assert(drawn(stand)==0.25,'a size saved during the match was ignored')
+assert(reported('FLAG_MARKER_SIZE_CHANGED|size=0.25')==1)
+assert(position(stand).Y>full,'the smaller icon needs a smaller lift')
+assert(position(stand).Y+BOTTOM*0.25<=ui(top).Y-8+0.01,'the smaller icon covers the flag')
+save('{"sizePercent": 100}');tick(3);update(stand,target)
+assert(drawn(stand)==1,'going back to 100% kept the old size')
+assert(near(position(stand).Y,full),'going back to 100% kept the old lift')
+for i,bad in ipairs({'junk','2','{"sizePercent": 200}','{"sizePercent": 2}'}) do -- old steps and other units are not sizes
+    save(bad);tick(3+i);update(stand,target)
+    assert(drawn(stand)==1,'an unreadable size was applied: '..bad)
+end
+'''.replace('@@PATH@@', json.dumps(path)), size_file=path)
+
+    def test_every_slider_step_gives_the_same_scale_live_as_at_a_cold_join(self):
+        # DMW Dec 14 (#491): the setting is saved as the real percent; the live reread and the join read it
+        # the same way, and a raised size still clears the flag.
+        for percent in (25, 37, 50, 75, 100):
+            with self.subTest(percent=percent), tempfile.TemporaryDirectory() as folder:
+                path = (Path(folder) / 'flag-marker-size.json').as_posix()
+                Path(path).write_text('{"sizePercent": 25}', encoding='ascii')
+                self.placement(r'''
+local flag,target,top=home({X=8700,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(stand,target)
+assert(position(stand).Y+BOTTOM*0.25<=ui(top).Y-8+0.01,'25% icon covers the flag')
+local file=assert(io.open(@@PATH@@,'wb'));file:write('{"sizePercent": @@P@@}');file:close()
+tick(2);update(stand,target)
+local scale=@@P@@/100
+assert(drawn(stand)==scale,'the live size is not the saved percent')
+assert(position(stand).Y+BOTTOM*scale<=ui(top).Y-8+0.01,'the resized icon covers the flag')
+'''.replace('@@PATH@@', json.dumps(path)).replace('@@P@@', str(percent)), scale=0.25, size_file=path)
+
+    def test_a_failed_read_keeps_the_lift_instead_of_covering_the_flag(self):
+        self.placement(r'''
+local flag,target=home({X=7100,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+local lifted=position(widget).Y
+assert(lifted<ui(target).Y)
+function widget.Container:GetDesiredSize() return {} end
+for _=1,3 do update(widget,target) end
+assert(near(position(widget).Y,lifted),'a failed read dropped the icon onto the flag')
+assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1,'the reason is reported once')
+''', scale=0.5)
+
+    def test_a_kept_lift_is_rescaled_when_the_size_changes(self):
+        # #491, 904: a lift kept from 25% used to stay while a live change made the icon
+        # bigger, so its bottom sat on the flag. The kept lift now follows the size.
+        with tempfile.TemporaryDirectory() as folder:
+            path = (Path(folder) / 'flag-marker-size.json').as_posix()
+            Path(path).write_text('{"sizePercent": 25}', encoding='ascii')
+            self.placement(r'''
+local flag,target,top=home({X=7100,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(position(widget).Y+BOTTOM*0.25<=ui(top).Y-8+0.01)
+function widget.Container:GetDesiredSize() return {} end -- the reading keeps failing
+for i,percent in ipairs({50,100}) do
+    local file=assert(io.open(@@PATH@@,'wb'));file:write('{"sizePercent": '..percent..'}');file:close()
+    tick(1+i);update(widget,target)
+    assert(drawn(widget)==percent/100)
+    assert(position(widget).Y+BOTTOM*percent/100<=ui(top).Y-8+0.01,'the kept lift left the icon on the flag at '..percent)
+end
+assert(reported('FLAG_STAND_LIFT_KEPT|reason=icon_size')==1)
+'''.replace('@@PATH@@', json.dumps(path)), scale=0.25, size_file=path)
+
+    def test_a_flag_top_above_the_screen_still_lifts_the_icon(self):
+        # Spawning by your own flag: the stand target is on screen and the flag top is above
+        # the top edge. That used to be a failed read (flag_top_off_screen); now the icon is
+        # lifted as far as the top edge allows.
+        self.placement(r'''
+local flag,target,top=home({X=300,Y=0,Z=40})
+assert(ui(target).Y>0 and ui(top).Y<0)
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+for _,line in ipairs(f.reports) do assert(not line:find('FLAG_STAND_LIFT_KEPT'),line) end
+assert(position(widget).Y<ui(target).Y-1,'the icon was not lifted')
+assert(position(widget).Y-32*0.5>=-0.01,'the icon was lifted off the top of the screen')
+''', scale=0.5)
+
+    def test_full_size_leaves_the_native_icons_alone(self):
+        self.placement(r'''
+local stand=placed_widget('UI_Game_Overlay_FlagBase',world_flag({X=4200,Y=0,Z=0}))
+local moving=placed_widget('UI_Game_Overlay_FlagObjective',world_flag({X=3000,Y=0,Z=0}))
+update(stand,{X=4200,Y=0,Z=150});update(moving,{X=3000,Y=0,Z=0})
+assert(stand.scaleWrites==0 and moving.scaleWrites==0)
+''')
+
+    def test_moving_flag_icons_keep_the_native_position(self):
+        self.placement(r'''
+f.dpi=1.3333
+for _,v in ipairs({{X=3000,Y=-200,Z=190},{X=2500,Y=400,Z=-60}}) do -- carried, dropped
+    local widget=placed_widget('UI_Game_Overlay_FlagObjective',world_flag(v))
+    update(widget,v)
+    assert(near(position(widget).X,ui(v).X) and near(position(widget).Y,ui(v).Y))
+    assert(widget.Container.Slot.writes==0 and widget.Container.translationWrites==0,'moving flag icon was moved')
+    assert(drawn(widget)==0.5)
+end
+''', scale=0.5)
+
+    def test_stand_icon_off_screen_keeps_the_native_edge_clamp(self):
+        self.placement(r'''
+local flag,target=home({X=1000,Y=9000,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(near(position(widget).X,f.view.W/f.dpi-32) and near(position(widget).Y,f.view.H/f.dpi/2))
+''', scale=0.5)
+
+    def test_stand_whose_flag_left_keeps_the_native_target_and_drops_the_old_lift(self):
+        self.placement(r'''
+local flag,target=home({X=5000,Y=0,Z=-200})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(position(widget).Y<ui(target).Y)
+flag.at={X=20000,Y=4000,Z=0} -- taken from the stand
+hook(widget,target) -- the game skipped its write this time
+assert(near(position(widget).Y,ui(target).Y),'old lift left behind')
+update(widget,target)
+assert(near(position(widget).X,ui(target).X) and near(position(widget).Y,ui(target).Y))
+''', scale=0.75)
+
+    def test_stand_icon_is_lifted_only_while_its_flag_is_home_by_state(self):
+        # #522: a flag carried or dropped next to its stand is not home; the stand icon
+        # stays at ground level. Returned, it is lifted again.
+        self.placement(r'''
+local flag,target=home({X=5000,Y=0,Z=-200})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+local function lifted() update(widget,target);return position(widget).Y<ui(target).Y-1 end
+local function ground() return near(position(widget).X,ui(target).X) and near(position(widget).Y,ui(target).Y) end
+assert(lifted(),'home flag must lift the stand icon')
+flag.heldBy={bReturned=false,Holder={}} -- picked up, still within 1 m of the stand
+flag.at={X=flag.at.X+60,Y=flag.at.Y+60,Z=flag.at.Z}
+assert(not lifted() and ground(),'carried flag next to its stand lifted the icon')
+flag.heldBy={bReturned=false} -- dropped right next to the stand
+assert(not lifted() and ground(),'dropped flag next to its stand lifted the icon')
+flag.at={X=20000,Y=4000,Z=0} -- dropped far away
+assert(not lifted() and ground())
+flag.heldBy={bReturned=true};flag.at={X=5000,Y=0,Z=-200} -- returned
+assert(lifted(),'returned flag must lift the icon again')
+flag.heldBy={} -- unreadable state: keep the last lift rather than drop onto the flag
+local before=position(widget).Y
+update(widget,target)
+assert(near(position(widget).Y,before),'unreadable state dropped the lift')
+''', scale=0.75)
+
+    def test_other_overlays_and_other_players_widgets_are_left_alone(self):
+        self.placement(r'''
+local flag,target=home({X=4000,Y=0,Z=0})
+local other=placed_widget('UI_Game_Overlay_Generator',flag)
+update(other,target)
+local remote=placed_widget('UI_Game_Overlay_FlagBase',flag)
+rawset(remote,'GetOwningPlayer',function() return {IsLocalPlayerController=function() return false end,IsValid=function() return true end} end)
+update(remote,target)
+assert(near(position(other).Y,ui(target).Y) and near(position(remote).Y,ui(target).Y))
+assert(other.scaleWrites==0 and remote.scaleWrites==0,'only the local flag icons are changed')
+''', scale=0.5)
+
+    def test_missing_retail_names_are_reported_once_with_the_widget_class(self):
+        self.placement(r'''
+local flag,target=home({X=4000,Y=0,Z=0})
+local stand=placed_widget('UI_Game_Overlay_FlagBase',flag)
+rawset(stand,'CachedFlag',nil)
+update(stand,target);update(stand,target)
+assert(reported('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagBase_C|missing=CachedFlag')==1)
+local bare=placed_widget('UI_Game_Overlay_FlagObjective',flag)
+rawset(bare,'Container',nil)
+hook(bare,target);hook(bare,target)
+assert(reported('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=Container')==1)
+''', scale=0.5)
+
+    def test_one_hook_per_game_process_across_matches(self):
+        self.placement(r'''
+local second=flag_marker_policy(policy_env())
+second(pc,ps,gs)
+assert(f.registrations==1,'a later match added a second native hook')
+assert(reported('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size=0.5')==2)
+local flag,target=home({X=4200,Y=0,Z=0})
+local widget=placed_widget('UI_Game_Overlay_FlagBase',flag)
+update(widget,target)
+assert(drawn(widget)==0.5 and position(widget).Y<ui(target).Y,'the current match handles the hook')
+''', scale=0.5)

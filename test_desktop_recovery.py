@@ -423,6 +423,21 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.assertEqual(self.app.live_list.set(other_id,'players'),'4 / 24')
 
 
+ def test_team_reasons_are_optional_and_scoped_to_listed_matches(self):
+  ident = 'a' * 32
+  client = CommunityClient('test.invalid', 443, '100.64.0.1', {})
+  client.server_maps = {'Stonehenge': 'Stonehenge'}
+  response = {'matches': [dict(id=ident, map='Stonehenge', label='Stonehenge', playerCount=1,
+                               playerCapacity=24, spectatorCount=0, spectatorCapacity=25, canSpectate=True)]}
+  client._request = Mock(return_value=response)
+  self.assertNotIn('teamBlocks', client.live_matches()[0])
+  response['matchTeamBlocks'] = {ident: {'blue': 'Wait 5s'}}
+  self.assertEqual(client.live_matches()[0]['teamBlocks'], {'blue': 'Wait 5s'})
+  for invalid in ({'b' * 32: {}}, {ident: {'green': 'Wait'}}, {ident: {'blue': 2}}, {ident: {'red': 'x'*161}}):
+   response['matchTeamBlocks'] = invalid
+   with self.assertRaises(CommunityError):
+    client.live_matches()
+
  def test_live_rosters_refresh_when_the_server_catalog_changes_while_browsing(self):
   old, new = 'a' * 32, 'b' * 32
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})

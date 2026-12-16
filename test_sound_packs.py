@@ -399,6 +399,70 @@ class MapSyncFallbackTest(unittest.TestCase):
             result = self.sync.sync_sound_packs('DraftT2047', self.rows, self.sources)
         return result, output.getvalue()
 
+    def mirror(self, *, corrupt=None, channel='test'):
+        import gzip
+        from types import SimpleNamespace
+        from map_sync_contract import FILE_ROUTE
+        mirror = {}
+        requested = []
+        for key, raw in self.store.objects.items():
+            mirror[sha(raw)] = gzip.compress(raw if sha(raw) != corrupt else b'wrong')
+        mirror['index.json'] = self.store.open(_request(f'index/{channel}.json')).read()
+        prefix = FILE_ROUTE + 'sound/test/'
+        self.sync.lobby = SimpleNamespace(request_headers=lambda: {'X-Test': 'lobby'})
+
+        def request(connection, verb, path, headers):
+            self.assertEqual(verb, 'GET')
+            self.assertTrue(path.startswith(prefix))
+            self.assertEqual(headers, {'X-Test': 'lobby'})
+            key = path[len(prefix):]
+            requested.append(key)
+            response = Response(mirror.get(key, b''), status=200 if key in mirror else 404)
+            response.getheader = {'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip'}.get
+            connection.getresponse = lambda: response
+
+        class Connection:
+            def close(self):
+                pass
+        Connection.request = request
+        self.sync._connection = Connection
+        return requested
+
+    def test_connected_host_supplies_index_manifest_and_files_during_outage(self):
+        requested = self.mirror()
+        def offline(*args, **kwargs):
+            raise urllib.error.URLError('offline')
+        self.sync.pack_opener = offline
+        result, log = self.run_sync()
+        self.assertEqual(result, {'T2-ENV': VERSION, 'T2-MUS': VERSION}, log)
+        self.assertEqual(requested[0], 'index.json')
+        self.assertEqual(len(requested), 9)
+        self.assertIsNotNone(SoundPackCache(self.workspace, 'test').installed('T2-MUS', full=True))
+        requested.clear()
+        self.assertEqual(self.run_sync()[0], result)
+        self.assertEqual(requested, ['index.json'])
+
+    def test_store_index_pins_single_file_fallback(self):
+        requested = self.mirror()
+        key = next(key for key in self.store.objects if key.startswith('files/'))
+        del self.store.objects[key]
+        self.assertEqual(self.run_sync()[0], {'T2-ENV': VERSION, 'T2-MUS': VERSION})
+        self.assertEqual(requested, [key.split('/')[1]])
+
+    def test_invalid_mirror_does_not_poison_healthy_category(self):
+        item = self.store.items['test'][0]
+        requested = self.mirror(corrupt=item['manifestSha256'])
+        del self.store.objects[item['manifest']]
+        self.assertEqual(self.run_sync()[0], {'T2-MUS': VERSION})
+        self.assertEqual(requested, [item['manifestSha256']])
+        self.assertIsNone(SoundPackCache(self.workspace, 'test').installed('T2-ENV', full=True))
+
+    def test_wrong_channel_mirror_never_serves_a_pack(self):
+        requested = self.mirror(channel='production')
+        self.sync.pack_opener = lambda *a, **k: (_ for _ in ()).throw(OSError('offline'))
+        self.assertIsNone(self.run_sync()[0])
+        self.assertEqual(requested, ['index.json'])
+
     def test_the_maps_set_is_installed_for_the_starters_channel(self):
         result, output = self.run_sync()
         self.assertEqual(result, {'T2-ENV': VERSION, 'T2-MUS': VERSION})

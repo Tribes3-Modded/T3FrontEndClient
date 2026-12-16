@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,6 +17,61 @@ from release_installs import STARTER_PAGE_ENV
 
 
 class UnrealStarter(unittest.TestCase):
+    def test_home_scene_selection_and_fallback(self):
+        import phoenix_retail_start as retail
+        from community_maps import BY_ID
+        from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE, read_scene, save_scene
+        self.assertEqual(BY_ID[DESERT_MAP].package, DESERT_PACKAGE)
+        with TemporaryDirectory() as folder, patch.object(retail, '_store_map') as store, patch.object(retail, 'tell'):
+            root = Path(folder)
+            self.assertEqual(read_scene(root), 'default')
+            (root / 'home-scene.txt').write_bytes(b'../../other')
+            self.assertEqual(read_scene(root), 'default')
+            with self.assertRaises(ValueError):
+                save_scene(root, 'unknown')
+            store.return_value = (DESERT_PACKAGE,)
+            for key in ('bridge', 'oasis'):
+                save_scene(root, key)
+                self.assertEqual(retail._home_map(root, root, 'home', read_scene(root)), (DESERT_PACKAGE,))
+                store.assert_called_with(root, root, DESERT_MAP)
+            for unavailable in (RuntimeError('missing'), ('/Game/Wrong',)):
+                store.side_effect = [unavailable, ('/Game/Home',)]
+                self.assertEqual(retail._home_map(root, root, 'home', 'bridge'), ('/Game/Home',))
+                store.assert_called_with(root, root, 'home')
+            store.side_effect = OSError('failed')
+            with self.assertRaises(OSError):
+                retail._home_map(root, root, 'home', 'default')
+
+    def test_scene_changes_camera_without_replacing_travel_package(self):
+        import phoenix_retail_start as retail
+        from phoenix_retail_package import DESERT_PACKAGE
+        write = Mock()
+        with TemporaryDirectory() as folder, patch.dict('sys.modules', {
+                'client': SimpleNamespace(write_launcher_script=write), 'client_support': SimpleNamespace(REL='bin')}):
+            game = Path(folder).resolve()
+            (game / 'Topaz/Content').mkdir(parents=True)
+            for scene, package, key in (('bridge', DESERT_PACKAGE, '"bridge"'), ('oasis', DESERT_PACKAGE, '"oasis"'),
+                                        ('bridge', '/Game/Home', 'nil')):
+                artifact = game / (scene + key.replace('"', ''))
+                artifact.mkdir()
+                retail._stage_home(Path(__file__).parent, game, artifact, package, {}, scene=scene)
+                script = write.call_args.args[1]
+                self.assertIn('local MENU_MAP = ' + json.dumps(package), script)
+                self.assertIn('[' + key + ' or MENU_MAP]', script)
+
+    def test_retail_start_preserves_saved_screen_mode_and_vsync(self):
+        import phoenix_retail_start as retail
+
+        with TemporaryDirectory() as temp, patch.object(retail, 'window_commands', return_value=''):
+            base = Path(temp)
+            for first_run in (True, False):
+                host = Mock(return_value={'exit_code': 0})
+                retail._start_game(base, base, '/Game/Menu', base, base, base, host,
+                                   fullscreen_default=first_run)
+                args = host.call_args.args[1]
+                self.assertEqual('-fullscreen' in args, first_run)
+                self.assertNotIn('-NoVSync', args)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -345,6 +401,101 @@ class UnrealStarter(unittest.TestCase):
         manifest.touch()
         (self.root / 'RELEASE.json').write_bytes(release_file(channel, '2026.12.11.011'))
 
+    def test_release_offer_precedes_map_and_retail_start(self):
+        import phoenix_retail_start as retail
+        from release_contract import RELEASE_CAPABILITY
+        from release_channel import LAUNCH_ENV
+        self.retail_release('test')
+        order = []
+        lobby = Mock()
+        next_tag = 'test-v2026.12.11.012'
+        announcement = dict(channel='test', version='2026.12.11.012', client=next_tag)
+        lobby.capabilities.return_value = {RELEASE_CAPABILITY: announcement}
+        lobby.close.side_effect = lambda: order.append('closed')
+
+        def relaunch(folder, *, reconnect_server):
+            self.assertEqual(os.environ.get(retail.SKIP_RELEASE_ENV), '1')
+            order.append('relaunch')
+
+        def install(root, tag, progress):
+            self.assertEqual(tag, next_tag)
+            self.assertEqual(os.environ[LAUNCH_ENV], 'test')
+            order.append('install')
+            return self.root / tag
+
+        with (patch.dict(os.environ, {LAUNCH_ENV: 'test'}),
+              patch.dict('sys.modules', direct_client=SimpleNamespace(
+                  preferred_group_lobby=lambda _: (lobby, (self.server_id, 'test')))),
+              patch.object(retail, '_load_package', return_value=('home', {})),
+              patch('startup_paths.installation_options', return_value=(None, self.root / 'workspace')),
+              patch('client_support.discover_game', return_value=self.root.parent / 'Steam'),
+              patch('client_support.verify_game') as verify,
+              patch('native_resource_gate.native_resources'),
+              patch.object(retail, '_start_game') as game,
+              patch.object(retail, 'confirm_release', return_value=True) as ask,
+              patch('map_sync.MapSync') as sync,
+              patch('release_installs.with_status_window', side_effect=lambda fn, **_: fn(Mock(), None)),
+              patch('release_installs.switch_release', side_effect=install),
+              patch('release_installs.launch_install', side_effect=relaunch) as launch):
+            self.assertTrue(close_starter_after_menu(self.root))
+            self.assertEqual(order, ['closed', 'install', 'relaunch'])
+            self.assertNotIn(retail.SKIP_RELEASE_ENV, os.environ)
+            verify.assert_not_called()
+            game.assert_not_called()
+            sync.assert_not_called()
+            launch.assert_called_once_with(self.root / next_tag, reconnect_server=self.server_id)
+            ask.assert_called_once()
+
+    def test_prelaunch_offer_respects_channel_decline_and_one_attempt(self):
+        import phoenix_retail_start as retail
+        from release_contract import RELEASE_CAPABILITY
+        from release_channel import LAUNCH_ENV
+        self.retail_release('test')
+        def caps(channel='test', version='2026.12.11.012'):
+            tag = ('test-v' if channel == 'test' else 'v') + version
+            return {RELEASE_CAPABILITY: dict(channel=channel, version=version, client=tag)}
+        with patch.object(retail, 'confirm_release', return_value=False) as ask:
+            for value in ({}, caps('stable'), caps(version='2026.12.11.011')):
+                retail.check_release(self.root, value, None)
+            with patch.dict(os.environ, {LAUNCH_ENV: 'stable'}):
+                retail.check_release(self.root, caps(), None)
+            with patch.dict(os.environ, {retail.SKIP_RELEASE_ENV: '1'}):
+                retail.check_release(self.root, caps(), None)
+                self.assertNotIn(retail.SKIP_RELEASE_ENV, os.environ)
+            ask.assert_not_called()
+            retail.check_release(self.root, caps(), None)
+            ask.assert_called_once()
+
+    def test_failed_login_cannot_trigger_a_release_switch(self):
+        import phoenix_retail_start as retail
+        self.retail_release('test')
+        with (patch.dict('sys.modules', direct_client=SimpleNamespace(
+                  preferred_group_lobby=Mock(side_effect=OSError('offline')))),
+              patch.object(retail, 'confirm_release') as ask,
+              self.assertRaisesRegex(OSError, 'offline')):
+            retail._store_map(self.root, self.root / 'workspace', 'home')
+        ask.assert_not_called()
+
+    def test_failed_update_starts_current_game_once(self):
+        import phoenix_retail_start as retail
+        self.retail_release('test')
+        calls = []
+        def start(root, host, progress):
+            if not os.environ.pop(retail.SKIP_RELEASE_ENV, None):
+                calls.append('offer')
+                raise retail.ReleaseUpdateNeeded('test-v2026.12.11.012', self.server_id)
+            calls.append('game')
+            return True
+        with (patch.object(retail, 'start', start),
+              patch.object(retail, 'update_notice') as notice,
+              patch('release_installs.with_status_window', side_effect=lambda fn, **_: fn(Mock(), None)),
+              patch('release_installs.switch_release', side_effect=OSError('offline')),
+              patch('release_installs.launch_install') as launch):
+            self.assertTrue(close_starter_after_menu(self.root))
+            self.assertEqual(calls, ['offer', 'game'])
+            notice.assert_called_once()
+            launch.assert_not_called()
+
     def test_a_stable_release_with_the_menu_starts_in_it_on_production(self):
         self.retail_release('stable')
         servers = json.loads((self.root / 'servers/server-group.json').read_bytes())['servers']
@@ -422,6 +573,74 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class OneWindowOnLaunch(unittest.TestCase):
+    """#462: the pre-launch question, download and failure notice use the Starting window, never a second one."""
+
+    def popup(self, *, showing=True, answer=0):
+        popup = Mock()
+        popup.showing.return_value = showing
+        popup.say.return_value = showing
+        popup.ask.return_value = answer if showing else None
+        return popup
+
+    def test_the_question_is_asked_in_the_starting_window_without_a_message_box(self):
+        import phoenix_retail_start as retail
+        box = Mock()
+        for answer, expected in ((0, True), (1, False)):
+            popup = self.popup(answer=answer)
+            with patch.dict(os.environ):
+                os.environ.pop(retail.NATIVE_ASKS_ENV, None)
+                self.assertIs(retail.confirm_release('test-v1', 'test-v2', popup=popup, message_box=box), expected)
+            popup.ask.assert_called_once_with(
+                'The server uses test-v2. You have test-v1. Update before TRIBES 3 starts?', retail.UPDATE_BUTTONS)
+        box.assert_not_called()
+
+    def test_a_message_box_only_when_no_launch_window_can_ask(self):
+        import phoenix_retail_start as retail
+        box = Mock(return_value=6)
+        with patch.dict(os.environ):
+            os.environ.pop(retail.NATIVE_ASKS_ENV, None)
+            self.assertTrue(retail.confirm_release('test-v1', 'test-v2', popup=self.popup(showing=False),
+                                                   message_box=box))
+        box.assert_called_once()
+
+    def test_linux_leaves_the_question_to_the_native_window(self):
+        import phoenix_retail_start as retail
+        popup, box = self.popup(), Mock()
+        with patch.dict(os.environ, {retail.NATIVE_ASKS_ENV: '1'}):
+            self.assertTrue(retail.confirm_release('test-v1', 'test-v2', popup=popup, message_box=box))
+        popup.ask.assert_not_called()
+        box.assert_not_called()
+
+    def test_the_download_shows_in_the_starting_window_not_a_status_window(self):
+        import phoenix_retail_start as retail
+        popup = self.popup()
+        update = retail.ReleaseUpdateNeeded('test-v2026.12.11.012', 'b' * 64)
+
+        def install(root, tag, progress):
+            progress(0, None)
+            progress(5, 10)
+            return Path('new')
+
+        with (patch('release_installs.switch_release', side_effect=install),
+              patch('release_installs.with_status_window') as window,
+              patch('release_installs.launch_install') as launch):
+            retail.switch_before_game(Path('root'), update, popup=popup)
+        window.assert_not_called()
+        popup.say.assert_any_call('Updating to test-v2026.12.11.012: 5 of 10 files…', done=5, total=10)
+        launch.assert_called_once_with(Path('new'), reconnect_server='b' * 64)
+
+    def test_a_failed_update_is_told_in_the_same_window(self):
+        import phoenix_retail_start as retail
+        popup, slept = self.popup(), []
+        with patch('ctypes.windll', create=True) as windll:
+            retail.update_notice(OSError('offline'), popup=popup, sleep=slept.append)
+        self.assertIn('The update failed. Starting your current release.', popup.say.call_args_list[0].args[0])
+        popup.say.assert_called_with(None)  # back to "Starting Phoenix Rising" for the current release
+        self.assertEqual(slept, [retail.NOTICE_SECONDS])
+        windll.user32.MessageBoxW.assert_not_called()
+
+
 class MenuGameFolder(unittest.TestCase):
     """The menu runs the one kept game that classic matches use, and keeps only the newest run folders
     (64 programs and 110 run folders had built up on one PC, #394)."""
@@ -491,12 +710,14 @@ class MenuGameFolder(unittest.TestCase):
                 self.own.append(game)
             emit(f'Session: {run}')
             emit('BULK_STAGE|' + self.staging)
+            for done in (0, 128, 341):
+                emit(f'CLIENT_PREPARATION_PROGRESS|{done}/341')
             emit('BULK_STAGE_SUMMARY|' + json.dumps(self.counts))
             executable = game / REL / 'TribesRivals.exe'
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.write_bytes(b'game')
 
-        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept):
+        def start_game(_root, game, _map, _profile, artifact, _exchange, _host, kept, *, fullscreen_default):
             self.assertTrue((game / REL / 'TribesRivals.exe').is_file())
             self.sessions.append(kept)
             started.append((game / REL / 'TribesRivals.exe', artifact))
@@ -505,6 +726,7 @@ class MenuGameFolder(unittest.TestCase):
 
         @contextmanager
         def profile(**_):
+            queued.assert_called_once_with(workspaces=(self.workspace.resolve(),))
             yield Mock(directory=Mock(return_value=self.top / 'profile'))
 
         with (patch.object(os, 'environ', {'LOCALAPPDATA': str(self.top / 'local'), **self.switches}),
@@ -519,6 +741,7 @@ class MenuGameFolder(unittest.TestCase):
               patch('client_support.verify_game',
                     return_value=({'files': [{'bytes': 9_000_000_000}, {'bytes': 234_141_681}]}, {}, 'verified')),
               patch('native_resource_gate.native_resources', return_value=nullcontext()),
+              patch('player_profile.apply_queued_retail_import', return_value=None) as queued,
               patch('player_profile.ProfileSession', profile),
               patch('player_profile.retail_slate_override', return_value=lambda: None),
               patch('client_preparation.stage', stage)):
@@ -565,6 +788,79 @@ class MenuGameFolder(unittest.TestCase):
         self.assertIn(f'The Steam library is on another drive, so Phoenix Rising keeps one copy of the game '
                       f'(9.2 GB) at {cache}. It is made once and reused.', self.lines)
 
+    def test_the_starting_window_shows_each_game_step_in_order(self):
+        # DMW Dec 14 (#493): the Starting window showed only a moving bar for about 12 s.
+        import phoenix_retail_start
+        told = []
+        with patch.object(phoenix_retail_start, '_teller', lambda words, done, total: told.append(words)):
+            self.start_menu()
+        self.assertEqual(told, ['Checking your TRIBES 3 game files…', 'Preparing the game files…',
+                                'Preparing the game files: 0 of 341', 'Preparing the game files: 128 of 341',
+                                'Preparing the game files: 341 of 341', 'Starting TRIBES 3…'])
+
+    def test_the_server_and_map_steps_are_shown_and_timed(self):
+        import phoenix_retail_start
+        told, bars = [], []
+        sync = Mock(session_enabled=True, store=True, progress=None)
+        sync.map_index.return_value = [{'id': 'home', 'contentHash': 'c' * 64, 'manifestHash': 'd' * 64}]
+
+        def download(*_):
+            sync.progress = (3, 7)
+            time.sleep(.6)  # the step follows the download's count while it runs
+            return 'e' * 64
+
+        def verify(_root, *, skip_cooked, progress):
+            self.assertTrue(skip_cooked)
+            with patch.object(phoenix_retail_start.time, 'monotonic', side_effect=[0, .01, .3, .31]):
+                for done in range(4):
+                    progress(done, 3)
+            return {}
+
+        sync.revision_for.side_effect = download
+        with (patch.object(phoenix_retail_start, '_teller',
+                           lambda words, done, total: (told.append(words), bars.append((done, total)))),
+              patch.object(phoenix_retail_start, '_start_origin', None),
+              patch('builtins.print', lambda *line, **_: self.lines.append(line[0])),
+              patch.dict('sys.modules', {'direct_client': SimpleNamespace(
+                  preferred_group_lobby=lambda _: (Mock(), None))}),
+              patch('map_sync.MapSync', return_value=sync),
+              patch('map_sync.load_overlay', return_value=([], {'home': 'c' * 64}, {'home': {}}, False)),
+              patch('verified_file_cache.verify_package', side_effect=verify),
+              patch('community_maps.custom_definitions',
+                    return_value={'home': SimpleNamespace(package='/Game/Home')})):
+            phoenix_retail_start._store_map(self.root, self.workspace, 'home')
+        self.assertEqual(told, ['Connecting to the community server…', 'Checking for updates…',
+                                'Checking the menu map…', 'Downloading the menu map: 3 of 7',
+                                'Verifying your Starter files…', 'Verifying your Starter files: 0 of 3',
+                                'Verifying your Starter files: 2 of 3', 'Verifying your Starter files: 3 of 3',
+                                'Loading the map list…'])
+        self.assertEqual(bars[-4:-1], [(0, 3), (2, 3), (3, 3)])
+        self.assertIn((3, 7), bars)  # a real count gives the window a real bar
+        self.assertEqual(bars[0], (None, None))  # a server call keeps the moving bar
+        stages = [line.split('|')[1] for line in self.lines if line.startswith('START_TIME|')]
+        self.assertEqual(stages[-5:], ['server-connected', 'release-checked', 'map-list-read', 'menu-map-ready',
+                                       'starter-files-verified'])
+
+    def test_a_status_line_never_stops_a_start(self):
+        import phoenix_retail_start
+        with (patch.object(phoenix_retail_start, '_teller', Mock(side_effect=OSError('window gone'))),
+              patch('builtins.print', lambda *line, **_: self.lines.append(line[0]))):
+            phoenix_retail_start.tell('Checking for updates…')
+        self.assertEqual(self.lines, ['Start step not shown: window gone'])
+        told = []
+        with patch.object(phoenix_retail_start, '_teller', lambda *args: told.append(args)):
+            phoenix_retail_start.tell('Preparing the game files', 5, 0)  # no real total: words only
+            phoenix_retail_start.tell('Preparing the game files', 400, 341)
+        self.assertEqual(told, [('Preparing the game files', None, None),
+                                ('Preparing the game files: 341 of 341', 400, 341)])
+
+    @unittest.skipUnless(os.name == 'nt', 'the Starting window is Windows only')
+    def test_windows_shows_the_steps_in_the_starting_window(self):
+        import phoenix_retail_start
+        with patch('starting_popup.say') as say:
+            phoenix_retail_start.tell('Verifying your Starter files', 32, 64)
+        say.assert_called_once_with('Verifying your Starter files: 32 of 64', done=32, total=64)
+
     def test_no_note_is_made_from_a_staging_summary_that_cannot_be_read(self):
         from phoenix_retail_start import copy_note
         self.assertIsNone(copy_note([], self.top, 1))
@@ -599,7 +895,8 @@ class MenuGameFolder(unittest.TestCase):
                 self.assertEqual(order, ['home map read'] if failure else ['home map read', 'trimmed'])
         self.assertEqual(sync.cleanup_cached_maps.call_count, 2)
         self.assertEqual(lobby.close.call_count, 2)
-        self.assertEqual(self.lines, ['The map download cache was not trimmed: cache is locked'])
+        self.assertEqual([line for line in self.lines if not line.startswith('START_TIME|')],
+                         ['The map download cache was not trimmed: cache is locked'])
 
     def test_the_switch_gives_the_menu_a_folder_of_its_own_as_before(self):
         from client_preparation import StableGame, lock_stable_game

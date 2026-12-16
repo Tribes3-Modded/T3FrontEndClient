@@ -7,7 +7,10 @@ Run from an exact export of the pinned client commit (T3BackEndServer's tools/bu
 The base archive is a verified Direct Starter. Exactly the files the existing pipelines replace come from
 this checkout: the signed feed's files, packaged as the feed packages them
 (tools/build_starter_update.source_payload), the files T3BackEndServer's build_direct.py replaces, the
-release modules, the Direct entry script and the Phoenix Rising icons. The server group list comes from a pinned T3ServerGroup commit on the
+release modules, the Direct entry script and the Phoenix Rising icons. Every other Python module the base
+carries also comes from this checkout when it has the module's source (runtime_source), so no Starter code
+ships at the base's older revision (#427: lib/client_support.py shipped without its crash-safe write).
+The server group list comes from a pinned T3ServerGroup commit on the
 branch of the release's channel. Everything else stays as the base
 has it; in particular the retail maps' runtime Lua stays, so their map fingerprints keep matching servers.
 Community maps are not bundled: only the retail TRIBES 3 maps (in the
@@ -65,6 +68,7 @@ STORE_ID = 'windows-starter'
 FROZEN = ('python/', 'runtime/', 'licenses/')  # never replaced from source
 EXCLUDED = ('content/', '.starter-update/', '__pycache__/', 'menu/', 'retailmenu/', 'local-host/')
 RETAIL_MENU_SOURCE = {'phoenix_retail_start.py', 'phoenix_retail_package.py', 'branding/phoenix-emblem.png',
+                      *(f'branding/home-{key}.png' for key in ('play', 'maps', 'about', 'stats', 'armor', 'settings', 'exit')),
                       *(f'lua/phoenix_retail_{name}.lua' for name in ('menu', 'scenes', 'showcase', 'scene_art'))}
 MENU_ONLY = {'phoenix_unreal_start.py', 'phoenix_menu_panels.py', 'native_resource_gate.py', *RETAIL_MENU_SOURCE}
 MENU_FILES = {MENU_EXECUTABLE, MENU_PAK}
@@ -74,7 +78,8 @@ DEV_RETAIL_MENU_SHA256 = '6e1fd4979f388e82154550f777c826d0660c3b490cb379c5adf522
 DEV_RETAIL_MENU_BYTES = 34_709
 DEV_UNREAL_MENU_SHA256 = '5c892010268a145cb9726b187b578caef8f87bc823ae10e9b3755caa5ab36577'
 MENU_SUFFIXES = frozenset({'.bin', '.cur', '.dll', '.exe', '.ini', '.json', '.pak', '.txt'})
-SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json'})
+SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.json', 'server-access.json',
+                     'player-identity.json', 'phoenix-rising-player-key.json', 'manage-player-key.next'})
 ICONS = ('client', 'server', 'editor', 'folder')
 # Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
 RELEASE_FILES = {
@@ -83,10 +88,12 @@ RELEASE_FILES = {
     'starter_shortcut.py': 'starter_shortcut.py',  # the desktop shortcut with the v3 icon (#166)
     'starting_popup.py': 'starting_popup.py',  # "Starting Phoenix Rising" until the game has a window
     'branding/phoenix-starting.jpg': 'branding/phoenix-starting.jpg',  # the picture that window shows
+    'starting_quips.json': 'starting_quips.json',  # the light-hearted lines under its step (#493)
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_channel.py': 'release_channel.py',  # the Stable/Beta switch (#154)
     'sound_packs.py': 'sound_packs.py',  # the sound pack downloader (T3BackEndServer#117)
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
+    'player_key_backup.py': 'player_key_backup.py',
     'starter_tls.py': 'starter_tls.py',
     'third_party/certifi/ca-bundle.crt': 'third_party/certifi/ca-bundle.crt',
     'third_party/certifi/LICENSE': 'third_party/certifi/LICENSE',
@@ -113,6 +120,10 @@ RELEASE_FILES = {
     **{f'branding/icons/phoenix_rising_{name}_v3.ico': f'branding/icons/phoenix_rising_{name}_v3.ico'
        for name in ICONS},
 }
+# lib/ holds import-path copies of root modules. These keep a copy of their own in the checkout's lib/
+# (client_support's ROOT is one folder further up); every other lib/ module ships from the root module.
+LIB_OWN_SOURCE = frozenset({'lib/client_support.py'})
+DIRECT_SOURCE = 'experimental/direct-hosting/src'
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 # The server whitelist comes from its own repository, at a commit on the branch of the release's channel.
 SERVER_GROUP = 'servers/server-group.json'
@@ -139,7 +150,7 @@ def safe(name):
 def include_base_client_file(name):
     path = PurePosixPath(name)
     return (not name.casefold().startswith(EXCLUDED) and name.casefold() not in MENU_ONLY
-            and path.name not in SECRETS and not any(part.startswith('.') for part in path.parts))
+            and path.name.casefold() not in SECRETS and not any(part.startswith('.') for part in path.parts))
 
 
 def read_base(path, expected_sha):
@@ -181,7 +192,8 @@ def menu_member(name, mode, size, seen):
     if (part.parts[0] != 'Menu' or part.suffix.lower() not in MENU_SUFFIXES
             or not safe_path(name) or mode not in (0, stat.S_IFREG) or not 0 < size <= MAX_FILE
             or any(p.casefold() in {'saved', 'logs', 'crypto.json',
-                                   'client-settings.json', 'connection.json', 'player-identity.json'}
+                                   'client-settings.json', 'connection.json', 'player-identity.json',
+                                   'phoenix-rising-player-key.json'}
                    for p in part.parts[1:]) or name.casefold() in seen):
         raise ReleaseError(f'Unexpected Unreal menu member: {name}')
     seen.add(name.casefold())
@@ -357,6 +369,22 @@ def server_group_list(repo, sha, channel, *, branch_check=True):
     return raw
 
 
+def runtime_source(name):
+    """The checkout path a Python module of the base ships from, or None when the checkout has no source."""
+    if not name.endswith(('.py', '.pyw')) or name.startswith(FROZEN):
+        return None
+    path = PurePosixPath(name)
+    if path.parts[0] == 'lib' and len(path.parts) == 2 and name not in LIB_OWN_SOURCE:
+        candidates = (path.name,)
+    else:
+        candidates = (name, f'{DIRECT_SOURCE}/{name}') if len(path.parts) == 1 else (name,)
+    for candidate in candidates:
+        source = ROOT / candidate
+        if source.is_file() and source.resolve() == source:
+            return candidate
+    return None
+
+
 def compose(base_top, base_client, channel, version, source_sha, base_sha, server_group, *, unreal_menu=None, local_host=None,
             retail_menu=None, dropped_from_base=0):
     """{Client Files path: bytes} for the release, and a report of where each file came from."""
@@ -364,11 +392,19 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
     files = {name: raw for name, raw in base_client.items() if include_base_client_file(name)}
     report = {'dropped': dropped_from_base + len(base_client) - len(files),
               'added': sum(name not in files for name in RELEASE_FILES)}
+    replaced = set()
     for name in sorted(UPDATE_CHANNELS[DIRECT_CHANNEL][1]):
         if name in files:
             files[name] = source_payload(ROOT, name)
+            replaced.add(name)
     for name, source in RELEASE_FILES.items():
         files[name] = (ROOT / source).read_bytes()
+        replaced.add(name)
+    # Every other Python module of the base: the checkout's revision, never the base's (#427).
+    for name in sorted(set(files) - replaced):
+        source = runtime_source(name)
+        if source is not None:
+            files[name] = (ROOT / source).read_bytes()
     contract = json.loads((ROOT / 'shared-contracts.json').read_bytes())
     try:
         files.update(map_runtime_payload(lambda name: (ROOT / name).read_bytes(), contract.get('map_runtime')))

@@ -21,6 +21,48 @@ SERVER = 'a' * 64
 TAG = 'test-v2026.12.11.005'
 
 
+class StartupWindow(unittest.TestCase):
+    def test_steam_sees_painted_window_and_question_survives_refresh(self):
+        try:
+            import tkinter as tk
+        except ImportError:
+            self.skipTest('Tk unavailable')
+        try:
+            window = tk.Tk()
+        except tk.TclError:
+            self.skipTest('No display')
+        seen = []
+
+        def inspect_question():
+            if len(window.winfo_children()) < 2:
+                window.after(25, inspect_question)
+                return
+            label, row = window.winfo_children()
+            seen.append(label.cget('text'))
+            row.winfo_children()[0].invoke()
+
+        def work(report, cancelled):
+            report('Waiting for Steam')
+            return report.ask('Update before launch?', ('Update now', 'Not now'))
+
+        timers = []
+        window.bind('<Destroy>', lambda event: [window.after_cancel(t) for t in timers]
+                    if event.widget is window else None)
+        start = Thread.start
+
+        def check_start(thread):
+            seen.append((window.winfo_viewable(), window.winfo_children()[0].cget('text')))
+            timers.append(window.after(150, inspect_question))
+            timers.append(window.after(3000, lambda: window.tk.call(window.protocol('WM_DELETE_WINDOW'))))
+            return start(thread)
+
+        with patch.object(tk, 'Tk', return_value=window), patch.object(Thread, 'start', check_start):
+            result = ubuntu_menu.with_status_window(work, initial='Starting Phoenix Rising',
+                                                    classic_button=False, tick=.01)
+        self.assertEqual(result, 0)
+        self.assertEqual(seen, [(1, 'Starting Phoenix Rising'), 'Update before launch?'])
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -234,6 +276,56 @@ class SwitchingReleaseFromTheMenu(Folder):
                              ('closed', None))
         releases.select.assert_called_once_with(self.top, 'channel')
 
+    def test_before_game_switch_uses_native_installer_and_guards_success_and_retry(self):
+        directory = self.request()
+        (self.top / 'RELEASE.json').write_bytes(release_file('test', '2026.12.11.004'))
+        ubuntu_menu.ProtonMenu(directory, self.top).restart(
+            {'release': TAG, 'before_game': True}, reconnect_server=SERVER)
+        status(directory, 'finished')
+        for error in (None, OSError('offline')):
+            releases = self.releases()
+            releases.stage.side_effect = error
+            with self.subTest(error=error), patch.dict(os.environ):
+                result = ubuntu_menu.run_native(self.top, directory, present=self.present, releases=releases)
+                self.assertEqual(result[0], 'retry' if error else 'closed')
+                self.assertTrue(ubuntu_menu.menu_request()['release_checked'])
+                self.assertNotIn('release_checked', ubuntu_menu.menu_request())
+                releases.stage.assert_called_once()
+                self.assertEqual(releases.select.call_count, 0 if error else 1)
+        releases = self.releases()
+        self.assertEqual(ubuntu_menu.run_native(self.top, directory, present=self.present, releases=releases,
+                                                wait_for_exit=Mock(side_effect=ValueError('busy'))),
+                         ('classic', 'busy'))
+        releases.stage.assert_not_called()
+        (self.top / 'RELEASE.json').write_bytes(release_file('stable', '2026.12.11.004'))
+        releases = self.releases()
+        self.assertEqual(ubuntu_menu.run_native(self.top, directory, present=self.present,
+                                                releases=releases)[0], 'classic')
+        releases.stage.assert_not_called()
+
+    def test_before_game_question_and_download_share_one_native_window(self):
+        directory = self.request()
+        (self.top / 'RELEASE.json').write_bytes(release_file('test', '2026.12.11.004'))
+        for answer, expected in ((0, ('closed', None)), (1, ('retry', None))):
+            ubuntu_menu.ProtonMenu(directory, self.top).restart(
+                {'release': TAG, 'before_game': True}, reconnect_server=SERVER)
+            status(directory, 'finished')
+            windows, asked, releases = [], [], self.releases()
+
+            def present(work, **options):
+                windows.append(options)
+                report = lambda _line: None
+                report.ask = lambda question, buttons: asked.append((question, buttons)) or answer
+                return work(report, lambda: False)
+
+            with self.subTest(answer=answer), patch.dict(os.environ):
+                self.assertEqual(ubuntu_menu.run_native(self.top, directory, present=present, releases=releases),
+                                 expected)
+                self.assertEqual(len(windows), 1)  # the menu wait, the question and the download: one window
+                self.assertEqual(asked[0][1], ('Update now', 'Not now'))
+                self.assertIn(TAG, asked[0][0])
+                self.assertEqual(releases.stage.call_count, 1 if answer == 0 else 0)
+
     def test_a_failed_install_opens_the_classic_launcher_with_the_reason(self):
         directory, releases = self.request(), self.releases()
         releases.stage.side_effect = OSError('The download stopped.')
@@ -267,11 +359,29 @@ class InsideProton(Folder):
             code = serve(directory, self.top / 'package', self.game, self.workspace, None)
         return code, json.loads((directory / 'status.json').read_bytes()), directory
 
+    def test_proton_hands_prelaunch_install_to_native_and_suppresses_only_next_offer(self):
+        from release_installs import SKIP_RELEASE_ENV
+
+        def before(root, *, host, prelaunch_switch):
+            prelaunch_switch(SimpleNamespace(tag=TAG, server=SERVER))
+            return True
+
+        code, outcome, directory = self.serve(before)
+        self.assertEqual((code, outcome['status']), (0, 'finished'))
+        self.assertEqual(ubuntu_menu.read_switch(directory),
+                         dict(release=TAG, channel=None, reconnect_server=SERVER, before_game=True))
+
+        def after(root, *, host, prelaunch_switch):
+            self.assertEqual(os.environ.get(SKIP_RELEASE_ENV), '1')
+            return True
+
+        self.assertEqual(self.serve(after, release_checked=True)[0], 0)
+
     def test_the_windows_menu_start_runs_with_the_native_profile_and_steams_game(self):
         import startup_paths
         seen = {}
 
-        def open_menu(root, *, host):
+        def open_menu(root, *, host, prelaunch_switch):
             seen.update(root=root, host=host, profile=starter_profile(),
                         options=startup_paths.installation_options(), server=os.environ[RECONNECT_SERVER_ENV])
             return True
@@ -289,7 +399,7 @@ class InsideProton(Folder):
     def test_the_request_and_the_menu_on_screen_are_timed_in_the_launch_log(self):
         lines = self.printed
 
-        def open_menu(_root, *, host):
+        def open_menu(_root, *, host, prelaunch_switch):
             artifact = self.top / 'run'
             (artifact / 'native').mkdir(parents=True)
             (artifact / 'panel-page.txt').write_text('home\n', encoding='ascii')
@@ -308,21 +418,39 @@ class InsideProton(Folder):
         stages = [line.split('|')[1] for line in lines if line.startswith('START_TIME|')]
         self.assertEqual(stages, ['starter-opened', 'proton-request-read', 'menu-on-screen'])
 
+    def test_each_start_step_shows_in_the_native_window(self):
+        # #493: the Linux splash says what the Windows menu start is doing, not one fixed line.
+        seen = []
+
+        def open_menu(_root, *, host, prelaunch_switch):
+            from phoenix_retail_start import tell
+            tell('Checking for updates…')
+            seen.append(ubuntu_menu.read_status(host.__self__.directory)['progress'])
+            tell('Preparing the game files', 128, 341)
+            seen.append(ubuntu_menu.read_status(host.__self__.directory)['progress'])
+            return True
+
+        code, outcome, _ = self.serve(open_menu)
+        self.assertEqual((code, outcome['status']), (0, 'finished'))
+        self.assertEqual(seen, ['Checking for updates…', 'Preparing the game files: 128 of 341'])
+        import phoenix_retail_start
+        self.assertIsNone(phoenix_retail_start._teller)  # the next start speaks for itself again
+
     def test_a_time_that_cannot_be_written_never_stops_the_menu(self):
         with (patch('phoenix_retail_start.start_mark', side_effect=OSError('log is full')),
               patch('traceback.print_exc')):
-            code, outcome, _ = self.serve(lambda _root, *, host: True)
+            code, outcome, _ = self.serve(lambda _root, *, host, prelaunch_switch: True)
         self.assertEqual((code, outcome['status']), (0, 'finished'))
 
     def test_a_menu_that_cannot_start_reports_why(self):
-        def broken(_root, *, host):
+        def broken(_root, *, host, prelaunch_switch):
             raise OSError('The retail menu install is incomplete.')
 
         with patch('traceback.print_exc'):
             code, outcome, _ = self.serve(broken)
         self.assertEqual((code, outcome['status']), (1, 'failed'))
         self.assertEqual(outcome['error'], 'The retail menu install is incomplete.')
-        code, outcome, _ = self.serve(lambda _root, *, host: False)
+        code, outcome, _ = self.serve(lambda _root, *, host, prelaunch_switch: False)
         self.assertEqual((code, outcome['error']), (1, ubuntu_menu.NOT_A_MENU_RELEASE))
 
     def test_a_request_withdrawn_before_proton_started_opens_nothing(self):
@@ -388,7 +516,7 @@ class InsideProton(Folder):
         self.assertEqual(menu.reason, ubuntu_menu.CLOSED_BY_STARTER)
 
     def test_the_watch_reason_replaces_the_exit_code_message(self):
-        def open_menu(_root, *, host):
+        def open_menu(_root, *, host, prelaunch_switch):
             host.__self__.reason = ubuntu_menu.NO_MENU
             raise OSError('The retail Phoenix home exited with code 130.')
 
@@ -558,7 +686,7 @@ class StarterProfile(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'Uses the Linux Starter')
 class NativeStarter(Folder):
-    def open(self, *, release=True, proved=True, option=None, active=None, steam='/usr/bin/steam'):
+    def open(self, *, release=True, proved=True, option=None, active=None, steam='/usr/bin/steam', fail=False, cancel=False):
         import ubuntu_starter
 
         state = self.top / 'state'
@@ -575,12 +703,26 @@ class NativeStarter(Folder):
                               '\t\t\t\t\t\t"LaunchOptions"\t\t"' + escaped + '"\n\t\t\t\t\t}\n\t\t\t\t}\n'
                               '\t\t\t}\n\t\t}\n\t}\n\t"friends"\n\t{\n\t\t"PersonaName"\t\t"Pilot"\n\t}\n}\n',
                               encoding='utf-8')
-        launch, run = Mock(), Mock(return_value=('closed', None))
+        events = []
+        def start(*args, **kwargs):
+            events.append('steam')
+            if fail:
+                raise OSError('Steam unavailable')
+
+        def show(work, *, initial):
+            self.assertIn('Phoenix Rising', initial)
+            events.append('window')
+            return work(Mock(), lambda: cancel)
+
+        launch, run = Mock(side_effect=start), Mock(side_effect=show)
         with (patch.object(ubuntu_menu, 'menu_release', return_value=release),
               patch.object(ubuntu_starter, 'steam_config_roots', return_value=[self.top / 'Steam']),
               patch('linux_release.active_folder', return_value=active or ubuntu_starter.ROOT),
               patch.object(ubuntu_starter.shutil, 'which', return_value=steam)):
-            result = ubuntu_starter.open_menu(state, launch=launch, run=run)
+            with patch.object(ubuntu_menu, 'follow', return_value=('closed', None)):
+                result = ubuntu_starter.open_menu(state, launch=launch, present=run)
+        if launch.called:
+            self.assertEqual(events, ['window', 'steam'])
         return result, state, launch, run
 
     def test_steam_is_handed_one_private_menu_request(self):
@@ -595,7 +737,20 @@ class NativeStarter(Folder):
         self.assertEqual((request / 'request.json').stat().st_mode & 0o777, 0o600)
         self.assertEqual(launch.call_args.args[0],
                          ['/usr/bin/steam', '-applaunch', ubuntu_starter.APP_ID, ubuntu_starter.MARKER + request.name])
-        run.assert_called_once_with(ubuntu_starter.ROOT, request)
+        run.assert_called_once()
+
+    def test_cancel_before_dispatch_never_starts_steam(self):
+        result, state, launch, _ = self.open(cancel=True)
+        self.assertEqual(result, ('classic', None))
+        launch.assert_not_called()
+        self.assertFalse(list((state / 'joins').glob('*/request.json')))
+
+    def test_failed_dispatch_withdraws_request_and_returns_reason(self):
+        result, state, launch, _ = self.open(fail=True)
+        self.assertEqual(result[0], 'classic')
+        self.assertIn('Steam unavailable', result[1])
+        launch.assert_called_once()
+        self.assertFalse(list((state / 'joins').iterdir()))
 
     def test_the_launch_option_saved_in_steam_opens_the_menu_before_any_game_was_joined(self):
         import ubuntu_starter

@@ -11,6 +11,198 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_board_identity_is_read_only(self):
+        from tempfile import TemporaryDirectory
+        from direct_client import local_board_id
+        from player_identity import IDENTITY_FILE, load_or_create, player_id, public_key
+
+        with TemporaryDirectory() as folder:
+            profile = Path(folder)
+            self.assertIsNone(local_board_id(profile))
+            self.assertFalse((profile / IDENTITY_FILE).exists())
+            seed = load_or_create(profile)
+            self.assertEqual(local_board_id(profile), 'k_' + player_id(public_key(seed)))
+            (profile / IDENTITY_FILE).write_bytes(b'broken')
+            self.assertIsNone(local_board_id(profile))
+            self.assertEqual((profile / IDENTITY_FILE).read_bytes(), b'broken')
+
+    def test_all_time_boards_keep_tabs_and_sorting_separate(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        requests = []
+        desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
+                                  game_status='idle', controls_busy=False, play_actions=tk.Frame(root),
+                                  sidebar=tk.Frame(root), show_panel=lambda _: None, schedule_ui=root.after)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
+                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_midairs=True, career_base_stats=True, career_bots=True, career_seasons=True,
+                                map_label=lambda key: key,
+                                career=lambda **data: requests.append(data))
+        panel = RankedPugPanel(tk, desktop, lobby)
+        panel.submit = lambda kind, work: work()
+        panel.open_stats_view('board-pubs')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='overall', offset=0))
+        view = panel.stats_views['board-pubs']
+        panel.open_stats_view('bots-pubs')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='bots', offset=0))
+        bots = panel.stats_views['bots-pubs']
+        bot = dict(name='Alice', region='East', map='Arena', team='red', kills=3, deaths=2,
+                   assists=1, captures=0, returns=0)
+        scores = dict(pool='pubs', sort='bots', bots=[bot] * 5)
+        panel.render_bots('pubs', scores)
+        self.assertEqual(len(bots.table.get_children()), 5)
+        self.assertEqual(bots.table.set(bots.table.get_children()[0], 'kills'), '3')
+        self.assertFalse(view.table.get_children())
+        for bad in ({'pool': 'ranked'}, {'players': []}, {'bots': [bot]*6}, {'bots': [bot | {'kills': True}]}):
+            panel.render_bots('pubs', scores | bad)
+            self.assertIn('Invalid', bots.message.get())
+            self.assertFalse(bots.table.get_children())
+        panel.open_stats_view('bots-ranked')
+        self.assertEqual(requests[-1]['pool'], 'ranked')
+        panel.render_bots('ranked', dict(pool='ranked', sort='bots', bots=[]))
+        self.assertIn('No bot scores', panel.stats_views['bots-ranked'].message.get())
+        panel.open_stats_view('board-pubs')
+        row = dict.fromkeys(view.titles, 1)
+        row.update(name='Alice', playerId='k_' + 'f'*32, ranks=dict.fromkeys(view.titles, 12), qualified=True)
+        response = dict(players=[row], pool='pubs', sort='overall', more=True, minimumMatches=10)
+        row.update(baseRepair=0, baseRepairMatches=12, baseDestruction=7, baseDestructionMatches=2,
+                   midairMatches=12, midairKills=1, longestKillM=405.75, distanceMatches=12, topSpeedKmh=193.25, speedMatches=12, lifeMatches=10, avgLifeMs=35000,
+                   lives=2, aliveMs=70000, longestLifeMs=62000)
+        prior = len(requests)
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(len(requests), prior)
+        panel.board_id = row['playerId']
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(requests[-1], {'pool': 'pubs', 'profile': row['playerId']})
+        personal = panel.stats_views['bests-pubs']
+        game = dict(kind='private', mode='ta_arena', map='Arena', region='East', blue=3, red=2, stats=row)
+        bests = dict(matches=1, recent=[game], best=row, pool='pubs', playerId=row['playerId'])
+        panel.open_stats_view('bests-ranked')
+        panel.render_bests('pubs', bests)
+        self.assertFalse(panel.stats_views['bests-ranked'].table.get_children())
+        self.assertIn('K/D 1.00', personal.records.get())
+        item, = personal.table.get_children()
+        self.assertEqual(personal.table.set(item, 'kind'), 'Private')
+        self.assertEqual(personal.table.set(item, 'topSpeedKmh'), '193.2')
+        self.assertIn('Peak km/h 193.2', personal.records.get())
+        self.assertEqual(personal.table.set(item, 'longestKillM'), '405.8')
+        self.assertEqual(personal.table.set(item, 'midairKills'), '1')
+        self.assertEqual(personal.table.set(item, 'baseRepair'), '0')
+        self.assertEqual(personal.table.set(item, 'baseDestruction'), '7')
+        self.assertIn('Base destruction 7', personal.records.get())
+        self.assertEqual(panel.base_value({}, 'baseRepair'), '—')
+        for invalid in (False, '2', -1, 0.5):
+            with self.assertRaises(ValueError):
+                panel.base_value({'baseRepair': invalid}, 'baseRepair')
+        self.assertEqual(panel.midair_kills({}), '—')
+        self.assertEqual(panel.midair_kills({'midairKills': 0, 'kills': 0}), '0')
+        for bad in (-1, True, 1.2, 2):
+            with self.assertRaises(ValueError):
+                panel.midair_kills({'midairKills': bad, 'kills': 1})
+        self.assertIn('Longest kill (m) 405.8', personal.records.get())
+        self.assertEqual(panel.kill_distance({}), '—')
+        for bad in (-1, True, '1', float('inf')):
+            with self.assertRaises(ValueError):
+                panel.kill_distance({'longestKillM': bad})
+        self.assertIn('Longest life 1:02.0', personal.records.get())
+        self.assertEqual(personal.table.set(item, 'avgLifeMs'), '0:35.0')
+        self.assertEqual(personal.table.set(item, 'longestLifeMs'), '1:02.0')
+        self.assertEqual(panel.match_life_times({}), ('—', '—'))
+        for invalid in (0, True, None):
+            with self.assertRaises(ValueError):
+                panel.match_life_times(row | {'lives': invalid})
+        for bad in [{'pool': 'ranked'}, {'playerId': 'k_' + '0'*32}, {'recent': [game | {'kind': 'ranked'}]}]:
+            panel.render_bests('pubs', bests | bad)
+            self.assertIn('Invalid', personal.message.get())
+            self.assertFalse(personal.table.get_children())
+            self.assertFalse(personal.records.get())
+        panel.render_bests('pubs', bests | {'matches': 0, 'recent': [], 'best': None})
+        self.assertIn('No completed', personal.message.get())
+        panel.open_stats_view('board-ranked')
+        panel.render_board('pubs', 0, 'overall', response)
+        self.assertFalse(panel.stats_views['board-ranked'].table.get_children())
+        item, = view.table.get_children()
+        self.assertEqual(view.table.set(item, 'kd'), '1.00 Rh')
+        self.assertEqual(view.table.set(item, '#6'), '1.00 Rh')
+        self.assertEqual(view.table.set(item, 'name'), 'Alice (you)')
+        self.assertEqual(view.table.set(item, 'topSpeedKmh'), '193.2 Rh')
+        self.assertEqual(view.table.column('#12', 'id'), 'topSpeedKmh')
+        self.assertEqual(view.table.set(item, 'avgLifeMs'), '0:35.0 Rh')
+        self.assertEqual(view.table.set(item, 'longestLifeMs'), '1:02.0 Rh')
+        self.assertEqual(view.table.set(item, 'longestKillM'), '405.8 Rh')
+        self.assertEqual(view.table.set(item, 'midairKills'), '1 Rh')
+        self.assertEqual(view.table.set(item, 'baseRepair'), '0 Rh')
+        self.assertEqual(view.table.set(item, 'baseDestruction'), '7 Fe *')
+        for key in ('baseRepair', 'baseDestruction'):
+            panel.load_board('pubs', sort=key)
+            self.assertEqual(requests[-1]['sort'], key)
+        panel.load_board('pubs', sort='midairKills')
+        self.assertEqual(requests[-1]['sort'], 'midairKills')
+        panel.load_board('pubs', sort='longestKillM')
+        self.assertEqual(requests[-1]['sort'], 'longestKillM')
+        panel.load_board('pubs', sort='avgLifeMs')
+        self.assertEqual(requests[-1]['sort'], 'avgLifeMs')
+        panel.load_board('pubs', sort='topSpeedKmh')
+        self.assertEqual(requests[-1]['sort'], 'topSpeedKmh')
+        self.assertTrue(view.table.tag_has('self', item))
+        panel.render_board('pubs', 0, 'overall', response | {'players': [row | {'playerId': 'k_' + 'a'*32}]})
+        other, = view.table.get_children()
+        self.assertEqual(view.table.set(other, 'name'), 'Alice')
+        self.assertFalse(view.table.tag_has('self', other))
+        for peak, display in [(None, '—'), (0, '0.0 Fe *')]:
+            sample = row | {'topSpeedKmh': peak, 'speedMatches': 1, 'lifeMatches': 1, 'avgLifeMs': peak}
+            panel.render_board('pubs', 0, 'overall', response | {'players': [sample]})
+            item, = view.table.get_children()
+            self.assertEqual(view.table.set(item, 'topSpeedKmh'), display)
+            self.assertEqual(view.table.set(item, 'avgLifeMs'), '—' if peak is None else '0:00.0 Fe *')
+        view.next.invoke()
+        self.assertEqual(requests[-1]['offset'], 25)
+        panel.load_board('pubs', sort='kills')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='kills', offset=0))
+        panel.render_board('ranked', 0, 'overall', response)
+        self.assertIn('Invalid', panel.stats_views['board-ranked'].message.get())
+        panel.render_board('pubs', 25, 'kills', response | {'sort': 'kills', 'seasons': ['Fall', 'Spring']})
+        self.assertIn('Fall', view.period['values'])
+        lobby.career_seasons = False
+        other_board = panel.stats_views['board-ranked']
+        panel.render_board('ranked', 0, 'overall', response | {'pool': 'ranked', 'seasons': ['Fall']})
+        self.assertTrue(other_board.period.instate(['disabled']))
+        lobby.career_seasons = True
+        view.period.current(1)
+        panel.change_season('pubs')
+        self.assertFalse(view.table.get_children())
+        self.assertEqual(requests[-1], dict(pool='pubs', offset=0, season='Fall', sort='kills'))
+        panel.render_board('pubs', 0, 'kills', response | {'sort': 'kills'})
+        self.assertIn('Invalid', view.message.get())
+        panel.render_board('pubs', 0, 'kills', response | {'sort': 'kills', 'season': 'Fall', 'seasons': ['Fall']})
+        view.next.invoke()
+        self.assertEqual(requests[-1]['season'], 'Fall')
+        self.assertEqual(requests[-1]['offset'], 25)
+        panel.open_stats_view('bots-pubs')
+        self.assertEqual(requests[-1]['season'], 'Fall')
+        panel.render_bots('pubs', scores | {'season': 'Fall'})
+        self.assertIn('Fall', bots.message.get())
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(requests[-1]['season'], 'Fall')
+        panel.render_bests('pubs', bests | {'season': 'Fall'})
+        self.assertIn('Fall', personal.message.get())
+        panel.open_stats_view('board-ranked')
+        self.assertNotIn('season', requests[-1])
+        panel.pending.add('board-pubs')
+        view.period.current(0)
+        panel.change_season('pubs')
+        self.assertEqual(view.period.get(), 'Fall')
+        panel.pending.clear()
+        view.period.current(0)
+        panel.change_season('pubs')
+        self.assertNotIn('season', requests[-1])
+        row['ranks']['kills'] = 0
+        panel.render_board('pubs', 0, 'overall', response)
+        self.assertIn('Invalid', view.message.get())
+
     def test_public_only_stats_show_cross_server_career_without_a_ranked_queue(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
@@ -28,6 +220,8 @@ class RankedLauncherTests(unittest.TestCase):
         panel.submit = lambda kind, request: request()
         self.assertFalse(desktop.play_actions.winfo_children())
         self.assertNotIn('shared-ranked', panel.stats_views)
+        self.assertNotIn('board-ranked', panel.stats_views)
+        self.assertNotIn('board-pubs', panel.stats_views)
         self.assertEqual(panel.stats_view, 'career')
         panel.open('stats')
         self.assertEqual(history_requests.pop(), {'offset': 0})
@@ -96,7 +290,24 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_shared_ranked_capability_is_versioned_and_requests_need_no_lobby_token(self):
         client = DirectClient.__new__(DirectClient)
+        client.unlisted = False
+        for version in (True, 2, None, 1):
+            client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
+                                              'careerLife': version, 'careerDistance': version, 'careerMidairs': version, 'careerBaseStats': version, 'careerBots': version,
+                                              'careerSeasons': version})
+            self.assertEqual(client.career_seasons, type(version) is int and version == 1)
+            self.assertEqual(client.career_bots, type(version) is int and version == 1)
+            self.assertEqual(client.career_life, type(version) is int and version == 1)
+            self.assertEqual(client.career_base_stats, type(version) is int and version == 1)
+            self.assertEqual(client.career_midairs, type(version) is int and version == 1)
+            self.assertEqual(client.career_distance, type(version) is int and version == 1)
+            self.assertEqual(client.career_speed, type(version) is int and version == 1)
         client.apply_direct_capabilities({'careerStats': 1})
+        self.assertFalse(client.career_speed)
+        self.assertFalse(client.career_life)
+        self.assertFalse(client.career_distance)
+        self.assertFalse(client.career_bots)
+        self.assertFalse(client.career_seasons)
         self.assertFalse(client.shared_ranked_supported)
         client.apply_direct_capabilities({'careerStats': 1, 'careerRankedStats': True})
         self.assertFalse(client.shared_ranked_supported)

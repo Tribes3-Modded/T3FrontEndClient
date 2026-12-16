@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-11
+- Updated: 2026-12-16
 - Target: not set
 - Repos: client, backend
 
@@ -15,6 +15,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] Each issue below is verified in game where it affects gameplay, and closed.
 
 ## Issues
+
+- [ ] #420 Move public matches into Play with a Play Now button
 
 - [ ] #252 Review the native Phoenix Rising lobby preview on test
 - [x] #374 Rebuild the Phoenix menu as a UE 5.3.2 widget for the game process
@@ -48,6 +50,17 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #231 Lobby Browser players list does not show players who are in the lobby
 - [ ] #230 List and join open lobbies across the selected environment (paired with backend #194)
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
+- [ ] #427 Starter: empty/corrupt saved JSON forces a new game folder every start instead of being repaired
+- [ ] #434 Starter: seed blank player settings via Import retail settings; don't flag the game's line-break-only INIs
+- [ ] #558 Lobby mutators: confirm Reset to defaults, and turn flag indicators on by default (host + client)
+- [ ] #462 Offer the server release before launching the retail game on Windows and Linux
+- [ ] #467 Keep expensive cooked assets verified across large catalogs
+- [ ] #471 Show start request progress before the first host reply
+- [ ] #474 Show large game archive verification progress
+- [ ] #477 Show the Linux Starting window before Steam opens
+- [x] #493 Starting window shows no step while the menu starts
+- [ ] #499 Keep proximity voice muted after reconnects and binding changes
+- [ ] #543 In-game "Import settings from retail" always refuses because the game is running
 
 ## Progress log
 
@@ -156,3 +169,59 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-11: Stable releases start in the in-game menu as test ones do: close_starter_after_menu, the release builder's pinned menu fetch and the Linux menu check no longer refuse stable. A stable release without the menu keeps the classic launcher. On Windows a menu that fails before the game begins now opens the classic launcher and logs why, on both channels. Checked by unit tests; not run in game on a stable release.
 - 2026-12-11: On dev/t24085, show the ranked 7v7 role picker and assigned roles with the match roster in Starter. Ranked Launcher tests and paired source checks passed. Live play remains pending.
 - 2026-12-11: The Windows starting window shows the Phoenix Rising picture (branding/phoenix-starting.jpg, DeadManWalking's artwork) over a dark band with the words, an orange moving bar and the release's version from RELEASE.json in the bottom right corner. 720x405 at 100% display scaling, drawn at the display's own scale and capped at 60% of the screen. Windows draws it (GDI+ and a standard picture control), so it is still a window that cannot be activated and has no window procedure in Python; when the picture cannot be drawn the plain window shows. The bar still only moves: the window does not know how far the start has got. Checked by unit tests and a live run of the window alone at 100% scaling, which DeadManWalking saw and approved; other scalings were drawn off screen only, and a real Starter start is not yet seen.
+- 2026-12-11: Retail in-game menu: leaving a match (Escape, Leave match) reopened the Phoenix menu on the main screen, because the rebuilt menu always selected the home page. It now reopens the Starter page the player left for the match (the lobby), in lua/phoenix_retail_menu.lua, on dev/aoakeley. Source checks and unit tests pass; not yet verified in a native game run.
+- 2026-12-11: Retail in-game menu: a blank console window flashed when the lobby handed over to the game. The in-process join called tasklist (running_image) from the windowless Starter; it now runs with CREATE_NO_WINDOW (client_support.py and lib/client_support.py), with a unit test, on dev/aoakeley. Source checks and unit tests pass; not yet verified in a native game run.
+- 2026-12-11: Closed the console-window class from the handover fix (PR #419): starter_update_signing.py's openssl check also runs with CREATE_NO_WINDOW, and test_no_console_windows.py fails on any subprocess launch the Windows Starter can run without it (Linux-only files, developer build scripts and windowed programs are exempt). Source checks and unit tests pass; not verified in a native run.
+- 2026-12-12: Public vote from the lobby (T3BackEndServer#651), dev/aoakeley PR into test, after backend PR #654: the native world closes at public match end and the game exits to the lobby; the Starter now keeps following the round whose seat the host keeps, shows the ballot there during the vote, rejoins the next round by itself when its world is ready, and Leave game releases the kept seat. Unit tests only; not run natively.
+- 2026-12-12: Fullscreen menu refresh in a local checkout of test f39565a. Added shared action styling, faction headers, a three-row Unassigned list, and optional Air Arena lighting. Removed forced 55 percent resolution and scoped the 30 FPS cap and texture filtering to the menu. Verified Windows panels on an isolated desktop and simulated graphics restoration with Lua. Native rendering, travel and Proton remain unverified.
+- 2026-12-12: Local test f39565a checkout for #420. Play Now uses public admission, keeps team choice and rejoin, and replaces the separate public link. Fullscreen panels use glass buttons, illustrated headers and faction backgrounds. Kept Phoenix Settings and added Tribes Settings for six quality groups. Starter suite passed 999 with 25 skipped, plus 8 public reconnect tests. Native travel, graphics persistence and Proton still need verification.
+- 2026-12-12: Prepared #420 for dev/t24085 against test a1f2289. Kept the #421 ballot and automatic rejoin while polling Play. A dropped poll retains the seat, and another lobby blocks automatic entry. Windows Starter passed 999 with 25 skips, all 12 round tests passed. The extra direct-hosting suite reproduced the same three failures and two errors on unmodified test. Native and Proton checks remain open.
+- 2026-12-12: Restyled the seven fullscreen home controls with gold-accented glass faces and icons. Retained the existing Air Arena widget, navigation actions, and menu frame limit.
+- 2026-12-12: Refs #427. Rebuild damaged ready and source verification records on the kept-game path. Report invalid update records by name and require a verified index before replacing a damaged rejection hint. Passed 99 preparation, update and Unreal Starter tests.
+- 2026-12-12: Refs #426. Show each private player connection state, elapsed time and grace countdown, plus owner controls and retry logs. Paired with T3BackEndServer#660. Kick tracked in #425.
+- 2026-12-12: Refs #426. Wait for the fake Starter to finish initialization before testing the private lobby owner controls.
+- 2026-12-12: Refs #427. Root cause: Starter settings and state were renamed into place without flush or fsync, so a crash or power loss could publish a zero-filled file (the game also writes its INIs in place). Player settings, verification records, release objects and selection, sound-pack, map-cache, shortcut, armory and Linux identity writes now fsync before replace. The Starter keeps one last good copy of Engine.ini, GameUserSettings.ini, Input.ini, EnhancedInput.ini, Scalability.ini and projectile-inheritance.json, replaced only after a clean parse, and restores it when a file is empty or unreadable; without one it rebuilds the Starter keys or lets the game write defaults. One backups/<name>.damaged copy is kept for diagnosis. A zero-filled Engine.ini repaired this way is then accepted by the current production code. A menu fallback now shows its reason in the Windows classic launcher. 20 new recovery tests; native start not run.
+- 2026-12-12: Refs #427. test-v2026.12.13.002 shipped lib/client_support.py at the base Starter's revision, without the fsync before replace. The Windows build only replaced files on the update feed or RELEASE_FILES, and the Linux installer builds from that zip. Every Python module the base carries now ships from the checkout when the checkout has its source (lib/ copies from their root module, except client_support). A build test with stale copies of each module fails on the old composition. Full suite and a real release build not run yet.
+- 2026-12-13: Refs #425 and #426. Confirm private owner removal of a selected player and return removed players to Play with an explanation. Paired with T3BackEndServer#664.
+- 2026-12-13: Tribes3-Modded/T3BackEndServer#653. Arena Tab shows rounds won from the replicated goal while the live bar keeps respawns. Both team views, round transitions and native final scores passed in fixtures. Native play pending.
+- 2026-12-13: Refs #97. Support T2 throw-home selections and preserve the map delay in explicit return-after overrides. Eight Starter and 42 host checks passed. The host capability still requires native qualification under T3BackEndServer#112.
+- 2026-12-13: Refs #49. Fullscreen Tribes Settings edits global illumination, reflections, foliage, shading, VSync and dynamic resolution via the game. Legacy six-setting exchange preserved. 29 focused checks passed. Native retail verification and remaining settings categories pending.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#248 (M9). Added local player key management on first run and via Phoenix Settings before the next sign-in. Verified disposable identity migration and package inclusion. Native cross-PC rollout pending.
+- 2026-12-13: Refs #49. Add a gameplay FPS limit to fullscreen Tribes Settings. Keep the separate menu cap, preserve unsupported limits and restore the saved limit on travel.
+- 2026-12-13: Refs #434. Recognize Unreal line-break-only player INIs as defaults, including after crash recovery. Preserve the separate Engine.ini repair and existing retail import decision.
+- 2026-12-13: Refs #434. Seed missing and default game INIs via the locked retail importer after recovery, with read-only Steam prefix discovery on Linux. Extend manual import to EnhancedInput and Scalability. Preserve populated player files and stay out of Engine.ini.
+- 2026-12-13: Added #434 (seed blank or missing player settings from retail) to this milestone's issues; it follows #427. Tracking only, no code change in this commit.
+- 2026-12-13: Refs #49. Offer match render scale in fullscreen Tribes Settings. Preserve custom profile precision on unrelated edits and restore selected scale after menu travel.
+- 2026-12-13: Refs #49. Add a fullscreen quality preset that groups supported quality fields, detects custom mixes and preserves separate match limits, scale and toggles until Apply.
+- 2026-12-13: Refs #49. Accept custom match FPS and render scale in fullscreen Tribes Settings with validation before sending edits to the game.
+- 2026-12-13: Refs #462. Offer same-channel server releases before staging the retail home, with a guarded restart on Windows and a native Steam handoff on Linux.
+- 2026-12-13: One window on launch (#462, follow-up to #465): the pre-launch update question, download progress and failure notice show in the Starting window on Windows and in the native Starter window on Linux; message box only as a fallback. dev/aoakeley; unit tests pass; not yet seen on a real older-to-newer Beta start.
+- 2026-12-13: Refs #467. Keep large verified cooked files under the shared cache bounds with stable tie ordering. Paired with Tribes3-Modded/T3BackEndServer#685.
+- 2026-12-13: Refs #471. Show sending and waiting in the fullscreen lobby with elapsed seconds. Record dispatch, send and response timing without lobby details. Paired transport with backend #685.
+- 2026-12-13: Refs #474. Present bounded verification percentages during large archive reads and keep the start request timer without debug traces. Paired with backend #685.
+- 2026-12-13: Refs #477. Paint the Linux Starter before Steam dispatch and preserve the update question until answered.
+- 2026-12-13: Refs #49. Fullscreen Tribes Audio edits eight saved volume levels and background playback through the running game, with HUD ownership, capability and stale-value checks.
+- 2026-12-13: Refs #49. Fullscreen Interface, Camera and Controls pages use the retail option order, bounds, saved game and controller input values, and typed settings calls. Guard stale values and roll back rejected edits.
+- 2026-12-13: Refs #49. Add resolution and display mode previews with game-side timeout, token-bound confirmation, travel rollback and saved mode and VSync on restart.
+- 2026-12-13: Refs #49 and #345. Keep fullscreen settings builders in phoenix_menu_panels so the launcher stays under the updater size guard.
+- 2026-12-13: Refs #49. Add retail voice chat and push-to-talk under fullscreen Tribes Audio. Preserve missing values and reject stale changes. Device selection remains open.
+- 2026-12-14: Starting window and Linux native window now show each menu start step with real counts, plus finer START_TIME marks (#493, dev/aoakeley). Unit tests pass; not yet seen on a Windows or Linux start.
+- 2026-12-14: PR #496: the Starter-file check step shows no count, so verified_file_cache.py (a shared host-client contract) is unchanged; source and peer checks pass.
+- 2026-12-14: Refs #49 on dev/t24085. Sync an existing retail background audio preference with the live toggle and restore independently after failure. Audio replay and profile tests passed. Native persistence remains unverified.
+- 2026-12-14: Refs #493 on dev/t24085. Send verified Starter file counts to both startup windows, excluding deferred map assets. 176 focused passes, six skipped. Packaged display not checked.
+- 2026-12-14: Refs #499 on dev/t24085. Preserve proximity mute and binding across reconnects, retain the Linux worker choice after read failures and show save errors. Local fixtures passed, no microphone or multiplayer test. Verified #493 in 54f65c7 and backend 59bf3e5.
+- 2026-12-14: Refs #49. Fullscreen controls and camera expose four typed retail booleans. Verified mixed changes, rollback, disabled fields and camera inversion. 90 passes, 7 skips. Native persistence still needs a restart check.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#19. Show public team counts before joining without exposing roster names. 13 Starter tests passed.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#19. Add a host-supported max team difference to Lobby access and rule presets. 79 desktop tests passed.
+- 2026-12-14: Refs #507. Choose Air Arena, Rollercoaster Oasis or Bridge in fullscreen Phoenix Settings. Resolve the saved scene on startup with verified catalog assets and default fallback.
+- 2026-12-14: Refs #507. Exercise a denied scene file replacement and verify the saved choice and temporary file cleanup.
+- 2026-12-14: Refs #49. Expose accuracy info and crosshair shadow opacity in fullscreen Interface settings. Verify typed profile edits, rollback and expanded reply length. Native restart pending.
+- 2026-12-14: Refs #46 item 16. Restore correct Arena limits and keep remembered limits separate by mode. Legacy limits retained for CTF. 89 Starter tests, 85 host tests and 22 contracts passed. Native game check pending.
+- 2026-12-14: Refs #507. Close the fullscreen home scene fixture through Desktop.close and wait for its worker. Two-test replay and 89 launcher and boundary tests passed without the stale Tk callbacks.
+- 2026-12-14: Refs #527. Defer the fallback Escape binding until gameplay ends, keep callbacks inactive during live play, and reacquire result widgets after the delay. Native exit code 3 remains unconfirmed.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#741. Arena round clock reads the host's round phase end time while a round is live, so round 1 (live on first sight) and mid-round joiners show TA's 10:00 clock; hosts without round phases keep the old live-flag clock. Branch dev/aoakeley. Lua unit tests pass; not checked in game.
+- 2026-12-14: Added client #543 (in-game retail settings import always refuses while the game runs); issue only, no code yet.
+- 2026-12-14: Refs #543. Queue or cancel retail settings import in the fullscreen menu and consume once before the next home launch with existing backups and running-game checks. 48 tests passed, one skipped, 22 contracts passed.
+- 2026-12-16: Refs #558 and Tribes3-Modded/T3BackEndServer#762. Reset to defaults in Lobby mutators now asks "Are you sure?" with Reset and Cancel, and Cancel changes nothing. Flag indicators (GRAB/DEFEND and flag icons) default to on in the shared lobby rules. Rooms from older hosts are turned on unless the player saved off. Passed 152 launcher and lobby tests (15 skipped) and paired check_source both ways. Not checked in game.
+- 2026-12-16: Refs Tribes3-Modded/T3BackEndServer#767 and Tribes3-Modded/T3BackEndServer#19. Label per-team fill, keep saved counts and explain team changes on supporting hosts.
+- 2026-12-16: Refs #564 and Tribes3-Modded/T3BackEndServer#19. Show team restrictions in local and regional live listings and disable Join for a blocked selection. Older hosts work without matchTeamBlocks.

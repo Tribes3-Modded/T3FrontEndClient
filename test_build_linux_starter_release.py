@@ -55,6 +55,7 @@ class LinuxStarterReleaseTest(unittest.TestCase):
         self.assertEqual(digest(first), digest(second))
         with ZipFile(first) as archive:
             self.assertNotIn('Start Phoenix Rising.bat', archive.namelist())
+            self.assertIn('player_key_backup.py', archive.namelist())
             self.assertFalse(any(name.startswith('Menu/') for name in archive.namelist()))
             self.assertFalse(any(name.startswith('local-host/') for name in archive.namelist()))
             self.assertIn(b'--ubuntu-native', archive.read(ENTRY))

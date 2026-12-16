@@ -48,7 +48,7 @@ class VerifiedFileCache:
         self.receipts = None
         self.receipt_hits = 0
 
-    def digest(self, value, *, force=False):
+    def digest(self, value, *, force=False, archive_progress=None):
         path = Path(value).resolve(strict=True)
         # The resolved path remains in the key: another hardlink is not proof of
         # the caller-selected source path. stat follows resolve, on every use.
@@ -86,7 +86,10 @@ class VerifiedFileCache:
                                  opened.st_mtime_ns)
                     if opened_id != content_identity(before):
                         raise ValueError('File changed before hashing: ' + key)
-                    result = hashlib.file_digest(stream, 'sha256').hexdigest()
+                    if archive_progress is None or before[2] < ARCHIVE_THRESHOLD:
+                        result = hashlib.file_digest(stream, 'sha256').hexdigest()
+                    else:
+                        result = _archive_digest(stream, before[2], archive_progress)
                 after = identity(path)
                 if after == before:
                     break
@@ -133,6 +136,38 @@ def enable_bulk_receipts(package, workspace):
     return True
 
 
+ARCHIVE_THRESHOLD = 256 * 1024 * 1024
+
+
+def _archive_digest(stream, size, progress):
+    # Publish bounded reads, not an ETA or proof that verification succeeded.
+    checksum = hashlib.sha256()
+    buffer = memoryview(bytearray(1024 * 1024))
+    done = 0
+    last = -1
+    while count := stream.readinto(buffer):
+        checksum.update(buffer[:count])
+        done += count
+        percent = min(99, done * 100 // size)
+        if percent > last:
+            progress(percent)
+            last = percent
+    return checksum.hexdigest()
+
+
+def _report_archive(percent):
+    print(f'GAME_ARCHIVE_PROGRESS|{percent}', flush=True)
+
+
+def original_game_digest(path):
+    return _PROCESS_CACHE.digest(path, force=True, archive_progress=_report_archive)
+
+
+def archive_progress(line):
+    match = re.fullmatch(r'GAME_ARCHIVE_PROGRESS\|([0-9]{1,2})', line)
+    return f'Checking game archive ({int(match[1])}%)' if match else None
+
+
 def digest(path, *, force=False):
     return _PROCESS_CACHE.digest(path, force=force)
 
@@ -141,7 +176,7 @@ def metrics():
     return _PROCESS_CACHE.snapshot()
 
 
-def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False):
+def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False, progress=None):
     """Verify every current manifest member; reuse only this process's hashes.
 
     Callers' content census/ownership checks remain separate. Manifest bytes are
@@ -161,6 +196,16 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False)
     limit = MAX_MERGED_HOST_FILES if merge_manifest is not None else MAX_PACKAGE_FILES
     if not isinstance(items, list) or not 1 <= len(items) <= limit:
         raise ValueError('Invalid package inventory.')
+    # Count only members checked here. The loop still validates every row,
+    # including the metadata for map assets verified separately at staging.
+    if progress is not None:
+        total = len(items)
+        if skip_cooked:
+            total -= sum(1 for row in items if isinstance(row, dict)
+                         and isinstance(row.get('path'), str) and row['path'].startswith('content/'))
+        done = 0
+        if total:
+            progress(0, total)
     seen = set()
     for item in items:
         if not isinstance(item, dict) or not isinstance(item.get('path'), str):
@@ -183,10 +228,16 @@ def verify_package(root, *, force=False, merge_manifest=None, skip_cooked=False)
             raise ValueError('Missing, escaped or changed package file: ' + name)
         if digest(path, force=force) != expected:
             raise ValueError('Package file failed verification: ' + name)
+        if progress is not None:
+            done += 1
+            if done < total:
+                progress(done, total)
     with manifest_path.open('rb') as stream:
         current_raw = stream.read(MAX_PACKAGE_MANIFEST_BYTES + 1)
     if identity(manifest_path) != before or current_raw != raw:
         raise ValueError('Package manifest changed while verifying members.')
     if merge_manifest is not None and merge_manifest(root, json.loads(raw)) != result:
         raise ValueError('Map inventory changed while verifying members.')
+    if progress is not None and total:
+        progress(done, total)
     return result

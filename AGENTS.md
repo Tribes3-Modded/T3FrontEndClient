@@ -102,6 +102,8 @@ The T3BackEndServer repository holds the reference setup (shared skills, the age
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
+GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for merges into `test`. A PR is required with zero required approvals. Keep the job names in sync with the Protect test ruleset when editing workflows. Run `gh pr checks <number> --required` to diagnose a blocked merge, then check all runs as described above.
+
 ## Live server approval
 
 Commit the source in the relevant repos and verify the push on GitHub first. Then send Chris the issue and commit or PR links, the target server, what would go live, the verification results, and any restart or player impact. Wait for his explicit approval for that deployment before uploading, staging, or applying changes on a live server or restarting it. Follow the approved scope and timing, and record the approval and live verification on the issue.
@@ -165,6 +167,14 @@ Steps for any agent before committing:
 **Merging milestone files.** `python tools/install_git_hooks.py` registers a merge driver (`tools/merge_milestone_file.py`, selected in `.gitattributes`) that keeps both sides' log lines in date order, the later `Updated` date and one line per issue. A real disagreement, such as two different `Status` values, stays a conflict for a person to decide. GitHub's web conflict editor does not run the driver, so resolve milestone conflicts in a local checkout. Never pick one side's progress log.
 
 CI enforces the parts a machine can check: `python tools/project_milestones.py check` validates the files, and `python tools/check_commit_message.py --tracker` fails a branch or pull request whose commits name a milestone whose file the branch never changed. The judgement parts (an honest progress line, issues kept in step) are every agent's responsibility. Report the milestone updates to the user along with the change explanation.
+
+## Player settings apply now
+
+Every setting a player can change (Starter, in-game menu, Linux Starter) takes effect in the current session, including a match already running (DeadManWalking, Dec 14, #491).
+
+- If a setting truly cannot apply until later, the control says so plainly beside it, with exactly what the player must do (for example "Leave and rejoin the match to see the new size").
+- A control that does nothing in the current situation says why (for example "Shown only when the lobby has Flag indicators on").
+- A setting that silently waits for the next launch is a bug.
 
 ## Checks
 

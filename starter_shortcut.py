@@ -164,7 +164,17 @@ def remember(root, profile, answer):
     answers = _answers(profile)
     answers[_key(Path(root).resolve())] = bool(answer)
     Path(profile).mkdir(parents=True, exist_ok=True)
-    (Path(profile) / ANSWERS).write_text(json.dumps(answers, indent=1), encoding='utf-8')
+    target = Path(profile) / ANSWERS
+    pending = target.with_name(f'{target.name}.{os.getpid()}.tmp')
+    try:
+        # Temporary, fsync, then replace: a crash keeps the old answers instead of an empty file (#427).
+        with pending.open('wb') as stream:
+            stream.write(json.dumps(answers, indent=1).encode('utf-8'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def channels(root):

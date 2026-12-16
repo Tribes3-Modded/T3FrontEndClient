@@ -53,9 +53,9 @@ class FlagReleaseHandoffTests(unittest.TestCase):
                     end,
                 }
             end
-            local attachment, movementUpdate
+            local attachment, attached, movementUpdate
             function RegisterHook(path, before, after)
-                if path:find('AttachmentReplication', 1, true) then attachment = before
+                if path:find('AttachmentReplication', 1, true) then attachment, attached = before, after
                 else movementUpdate = after end
                 return 1, 2
             end
@@ -87,9 +87,142 @@ class FlagReleaseHandoffTests(unittest.TestCase):
                 receive(true)
                 movementUpdate(context)
                 assert(writes == 1)
+                -- Moving carrier, four release directions. Movement can replicate
+                -- before the old owner clears, then repeat later in flight.
+                local down = math.rad(12)
+                for i, direction in ipairs({{0,0,1},{1,0,0},{0,1,0},{-math.cos(down),0,-math.sin(down)}}) do
+                    local before = writes
+                    local x,y,z = table.unpack(direction)
+                    local function flight(t)
+                        return {X=83*x+t*(600+2150*x),Y=(83+2150*t)*y,Z=62+(83+2150*t)*z-490*t*t}
+                    end
+                    wanted = flight(0.04)
+                    movement.Location = wanted
+                    flag.owner = carrier
+                    receive(true, 0.01)
+                    assert(writes == before)
+                    flag.owner = nil
+                    time = time + 0.03
+                    movementUpdate(context)
+                    assert(writes == before+1, 'lost release after owner cleared: '..i)
+                    for step=1,10 do
+                        time = time + 0.1
+                        movement.Location = flight(0.04 + 0.1*step)
+                        movementUpdate(context)
+                    end
+                    assert(writes == before+1, 'late correction during flight')
+                end
+                local before = writes
+                movement.Location = wanted
+                flag.owner = carrier; receive(true); flag.owner = nil
+                time = time + 0.5; movementUpdate(context)
+                assert(writes == before, 'expired release')
+                flag.owner = object(); receive(true); flag.owner = nil; movementUpdate(context)
+                assert(writes == before, 'different owner')
+                flag.owner = carrier; receive(true); flag.owner = nil
+                root.parent = nil; attachment(context); movementUpdate(context)
+                assert(writes == before, 'reattachment invalidates pending release')
                 assert(service.retire())
+
+                -- Model a moving root, an offset visual mesh and a colliding sibling.
+                -- The same-tick view must not jump even though collision moves immediately.
+                local frame, position, mesh, solid = nil, original, object(), object()
+                function ExecuteInGameThreadAfterFrames(n, fn)
+                    assert(n == 1 and not frame)
+                    frame = fn
+                end
+                local function tick(seconds)
+                    time = time + seconds
+                    local callback = assert(frame)
+                    frame = nil
+                    callback()
+                end
+                local home = {X=5,Y=2,Z=-40}
+                local function plus(a,b,k)
+                    return {X=a.X+k*b.X,Y=a.Y+k*b.Y,Z=a.Z+k*b.Z}
+                end
+                function mesh:GetOwner() return flag end
+                function mesh:GetAttachParent() return root end
+                function mesh:GetCollisionEnabled() return 0 end
+                function mesh:K2_GetComponentLocation() return plus(position,self.RelativeLocation,1) end
+                function mesh:K2_SetWorldLocation(v) self.RelativeLocation=plus(v,position,-1) end
+                function mesh:K2_SetRelativeLocation(v) self.RelativeLocation=v end
+                solid.GetOwner,solid.GetAttachParent=mesh.GetOwner,mesh.GetAttachParent
+                function solid:GetCollisionEnabled() return 1 end
+                function flag:K2_GetComponentsByClass()
+                    return {{get=function() return mesh end},{get=function() return solid end}}
+                end
+                function flag:K2_GetActorLocation() return position end
+                function flag:K2_SetActorLocation(v)
+                    position=v
+                    writes=writes+1
+                    return true
+                end
+                env.controller={Pawn=carrier}
+                service=factory(env)
+                local function toss(x,y,z)
+                    position=original
+                    mesh.RelativeLocation=home
+                    movement.Location={X=x,Y=y,Z=z}
+                    local count=writes
+                    receive(true)
+                    assert(writes==count+1 and position.X==x and position.Y==y and position.Z==z)
+                    local shown=mesh:K2_GetComponentLocation()
+                    assert(shown.X==home.X and shown.Y==home.Y and shown.Z==home.Z,'instant visual snap')
+                    return count+1
+                end
+                for _,rate in ipairs({30,60,120}) do
+                    for _,v in ipairs({{0,0,22},{94,0,30},{0,130,0},{-210,0,-35}}) do
+                        local count=toss(table.unpack(v))
+                        attachment(context); attached(context) -- repeated detached notification
+                        local last=-1
+                        for i=1,16 do
+                            position=plus(position,{X=1500,Y=0,Z=0},1/rate)
+                            movementUpdate(context)
+                            tick(1/rate)
+                            local shown=mesh:K2_GetComponentLocation()
+                            local delta=plus(plus(shown,position,-1),home,-1)
+                            local progress=1+(delta.X*v[1]+delta.Y*v[2]+delta.Z*v[3])/(v[1]^2+v[2]^2+v[3]^2)
+                            assert(progress>last and progress<=1.000001)
+                            assert(i~=1 or progress<.25,'first frame correction too large')
+                            last=progress
+                            if not frame then break end
+                        end
+                        assert(not frame and writes==count and last==1)
+                    end
+                end
+                -- The attachment owner and replicated holder differed on
+                -- the recorded 84 cm release. Keep the collision correction.
+                flag.r_HeldBy=object()
+                toss(59.44,57.98,-13.60)
+                tick(.13)
+                flag.r_HeldBy=carrier
+                toss(150,0,0)
+                tick(.02)
+                root.parent=parent; attached(context)
+                assert(mesh.RelativeLocation.X==home.X,'offset leaked across catch')
+                tick(.01); assert(not frame)
+                toss(150,0,0)
+                mesh.RelativeLocation={X=100,Y=42,Z=0}
+                tick(.01)
+                assert(not frame and mesh.RelativeLocation.X==100,'native pose overwritten')
+                toss(100,0,0)
+                flag.owner=object()
+                tick(.01)
+                assert(not frame and mesh.RelativeLocation.X==home.X)
+                flag.owner=nil
+                env.controller.Pawn=object()
                 receive(true)
-                assert(writes == 1)
+                assert(not frame,'smoothed another carrier')
+                env.controller.Pawn=carrier
+                toss(100,0,0)
+                assert(service.retire())
+                assert(mesh.RelativeLocation.X==home.X)
+                tick(.01)
+                assert(not frame)
+                before=writes
+                receive(true)
+                assert(writes == before)
             end
         """)
         exercise(lua.execute(module))

@@ -97,6 +97,16 @@ class PublicNameTest(unittest.TestCase):
         panel.show_team_reason(button, 'red')
         self.assertIn('unbalance', panel.tooltip.winfo_children()[0].cget('text'))
         panel.hide_team_reason()
+        panel.render_teams({'teamCounts': {'blue': 0, 'red': 3},
+                            'joinChoices': {'auto': None, 'blue': 'Wait 10s before switching teams again.',
+                                            'red': None}}, True)
+        self.assertEqual(panel.team_lists['red'][2].get(0, 'end'), ())
+        self.assertEqual(panel.team_lists['blue'][1].cget('text'), 'Team A (0)')
+        self.assertEqual(button.cget('text'), 'Join B (3)')
+        self.assertEqual(panel.team_buttons['blue'].cget('state'), 'disabled')
+        self.assertEqual(panel.team_buttons['auto'].cget('state'), 'normal')
+        panel.render_teams({'teamCounts': {'blue': True, 'red': 3}}, True)
+        self.assertEqual(button.cget('text'), 'Join B')
         panel.render_teams(dict(state, rejoin=True, joinChoices={
             'auto': None, 'blue': 'Rejoin your previous team.', 'red': 'Rejoin your previous team.'
         }), True)
@@ -199,3 +209,87 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(results, ['stopped'])
         self.assertEqual(self.calls[-2:], [('cleaned', ('public-server', 1)), ('leave', None)])
         self.assertEqual(self.calls.count(('join', 'Player')), 1)
+
+
+class PublicVoteFromLobbyTest(unittest.TestCase):
+    """#651: the native world closes when a public match ends, so the game exits to the lobby. The host keeps
+    the seat; the Starter shows the ballot there and rejoins the next round on its own."""
+
+    def panel(self):
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.results = __import__('queue').Queue()
+        panel.pending, panel.submitted, panel.ballots, panel.leave_states = set(), [], [], []
+        panel.poll_at, panel.ballot, panel.between, panel.state = 0, None, None, {}
+        panel.status = SimpleNamespace(set=lambda _text: None)
+        panel.format_label = SimpleNamespace(set=lambda _text: None)
+        panel.result_button = SimpleNamespace(pack=lambda **_: None, pack_forget=lambda: None)
+        panel.render_teams = lambda _state, _can_join: None
+        panel.leave = SimpleNamespace(configure=lambda **kwargs: panel.leave_states.append(kwargs['state']))
+        panel.refresh_ballot = lambda state, active: panel.ballots.append((state['phase'], active))
+        panel.submit = lambda action, work: panel.submitted.append((action, work))
+        panel.lobby = SimpleNamespace(map_label=lambda map_id: map_id, public_leave=lambda: 'left')
+        panel.game = SimpleNamespace(role='public', public_round=('server', 1), public_name='Player',
+                                     start_public=lambda name: ('rejoined', name), stop=lambda: None)
+        panel.desktop = SimpleNamespace(closing=False, game=panel.game, game_status='playing', current_panel='lobbies',
+                                        entry_open=False, play_entry_mode=None, room=None, lobby_start=None, watch_id=None,
+                                        status=SimpleNamespace(get=lambda: ''), schedule_ui=lambda *_: None)
+        return panel
+
+    def tick(self, panel, **state):
+        panel.submitted.clear()
+        panel.poll_at = 0
+        state = {'id': 'server', 'round': 1, 'map': 'Drydock', 'players': 2, 'team': 'blue', **state}
+        panel.results.put(('poll', state, None))
+        panel.tick()
+        return [action for action, _ in panel.submitted]
+
+    def test_seat_kept_in_the_lobby_votes_and_rejoins_the_next_round(self):
+        panel = self.panel()
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'  # the closed world sent the game back to the lobby
+        self.assertEqual(self.tick(panel, phase='voting'), ['poll'])
+        self.assertEqual(panel.ballots[-1], ('voting', True))
+        self.assertEqual(panel.leave_states[-1], 'normal')
+        self.assertEqual(self.tick(panel, phase='traveling'), ['poll'])
+        self.assertEqual(self.tick(panel, phase='playing'), ['poll'])  # the next world is not ready yet
+        self.assertEqual(self.tick(panel, phase='playing', round=2), ['start'])
+        self.assertEqual(panel.submitted[0][1](), ('rejoined', 'Player'))
+        self.assertIsNone(panel.between)
+
+    def test_play_polls_while_browsing_and_keeps_a_seat_through_a_poll_error(self):
+        panel = self.panel()
+        panel.desktop.game_status = 'idle'
+        panel.desktop.entry_open = True
+        self.assertEqual(self.tick(panel, phase='idle', team=None), ['poll'])
+        panel.desktop.play_entry_mode = 'create'
+        self.assertEqual(self.tick(panel, phase='idle', team=None), [])
+        panel.desktop.game_status = 'playing'
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'
+        self.tick(panel, phase='voting')
+        panel.results.put(('poll', None, 'Timed out'))
+        panel.tick()
+        self.assertEqual(panel.between, ('server', 1))
+        self.assertEqual(panel.ballots[-1], ('voting', True))
+        panel.desktop.room = {'code': 'OTHER'}
+        self.assertNotIn('start', self.tick(panel, phase='playing', round=2))
+
+    def test_no_ballot_or_rejoin_once_the_seat_is_gone(self):
+        panel = self.panel()
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'
+        self.tick(panel, phase='voting', team=None)  # an older host released the seat
+        self.assertIsNone(panel.between)
+        self.assertEqual(panel.ballots[-1], ('voting', False))
+        self.assertNotIn('start', self.tick(panel, phase='playing', round=2, team=None))
+
+    def test_leave_from_the_lobby_releases_the_kept_seat(self):
+        panel = self.panel()
+        self.tick(panel, phase='playing')
+        panel.desktop.game_status = 'finished'
+        self.tick(panel, phase='voting')
+        panel.submitted.clear()
+        panel.stop()
+        self.assertEqual([(action, work()) for action, work in panel.submitted], [('leave', 'left')])
+        self.assertIsNone(panel.between)
+        self.assertNotIn('start', self.tick(panel, phase='playing', round=2))

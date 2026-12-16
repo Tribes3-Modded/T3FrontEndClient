@@ -312,7 +312,7 @@ class MapSync:
             self.store_misses = 0
             self.store_hit = False
             self.compressed = [0, 0]
-            # Sound packs come only from the store (T3BackEndServer#117); map misses never turn this off.
+            # Map misses never disable store-first audio or the optional host mirror.
             self.pack_store = self.store
         if self.session_enabled:
             self.cleanup_requested.set()
@@ -1112,12 +1112,44 @@ class MapSync:
             finally:
                 self.progress = None
 
-    def _sound_pack_sync(self, store):
+    @contextmanager
+    def _host_sound(self, channel, key, check):
+        from sound_packs import SoundPackError
+        if channel not in ('production', 'test') or (key != 'index.json' and not SHA.fullmatch(key)):
+            raise SoundPackError('Invalid sound mirror request.')
+        route = FILE_ROUTE + 'sound/' + channel + '/' + key
+        for attempt in range(4):
+            check()
+            with closing(self._connection()) as connection:
+                connection.request('GET', route, headers=self.lobby.request_headers())
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        if key == 'index.json':
+                            yield response
+                        else:
+                            if (response.getheader('Content-Type') != 'application/octet-stream'
+                                    or response.getheader('Content-Encoding') != 'gzip'):
+                                raise SoundPackError('Unexpected sound mirror response.')
+                            with gzip.GzipFile(fileobj=response) as stream:
+                                # SoundPackSync verifies the uncompressed size and SHA-256.
+                                stream.status, stream.length = 200, None
+                                try:
+                                    yield stream
+                                except (EOFError, zlib.error) as exc:
+                                    raise SoundPackError('Incomplete sound mirror response.') from exc
+                        return
+                    if response.status not in BUSY_STATUSES or attempt == 3:
+                        raise SoundPackError('The host cannot supply this sound pack.')
+                    delay = retry_after(response.getheader('Retry-After'))
+            self.cancelled.wait(delay or attempt + 1)
+
+    def _sound_pack_sync(self, store, *, mirror=False):
         from sound_packs import INDEX_CHANNELS, SoundPackCache, SoundPackSync
 
         channel, version = self._content_release()
         cache = SoundPackCache(self.workspace, INDEX_CHANNELS[channel])
         return SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
+                             host_open=self._host_sound if mirror and self.lobby is not None else None,
                              cancelled=self.cancelled, client_version=version,
                              disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
 
@@ -1215,7 +1247,7 @@ class MapSync:
             if sound_set is None:
                 return None
             self.status = f'Checking {sound_set} sound packs…'
-            return self._sound_pack_sync(store).sync(sound_set)
+            return self._sound_pack_sync(store, mirror=True).sync(sound_set)
         except Exception as exc:  # noqa: BLE001 - a pack failure only means retail T3 sounds
             print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
             return None
@@ -1485,6 +1517,8 @@ class MapSync:
         try:
             with temporary.open('xb') as stream:
                 stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())  # Never publish a zero-filled cache record after a crash (#427).
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)

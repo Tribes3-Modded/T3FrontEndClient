@@ -14,6 +14,36 @@ LINEUP = 'retail-armor-lineup.lua'
 MAX_BYTES = 32 * 1024**2
 
 
+# Only known camera rigs can be selected. Never pass profile text to Unreal.
+HOME_SCENES = {'default': 'Air Arena (default)', 'oasis': 'Rollercoaster · Oasis',
+               'bridge': 'Rollercoaster · Bridge'}
+DESERT_MAP = 'Rollercoaster2026'
+DESERT_PACKAGE = '/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P'
+
+
+def read_scene(profile):
+    try:
+        with (profile / 'home-scene.txt').open(encoding='ascii') as stream:
+            key = stream.read(32).strip()
+    except (OSError, UnicodeError):
+        return 'default'
+    return key if key in HOME_SCENES else 'default'
+
+
+def save_scene(profile, key):
+    from uuid import uuid4
+
+    if key not in HOME_SCENES:
+        raise ValueError('Unknown home scene.')
+    profile.mkdir(parents=True, exist_ok=True)
+    temp = profile / f'home-scene-{uuid4().hex}.tmp'
+    try:
+        temp.write_text(key, encoding='ascii')
+        temp.replace(profile / 'home-scene.txt')
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def asset_name(name):
     return name == LINEUP or re.fullmatch(
         r'PhoenixMenu/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.(?:uasset|uexp|ubulk|uptnl)', name)

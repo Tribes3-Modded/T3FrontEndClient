@@ -299,18 +299,28 @@ class MapMusicTests(unittest.TestCase):
                 else:
                     self.assertIsNone(result.music_candidates)
 
-    def test_first_t2_env_pack_exposes_its_underwater_loops(self):
+    def test_first_t2_env_pack_exposes_verified_loops_and_footsteps(self):
         from client_entry import verified_sound_packs
 
         root = '/Game/Community/SoundPacks/T2/ENV/Armor/'
         existing = {'liquid.water.enter.medium': {'asset': root + 'SW_water'}}
-        for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+        cases = [('armor.jet.underwater', 'thrust_uw', True), ('armor.underwater.bubbles', 'bubbletrail2', True)]
+        cases.extend([('armor.underwater.breath', 'breath_uw', True),
+                      ('armor.underwater.breath.female', 'breath_fem_uw', True),
+                      ('armor.underwater.breath.bioderm', 'breath_bio_uw', True)])
+        for foot in ('lf', 'rf'):
+            for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
+                for depth in ('water', 'uw'):
+                    cases.append((f'armor.footstep.{weight}.{depth}.{foot}', f'{prefix}_{foot.upper()}_{depth}', False))
+            cases.append((f'armor.footstep.light.wade.{foot}', f'light_{foot.upper()}_wade', False))
+        for event, source, looping in cases:
             asset = root + f'SW_{source}'
-            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': True}}
+            wave = {'object_path': f'audio/fx/armor/{source}.wav', 'asset': asset, 'properties': {'looping': looping}}
             for name, waves, explicit, expected in (
                 ('published', [wave], {}, f'{asset}.SW_{source}'),
                 ('missing', [], {}, None),
-                ('not_looped', [{**wave, 'properties': {'looping': False}}], {}, None),
+                ('wrong_loop', [{**wave, 'properties': {'looping': not looping}}], {}, None),
+                ('wrong_path', [{**wave, 'object_path': 'other.wav'}], {}, None),
                 ('bound', [wave], {event: {'asset': root + 'SW_new'}}, root + 'SW_new.SW_new'),
             ):
                 with self.subTest(event=event, name=name):
@@ -353,7 +363,13 @@ class MapMusicTests(unittest.TestCase):
             'format': 1, 'kind': 'map-override', 'set': 'TA', 'map_id': MAP.id,
             'bindings': {event: {'asset': SOURCE+'MapSplash'}},
             'ambient_playback': 'runtime',
-            'ambients': [{'position_cm': [10, 20, 30], 'event': source}],
+            'ambients': [{'position_cm': [10, 20, 30], 'event': source},
+                         {'position_cm': [0, 0, 0], 'ambient': {'slots': [
+                             {'asset': SOURCE+'Wind', 'volume_scale': 0.5, 'pitch_scale': 0.75},
+                             {'asset': SOURCE+'Unsafe', 'pitch_scale': True},
+                             {'asset': SOURCE+'Unsafe', 'volume_scale': -1},
+                             {'asset': SOURCE+'Birds', 'weight': 2},
+                         ]}}],
         }
         selected = {
             'format': 1, 'kind': 'pack', 'set': 'TA',
@@ -382,6 +398,12 @@ class MapMusicTests(unittest.TestCase):
         self.assertAlmostEqual(result[2].pitch, 1.3)
         self.assertEqual(row.ambient_sounds[1].event, source)
         self.assertEqual(row.ambient_sounds[1].z, 30)
+        inline = row.ambient_sounds[2]
+        self.assertEqual(inline.radius, 3000)
+        self.assertEqual(len(inline.choices), 2)
+        wind, birds = inline.choices[1], inline.choices[2]
+        self.assertEqual((wind.asset, wind.volume, wind.pitch), (SOURCE+'Wind.Wind', 0.5, 0.75))
+        self.assertEqual((birds.weight, birds.volume, birds.pitch), (2, 1, 1))
         self.assertEqual(row.resolve_sound(source)[1].asset, SOURCE+'SelectedSplash.SelectedSplash')
         self.assertEqual(row.music_route, 't2_desert')
 

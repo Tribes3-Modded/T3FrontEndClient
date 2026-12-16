@@ -37,7 +37,25 @@ RETAIL_INPUT_SECTION = '/Script/Valhalla.ValPlayerInput'
 RETAIL_INPUT_KEYS = {'customactionkeymappings', 'savedsettingsconfig'}
 RETAIL_PROMPT_FILE = 'retail-import-prompt.json'
 FLAG_MARKER_SIZE_FILE = 'flag-marker-size.json'
-DEFAULT_FLAG_MARKER_SIZE = 4
+LAST_GOOD_DIRECTORY = 'last-good'  # one verified copy per managed settings file (#427)
+# The in-world flag marker size is saved as the real percent, a whole number from 25 to 100:
+# {"sizePercent": 37} (#491). The slider snaps to the notches when dragged near one. Files from before held
+# the slider's step (1-4); they are converted once on load.
+FLAG_MARKER_MIN, FLAG_MARKER_MAX = 25, 100
+FLAG_MARKER_NOTCHES = (25, 50, 75, 100)
+FLAG_MARKER_SNAP = 3  # within this many percent of a notch, the slider takes the notch
+DEFAULT_FLAG_MARKER_PERCENT = 100
+
+
+def snap_flag_marker_percent(value):
+    """The whole percent the slider settles on for ``value``: clamped to 25-100, and a notch when near one."""
+    percent = min(FLAG_MARKER_MAX, max(FLAG_MARKER_MIN, int(round(float(value)))))
+    notch = min(FLAG_MARKER_NOTCHES, key=lambda mark: abs(mark - percent))
+    return notch if abs(notch - percent) <= FLAG_MARKER_SNAP else percent
+
+
+def _flag_marker_percent_ok(value):
+    return type(value) is int and FLAG_MARKER_MIN <= value <= FLAG_MARKER_MAX
 
 # The signed builder embeds the remaining Starter skin artwork here.
 STARTER_SKIN_ART = {}
@@ -424,6 +442,24 @@ def _encode_ini(text, original):
     return text.encode('utf-8')
 
 
+def _sync_directory(directory):
+    """POSIX publishes a rename only once its directory is synced; NTFS journals it with the file."""
+    if os.name == 'nt':
+        return
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _write_durable(stream, raw):
+    """A crash after a rename but before the data reaches the disk leaves a zero-filled file (#427)."""
+    stream.write(raw)
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
 def _backup(path, root, raw):
     directory = root/'backups'
     directory.mkdir(exist_ok=True)
@@ -431,7 +467,7 @@ def _backup(path, root, raw):
     target = directory/(path.name+'.'+hashlib.sha256(raw).hexdigest()+'.bak')
     try:
         with target.open('xb') as stream:
-            stream.write(raw)
+            _write_durable(stream, raw)
     except FileExistsError:
         if _read(target, INI_LIMIT) != raw:
             raise ProfileError('Existing profile backup differs; retained: ' + str(target))
@@ -439,32 +475,141 @@ def _backup(path, root, raw):
 
 
 def _atomic(path, raw):
+    """Write a temporary, flush and fsync it, then replace: a crash leaves the old file or the new one."""
     temp = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
-    with temp.open('xb') as stream:
-        stream.write(raw)
+    try:
+        with temp.open('xb') as stream:
+            _write_durable(stream, raw)
+    except BaseException:
+        temp.unlink(missing_ok=True)  # The old file was never touched.
+        raise
     try:
         os.replace(temp, path)
     except BaseException:
         # Keep the exactly named owned temporary if publication failed.
         raise ProfileError('Player-settings update could not be published; retained: '+str(temp))
+    _sync_directory(path.parent)
 
 
-def load_flag_marker_size():
-    """Return the local player's marker size in quarters."""
+def _damage(raw):
+    """Why an owned INI cannot be parsed, or None when it can."""
     try:
-        size = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
+        _ini(raw)
+    except ProfileError as exc:
+        return str(exc)
+    return None
+
+
+def _managed_damage(raw):
+    """A managed settings file that exists but is empty, zero-filled or unparsable (#427)."""
+    if not raw.strip():
+        return 'The file is empty.'
+    return _damage(raw)
+
+
+# Unreal writes one line break when a game INI has no overrides (#434).
+# The Starter's Engine.ini still needs its bootstrap keys.
+_GAME_DEFAULTS = (b'\r\n', b'\n')
+
+
+def _game_ini_damage(raw):
+    return None if raw in _GAME_DEFAULTS else _managed_damage(raw)
+
+
+def _game_ini_good(raw):
+    return _game_ini_damage(raw) is None
+
+
+def _ini_good(raw):
+    return _managed_damage(raw) is None
+
+
+def _json_good(raw):
+    from community_transport import validated_projectile_settings
+    try:
+        validated_projectile_settings(json.loads(raw))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return False
+    return True
+
+
+def _last_good(root, name):
+    return _child(root, f'{LAST_GOOD_DIRECTORY}/{name}')
+
+
+def _remember_good(root, name, raw, good):
+    """Keep ONE verified copy per settings file, replaced atomically only after a clean parse (#427)."""
+    if not raw or not good(raw):
+        return
+    path = _last_good(root, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _plain(path.parent)
+    try:
+        if _read(path, INI_LIMIT) == raw:
+            return
+    except (OSError, ProfileError):
+        pass  # A missing or unreadable copy is replaced below.
+    _atomic(path, raw)
+
+
+def _good_copy(root, name, good):
+    try:
+        raw = _read(_last_good(root, name), INI_LIMIT)
+    except (OSError, ProfileError):
+        return None
+    return raw if raw and good(raw) else None
+
+
+def _recover(path, root, raw, reason, good, fallback):
+    """Return the last good copy of an unreadable file, or None for the caller's fallback.
+
+    One quarantine copy per file (backups/<name>.damaged, overwritten) keeps the bad bytes for diagnosis;
+    nothing accumulates across starts."""
+    directory = root/'backups'
+    directory.mkdir(parents=True, exist_ok=True)
+    _plain(directory)
+    quarantine = directory/(path.name+'.damaged')
+    _atomic(quarantine, raw)
+    restored = _good_copy(root, path.name, good)
+    action = 'Restored the last good copy.' if restored is not None else fallback
+    print(f'Player settings repair: {path.name} was unreadable ({reason.rstrip(".")}). {action} '
+          f'The damaged bytes are kept at {quarantine}.', flush=True)
+    return restored
+
+
+def flag_marker_size_path():
+    """The saved marker size file; the game rereads it during a match (#491)."""
+    return _child(user_profile_root(), FLAG_MARKER_SIZE_FILE)
+
+
+def load_flag_marker_percent():
+    """The local player's flag marker size in percent: a whole number from 25 to 100.
+
+    A file from before #491 held the slider's step (1-4); it is converted to the percent once and written
+    back, so the game's live reread and every later start read the same value."""
+    try:
+        value = json.loads(_read(_child(user_profile_root(), FLAG_MARKER_SIZE_FILE), 64))
     except (OSError, ValueError):
-        return DEFAULT_FLAG_MARKER_SIZE
-    return size if type(size) is int and 1 <= size <= 4 else DEFAULT_FLAG_MARKER_SIZE
+        return DEFAULT_FLAG_MARKER_PERCENT
+    if isinstance(value, dict) and _flag_marker_percent_ok(value.get('sizePercent')):
+        return value['sizePercent']
+    if type(value) is int and 1 <= value <= 4:  # the old step
+        percent = value * 25
+        try:
+            save_flag_marker_percent(percent)
+        except (OSError, ProfileError):
+            pass  # read as the percent this time; the next load tries the conversion again
+        return percent
+    return DEFAULT_FLAG_MARKER_PERCENT
 
 
-def save_flag_marker_size(size):
-    if type(size) is not int or not 1 <= size <= 4:
-        raise ProfileError('Choose a flag marker size between 25% and 100%.')
+def save_flag_marker_percent(percent):
+    if not _flag_marker_percent_ok(percent):
+        raise ProfileError('Choose a flag marker size from 25% to 100%.')
     profile = user_profile_root()
     path = _child(profile, FLAG_MARKER_SIZE_FILE)
     profile.mkdir(parents=True, exist_ok=True)
-    _atomic(path, json.dumps(size).encode('ascii'))
+    _atomic(path, json.dumps({'sizePercent': percent}).encode('ascii'))
 
 
 def load_projectile_settings():
@@ -477,10 +622,17 @@ def load_projectile_settings():
         return {}
     if len(raw) > 4096:
         raise ProfileError('Saved projectile settings exceeded their size limit.')
+    root = user_profile_root()
     try:
-        return validated_projectile_settings(json.loads(raw))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ProfileError('Saved projectile settings are invalid.') from exc
+        settings = validated_projectile_settings(json.loads(raw))
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+        # An empty or zero-filled file must not block every match join (#427). This read holds no lock, so
+        # it never rewrites the file: the next saved change replaces it under the projectile lock.
+        restored = _recover(path, root, raw, str(exc) or 'invalid JSON', _json_good,
+                            'Projectile inheritance uses the server defaults until you save it again.')
+        return {} if restored is None else validated_projectile_settings(json.loads(restored))
+    _remember_good(root, path.name, raw, _json_good)
+    return settings
 
 
 def update_projectile_settings(weapon, axes):
@@ -499,6 +651,7 @@ def update_projectile_settings(weapon, axes):
         settings = validated_projectile_settings(settings)
         raw = json.dumps(settings, sort_keys=True).encode('ascii')
         _atomic(_child(profile, 'projectile-inheritance.json'), raw)
+        _remember_good(profile, 'projectile-inheritance.json', raw, _json_good)
         return settings
     finally:
         _unlock_profile(handle)
@@ -521,12 +674,16 @@ def update_bootstrap(profile, control, mode, *, map_name='/Game/Maps/Active/Dryd
     path = _child(profile, 'Saved/Config/Windows/Engine.ini')
     path.parent.mkdir(parents=True, exist_ok=True)
     _plain(path.parent)
-    raw = _read(path, INI_LIMIT) if path.exists() else b''
-    try:
-        text, rows = _ini(raw)
-    except ProfileError:
-        _backup(path, control, raw)
-        raise
+    exists = path.exists()
+    raw = _read(path, INI_LIMIT) if exists else b''
+    damage = _managed_damage(raw) if exists else None
+    source = raw
+    if damage is not None:
+        # A crash can zero-fill this file, and it outlives a reinstall (#427). Restore the last good copy;
+        # without one, rebuild only the three keys the Starter owns.
+        source = _recover(path, control, raw, damage, _ini_good,
+                          'Engine.ini was rebuilt with the Starter settings only.') or b''
+    text, rows = _ini(source)
     newline = '\r\n' if '\r\n' in text else '\n'
     owned = {'gamedefaultmap', 'globaldefaultgamemode', 'localmapoptions'}
     inserted = False
@@ -548,13 +705,12 @@ def update_bootstrap(profile, control, mode, *, map_name='/Game/Maps/Active/Dryd
             output.append(newline)
         output.append('['+BOOTSTRAP_SECTION+']'+newline)
         output.extend(value+newline for value in values)
-    updated = _encode_ini(''.join(output), raw)
+    updated = _encode_ini(''.join(output), source)
     if updated != raw:
-        if path.exists():
-            _backup(path, control, raw)
-            if _read(path, INI_LIMIT) != raw:
-                raise ProfileError('Engine preferences changed during bootstrap merge; original retained.')
+        if path.exists() and _read(path, INI_LIMIT) != raw:
+            raise ProfileError('Engine preferences changed during bootstrap merge; original retained.')
         _atomic(path, updated)
+    _remember_good(control, path.name, updated, _ini_good)
 
 
 def retail_slate_override(profile):
@@ -573,7 +729,10 @@ def retail_slate_override(profile):
         if raw == updated:
             _atomic(path, original)
             return
-        # Keep settings written by the game while it was running.
+        # Keep settings written by the game while it was running. A file the game left unreadable is
+        # repaired by update_bootstrap at the next start.
+        if _damage(raw) is not None:
+            return
         current, _ = _ini(raw)
         start = current.rfind(override)
         if start != -1:
@@ -697,13 +856,19 @@ def _initialize_profile(root, workspaces):
             source = _child(chosen['profile'], f'{CONFIG_DIRECTORY}/{name}')
             if source.exists():
                 raw = _read(source, INI_LIMIT)
-                _ini(raw)
+                damage = _damage(raw)
+                if damage is not None:
+                    # The old session file stays where it is; a new profile must not fail on it forever.
+                    print(f'Player settings repair: {name} in the old profile was unreadable '
+                          f'({damage.rstrip(".")}), so it was not copied.', flush=True)
+                    continue
                 with (directory/name).open('xb') as stream:
-                    stream.write(raw)
+                    _write_durable(stream, raw)
                 migrated.append(name)
-        (temp/'community-migration.json').write_text(json.dumps({
-            'source_profile': str(chosen['profile']), 'receipt': str(chosen['receipt']), 'files': migrated,
-        }), encoding='utf-8')
+        with (temp/'community-migration.json').open('xb') as stream:
+            _write_durable(stream, json.dumps({
+                'source_profile': str(chosen['profile']), 'receipt': str(chosen['receipt']), 'files': migrated,
+            }).encode('utf-8'))
     if os.path.lexists(profile):
         raise ProfileError('A durable profile appeared during initialization; retained both paths.')
     os.rename(temp, profile)
@@ -763,6 +928,9 @@ def _merge_retail_ini(name, retail, current):
     retail_text, retail_sections = _sections(retail)
     input_file = name == 'Input.ini'
     owned = {item.casefold() for item in ((RETAIL_INPUT_SECTION,) if input_file else RETAIL_GAME_SECTIONS)}
+    if name in ('EnhancedInput.ini', 'Scalability.ini'):
+        # Dedicated game files, unlike the shared Input and GameUserSettings files.
+        owned = {section for section, _, _ in retail_sections if section}
     updates = {}
     for section, header, rows in retail_sections:
         if section in owned:
@@ -830,12 +998,43 @@ def _read_existing(path):
         return None
 
 
+def _import_request():
+    return _child(user_profile_root(), 'retail-import.next')
+
+
+def retail_import_queued():
+    return _read_existing(_import_request()) == b'import-v1'
+
+
+def queue_retail_import(enabled):
+    path = _import_request()
+    if enabled:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic(path, b'import-v1')
+    else:
+        path.unlink(missing_ok=True)
+
+
+def apply_queued_retail_import(*, workspaces=()):
+    """Claim once before startup. Never replay a failed import over later edits."""
+    if not retail_import_queued():
+        return
+    _require_closed_game()
+    try:
+        _import_request().unlink()
+    except FileNotFoundError:
+        return  # Another startup already claimed the request.
+    return import_retail_settings(workspaces=workspaces)
+
+
 def retail_import_prompt_pending(settings_dir):
     path = _child(settings_dir, RETAIL_PROMPT_FILE)
     try:
         value = json.loads(_read(path, 256))
     except FileNotFoundError:
         return True
+    except (ValueError, RecursionError):
+        return True  # An unreadable answer only asks again; the next answer replaces it.
     return value == {'retailImportPrompt': 'pending'}
 
 
@@ -850,7 +1049,7 @@ def remember_retail_import_prompt(settings_dir, state):
 def _profile_has_game_settings(profile):
     for name in MIGRATE_FILES:
         raw = _read_existing(_child(profile, f'{CONFIG_DIRECTORY}/{name}'))
-        if raw is not None and any(key is not None for _, _, key in _ini(raw)[1]):
+        if raw is not None and _damage(raw) is None and any(key is not None for _, _, key in _ini(raw)[1]):
             return True
     return False
 
@@ -862,13 +1061,20 @@ def community_has_saved_settings(root, workspaces=()):
     return migration_candidate(tuple(workspaces) + (root.parent/'sessions',)) is not None
 
 
-def _retail_sources(local_app_data):
+def _retail_sources(local_app_data, *, seed_names=None):
     sources = {}
-    for name in ('Input.ini', 'GameUserSettings.ini'):
-        path = _child(local_app_data, f'Topaz/{CONFIG_DIRECTORY}/{name}')
-        raw = _read_existing(path)
-        if raw is not None and _merge_retail_ini(name, raw, None) is not None:
-            sources[name] = (path, raw)
+    for name in ('Input.ini', 'GameUserSettings.ini', 'EnhancedInput.ini', 'Scalability.ini'):
+        if seed_names is not None and name not in seed_names:
+            continue
+        try:
+            path = _child(local_app_data, f'Topaz/{CONFIG_DIRECTORY}/{name}')
+            raw = _read_existing(path)
+            if raw is not None and _merge_retail_ini(name, raw, None) is not None:
+                sources[name] = (path, raw)
+        except (OSError, ProfileError):
+            if seed_names is None:
+                raise
+            print(f'Retail {name} unavailable. Keeping game defaults.', flush=True)
     return sources
 
 
@@ -887,16 +1093,33 @@ def windows_retail_import_offer(root, workspaces=()):
     return modified
 
 
-def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=None, first_launch=False):
-    """Copy the selected retail preferences while holding the native profile lock."""
+def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=None, first_launch=False,
+                           _session=None):
+    """Import under the profile lock. Startup may only seed missing or blank files after recovery."""
+    default_root = root is None
     root = Path(root) if root is not None else user_profile_root()
-    _require_closed_game()
+    seed_names = None
+    if _session is not None:
+        if _session.handle is None or _session.root != root or first_launch:
+            raise ProfileError('Automatic import requires the active profile lock.')
+        seed_names = {name for name in MIGRATE_FILES
+                      if _read_existing(_child(_session.profile, f'{CONFIG_DIRECTORY}/{name}'))
+                      in (None, *_GAME_DEFAULTS)}
+        if not seed_names:
+            return ()
+    else:
+        _require_closed_game()
+    if retail_local_app_data is None and (default_root or (_session and _session.default_root)):
+        retail_local_app_data = os.environ.get('T3_RETAIL_LOCAL_APP_DATA') or None
     local_app_data = Path(retail_local_app_data) if retail_local_app_data is not None else root.parents[1]
-    sources = _retail_sources(local_app_data)
+    sources = _retail_sources(local_app_data, seed_names=seed_names)
     if not sources:
+        if _session is not None:
+            return ()  # Unreal writes its own defaults on exit.
         raise ProfileError('No saved retail settings found. Open TRIBES 3 from Steam and save your settings first.')
-
-    handle = _acquire_profile_lock(root)
+    if _session is not None:
+        _require_closed_game()
+    handle = None if _session is not None else _acquire_profile_lock(root)
     try:
         if first_launch and community_has_saved_settings(root, workspaces):
             raise ProfileError('Your community settings are already in use. Import manually from Settings if you want to replace them.')
@@ -907,7 +1130,11 @@ def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=No
         for name, (source, retail) in sources.items():
             path = _child(profile, f'{CONFIG_DIRECTORY}/{name}')
             current = _read_existing(path)
-            updated = _merge_retail_ini(name, retail, current)
+            if _session is not None and current not in (None, *_GAME_DEFAULTS):
+                continue
+            # A damaged community file is backed up below and replaced by the retail settings.
+            base = None if current in _GAME_DEFAULTS or (current is not None and _damage(current)) else current
+            updated = _merge_retail_ini(name, retail, base)
             if updated != current:
                 changes.append((path, current, updated))
         if not changes:
@@ -940,7 +1167,8 @@ def import_retail_settings(*, root=None, workspaces=(), retail_local_app_data=No
             raise
         return tuple(path.name for path, _, _ in changes)
     finally:
-        _unlock_profile(handle)
+        if handle is not None:
+            _unlock_profile(handle)
 
 
 class ProfileSession:
@@ -952,6 +1180,7 @@ class ProfileSession:
         if not _valid_bootstrap_map(bootstrap_map):
             raise ProfileError('Invalid community bootstrap map.')
         self.bootstrap_map = bootstrap_map
+        self.default_root = root is None
         self.root = (Path(root) if root is not None else user_profile_root()).resolve()
         for boundary in tuple(workspaces) + tuple(p for p in (source_game, package_root) if p is not None):
             original = Path(boundary).resolve()
@@ -976,13 +1205,35 @@ class ProfileSession:
 
     def _prepare(self):
         _initialize_profile(self.root, self.workspaces)
-        settings = _child(self.profile, 'Saved/Config/Windows/GameUserSettings.ini')
-        if settings.exists():
-            raw = _read(settings, INI_LIMIT)
-            try: _ini(raw)
-            except ProfileError:
-                _backup(settings, self.root, raw); raise
-            self.fullscreen_default = False
+        for name in MIGRATE_FILES:
+            path = _child(self.profile, f'{CONFIG_DIRECTORY}/{name}')
+            if not path.exists():
+                continue
+            raw = _read(path, INI_LIMIT)
+            damage = _game_ini_damage(raw)
+            if damage is None:
+                _remember_good(self.root, name, raw, _game_ini_good)
+            else:
+                # The game owns these files. Restore the player's last good copy (graphics, keybinds); with
+                # none, remove the file and the game writes its defaults again (#427).
+                restored = _recover(path, self.root, raw, damage, _game_ini_good,
+                                    'The game writes its defaults for this file.')
+                if _read(path, INI_LIMIT) != raw:
+                    raise ProfileError('Game settings changed during repair; original retained.')
+                if restored is not None:
+                    _atomic(path, restored)
+                    raw = restored
+                else:
+                    path.unlink()
+                    _sync_directory(path.parent)
+                    continue
+            if name == 'GameUserSettings.ini':
+                self.fullscreen_default = raw in _GAME_DEFAULTS
+        for name in import_retail_settings(root=self.root, workspaces=self.workspaces, _session=self):
+            raw = _read(_child(self.profile, f'{CONFIG_DIRECTORY}/{name}'), INI_LIMIT)
+            _remember_good(self.root, name, raw, _game_ini_good)
+            if name == 'GameUserSettings.ini':
+                self.fullscreen_default = False
         update_bootstrap(self.profile, self.root, self.mode, map_name=self.bootstrap_map)
 
     def directory(self, run):

@@ -23,6 +23,7 @@ ARCHIVE = {'stable': 'Phoenix-Rising-Starter-Linux.run', 'test': 'Phoenix-Rising
 ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 LINUX_MODULES = ('linux_launcher.py', 'linux_bootstrap.pyw', 'ubuntu_startup.py',
                  'ubuntu_starter.py', 'ubuntu_join_worker.py', 'ubuntu_menu.py', 'linux_release.py',
+                 'player_key_backup.py',
                  'desktop_launcher.py', 'release_channel.py', 'release_installs.py', 'starter_tls.py',
                  'store_address.py')
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -178,7 +179,9 @@ def source_package(windows, expected_source):
             if (not member.parts or member.is_absolute() or '..' in member.parts or member.as_posix() != name
                     or any(character in name for character in (chr(92), ':', chr(0)))
                     or name.casefold() in seen or name.startswith(('content/', '.starter-update/'))
-                    or member.name.lower() in {'group-invitation.json', 'server-access.json', 'connection.json'}):
+                    or member.name.lower() in {'group-invitation.json', 'server-access.json', 'connection.json',
+                                               'player-identity.json', 'phoenix-rising-player-key.json',
+                                               'manage-player-key.next'}):
                 raise ValueError(f'Unexpected member in Windows Starter: {name}')
             data = base.read(prefix + name)
             if (len(data), sha(data)) != (row['bytes'], row['sha256']):

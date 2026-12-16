@@ -12,17 +12,38 @@ from tempfile import TemporaryDirectory
 VOICE_FILE = 'proximity-voice.json'
 IMPORT_FILE = 'retail-settings-import.json'
 IMPORT_RESULT = 'retail-settings-result.json'
-IMPORT_INIS = ('Input.ini', 'GameUserSettings.ini')
-IMPORT_LIMIT = 3 * 1024 * 1024
+IMPORT_INIS = ('Input.ini', 'GameUserSettings.ini', 'EnhancedInput.ini', 'Scalability.ini')
+IMPORT_LIMIT = 6 * 1024 * 1024
 
 
-def voice_preferences(path):
+def voice_preferences(path, previous=None):
     from direct_network import read_json
     try:
         value = read_json(path, 1024)
+    except FileNotFoundError:
+        return {} if previous is None else previous
     except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+        value = None
+    if isinstance(value, dict):
+        if type(value.get('enabled')) is bool:
+            return value
+        if 'enabled' not in value and type(value.get('key')) is int:
+            # A legacy key-only update must not override a live mute.
+            return value if previous is None else dict(value, enabled=previous['enabled'])
+    return {'enabled': False} if previous is None else previous
+
+
+def steam_retail_local_data(prefix):
+    """Only select a unique retail user from the original Steam prefix."""
+    if not prefix or not Path(prefix).is_absolute():
+        return None
+    users = Path(prefix)/'pfx/drive_c/users'
+    try:
+        candidates = [config for config in users.glob('*/AppData/Local/Topaz/Saved/Config/Windows')
+                      if any((config/name).is_file() for name in IMPORT_INIS)]
+    except OSError:
+        return None
+    return candidates[0].parents[3] if len(candidates) == 1 else None
 
 
 def apply_retail_import(state, directory):
@@ -85,17 +106,17 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         return serve_menu(directory, package, game_dir, workspace, request)
     from direct_client import DirectClient, DirectGame
     from map_sync import MapSync
-    from player_profile import DEFAULT_FLAG_MARKER_SIZE
+    from player_profile import DEFAULT_FLAG_MARKER_PERCENT
 
     if role not in ('player', 'public', 'spectator', 'ranked'):
         raise ValueError('Invalid Clan Wars handoff role.')
-    flag_marker_size = request.get('flag_marker_size', DEFAULT_FLAG_MARKER_SIZE)
-    if type(flag_marker_size) is not int or not 1 <= flag_marker_size <= 4:
+    flag_marker_percent = request.get('flag_marker_percent', DEFAULT_FLAG_MARKER_PERCENT)
+    if type(flag_marker_percent) is not int or not 25 <= flag_marker_percent <= 100:
         raise ValueError('Invalid flag marker size in Clan Wars handoff.')
     public = role == 'public'
     team = request.get('team', 'auto') if public else 'auto'
     if team not in ('auto', 'blue', 'red'):
-        raise ValueError('Invalid Public CTF team choice.')
+        raise ValueError('Invalid public lobby team choice.')
     session = request.get('direct_session')
     client_type = DirectClient
     if session is not None:
@@ -139,13 +160,13 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
             if not getattr(lobby, 'proximity_supported', False):
                 return
             from direct_client import DEFAULT_PTT_KEY, PTT_KEY_NAMES
-            preferences = voice_preferences(voice_path)
+            preferences = voice_preferences(voice_path, previous_voice)
             key = preferences.get('key', DEFAULT_PTT_KEY)
-            choice = (key if type(key) is int and key in PTT_KEY_NAMES else DEFAULT_PTT_KEY,
-                      preferences.get('enabled') is not False)
+            choice = {'key': key if type(key) is int and key in PTT_KEY_NAMES else DEFAULT_PTT_KEY,
+                      'enabled': preferences.get('enabled') is not False}
             if choice != previous_voice:
-                lobby.bind_proximity_key(choice[0])
-                lobby.set_proximity_voice(choice[1])
+                lobby.bind_proximity_key(choice['key'])
+                lobby.set_proximity_voice(choice['enabled'])
                 previous_voice = choice
 
         refresh_voice()
@@ -161,7 +182,7 @@ def serve(directory: Path, package: Path, game_dir: Path, workspace: Path, conte
         # StableGame binds the desktop Job receipt to this workspace path.
         game = DirectGame(lobby, package, game_dir, workspace,
                           workspace/'direct-desktop-control', map_sync=sync,
-                          flag_marker_size=flag_marker_size, weapon_state=state)
+                          flag_marker_percent=flag_marker_percent, weapon_state=state)
         failure = []
         def join():
             try:

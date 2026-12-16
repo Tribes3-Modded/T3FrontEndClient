@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-09
+- Updated: 2026-12-16
 - Target: not set
 - Repos: client, backend
 
@@ -18,9 +18,13 @@ The client radar and minimap show what the host's sensors and power state allow.
 
 - [ ] #34 Minimap flag icons at home, while carried, and after a drop
 - [ ] #52 Duplicate minimap flags and stale player chevron colors during a match
+- [ ] #510 Minimap opens zoomed in 1.5x on Map Tool maps (zoom factor not frame-relative)
 - [ ] #63 Team radar goes offline on the client while a backup sensor still works
 - [ ] #205 Give enemy pings aim tolerance while respecting cover
 - [ ] #307 Use the custom frame on the in-game radar
+- [ ] #524 Minimap hides the flag while it is carried
+- [ ] #556 HUD minimap follows the player on Map Tool maps (clamped to the play area)
+- [ ] #560 HUD minimap follow is smooth (per-frame loop instead of the 1 s tick)
 
 ## Progress log
 
@@ -41,3 +45,9 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-08: Refs Tribes3-Modded/Tribes3MapTool#57. Recover the stock turret minimap icons for author-named converted maps using verified equipment counts and the existing native team, world, projection and duplicate checks.
 - 2026-12-09: Refs #46 and backend #288. Apply host minimap visibility during private game launch for players and spectators while preserving authored visibility. Native rendering remains pending.
 - 2026-12-09: Refs #46 and backend #288. Verify zero sensors in older map layouts before hiding the minimap. Keep the per-match flag separate from authored settings and turret recovery. Native rendering remains pending.
+- 2026-12-14: Refs #510. Interpret map zoom as frame multipliers and preserve explicit defaults when limits are omitted. 67 focused tests and 22 shared contracts passed. Beggars Run in-game check pending.
+- 2026-12-14: #510: added a test that retail minimaps keep their native zoom and map scale untouched by map.json zoom (DMW: retail size is right). dev/aoakeley PR into test; radar tests pass.
+- 2026-12-14: Refs #524, #416. The minimap keeps a carried flag's icon on its carrier (d10ab58's approach, dropped by 13ae302 on Dec 4) next to retail's carrier badge; your own arrow is one switch, on (DMW, Dec 14). Unit tests only; not yet seen in game.
+- 2026-12-14: Refs #531 and #532. Recover authored minimap framing and native or PNG backgrounds after reset without overriding pan or zoom.
+- 2026-12-16: #556: HUD minimap follows the local pawn on Map Tool maps, clamped to the play area; full-screen map unchanged (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.
+- 2026-12-16: #560: HUD minimap follow moved to a per-frame loop (was the 1 s client tick, visible jumps); falls back to the 1 s follow on error (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.

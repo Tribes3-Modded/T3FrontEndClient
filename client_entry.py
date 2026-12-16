@@ -222,15 +222,25 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                                       for asset, weight in zip(options, weights) if weight > 0]}
     if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
         apply_t2_exit_start_times(bindings, files)
-        # The first T2-ENV release lists these loops in its wave inventory without canonical bindings.
+        # The first T2-ENV release lists these sounds in its wave inventory without canonical bindings.
         waves = document.get('waves')
         if isinstance(waves, list):
-            for event, source in (('armor.jet.underwater', 'thrust_uw'), ('armor.underwater.bubbles', 'bubbletrail2')):
+            sounds = [('armor.jet.underwater', 'thrust_uw', True),
+                      ('armor.underwater.bubbles', 'bubbletrail2', True),
+                      ('armor.underwater.breath', 'breath_uw', True),
+                      ('armor.underwater.breath.female', 'breath_fem_uw', True),
+                      ('armor.underwater.breath.bioderm', 'breath_bio_uw', True)]
+            for weight, prefix in (('light', 'light'), ('medium', 'med'), ('heavy', 'heavy')):
+                for depth in ('water', 'uw', 'wade') if weight == 'light' else ('water', 'uw'):
+                    for foot in ('LF', 'RF'):
+                        sounds.append((f'armor.footstep.{weight}.{depth}.{foot.lower()}',
+                                       f'{prefix}_{foot}_{depth}', False))
+            for event, source, looping in sounds:
                 asset = f'/Game/Community/SoundPacks/T2/ENV/Armor/SW_{source}'
                 if event not in bindings and any(
                     isinstance(wave, dict) and wave.get('object_path') == f'audio/fx/armor/{source}.wav'
                     and wave.get('asset') == asset and isinstance(wave.get('properties'), dict)
-                    and wave['properties'].get('looping') is True
+                    and wave['properties'].get('looping') is looping
                     for wave in waves
                 ):
                     bindings[event] = {'asset': pack_asset_path(asset)}
@@ -256,8 +266,8 @@ def placed_sounds(rows):
         outer, inner = 3000, 0
         node = row.get('ambient')
         event = row.get('event')
-        if isinstance(node, dict) and isinstance(node.get('properties'), dict):
-            settings = node['properties']
+        if isinstance(node, dict) and isinstance(node.get('properties', {}), dict):
+            settings = node.get('properties', {})
             outer, inner = settings.get('RadiusMax_cm', outer), settings.get('RadiusMin_cm', inner)
             slots = node.get('slots', [])
             if not isinstance(slots, list) or len(slots) > 32:
@@ -268,8 +278,14 @@ def placed_sounds(rows):
                     continue
                 asset = pack_asset_path(slot.get('asset'))
                 weight = slot.get('weight', 1)
-                if asset and type(weight) in (int, float) and 0 < weight <= 1e6:
-                    choices.append({'asset': asset, 'weight': weight})
+                if not asset or type(weight) not in (int, float) or not 0 < weight <= 1e6:
+                    continue
+                # Map Tool SoundSlots carry per-wave scales, independent of distance gain.
+                controls = pack_controls({'volume': slot.get('volume_scale', 1),
+                                          'pitch': slot.get('pitch_scale', 1)})
+                if controls:
+                    choices.append({'asset': asset, 'weight': weight,
+                                    'volume': controls['volume'], 'pitch': controls['pitch']})
             if choices:
                 binding['choices'] = choices
         elif isinstance(event, str) and SOURCE_SOUND_EVENT.fullmatch(event):
@@ -716,7 +732,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
-    parser.add_argument('--flag-marker-size', type=int, choices=range(1, 5), help=argparse.SUPPRESS)
+    parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
@@ -724,6 +740,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
+    parser.add_argument('--boundary-wall', choices=('block', 'ignore'))
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--minimap-visibility', choices=('hidden', 'hidden_if_sensorless'), help=argparse.SUPPRESS)
     parser.add_argument('--match-id')
@@ -771,7 +788,7 @@ def main(argv=None, *, retail_join=None):
     if args.no_weather and (args.public_session or not args.expected_map):
         raise ValueError('The weather override requires a verified private match map.')
     if args.public_session and (args.spectate or args.prepare_only or args.check or not args.expected_map):
-        raise ValueError('Public CTF requires an admitted match and its verified map.')
+        raise ValueError('The public lobby requires an admitted match and its verified map.')
     if args.spectate:
         if (args.prepare_only or args.check or args.expected_map is None or args.expected_content_hash is None
                 or not re.fullmatch('[0-9a-f]{32}', args.match_id or '')
@@ -958,7 +975,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         raise RuntimeError('Start Steam and sign in first.')
     from local_http_proxy import loopback_http_failure_preflight
     loopback_http_failure_preflight()
-    from player_profile import ProfileSession, load_flag_marker_size
+    from player_profile import ProfileSession, load_flag_marker_percent
     from client_bootstrap import apply as bootstrap_runtime, map_name as bootstrap_map
     from community_maps import BY_ID, custom_definitions
     definitions = {**BY_ID, **custom_definitions(package.get('map_definitions', {})),
@@ -1020,8 +1037,20 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             template = template.replace('local matchServerLabel=nil\n', f'local matchServerLabel={label_literal}\n', 1)
         if args.show_flag_indicators:
             default_size = 'local markerScale=1.0\n'
-            size = (args.flag_marker_size or load_flag_marker_size()) / 4
+            size = (args.flag_marker_percent or load_flag_marker_percent()) / 100
             template = template.replace(default_size, f'local markerScale={size}\n', 1)
+            if not args.flag_marker_percent:
+                # Follow the saved size during the match too (#491). A size passed on the
+                # command line (the Linux join worker) stays fixed for the match.
+                from player_profile import flag_marker_size_path
+                size_file = 'local markerSizeFile=nil\n'
+                assert template.count(size_file) == 1, 'flag marker size file switch missing'
+                live = json.dumps(flag_marker_size_path().as_posix(), ensure_ascii=False)
+                template = template.replace(size_file, f'local markerSizeFile={live}\n', 1)
+        if args.boundary_wall is not None:
+            marker = 'local blockPerimeter=nil'
+            assert template.count(marker) == 1, 'boundary wall switch missing'
+            template = template.replace(marker, 'local blockPerimeter=' + ('true' if args.boundary_wall == 'block' else 'false'))
         if args.no_boundary_warning:
             # The lobby turned boundary warnings off for this match (#96).
             switch_on = 'local missionBoundaryWarnings=true' + chr(10)

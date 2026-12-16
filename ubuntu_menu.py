@@ -17,6 +17,8 @@ import threading
 import time
 import traceback
 
+from release_installs import SKIP_RELEASE_ENV, with_status_window
+
 ROLE = 'menu'
 SWITCH_FILE = 'release-switch.json'
 CANCEL_FILE = 'cancel'
@@ -121,8 +123,12 @@ def menu_request(environ=None, *, opened=None):
 
     environ = os.environ if environ is None else environ
     server = environ.get(RECONNECT_SERVER_ENV)
-    return {'role': ROLE, 'reconnect_server': server if server and SERVER_ID.fullmatch(server) else None,
-            'opened_at': opened}
+    request = {'role': ROLE, 'reconnect_server': server if server and SERVER_ID.fullmatch(server) else None,
+               'opened_at': opened}
+    # Steam does not inherit the native Starter's environment.
+    if environ.pop(SKIP_RELEASE_ENV, None) == '1':
+        request['release_checked'] = True
+    return request
 
 
 def handoff_times(asked, handed, ready):
@@ -156,6 +162,8 @@ def share_identity(native, shared):
     descriptor = os.open(pending, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
     with os.fdopen(descriptor, 'wb') as stream:
         stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())  # The player's key: never publish an empty copy after a crash (#427).
     os.replace(pending, target)
 
 
@@ -181,7 +189,7 @@ def read_switch(directory):
         value = json.loads(path.read_bytes())
     except (OSError, ValueError):
         return None
-    if not isinstance(value, dict) or set(value) - {'release', 'channel', 'reconnect_server'}:
+    if not isinstance(value, dict) or set(value) - {'release', 'channel', 'reconnect_server', 'before_game'}:
         return None
     release, channel, server = value.get('release'), value.get('channel'), value.get('reconnect_server')
     if (release is None) == (channel is None):
@@ -192,7 +200,12 @@ def read_switch(directory):
         return None
     if not (isinstance(server, str) and SERVER_ID.fullmatch(server)):
         server = None
-    return {'release': release, 'channel': channel, 'reconnect_server': server}
+    result = {'release': release, 'channel': channel, 'reconnect_server': server}
+    if 'before_game' in value:
+        if value['before_game'] is not True or not release or release == STABLE:
+            return None
+        result['before_game'] = True
+    return result
 
 
 def cancel_request(directory):
@@ -264,88 +277,52 @@ def apply_switch(root, switch, report, *, releases=None, environ=None):
     return folder
 
 
-def with_status_window(work, *, title='Phoenix Rising', classic_button=True, tick=.2):
-    """Run ``work(report, cancelled)`` on a thread behind a small window that shows its latest line.
-
-    ``report(None)`` hides the window: the game is on screen. Closing the window or its button asks the
-    work to stop. Without a display the lines go to the console."""
-    state = {'line': '', 'done': False}
-    stop = threading.Event()
-
-    def run():
-        try:
-            state['result'] = work(lambda line: state.__setitem__('line', line), stop.is_set)
-        except Exception as error:  # noqa: BLE001 - reported by the caller's thread
-            state['error'] = error
-        finally:
-            state['done'] = True
-
-    worker = threading.Thread(target=run, name='Phoenix menu wait')
-    try:
-        import tkinter as tk
-        window = tk.Tk()
-    except Exception:  # noqa: BLE001 - no Tk or no display: the console still says what is happening
-        window = None
-    worker.start()
-    if window is None:
-        printed = ''
-        while not state['done']:
-            if state['line'] and state['line'] != printed:
-                printed = state['line']
-                print(printed, flush=True)
-            time.sleep(tick)
-    else:
-        window.title(title)
-        window.configure(bg='#0d1927', padx=22, pady=18)
-        window.resizable(False, False)
-        label = tk.Label(window, text='', bg='#0d1927', fg='#eff7ff', wraplength=440, justify='left',
-                         anchor='w', width=58)
-        label.pack(fill='x')
-        if classic_button:
-            tk.Button(window, text='Open the classic launcher instead', command=stop.set).pack(
-                anchor='w', pady=(14, 0))
-        window.protocol('WM_DELETE_WINDOW', stop.set)
-        visible = True
-
-        def refresh():
-            nonlocal visible
-            if state['done']:
-                window.destroy()
-                return
-            line = state['line']
-            if line is None and visible:
-                window.withdraw()
-                visible = False
-            elif line is not None:
-                label.configure(text=line)
-                if not visible:
-                    window.deiconify()
-                    visible = True
-            window.after(int(tick * 1000), refresh)
-
-        refresh()
-        window.mainloop()
-    worker.join()
-    if 'error' in state:
-        raise state['error']
-    return state['result']
-
-
-def run_native(root, directory, *, present=with_status_window, releases=None):
-    """Native end, after Steam was asked: wait for the menu, then carry out a release switch it asked for.
+def run_native(root, directory, *, present=with_status_window, releases=None, wait_for_exit=None, start_steam=None):
+    """Native end: wait for the menu, then carry out a release switch it asked for.
 
     Returns ('closed', None) when the Starter should exit (and restart if a release was selected), or
     ('classic', reason or None) for the classic launcher."""
-    outcome, detail = present(lambda report, cancelled: follow(directory, report, cancelled))
-    if outcome != 'closed' or detail is None:
-        return outcome, detail
-    name = detail['channel'] or detail['release']
-    try:
-        present(lambda report, _cancelled: apply_switch(root, detail, report, releases=releases),
-                classic_button=False)
-    except Exception as error:  # noqa: BLE001 - a failed download leaves the running release usable
-        return 'classic', f'Could not switch to {name}. {error}'
-    return 'closed', None
+    def work(report, cancelled):
+        # One window from the menu wait to the restart (#462): the question and the download show here too.
+        if start_steam is not None:
+            if cancelled():
+                cancel_request(directory)
+                return 'classic', None
+            try:
+                start_steam()
+            except (OSError, ValueError) as exc:
+                return 'classic', f'The in-game menu could not be requested from Steam: {exc}'
+        outcome, detail = follow(directory, report, cancelled)
+        if outcome != 'closed' or detail is None:
+            return outcome, detail
+        name = detail['channel'] or detail['release']
+        early = detail.get('before_game')
+        if early:
+            from code_sets import running_release
+            from release_channel import current, release_channel_of
+            if current(root) != release_channel_of(name):
+                return 'classic', 'The requested update is on another channel.'
+            ask = getattr(report, 'ask', None)
+            running = running_release(root) or {}
+            question = (f'The server uses {name}. You have {running.get("client") or "an older release"}. '
+                        'Update before TRIBES 3 starts?')
+            if ask is not None and ask(question, ('Update now', 'Not now')) not in (None, 0):
+                return 'retry', None  # declined: the current release starts once, with no other window
+            if wait_for_exit is not None:
+                try:
+                    wait_for_exit()
+                except (OSError, ValueError) as error:
+                    return 'classic', str(error)
+            os.environ[SKIP_RELEASE_ENV] = '1'
+        try:
+            apply_switch(root, detail, report, releases=releases)
+        except Exception as error:  # noqa: BLE001 - a failed download leaves the running release usable
+            return ('retry' if early else 'classic'), f'Could not switch to {name}. {error}'
+        return 'closed', None
+
+    if start_steam is not None:
+        return present(work, initial='Starting Phoenix Rising… ' + WAITING)
+    return present(work)
 
 
 # --- Proton end (Windows Python inside Steam Proton) --------------------------------------------------------
@@ -464,13 +441,31 @@ def serve_menu(directory, package, game_dir, workspace, request, *, open_menu=No
     try:
         if open_menu is None:
             from phoenix_unreal_start import close_starter_after_menu as open_menu
-        opened = open_menu(Path(package), host=menu.host)
+        if request.get('release_checked') is True:
+            os.environ[SKIP_RELEASE_ENV] = '1'
+        from phoenix_retail_start import NATIVE_ASKS_ENV, set_teller
+        os.environ[NATIVE_ASKS_ENV] = '1'  # the native Starter asks in its own window, not a Proton box
+        # Each start step shows in the native Starter's window, as on Windows (#493).
+        set_teller(lambda words, _done, _total: menu.report('starting', progress=words))
+
+        def prelaunch_switch(update):
+            if not (directory / CANCEL_FILE).exists():
+                menu.restart({'release': update.tag, 'before_game': True}, reconnect_server=update.server)
+
+        opened = open_menu(Path(package), host=menu.host, prelaunch_switch=prelaunch_switch)
     except Exception as error:  # noqa: BLE001 - every failure becomes the classic launcher's reason
         traceback.print_exc()
         menu.report('failed', error=menu.reason or str(error))
         return 1
     finally:
+        os.environ.pop(SKIP_RELEASE_ENV, None)
+        os.environ.pop('PHOENIX_RELEASE_ASKED_NATIVE', None)
         startup_paths.installation_options = original
+        try:
+            from phoenix_retail_start import set_teller
+            set_teller(None)
+        except Exception:  # noqa: BLE001
+            pass
     if not opened:
         menu.report('failed', error=NOT_A_MENU_RELEASE)
         return 1

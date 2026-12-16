@@ -47,7 +47,7 @@ OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
 
-DEFAULT_LOBBY_RULES = {'flagIndicators': False, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
+DEFAULT_LOBBY_RULES = {'flagIndicators': True, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
 MAX_SCORE_LIMIT = 50
 MAX_MATCH_MINUTES = 60
 DEFAULT_MATCH_LIMITS = {'scoreLimit': None, 'matchMinutes': None}
@@ -175,8 +175,17 @@ def projectile_runtime_lua(runtime, *, directory=None, file=None):
 MAX_RULE_PRESET_BYTES = 8192
 
 
+# Optional room.kickEnabled. POST /api/kick takes code, playerId and current matchId (null in setup).
+LOBBY_REMOVED = 'You were removed from the lobby by the lobby owner.'
+
+
+# Optional private room match.connectGrace. Player keys are lobby IDs only.
+CONNECT_GRACE_LIMITS = (60, 90, 120, 180, 300)
+CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'inGame': 'In game'}
+
+
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
@@ -192,6 +201,11 @@ def validated_match_rule_preset(value):
         result['weather'] = weather
     if 'boundary' in value:
         result['boundary'] = None if value['boundary'] is None else validated_boundary(value['boundary'])
+    if 'teamBalanceLimit' in value:
+        limit = value['teamBalanceLimit']
+        if type(limit) is not int or not 1 <= limit <= 12:
+            raise ValueError('Choose a team balance limit from 1 to 12 players.')
+        result['teamBalanceLimit'] = limit
     if 'waitForAllPlayers' in value:
         if type(value['waitForAllPlayers']) is not bool:
             raise ValueError('Use a checkbox to set whether to wait for all players.')
@@ -330,7 +344,7 @@ class CommunityClient:
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
                 WEATHER_HEADER: '1'}
 
-    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None):
+    def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None, on_sent=None):
         headers = self.request_headers()
         method, body = 'GET', None
         if data is not None:
@@ -353,6 +367,8 @@ class CommunityClient:
                                      timeout=timeout, source_address=source)
         try:
             conn.request(method, '/api/' + path, body=body, headers=headers)
+            if on_sent is not None:
+                on_sent()
             response = conn.getresponse()
             raw = response.read(65537)
             if len(raw) > 65536 or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
@@ -430,11 +446,12 @@ class CommunityClient:
     def accept_lobby_creation(self, response):
         return self._remember(response)
 
-    def request_match_start(self, request_id, seat):
+    def request_match_start(self, request_id, seat, *, on_sent=None):
         code, token, player_id = seat
         if not code or not token or not player_id:
             raise CommunityError('No valid lobby action is available.')
-        result = self._request('start', {'code': code, 'startRequestId': request_id}, lobby_token=token)
+        result = self._request('start', {'code': code, 'startRequestId': request_id}, lobby_token=token,
+                               on_sent=on_sent)
         return self._action_room(result, code, player_id)
 
     def cancel_lobby_start(self, request_id, seat=None):
@@ -513,7 +530,7 @@ class CommunityClient:
 
     def action(self, operation, **data):
         with self.lock:
-            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules'):
+            if self.code is None or operation not in ('state', 'team', 'map', 'mode', 'start', 'stop', 'restart', 'reset', 'leave','spectators','rules','connect-grace','kick'):
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
@@ -618,6 +635,10 @@ class CommunityClient:
             if match['minimapVisibility'] not in ('hidden', 'hidden_if_sensorless'):
                 raise CommunityError('Invalid match minimap policy.')
             target['minimapVisibility'] = match['minimapVisibility']
+        if 'boundaryWall' in match:
+            if type(match['boundaryWall']) is not bool:
+                raise CommunityError('Invalid boundary wall policy.')
+            target['boundaryWall'] = match['boundaryWall']
         if match.get('boundary') is not None:
             try:
                 target['boundary'] = validated_boundary(match['boundary'])
@@ -667,6 +688,9 @@ class CommunityClient:
                             or sum(counts.values()) != item['playerCount']):
                         raise CommunityError('Invalid player admission details.')
                 seen.add(item['id']);result.append(dict(item))
+            blocks = value.get('matchTeamBlocks', {})
+            if not isinstance(blocks, dict) or not blocks.keys() <= seen:
+                raise CommunityError('Invalid live team choices.')
             if not rosters.keys() <= seen:
                 raise CommunityError('Invalid live match rosters.')
             if not limits.keys() <= seen:
@@ -674,6 +698,13 @@ class CommunityClient:
             if not modes.keys() <= seen:
                 raise CommunityError('Invalid live match modes.')
             for item in result:
+                if item['id'] in blocks:
+                    reasons = blocks[item['id']]
+                    if (not isinstance(reasons, dict) or not reasons.keys() <= {'auto', 'blue', 'red'}
+                            or any(not isinstance(reason, str) or not 1 <= len(reason) <= 160
+                                   or not reason.isprintable() for reason in reasons.values())):
+                        raise CommunityError('Invalid live team choices.')
+                    item['teamBlocks'] = dict(reasons)
                 if item['id'] in modes:
                     item['matchMode'] = modes[item['id']]
                 roster = rosters.get(item['id'])

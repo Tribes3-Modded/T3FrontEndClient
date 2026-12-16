@@ -62,8 +62,21 @@ def _check_stamps(root,records):
 def _write(path,record):
  raw=(json.dumps(record,indent=2)+'\n').encode('utf-8')
  if len(raw)>MAX_DESCRIPTOR_BYTES:raise ValueError('Prepared descriptor exceeded its bound.')
- with path.open('xb')as output:output.write(raw)
+ # Callers rename this file into place: flush and fsync first so a crash never leaves zeros (#427).
+ with path.open('xb')as output:output.write(raw);output.flush();os.fsync(output.fileno())
  return hashlib.sha256(raw).hexdigest()
+
+def _prior_bulk(path, emit):
+    """Only the reuse hint is disposable. Never repair a job or ownership receipt here."""
+    try:
+        record = _read_json(path)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        record = None
+    if isinstance(record, dict) and isinstance(record.get('bulk'), dict):
+        return record['bulk']
+    emit(f'Invalid {path.name}. Rechecking the kept game files and rebuilding the cache.')
+    return {}
+
 
 def _copy_private(source,destination):
  """Copy mutable runtime bytes exclusively into a fresh private file."""
@@ -615,18 +628,22 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   if additive:
    existing={}
    if os.path.lexists(stable.ready):
-    prior=_read_json(stable.ready).get('bulk',{})
+    prior=_prior_bulk(stable.ready,emit)
     # No earlier descriptor stays valid. The record of unchanged game files does: nothing here rewrites one.
     _replace_file(stable.ready,lambda temp:_write(temp,{'bulk':prior}))
   else:
    stable.check_idle()
    existing=_game_files(game)
    if os.path.lexists(stable.ready):
-    prior=_read_json(stable.ready).get('bulk',{})
+    prior=_prior_bulk(stable.ready,emit)
     stable.ready.unlink()  # Any partial update invalidates every previous descriptor.
+  previous=None
   if os.path.lexists(run):
-   shutil.rmtree(staged_session(workspace,run,package=root))
+   previous=_previous_events(staged_session(workspace,run,package=root))
+   shutil.rmtree(run)
   run.mkdir()
+  if previous is not None:
+   (run/PREVIOUS_EVENTS).write_bytes(previous)
  else:
   run=workspace/('client-'+uuid.uuid4().hex[:12]);run.mkdir()
   game=run/'game'
@@ -785,6 +802,22 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  result={'path':str(path),'sha256':sha}
  emit('CLIENT_PREPARED|'+json.dumps(result,separators=(',',':')))
  return result
+
+
+# Each match recreates the kept client's session folder, which held the last match's events (#538).
+PREVIOUS_EVENTS='events-prev.txt'
+PREVIOUS_EVENTS_LIMIT=1048576
+
+
+def _previous_events(run):
+    """The finished match's client events, kept across the next preparation: the last 1 MiB of a regular file."""
+    path=run/'events.txt'
+    if path.is_symlink() or path.is_junction() or not path.is_file():
+        return None
+    with path.open('rb') as stream:
+        size=os.fstat(stream.fileno()).st_size
+        stream.seek(max(0,size-PREVIOUS_EVENTS_LIMIT))
+        return stream.read(PREVIOUS_EVENTS_LIMIT)
 
 
 def _staged_session_path(workspace, path, package):

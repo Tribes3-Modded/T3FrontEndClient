@@ -181,6 +181,19 @@ class StarterUpdateTest(unittest.TestCase):
                                for target in node.targets))
         self.assertEqual(ast.literal_eval(assignment.value), weather)
 
+    def test_bad_index_cannot_repair_or_overwrite_saved_state(self):
+        path = self.state / 'rejected.json'
+        path.write_bytes(b'{')
+        original = self.inventory.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'update index'):
+            self.stage({'lua/client.lua': b'-- new'}, signed=b'')
+        self.assertEqual(path.read_bytes(), b'{')
+        self.assertEqual(self.inventory.read_bytes(), original)
+        with patch('builtins.print') as log:
+            self.assertTrue(self.stage({'lua/client.lua': b'-- new'}))
+        self.assertIn('rejected.json', str(log.call_args))
+        self.assertEqual(json.loads(path.read_bytes()), 0)
+
     def test_only_changed_files_download_and_inventory_remains_consistent(self):
         new = b'-- fixed Lua\n'
         self.assertTrue(self.stage({'lua/client.lua': new, 'desktop_launcher.py': self.files['desktop_launcher.py']}))

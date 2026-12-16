@@ -62,16 +62,22 @@ def proximity_prompt(key):
     return f'Hold {PTT_KEY_NAMES[key]} to talk'
 
 
-def read_proximity_key(path):
-    if path is not None:
-        try:
-            settings = read_json(path, 1024)
-            key = settings.get('key') if isinstance(settings, dict) else None
-            if type(key) is int and key in PTT_KEY_NAMES:
-                return key
-        except (OSError, ValueError):
-            pass
-    return DEFAULT_PTT_KEY
+def read_proximity_settings(path):
+    if path is None:
+        return DEFAULT_PTT_KEY, True
+    try:
+        settings = read_json(path, 1024)
+    except FileNotFoundError:
+        return DEFAULT_PTT_KEY, True
+    except (OSError, ValueError):
+        return DEFAULT_PTT_KEY, False
+    if not isinstance(settings, dict):
+        return DEFAULT_PTT_KEY, False
+    key = settings.get('key')
+    if type(key) is not int or key not in PTT_KEY_NAMES:
+        key = DEFAULT_PTT_KEY
+    # Old profiles stored only a binding. Never unmute on a malformed flag.
+    return key, settings.get('enabled', type(settings.get('key')) is int) is True
 
 
 def choose_proximity_key(parent, save):
@@ -359,6 +365,10 @@ def validate_connection(d,*,local_test=False):
         raise ValueError('Invalid invitation credential.')
     return dict(d)
 
+class UnlistedConnection(dict):
+    """In-memory only. Never write this session into the server directory."""
+
+
 class DirectClient(CommunityClient):
     address_error = 'A direct host must have a public IPv4 address.'
     reconnect_requires_new_game = True
@@ -372,19 +382,30 @@ class DirectClient(CommunityClient):
         d=validate_connection(connection,local_test=self.local_host or test_source is not None)
         super().__init__(d['hostname'],d['https_port'],d['public_address'],dict(DIRECT_BRIDGE_POLICY),
                          ssl_context=ssl_context,test_source=test_source)
+        self.unlisted = isinstance(connection, UnlistedConnection)
+        if self.unlisted:
+            d = UnlistedConnection(d)
         self.connection=d;self.access_token=d['access_token'];self.direct_session=secrets.token_hex(16);self.proxies={}
         self.proximity_supported = False
         self.proximity_enabled = threading.Event()
-        self.proximity_enabled.set()
         self.proximity_settings = proximity_settings
-        self.proximity_key = read_proximity_key(proximity_settings)
-        self.proximity_status = proximity_prompt(self.proximity_key)
+        self.proximity_key, enabled = read_proximity_settings(proximity_settings)
+        self._apply_proximity_voice(enabled)
         self.public_supported = self.public_only = False
         self.armor_supported = False
         self.weapon_finishes_supported = False
         self.pug_supported = False
         self.career_supported = False
         self.shared_ranked_supported = False
+        self.career_boards = False
+        self.career_bests = False
+        self.career_speed = False
+        self.career_life = False
+        self.career_seasons = False
+        self.career_bots = False
+        self.career_base_stats = False
+        self.career_midairs = False
+        self.career_distance = False
         self.pug_discord_supported = False
         self.public_transport_state = None
         self._lobby_ping_sample = None
@@ -415,6 +436,11 @@ class DirectClient(CommunityClient):
         return caps
 
     def apply_direct_capabilities(self, caps):
+        if self.unlisted:
+            from code_sets import running_release, server_release
+            release = running_release(ROOT)
+            if not release or release['channel'] != 'test' or server_release(caps) != release or caps.get('careerStats'):
+                raise CommunityError('Direct join requires the same Dev release and no shared stats.')
         identity = server_display_identity(caps.get('serverIdentity'))
         self.announced_server_label = f'{identity["name"]} ({identity["region"]})' if identity is not None else None
         self.proximity_supported = os.name == 'nt' and caps.get('proximityVoice') == VOICE_PROTOCOL
@@ -424,6 +450,24 @@ class DirectClient(CommunityClient):
         self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.career_supported = caps.get('careerStats') == 1
+        boards = caps.get('careerBoards')
+        self.career_boards = self.career_supported and type(boards) is int and boards == 1
+        bests = caps.get('careerBests')
+        self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        seasons = caps.get('careerSeasons')
+        self.career_seasons = self.career_boards and type(seasons) is int and seasons == 1
+        bots = caps.get('careerBots')
+        self.career_bots = self.career_boards and type(bots) is int and bots == 1
+        base_stats = caps.get('careerBaseStats')
+        self.career_base_stats = self.career_boards and type(base_stats) is int and base_stats == 1
+        midairs = caps.get('careerMidairs')
+        self.career_midairs = self.career_boards and type(midairs) is int and midairs == 1
+        distance = caps.get('careerDistance')
+        self.career_distance = self.career_boards and type(distance) is int and distance == 1
+        life = caps.get('careerLife')
+        self.career_life = self.career_boards and type(life) is int and life == 1
+        speed = caps.get('careerSpeed')
+        self.career_speed = self.career_boards and type(speed) is int and speed == 1
         ranked_version = caps.get('careerRankedStats')
         self.shared_ranked_supported = self.career_supported and type(ranked_version) is int and ranked_version == 1
         self.pug_discord_supported = self.pug_supported and caps.get('rankedPugDiscord') == 1
@@ -470,7 +514,7 @@ class DirectClient(CommunityClient):
             return response
         state = response.get('public')
         if not isinstance(state, dict) or state.get('phase') not in ('idle', 'loading', 'playing', 'voting', 'traveling'):
-            raise CommunityError('The host returned invalid Public CTF status.')
+            raise CommunityError('The host returned invalid public lobby status.')
         return state
 
     def public_join(self, name, *, team='auto'):
@@ -489,7 +533,7 @@ class DirectClient(CommunityClient):
                 return {'map': map_id, 'contentHash': fingerprint, 'phase': state['phase'],
                         **({'manifestHash': state['manifestHash']} if 'manifestHash' in state else {})}
             if time.monotonic() >= deadline:
-                raise CommunityError(state.get('error') or 'Public CTF is preparing the next map. Try joining again.')
+                raise CommunityError(state.get('error') or 'The public lobby is preparing the next map. Try joining again.')
             time.sleep(2)
 
     def public_state(self, *, renew=False):
@@ -507,10 +551,10 @@ class DirectClient(CommunityClient):
         deadline = time.monotonic() + 180
         while True:
             if cancelled is not None and cancelled():
-                raise CommunityError('Public CTF join cancelled.')
+                raise CommunityError('Public lobby join cancelled.')
             state = self.public_state()
             if cancelled is not None and cancelled():
-                raise CommunityError('Public CTF join cancelled.')
+                raise CommunityError('Public lobby join cancelled.')
             if state.get('target'):
                 with self.lock:
                     target = self._validated_target(state['target'], state.get('map'), public=True)
@@ -536,6 +580,15 @@ class DirectClient(CommunityClient):
         self._public('leave')
 
     def set_proximity_voice(self, enabled):
+        # Mute immediately even if the disk is full. Never enable on a failed save.
+        if not enabled:
+            self._apply_proximity_voice(False)
+        if self.proximity_settings is not None:
+            write_json(self.proximity_settings, {'key': self.proximity_key, 'enabled': enabled})
+        if enabled:
+            self._apply_proximity_voice(True)
+
+    def _apply_proximity_voice(self, enabled):
         if enabled:
             self.proximity_enabled.set()
             self.proximity_status = proximity_prompt(self.proximity_key)
@@ -547,7 +600,7 @@ class DirectClient(CommunityClient):
         if type(key) is not int or key not in PTT_KEY_NAMES:
             raise ValueError('Unsupported proximity voice key.')
         if self.proximity_settings is not None:
-            write_json(self.proximity_settings, {'key': key})
+            write_json(self.proximity_settings, {'key': key, 'enabled': self.proximity_enabled.is_set()})
         self.proximity_key = key
         if self.proximity_enabled.is_set():
             self.proximity_status = proximity_prompt(key)
@@ -638,10 +691,12 @@ class DirectClient(CommunityClient):
         allowed_ports = (range(first, last + 1),)
         # Stock invitations survive capacity increases and migration between the
         # two Friend Host ranges. Custom ranges keep their original bounds.
-        if not self.local_host and first in MATCH_UDP_BASES and last < first + MATCH_SLOT_LIMIT:
+        if not self.local_host and not self.unlisted and first in MATCH_UDP_BASES and last < first + MATCH_SLOT_LIMIT:
             allowed_ports = tuple(range(base, base + MATCH_SLOT_LIMIT) for base in MATCH_UDP_BASES)
         remote = isinstance(match, dict) and match.get('communityHost') is True and not public and not spectator
         if remote:
+            if self.unlisted:
+                raise CommunityError('An unlisted server cannot redirect this match.')
             if self.local_host:
                 raise CommunityError('This local host cannot hand off to another server.')
             try:
@@ -1734,11 +1789,15 @@ class PublicCTFPanel:
         self.poll_at = 0
         self.ballot = None
         self.ballot_key = None
+        # (server id, round) of a finished public round whose seat the host keeps while this Starter is back in
+        # the lobby: the native world closes at match end, the vote and next map follow from here (#651).
+        self.between = None
         self.state = {}
         self.status = tk.StringVar(value='Checking the public server…')
         self.format_label = tk.StringVar(value='Bots fill open slots')
         self.panel = tk.Frame(self.root, bg=BG)
-        desktop.panel_heading(self.panel, 'Public CTF')
+        if not lobby.public_only:
+            desktop.panel_heading(self.panel, 'Public lobby')
         tk.Label(self.panel, textvariable=self.format_label, bg=BG, fg=MUTED).pack(anchor='w', pady=(4, 18))
         tk.Label(self.panel, textvariable=self.status, bg=BG, fg=MUTED, wraplength=580,
                  justify='left').pack(anchor='w', pady=(0, 12))
@@ -1773,19 +1832,68 @@ class PublicCTFPanel:
             button = desktop.button(actions, label, lambda choice=team: self.start(choice), team == 'auto')
             button.configure(state='disabled')
             button.pack(side='left', padx=(0, 8))
-            button.bind('<Enter>', lambda event, choice=team: self.show_team_reason(event.widget, choice))
-            button.bind('<Leave>', lambda _event: self.hide_team_reason())
+            button.bind('<Enter>', lambda event, choice=team: self.show_team_reason(event.widget, choice), add='+')
+            button.bind('<Leave>', lambda _event: self.hide_team_reason(), add='+')
             self.team_buttons[team] = button
         self.leave = desktop.button(actions, 'Leave game', self.stop, False)
         self.leave.pack(side='left', padx=(8, 0))
         self.result_button = desktop.button(actions, 'Match results',
                                             lambda: desktop.show_match_result(match_result_for(self.state)), False)
-        self.nav = desktop.button(desktop.sidebar, 'Public CTF', lambda: desktop.show_panel('public'), False)
-        self.nav.pack(fill='x', padx=18, pady=(6, 0))
+        self.play_now = None
         if lobby.public_only:
-            desktop.lobbies_nav.pack_forget()
-        desktop.show_panel('public')
+            self.build_play_now(self.panel, self.panel.pack_slaves()[0])
+        elif hasattr(desktop, 'server_toolbar'):
+            self.build_play_now(desktop.server_toolbar, desktop.server_picker_slot)
+            desktop.button(actions, 'Back to Play', lambda: desktop.show_panel('lobbies'), False).pack(
+                side='left', padx=(8, 0))
         self.desktop.schedule_ui(150, self.tick)
+
+    def build_play_now(self, parent, before):
+        from desktop_launcher import MenuArt, PANEL, art_photo
+        ui, tk = self.desktop, self.tk
+        bar = tk.Frame(parent, bg=PANEL)
+        bar.pack(fill='x', before=before, pady=(0, 8))
+        image = getattr(ui, 'header_art', None) or art_photo(self.root, 'phoenix-world.png')
+        self.public_banner = MenuArt(bar, image, height=self.root.winfo_pixels('.93i'))
+        self.public_banner.caption('Public lobby', self.status.get())
+        self.status.trace_add('write', lambda *_: self.public_banner.caption('Public lobby', self.status.get()))
+        actions = tk.Frame(bar, bg=PANEL)
+        actions.pack(side='right', fill='y', padx=(8, 0))
+        self.play_now = ui.button(actions, 'PLAY NOW', self.quick_join)
+        self.play_now.configure(font=('Segoe UI', 17, 'bold italic'), state='disabled', padx=32, pady=4)
+        self.play_now.pack(fill='both', expand=True)
+        self.play_now.bind('<Enter>', self.show_play_help, add='+')
+        self.play_now.bind('<Leave>', lambda _: self.hide_team_reason(), add='+')
+        self.play_now.bind('<Unmap>', lambda _: self.hide_team_reason(), add='+')
+        if not self.lobby.public_only:
+            details = ui.button(actions, 'Teams and roster', lambda: ui.show_panel('public'), False)
+            details.configure(pady=2)
+            details.pack(fill='x', pady=(3, 0))
+        self.public_banner.pack(fill='both', expand=True)
+
+    def show_play_help(self, event):
+        self.hide_team_reason()
+        from desktop_launcher import PANEL, TEXT
+        button = event.widget
+        text = ('Join the public lobby with automatic team balance. New sessions start in Arena. '
+                'Bots fill open slots and players vote on the next mode or map after each match.')
+        if self.team_reasons.get('auto'):
+            text += '\n' + self.team_reasons['auto']
+        tip = self.tooltip = self.tk.Toplevel(button)
+        tip.wm_overrideredirect(True)
+        self.tk.Label(tip, text=text, bg=PANEL, fg=TEXT, padx=12, pady=10,
+                      wraplength=320, justify='left').pack()
+        tip.update_idletasks()
+        x = max(0, button.winfo_rootx() + button.winfo_width() - tip.winfo_reqwidth())
+        tip.geometry(f'+{x}+{button.winfo_rooty()+button.winfo_height()+4}')
+
+    def quick_join(self):
+        self.hide_team_reason()
+        if self.play_now['state'] == 'disabled' or 'start' in self.pending:
+            return
+        if not self.lobby.public_only:
+            self.desktop.show_panel('public')
+        self.start('auto')
 
     def submit(self, action, work):
         if action in self.pending:
@@ -1801,7 +1909,11 @@ class PublicCTFPanel:
         threading.Thread(target=run, daemon=True).start()
 
     def start(self, team='auto'):
-        if self.team_buttons[team].cget('state') == 'disabled':
+        if 'start' in getattr(self, 'pending', ()) or self.team_buttons[team].cget('state') == 'disabled':
+            return
+        if (getattr(self.desktop, 'room', None) or getattr(self.desktop, 'lobby_start', None)
+                or getattr(self.desktop, 'watch_id', None) is not None):
+            self.status.set('Leave your other lobby first.')
             return
         self.hide_team_reason()
         from steam_identity import SteamIdentityError
@@ -1814,12 +1926,35 @@ class PublicCTFPanel:
             return
         if not ui.game:
             ui.game = ui.game_factory(self.lobby)
-        self.status.set('Reserving a seat…')
+        self.status.set('Reserving a seat… A cold server can take up to three minutes.')
         self.submit('start', lambda: ui.game.start_public(name, team=team))
 
     def stop(self):
+        retained = self.between is not None or self.state.get('phase') in ('voting', 'traveling')
+        self.between = None
         if self.desktop.game:
             self.desktop.game.stop()
+        if retained:
+            # The host keeps a finished round's seat on the game's own exit; a second leave releases it (#651).
+            self.submit('leave', self.lobby.public_leave)
+
+    def follow_round(self, state, game, active, public):
+        """Keep a finished round's seat from the lobby: vote there, then rejoin the next round (#651)."""
+        round_id = state.get('round')
+        if public and state.get('team') and type(round_id) is int:
+            self.between = (state.get('id'), round_id)
+            return
+        if active or self.between is None:
+            return
+        if not state.get('team') or state.get('id') != self.between[0]:
+            self.between = None  # the seat was released or expired, or the server restarted
+            return
+        name = getattr(game, 'public_name', None)
+        if (state.get('phase') == 'playing' and type(round_id) is int and round_id > self.between[1]
+                and name and 'start' not in self.pending):
+            self.between = None
+            self.status.set('Joining the next map…')
+            self.submit('start', lambda: game.start_public(name))
 
     def show_team_reason(self, button, team):
         self.hide_team_reason()
@@ -1842,12 +1977,15 @@ class PublicCTFPanel:
         choices = state.get('joinChoices')
         rejoin = state.get('rejoin') is True
         has_roster = isinstance(teams, dict)
+        summary = state.get('teamCounts')
+        has_counts = isinstance(summary, dict) and all(
+            type(summary.get(side)) is int and 0 <= summary[side] <= 64 for side in ('blue', 'red'))
         counts = {}
         for team, (label, heading, names) in self.team_lists.items():
             roster = teams.get(team, []) if has_roster else []
             players = tuple(name for name in roster if isinstance(name, str)) if isinstance(roster, list) else ()
-            counts[team] = len(players)
-            heading.configure(text=f'{label} ({len(players)})' if has_roster else label)
+            counts[team] = summary[team] if has_counts and not has_roster else len(players)
+            heading.configure(text=f'{label} ({counts[team]})' if has_roster or has_counts else label)
             if names.get(0, 'end') != players:
                 names.delete(0, 'end')
                 for name in players:
@@ -1867,9 +2005,12 @@ class PublicCTFPanel:
                 label = 'Rejoin' if rejoin else 'Auto Balance'
             else:
                 label = f'Join {"A" if team == "blue" else "B"}'
-                if has_roster:
+                if has_roster or has_counts:
                     label += f' ({counts[team]})'
             button.configure(text=label, state='normal' if enabled else 'disabled')
+            if team == 'auto' and self.play_now is not None:
+                self.play_now.configure(text='REJOIN' if rejoin else 'PLAY NOW',
+                                        state='normal' if enabled else 'disabled')
 
     def center_ballot(self, ballot):
         bounds = (0, 0, ballot.winfo_screenwidth(), ballot.winfo_screenheight())
@@ -1907,13 +2048,13 @@ class PublicCTFPanel:
         if opening:
             self.ballot = self.tk.Toplevel(self.root)
             self.ballot.withdraw()
-            self.ballot.title('Vote for the next map')
+            self.ballot.title('Vote for the next round')
             self.ballot.attributes('-topmost', True)
             self.ballot.resizable(False, False)
             self.ballot.protocol('WM_DELETE_WINDOW', self.ballot.withdraw)
             self.ballot.configure(bg=BG)
             self.ballot_message = self.tk.StringVar()
-            self.tk.Label(self.ballot, text='Vote for the next map', font=('Segoe UI', 24, 'bold'),
+            self.tk.Label(self.ballot, text='Vote for the next round', font=('Segoe UI', 24, 'bold'),
                           bg=BG, fg=TEXT).pack(padx=32, pady=(24, 4))
             self.tk.Label(self.ballot, textvariable=self.ballot_message, font=('Segoe UI', 15),
                           bg=BG, fg=MUTED).pack(padx=32, pady=(0, 20))
@@ -1950,6 +2091,8 @@ class PublicCTFPanel:
                 action, state, error = self.results.get_nowait()
                 self.pending.discard(action)
                 if error:
+                    if action == 'poll' and not public and self.between is None:
+                        self.state = {}
                     self.status.set(error)
                 elif isinstance(state, dict):
                     self.state = state
@@ -1959,9 +2102,9 @@ class PublicCTFPanel:
                         self.result_button.pack_forget()
                     label = self.lobby.map_label(state['map']) or state['map']
                     phase = state['phase']
-                    summary = {'idle': 'Server asleep. Join to start it',
-                               'loading': 'Preparing the server', 'playing': label,
-                               'voting': 'Voting for the next map', 'traveling': 'Loading the next map'}[phase]
+                    summary = {'idle': 'Play Now starts the server',
+                               'loading': 'Preparing server (up to 3 minutes)', 'playing': label,
+                               'voting': 'Voting for the next round', 'traveling': 'Loading the next map'}[phase]
                     team_size = state.get('teamSize', 12)
                     if type(team_size) is not int or not 1 <= team_size <= 64:
                         team_size = 12
@@ -1977,15 +2120,24 @@ class PublicCTFPanel:
                 self.submit('continue', lambda: game.continue_public((current[0], round_id)))
         if public and ui.game_status != 'playing':
             self.status.set(ui.status.get())
+        blocked = ui.room is not None or ui.lobby_start is not None or ui.watch_id is not None
+        if not blocked or public:
+            self.follow_round(state, game, active, public)
+        between = self.between is not None and not active
         continuing = 'continue' in self.pending
         joinable = state.get('phase') in ('idle', 'playing') or (
             isinstance(state.get('joinChoices'), dict) and state.get('phase') in ('loading', 'voting', 'traveling'))
-        can_join = joinable and not active and not continuing and 'start' not in self.pending
+        can_join = joinable and not blocked and not active and not continuing and 'start' not in self.pending
+        if blocked and not public:
+            self.status.set('Leave your other lobby or stop watching first.')
+        elif 'start' in self.pending:
+            self.status.set('Joining the public lobby… Startup can take up to three minutes.')
         self.render_teams(state, can_join)
-        self.leave.configure(state='normal' if public or continuing else 'disabled')
-        self.refresh_ballot(state, public and ui.game_status == 'playing')
+        self.leave.configure(state='normal' if public or continuing or between else 'disabled')
+        self.refresh_ballot(state, (public and ui.game_status == 'playing') or between)
         now = time.monotonic()
-        if now >= self.poll_at and (public or ui.current_panel == 'public'):
+        browsing = ui.current_panel == 'lobbies' and ui.entry_open and ui.play_entry_mode not in ('create', 'code')
+        if now >= self.poll_at and (public or between or ui.current_panel == 'public' or browsing):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
         self.desktop.schedule_ui(150, self.tick)
@@ -2007,6 +2159,16 @@ def ranked_stat_key(key):
     return re.sub(r'[^a-z0-9]', '', name)
 
 
+def local_board_id(profile):
+    # Match the public career ID only. Never create an identity just to view stats.
+    try:
+        from player_identity import IDENTITY_FILE
+        from player_key_backup import fingerprint, read_key
+        return 'k_' + fingerprint(read_key(profile / IDENTITY_FILE))
+    except (ImportError, ValueError, OSError):
+        return None
+
+
 class RankedPugPanel:
     """Launcher views for the current ranked room and its published statistics."""
 
@@ -2016,6 +2178,7 @@ class RankedPugPanel:
 
         self.ui, self.lobby = desktop, lobby
         self.state, self.ranked_rows = {}, {}
+        self.board_id = None
         self.responses = queue.Queue()
         self.pending = set()
         self.poll_at = 0
@@ -2087,10 +2250,13 @@ class RankedPugPanel:
             self.teams[side] = names
 
         if career_supported:
-            if self.ranked_supported or shared_ranked:
+            boards = getattr(lobby, 'career_boards', False)
+            if self.ranked_supported or shared_ranked or boards:
                 views = tk.Frame(stats, bg=BG)
                 views.pack(fill='x', pady=(0, 8))
                 tabs = [('career', 'Career')]
+                if boards:
+                    tabs.extend([('board-ranked', 'Ranked'), ('board-pubs', 'Pubs')])
                 if shared_ranked:
                     tabs.append(('shared-ranked', 'Shared ranked'))
                 if self.ranked_supported:
@@ -2100,6 +2266,9 @@ class RankedPugPanel:
                         side='left', padx=(0, 8))
             self.build_career_view(tk, ttk, stats, BG)
             self.stats_views['career'] = self.career_stats
+            if boards:
+                for pool in ('ranked', 'pubs'):
+                    self.build_board(tk, ttk, stats, BG, pool)
             if shared_ranked:
                 self.build_shared_ranked_view(tk, ttk, stats, BG)
         self.ranked_stats = stats = tk.Frame(stats, bg=BG)
@@ -2204,6 +2373,406 @@ class RankedPugPanel:
             ('map', 'Recent matches', 145), ('region', 'Server region', 100), ('kind', 'Lobby', 85),
             ('score', 'Score', 65), ('kills', 'Kills', 52), ('deaths', 'Deaths', 58),
         ), expand=False)
+
+    metals = (('Fe', 'Iron'), ('Pb', 'Lead'), ('Al', 'Aluminium'), ('Zn', 'Zinc'), ('Cu', 'Copper'),
+              ('Ni', 'Nickel'), ('Sn', 'Tin'), ('Ag', 'Silver'), ('Pd', 'Palladium'), ('Pt', 'Platinum'),
+              ('Au', 'Gold'), ('Rh', 'Rhodium'))
+
+    base_columns = (('baseRepair', 'Base repair', 132), ('baseDestruction', 'Base destruction', 160))
+
+    @staticmethod
+    def base_value(stats, key):
+        value = stats.get(key)
+        if value is None:
+            return '—'
+        if type(value) is not int or value < 0:
+            raise ValueError('Invalid base counter')
+        return str(value)
+
+    def build_board(self, tk, ttk, parent, background, pool):
+        view = self.stats_views['board-' + pool] = tk.Frame(parent, bg=background)
+        view.offset, view.sort = 0, 'overall'
+        controls = tk.Frame(view, bg=background)
+        controls.pack(fill='x', pady=6)
+        self.ui.label(controls, pool.title(), 18, True).pack(side='left')
+        view.season = None
+        view.period = ttk.Combobox(controls, state='disabled', values=('All time',), width=14)
+        view.period.current(0)
+        view.period.pack(side='left', padx=6)
+        view.period.bind('<<ComboboxSelected>>', lambda _: self.change_season(pool))
+        if getattr(self.lobby, 'career_bots', False):
+            self.build_bot_board(tk, ttk, parent, background, pool)
+            self.ui.button(controls, 'Top 5 bots', lambda: self.open_stats_view('bots-' + pool),
+                           False).pack(side='left', padx=6)
+        if getattr(self.lobby, 'career_bests', False):
+            self.build_bests(tk, ttk, parent, background, pool)
+            self.ui.button(controls, 'My stats', lambda: self.open_stats_view('bests-' + pool),
+                           False).pack(side='left', padx=8)
+        for label, step in [('Refresh', 0), ('Next', 25), ('Previous', -25)]:
+            button = self.ui.button(controls, label, lambda n=step: self.load_board(pool, n), False)
+            button.pack(side='right', padx=3)
+            if step:
+                button.configure(state='disabled')
+                setattr(view, label.lower(), button)
+        columns = (('name', 'Player', 145), ('overall', 'Overall', 78), ('matches', 'Games', 68),
+                   ('kills', 'Kills', 85), ('deaths', 'Deaths', 85), ('kd', 'K/D', 92), ('assists', 'Assists', 85),
+                   ('captures', 'Caps', 80), ('returns', 'Returns', 88), ('flagGrabs', 'Grabs', 80),
+                   ('flagHeldSeconds', 'Carry', 108))
+        if getattr(self.lobby, 'career_speed', False):
+            columns += (('topSpeedKmh', 'Peak km/h', 112),)
+        if getattr(self.lobby, 'career_life', False):
+            columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
+        if getattr(self.lobby, 'career_distance', False):
+            columns += (('longestKillM', 'Longest kill (m)', 154),)
+        if getattr(self.lobby, 'career_midairs', False):
+            columns += (('midairKills', 'Mid-air kills', 132),)
+        if getattr(self.lobby, 'career_base_stats', False):
+            columns += self.base_columns
+        view.table = tree = self.career_tree(tk, ttk, view, background, columns, expand=True)
+        tree.tag_configure('self', foreground='#ffcb7c')
+        view.titles = {key: title for key, title, _ in columns}
+        for key in list(view.titles)[1:]:
+            tree.heading(key, command=lambda field=key: self.load_board(pool, sort=field))
+        view.message = tk.StringVar()
+        view.tip = tk.StringVar()
+        ttk.Label(view, textvariable=view.message).pack(anchor='w')
+        ttk.Label(view, textvariable=view.tip).pack(anchor='w')
+
+        def hover(event):
+            item = tree.identify_row(event.y)
+            column = tree.identify_column(event.x)
+            value = tree.set(item, column) if item and column and column != '#0' else ''
+            symbol = value.split(' ')[-1] if column not in ('#1', '#3') else ''
+            text = 'Iron (unranked)' if symbol == '*' else dict(self.metals).get(symbol, '')
+            if column and column != '#0' and tree.column(column, 'id') == 'topSpeedKmh':
+                text = (text + ' · ' if text else '') + 'Sampled peak speed. Metal uses the average of match peaks.'
+            if column and column != '#0':
+                key = tree.column(column, 'id')
+                if key in ('baseRepair', 'baseDestruction'):
+                    text = (text + ' · ' if text else '') + 'Retail base stat across all assets. Metal uses the average per reporting game.'
+                elif key == 'midairKills':
+                    text = (text + ' · ' if text else '') + 'Kills against airborne players. Only fully observed games count.'
+                elif key == 'longestKillM':
+                    text = (text + ' · ' if text else '') + 'Player separation at the kill. Metal uses the mean of match records.'
+                elif key == 'avgLifeMs':
+                    text = (text + ' · ' if text else '') + 'Observed time alive divided by observed lives.'
+                elif key == 'longestLifeMs':
+                    text = (text + ' · ' if text else '') + 'Longest observed life. Metal uses the mean of match records.'
+            view.tip.set(text)
+
+        tree.bind('<Motion>', hover)
+        tree.bind('<Leave>', lambda _: view.tip.set(''))
+
+    def build_bot_board(self, tk, ttk, parent, background, pool):
+        view = self.stats_views['bots-' + pool] = tk.Frame(parent, bg=background)
+        header = tk.Frame(view, bg=background)
+        header.pack(fill='x', pady=6)
+        self.ui.label(header, 'Top 5 bots  /  ' + pool.title(), 18, True).pack(side='left')
+        self.ui.button(header, 'Back to board', lambda: self.open_stats_view('board-' + pool),
+                       False).pack(side='right')
+        self.ui.button(header, 'Refresh', lambda: self.load_bots(pool), False).pack(side='right', padx=6)
+        view.message = tk.StringVar()
+        ttk.Label(view, textvariable=view.message, wraplength=650).pack(anchor='w', pady=6)
+        view.table = self.career_tree(tk, ttk, view, background, (
+            ('name', 'Bot', 140), ('map', 'Map', 150), ('region', 'Region', 90), ('team', 'Team', 68),
+            ('kills', 'Kills', 60), ('deaths', 'Deaths', 70), ('assists', 'Assists', 70),
+            ('captures', 'Caps', 60), ('returns', 'Returns', 74)), expand=True)
+
+    def load_bots(self, pool):
+        key = 'bots-' + pool
+        if key in self.pending:
+            return
+        view = self.stats_views[key]
+        view.table.delete(*view.table.get_children())
+        view.message.set('Loading bot scores...')
+        period = self.board_period(pool)
+        self.submit(key, lambda: self.lobby.career(pool=pool, sort='bots', offset=0, **period))
+
+    def render_bots(self, pool, response):
+        view = self.stats_views['bots-' + pool]
+        view.table.delete(*view.table.get_children())
+        try:
+            bots = response['bots']
+            if (response['pool'] != pool or response['sort'] != 'bots' or 'players' in response
+                    or response.get('season') != self.stats_views['board-' + pool].season
+                    or not isinstance(bots, list) or len(bots) > 5):
+                raise ValueError
+            rows = []
+            for bot in bots:
+                counts = [bot[k] for k in ('kills', 'deaths', 'assists', 'captures', 'returns')]
+                if (any(type(v) is not int or not 0 <= v <= 1_000_000_000 for v in counts)
+                        or bot['team'] not in ('blue', 'red')
+                        or not all(isinstance(bot[k], str) and bot[k].isprintable() for k in ('name', 'region', 'map'))):
+                    raise ValueError
+                rows.append((bot['name'], self.lobby.map_label(bot['map']), bot['region'], bot['team'].title(), *counts))
+        except (KeyError, TypeError, ValueError):
+            view.message.set('Invalid bot scores. Refresh to try again.')
+            return
+        label = self.stats_views['board-' + pool].period.get()
+        view.message.set(label + ' / ' + ('Most kills in a single match. Bots never earn player ranks.' if rows
+                                         else 'No bot scores recorded in this pool yet.'))
+        for row in rows:
+            view.table.insert('', 'end', values=row)
+
+    def build_bests(self, tk, ttk, parent, background, pool):
+        view = self.stats_views['bests-' + pool] = tk.Frame(parent, bg=background)
+        header = tk.Frame(view, bg=background)
+        header.pack(fill='x', pady=6)
+        self.ui.label(header, 'My stats · ' + pool.title(), 18, True).pack(side='left')
+        self.ui.button(header, 'Back to board', lambda: self.open_stats_view('board-' + pool),
+                       False).pack(side='right')
+        self.ui.button(header, 'Refresh', lambda: self.load_bests(pool), False).pack(side='right', padx=6)
+        view.message = tk.StringVar()
+        ttk.Label(view, textvariable=view.message, wraplength=650).pack(anchor='w', pady=4)
+        view.records = tk.StringVar()
+        self.ui.label(view, 'Single-match bests', 13, True).pack(anchor='w')
+        ttk.Label(view, textvariable=view.records, wraplength=650).pack(anchor='w', pady=(4, 10))
+        self.ui.label(view, 'Recent games · newest first', 13, True).pack(anchor='w', pady=4)
+        columns = (
+            ('map', 'Map', 145), ('region', 'Region', 90), ('mode', 'Mode', 70), ('kind', 'Lobby', 80),
+            ('score', 'Blue–Red', 85), ('kills', 'Kills', 60), ('deaths', 'Deaths', 66),
+            ('assists', 'Assists', 66), ('caps', 'Caps', 60), ('returns', 'Returns', 74),
+            ('grabs', 'Grabs', 65), ('carry', 'Carry', 75))
+        if getattr(self.lobby, 'career_speed', False):
+            columns += (('topSpeedKmh', 'Peak km/h', 100),)
+        if getattr(self.lobby, 'career_life', False):
+            columns += (('avgLifeMs', 'Avg life', 120), ('longestLifeMs', 'Longest life', 124))
+        if getattr(self.lobby, 'career_distance', False):
+            columns += (('longestKillM', 'Longest kill (m)', 154),)
+        if getattr(self.lobby, 'career_midairs', False):
+            columns += (('midairKills', 'Mid-air kills', 132),)
+        if getattr(self.lobby, 'career_base_stats', False):
+            columns += self.base_columns
+        view.table = self.career_tree(tk, ttk, view, background, columns, expand=True)
+
+    @staticmethod
+    def midair_kills(stats):
+        value = stats.get('midairKills')
+        if value is None:
+            return '—'
+        if type(value) is not int or not 0 <= value <= stats['kills']:
+            raise ValueError('Invalid mid-air kill count')
+        return str(value)
+
+    @staticmethod
+    def kill_distance(stats):
+        if not isinstance(stats, dict):
+            raise ValueError('Invalid distance record')
+        value = stats.get('longestKillM')
+        if value is None:
+            return '—'
+        if type(value) not in (int, float) or not 0 <= value <= 1_000_000_000:
+            raise ValueError('Invalid kill distance')
+        return f'{value:.1f}'
+
+    @staticmethod
+    def peak_speed(stats):
+        if not isinstance(stats, dict):
+            raise ValueError('Invalid speed record')
+        value = stats.get('topSpeedKmh')
+        if value is None:
+            return '—'
+        if type(value) not in (int, float) or not 0 <= value <= 1_000_000_000:
+            raise ValueError('Invalid peak speed')
+        return f'{value:.1f}'
+
+    @staticmethod
+    def life_time(ms):
+        if ms is None:
+            return '—'
+        if type(ms) not in (int, float) or not 0 <= ms <= 1_000_000_000:
+            raise ValueError('Invalid life duration')
+        minutes, tenths = divmod(round(ms / 100), 600)
+        return f'{minutes}:{tenths / 10:04.1f}'
+
+    @classmethod
+    def match_life_times(cls, stats):
+        lives, total, longest = (stats.get(key) for key in ('lives', 'aliveMs', 'longestLifeMs'))
+        if lives is total is longest is None:
+            return ('—', '—')
+        if (any(type(n) is not int for n in (lives, total, longest))
+                or lives < 1 or not 0 <= longest <= total <= longest * lives):
+            raise ValueError('Invalid life totals')
+        return cls.life_time(total / lives), cls.life_time(longest)
+
+    def load_bests(self, pool):
+        key = 'bests-' + pool
+        if key in self.pending:
+            return
+        view = self.stats_views[key]
+        view.table.delete(*view.table.get_children())
+        view.records.set('')
+        profile = self.board_id
+        if not profile:
+            view.message.set('Sign in with a player key to see your records.')
+            return
+        view.message.set('Loading personal records…')
+        period = self.board_period(pool)
+        self.submit(key, lambda: self.lobby.career(pool=pool, profile=profile, **period))
+
+    def render_bests(self, pool, response):
+        view = self.stats_views['bests-' + pool]
+        view.table.delete(*view.table.get_children())
+        view.records.set('')
+        try:
+            matches, recent, best = response['matches'], response['recent'], response['best']
+            board = self.stats_views['board-' + pool]
+            if (not self.board_id or response['playerId'] != self.board_id or response['pool'] != pool
+                    or response.get('season') != board.season
+                    or type(matches) is not int or matches < 0 or not isinstance(recent, list)
+                    or len(recent) != min(matches, 20)):
+                raise ValueError
+            if matches == 0 and best is None:
+                view.message.set(board.period.get() + ' / No completed games in this pool yet.')
+                return
+            records = (f"Kills {best['kills']}   ·   Fewest deaths {best['deaths']}   ·   K/D {best['kd']:.2f}"
+                       f"   ·   Assists {best['assists']}\nCaps {best['captures']}   ·   Returns {best['returns']}"
+                       f"   ·   Grabs {best['flagGrabs']}   ·   Carry {self.duration(best['flagHeldSeconds'])}")
+            speed = 'topSpeedKmh' in view.table['columns']
+            if speed:
+                records += f'   ·   Peak km/h {self.peak_speed(best)}'
+            life = 'avgLifeMs' in view.table['columns']
+            if life:
+                records += (f"\nBest match avg life {self.life_time(best.get('avgLifeMs'))}"
+                            f"   ·   Longest life {self.life_time(best.get('longestLifeMs'))}")
+            rows = []
+            base = 'baseRepair' in view.table['columns']
+            midairs = 'midairKills' in view.table['columns']
+            if midairs:
+                records += f'   ·   Mid-air kills {self.midair_kills(best)}'
+            distance = 'longestKillM' in view.table['columns']
+            if distance:
+                records += f'   ·   Longest kill (m) {self.kill_distance(best)}'
+            if base:
+                records += '\n' + '   ·   '.join(f'{title} {self.base_value(best, key)}'
+                                                  for key, title, _ in self.base_columns)
+            for game in recent:
+                if game['kind'] not in (('ranked',) if pool == 'ranked' else ('public', 'private')):
+                    raise ValueError
+                stats = game['stats']
+                mode = {'ctf': 'CTF', 'tdm': 'TDM', 'ta_arena': 'Arena'}[game['mode']]
+                rows.append((self.lobby.map_label(game['map']), game['region'], mode, game['kind'].title(),
+                             f"{game['blue']}–{game['red']}", stats['kills'], stats['deaths'], stats['assists'],
+                             stats['captures'], stats['returns'], stats['flagGrabs'], self.duration(stats['flagHeldSeconds'])))
+                if speed:
+                    rows[-1] += (self.peak_speed(stats),)
+                if life:
+                    rows[-1] += self.match_life_times(stats)
+                if distance:
+                    rows[-1] += (self.kill_distance(stats),)
+                if midairs:
+                    rows[-1] += (self.midair_kills(stats),)
+                if base:
+                    rows[-1] += tuple(self.base_value(stats, key) for key, _, _ in self.base_columns)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            view.message.set('Invalid personal stats. Refresh to try again.')
+            return
+        view.message.set(f'{board.period.get()} games: {matches}   ·   Showing the latest {len(rows)}')
+        view.records.set(records)
+        for row in rows:
+            view.table.insert('', 'end', values=row)
+
+    def board_period(self, pool):
+        season = self.stats_views['board-' + pool].season
+        return {'season': season} if season else {}
+
+    def change_season(self, pool):
+        view = self.stats_views['board-' + pool]
+        if any(prefix + pool in self.pending for prefix in ('board-', 'bests-', 'bots-')):
+            view.period.set(view.season or 'All time')
+            view.message.set('Wait for the current request before changing season.')
+            return
+        choice = view.period.get()
+        if choice not in view.period['values']:
+            view.period.set(view.season or 'All time')
+            return
+        view.season = None if choice == 'All time' else choice
+        view.offset = 0
+        view.table.delete(*view.table.get_children())
+        view.next.configure(state='disabled')
+        view.previous.configure(state='disabled')
+        view.tip.set('')
+        self.load_board(pool, sort=view.sort)
+
+    def load_board(self, pool, change=0, *, sort=None):
+        key = 'board-' + pool
+        if key in self.pending:
+            return
+        view = self.stats_views[key]
+        offset = 0 if sort else max(0, view.offset + change)
+        field = sort or view.sort
+        view.message.set('Loading player stats…')
+        period = self.board_period(pool)
+        self.submit(key, lambda: (offset, field, self.lobby.career(pool=pool, sort=field, offset=offset, **period)))
+
+    def render_board(self, pool, offset, sort, response):
+        view = self.stats_views['board-' + pool]
+        try:
+            seasons = response.get('seasons', []) if isinstance(response, dict) else None
+            if (not isinstance(seasons, list) or any(not isinstance(s, str) or not re.fullmatch(
+                    r'[A-Za-z][A-Za-z0-9_-]{0,31}', s) for s in seasons) or len(set(seasons)) != len(seasons)
+                    or response.get('season') != view.season or (view.season and view.season not in seasons)):
+                raise ValueError
+            if (response['pool'] != pool or response['sort'] != sort or type(response['more']) is not bool
+                    or not isinstance(response['players'], list) or len(response['players']) > 25):
+                raise ValueError
+            rows = []
+            for player in response['players']:
+                if not re.fullmatch('k_[a-f0-9]{32}', player['playerId']):
+                    raise ValueError
+                own = player['playerId'] == self.board_id
+                values = [player['name'] + (' (you)' if own else '')]
+                for key in list(view.titles)[1:]:
+                    if key == 'matches':
+                        values.append(player[key])
+                        continue
+                    if key in ('baseRepair', 'baseDestruction', 'midairKills', 'longestKillM', 'topSpeedKmh', 'avgLifeMs', 'longestLifeMs') and player.get(key) is None:
+                        values.append('—')
+                        continue
+                    rank = player['ranks'][key]
+                    if type(rank) is not int or not 1 <= rank <= len(self.metals):
+                        raise ValueError
+                    symbol = self.metals[rank-1][0]
+                    if key == 'topSpeedKmh':
+                        badge = symbol if player['speedMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.peak_speed(player)} {badge}')
+                    elif key in ('baseRepair', 'baseDestruction'):
+                        badge = symbol if player[key + 'Matches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.base_value(player, key)} {badge}')
+                    elif key == 'midairKills':
+                        badge = symbol if player['midairMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.midair_kills(player)} {badge}')
+                    elif key == 'longestKillM':
+                        badge = symbol if player['distanceMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.kill_distance(player)} {badge}')
+                    elif key in ('avgLifeMs', 'longestLifeMs'):
+                        badge = symbol if player['lifeMatches'] >= response['minimumMatches'] else 'Fe *'
+                        values.append(f'{self.life_time(player[key])} {badge}')
+                    elif key == 'overall':
+                        values.append(symbol if player['qualified'] else 'Fe *')
+                    else:
+                        value = player[key]
+                        if key == 'flagHeldSeconds':
+                            value = self.duration(value)
+                        elif key == 'kd':
+                            value = f'{value:.2f}'
+                        values.append(f'{value} {symbol}')
+                rows.append((values, own))
+            minimum = response['minimumMatches']
+        except (KeyError, TypeError, ValueError, OverflowError):
+            view.message.set('Invalid player stats. Refresh to try again.')
+            return
+        view.tip.set('')
+        if getattr(self.lobby, 'career_seasons', False):
+            view.period.configure(values=('All time', *seasons), state='readonly' if seasons else 'disabled')
+        view.offset, view.sort = offset, sort
+        view.table.delete(*view.table.get_children())
+        for row, own in rows:
+            view.table.insert('', 'end', values=row, tags=('self',) if own else ())
+        view.previous.configure(state='normal' if offset else 'disabled')
+        view.next.configure(state='normal' if response['more'] and offset < 99975 else 'disabled')
+        view.message.set(f'Sorted by {view.titles[sort]} ↓   ·   * Unranked until {minimum} games   ·   Hover for metal'
+                         if rows else 'No player results yet.')
 
     def build_shared_ranked_view(self, tk, ttk, parent, background):
         panel = self.stats_views['shared-ranked'] = tk.Frame(parent, bg=background)
@@ -2389,6 +2958,12 @@ class RankedPugPanel:
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
+        elif self.stats_view in ('bots-ranked', 'bots-pubs'):
+            self.load_bots(self.stats_view[5:])
+        elif self.stats_view in ('bests-ranked', 'bests-pubs'):
+            self.load_bests(self.stats_view[6:])
+        elif self.stats_view in ('board-ranked', 'board-pubs'):
+            self.load_board(self.stats_view[6:])
         elif self.stats_view == 'shared-ranked':
             self.load_shared_ranked()
         else:
@@ -2601,6 +3176,21 @@ class RankedPugPanel:
                         self.career_history_message.set(error)
                     else:
                         self.render_career_history(value)
+                elif kind in ('bots-ranked', 'bots-pubs'):
+                    if error:
+                        self.stats_views[kind].message.set(error)
+                    else:
+                        self.render_bots(kind[5:], value)
+                elif kind in ('bests-ranked', 'bests-pubs'):
+                    if error:
+                        self.stats_views[kind].message.set(error)
+                    else:
+                        self.render_bests(kind[6:], value)
+                elif kind in ('board-ranked', 'board-pubs'):
+                    if error:
+                        self.stats_views[kind].message.set(error)
+                    else:
+                        self.render_board(kind[6:], *value)
                 elif kind == 'shared-ranked':
                     if error:
                         self.shared_ranked_message.set(error)
@@ -2987,7 +3577,9 @@ class ClusterLobbyBrowser:
         if not self.embedded and not self.live_join_row.winfo_manager():
             self.live_join_row.pack(side='left', before=self.spectate_button)
         self.live_join_button.configure(text='Join lobby' if target.get('setup') else 'Join match',
-                                        state='normal' if available and target.get('canJoin') else 'disabled')
+                                        state='normal' if available and target.get('canJoin')
+                                        and not self.live_team_reason(target) else 'disabled')
+        self.live_join_reason.set(target.get('joinReason') or self.live_team_reason(target))
         self.live_team.configure(state='readonly' if available and target.get('canJoin')
                                  and not target.get('setup') else 'disabled')
         self.spectate_button.configure(state='normal' if available and target.get('canSpectate') else 'disabled')
@@ -3060,6 +3652,27 @@ OPEN_LOBBY_RETRY_SECONDS = 6
 OPEN_LOBBY_MAX_AGE_SECONDS = 36
 
 
+def ask_dev_link(parent):
+    from tkinter import simpledialog
+    return simpledialog.askstring('Direct join · Dev only',
+        'Paste a phoenix-test:// link from a host you trust.\n'
+        'Unlisted servers are outside the approved directory.\n'
+        'Use the same Dev version. Shared stats are unavailable.', parent=parent)
+
+
+def dev_link_lobby(link, root, profile, *, proximity=None):
+    import group_connect
+    connection = group_connect.connect_unlisted(link, root, profile)
+    lobby = DirectClient(connection, proximity_settings=proximity)
+    try:
+        caps = lobby.capabilities()
+        address = f'{lobby.hostname}:{lobby.port}'
+        return lobby, ('unlisted:' + address, 'Unlisted · ' + address), caps
+    except BaseException:
+        lobby.close()
+        raise
+
+
 class RegionalServerPicker:
     open_lobby_channel = None
     connecting = False
@@ -3118,6 +3731,8 @@ class RegionalServerPicker:
             refresh.pack(side='left')
             if channel:
                 channel.pack(side='left', padx=(8, 0))
+        if channel_text and release_channel.current(ROOT) == 'test':
+            desktop.button(desktop.server_toolbar, 'Direct join…', self.direct_join, False).pack(anchor='w')
         self.status = desktop.label(desktop.server_toolbar, '', 10, color=MUTED, bg=PANEL)
         self.status.bind('<Configure>', lambda event: self.status.configure(wraplength=max(event.width, 1)))
         self.render(None)
@@ -3129,6 +3744,38 @@ class RegionalServerPicker:
             self.status.pack(fill='x')
         else:
             self.status.pack_forget()
+
+    def direct_join(self):
+        if self.connecting or not self.available():
+            self.show_notice('Leave your current lobby or match before joining directly.')
+            return
+        link = ask_dev_link(self.menu.winfo_toplevel())
+        if not link or self.connecting or not self.available():
+            return
+
+        def work():
+            try:
+                lobby, selected, caps = dev_link_lobby(link, ROOT, self.profile)
+                with closing(lobby):
+                    return lobby.connection, selected, caps, ''
+            except (OSError, ValueError, CommunityError) as exc:
+                return None, None, None, str(exc) or 'Direct join failed.'
+
+        def ready(result):
+            self.connecting = False
+            connection, selected, caps, error = result
+            if error or not self.available():
+                self.show_notice(error or 'Finish your current activity before connecting.')
+                return
+            self.switch_capabilities = caps
+            self.switch_action = None
+            self.on_switch(connection, selected)
+
+        self.connecting = True
+        self.show_notice('Checking the unlisted Dev host…')
+        if not self.desktop.run_async(work, ready):
+            self.connecting = False
+            self.show_notice('Starter is busy. Try again in a moment.')
 
     def add_local_list_setting(self, panel):
         import tkinter as tk
@@ -3198,6 +3845,9 @@ class RegionalServerPicker:
         if not versioned or primary[0] is not None:
             choices.insert(0, primary)
         current = self.selected[0] if self.selected else primary[0]
+        if self.selected and str(current).startswith('unlisted:'):
+            # Display the active session only. Never add it to directory rows or remote queries.
+            choices.insert(0, (current, self.selected[1], None))
         if versioned and self.selected and not any(ident == current for ident, _, _ in choices):
             lobby = self.desktop.lobby
             current = next((ident for ident, _, endpoint in choices
@@ -3479,7 +4129,7 @@ class RegionalServerPicker:
                         connection = group_connect.connect_listed(
                             endpoint, group_connect.player_seed(self.profile), ssl_context=self.coordinator.context)
                     except CommunityError:
-                        if action is not None:
+                        if action is not None or getattr(self.coordinator, 'unlisted', False) is True:
                             raise
                         connection = connect_regional(self.coordinator, ident, endpoint)
                 with closing(DirectClient(connection, ssl_context=self.coordinator.context)) as candidate:
@@ -3882,6 +4532,8 @@ def ask_after_connect_failure(parent, report, *, local_available, retry, log_pat
     links.pack(fill='x', pady=(12, 0))
     link(links, 'Open log', open_log)
     link(links, 'Open log folder', lambda: open_log(folder=True))
+    if report.channel == 'test':
+        extra_buttons.append(link(links, 'Direct join…', lambda: finish(('direct', None))))
     if invitation:
         extra_buttons.append(link(links, 'I have an invitation file from my host…',
                                   lambda: finish(('invitation', None))))
@@ -3930,6 +4582,15 @@ def recover_from_connect_failure(parent, report, *, root, profile, saved, local_
     while True:
         choice, value = ask_after_connect_failure(parent, report, local_available=local_available, retry=retry,
                                                   log_path=log_path, starter=starter, invitation=saved is not None)
+        if choice == 'direct':
+            link = ask_dev_link(parent)
+            if link:
+                try:
+                    lobby, selected, _ = dev_link_lobby(link, root, profile, proximity=proximity)
+                    return 'connected', (lobby, selected)
+                except (CommunityError, OSError, ValueError) as exc:
+                    messagebox.showerror('Direct join', str(exc), parent=parent)
+            continue
         if choice != 'invitation':
             return choice, value
         filename = choose_invitation_file(parent)
@@ -4306,7 +4967,12 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             key = tk.StringVar(window, value=f'Change binding ({PTT_KEY_NAMES[lobby.proximity_key]})')
 
             def toggle():
-                lobby.set_proximity_voice(enabled.get())
+                try:
+                    lobby.set_proximity_voice(enabled.get())
+                except OSError:
+                    enabled.set(lobby.proximity_enabled.is_set())
+                    messagebox.showwarning('Proximity voice', 'Voice is muted for this session. '
+                                           'Could not save the setting. Check it after reconnecting.', parent=window)
                 self.refresh_voice_notice()
                 if hasattr(self, 'tool_tips'):
                     self.tool_tips.event('setting_changed', 'proximity_voice')
@@ -4372,6 +5038,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             gui.show_panel('public' if lobby.public_only else 'lobbies')
         if lobby.pug_supported or getattr(lobby, 'career_supported', False):
             gui.pug_panel = RankedPugPanel(tk, gui, lobby)
+            if getattr(lobby, 'career_boards', False):
+                gui.pug_panel.board_id = local_board_id(local)
         if primary is not None and isinstance(lobby, DirectClient):
             coordinator = lobby if selected is None else DirectClient(primary)
         gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',

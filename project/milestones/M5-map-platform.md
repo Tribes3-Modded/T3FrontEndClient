@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-11
+- Updated: 2026-12-14
 - Target: not set
 - Repos: client, backend
 
@@ -34,6 +34,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #286 Install maps and sound packs from a downloaded ZIP
 - [ ] #212 Show other players' Light Spinfusor skins in matches (backend #137)
 - [x] #383 Weather a map draws itself, under its own name: objectives entry weather_drawn (backend #598)
+- [ ] #469 Use a verified host sound mirror during store outages
 
 ## Progress log
 
@@ -117,3 +118,13 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-11: dev/aoakeley: Map identity is the ID and level package; labels may repeat across games (TA Dangerous Crossing next to retail). custom_definitions, read_options, read_server_map_options and portable install no longer reject equal labels; Starter picker fallback skips ambiguous labels. Unit tests pass. Paired with the backend change.
 - 2026-12-11: Refs #286 on dev/t24085. Settings can restore missing cooked map files from an older ZIP using retained hash-checked session manifests. Local tests cover corrupt bytes, an altered manifest, a wrong fingerprint, repeat imports and unchanged current receipts. A published player ZIP and revisions without trusted metadata remain unverified.
 - 2026-12-11: On dev/t24085 for #286, ZIP and store sound-pack checks use the running Starter version. Older ZIPs preserve newer damaged selections and matching ones repair files. All 29 sound-pack tests and paired source checks passed. Published ZIP and in-game audio verification remain pending.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve 14 verified T2-ENV footstep waves and alternate them on grounded water travel by armor and depth. Cadence uses distance, pending in-game listening.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Resolve T2 armor breathing waves and play only during full submersion at ClosestLooping3d range. Default when a mesh has no explicit variant.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#657. Preserve inline ambient slot volume and pitch and accept omitted default properties. TA music and map data remain open.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#323. Count only published map IDs against the 128-map limit so absent legacy editions do not reserve portable slots.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#60. Use T2 splash falloff per armor and entry tier, retaining authored attenuation.
+- 2026-12-13: Refs #469. Retry unavailable sound downloads via the connected host while preserving store hashes, channel and category checks. Verified locally with backend #232 and the store offline.
+- 2026-12-13: Refs Tribes3-Modded/T3BackEndServer#7. Apply tiered splash scales and restore the original material color on pool reuse. Verified authored crossings and sound pack behavior in 56 tests.
+- 2026-12-13: Refs #97. Apply a verified lobby wall policy to tagged perimeter actors for players and spectators. Preserved cooked defaults. 89 tests passed, 3 skipped. Native match pending.
+- 2026-12-13: Refs #97. Include the actual default perimeter callback in the startup audio replay after #489 so the player-state tick remains covered.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#60. Apply a camera-based underwater room at 0.6 inside authored T2 water. Check independent loop playback, spectator transitions and cleanup. 70 audio tests and 22 contracts passed. Native listening pending.

@@ -14,7 +14,7 @@ from client_preparation import (MAX_PREPARED_IDENTITIES, empty_client_job, logge
 from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
-from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase
+from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase, archive_caption
 
 PUBLIC_CONNECT_SECONDS = 150
 JOIN_REQUEST = 'JOIN_REQUESTED'
@@ -37,11 +37,11 @@ def _cancelled_job_receipt(error, argv, artifacts):
 
 class CommunityGame:
     def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
-                 map_sync=None, flag_marker_size=None, weapon_state=None, retail_session=None):
+                 map_sync=None, flag_marker_percent=None, weapon_state=None, retail_session=None):
         self.lobby = lobby
         self.catalog_loader = catalog_loader
         self.map_sync = map_sync
-        self.flag_marker_size = flag_marker_size
+        self.flag_marker_percent = flag_marker_percent
         self.weapon_state = weapon_state
         self.retail_session = retail_session
         self.package = Path(package).resolve(strict=True)
@@ -66,6 +66,7 @@ class CommunityGame:
         self.failure_reason = None
         self.cancellation_written = False
         self.startup_phase = None
+        self.archive_caption = None
         self.startup_failure = None
         self.preparation_status = 'idle'
         self.preparation_error = None
@@ -384,12 +385,14 @@ class CommunityGame:
                     argv += ['--projectile-inheritance', json.dumps(settings, separators=(',',':'))]
             if target.get('flagIndicators') is True:
                 argv.append('--show-flag-indicators')
-                if self.flag_marker_size is not None:
-                    argv += ['--flag-marker-size', str(self.flag_marker_size)]
+                if self.flag_marker_percent is not None:
+                    argv += ['--flag-marker-percent', str(self.flag_marker_percent)]
             if weather_off:
                 argv.append('--no-weather')
             if target.get('minimapVisibility'):
                 argv += ['--minimap-visibility', target['minimapVisibility']]
+            if 'boundaryWall' in target:
+                argv += ['--boundary-wall', 'block' if target['boundaryWall'] else 'ignore']
             if (target.get('boundary') or {}).get('warn_players') is False:
                 argv.append('--no-boundary-warning')
             if public_name is not None:
@@ -510,6 +513,7 @@ class CommunityGame:
             lines = log.read_text(errors='replace').splitlines()
             phase = observed_phase(lines)
             if phase is not None: self.startup_phase = phase
+            self.archive_caption = archive_caption(lines) if phase == 'verifying_game' else None
             failure = observed_failure(lines)
             if failure is not None: self.startup_failure = failure
             for line in lines:
@@ -631,7 +635,7 @@ class CommunityGame:
                         self.failure_reason = self.error = 'Disconnected from the match. Use Join game to reconnect.'
                         self.status = 'stopping'
                     elif self.role == 'public' and self._public_connection_expired(lines, phase):
-                        self.failure_reason = self.error = 'Public CTF could not finish connecting. Use Join Public CTF to try again.'
+                        self.failure_reason = self.error = 'Could not connect to the public lobby. Select Play Now to try again.'
                         self.status = 'stopping'
                     elif self.status == 'starting' and phase == 'playing':
                         self.status = 'playing'
@@ -642,6 +646,8 @@ class CommunityGame:
                 self._request_cancel()
             preparation=self.preparation_snapshot()
             progress=PHASES.get(self.startup_phase) if self.status=='starting' else None
+            if self.status == 'starting' and self.startup_phase == 'verifying_game':
+                progress = self.archive_caption or progress
             if self.status == 'finished' and self.scoreboard_return:
                 progress = 'Match ended. Back in the lobby.'
             if self.status=='starting' and self.startup_phase=='preparing_client' and preparation['status']=='preparing':
@@ -671,7 +677,10 @@ class CommunityGame:
                 if log.is_file():
                     if log.stat().st_size>1048576:raise CommunityError('Preparation output exceeded its bound.')
                     lines=log.read_text(errors='replace').splitlines()
-                    progress=PHASES.get(observed_phase(lines))
+                    phase = observed_phase(lines)
+                    progress = PHASES.get(phase)
+                    if phase == 'verifying_game':
+                        progress = archive_caption(lines) or progress
                     for line in reversed(lines):
                         match=re.fullmatch(r'CLIENT_PREPARATION_PROGRESS\|([0-9]{1,5})/([0-9]{1,5})',line)
                         if match:

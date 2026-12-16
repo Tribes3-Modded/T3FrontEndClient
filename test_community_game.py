@@ -53,6 +53,23 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('try again', result['error'])
         cancel.assert_called_once()
 
+    def test_archive_read_progress_reaches_preparation_and_match(self):
+        artifacts = self.game.artifacts / 'archive'
+        (artifacts / 'owner').mkdir(parents=True)
+        log = artifacts / 'owner/stdout.log'
+        lines = 'CLIENT_STARTUP|phase=verifying_game\nGAME_ARCHIVE_PROGRESS|42\nGAME_ARCHIVE_PROGRESS|101\n'
+        log.write_text(lines)
+        self.game.preparation_artifacts = artifacts
+        self.game.preparation_status = 'preparing'
+        self.game.status = 'starting'
+        self.game.startup_phase = 'preparing_client'
+        self.assertEqual(self.game.snapshot()['progress'], 'Checking game archive (42%)')
+        self.game.current_artifacts = artifacts
+        self.game._session(artifacts)
+        self.assertEqual(self.game.snapshot()['progress'], 'Checking game archive (42%)')
+        log.write_text(lines + 'CLIENT_STARTUP|phase=staging_game\n')
+        self.assertEqual(self.game.snapshot()['progress'], 'Preparing your isolated game session…')
+
     def test_file_progress_reaches_join_status_and_invalid_counts_are_ignored(self):
         artifacts=self.game.artifacts/'prepare';(artifacts/'owner').mkdir(parents=True)
         log=artifacts/'owner/stdout.log'
@@ -439,6 +456,12 @@ class CommunityGameTest(unittest.TestCase):
                 with self.subTest(observer=observer):
                     legacy = client._validated_target(match, 'Stonehenge', spectator=observer)
                     self.assertNotIn('minimapVisibility', legacy)
+                    self.assertNotIn('boundaryWall', legacy)
+                    for block in (True, False):
+                        target = client._validated_target(dict(match, boundaryWall=block), 'Stonehenge', spectator=observer)
+                        self.assertIs(target['boundaryWall'], block)
+                    with self.assertRaisesRegex(CommunityError, 'Invalid boundary wall'):
+                        client._validated_target(dict(match, boundaryWall=1), 'Stonehenge', spectator=observer)
                     hidden = client._validated_target(dict(match, minimapVisibility='hidden'), 'Stonehenge',
                                                       spectator=observer)
                     self.assertEqual(hidden['minimapVisibility'], 'hidden')
@@ -477,13 +500,19 @@ class CommunityGameTest(unittest.TestCase):
                 self.game.owner.run_owned_job = run
                 target = dict(self.lobby.match_target())
                 target.pop('boundary', None)
+                target.pop('boundaryWall', None)
                 if boundary is not None:
                     target['boundary'] = boundary
+                    target['boundaryWall'] = expected
                 self.lobby.match_target = lambda target=target: dict(target)
                 self.game.start()
                 self.assertTrue(done.wait(2))
                 self.game.wait(2)
                 self.assertEqual('--no-boundary-warning' in captured, expected)
+                if boundary is None:
+                    self.assertNotIn('--boundary-wall', captured)
+                else:
+                    self.assertEqual(captured[captured.index('--boundary-wall') + 1], 'block' if expected else 'ignore')
 
     def test_unconfirmed_cleanup_is_quarantined(self):
         self.game.owner.run_owned_job = lambda *a,**k: {'status':'terminal','exit_code':0,'job_active_processes_at_parent_exit':1}
@@ -527,7 +556,7 @@ class CommunityGameTest(unittest.TestCase):
         argv = []
         match_target = self.lobby.match_target
         self.lobby.match_target = lambda: dict(match_target(), flagIndicators=True)
-        self.game.flag_marker_size = 4
+        self.game.flag_marker_percent = 100
         self.lobby.reconnect_requires_new_game = True
 
         def owner(command, *args, **kwargs):
@@ -542,7 +571,7 @@ class CommunityGameTest(unittest.TestCase):
         try:
             self.assertTrue(launched.wait(2))
             self.assertIn('--show-flag-indicators', argv)
-            self.assertEqual(argv[argv.index('--flag-marker-size') + 1], '4')
+            self.assertEqual(argv[argv.index('--flag-marker-percent') + 1], '100')
             from client_preparation import stable_lobby_path
             run = stable_lobby_path(self.game.workspace, self.game.package)
             run.mkdir()

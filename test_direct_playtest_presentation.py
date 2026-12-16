@@ -5,6 +5,8 @@ import unittest
 
 from lupa.lua54 import LuaRuntime
 
+from community_maps import rounds_goal
+
 
 FIXTURE = r"""
 local f={events={},widgets={},scoreboards={},team1=0,team2=0}
@@ -302,6 +304,32 @@ class DirectPlaytestPresentationTests(unittest.TestCase):
         bar.failFriendly = False
         f.refresh()
         self.assertEqual(bar.UI_Game_Scorebar_ScoreCount.ScoreText.value, '4')
+
+    def test_arena_tab_tracks_round_wins_not_respawn_pools(self):
+        for team in (1, 2):
+            with self.subTest(team=team):
+                f = self.fixture()
+                f.ps.r_TeamId = team
+                tab = f.addScoreboard(f.world, f.pc)
+                foreign = f.addScoreboard(f.otherWorld, f.pc)
+                for number, live, pools, wins in (
+                    (2, True, (0, 0), (1, 0)),
+                    (2, False, (0, 0), (1, 1)),
+                    (3, True, (8, 6), (1, 1)),
+                ):
+                    f.setScores(*pools)
+                    f.gs.r_ScoreToWin = rounds_goal(2, wins, number, live)
+                    f.refresh()
+                    self.assertEqual(tab.ScoreText_Friendly.value, str(wins[team - 1]))
+                    self.assertEqual(tab.ScoreText_Enemy.value, str(wins[2 - team]))
+                    self.assertEqual(foreign.ScoreText_Friendly.value, '0')
+                    self.assertEqual(foreign.ScoreText_Enemy.value, '0')
+                # When the host clears the encoded goal, use native final scores.
+                f.gs.r_ScoreToWin = 2
+                f.setScores(1, 2)
+                f.refresh()
+                self.assertEqual(tab.ScoreText_Friendly.value, str(team))
+                self.assertEqual(tab.ScoreText_Enemy.value, str(3 - team))
 
     def test_tab_and_results_scoreboards_reconcile_late_and_use_local_team(self):
         f = self.fixture()

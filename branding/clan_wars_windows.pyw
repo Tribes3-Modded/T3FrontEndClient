@@ -50,6 +50,11 @@ try:
 
             def launch(on_ready):
                 try:
+                    if (root / 'player_key_backup.py').is_file():
+                        from player_key_backup import before_login
+                        from release_installs import starter_profile
+                        if not before_login(starter_profile(), close_splash=end_starting):
+                            return
                     if (root / 'phoenix_unreal_start.py').is_file():
                         from phoenix_unreal_start import close_starter_after_menu
                         try:
@@ -62,6 +67,8 @@ try:
                             traceback.print_exc()
                             print(f'The in-game menu could not start, so the classic launcher opens: {exc}',
                                   flush=True)
+                            # Say why in the window, as the Linux Starter does (#427): never a silent fallback.
+                            os.environ['PHOENIX_STARTER_NOTICE'] = f'The in-game menu could not start: {exc}'[:300]
                     from clan_wars import launch as start
                     start(root, on_ready=on_ready)
                 finally:

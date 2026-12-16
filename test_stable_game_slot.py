@@ -75,6 +75,7 @@ class StableGameSlotTest(unittest.TestCase):
         cases = (
             ('prepared', self.base / 'releases' / 'test-v2026.12.01.001', True),
             ('game only', self.base / 'releases' / 'v2026.12.01.002', True),
+            ('unrelated marker path', self.base / 'releases' / 'v2026.12.01.005', False),
             ('lobby only', self.base / 'releases' / 'test-v2026.12.01.003', True),
             ('unknown', self.base / 'releases' / 'test-v2026.12.01.004', False),
             ('other install', other, False),
@@ -89,12 +90,18 @@ class StableGameSlotTest(unittest.TestCase):
             if kind != 'lobby only':
                 game.mkdir(parents=True)
                 (game / 'test.exe').write_bytes(b'exe')
-            if kind == 'game only':
+            if kind in ('game only', 'unrelated marker path'):
                 adapter = game / cp.REL / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
                 adapter.parent.mkdir(parents=True)
-                source = (Path(cp.__file__).parent / 'lua' / 'client.lua').read_text(encoding='utf-8')
-                source = source.replace('@@OUTPUT@@', json.dumps((lobby / 'events.txt').as_posix()))
-                source = source.replace('@@FLAG_MARKERS@@', json.dumps((package / 'lua/flag_markers.lua').as_posix()))
+                # The per-release slot format predates the inline HUD policy.
+                # Only the legacy loader is proof, never a path used by radar.
+                output = json.dumps((lobby / 'events.txt').as_posix())
+                marker = json.dumps((package / 'lua/flag_markers.lua').as_posix())
+                source = f'local OUTPUT={output}\n'
+                if kind == 'game only':
+                    source += f'  local factory=false and enabled_flag_markers or assert(loadfile({marker}))()\n'
+                else:
+                    source += f'local filename=tostring({marker})\n'
                 adapter.write_text(source, encoding='utf-8')
             elif kind != 'unknown':
                 lobby.mkdir()

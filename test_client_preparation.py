@@ -84,15 +84,17 @@ class ClientPreparationTest(unittest.TestCase):
    path.write_bytes((root / name).read_bytes())
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
   valid_label = 'Palo Alto "Beta" \\ West (US West)'
-  for settings, saved_size, handoff_size, server_label in (
-      ({}, None, None, None), ({}, 3, None, valid_label), ({'thumper': [30, 70]}, 3, 4, 'Invalid\nlabel')):
+  for wall, (settings, saved_size, handoff_size, server_label) in zip((None, "block", "ignore"), (
+      ({}, None, None, None), ({}, 75, None, valid_label), ({'thumper': [30, 70]}, 75, 100, 'Invalid\nlabel')), strict=True):
    with self.subTest(settings=settings, saved_size=saved_size, handoff_size=handoff_size):
     descriptor = self.prepare()
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
             '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
             '--prepared-sha256', descriptor['sha256'], '--show-flag-indicators']
+    if wall:
+     argv += ['--boundary-wall', wall]
     if handoff_size is not None:
-     argv += ['--flag-marker-size', str(handoff_size)]
+     argv += ['--flag-marker-percent', str(handoff_size)]
     if settings:
      argv += ['--projectile-inheritance', json.dumps(settings)]
     if server_label is not None:
@@ -104,9 +106,11 @@ class ClientPreparationTest(unittest.TestCase):
      script = Path(argv[0]).parent / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
      code = script.read_text(encoding='utf-8')
      LuaRuntime().compile(code)
+     wall_value = {None: 'nil', 'block': 'true', 'ignore': 'false'}[wall]
+     self.assertIn(f'local blockPerimeter={wall_value}\n', code)
      expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
      self.assertIn(f'local matchServerLabel={expected_label}\n', code)
-     self.assertIn(f'local markerScale={(handoff_size or saved_size or 4) / 4}\n', code)
+     self.assertIn(f'local markerScale={(handoff_size or saved_size or 100) / 100}\n', code)
      self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:
       self.assertEqual(payload.read_bytes(), b'T3PROJECTILE1\nthumper|30|70\n')
@@ -127,8 +131,8 @@ class ClientPreparationTest(unittest.TestCase):
           patch.dict(sys.modules, {'owned_native_session': SimpleNamespace(run_owned_job=run_owned_job)}),
           redirect_stdout(io.StringIO())):
      if saved_size is not None:
-      from player_profile import save_flag_marker_size
-      save_flag_marker_size(saved_size)
+      from player_profile import save_flag_marker_percent
+      save_flag_marker_percent(saved_size)
      profile.return_value.__enter__.return_value.directory.side_effect = lambda run: run / 'profile'
      client_entry.main()
     self.assertEqual(len(launched), 1)
@@ -209,7 +213,11 @@ class ClientPreparationTest(unittest.TestCase):
      self.assertFalse(image.exists())
  def test_selected_map_preparation_does_not_read_unrelated_bundled_assets(self):
   (self.package/'content/Maps/map.uasset').unlink()
-  package = verify_package(self.package, skip_cooked=True)
+  steps = []
+  package = verify_package(self.package, skip_cooked=True, progress=lambda n,total:steps.append((n,total)))
+  count = sum(not row['path'].startswith('content/') for row in package['files'])
+  self.assertGreater(count,0)
+  self.assertEqual(steps,[(n,count) for n in range(count+1)])
   download = self.workspace/'selected.asset'
   download.write_bytes(b'selected')
   item = {'path':'content/Community/Selected/Tile.uasset','bytes':8,'sha256':digest(download)}
@@ -270,6 +278,19 @@ class ClientPreparationTest(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'expired'):self.claim(descriptor,clock=lambda:float('inf'))
  def stable(self):
   return lock_stable_game(self.package,self.source,self.workspace)
+ def test_damaged_ready_is_rebuilt_once_on_the_same_install(self):
+  with self.stable() as stable:
+   self.prepare(stable=stable)
+   for raw in (b'',b'{',b'[]',b'{"bulk":null}',bytes([255])):
+    with self.subTest(raw=raw):
+     stable.ready.write_bytes(raw)
+     restored=self.prepare(stable=stable)
+     self.assertEqual(self.claim(restored,stable=stable)['stable_game'],str(stable.game))
+     self.assertTrue(json.loads(stable.ready.read_bytes())['bulk'])
+     asset=stable.game/'Topaz/Content/Paks/original.pak'
+     before=identity(asset)
+     self.prepare(stable=stable)
+     self.assertEqual(before,identity(asset))
  def test_stable_slot_reuses_verified_executable_runtime_and_bulk_across_preparations(self):
   with self.stable() as stable:
    first=self.prepare(stable=stable)
@@ -326,6 +347,29 @@ class ClientPreparationTest(unittest.TestCase):
    self.assertEqual(mod.read_text(), 'return "second"')
    self.assertEqual((mod.parents[2]/'mods.txt').read_text(), 'CommunityLauncher : 1\n')
    self.assertEqual(list(self.workspace.glob('lobby-install-*')),[stable.lobby])
+ def test_next_join_keeps_the_previous_matchs_client_events(self):
+  # #538: each preparation recreates the kept client's session folder, which erased the last match's events.
+  from client_preparation import PREVIOUS_EVENTS_LIMIT
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   (stable.lobby/'events.txt').write_text('match one\n')
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   self.assertEqual((stable.lobby/'events-prev.txt').read_text(),'match one\n')
+   self.assertFalse((stable.lobby/'events.txt').exists())
+   (stable.lobby/'events.txt').write_text('match two\n')
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   self.assertEqual((stable.lobby/'events-prev.txt').read_text(),'match two\n')
+   # Only the last 1 MiB of a long run is kept.
+   (stable.lobby/'events.txt').write_bytes(b'x'*16+b'y'*PREVIOUS_EVENTS_LIMIT)
+  with self.stable() as stable:
+   self.claim(self.prepare(stable=stable),stable=stable)
+   self.assertEqual((stable.lobby/'events-prev.txt').read_bytes(),b'y'*PREVIOUS_EVENTS_LIMIT)
+  with self.stable() as stable:
+   # A match that wrote no events leaves nothing to keep.
+   self.prepare(stable=stable)
+   self.assertFalse((stable.lobby/'events-prev.txt').exists())
  def test_stable_preparation_references_shared_objectives_without_copying_them(self):
   cache=self.workspace/'map-downloads';cache.mkdir()
   rows=[]
@@ -549,7 +593,10 @@ class ClientPreparationTest(unittest.TestCase):
   base=self.package/'base-game-manifest.json';base.write_text(json.dumps(self.original))
   self.package_manifest['files'].append({'path':base.name,'bytes':base.stat().st_size,'sha256':digest(base)})
   (self.package/'package-manifest.json').write_text(json.dumps(self.package_manifest))
+  cache=self.workspace/'verified-source.json'
+  cache.write_bytes(b'[]')
   original,observed,verification=support.verify_game(self.source,self.workspace)
+  self.assertEqual(json.loads(cache.read_bytes())['identities'],observed)
   self.assertEqual(observed,{item['path']:list(identity(self.source/item['path']))for item in original['files']})
   self.original,self.source_ids=original,observed
   self.assertTrue(self.claim(self.prepare())['private_executable_sha256'])

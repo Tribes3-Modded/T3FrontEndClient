@@ -56,7 +56,6 @@ constexpr FMenuPage MenuPages[] = {
     {TEXT("PlayPage"), TEXT("PLAY"), TEXT("PAGE|play")},
     {TEXT("MapsPage"), TEXT("Maps"), TEXT("PAGE|maps")},
     {TEXT("AboutPage"), TEXT("About this launcher"), TEXT("PAGE|about")},
-    {TEXT("PublicPage"), TEXT("Public CTF"), TEXT("PAGE|public")},
     {TEXT("StatsPage"), TEXT("Stats"), TEXT("PAGE|stats")},
     {TEXT("ArmorPage"), TEXT("Armor"), TEXT("PAGE|armor")},
     {TEXT("SettingsPage"), TEXT("Settings"), TEXT("PAGE|settings")},
