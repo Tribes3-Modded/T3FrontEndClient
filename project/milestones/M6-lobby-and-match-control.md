@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-16
 - Target: not set
 - Repos: client, backend
 
@@ -52,6 +52,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #348 Select a playable mode on hosts with no CTF maps (paired with backend #288)
 - [ ] #427 Starter: empty/corrupt saved JSON forces a new game folder every start instead of being repaired
 - [ ] #434 Starter: seed blank player settings via Import retail settings; don't flag the game's line-break-only INIs
+- [ ] #558 Lobby mutators: confirm Reset to defaults, and turn flag indicators on by default (host + client)
 - [ ] #462 Offer the server release before launching the retail game on Windows and Linux
 - [ ] #467 Keep expensive cooked assets verified across large catalogs
 - [ ] #471 Show start request progress before the first host reply
@@ -221,3 +222,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#741. Arena round clock reads the host's round phase end time while a round is live, so round 1 (live on first sight) and mid-round joiners show TA's 10:00 clock; hosts without round phases keep the old live-flag clock. Branch dev/aoakeley. Lua unit tests pass; not checked in game.
 - 2026-12-14: Added client #543 (in-game retail settings import always refuses while the game runs); issue only, no code yet.
 - 2026-12-14: Refs #543. Queue or cancel retail settings import in the fullscreen menu and consume once before the next home launch with existing backups and running-game checks. 48 tests passed, one skipped, 22 contracts passed.
+- 2026-12-16: Refs #558 and Tribes3-Modded/T3BackEndServer#762. Reset to defaults in Lobby mutators now asks "Are you sure?" with Reset and Cancel, and Cancel changes nothing. Flag indicators (GRAB/DEFEND and flag icons) default to on in the shared lobby rules. Rooms from older hosts are turned on unless the player saved off. Passed 152 launcher and lobby tests (15 skipped) and paired check_source both ways. Not checked in game.
