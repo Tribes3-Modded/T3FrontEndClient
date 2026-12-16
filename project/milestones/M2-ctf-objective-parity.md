@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-15
 - Target: not set
 - Repos: client, backend
 
@@ -68,3 +68,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Refs #534, dev/aoakeley. A Drydock probe (Dec 14, retail-bound icon with our sync off, next to a client-built twin) showed retail itself hides a loose flag's icon while it is on screen within about 1.5 m of the camera, and shows it again only on a held change or a view change: after a forward throw it stayed hidden 8.6 s through the flight and on the ground. Both icon kinds behaved alike. By DMW's choice, an improvement over retail: our held-state sync now shows a loose flag's hidden icon again once it is on screen and more than 3 m from the camera (same native call, at most once a second), for retail-bound and client-built icons. Near, carried and home icons are unchanged. Unit tests only; not checked in game.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#727. Remove flight sampling from Starter after backend #738. Retain a single correction within 200 ms.
 - 2026-12-14: Client #545 on dev/aoakeley: each stand widget bound to a Map Tool local stand now gets the current held state once when it appears or is replaced, with a FLAG_STAND_LOCAL_RESYNC event. Fixture test fails on old code; native rejoin on GS01 not yet checked.
+- 2026-12-15: Refs #554 and #545. Seed the widget holder cache for client-created stands and refresh on binding, team and holder changes. Regression fixture covers late team, widget replacement and callback retry. Native TA and T2 comparisons pending.
