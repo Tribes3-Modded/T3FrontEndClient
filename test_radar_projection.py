@@ -275,6 +275,17 @@ function f.retire()
     function gs:GetFullName() return 'a different remote level' end
     return runtime.tick(pc,gs)
 end
+f.queued={}
+function ExecuteInGameThreadAfterFrames(frames,fn)
+    assert(frames==1)
+    if f.frames_fail then error('frames refused') end
+    f.queued[#f.queued+1]=fn
+end
+function f.next_frame()
+    local due=f.queued;f.queued={}
+    for _,fn in ipairs(due) do fn() end
+    return #f.queued
+end
 function f.set_pawn(x,y)
     if x==nil then pc.Pawn=nil return end
     local pawn=object('Local pawn')
@@ -402,6 +413,58 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
         self.assertAlmostEqual(w.TargetTranslation.Y, 4000*w.MapScale)
 
+    def test_hud_follow_runs_every_frame_between_ticks(self):
+        # #560: the client tick is 1 s; the follow loop moves the view each frame.
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertEqual(len(f.queued), 1, 'one loop')
+        self.assertTrue(f.tick())
+        self.assertEqual(len(f.queued), 1, 'a later tick does not start a second loop')
+        for step in range(1, 4):
+            f.set_pawn(10000 + 300*step, 2000)
+            self.assertEqual(f.next_frame(), 1)
+            self.assertAlmostEqual(w.TargetTranslation.X, -(10000 + 300*step)*w.MapScale)
+            self.assertAlmostEqual(w.CachedMapTranslation.X, -(10000 + 300*step)*w.MapScale)
+        f.set_pawn(100000, -90000)
+        f.next_frame()
+        self.assertAlmostEqual(w.TargetTranslation.X, -46500*w.MapScale, msg='clamped each frame')
+
+    def test_follow_loop_stops_without_a_pawn_and_restarts_on_respawn(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.set_pawn(None, None)
+        self.assertEqual(f.next_frame(), 0, 'loop ends with the pawn')
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        f.set_pawn(-5000, 0)
+        self.assertTrue(f.tick())
+        self.assertEqual(len(f.queued), 1, 'restarted after respawn')
+        self.assertAlmostEqual(w.TargetTranslation.X, 5000*w.MapScale)
+
+    def test_follow_loop_stops_when_the_runtime_retires(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        self.assertTrue(f.retire())
+        f.set_pawn(20000, 2000)
+        self.assertEqual(f.next_frame(), 0)
+        self.assertAlmostEqual(f.widget.TargetTranslation.X, -10000*f.widget.MapScale)
+
+    def test_follow_loop_error_is_reported_once_and_the_tick_still_follows(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.frames_fail = True
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.set_pawn(20000, 2000)
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(f.widget.TargetTranslation.X, -20000*f.widget.MapScale)
+        errors = [r for r in f.reports.values() if str(r).startswith('MINIMAP_FOLLOW_ERROR|')]
+        self.assertEqual(len(errors), 1, errors)
+
     def test_fullscreen_map_ignores_the_pawn_and_keeps_pan(self):
         f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},frame={width=420,height=260}}")
         f.make_fullscreen()
@@ -413,6 +476,7 @@ class RadarProjectionTest(unittest.TestCase):
         w.TargetTranslation = f.point(42, 57)
         self.assertTrue(f.tick())
         self.assertEqual((w.TargetTranslation["X"], w.TargetTranslation["Y"]), (42, 57))
+        self.assertEqual(len(f.queued), 0, 'no follow loop for the full-screen map')
 
     def test_placeholder_clears_even_when_the_correct_brush_is_still_bound(self):
         for image in ("", ",image_file='valid.png'"):
