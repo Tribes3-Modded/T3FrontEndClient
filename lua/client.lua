@@ -3915,6 +3915,13 @@ return function(env)
  local function same_point(a,b)
   return a and b and near(a.X,b.X) and near(a.Y,b.Y)
  end
+ -- The HUD minimap is the map widget inside UI_Game_MiniMap_C; the full-screen map is not.
+ local function is_hud_minimap(widget)
+  local tree=widget:GetOuter()
+  local frame=valid(tree) and tree:GetOuter() or nil
+  return valid(frame) and frame:GetClass():GetFullName()==
+   'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C'
+ end
  local function configure_framing(widget,record,initialize)
   local width=state.capture_width
   local scale=1024/width
@@ -3946,8 +3953,29 @@ return function(env)
    local theta=math.rad(minimap.rotation_deg+90)
    widget:RotateMapToVector({X=math.cos(theta),Y=math.sin(theta)})
   end
+  -- #556: the HUD minimap follows the local pawn. Retail never did; the full-screen
+  -- map keeps its authored centre and the player's pan. The point is clamped to
+  -- the play area, so the view never centres outside the map.
+  local hud=is_hud_minimap(widget)
+  local pawn=hud and state.pc.Pawn or nil
+  local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
   if widget.DefaultRadar then
    record.applied_center=nil
+  elseif at and finite(at.X) and finite(at.Y) then
+   local x,y=at.X,at.Y
+   if minimap.extent then
+    local cx,cy=minimap.center and minimap.center[1] or 0,minimap.center and minimap.center[2] or 0
+    local hx,hy=minimap.extent[1]/2,minimap.extent[2]/2
+    x=math.max(cx-hx,math.min(cx+hx,x))
+    y=math.max(cy-hy,math.min(cy+hy,y))
+   end
+   local translation={X=-x*widget.MapScale,Y=-y*widget.MapScale}
+   if initialize or not same_point(widget.TargetTranslation,translation) then
+    widget.DefaultMapTranslation=translation
+    widget.TargetTranslation=translation
+    widget:UpdateTranslation(0,false)
+   end
+   record.applied_center=translation
   elseif minimap.center then
    local translation={X=-minimap.center[1]*widget.MapScale,Y=-minimap.center[2]*widget.MapScale}
    local prior,target=widget.DefaultMapTranslation,widget.TargetTranslation
@@ -3960,11 +3988,9 @@ return function(env)
    end
    record.applied_center=translation
   end
-  if minimap.frame then
-   local tree=widget:GetOuter()
-   local frame=valid(tree) and tree:GetOuter() or nil
-   if valid(frame) and frame:GetClass():GetFullName()==
-      'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C' then
+  if minimap.frame and hud then
+   local frame=widget:GetOuter():GetOuter()
+   do
     local retainer=frame.RetainerBox_0
     local slot=valid(retainer) and retainer.Slot or nil
     if valid(slot) then

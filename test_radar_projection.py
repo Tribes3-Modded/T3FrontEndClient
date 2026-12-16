@@ -275,6 +275,17 @@ function f.retire()
     function gs:GetFullName() return 'a different remote level' end
     return runtime.tick(pc,gs)
 end
+function f.set_pawn(x,y)
+    if x==nil then pc.Pawn=nil return end
+    local pawn=object('Local pawn')
+    function pawn:K2_GetActorLocation() return {X=x,Y=y,Z=0} end
+    pc.Pawn=pawn
+end
+function f.make_fullscreen()
+    local other=object('fullscreen root')
+    function other:GetClass() return object('WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_FullscreenMap.UI_Game_FullscreenMap_C') end
+    function widget:GetOuter() return {GetOuter=function()return other end} end
+end
 f.teams=teams
 f.widget=widget
 f.player_state=pc.PlayerState
@@ -355,6 +366,53 @@ class RadarProjectionTest(unittest.TestCase):
         self.assertTrue(f.tick())
         self.assertEqual((w.TargetTranslation["X"], w.TargetTranslation["Y"], w.TargetZoom), (42, 57, 1.5))
         self.assertEqual(f.frame.writes, writes)
+
+    def test_hud_minimap_follows_the_local_pawn(self):
+        # #556: retail never followed; the HUD minimap now centres on the player each tick.
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},rotation_deg=35,frame={width=420,height=260}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -10000*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, -2000*w.MapScale)
+        self.assertAlmostEqual(w.CachedMapTranslation.X, -10000*w.MapScale)
+        self.assertAlmostEqual(w.CachedMapRotationAngle, 35)
+        self.assertEqual((f.frame.size.X, f.frame.size.Y), (420, 260))
+        f.set_pawn(-20000, 15000)
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(w.TargetTranslation.X, 20000*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, -15000*w.MapScale)
+        self.assertAlmostEqual(w.DefaultMapTranslation.Y, -15000*w.MapScale)
+
+    def test_hud_follow_is_clamped_to_the_play_area(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(100000, -90000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -46500*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, 34000*w.MapScale)
+
+    def test_hud_without_a_pawn_keeps_the_authored_center(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.set_pawn(None, None)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        self.assertAlmostEqual(w.TargetTranslation.Y, 4000*w.MapScale)
+
+    def test_fullscreen_map_ignores_the_pawn_and_keeps_pan(self):
+        f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000},frame={width=420,height=260}}")
+        f.make_fullscreen()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        w = f.widget
+        self.assertAlmostEqual(w.TargetTranslation.X, -1500*w.MapScale)
+        self.assertIsNone(f.frame.size, 'the HUD frame size is not applied to the full-screen map')
+        w.TargetTranslation = f.point(42, 57)
+        self.assertTrue(f.tick())
+        self.assertEqual((w.TargetTranslation["X"], w.TargetTranslation["Y"]), (42, 57))
 
     def test_placeholder_clears_even_when_the_correct_brush_is_still_bound(self):
         for image in ("", ",image_file='valid.png'"):
