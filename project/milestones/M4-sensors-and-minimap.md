@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-16
 - Target: not set
 - Repos: client, backend
 
@@ -23,6 +23,7 @@ The client radar and minimap show what the host's sensors and power state allow.
 - [ ] #205 Give enemy pings aim tolerance while respecting cover
 - [ ] #307 Use the custom frame on the in-game radar
 - [ ] #524 Minimap hides the flag while it is carried
+- [ ] #556 HUD minimap follows the player on Map Tool maps (clamped to the play area)
 
 ## Progress log
 
@@ -47,3 +48,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-14: #510: added a test that retail minimaps keep their native zoom and map scale untouched by map.json zoom (DMW: retail size is right). dev/aoakeley PR into test; radar tests pass.
 - 2026-12-14: Refs #524, #416. The minimap keeps a carried flag's icon on its carrier (d10ab58's approach, dropped by 13ae302 on Dec 4) next to retail's carrier badge; your own arrow is one switch, on (DMW, Dec 14). Unit tests only; not yet seen in game.
 - 2026-12-14: Refs #531 and #532. Recover authored minimap framing and native or PNG backgrounds after reset without overriding pan or zoom.
+- 2026-12-16: #556: HUD minimap follows the local pawn on Map Tool maps, clamped to the play area; full-screen map unchanged (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.
