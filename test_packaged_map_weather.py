@@ -370,6 +370,63 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 data = self.lua.execute(path.read_text(encoding='utf-8'))[name]
                 self.assertEqual(data.turrets_per_team, expected)
 
+    def author_key_export(self, editor_world=None, top_level=True):
+        # Shaped like DMW_TWLKatabatic_T2 v008 (#577): an author-key id, the layout and its interior circuits in
+        # editor_layout, and the sound set and weather only at the top level.
+        name = 'DMW_TWLKatabatic_T2'
+        definition = MapDefinition(name, 'Katabatic', name, f'Arena_{name}_P')
+        self.definitions[name] = definition
+        world = f'{definition.package}.{definition.level}:'
+        editor = f'''editor_layout={{format=1,map_id={name!r},package={definition.package!r},
+              world={(editor_world or world)!r},descriptor={{asset_group={name!r}}},
+              layout={{radars_per_team=1,turrets_per_team=2,generators_per_team=2,
+                entries={{{{role="generator",team=1,power_group="T2Group19"}}}},
+                power_groups={{T2Group19={{team=1,mode="generators"}},T2Group70={{team=1,mode="always_on"}}}},
+                powered_interiors={{{{actor="StaticMeshActor_1",power_group="T2Group19"}}}}}}}}'''
+        header = (f'format=1,map_id={name!r},package={definition.package!r},world={world!r},sound_set="T2",'
+                  'weather={kind="snow",density=1.0,speed=91.88,actors={{actor="Weather_00",index=0}}},'
+                  if top_level else '')
+        source = f'return setmetatable({{{header}{editor}}},{{__call=function() return nil end}})'
+        row = self.add_adapter(source, definition)
+        path = write_map_definitions(self.root, self.run, self.definitions, definition, {'files': [row]})
+        return self.lua.execute(path.read_text(encoding='utf-8'))[name], world
+
+    def test_author_key_t2_export_keeps_emergency_lighting_turrets_and_top_level_weather(self):
+        data, world = self.author_key_export()
+        # client.lua's emergency lighting runs for the row whose world matches and that has interior_power.
+        self.assertEqual(data.world, world)
+        self.assertEqual(data.interior_power.interiors[1].actor, 'StaticMeshActor_1')
+        self.assertEqual(data.interior_power.groups.T2Group19.mode, 'generators')
+        self.assertEqual(data.interior_power.entries[1].role, 'generator')
+        self.assertEqual(data.turrets_per_team, 2)
+        self.assertEqual(data.radars_per_team, 1)
+        # Unwrapping editor_layout must not drop what the export keeps only at the top level.
+        self.assertEqual(data.weather.kind, 'snow')
+
+    def test_bare_editor_layout_wrapper_is_unwrapped_from_its_data(self):
+        data, _ = self.author_key_export(top_level=False)
+        self.assertEqual(data.interior_power.interiors[1].actor, 'StaticMeshActor_1')
+        self.assertEqual(data.turrets_per_team, 2)
+
+    def test_editor_layout_for_another_world_is_not_unwrapped(self):
+        data, _ = self.author_key_export(editor_world='/Game/Maps/Community/Other/Arena_Other_P.Arena_Other_P:')
+        self.assertIsNone(data.interior_power)
+        self.assertIsNone(data.turrets_per_team)
+        self.assertIsNone(data.radars_per_team)
+        self.assertEqual(data.weather.kind, 'snow')
+
+    def test_hand_built_adapter_layout_keeps_its_own_turrets_and_lighting(self):
+        # Hand-built 2026 adapters (Stonehenge2026 and others) carry a host layout at the top level, not a Map Tool
+        # editor_layout: the client turret count and interior circuits stay as they were before #577.
+        world = f'{KATA.package}.{KATA.level}:'
+        adapter = self.add_adapter(f'''return {{format=1,map_id={KATA.id!r},package={KATA.package!r},
+          world={world!r},weather={{kind="snow",density=.5,speed=325,actors={{}}}},
+          layout={{turrets_per_team=3,powered_interiors={{{{actor="Room"}}}},power_groups={{T2Group1={{}}}}}}}}''')
+        data = self.catalog([adapter])[KATA.id]
+        self.assertEqual(data.weather.kind, 'snow')
+        self.assertIsNone(data.turrets_per_team)
+        self.assertIsNone(data.interior_power)
+
     def test_draft_keeps_its_top_level_liquids_music_and_weather_beside_editor_layout(self):
         # Quagmire T2 v004 (DraftT2047, Dec 2): the Map Tool writes sound_set, liquids and music at the top level
         # and the layout in editor_layout; reading only editor_layout lost the T2 sounds and every splash.
