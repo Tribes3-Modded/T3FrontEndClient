@@ -127,6 +127,50 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(display('read')==target)
         """)
 
+    def test_exclusive_fullscreen_always_uses_the_desktop_resolution(self):
+        # Slate scales clicks by window size / display size in Fullscreen. A Starter panel click ends
+        # exclusive mode, so a smaller Fullscreen window made every menu click miss its button.
+        LuaRuntime().execute("""
+            local activePage, now = "settings", 1000
+            local os = {time=function() return now end}
+            local function valid(obj) return obj ~= nil end
+            local reports = {}
+            local function report(line) reports[#reports+1] = line end
+            local s={mode=0,size={X=1280,Y=720},saves=0,confirmed=0,desktop={X=2560,Y=1440}}
+            function s:GetScreenResolution() return self.size end
+            function s:GetFullscreenMode() return self.mode end
+            function s:GetDesktopResolution() return self.desktop end
+            function s:SetScreenResolution(value) self.size=value end
+            function s:SetFullscreenMode(value) self.mode=value end
+            function s:ApplyResolutionSettings(overrides) assert(overrides==false) end
+            function s:ConfirmVideoMode() self.confirmed=self.confirmed+1 end
+            function s:SaveSettings() self.saves=self.saves+1 end
+            local function StaticFindObject() return {GetGameUserSettings=function() return s end} end
+        """ + MENU[MENU.index('local displayTrial'):MENU.index('local nextGraphicsCheck')] + """
+            -- A saved or imported Fullscreen below the desktop size is moved to it, confirmed and saved.
+            native_fullscreen()
+            assert(display_value(s)=='0x2560x1440' and s.confirmed==1 and s.saves==1)
+            assert(reports[1]=='DISPLAY_FULLSCREEN_DESKTOP|0x1280x720|0x2560x1440')
+            -- Already at the desktop size, windowed, or during a preview: nothing changes.
+            now=now+5
+            native_fullscreen()
+            s.mode, s.size = 2, {X=1280,Y=720}
+            now=now+5
+            native_fullscreen()
+            assert(display_value(s)=='2x1280x720' and s.saves==1 and #reports==1)
+            -- A Fullscreen preview runs at the desktop size whatever size was asked for.
+            local shown = apply_display({}, 'try'..now..'a2x1280x720a0x1920x1080', 'a')
+            assert(shown=='preview0x2560x1440' and display_value(s)=='0x2560x1440', shown)
+            s.size={X=1920,Y=1080}
+            now=now+5
+            native_fullscreen()
+            assert(s.saves==1, 'a preview is never saved by the repair')
+            s.size={X=2560,Y=1440}
+            assert(apply_display({}, 'keepa', 'b')=='0x2560x1440' and s.saves==2)
+            -- Borderless and windowed previews keep the requested size.
+            assert(apply_display({}, 'try'..now..'a0x2560x1440a2x1600x900', 'c')=='preview2x1600x900')
+        """)
+
     def test_profile_categories_use_native_types_and_reject_stale_or_unavailable_edits(self):
         LuaRuntime().execute("""
             local function valid(obj) return obj ~= nil end

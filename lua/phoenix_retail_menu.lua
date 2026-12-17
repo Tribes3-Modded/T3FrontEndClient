@@ -713,6 +713,37 @@ local function expire_display()
     end
 end
 
+-- Exclusive Fullscreen runs at the desktop resolution. Slate scales each cursor
+-- position by window size / current display size while the window is in
+-- Fullscreen. A click on a Starter panel (another process) ends DXGI's
+-- exclusive mode and the display returns to the desktop size, but the window
+-- keeps the smaller Fullscreen size, so every click lands up and to the left of
+-- the menu buttons. At the desktop size that scale is 1 whether exclusive mode
+-- holds or not. Initial display metrics: the desktop, not the exclusive mode.
+local function desktop_size(settings)
+    local ok, size = pcall(function() return settings:GetDesktopResolution() end)
+    if ok and size and size.X >= 1024 and size.Y >= 720 then
+        return math.tointeger(size.X), math.tointeger(size.Y)
+    end
+end
+
+local nextFullscreenCheck = 0
+local function native_fullscreen()
+    if displayTrial or os.time() < nextFullscreenCheck then return end
+    nextFullscreenCheck = os.time() + 2
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    if not valid(settings) or math.tointeger(settings:GetFullscreenMode()) ~= 0 then return end
+    local width, height = desktop_size(settings)
+    local size = settings:GetScreenResolution()
+    if not width or (size.X == width and size.Y == height) then return end
+    local before = display_value(settings)
+    settings:SetScreenResolution({X=width, Y=height})
+    settings:ApplyResolutionSettings(false)
+    settings:ConfirmVideoMode()
+    settings:SaveSettings()
+    report("DISPLAY_FULLSCREEN_DESKTOP|" .. before .. "|" .. display_value(settings))
+end
+
 local function apply_display(pc, payload, nonce)
     local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
     assert(valid(settings))
@@ -747,6 +778,13 @@ local function apply_display(pc, payload, nonce)
     assert(stamp and math.abs(os.time()-tonumber(stamp)) <= 5 and display_value(settings) == before,
            "Stale display preview")
     mode, width, height = tonumber(mode), tonumber(width), tonumber(height)
+    if mode == 0 then
+        local desktopWidth, desktopHeight = desktop_size(settings)
+        if desktopWidth then
+            width, height = desktopWidth, desktopHeight
+            target = string.format("0x%dx%d", width, height)
+        end
+    end
     assert(width >= 1024 and width <= 16384 and height >= 720 and height <= 16384
            and width*height <= 7680*4320, "Invalid screen size")
     local size = settings:GetScreenResolution()
@@ -1008,6 +1046,11 @@ local function tick()
 
     update_viewport(pc)
     focus_menu(pc)
+    local fullscreenOk, fullscreenError = pcall(native_fullscreen)
+    if not fullscreenOk then
+        nextFullscreenCheck = os.time() + 60
+        report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
+    end
     check_graphics(pc)
     if rotateShowcase and viewportWidth then
         rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
