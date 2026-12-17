@@ -2200,12 +2200,59 @@ class DesktopTest(unittest.TestCase):
             buttons['Preview'].invoke()
             token = page.pending
             self.assertTrue(command.read_text().endswith('a0x1920x1080a2x1280x720'))
+            app.embedded.placement = (0, 0, 1280, 720)
             answer('preview2x1280x720')
+            self.assertIsNone(app.embedded.placement)
             self.assertEqual(page.trial, token)
             buttons['Tribes Audio'].invoke()
             self.assertEqual(command.read_text(), page.pending + '|undo' + token)
             answer('0x1920x1080')
             self.assertEqual(page.mode.get(), 'Fullscreen')
+            self.assertIsNone(page.trial)
+
+    def test_display_fullscreen_keeps_the_match_resolution_editable(self):
+        app = self.new_mutator_starter(MutatorLobby())
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            exchange = base/'exchange'
+            exchange.mkdir()
+            app.embedded = SimpleNamespace(request=base/'panel-page.txt')
+            with patch('release_installs.starter_profile', return_value=base):
+                app.show_settings()
+            window = app.settings_window
+            page = window._phoenix_tribes_sections['display']
+            buttons = {b['text']: b for parent in (window, page) for row in parent.winfo_children()
+                       for b in row.winfo_children() if isinstance(b, tk.Button)}
+            command, reply = exchange/'display-request.txt', exchange/'display-reply.txt'
+
+            def answer(value):
+                reply.write_text(page.pending + '|' + value)
+                self.wait_for_mutator_response(app, lambda: page.pending is None)
+
+            buttons['Tribes Settings'].invoke()
+            graphics = window._phoenix_tribes_settings
+            (exchange/'graphics-reply.txt').write_text(graphics.pending + '|321123')
+            self.wait_for_mutator_response(app, lambda: graphics.pending is None)
+            buttons['Display'].invoke()
+            answer('2x1280x720')
+            self.assertEqual(str(page.resolution.cget('state')), 'normal')
+            page.mode.current(1)
+            page.mode.event_generate('<<ComboboxSelected>>')
+            page.update()
+            self.assertEqual(str(page.resolution.cget('state')), 'disabled')
+            page.mode.current(0)
+            page.mode.event_generate('<<ComboboxSelected>>')
+            page.update()
+            self.assertEqual(str(page.resolution.cget('state')), 'normal')
+            page.resolution.set('1600x900')
+            buttons['Preview'].invoke()
+            token = page.pending
+            self.assertTrue(command.read_text().endswith('a2x1280x720a0x1600x900'))
+            answer('preview0x1600x900')
+            self.assertEqual(page.trial, token)
+            self.assertEqual(page.resolution.get(), '1600x900')
+            buttons['Revert'].invoke()
+            answer('2x1280x720')
             self.assertIsNone(page.trial)
 
     def test_fullscreen_import_is_deferred_and_cancellable(self):
