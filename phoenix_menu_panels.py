@@ -284,8 +284,8 @@ def build_tribes_display(desktop, panel, palette):
         field.pack(fill='x')
         setattr(panel, name, field)
     mode, resolution = panel.mode, panel.resolution
-    tk.Label(panel, text='Fullscreen and borderless fullscreen use your desktop resolution. To render fewer '
-             'pixels, lower Match render scale in Game graphics.', bg=BG, fg=MUTED, anchor='w', justify='left',
+    tk.Label(panel, text='Fullscreen applies in matches. The menu stays borderless so you can use its controls.',
+             bg=BG, fg=MUTED, anchor='w', justify='left',
              wraplength=420, font=('Segoe UI', 9)).pack(fill='x', pady=(6, 0))
     actions = tk.Frame(panel, bg=BG)
     actions.pack(fill='x', pady=(12, 6))
@@ -303,15 +303,14 @@ def build_tribes_display(desktop, panel, palette):
     def controls():
         editing = panel.loaded and not panel.pending and not panel.trial
         mode.configure(state='readonly' if editing else 'disabled')
-        # Fullscreen and borderless use the desktop resolution (native_fullscreen in the menu Lua).
-        resolution.configure(state='normal' if editing and mode.current() == 2 else 'disabled')
+        resolution.configure(state='normal' if editing and mode.current() != 1 else 'disabled')
         preview.configure(state='normal' if editing else 'disabled')
         for button in (keep, undo):
             button.configure(state='normal' if panel.trial and not panel.pending else 'disabled')
         reload.configure(state='disabled' if panel.pending or panel.trial else 'normal')
 
     def native_size(event=None):
-        if mode.current() in (0, 1):
+        if mode.current() == 1:
             resolution.set(f'{panel.winfo_screenwidth()}x{panel.winfo_screenheight()}')
         controls()
 
@@ -375,11 +374,8 @@ def build_tribes_display(desktop, panel, palette):
             if action in ('try', 'keep', 'undo'):
                 desktop.embedded.placement = None
             panel.pending = panel.trial = None
-            shown = re.fullmatch(re.escape(token) + r'\|preview(([012])x([0-9]{1,5})x([0-9]{1,5}))', result)
-            if action == 'try' and shown and int(shown[2]) == mode.current():
-                # The game may move a Fullscreen preview to the desktop resolution.
+            if action == 'try' and result == token + '|preview' + target:
                 panel.trial = token
-                resolution.set(f'{shown[3]}x{shown[4]}')
                 controls()
                 if panel.winfo_manager():
                     countdown(token, started + 15)

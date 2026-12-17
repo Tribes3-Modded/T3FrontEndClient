@@ -62,7 +62,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #499 Keep proximity voice muted after reconnects and binding changes
 - [ ] #543 In-game "Import settings from retail" always refuses because the game is running
 - [x] #571 Restore menu controls after switching from fullscreen to borderless
-- [ ] #572 Fullscreen display setting makes main menu buttons ignore clicks
+- [x] #572 Fullscreen display setting makes main menu buttons ignore clicks
 
 ## Progress log
 
@@ -229,3 +229,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-16: Refs #564 and Tribes3-Modded/T3BackEndServer#19. Show team restrictions in local and regional live listings and disable Join for a blocked selection. Older hosts work without matchTeamBlocks.
 - 2026-12-16: Refs #571. Refresh menu layout and input on display changes, recover hidden or replaced community panels, and allow offline startup. The Windows offscreen check and focused regressions passed. Rendered Windows and Proton switches still need a Dev Starter check.
 - 2026-12-16: Refs #572 on dev/aoakeley: exclusive Fullscreen now always runs at the desktop resolution. Slate scales clicks by window/display size in Fullscreen, and a Starter panel click ends DXGI exclusive mode, so a smaller Fullscreen window made menu clicks miss. The menu Lua moves Fullscreen previews and saved Fullscreen settings to the desktop size; the Display panel locks the Fullscreen resolution and says so. Lua and Display panel tests, source checks and the unit suite passed (two failures also on the base: missing cryptography module, damaged-settings recovery). Not verified in game.
+- 2026-12-16: Refs #571 and #572. With exclusive fullscreen selected, run the Starter menu borderless without overwriting match settings. Restore them before player or spectator travel. Both display test suites and source checks passed. Rendered menu visibility, match entry and return still need a Dev check.

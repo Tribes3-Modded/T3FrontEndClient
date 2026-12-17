@@ -2210,7 +2210,7 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(page.mode.get(), 'Fullscreen')
             self.assertIsNone(page.trial)
 
-    def test_display_fullscreen_uses_the_desktop_resolution_the_game_reports(self):
+    def test_display_fullscreen_keeps_the_match_resolution_editable(self):
         app = self.new_mutator_starter(MutatorLobby())
         with TemporaryDirectory() as temp:
             base = Path(temp)
@@ -2236,19 +2236,21 @@ class DesktopTest(unittest.TestCase):
             buttons['Display'].invoke()
             answer('2x1280x720')
             self.assertEqual(str(page.resolution.cget('state')), 'normal')
+            page.mode.current(1)
+            page.mode.event_generate('<<ComboboxSelected>>')
+            page.update()
+            self.assertEqual(str(page.resolution.cget('state')), 'disabled')
             page.mode.current(0)
             page.mode.event_generate('<<ComboboxSelected>>')
             page.update()
-            screen = f'{page.winfo_screenwidth()}x{page.winfo_screenheight()}'
-            self.assertEqual(page.resolution.get(), screen)
-            self.assertEqual(str(page.resolution.cget('state')), 'disabled')
+            self.assertEqual(str(page.resolution.cget('state')), 'normal')
+            page.resolution.set('1600x900')
             buttons['Preview'].invoke()
             token = page.pending
-            self.assertTrue(command.read_text().endswith('a2x1280x720a0x' + screen))
-            # The game moves Fullscreen to its own desktop size; the panel shows what the game applied.
-            answer('preview0x2560x1440')
+            self.assertTrue(command.read_text().endswith('a2x1280x720a0x1600x900'))
+            answer('preview0x1600x900')
             self.assertEqual(page.trial, token)
-            self.assertEqual(page.resolution.get(), '2560x1440')
+            self.assertEqual(page.resolution.get(), '1600x900')
             buttons['Revert'].invoke()
             answer('2x1280x720')
             self.assertIsNone(page.trial)
