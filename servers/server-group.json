@@ -1,7 +1,7 @@
 {
   "format": 1,
   "group": "phoenix-rising",
-  "refresh": "https://pub-f5d447e676c24ecbaec39503979ceabe.r2.dev/servers/server-group.json",
+  "refresh": "https://store.phoenixrises.gg/servers/server-group.json",
   "servers": [
     {
       "id": "atl1",

@@ -25,12 +25,18 @@ Usage:
   python tools/project_milestones.py audit [--repo OWNER/NAME]
       compare with GitHub issues (needs gh): open issues in no milestone, ticked issues
       still open, unticked issues already closed.
+  python tools/project_milestones.py sync-github [--repo OWNER/NAME] [--dry-run] [--project TITLE]
+      mirror the files to GitHub (needs gh): create or update one GitHub milestone per file
+      ("M2 - Title", goal as description, closed when the file says done) and set each listed
+      issue's milestone. Safe to rerun. The client has no Project board of its own, so issues are
+      added to one only when --project names it (needs `gh auth refresh -h github.com -s project,read:project`).
 """
 import argparse
 import json
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -264,6 +270,184 @@ def cmd_audit(args):
     return 1 if lines else 0
 
 
+DEFAULT_REPO = 'Tribes3-Modded/T3FrontEndClient'
+PROJECT_TITLE = None  # no client Project board; --project names one
+SCOPE_COMMAND = 'gh auth refresh -h github.com -s project,read:project'
+GITHUB_ID = re.compile(r'^(M\d+)\b')
+
+
+def github_title(m):
+    # Plain ASCII: GitHub answered HTTP 500 to some titles with an en dash or "M1:" (2026-11-25).
+    return f'{m.id} - {m.title}'
+
+
+def goal(m):
+    """The milestone's Goal section as one paragraph (the GitHub milestone description)."""
+    lines, inside = [], False
+    for line in m.path.read_text(encoding='utf-8').splitlines():
+        if line.startswith('## '):
+            inside = line.strip() == '## Goal'
+            continue
+        if inside:
+            lines.append(line.strip())
+    return ' '.join(' '.join(lines).split())
+
+
+def plan_milestones(milestones, existing):
+    """Return (action, m, number, payload) for GitHub milestones that must be created or edited.
+
+    existing is GitHub's list of milestones (number, title, description, state); a GitHub
+    milestone belongs to file M2 when its title starts with "M2".
+    """
+    by_id = {}
+    for item in existing:
+        found = GITHUB_ID.match(item.get('title') or '')
+        if found:
+            by_id.setdefault(found.group(1), item)
+    actions = []
+    for m in milestones:
+        want = {'title': github_title(m), 'description': goal(m),
+                'state': 'closed' if m.status == 'done' else 'open'}
+        have = by_id.get(m.id)
+        if not have:
+            actions.append(('create', m, None, want))
+        elif any((have.get(k) or '') != v for k, v in want.items()):
+            actions.append(('update', m, have['number'], want))
+    return actions
+
+
+def plan_issue_milestones(milestones, numbers, current):
+    """Return (issue, milestone number) pairs for issues whose GitHub milestone is wrong.
+
+    numbers maps M-ids to GitHub milestone numbers; current maps issue numbers to their GitHub
+    milestone number (0 for none). Issues missing from current do not exist on GitHub.
+    """
+    changes = []
+    for m in milestones:
+        for issue in sorted(m.issues):
+            if m.id in numbers and issue in current and current[issue] != numbers[m.id]:
+                changes.append((issue, numbers[m.id]))
+    return changes
+
+
+class GitHubCli:
+    def __init__(self, dry_run=False, run=subprocess.run):
+        self.dry_run, self.run = dry_run, run
+        self.failed = []
+
+    def call(self, *args, write=False, check=True, body=None):
+        if write and self.dry_run:
+            print('  would run: gh ' + ' '.join(args) + (f' {json.dumps(body)}' if body else ''))
+            return ''
+        if body is not None:
+            args = (*args, '--input', '-')
+        for attempt in range(4 if write else 1):  # GitHub answers some writes with a bare 500
+            if attempt:
+                time.sleep(2 * attempt)
+            out = self.run(['gh', *args], cwd=ROOT, capture_output=True, text=True,
+                           encoding='utf-8', input=json.dumps(body) if body is not None else None)
+            if not out.returncode:
+                break
+        if out.returncode and check:
+            raise RuntimeError((out.stderr or out.stdout).strip() or f'gh {args[0]} failed')
+        return out.stdout if not out.returncode else None
+
+    def json(self, *args, **kw):
+        text = self.call(*args, **kw)
+        return json.loads(text) if text else None
+
+
+def sync_milestones(cli, repo, milestones):
+    existing = cli.json('api', f'repos/{repo}/milestones?state=all&per_page=100')
+    numbers = {}
+    for item in existing:
+        found = GITHUB_ID.match(item.get('title') or '')
+        if found:
+            numbers.setdefault(found.group(1), item['number'])
+    for action, m, number, want in plan_milestones(milestones, existing):
+        try:
+            if action == 'create':
+                made = cli.json('api', '-X', 'POST', f'repos/{repo}/milestones', body=want,
+                                write=True)
+                numbers[m.id] = made['number'] if made else 0
+            else:
+                cli.call('api', '-X', 'PATCH', f'repos/{repo}/milestones/{number}', body=want,
+                         write=True)
+        except RuntimeError as error:
+            cli.failed.append(f'{m.id}: could not {action} the GitHub milestone ({error})')
+            continue
+        verb = {'create': 'create', 'update': 'update'}[action]
+        print(f'{"Would " + verb if cli.dry_run else verb.capitalize() + "d"} GitHub milestone '
+              f'{want["title"]}')
+    lines = cli.call('api', '--paginate', f'repos/{repo}/issues?state=all&per_page=100',
+                     '--jq', '.[] | "\\(.number) \\(.milestone.number // 0)"')
+    current = {int(a): int(b) for a, b in (line.split() for line in lines.splitlines() if line)}
+    for m in milestones:
+        for issue in m.issues:
+            if issue not in current:
+                print(f'  #{issue} (listed in {m.id}) was not found on GitHub.')
+    for issue, number in plan_issue_milestones(milestones, numbers, current):
+        try:
+            cli.call('api', '-X', 'PATCH', f'repos/{repo}/issues/{issue}',
+                     body={'milestone': number}, write=True)
+        except RuntimeError as error:
+            cli.failed.append(f'#{issue}: could not set its milestone ({error})')
+            continue
+        print(f'{"Would set" if cli.dry_run else "Set"} #{issue} to GitHub milestone {number}')
+    return current
+
+
+def sync_project(cli, repo, owner, milestones, current, title=PROJECT_TITLE):
+    try:
+        projects = cli.json('project', 'list', '--owner', owner, '--format', 'json',
+                            '--limit', '100')['projects']
+    except RuntimeError as error:
+        if 'scope' in str(error).lower():
+            print(f'Project skipped: the gh token lacks the project scope. Run:\n  {SCOPE_COMMAND}')
+            return 2
+        raise
+    project = next((p for p in projects if p.get('title') == title), None)
+    if not project:
+        project = cli.json('project', 'create', '--owner', owner, '--title', title,
+                           '--format', 'json', write=True)
+        print(f'Created Project {title}')
+        if not project:
+            return 0
+    number = str(project['number'])
+    print(f'Project: {project.get("url", number)}')
+    cli.call('project', 'link', number, '--owner', owner, '--repo', repo, write=True,
+             check=False)
+    items = cli.json('project', 'item-list', number, '--owner', owner, '--format', 'json',
+                     '--limit', '1000') or {'items': []}
+    present = {i['content'].get('number') for i in items['items']
+               if repo.lower() in (i['content'].get('url') or '').lower()}
+    for m in milestones:
+        for issue in sorted(m.issues):
+            if issue in current and issue not in present:
+                cli.call('project', 'item-add', number, '--owner', owner, '--url',
+                         f'https://github.com/{repo}/issues/{issue}', write=True)
+                print(f'Added #{issue} to the Project')
+    return 0
+
+
+def cmd_sync_github(args):
+    milestones = load()
+    found = problems(milestones)
+    if found:
+        raise SystemExit('Fix python tools/project_milestones.py check first.')
+    cli = GitHubCli(args.dry_run)
+    current = sync_milestones(cli, args.repo, milestones)
+    result = 0
+    if args.project:
+        result = sync_project(cli, args.repo, args.owner or args.repo.split('/')[0], milestones,
+                              current, args.project)
+    else:
+        print('Project board skipped: the client has none (name one with --project).')
+    for line in cli.failed:
+        print(f'  - {line}', file=sys.stderr)
+    return 1 if cli.failed else result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -290,6 +474,13 @@ def main(argv=None):
     p = sub.add_parser('audit')
     p.add_argument('--repo')
     p.set_defaults(func=cmd_audit)
+    p = sub.add_parser('sync-github')
+    p.add_argument('--repo', default=DEFAULT_REPO)
+    p.add_argument('--owner', help='Project owner (default: the repository owner)')
+    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--project', default=PROJECT_TITLE,
+                   help='also add the listed issues to this Project board (default: none)')
+    p.set_defaults(func=cmd_sync_github)
     args = parser.parse_args(argv)
     return args.func(args) or 0
 

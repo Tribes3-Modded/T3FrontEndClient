@@ -1,0 +1,1177 @@
+-- Loads the cooked Phoenix menu in a private Windows client.
+local EVENTS = @@EVENTS@@
+local EXCHANGE = @@EXCHANGE@@
+local MENU_MAP = @@MAP@@
+local MENU_WORLD = MENU_MAP:match("/([^/]+)$")
+local MENU_PACKAGE = "/Game/Community/PhoenixMenu/WBP_PhoenixMenu"
+local MENU_ASSET = MENU_PACKAGE .. ".WBP_PhoenixMenu"
+local MENU_CLASS = MENU_ASSET .. "_C"
+local STARTER_PANELS = @@STARTER_PANELS@@
+local LOGO = @@LOGO@@
+local SHOWCASE = @@SHOWCASE@@
+local SCENES = @@SCENES@@
+local SCENE_ART = @@SCENE_ART@@
+local LINEUP = @@LINEUP@@
+local MENU_MODE = "game=/Script/Engine.GameModeBase"
+
+local function report(message)
+    local file = io.open(EVENTS, "ab")
+    if file then
+        file:write(message:gsub("[\r\n]", " "):sub(1, 400), "\n")
+        file:close()
+    end
+end
+
+local function read(name)
+    local file = io.open(EXCHANGE .. "/" .. name, "rb")
+    if not file then return nil end
+    local contents = file:read(65536)
+    file:close()
+    return contents
+end
+
+local requestNumber = 0
+local function send(action, argument)
+    requestNumber = requestNumber + 1
+    local name = EXCHANGE .. "/request-" .. requestNumber .. ".txt"
+    local file = assert(io.open(name .. ".tmp", "wb"))
+    file:write(action, "|", argument or "", "\n")
+    file:close()
+    assert(os.rename(name .. ".tmp", name))
+    report("REQUEST|" .. action)
+    return tostring(requestNumber)
+end
+
+local function valid(obj)
+    return obj and obj.IsValid and obj:IsValid()
+end
+
+local function string_value(value)
+    if type(value) == "string" then return value end
+    if value and value.ToString then return value:ToString() end
+    return ""
+end
+
+local system, gameplay, widgets, layout
+local menu, worldKey, networkWorld, drawn, settled
+local lastState, lastReply, pendingJoin, departure
+local activePage
+local showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll
+local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
+local lastError, drawAttempts, inputPending = nil, 0, true
+local viewportWidth, viewportHeight, viewportScale
+local readyToLoadAfter = 0
+local retailMatch, lastRetailMatch
+-- The Starter page the player left for a match (the lobby or Live matches); the menu reopens on it.
+local returnPage
+local keyHandlers = {}
+
+-- The same process travels to a match, including spectator joins. Only change
+-- settings we can read back and restore. Do not write GameUserSettings.ini.
+local savedGraphics = {}
+local function menu_graphics(pc, enabled)
+    local settings = enabled and {["r.ScreenPercentage"]=100, ["r.MaxAnisotropy"]=16, ["t.MaxFPS"]=30}
+        or savedGraphics
+    for key, value in pairs(settings) do
+        local ok, reason = pcall(function()
+            local previous = system:GetConsoleVariableFloatValue(key)
+            assert(type(previous) == "number", "unreadable setting")
+            if enabled and key == "r.ScreenPercentage" then value = math.max(previous, value) end
+            if previous ~= value then
+                if enabled then savedGraphics[key] = savedGraphics[key] or previous end
+                system:ExecuteConsoleCommand(pc, key .. " " .. tostring(value), pc)
+                local actual = system:GetConsoleVariableFloatValue(key)
+                assert(math.abs(actual - value) < .01, "read back " .. tostring(actual))
+            end
+            report("MENU_GRAPHICS|" .. key .. "=" .. tostring(value))
+        end)
+        -- Never keep issuing console commands on the match tick.
+        if not enabled then savedGraphics[key] = nil end
+        if not ok then report("MENU_GRAPHICS_SKIPPED|" .. key .. "|" .. tostring(reason)) end
+    end
+end
+
+local navigation = {play="PlayPage", maps="MapsPage", about="AboutPage", public="PublicPage",
+                    stats="StatsPage", armor="ArmorPage", settings="SettingsPage", exit="ExitPage"}
+local faces = {}
+local function decorate_navigation(pc, tree)
+    faces = {}
+    if not LOGO then return end
+    local renderer = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    local overlayClass = StaticFindObject("/Script/UMG.Overlay")
+    local imageClass = StaticFindObject("/Script/UMG.Image")
+    for id, name in pairs(navigation) do
+        local button = id ~= "public" and menu[name]
+        if valid(button) then
+            local caption, previous
+            local ok, message = pcall(function()
+                local path = LOGO:gsub("phoenix%-emblem%.png$", "home-" .. id .. ".png")
+                local texture = renderer:ImportFileAsTexture2D(pc, path)
+                assert(valid(texture), "No button art")
+                caption = button:GetChildAt(0)
+                assert(valid(caption), "No caption")
+                previous = {Left=10,Top=4,Right=10,Bottom=4}
+                local box = StaticConstructObject(overlayClass, tree, FName(name .. "Glass"))
+                local image = StaticConstructObject(imageClass, tree, FName(name .. "Face"))
+                image:SetBrushFromTexture(texture, false)
+                image:SetDesiredSizeOverride({X=1,Y=id == "play" and 64 or 42})
+                local art = box:AddChildToOverlay(image)
+                art:SetHorizontalAlignment(0)
+                art:SetVerticalAlignment(0)
+                box:SetVisibility(3) -- button owns all hit testing
+                button:RemoveChild(caption)
+                local text = box:AddChildToOverlay(caption)
+                text:SetPadding({Left=56,Top=0,Right=18,Bottom=0})
+                text:SetVerticalAlignment(2)
+                text:SetHorizontalAlignment(1)
+                local slot = button:AddChild(box)
+                slot:SetHorizontalAlignment(0)
+                slot:SetVerticalAlignment(0)
+                slot:SetPadding({Left=0,Top=0,Right=0,Bottom=0})
+                if id == "about" then caption:SetText(FText("About")) end
+                faces[id] = {button=button, image=image}
+            end)
+            if not ok then
+                if valid(caption) and caption:GetParent() ~= button and button:GetChildrenCount() == 0 then
+                    caption:RemoveFromParent()
+                    local slot = button:AddChild(caption)
+                    slot:SetHorizontalAlignment(1)
+                    if previous then slot:SetPadding(previous) end
+                end
+                report("MENU_FACE_SKIPPED|" .. id .. "|" .. tostring(message))
+            end
+        end
+    end
+end
+
+local function refresh_navigation()
+    for id, face in pairs(faces) do
+        local button = face.button
+        local hot = button:IsHovered() or button:HasKeyboardFocus()
+        local mode = button:IsPressed() and "down" or hot and "hot"
+            or face.selected and "active" or "idle"
+        if face.mode ~= mode then
+            local shade = mode == "down" and .56 or mode == "hot" and 1.8
+                or mode == "active" and 1.25 or 1
+            local accent = face.selected and id ~= "play"
+            face.image:SetColorAndOpacity({R=shade*(accent and 2.6 or 1),G=shade,
+                B=shade*(accent and .52 or 1),A=1})
+            face.mode = mode
+        end
+    end
+end
+
+local function style_navigation(page)
+    for id, name in pairs(navigation) do
+        -- Remain compatible with older cooked widgets missing a button.
+        local ok, reason = pcall(function()
+            local button = menu[name]
+            if not valid(button) then return end
+            -- Collapse the separate link in already-cooked releases as well.
+            if id == "public" then button:SetVisibility(1) return end
+            local selected = id == page or (page == "home" and id == "play")
+            if faces[id] then
+                faces[id].selected = selected
+                button:SetBackgroundColor({R=1,G=1,B=1,A=0})
+                return
+            end
+            button:SetBackgroundColor(selected and {R=.45,G=.145,B=.026,A=.97}
+                or {R=.017,G=.030,B=.049,A=.84})
+        end)
+        if not ok then report("MENU_STYLE_SKIPPED|" .. name .. "|" .. tostring(reason)) end
+    end
+end
+
+local function select_page(page)
+    if not STARTER_PANELS then return end
+    if page == "public" then page = "play" end
+    if page == activePage then page = "home" end
+    local path = STARTER_PANELS .. "/panel-page.txt"
+    local pending = path .. ".tmp"
+    local file = assert(io.open(pending, "wb"))
+    file:write(page, "\n")
+    file:close()
+    os.remove(path)
+    assert(os.rename(pending, path))
+    activePage = page
+    if page ~= "match" then style_navigation(page) end
+    menu.LineupLabels:SetVisibility((page == "home" or page == "armor") and 4 or 2)
+    report("MENU_PAGE|" .. page)
+end
+
+local function load_menu_class()
+    local class = StaticFindObject(MENU_CLASS)
+    if valid(class) then return class end
+
+    -- Loose community content is missing from the game's cooked asset registry.
+    local helpers = StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+    assert(valid(helpers), "Asset registry helpers unavailable")
+    local registry = helpers:GetAssetRegistry()
+    assert(valid(registry), "Asset registry unavailable")
+    registry:ScanFilesSynchronous({MENU_PACKAGE .. ".uasset"}, false)
+
+    local asset, registered = LoadAsset(MENU_CLASS)
+    if valid(asset) then return asset end
+    local blueprint, blueprintRegistered = LoadAsset(MENU_ASSET)
+    class = StaticFindObject(MENU_CLASS)
+    if not valid(class) and valid(blueprint) then class = blueprint.GeneratedClass end
+    assert(valid(class), "Cooked widget load failed. Class registered=" .. tostring(registered)
+        .. " asset registered=" .. tostring(blueprintRegistered))
+    return class
+end
+
+local function redraw()
+    local function invalidate(component)
+        if valid(component) then component:InvalidateLayoutAndVolatility() end
+    end
+    pcall(invalidate, menu)
+    pcall(function()
+        local tree = menu.WidgetTree
+        if valid(tree) then invalidate(tree.RootWidget) end
+        invalidate(menu.MenuStatus)
+        invalidate(menu.LobbyRows)
+    end)
+    pcall(function() menu:ForceLayoutPrepass() end)
+end
+
+local function update_viewport(pc)
+    local size = layout:GetViewportSize(pc)
+    local scale = layout:GetViewportScale(pc)
+    if size.X <= 1 or size.Y <= 1 or scale <= 0 then
+        -- Do not consume the input reset on a temporary swap-chain size.
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        return
+    end
+    if size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then return end
+
+    menu:SetDesiredSizeInViewport({X=size.X/scale,Y=size.Y/scale})
+    menu:SetPositionInViewport({X=0,Y=0}, false)
+    viewportWidth, viewportHeight, viewportScale = size.X, size.Y, scale
+    inputPending = true
+    redraw()
+    report(string.format("VIEWPORT_SIZE|%.0fx%.0f|scale=%.2f", size.X, size.Y, scale))
+end
+
+local lastInputError
+local function focus_menu(pc)
+    if not viewportWidth then return end
+    local hidden = pc.bShowMouseCursor ~= true
+    if hidden then pc.bShowMouseCursor = true end
+    if hidden or inputPending then
+        local ok, reason = pcall(function()
+            local entry = menu.MatchId
+            local target = valid(entry) and entry or menu
+            if rotateShowcase then
+                widgets:SetInputMode_GameAndUIEx(pc, target, 0, false, true)
+            else
+                widgets:SetInputMode_UIOnlyEx(pc, target, 0, false)
+            end
+        end)
+        -- Slate can still be rebuilding on the first full-sized frame.
+        inputPending = not ok
+        if not ok and reason ~= lastInputError then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
+        lastInputError = reason
+    end
+end
+
+local function open_menu(pc)
+    menu = nil
+    gameplay:OpenLevel(pc, FName(MENU_MAP), true, MENU_MODE)
+end
+
+local function write_match_state(match, state)
+    local path = EXCHANGE .. "/match-" .. match.id .. ".txt"
+    local pending = assert(io.open(path .. ".tmp", "wb"))
+    pending:write(state, "\n")
+    pending:close()
+    os.remove(path)
+    assert(os.rename(path .. ".tmp", path))
+end
+
+-- The in-game Settings tab reads the live profile. Only allowlisted graphics
+-- options can be changed, never arbitrary properties or console commands.
+local qualityGroups = {"ViewDistance", "Texture", "Shadow", "AntiAliasing", "VisualEffect", "PostProcessing"}
+-- The first six fields are the original Starter exchange. Optional groups
+-- use x for an unavailable engine binding. Never use request text as a key.
+local extraGraphics = {
+    {"GetGlobalIlluminationQuality","SetGlobalIlluminationQuality"},
+    {"GetReflectionQuality","SetReflectionQuality"},
+    {"GetFoliageQuality","SetFoliageQuality"},
+    {"GetShadingQuality","SetShadingQuality"},
+    {"IsVSyncEnabled","SetVSyncEnabled",true},
+    {"IsDynamicResolutionEnabled","SetDynamicResolutionEnabled",true},
+}
+local function extra_value(settings, option)
+    assert(settings[option[2]])
+    local value = settings[option[1]](settings)
+    if option[3] then
+        assert(type(value) == "boolean")
+        return value and "1" or "0"
+    end
+    assert(math.tointeger(value) and value >= 0 and value <= 4)
+    return tostring(math.tointeger(value))
+end
+
+-- Three fixed digits keep legacy six/twelve-character exchanges unambiguous.
+-- Preserve fractional, unsupported or out-of-range limits without rounding.
+local function frame_limit(settings)
+    assert(settings.SetFrameRateLimit)
+    local fps = math.tointeger(settings:GetFrameRateLimit())
+    assert(fps and fps >= 0 and fps <= 999)
+    return string.format("%03d", fps)
+end
+
+-- UE 5.3 normalizes the profile scale over 0..100 percent. Keep the
+-- original float for rollback and never rewrite it on unrelated edits.
+local function render_scale(settings)
+    assert(settings.SetResolutionScaleNormalized)
+    local scale = settings:GetResolutionScaleNormalized()
+    assert(type(scale) == "number" and scale >= 0 and scale <= 1)
+    return string.format("%05d", math.floor(scale * 10000 + 0.5)), scale
+end
+
+local function graphics_values(settings, extended, includeLimit, includeScale)
+    local result = {}
+    for i, group in ipairs(qualityGroups) do
+        local value = settings["Get" .. group .. "Quality"](settings)
+        assert(math.tointeger(value) and value >= 0 and value <= 4, "Unknown quality level")
+        result[i] = tostring(math.tointeger(value))
+    end
+    if extended then
+        for i, option in ipairs(extraGraphics) do
+            local ok, value = pcall(extra_value, settings, option)
+            result[#qualityGroups+i] = ok and value or "x"
+        end
+    end
+    if includeLimit then
+        local ok, value = pcall(frame_limit, settings)
+        result[#result+1] = ok and value or "xxx"
+    end
+    local rawScale
+    if includeScale then
+        local ok, value, raw = pcall(render_scale, settings)
+        result[#result+1] = ok and value or "xxxxx"
+        rawScale = raw
+    end
+    return table.concat(result), rawScale
+end
+
+local function apply_graphics(payload)
+    local includeScale = payload == "read4" or #payload == 20
+    local includeLimit = includeScale or payload == "read3" or #payload == 15
+    local extended = includeLimit or payload == "read2" or #payload == 12
+    local reading = payload == "read" or payload == "read2" or payload == "read3" or payload == "read4"
+    if not reading then
+        if includeLimit then
+            local limit = payload:sub(13,15)
+            assert(limit == "xxx" or limit:match("^%d%d%d$"), "Invalid frame limit")
+        end
+        assert((#payload == 6 or extended) and not payload:sub(1,6):find("[^0-4]")
+            and not payload:sub(7,10):find("[^0-4x]") and not payload:sub(11,12):find("[^01x]"),
+            "Invalid quality levels")
+    end
+    local defaults = StaticFindObject("/Script/Engine.Default__GameUserSettings")
+    local settings = defaults:GetGameUserSettings()
+    assert(valid(settings), "Game settings unavailable")
+    local original, rawScale = graphics_values(settings, extended, includeLimit, includeScale)
+    if reading or payload == original then return original end
+    local changeLimit = includeLimit and payload:sub(13,15) ~= original:sub(13,15)
+    local changeScale = includeScale and payload:sub(16) ~= original:sub(16)
+    if changeScale then
+        local scale = tonumber(payload:sub(16))
+        assert(scale and (scale == 0 or (scale >= 5000 and scale <= 10000)), "Invalid render scale")
+    end
+    assert(original:gsub("%d","_") == payload:gsub("%d","_"), "Graphics capabilities changed")
+    local function set(values)
+        for i, group in ipairs(qualityGroups) do
+            settings["Set" .. group .. "Quality"](settings, tonumber(values:sub(i,i)))
+        end
+        if extended then
+            for i, option in ipairs(extraGraphics) do
+                local digit = values:sub(#qualityGroups+i, #qualityGroups+i)
+                if digit ~= "x" then
+                    local value = tonumber(digit)
+                    if option[3] then value = digit == "1" end
+                    settings[option[2]](settings, value)
+                end
+            end
+        end
+        if changeLimit then settings:SetFrameRateLimit(tonumber(values:sub(13,15))) end
+        if changeScale then
+            settings:SetResolutionScaleNormalized(values == original and rawScale or tonumber(values:sub(16))/10000)
+        end
+        settings:ApplyNonResolutionSettings()
+        assert(graphics_values(settings, extended, includeLimit, includeScale) == values, "Game rejected quality levels")
+    end
+    local ok, reason = pcall(function()
+        set(payload)
+        settings:SaveSettings()
+    end)
+    if not ok then
+        pcall(set, original)
+        error(reason)
+    end
+    -- Leaving the menu restores this override. Use the newly saved gameplay
+    -- limit, even if the previous profile already matched the 30 FPS menu.
+    if changeLimit then savedGraphics["t.MaxFPS"] = tonumber(payload:sub(13,15)) end
+    if changeScale then savedGraphics["r.ScreenPercentage"] = tonumber(payload:sub(16))/100 end
+    return payload
+end
+
+-- Read the same player-local values that client.lua restores on match entry.
+-- The factory belongs to the current HUD. Never apply via a stale world.
+local function profile_context(pc)
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    assert(valid(settings))
+    local hud, factory = pc.MyHUD
+    if valid(hud) then
+        for _, candidate in ipairs(FindAllOf("RHSettingsDataFactory") or {}) do
+            if valid(candidate) and candidate:GetClass():GetFullName() == "Class /Script/RallyHereStart.RHSettingsDataFactory" then
+                local owner = candidate:GetOuter()
+                if valid(owner) and owner:GetAddress() == hud:GetAddress() then
+                    assert(not factory, "Ambiguous game settings")
+                    factory = candidate
+                end
+            end
+        end
+    end
+    local function text(item)
+        local ok, value = pcall(function() return item:get() end)
+        if not ok then value = item end
+        return type(value) == "string" and value or value:ToString()
+    end
+    local function saved(includeInput)
+        local values = {}
+        local function collect(k, v) values[text(k)] = text(v) end
+        if factory then
+            settings.SavedSettingsConfig:ForEach(collect)
+            if includeInput then
+                -- Mouse and stick sensitivity live in ValPlayerInput (Input.ini).
+                -- Never use another local controller's input profile.
+                pcall(function()
+                    local input = pc.PlayerInput
+                    if valid(input) then input.SavedSettingsConfig:ForEach(collect) end
+                end)
+            end
+        end
+        return values
+    end
+    return settings, factory, saved
+end
+
+-- Numeric fields use integer steps on the wire. Bool and Int use the
+-- exact option indices from the retail SettingsInfo assets.
+local profileOptions = {
+    voice = {{"VoiceChatEnabled"}, {"PushToTalkEnabled"}},
+    hud = {
+        {"ShowMinimapOnHUD"}, {"ShowSkiModeOnHUD"}, {"ShowCrosshair"}, {"CrosshairColor","Int",6},
+        {"VelocityCrosshairEnabled"}, {"ClampFlagOverlays"}, {"ShowDamageNumbers"}, {"DamageNumbersColor","Int",6},
+        {"AlwaysShowFriendlyNames"}, {"GroundTargeter"}, {"FPSStats"}, {"NetStats"},
+        {"VGSEnabled"}, {"UseLegacyVGS"},
+        {"ShowAccuracyInfo", field="ShowAccuracyInfo"},
+        {"ReticleShadowOpacity","Int",100, field="ReticleShadowOpacity"},
+    },
+    camera = {
+        {"FieldOfView","Float",120,1,70}, {"AdaptFOVBasedOnSpeed"},
+        {"CameraMovementIntensity","Float",100,100}, {"MotionBlurEnabled"},
+        {"Gamma","Float",25,10,19}, {"SafeFrameScale","Float",100,100,90},
+        {"CameraBob", field="bDisableCameraBob", inverted=true},
+    },
+    controls = {
+        {"InvertY"}, {"ADSMode","Int",1},
+        {"MouseLookSensitivity","Float",400,2,2}, {"MouseLookSensitivityADS","Float",400,2,2},
+        {"GamepadLookSensitivityX","Float",400,2,20}, {"GamepadLookSensitivityY","Float",400,2,20},
+        {"GamepadLookSensitivityADSX","Float",200,1,10}, {"GamepadLookSensitivityADSY","Float",200,1,10},
+        {"AutoSprint", field="AutoSprint"}, {"ManualJetpackThrust", field="ManualJetpackThrust"},
+        {"DeployablePreview", field="bDeployablePreview"},
+    },
+}
+
+local function apply_profile(pc, payload, section)
+    local options = assert(profileOptions[section])
+    local settings, factory, saved = profile_context(pc)
+    -- Unmodified retail options may have a reflected value but no entry
+    -- in SavedSettingsConfig. Only use known, typed game profile fields.
+    local properties = {
+        FieldOfView="FOV", AdaptFOVBasedOnSpeed="AdaptFOVBasedOnSpeed", Gamma="Gamma",
+        CameraMovementIntensity="CameraMovementIntensity", InvertY="InvertYAxis",
+        FPSStats="FPSStats", NetStats="NetStats", ShowDamageNumbers="ShowDamageNumbers",
+        GroundTargeter="GroundTargeter",
+        VoiceChatEnabled="bValVoiceChatEnabled_SV", PushToTalkEnabled="bValPushToTalkEnabled",
+    }
+    local function snapshot()
+        local fields = {}
+        local source = saved(section == "controls")
+        for i, option in ipairs(options) do
+            local value = source[option[1]]
+            local property = properties[option[1]]
+            -- These typed options are direct ValGameUserSettings config fields.
+            -- Do not invent factory keys or edit a conflicting saved override.
+            if option.field then
+                local ok, live = pcall(function() return settings[option.field] end)
+                local conflict = value or source[option.field]
+                value = nil
+                if factory and ok and not conflict then
+                    if option[2] == "Int" and math.type(live) == "integer" then
+                        value = tostring(live)
+                    elseif not option[2] and type(live) == "boolean" then
+                        value = tostring(live ~= (option.inverted == true))
+                    end
+                end
+            elseif factory and not value and property then
+                local ok, live = pcall(function() return settings[property] end)
+                if ok and (type(live) == "boolean" or type(live) == "number") then value = tostring(live) end
+            end
+            local number
+            if not option[2] then
+                value = value and value:lower()
+                if value == "true" or value == "1" then number = 1 end
+                if value == "false" or value == "0" then number = 0 end
+            elseif tonumber(value) then
+                local scaled = tonumber(value)*(option[4] or 1)
+                if math.abs(scaled-math.floor(scaled+.5)) < .0001 then number = math.floor(scaled+.5) end
+            end
+            fields[i] = number and number >= (option[5] or 0) and number <= (option[3] or 1)
+                and string.format("%03d",number) or "xxx"
+        end
+        return table.concat(fields)
+    end
+    local original = snapshot()
+    if payload == "read" then return original end
+    assert(factory and #payload == 2*#original and payload:sub(1,#original) == original, "Reload settings")
+    local target = payload:sub(#original+1)
+    local changes = {}
+    for i, option in ipairs(options) do
+        local before, after = original:sub(i*3-2,i*3), target:sub(i*3-2,i*3)
+        if before ~= after then
+            assert(before ~= "xxx" and after:match("^%d%d%d$"))
+            assert(tonumber(after) >= (option[5] or 0) and tonumber(after) <= (option[3] or 1))
+            local kind = option[2] or "Bool"
+            local function decode(value)
+                if kind == "Bool" then return value == "001" end
+                if kind == "Int" then return math.tointeger(value) end
+                return tonumber(value)/(option[4] or 1)
+            end
+            local change = {old=decode(before), new=decode(after), field=option.field, inverted=option.inverted}
+            if not option.field then
+                change.key = FName(option[1])
+                change.apply = assert(factory["ApplySettingAs"..kind])
+                change.save = assert(factory["SaveSettingAs"..kind])
+            end
+            changes[#changes+1] = change
+        end
+    end
+    if #changes == 0 then return original end
+    local attempted = 0
+    local function set(change, value)
+        if change.field then
+            if change.inverted then value = not value end
+            settings[change.field] = value
+            return
+        end
+        change.apply(factory, change.key, value)
+        change.save(factory, change.key)
+    end
+    local ok, reason = pcall(function()
+        for i, change in ipairs(changes) do
+            attempted = i
+            set(change, change.new)
+        end
+        assert(snapshot() == target, "Game rejected settings")
+        settings:SaveSettings()
+    end)
+    if not ok then
+        for i=attempted,1,-1 do pcall(set, changes[i], changes[i].old) end
+        pcall(function() settings:SaveSettings() end)
+        error(reason)
+    end
+    return target
+end
+
+local function apply_audio(pc, payload)
+    local settings, factory, saved = profile_context(pc)
+    local keys = {"MasterSoundVolume", "SFXSoundVolume", "MusicSoundVolume", "LobbyMusicSoundVolume",
+                  "VGSSoundVolume", "AnnouncerSoundVolume", "AmbienceSoundVolume", "VoiceSoundVolume"}
+    local function snapshot()
+        local raw, fields = saved(), {}
+        for i, name in ipairs(keys) do
+            local level = tonumber(raw[name])
+            raw[name] = level
+            fields[i] = level and level >= 0 and level <= 1 and string.format("%03d", math.floor(level*100+.5)) or "xxx"
+        end
+        local ok, background = pcall(function() return settings:GetBackgroundAudio() end)
+        fields[9] = ok and type(background) == "boolean" and (background and "1" or "0") or "x"
+        return table.concat(fields), raw, background
+    end
+    local original, raw, background = snapshot()
+    if payload == "read" then return original end
+    assert(#payload == 50 and payload:sub(1,25) == original, "Reload changed audio settings")
+    local wanted = payload:sub(26)
+    if wanted == original then return original end
+    local changes = {}
+    for i, name in ipairs(keys) do
+        local at = 3*i-2
+        local part = wanted:sub(at,at+2)
+        local before = original:sub(at,at+2)
+        if part ~= before then
+            assert(before ~= "xxx" and part:match("^%d%d%d$") and tonumber(part) <= 100)
+            changes[#changes+1] = {name=FName(name), old=raw[name], new=tonumber(part)/100}
+        end
+    end
+    local toggle = wanted:sub(25) ~= original:sub(25)
+    if toggle then assert(original:sub(25) ~= "x" and wanted:sub(25):match("^[01]$")) end
+    -- A retail profile can reapply its saved preference over the live flag.
+    -- Leave profiles without an override on the original native setter.
+    local preference = "BackgroundAudioEnabled"
+    local function as_flag(value)
+        value = value:lower()
+        assert(value == "true" or value == "false" or value == "1" or value == "0")
+        return value == "true" or value == "1"
+    end
+    local key, previous
+    if toggle and raw[preference] then
+        previous = as_flag(raw[preference])
+        assert(factory.ApplySettingAsBool and factory.SaveSettingAsBool)
+        key = FName(preference)
+    end
+    local function volume(change, level)
+        factory:ApplySettingAsFloat(change.name, level)
+        factory:SaveSettingAsFloat(change.name)
+    end
+    local function persist(enabled)
+        factory:ApplySettingAsBool(key, enabled)
+        factory:SaveSettingAsBool(key)
+        assert(as_flag(saved()[preference]) == enabled, "Background preference readback failed")
+    end
+    local attempted, touched = 0, false
+    local ok, reason = pcall(function()
+        for i, change in ipairs(changes) do
+            attempted = i
+            volume(change, change.new)
+        end
+        if toggle then
+            touched = true
+            local enabled = wanted:sub(25) == "1"
+            if key then persist(enabled) end
+            settings:SetBackgroundAudio(enabled)
+        end
+        assert(snapshot() == wanted, "Audio readback failed")
+        settings:SaveSettings()
+    end)
+    if not ok then
+        -- The saved preference may differ from the live flag. A rejected
+        -- factory write must not block restoration of the other values.
+        if touched then
+            if key then pcall(persist, previous) end
+            pcall(function() settings:SetBackgroundAudio(background) end)
+        end
+        for i=attempted,1,-1 do pcall(volume, changes[i], changes[i].old) end
+        pcall(function() settings:SaveSettings() end)
+        error(reason)
+    end
+    return wanted
+end
+
+-- Keep the timeout in the game. A hidden, stalled or closed Starter cannot
+-- confirm a display preview. Never let another SaveSettings persist it.
+local displayTrial
+local menuOverride, nextFullscreenCheck = nil, 0
+
+-- The Starter panels are separate windows. An exclusive swap chain can
+-- cover them even when the buttons and the panels both receive clicks.
+-- Change the live viewport only. Keep the player's mode and match size in
+-- GameUserSettings, including during a fullscreen preview.
+local function borderless_menu(pc, settings)
+    local ok, size = pcall(function() return settings:GetDesktopResolution() end)
+    if not ok or not size or size.X <= 1 or size.Y <= 1 then size = settings:GetScreenResolution() end
+    local target = string.format("%dx%dwf", size.X, size.Y)
+    if menuOverride == target then
+        local readOk, current = pcall(function()
+            return string_value(system:GetConsoleVariableStringValue("r.SetRes"))
+        end)
+        if not readOk or current == "" or current == target then return end
+    end
+    system:ExecuteConsoleCommand(pc, "r.SetRes " .. target, pc)
+    menuOverride = target
+    viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+    report("DISPLAY_MENU_BORDERLESS|" .. target)
+end
+
+local function ensure_menu_display(pc)
+    if not STARTER_PANELS or displayTrial or os.time() < nextFullscreenCheck then return end
+    nextFullscreenCheck = os.time() + 2
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    if valid(settings) and math.tointeger(settings:GetFullscreenMode()) == 0 then
+        borderless_menu(pc, settings)
+    end
+end
+
+local function match_display()
+    if not menuOverride then return end
+    menuOverride, nextFullscreenCheck = nil, 0
+    -- A display error must not interrupt match travel or run on every match tick.
+    local ok, reason = pcall(function()
+        local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+        settings:ApplyResolutionSettings(false)
+    end)
+    if not ok then report("DISPLAY_MATCH_RESTORE_ERROR|" .. tostring(reason)) end
+end
+
+local function apply_resolution(pc, settings)
+    -- Fullscreen and borderless can have identical dimensions and DPI.
+    viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+    if STARTER_PANELS and math.tointeger(settings:GetFullscreenMode()) == 0 then
+        borderless_menu(pc, settings)
+    else
+        settings:ApplyResolutionSettings(false)
+        menuOverride = nil
+    end
+end
+
+local function display_value(settings)
+    local size = settings:GetScreenResolution()
+    local mode = math.tointeger(settings:GetFullscreenMode())
+    assert(mode and mode >= 0 and mode <= 2 and size.X > 0 and size.Y > 0)
+    return string.format("%dx%dx%d", mode, size.X, size.Y)
+end
+
+local function restore_display(pc)
+    if not displayTrial then return end
+    local trial = displayTrial
+    local settings = trial.settings
+    -- A failed native setter must not block every future menu tick.
+    displayTrial = nil
+    local ok = pcall(function()
+        settings:SetFullscreenMode(trial.mode)
+        settings:SetScreenResolution({X=trial.width, Y=trial.height})
+        apply_resolution(pc, settings)
+        assert(display_value(settings) == trial.before)
+    end)
+    if not ok then
+        settings:RevertVideoMode()
+        apply_resolution(pc, settings)
+        assert(display_value(settings) == trial.before, "Display restore failed")
+    end
+end
+
+local function expire_display(pc)
+    if displayTrial and (activePage ~= "settings" or os.time() >= displayTrial.deadline) then
+        restore_display(pc)
+    end
+end
+
+local function apply_display(pc, payload, nonce)
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    assert(valid(settings))
+    expire_display(pc)
+    if payload == "read" then
+        restore_display(pc)
+        return display_value(settings)
+    end
+    if displayTrial then
+        local trial = displayTrial
+        if payload == "undo"..trial.id then
+            restore_display(pc)
+            return display_value(settings)
+        end
+        assert(payload == "keep"..trial.id, "Unknown display preview")
+        local ok, why = pcall(function()
+            assert(display_value(settings) == trial.target, "Display mode changed")
+            settings:ConfirmVideoMode()
+            settings:SaveSettings()
+        end)
+        if not ok then
+            restore_display(pc)
+            settings:ConfirmVideoMode()
+            settings:SaveSettings()
+            error(why)
+        end
+        displayTrial = nil
+        return trial.target
+    end
+    local stamp, before, target, mode, width, height =
+        payload:match("^try(%d+)a(%dx%d+x%d+)a(([012])x(%d+)x(%d+))$")
+    assert(stamp and math.abs(os.time()-tonumber(stamp)) <= 5 and display_value(settings) == before,
+           "Stale display preview")
+    mode, width, height = tonumber(mode), tonumber(width), tonumber(height)
+    assert(width >= 1024 and width <= 16384 and height >= 720 and height <= 16384
+           and width*height <= 7680*4320, "Invalid screen size")
+    local size = settings:GetScreenResolution()
+    assert(settings.SetScreenResolution and settings.SetFullscreenMode and settings.ApplyResolutionSettings
+           and settings.ConfirmVideoMode and settings.SaveSettings)
+    displayTrial = {id=nonce, settings=settings, before=before, target=target, deadline=os.time()+15,
+                    mode=settings:GetFullscreenMode(), width=size.X, height=size.Y}
+    local ok, why = pcall(function()
+        settings:SetFullscreenMode(mode)
+        settings:SetScreenResolution({X=width, Y=height})
+        apply_resolution(pc, settings)
+        assert(display_value(settings) == target, "Display preview rejected")
+    end)
+    if not ok then restore_display(pc); error(why) end
+    return "preview"..target
+end
+
+local nextGraphicsCheck = 0
+local function check_graphics(pc)
+    if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
+    nextGraphicsCheck = os.time() + 1
+    local message, prefix
+    for _, section in ipairs({"display", "graphics", "audio", "voice", "hud", "camera", "controls"}) do
+        message = read(section .. "-request.txt")
+        if message then prefix = section; break end
+    end
+    if not message or not os.remove(EXCHANGE .. "/" .. prefix .. "-request.txt") then return end
+    local nonce, payload = message:match("^([0-9a-f]+)|([a-z0-9]+)$")
+    if not nonce or #nonce ~= 16 then return end
+    local ok, result
+    if prefix == "display" then
+        ok, result = pcall(apply_display, pc, payload, nonce)
+    elseif displayTrial then
+        ok, result = false, "Confirm or revert the display preview first"
+    elseif profileOptions[prefix] then
+        ok, result = pcall(apply_profile, pc, payload, prefix)
+    elseif prefix == "audio" then
+        ok, result = pcall(apply_audio, pc, payload)
+    else
+        ok, result = pcall(apply_graphics, payload)
+        if not payload:match("^read") then menu_graphics(pc, true) end
+    end
+    if not ok then report(prefix:upper() .. "_SETTINGS_ERROR|" .. tostring(result)) end
+    local path = EXCHANGE .. "/" .. prefix .. "-reply.txt"
+    local file = assert(io.open(path .. ".tmp", "wb"))
+    file:write(nonce, "|", ok and result or "error")
+    file:close()
+    os.remove(path)
+    assert(os.rename(path .. ".tmp", path))
+end
+
+local function install_match_runtime(match)
+    local env = setmetatable({}, {__index=_G})
+    local hooks = {}
+    local function owned(callback)
+        if not callback then return nil end
+        return function(...)
+            if retailMatch == match then return callback(...) end
+        end
+    end
+    env.RegisterHook = function(path, before, after)
+        local pre, post
+        if after then pre, post = RegisterHook(path, owned(before), owned(after))
+        else pre, post = RegisterHook(path, owned(before)) end
+        hooks[#hooks+1] = {path, pre, post}
+        return pre, post
+    end
+    env.RegisterKeyBind = function(key, callback)
+        if not keyHandlers[key] then
+            RegisterKeyBind(key, function(...)
+                local handler = keyHandlers[key]
+                if handler then return handler(...) end
+            end)
+        end
+        keyHandlers[key] = owned(callback)
+    end
+    env.ExecuteInGameThread = function(callback) return ExecuteInGameThread(owned(callback)) end
+    env.ExecuteInGameThreadWithDelay = function(delay, callback)
+        return ExecuteInGameThreadWithDelay(delay, owned(callback))
+    end
+    env.loadfile = function(path, mode, scope) return loadfile(path, mode or "t", scope or env) end
+    match.cleanup = function()
+        for _, hook in ipairs(hooks) do pcall(UnregisterHook, table.unpack(hook)) end
+    end
+    assert(loadfile(EXCHANGE .. "/match-" .. match.id .. ".lua", "t", env))()
+end
+
+local function finish_retail_match(state)
+    local match = retailMatch
+    retailMatch, networkWorld, departure = nil, false, nil
+    if match.cleanup then match.cleanup() end
+    write_match_state(match, state)
+    report("RETAIL_MATCH_" .. state)
+end
+
+local function check_retail_match(pc, standalone)
+    if retailMatch then
+        if standalone and (retailMatch.connected or retailMatch.returning) then
+            finish_retail_match("RETURNED")
+        elseif not standalone and not retailMatch.connected then
+            retailMatch.connected = true
+            write_match_state(retailMatch, "PLAYING")
+            report("RETAIL_MATCH_ENTERED")
+        elseif standalone and not retailMatch.connected and os.time() - retailMatch.started > 65 then
+            finish_retail_match("FAILED")
+        end
+    end
+    if retailMatch then
+        if not retailMatch.returning and read("match-cancel.txt") == retailMatch.id .. "\n" then
+            retailMatch.returning = true
+            open_menu(pc)
+        end
+        return
+    end
+    if not standalone or not valid(menu) then return end
+    local request = read("match-request.txt")
+    local id, target, spectator
+    if request then id, target, spectator = request:match("^([a-f0-9]+)|(127%.0%.0%.1:%d+)|([01])\n$") end
+    if not id or #id ~= 32 or id == lastRetailMatch then return end
+    restore_display(pc)
+    lastRetailMatch = id
+    retailMatch = {id=id, started=os.time()}
+    local ok, error = pcall(install_match_runtime, retailMatch)
+    if not ok then
+        report("RETAIL_MATCH_SETUP_ERROR|" .. tostring(error))
+        finish_retail_match("FAILED")
+        return
+    end
+    returnPage = pages[activePage] and activePage or nil
+    select_page("match")
+    widgets:SetInputMode_GameOnly(pc, false)
+    pc.bShowMouseCursor = false
+    menu:RemoveFromParent()
+    menu, departure = nil, os.time()
+    menu_graphics(pc, false)
+    match_display()
+    report("RETAIL_MATCH_TRAVEL_REQUESTED")
+    gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
+end
+
+local function tick()
+    system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+    layout = layout or StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+    if not (valid(system) and valid(gameplay) and valid(widgets) and valid(layout)) then return end
+    local pc
+    for _, controller in ipairs(FindAllOf("PlayerController") or {}) do
+        if valid(controller) and controller:IsLocalPlayerController() then
+            pc = controller
+            break
+        end
+    end
+    if not pc then return end
+    expire_display(pc)
+    local world = pc:GetWorld()
+    if not valid(world) then return end
+    local name = world:GetFullName()
+    local key = name .. "@" .. tostring(world:GetAddress())
+    local standalone = system:IsStandalone(pc)
+    if key ~= worldKey then
+        worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
+        drawAttempts, inputPending = 0, true
+        showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
+    end
+    if (next(savedGraphics) or menuOverride) and (not standalone or not name:find(MENU_WORLD, 1, true)) then
+        menu_graphics(pc, false)
+        match_display()
+    end
+    check_retail_match(pc, standalone)
+    if retailMatch then return end
+    if not standalone then
+        if not networkWorld then report("MATCH_WORLD_ENTERED") end
+        networkWorld, pendingJoin, departure = true, nil, nil
+        return
+    end
+    if networkWorld then
+        networkWorld = false
+        send("LEAVE")
+        report("RETURNED_TO_STANDALONE")
+    end
+    if departure and os.time() - departure > 35 then
+        departure = nil
+        pendingJoin = nil
+        send("LEAVE")
+        report("TRAVEL_TIMEOUT")
+    end
+    if departure then return end
+    if not name:find(MENU_WORLD, 1, true) then
+        if os.time() >= readyToLoadAfter then
+            readyToLoadAfter = os.time() + 8
+            open_menu(pc)
+        end
+        return
+    end
+    if not valid(menu) then
+        local size = layout:GetViewportSize(pc)
+        if size.X * size.Y <= 0 then return end
+        settled = (settled or 0) + 1
+        if settled < 4 or os.time() < readyToLoadAfter then return end
+        readyToLoadAfter = os.time() + 4
+        local class = load_menu_class()
+        local candidate = widgets:Create(pc, class, pc)
+        assert(valid(candidate), "Couldn't create cooked widget")
+        local tree = candidate.WidgetTree
+        assert(valid(tree) and valid(tree.RootWidget), "Cooked widget is missing its root")
+        local originalRoot = tree.RootWidget
+        local canvasClass = StaticFindObject("/Script/UMG.CanvasPanel")
+        assert(valid(canvasClass), "Canvas panel class unavailable")
+        local canvas = StaticConstructObject(canvasClass, tree, FName("PhoenixPreviewCanvas"))
+        assert(valid(canvas), "Could not create the viewport canvas")
+        local slot = canvas:AddChildToCanvas(originalRoot)
+        assert(valid(slot), "Could not attach the cooked panel")
+        slot:SetAnchors({Minimum={X=0,Y=0},Maximum={X=1,Y=1}})
+        slot:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        tree.RootWidget = canvas
+        candidate:AddToViewport(100)
+        menu = candidate
+        if LOGO and valid(menu.HomeLogoImage) then
+            local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+            if valid(rendering) then
+                local texture = rendering:ImportFileAsTexture2D(pc, LOGO)
+                if valid(texture) then
+                    menu.HomeLogoImage:SetBrushFromTexture(texture, false)
+                    menu.HomeLogoImage:SetDesiredSizeOverride({X=140,Y=140})
+                    menu.HomeLogoImage.Slot:SetHorizontalAlignment(1)
+                    menu.HomeLogoImage:SetVisibility(4)
+                    menu.HomeLogo:SetVisibility(2)
+                end
+            end
+        end
+        decorate_navigation(pc, tree)
+        activePage = nil
+        menu_graphics(pc, true)
+        if SHOWCASE and LINEUP and not showcaseStarted then
+            showcaseStarted = true
+            if SCENE_ART then
+                local artOk, artError = pcall(function()
+                    assert(loadfile(SCENE_ART))().apply(world, report)
+                end)
+                if not artOk then report("OASIS_ART_ERROR|" .. tostring(artError)) end
+            end
+            local ok, reason = pcall(function()
+                local lineup = assert(loadfile(LINEUP))()
+                local scene = SCENES and assert(loadfile(SCENES))()[@@HOME_SCENE@@ or MENU_MAP]
+                updateShowcase, rotateShowcase = assert(loadfile(SHOWCASE))().start(world, pc, lineup, report, scene)
+            end)
+            if not ok then report("ARMOR_SHOWCASE_ERROR|" .. tostring(reason)) end
+        end
+        if STARTER_PANELS then
+            select_page(returnPage or "home")
+            returnPage = nil
+        elseif valid(menu.Backdrop) then
+            menu.Backdrop:SetVisibility(0)
+        end
+        report("WIDGET_ADDED|" .. MENU_CLASS)
+        redraw()
+    end
+
+    update_viewport(pc)
+    focus_menu(pc)
+    local fullscreenOk, fullscreenError = pcall(ensure_menu_display, pc)
+    if not fullscreenOk then
+        nextFullscreenCheck = os.time() + 60
+        report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
+    end
+    check_graphics(pc)
+    if rotateShowcase and viewportWidth then
+        rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
+    end
+    if updateShowcase and os.time() >= nextShowcasePoll then
+        nextShowcasePoll = os.time() + 1
+        updateShowcase(STARTER_PANELS and STARTER_PANELS .. "/armory", menu.LineupLabels)
+    end
+    -- A cosmetic failure must never interrupt the request/quit pump.
+    local styled, reason = pcall(refresh_navigation)
+    if not styled then
+        faces = {}
+        style_navigation(activePage)
+        report("MENU_FACE_RESET|" .. tostring(reason))
+    end
+    drawAttempts = drawAttempts + 1
+    if drawAttempts <= 20 or not drawn and drawAttempts % 30 == 0 then redraw() end
+    if drawAttempts == 15 or drawAttempts == 60 then
+        local desired = menu:GetDesiredSize()
+        report("MENU_VIEWPORT|attached=" .. tostring(menu:IsInViewport()) .. "|visible=" .. tostring(menu:IsVisible())
+            .. string.format("|desired=%.0fx%.0f", desired.X, desired.Y))
+    end
+    if not drawn and menu:IsInViewport() then
+        local geometry = menu:GetCachedGeometry()
+        local mathlib = StaticFindObject("/Script/UMG.Default__SlateBlueprintLibrary")
+        if valid(mathlib) then
+            local size = mathlib:GetLocalSize(geometry)
+            if size.X * size.Y > 0 then
+                drawn = true
+                report(string.format("MENU_DRAWN|%.0fx%.0f", size.X, size.Y))
+            end
+        end
+    end
+
+    local state = read("menu-state.txt")
+    if state and state ~= lastState then
+        local status, rows = "", {}
+        for line in state:gmatch("[^\r\n]+") do
+            if line:sub(1, 7) == "STATUS|" then status = line:sub(8) end
+            if line:sub(1, 6) == "LOBBY|" then rows[#rows + 1] = line:sub(7) end
+        end
+        menu:SetStatus(status)
+        menu:SetLobbies(table.concat(rows, "\n"))
+        lastState = state
+        redraw()
+        report("MENU_STATE_APPLIED|" .. #rows)
+    end
+
+    local request = menu.PendingRequest
+    local command = string_value(request)
+    if command ~= "" then
+        menu.PendingRequest = ""
+        assert(string_value(menu.PendingRequest) == "", "Widget request was not cleared")
+        local action, argument = command:match("^([A-Z]+)|?(.*)$")
+        if action == "PAGE" and pages[argument] then
+            select_page(argument)
+        elseif action == "QUIT" or action == "REFRESH" or action == "MODE" then
+            if action == "QUIT" then restore_display(pc) end
+            send(action, argument)
+        elseif action == "JOIN" and not pendingJoin then
+            if argument:match("^[%w_%-]+$") then
+                pendingJoin = send(action, argument)
+                menu:SetProgress(0.1, "Requesting a seat")
+            else
+                menu:SetStatus("Enter the match ID shown in the list.")
+            end
+        end
+    end
+
+    local reply = read("join-ready.txt")
+    if reply and reply ~= lastReply then
+        lastReply = reply
+        local kind, nonce, detail = reply:match("^([A-Z]+)|(%d+)|([^\r\n]*)")
+        if nonce and nonce == pendingJoin then
+            if kind == "PROGRESS" then
+                menu:SetProgress(0.5, detail)
+                redraw()
+            elseif kind == "FAILED" then
+                pendingJoin = nil
+                menu:SetProgress(0.0, detail)
+                redraw()
+            elseif kind == "READY" and detail:match("^127%.0%.0%.1:%d+$") then
+                restore_display(pc)
+                menu:SetProgress(1.0, "Connecting to the match")
+                widgets:SetInputMode_GameOnly(pc, false)
+                pc.bShowMouseCursor = false
+                menu:RemoveFromParent()
+                returnPage = pages[activePage] and activePage or nil
+                menu, departure = nil, os.time()
+                menu_graphics(pc, false)
+                match_display()
+                report("MATCH_TRAVEL_REQUESTED")
+                gameplay:OpenLevel(pc, FName(detail), true, "")
+            end
+        end
+    end
+end
+
+local function schedule()
+    ExecuteInGameThreadWithDelay(rotateShowcase and 40 or 80, function()
+        local ok, error = pcall(tick)
+        if not ok and error ~= lastError then
+            lastError = error
+            report("MENU_ERROR|" .. tostring(error))
+        elseif ok then
+            lastError = nil
+        end
+        schedule()
+    end)
+end
+
+report("BRIDGE_LOADED")
+schedule()

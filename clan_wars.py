@@ -1,8 +1,10 @@
 """Apply Phoenix Rising branding around the Direct Starter (T3FrontEndClient#166)."""
+import os
 import tkinter as tk
 
 
 TITLE = 'Phoenix Rising (TRIBES 3 community edition)'
+NOTICE_ENV = 'PHOENIX_STARTER_NOTICE'  # set by clan_wars_windows.pyw when the in-game menu fell back
 
 
 def launch(root, *, on_ready):
@@ -23,6 +25,10 @@ def launch(root, *, on_ready):
                     label.configure(text='Phoenix Rising', font=('Segoe UI', 18, 'bold'))
                 elif label.cget('text') == 'COMMUNITY STARTER':
                     label.configure(text='TRIBES 3  ·  COMMUNITY EDITION', wraplength=165, justify='left')
+            # Why the in-game menu did not open: this window is the fallback (#427).
+            notice = os.environ.pop(NOTICE_ENV, '')
+            if notice:
+                self.show_release_progress(notice)
 
     desktop_launcher.Desktop = PhoenixRisingDesktop
     try:

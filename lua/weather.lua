@@ -197,6 +197,11 @@ local function suppress_weather(env)
    names[prefix..row.actor]=true
   end
  end
+ -- Weather the map draws itself is hidden too, whatever else the map has.
+ local drawnRows=type(selected.weather_drawn)=='table' and selected.weather_drawn.actors
+ for _,row in ipairs(type(drawnRows)=='table' and drawnRows or {})do
+  if type(row)=='table' and type(row.actor)=='string' then names[prefix..row.actor]=true end
+ end
 
  local configured
  return function(context,pc)
@@ -230,10 +235,84 @@ local function suppress_weather(env)
  end
 end
 
+-- Weather a map draws itself (weather_drawn in the map's objectives). The map's cooked actors carry materials
+-- that move the weather round the camera and mask it indoors on their own, under the map's own name for it, so
+-- there is no list of kinds here and nothing is moved. The client gives the materials the indoor boxes, fades
+-- them while the camera is indoors, and hides them for Weather Off (suppress_weather). A client from before this
+-- key never reads it: the weather still shows there, without the half-second fade and Weather Off.
+local function configure_drawn(descriptor,world,context,pc,env)
+ local valid,report=env.valid,env.report
+ local drawn=descriptor.weather_drawn
+ assert(type(drawn)=='table','weather_drawn_invalid_descriptor')
+ assert(type(drawn.kind)=='string' and #drawn.kind>=1 and #drawn.kind<=32 and drawn.kind:match('^[%w_]+$'),
+        'weather_drawn_requires_its_name')
+ local count=ordered_count(drawn.actors,64,'weather_drawn_actor_contract')
+ assert(count>=1,'weather_drawn_actor_contract')
+ assert(drawn.fade_when_camera_inside==nil or type(drawn.fade_when_camera_inside)=='boolean',
+        'weather_camera_fade_requires_boolean')
+ local boxes=exclusion_boxes(drawn.exclusions)
+ local wanted={}
+ for n,row in ipairs(drawn.actors)do
+  assert(type(row)=='table' and type(row.actor)=='string' and row.actor:match('^[%w_]+$')
+         and row.index==n-1,'weather_drawn_actor_identity')
+  local full='StaticMeshActor '..descriptor.world..'PersistentLevel.'..row.actor
+  assert(not wanted[full],'weather_drawn_repeated_actor');wanted[full]=row.index
+ end
+ local clouds={}
+ for _,actor in ipairs(FindAllOf('StaticMeshActor')or{})do
+  if valid(actor)and actor:GetWorld():GetAddress()==world:GetAddress()then
+   local name=actor:GetFullName()
+   local index=wanted[name]
+   if index~=nil then
+    assert(not actor.bReplicates and valid(actor.StaticMeshComponent) and actor.StaticMeshComponent:GetCollisionEnabled()==0,'weather_drawn_requires_nonreplicated_cosmetic_actor')
+    clouds[#clouds+1]={actor=actor,index=index,enabled=true}
+    wanted[name]=nil
+   end
+  end
+ end
+ if #clouds~=count then
+  -- Map downloads can replace a level before the next Starter package supplies its matching descriptor.
+  report('WEATHER_DRAWN_UNAVAILABLE|map='..descriptor.name..'|reason=missing_cooked_actors')
+  return
+ end
+ for i,box in ipairs(boxes)do
+  local prefix='WeatherBox'..i..'_'
+  local center,half,axis=FName(prefix..'Center'),FName(prefix..'Half'),FName(prefix..'Axis')
+  for _,cloud in ipairs(clouds)do
+   local mesh=cloud.actor.StaticMeshComponent
+   mesh:SetVectorParameterValueOnMaterials(center,box.center)
+   mesh:SetVectorParameterValueOnMaterials(half,box.half)
+   mesh:SetVectorParameterValueOnMaterials(axis,box.axis)
+  end
+ end
+ report('WEATHER_DRAWN_READY|kind='..drawn.kind..'|layers='..count..'|boxes='..#boxes..'|local_cosmetic=true')
+ if not (drawn.fade_when_camera_inside and #boxes>0) then return end
+ local fade=camera_fade(boxes,clouds,valid)
+ local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics');assert(valid(statics))
+ local last=nil
+ local function tick()
+  ExecuteInGameThreadWithDelay(50,function()
+   if not valid(context)or not valid(pc)or not valid(world)then return end
+   if context:GetWorld():GetAddress()~=world:GetAddress()or pc:GetWorld():GetAddress()~=world:GetAddress()then return end
+   local ok,why=pcall(function()
+    env.scope()
+    local manager=pc.PlayerCameraManager;if not valid(manager)then return end
+    local now=statics:GetTimeSeconds(context)
+    local dt=last and math.max(0,math.min(now-last,1))or 0;last=now
+    fade(manager:GetCameraLocation(),dt)
+   end)
+   if not ok then report('WEATHER_DRAWN_ERROR|'..tostring(why));return end
+   tick()
+  end)
+ end
+ tick()
+end
+
 return function(env)
  local valid,report=assert(env.valid),assert(env.report)
  local descriptors=assert(env.descriptors)
  local states={}
+ local drawnStates={}
  local clear=suppress_weather(env)
  return function(context,pc)
   clear(context,pc)
@@ -242,13 +321,20 @@ return function(env)
   if not valid(world) or pc:GetWorld():GetAddress()~=world:GetAddress() then return end
   local descriptor=nil
   for _,row in pairs(descriptors)do
-   if row.weather and context:GetFullName():find(row.world,1,true)then
+   if (row.weather or row.weather_drawn~=nil) and context:GetFullName():find(row.world,1,true)then
     assert(not descriptor,'weather_2026_ambiguous_world');descriptor=row
    end
   end
   if not descriptor then return end
   local weather=descriptor.weather
   if descriptor.weather_off then return end
+  local key=descriptor.world..'|'..string.format('%x',world:GetAddress())
+  if descriptor.weather_drawn~=nil and not drawnStates[key] then
+   drawnStates[key]=true
+   local ok,why=pcall(configure_drawn,descriptor,world,context,pc,env)
+   if not ok then report('WEATHER_DRAWN_ERROR|'..tostring(why)) end
+  end
+  if weather==nil then return end
   assert(type(weather)=='table','weather_2026_invalid_descriptor')
   local kind=weather.kind
   local sand=kind=='sand'
@@ -258,7 +344,6 @@ return function(env)
   local count=type(weather.actors)=='table' and #weather.actors or 0
   assert((lightingOnly and count==0 and weather.lighting~=nil) or
          (not lightingOnly and count>=1 and count<=64),'weather_2026_actor_contract')
-  local key=descriptor.world..'|'..string.format('%x',world:GetAddress())
   if states[key]then return end
   local boxes=exclusion_boxes(weather.exclusions)
   assert(weather.fade_when_camera_inside==nil or type(weather.fade_when_camera_inside)=='boolean',

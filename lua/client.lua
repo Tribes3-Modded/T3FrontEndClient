@@ -11,6 +11,7 @@ local spectatorRuntime=nil
 local nativeSpectatorPresentation
 local MODE="BlueprintGeneratedClass /Game/Topaz/Game/BP_TopazGameMode_CTF_Persistent_BotBackfill.BP_TopazGameMode_CTF_Persistent_BotBackfill_C"
 local joined=false
+local externalTravel=false
 local nextHandle=nil
 local stopped=false
 local records={}
@@ -243,7 +244,9 @@ local configure_draft_interior_lighting=(function()
    for _,row in ipairs(room.materials) do
     assert(math.type(row.slot)=='integer' and row.slot>=0 and row.slot<=1023 and not seen[row.slot]
            and type(row.asset)=='string'
-           and row.asset:match('^/Game/Community/T2ModelTextures/(M_T2Baked_%x+)%.%1$'),
+           -- At the T2ModelTextures root, or in a declared cook's folder C<12 hex> (Map Tool shared_assets.py).
+           and (row.asset:match('^/Game/Community/T2ModelTextures/(M_T2Baked_%x+)%.%1$')
+                or row.asset:match('^/Game/Community/T2ModelTextures/C'..string.rep('%x',12)..'/(M_T2Baked_%x+)%.%1$')),
            'draft_interior_lighting_material')
     seen[row.slot]=true
     total=total+1
@@ -368,6 +371,76 @@ local configure_draft_interior_lighting=(function()
   if not ok then
    current.failed=true
    report('DRAFT_INTERIOR_LIGHTING_UNAVAILABLE|'..tostring(why):sub(1,300))
+  end
+ end
+end)()
+local configure_force_field_colors=(function()
+ local class='BP_Deployed_ForceField_C'
+ local class_name='BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/ForceField/BP_Deployed_ForceField.'..class
+ local colors={team={.28,.89,.31},all={1,.4,0},enemy={.55,.55,.55},none={0,.55,.99}}
+ local current
+
+ local function same(a,b)
+  return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
+ end
+ local function matches_pose(gate,point,scale,yaw,height_factor)
+  -- Match the grouped host shield's transform, including the weakened height.
+  local anchor,half=gate.position_cm,gate.half_size_cm
+  local height=half[2]*height_factor
+  local z_scale=height/160
+  local root_z=anchor[3]-half[2]+height-143*z_scale
+  local yaw_delta=(yaw-gate.yaw_degrees+180)%360-180
+  return math.abs(yaw_delta)<=1 and math.abs(point.X-anchor[1])<=3
+      and math.abs(point.Y-anchor[2])<=3 and math.abs(point.Z-root_z)<=3
+      and math.abs(scale.X-1)<.02 and math.abs(scale.Y-half[1]/200)<.02
+      and math.abs(scale.Z-z_scale)<.02
+ end
+ local function color_actor(actor,world,gates,parameter)
+  if not valid(actor) or actor:HasAuthority() or not same(actor:GetWorld(),world)
+      or actor:GetClass():GetFullName()~=class_name or valid(actor:GetOwner())
+      or valid(actor:GetInstigator()) then return end
+  local point,scale=actor:K2_GetActorLocation(),actor:GetActorScale3D()
+  local rotation,team=actor:K2_GetActorRotation(),actor:GetTeamId()
+  if math.abs(rotation.Pitch)>1 or math.abs(rotation.Roll)>1 then return end
+  local matched
+  for _,gate in ipairs(gates) do
+   if gate.team==team and (matches_pose(gate,point,scale,rotation.Yaw,1)
+       or (gate.on_power_loss=='weaken' and matches_pose(gate,point,scale,rotation.Yaw,.5))) then
+    if matched then return end
+    matched=gate
+   end
+  end
+  local color=matched and colors[matched.passable]
+  if not color then return end
+  local mesh,material=actor.ForceFieldMesh,actor.CachedMID
+  if not valid(mesh) or not same(mesh:GetOwner(),actor) or not same(material,mesh:GetMaterial(0)) then return end
+  local previous=material:K2_GetVectorParameterValue(parameter)
+  if math.abs(previous.R-color[1])<.001 and math.abs(previous.G-color[2])<.001
+      and math.abs(previous.B-color[3])<.001 then return end
+  material:SetVectorParameterValue(parameter,{R=color[1],G=color[2],B=color[3],A=previous.A})
+ end
+
+ return function(gs)
+  local world=gs:GetWorld()
+  if not valid(world) then return end
+  if not current or not same(current.world,world) or not same(current.gs,gs) then
+   current={world=world,gs=gs}
+   local prefix=gs:GetFullName():match(' (/Game/.+:)PersistentLevel%.')
+   for _,descriptor in pairs(mapDefinitions) do
+    if descriptor.world==prefix and descriptor.force_fields then
+     if current.gates then current.gates=nil;break end
+     current.gates=descriptor.force_fields
+    end
+   end
+  end
+  if not current.gates then return end
+  local parameter=FName('Outline_Color')
+  for _,actor in ipairs(FindAllOf(class) or {}) do
+   local ok,why=pcall(color_actor,actor,world,current.gates,parameter)
+   if not ok and not current.reported then
+    current.reported=true
+    report('DRAFT_FORCE_FIELD_COLOR_UNAVAILABLE|'..tostring(why):sub(1,300))
+   end
   end
  end
 end)()
@@ -747,11 +820,487 @@ local carriedFlagBorder=(function()
     end
 end)()
 
+local scoreTarget=(function()
+    local labels={}
+
+    local function find_panel(bar)
+        local panel,kind
+        local child=bar.FriendlyObjectives
+        for _=1,12 do
+            if not valid(child) then break end
+            local class=child:GetClass():GetFullName()
+            if class=='Class /Script/UMG.CanvasPanel' or class=='Class /Script/UMG.Overlay' then
+                panel,kind=child,class
+            end
+            child=child:GetParent()
+        end
+        return panel,kind
+    end
+
+    local function add_label(bar,panel,kind)
+        local class=StaticFindObject('/Script/UMG.TextBlock')
+        if not valid(class) then return end
+        local label=StaticConstructObject(class,bar)
+        if not valid(label) then return end
+        local ok,why=pcall(function()
+            label:SetVisibility(3) -- HitTestInvisible
+            label:SetColorAndOpacity({SpecifiedColor={R=1,G=1,B=1,A=1},ColorUseRule=0})
+            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+            label:SetShadowOffset({X=1,Y=1})
+            if kind=='Class /Script/UMG.CanvasPanel' then
+                local slot=panel:AddChildToCanvas(label)
+                assert(valid(slot),'ctf_score_target_canvas_slot')
+                local anchor={X=0.5,Y=1}
+                slot:SetAnchors({Minimum=anchor,Maximum=anchor})
+                slot:SetAlignment({X=0.5,Y=0})
+                slot:SetAutoSize(true)
+                slot:SetPosition({X=0,Y=3})
+                slot:SetZOrder(10)
+            else
+                local slot=panel:AddChildToOverlay(label)
+                assert(valid(slot),'ctf_score_target_overlay_slot')
+                slot:SetHorizontalAlignment(2) -- Centre
+                slot:SetVerticalAlignment(3) -- Bottom
+                label:SetRenderTranslation({X=0,Y=16})
+            end
+        end)
+        if not ok then
+            label:RemoveFromParent()
+            error(why,0)
+        end
+        return label
+    end
+
+    local function remove(key)
+        local row=labels[key]
+        if row and valid(row.label) then row.label:RemoveFromParent() end
+        labels[key]=nil
+    end
+
+    return function(bars,limit)
+        local text
+        if limit==-1 then
+            text='No score limit'
+        elseif type(limit)=='number' and limit>0 and limit%1==0 then
+            text=string.format('Target: %d',limit)
+        end
+        local seen={}
+        if text then
+            for _,bar in ipairs(bars) do
+                if valid(bar) and bar:IsVisible() then
+                    local key=bar:GetAddress()
+                    local panel,kind=find_panel(bar)
+                    local row=labels[key]
+                    if row and (not valid(row.label) or not same_object(row.label:GetParent(),panel)) then
+                        remove(key)
+                        row=nil
+                    end
+                    if not row and valid(panel) then
+                        local label=add_label(bar,panel,kind)
+                        if valid(label) then
+                            row={label=label}
+                            labels[key]=row
+                        end
+                    end
+                    if row then
+                        seen[key]=true
+                        if row.text~=text then
+                            row.label:SetText(FText(text))
+                            row.text=text
+                        end
+                    end
+                end
+            end
+        end
+        for key in pairs(labels) do
+            if not seen[key] then remove(key) end
+        end
+    end
+end)()
+
+-- A rounds mode (TA Arena) sets the native goal to ROUNDS_GOAL_BASE plus what its HUD shows (community_maps.py
+-- rounds_goal, M10), and its team scores are each team's respawns left, as in TA's own Arena HUD. The retail TDM score
+-- bar would print the goal as "1,000,002 Kills to Win."; show the round, rounds won and rounds to win instead. Like TA:
+-- a 10:00 clock per round from "Fight!" (in the bar's "SUDDEN DEATH" line, which Arena has no use for, over the
+-- native match clock), and a team with no respawns left shows its players instead of its number: O alive, X out.
+-- The bar's flag icons carry a retail "TEST" label in every TDM match.
+local ROUNDS_GOAL_BASE,ROUNDS_GOAL_LIVE,ROUND_SECONDS=1000000,1000000000,600
+local function read_rounds_goal(limit)
+    if type(limit)~='number' or limit%1~=0 or limit<=ROUNDS_GOAL_BASE then return nil end
+    local value=limit-ROUNDS_GOAL_BASE
+    if value<=1000 then return value,0,0,0,false end
+    local live=value>=ROUNDS_GOAL_LIVE
+    if live then value=value-ROUNDS_GOAL_LIVE end
+    local round,rest=value//1000000,value%1000000
+    local team2,team1,rounds=rest//10000,(rest%10000)//100,rest%100
+    if round<1 or round>999 or rounds<1 then return nil end
+    return rounds,team1,team2,round,live
+end
+-- TA Arena's between-round flow and respawn announcements (TrArenaMessage, TrGameNextRoundMessage; docs/GAME_MODES.md),
+-- shown as a centre-screen notice. The host's own messages are ClientMessages, which TRIBES 3 never draws. Everything
+-- here comes from what the client already reads: the rounds goal (round, rounds won, live) and the team scores (each
+-- team's respawns left). observe() returns the notice to show now: {title,detail} or nil, and a short-lived {line}.
+local COUNTDOWN_SECONDS,ROUND_END_SECONDS,FIGHT_SECONDS,LINE_SECONDS=20,5,2,3
+local function arena_round_notices()
+    local seen,phase,phaseAt,last=nil,nil,nil,nil
+    local line,lineUntil,said=nil,0,{}
+    local result=nil -- 'won'|'lost'|'drawn' of the last round
+    local function say(key,text,now)
+        if said[key] then return end
+        said[key]=true;line,lineUntil=text,now+LINE_SECONDS
+    end
+    local function score(s) return string.format('Rounds %d - %d',s.mine,s.theirs) end
+    local tracker={}
+    -- s: {round,live,rounds,mine,theirs (rounds won),ownLeft,enemyLeft (respawns),alive (own pawn),others (own team
+    -- players still alive besides this one)}, or nil when the goal no longer carries rounds (the match ended).
+    function tracker.observe(s,now)
+        if s==nil then
+            if not last or phase=='over' then
+                if phase=='over' then return {title=result,detail=last and score(last) or nil,over=true} end
+                return nil
+            end
+            -- The host ends the match with the winner's score at its rounds won and the loser at 0.
+            local mine,theirs=last.mine,last.theirs
+            if last.ownLeft~=nil and last.enemyLeft~=nil and (last.ownLeft>0)~=(last.enemyLeft>0) then
+                if last.ownLeft>last.enemyLeft then mine=math.max(mine,last.rounds) else theirs=math.max(theirs,last.rounds) end
+            end
+            last={mine=mine,theirs=theirs,rounds=last.rounds}
+            phase,result='over',(mine>theirs and 'YOUR TEAM WINS THE MATCH' or mine<theirs and 'YOUR TEAM LOSES THE MATCH' or 'MATCH OVER')
+            return {title=result,detail=score(last),over=true}
+        end
+        if s.round<1 then seen,last=s,s;return nil end
+        if not seen then
+            phase=s.live and 'live' or 'joined'
+            phaseAt=now
+        elseif s.round~=seen.round and not s.live then
+            phase,phaseAt,said=('countdown'),now,{}
+        elseif s.round==seen.round and seen.live and not s.live then
+            phase,phaseAt='round_over',now
+            if s.mine>seen.mine then result='won' elseif s.theirs>seen.theirs then result='lost' else result='drawn' end
+        elseif not seen.live and s.live then
+            phase,phaseAt='fight',now
+        end
+        seen,last=s,s
+        if (s.mine>=s.rounds or s.theirs>=s.rounds) and not s.live then
+            phase,result='over',(s.mine>s.theirs and 'YOUR TEAM WINS THE MATCH' or 'YOUR TEAM LOSES THE MATCH')
+        end
+        local notice=nil
+        local elapsed=now-(phaseAt or now)
+        if phase=='over' then
+            notice={title=result,detail=score(s),over=true}
+        elseif phase=='round_over' then
+            local left=math.max(1,math.ceil(ROUND_END_SECONDS-elapsed))
+            notice={title=string.format(result=='won' and 'ROUND %d WON' or result=='lost' and 'ROUND %d LOST' or 'ROUND %d DRAWN',s.round),
+                    detail=score(s)..'   ·   next round in '..left}
+        elseif phase=='countdown' then
+            local left=math.max(1,math.ceil(COUNTDOWN_SECONDS-elapsed))
+            notice={title=string.format('ROUND %d',s.round),detail='begins in '..left..'   ·   '..score(s),urgent=left<=5}
+        elseif phase=='joined' then
+            notice={title=string.format('ROUND %d',s.round),detail='begins shortly   ·   '..score(s)}
+        elseif phase=='fight' and elapsed<FIGHT_SECONDS then
+            notice={title='FIGHT!'}
+        end
+        -- TA's respawn announcements, for the player's own team during a live round.
+        if s.live and s.ownLeft~=nil then
+            if s.ownLeft<=10 and s.ownLeft>5 then say('10','10 team respawns remain',now)
+            elseif s.ownLeft<=5 and s.ownLeft>0 then say('5','5 team respawns remain',now)
+            elseif s.ownLeft==0 then
+                say('0','Team respawns depleted   ·   No respawns remain',now)
+                if s.alive and s.others==0 then say('last','You are the last man standing',now) end
+            end
+        end
+        if notice then return notice end
+        if line and now<lineUntil then return {line=line} end
+        return nil
+    end
+    return tracker
+end
+
+local refresh_rounds_goal=(function()
+    local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/WBP_Game_ScoreBar_TDM.WBP_Game_ScoreBar_TDM_C'
+    local bar,goal,suddenDeath,icons,timers,scoreTexts,delay=nil,nil,nil,{},{},{},0
+    local clockRound,liveSince,clockText,clockShown=nil,nil,nil,false
+    local notices,noticeWorld,overlay,overlayCanvas=nil,nil,{},nil
+
+    -- The bar's own widgets (probes, Dec 9), named under "<bar path>.WidgetTree_<n>.":
+    -- TextBlock_134 (goal line); UI_Game_TimeRemaining.WidgetTree_<n>.TextBlock_47 (SUDDEN DEATH), .TimerText and
+    -- .TimerText_UrgentFlash (native clock); ScoreFriendly/ScoreEnemy.WidgetTree_<n>.ScoreText and .ScoreText_anim
+    -- (team numbers); WBP_Game_ScoreBar_TDM_FlagIcon_C_<n>.WidgetTree_<n>.Text (flag icon labels).
+    local function find(pc,world)
+        bar,goal,suddenDeath,icons,timers,scoreTexts=nil,nil,nil,{},{},{Friendly={},Enemy={}}
+        clockShown=false
+        for _,widget in ipairs(FindAllOf('WBP_Game_ScoreBar_TDM_C') or {}) do
+            if valid(widget) and widget:GetClass():GetFullName()==class
+                and same_object(widget:GetWorld(),world) and same_object(widget:GetOwningPlayer(),pc) then
+                local path=widget:GetFullName():match('^%S+ (.+)$')
+                for _,text in ipairs(path and FindAllOf('TextBlock') or {}) do
+                    local name=valid(text) and text:GetFullName():match('^TextBlock (.+)$')
+                    local rest=name and name:sub(1,#path+11)==path..'.WidgetTree' and name:sub(#path+12)
+                    local side=rest and rest:match('^_%d+%.Score(%a+)%.WidgetTree_%d+%.ScoreText$')
+                        or rest and rest:match('^_%d+%.Score(%a+)%.WidgetTree_%d+%.ScoreText_anim$')
+                    if rest and rest:match('^_%d+%.TextBlock_134$') then goal=text
+                    elseif rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TextBlock_47$') then
+                        suddenDeath=text
+                    elseif rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TimerText$')
+                        or rest and rest:match('^_%d+%.UI_Game_TimeRemaining%.WidgetTree_%d+%.TimerText_UrgentFlash$') then
+                        timers[#timers+1]=text
+                    elseif side and scoreTexts[side] then
+                        scoreTexts[side][#scoreTexts[side]+1]=text
+                    elseif rest and rest:match('^_%d+%.WBP_Game_ScoreBar_TDM_FlagIcon_C_%d+%.WidgetTree_%d+%.Text$') then
+                        icons[#icons+1]=text
+                    end
+                end
+                if goal then bar=widget;return end
+            end
+        end
+    end
+
+    local function set_text(text,value)
+        if valid(text) and text:GetText():ToString()~=value then text:SetText(FText(value)) end
+    end
+    local function show_clock(shown)
+        for _,timer in ipairs(timers) do
+            if valid(timer) and timer:GetRenderOpacity()~=(shown and 0 or 1) then timer:SetRenderOpacity(shown and 0 or 1) end
+        end
+        clockShown=shown
+    end
+
+    -- The round clock and Arena notices are our own TextBlocks on the visor's Content canvas, the outermost plain
+    -- CanvasPanel above the bar. The bar's own timer line sits in a collapsed group under a transparent widget and
+    -- never shows (HUD probe, Dec 10); a TextBlock on Content showed centred on screen.
+    local LAYOUT={clock={size=28,y=0.105},line={size=30,y=0.22},title={size=48,y=0.3},detail={size=24,y=0.36}}
+    local function visor_canvas()
+        local canvas,node=nil,bar
+        for _=1,14 do
+            if not valid(node) then break end
+            if node:GetClass():GetFullName()=='Class /Script/UMG.CanvasPanel' then canvas=node end
+            local ok,parent=pcall(function() return node:GetParent() end)
+            if not ok or not valid(parent) then break end
+            node=parent
+        end
+        return canvas
+    end
+    local function overlay_text(name)
+        local block=overlay[name]
+        if valid(block) then return block end
+        overlayCanvas=valid(overlayCanvas) and overlayCanvas or visor_canvas()
+        if not valid(overlayCanvas) then return nil end
+        local layout=LAYOUT[name]
+        block=StaticConstructObject(StaticFindObject('/Script/UMG.TextBlock'),overlayCanvas)
+        block:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+        block:SetShadowOffset({X=2,Y=2})
+        local font=block.Font;font.Size=layout.size;block:SetFont(font)
+        block:SetJustification(1)
+        local slot=overlayCanvas:AddChildToCanvas(block)
+        slot:SetAnchors({Minimum={X=0.5,Y=layout.y},Maximum={X=0.5,Y=layout.y}})
+        slot:SetAlignment({X=0.5,Y=0.5})
+        slot:SetAutoSize(true)
+        block:SetVisibility(1)
+        overlay[name]=block
+        return block
+    end
+    local function draw(name,value)
+        local block=value and overlay_text(name) or overlay[name]
+        if not valid(block) then return end
+        if value then set_text(block,value) end
+        local visibility=value and 3 or 1 -- HitTestInvisible or Collapsed
+        if block:GetVisibility()~=visibility then block:SetVisibility(visibility) end
+    end
+    local function draw_notice(notice)
+        draw('title',notice and notice.title or nil)
+        draw('detail',notice and notice.detail or nil)
+        draw('line',notice and notice.line or nil)
+    end
+
+    -- TA's round clock: 10:00 from each round's start, counting down from "Fight!" (the goal's live flag); it stops
+    -- when the round ends. While a round is live the time left is the host's own round phase: the shared host round
+    -- phases (round_phases.lua, #700) end the native gameplay phase each round's length after its "Fight!", round 1
+    -- included. Round 1 goes live on the host tick its countdown starts, so the client first sees it already live and
+    -- cannot time it itself (#741); a player who joins mid-round gets the real time left the same way.
+    -- A host without round phases leaves the whole match's phase (60:00) there: then the clock counts from the live
+    -- flag the client saw, and a round whose start was missed keeps the native clock until the next round.
+    local function phase_left(gs,now)
+        local info=gs.r_GameplayPhaseInfo
+        if not info or info.Phase.TagName:ToString()~='GamePhase.GameplayStartPhase' then return nil end
+        local left=info.PhaseTimeRemaining-now -- PhaseTimeRemaining is the phase's end time
+        if left>ROUND_SECONDS+2 then return nil end
+        return math.max(0,left)
+    end
+    local function round_clock(round,live,now,gs)
+        if round~=clockRound then
+            clockRound,liveSince=round,nil
+            clockText=not live and '10:00' or nil
+        end
+        if live then
+            local left=phase_left(gs,now)
+            if not left and clockText then
+                liveSince=liveSince or now
+                left=math.max(0,ROUND_SECONDS-(now-liveSince))
+            end
+            if left then
+                left=math.ceil(left)
+                clockText=string.format('%d:%02d',left//60,left%60)
+            end
+        end
+        return clockText
+    end
+
+    -- A team with no respawns left shows up to five of its players: O alive on a last life, X out of the round.
+    local function players_left(gs,team)
+        local alive,out=0,0
+        gs.PlayerArray:ForEach(function(_,element)
+            local ps=element:get()
+            if valid(ps) and ps.r_TeamId==team then
+                if valid(ps:GetPawn()) then alive=alive+1 else out=out+1 end
+            end
+        end)
+        local marks={}
+        for i=1,math.min(alive+out,5) do marks[i]=i<=alive and 'O' or 'X' end
+        return #marks>0 and table.concat(marks,' ') or nil
+    end
+    local function team_scores(gs)
+        local scores={}
+        gs.r_CurrentTeamScores:ForEach(function(_,element) local row=element:get();scores[row.TeamNum]=row.Score end)
+        return scores
+    end
+
+    return function(pc,gs)
+        local world=pc:GetWorld()
+        if not (valid(bar) and valid(goal) and same_object(bar:GetWorld(),world) and same_object(bar:GetOwningPlayer(),pc)) then
+            draw_notice(nil);draw('clock',nil)
+            if delay>0 then delay=delay-1;return end
+            delay=3
+            find(pc,world)
+            if not goal then return end
+            overlay,overlayCanvas={},nil -- the old blocks were hidden above; draw on this bar's visor
+        end
+        for _,icon in ipairs(icons) do
+            if valid(icon) and icon:GetText():ToString()=='TEST' then icon:SetText(FText('')) end
+        end
+        if not same_object(noticeWorld,world) then noticeWorld,notices=world,arena_round_notices() end
+        local now=gs:GetServerWorldTimeSeconds()
+        local rounds,team1,team2,round,live=read_rounds_goal(gs.r_ScoreToWin)
+        local own=valid(pc.PlayerState) and pc.PlayerState.r_TeamId==2 and 2 or 1
+        if not rounds then
+            if clockShown then show_clock(false) end
+            clockRound,liveSince,clockText=nil,nil,nil
+            draw('clock',nil)
+            -- After the host ends an Arena match the goal leaves the rounds range: keep the result on screen.
+            local notice=notices.observe(nil,now)
+            draw_notice(notice)
+            if notice and notice.over then set_text(goal,'Match over  |  '..notice.detail) end
+            return
+        end
+        local text
+        if round==0 then
+            text=string.format(rounds==1 and '%d Round to Win.' or '%d Rounds to Win.',rounds)
+        else
+            -- The player's own team first, as TA's ArenaStats friendly/enemy round score.
+            local mine,other=team1,team2
+            if own==2 then mine,other=team2,team1 end
+            text=string.format('Round %d  |  Rounds %d-%d  |  First to %d',round,mine,other,rounds)
+        end
+        set_text(goal,text)
+        local clock=round>0 and round_clock(round,live,now,gs) or nil
+        show_clock(clock~=nil)
+        draw('clock',clock)
+        local scores=team_scores(gs)
+        local mine,theirs=team1,team2
+        if own==2 then mine,theirs=team2,team1 end
+        local alive,others=valid(pc.Pawn),0
+        gs.PlayerArray:ForEach(function(_,element)
+            local ps=element:get()
+            if valid(ps) and ps.r_TeamId==own and not same_object(ps,pc.PlayerState) and valid(ps:GetPawn()) then
+                others=others+1
+            end
+        end)
+        local notice=notices.observe({round=round,live=live,rounds=rounds,mine=mine,theirs=theirs,
+            ownLeft=scores[own],enemyLeft=scores[3-own],alive=alive,others=others},now)
+        draw_notice(notice)
+        if notice and notice.over then
+            set_text(goal,'Match over  |  '..notice.detail)
+        end
+        if round>0 then
+            for side,team in pairs({Friendly=own,Enemy=3-own}) do
+                local marks=scores[team]==0 and players_left(gs,team)
+                if marks then for _,score in ipairs(scoreTexts[side] or {}) do set_text(score,marks) end end
+            end
+        end
+    end
+end)()
+
+local matchServerLabel=nil
+local refresh_match_server_label=(function()
+    local labels={}
+    local class='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_Scoreboard.UI_Game_Scoreboard_C'
+
+    local function find_canvas(board)
+        local child,panel=board.ScoreText_Friendly,nil
+        for _=1,12 do
+            if not valid(child) then break end
+            if child:GetClass():GetFullName()=='Class /Script/UMG.CanvasPanel' then panel=child end
+            child=child:GetParent()
+        end
+        return panel
+    end
+
+    local function remove(key)
+        local label=labels[key]
+        if valid(label) then pcall(label.RemoveFromParent,label) end
+        labels[key]=nil
+    end
+
+    local function attach(board,panel)
+        local textClass=StaticFindObject('/Script/UMG.TextBlock')
+        if not valid(textClass) then return end
+        local label=StaticConstructObject(textClass,board)
+        if not valid(label) then return end
+        local ok,reason=pcall(function()
+            label:SetText(FText(matchServerLabel))
+            label:SetVisibility(3) -- HitTestInvisible
+            label:SetShadowColorAndOpacity({R=0,G=0,B=0,A=0.9})
+            label:SetShadowOffset({X=1,Y=1})
+            local slot=panel:AddChildToCanvas(label)
+            assert(valid(slot),'match_server_label_canvas_slot_required')
+            local anchor={X=1,Y=0}
+            slot:SetAnchors({Minimum=anchor,Maximum=anchor})
+            slot:SetAlignment({X=1,Y=0})
+            slot:SetAutoSize(true)
+            slot:SetPosition({X=-22,Y=14})
+        end)
+        if not ok then label:RemoveFromParent();error(reason,0) end
+        return label
+    end
+
+    return function(pc,world)
+        if not matchServerLabel then return end
+        local seen={}
+        if valid(pc) and valid(world) then
+            for _,board in ipairs(FindAllOf('UI_Game_Scoreboard_C') or {}) do
+                if valid(board) and board:GetClass():GetFullName()==class
+                    and same_object(board:GetWorld(),world) and same_object(board:GetOwningPlayer(),pc) then
+                    local key=board:GetAddress()
+                    local panel=find_canvas(board)
+                    if valid(panel) then
+                        local label=labels[key]
+                        if not valid(label) or not same_object(label:GetParent(),panel) then
+                            remove(key)
+                            labels[key]=attach(board,panel)
+                        end
+                        seen[key]=true
+                    end
+                end
+            end
+        end
+        for key in pairs(labels) do if not seen[key] then remove(key) end end
+    end
+end)()
+
 local function refresh_ctf_score_bar(pc,ps,gs)
     local team=ps.r_TeamId
-    if team~=1 and team~=2 then carriedFlagBorder({});return end
+    if team~=1 and team~=2 then carriedFlagBorder({});scoreTarget({});return end
     local world=pc:GetWorld()
-    if not same_object(world,gs:GetWorld()) then return end
+    if not same_object(world,gs:GetWorld()) then scoreTarget({});return end
     if not same_object(scoreBarWorld,world) or not same_object(scoreBarController,pc)
         or not same_object(scoreBarState,gs) then
         scoreBarWorld,scoreBarController,scoreBarState=world,pc,gs
@@ -784,6 +1333,9 @@ local function refresh_ctf_score_bar(pc,ps,gs)
     reconcile_score_bar('carried_flag_border',function()
         carriedFlagBorder(scoreBars,team,world)
     end)
+    reconcile_score_bar('score_target',function()
+        scoreTarget(scoreBars,gs.r_ScoreToWin)
+    end)
     local scores,malformed={},false
     local read=reconcile_score_bar('replication',function()
         local rows=gs.r_CurrentTeamScores
@@ -800,7 +1352,14 @@ local function refresh_ctf_score_bar(pc,ps,gs)
     end)
     if not read or malformed or scores[1]==nil or scores[2]==nil then scores={} end
     local friendly,enemy=scores[team],scores[3-team]
-    if friendly~=nil then
+    -- Arena keeps respawn pools in the native scores for the live HUD.
+    -- Tab needs round wins, carried in the goal until native results take over.
+    local boardFriendly,boardEnemy=friendly,enemy
+    local rounds,one,two,round=read_rounds_goal(gs.r_ScoreToWin)
+    if rounds and round>0 then
+        boardFriendly,boardEnemy=team==1 and one or two,team==1 and two or one
+    end
+    if boardFriendly~=nil then
         local function sync_score(board,score,label,fill)
             if valid(label) and tonumber(label:GetText():ToString())~=score then
                 board:UpdateScore(score,label,fill)
@@ -811,10 +1370,10 @@ local function refresh_ctf_score_bar(pc,ps,gs)
         for _,board in ipairs(scoreboards) do
             if valid(board) then
                 reconcile_score_bar('scoreboard_friendly',function()
-                    sync_score(board,friendly,board.ScoreText_Friendly,board.FriendlyScoreFill)
+                    sync_score(board,boardFriendly,board.ScoreText_Friendly,board.FriendlyScoreFill)
                 end)
                 reconcile_score_bar('scoreboard_enemy',function()
-                    sync_score(board,enemy,board.ScoreText_Enemy,board.EnemyScoreFill)
+                    sync_score(board,boardEnemy,board.ScoreText_Enemy,board.EnemyScoreFill)
                 end)
             end
         end
@@ -1025,6 +1584,11 @@ local ctfFlagHud=(function()
     local mapClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Map.UI_Game_Map_C'
     local mapMarkerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Flag.UI_Game_Minimap_Flag_C'
     local mapIconClass='WidgetBlueprintGeneratedClass '..directory..'WBP_Game_MinimapFlagIcon.WBP_Game_MinimapFlagIcon_C'
+    local mapPlayerClass='WidgetBlueprintGeneratedClass '..directory..'UI_Game_Minimap_Player.UI_Game_Minimap_Player_C'
+    -- #524: the minimap shows the flag at all times (DMW, Dec 14). Retail hides a carried flag's
+    -- icon and badges the carrier's marker; we keep both. Retail shows nothing on your own arrow
+    -- while you carry; DMW wants the flag there too. This one switch controls that case.
+    local CARRIED_FLAG_ON_OWN_ARROW=true
     local worldIdentity,controllerIdentity
     local retry={}
     local mapWidgets={}
@@ -1320,7 +1884,31 @@ local ctfFlagHud=(function()
         reconcile_score_bar('player_chevrons',function() refresh_overlays(roster,pc) end)
     end
 
-    function runtime.minimap(pc,world,flags,now)
+    local function refresh_carrier_badges(widget,carriers)
+        local players=widget.Players
+        if not valid(players) then return end
+        for index=0,players:GetChildrenCount()-1 do
+            local marker=players:GetChildAt(index)
+            if class_is(marker,mapPlayerClass) then
+                local player,badge=marker.CachedPlayerState,marker.FlagHolder
+                if valid(player) and valid(badge) then
+                    local held=same_object(carriers[player:GetAddress()],player)
+                    local opacity=held and 1 or 0
+                    -- Seed the retail badge even when the player widget was built after the pickup event.
+                    if badge:GetRenderOpacity()~=opacity then marker:OnFlagStatusChanged(held) end
+                end
+            end
+        end
+    end
+
+    function runtime.minimap(pc,world,flags,now,complete)
+        local carriers={}
+        if complete then
+            for _,row in pairs(flags) do
+                local player=valid(row.holder) and row.holder.PlayerState or nil
+                if valid(player) then carriers[player:GetAddress()]=player end
+            end
+        end
         for _,widget in ipairs(mapWidgets) do
             if valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2
                 and type(widget.MapScale)=='number' and widget.MapScale>0 then
@@ -1344,12 +1932,14 @@ local ctfFlagHud=(function()
                         local icon=marker.WBP_Game_MinimapFlagIcon
                         if class_is(icon,mapIconClass) and same_object(icon.CachedActor,row.flag) then
                             local loose=not valid(row.holder)
-                            if not matches(icon,row) or (loose and
-                                (not icon.ShouldUpdateLocation or not icon:IsVisible())) then
+                            local show=loose or CARRIED_FLAG_ON_OWN_ARROW or not same_object(row.holder,pc.Pawn)
+                            if not matches(icon,row) or (show and (not icon.ShouldUpdateLocation or not icon:IsVisible()))
+                                or (not show and (icon.ShouldUpdateLocation or icon:IsVisible())) then
                                 icon:OnFlagHeldChanged(row.flag,row.info,row.info)
                             end
-                            if not loose then
-                                -- UpdateFlags projects the attached flag actor through the native radar.
+                            if show and not loose then
+                                -- The native update hides a carried flag. Keep it shown and let
+                                -- UpdateFlags move it with the attached flag (d10ab58, Nov 29).
                                 if not icon.ShouldUpdateLocation then icon.ShouldUpdateLocation=true end
                                 if not icon:IsVisible() then icon:SetVisibility(4) end
                             end
@@ -1357,6 +1947,8 @@ local ctfFlagHud=(function()
                     end
                     widget:UpdateFlags()
                 end
+                -- Keep the native player's visibility, team filtering and map position.
+                if complete then refresh_carrier_badges(widget,carriers) end
             end
             ::next_widget::
         end
@@ -1365,305 +1957,772 @@ local ctfFlagHud=(function()
     return runtime
 end)()
 
-local function flag_marker_projection(valid)
- local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
- assert(valid(layout),'flag_marker_projection_library_required')
+-- #416: flag icon size and home-stand lift, built on the retail widgets as a native probe
+-- recorded them (Dec 13, Katabatic):
+-- * The game places an icon by writing the slot position of the widget's inner "Container"
+--   panel during ValRHUIGameOverlay:UpdatePosition_Vector. It never moves the widget's own
+--   slot, and it never calls the actor overload UpdatePosition.
+-- * Home stand widgets (UI_Game_Overlay_FlagBase_C) find their flag through CachedFlag and
+--   centre the icon on a target just above the stand. Moving flag widgets
+--   (UI_Game_Overlay_FlagObjective_C) use CachedActor and already draw the icon above it.
+-- The saved marker size scales Container about its own alignment point, which is the point
+-- the game places, so the icon changes size without moving. A home stand icon is raised so its
+-- bottom edge sits just above the top of the flag mesh. Each lift is worked out from the game's
+-- latest position, never added to an earlier lift, and both run right after every native write
+-- before the frame is drawn.
+local function flag_marker_placement(env)
+    local valid,report=env.valid,env.report
+    local margin=8 -- UI units between the flag top and the icon's bottom edge
+    local prefix='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'
+    local classes={
+        [prefix..'UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C']='flag',
+        [prefix..'UI_Game_Overlay_FlagBase.UI_Game_Overlay_FlagBase_C']='stand',
+    }
+    env.signature('/Script/Engine.KismetSystemLibrary:GetComponentBounds',{{'Component','ObjectProperty',0},
+        {'Origin','StructProperty',8},{'BoxExtent','StructProperty',32},{'SphereRadius','FloatProperty',56}})
+    local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
+    local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+    assert(valid(layout) and valid(system),'flag_marker_placement_libraries_required')
+    local missing={}
 
- return function(entry,pc,target,lift)
-  local widget=entry.widget
-  local slot,parent=widget.Slot,widget:GetParent()
-  if not valid(slot) or not valid(parent) then return end
+    local function read(object,key)
+        local ok,value=pcall(function() return object[key] end)
+        if ok then return value end
+    end
+    local function unavailable(class,name)
+        if missing[class..name] then return end
+        missing[class..name]=true
+        report('FLAG_MARKER_UNAVAILABLE|class='..class..'|missing='..name)
+    end
+    local function same(a,b) return a.X==b.X and a.Y==b.Y end
 
-  local viewport=layout:GetViewportSize(pc)
-  local dpi=layout:GetViewportScale(pc)
-  local cx,cy=viewport.X/2,viewport.Y/2
-  if cx<=0 or cy<=0 or dpi<=0 then return end
-  local out={}
-  -- Keep the viewport origin used by Slate, including a constrained view rect.
-  local front=pc:ProjectWorldLocationToScreen(target,out,false)
-  local x,y
-  if front then
-   local screen=out.ScreenLocation or out
-   x,y=screen.X-cx,screen.Y-cy
-  else
-   local camera=pc.PlayerCameraManager
-   if not valid(camera) then return end
-   local origin,rotation=camera:GetCameraLocation(),camera:GetCameraRotation()
-   local yaw,pitch=math.rad(rotation.Yaw),math.rad(rotation.Pitch)
-   local dx,dy,dz=target.X-origin.X,target.Y-origin.Y,target.Z-origin.Z
-   x=-math.sin(yaw)*dx+math.cos(yaw)*dy
-   y=math.sin(pitch)*math.cos(yaw)*dx+math.sin(pitch)*math.sin(yaw)*dy-math.cos(pitch)*dz
-   if math.abs(x)+math.abs(y)<0.0001 then y=1 end
-  end
-  local offscreen=not front or math.abs(x)>cx or math.abs(y)>cy
-  if offscreen or lift then
-   local desired=widget:GetDesiredSize()
-   local halfWidth,halfHeight=desired.X*entry.scale/2,desired.Y*entry.scale/2
-   local edgeX,edgeY=cx-(halfWidth+8)*dpi,cy-(halfHeight+8)*dpi
-   if edgeX<=0 or edgeY<=0 then return end
-   if offscreen then
-    local scale=math.min(edgeX/math.max(math.abs(x),0.0001),edgeY/math.max(math.abs(y),0.0001))
-    x,y=x*scale,y*scale
-   else
-    y=math.max(-edgeY,math.min(edgeY,y-(lift+halfHeight)*dpi))
-   end
-  end
-  local anchor={X=(cx+x)/viewport.X,Y=(cy+y)/viewport.Y}
-  if anchor.X~=anchor.X or anchor.Y~=anchor.Y or math.abs(anchor.X)==math.huge or math.abs(anchor.Y)==math.huge then return end
-  if not same_object(entry.layoutSlot,slot) then
-   slot:SetAutoSize(true)
-   slot:SetAlignment({X=0.5,Y=0.5})
-   entry.layoutSlot=slot
-  end
-  -- The retail Flags canvas fills the HUD. A point anchor lets Slate apply
-  -- the actual canvas scale and leaves no pixel offset for DPI to distort.
-  slot:SetAnchors({Minimum=anchor,Maximum=anchor})
-  slot:SetPosition({X=0,Y=0})
-  return true
- end
+    -- The size can change during a match (#491), so 100% also restores the native scale.
+    local function apply_size(container,slot,markerScale)
+        markerScale=markerScale or 1
+        local transform=read(container,'RenderTransform')
+        local scale=transform and read(transform,'Scale')
+        if scale and read(scale,'X')==markerScale and read(scale,'Y')==markerScale then return end
+        if not scale and markerScale==1 then return end
+        local pivot=slot:GetAlignment()
+        container:SetRenderTransformPivot({X=pivot.X,Y=pivot.Y})
+        container:SetRenderScale({X=markerScale,Y=markerScale})
+    end
+
+    local function flag_top(flag)
+        local mesh=read(flag,'Mesh')
+        if not valid(mesh) then unavailable('BP_TopazPickup_Flag','Mesh');return end
+        local origin,extent={},{}
+        system:GetComponentBounds(mesh,origin,extent,{})
+        origin,extent=origin.Origin or origin,extent.BoxExtent or extent
+        if type(origin.Z)~='number' or type(extent.Z)~='number' or extent.Z<=0 then return end
+        return {X=origin.X,Y=origin.Y,Z=origin.Z+extent.Z}
+    end
+    -- A world point in UI units; nil behind the camera. With width and height, nil off screen too.
+    local function on_screen(pc,point,dpi,width,height)
+        local out={}
+        if not pc:ProjectWorldLocationToScreen(point,out,true) then return end
+        local screen=out.ScreenLocation or out
+        if type(screen.X)~='number' or type(screen.Y)~='number' then return end
+        local x,y=screen.X/dpi,screen.Y/dpi
+        if not width or (x>=0 and x<=width and y>=0 and y<=height) then return {X=x,Y=y} end
+    end
+    -- The stand's flag, while it sits on this stand.
+    -- #522: home is the flag's own state (returned, not held). Distance alone lifted the icon
+    -- over a flag carried or dropped within 4 m of its stand; it stays only as a guard
+    -- against a flag that is not this stand's. nil and a reason when the state is unreadable.
+    local function home_flag(widget,target)
+        local flag=read(widget,'CachedFlag')
+        if not valid(flag) then unavailable('UI_Game_Overlay_FlagBase_C','CachedFlag');return end
+        local info=flag:GetHeldBy()
+        local returned=info and read(info,'bReturned')
+        if type(returned)~='boolean' then return nil,'held_state' end
+        if not returned then return end
+        local at=flag:K2_GetActorLocation()
+        if (at.X-target.X)^2+(at.Y-target.Y)^2>400^2 then return end
+        return flag
+    end
+    -- How far, in UI units, the stand icon must move so its bottom edge clears the flag.
+    -- Returns the lift's parts, or nil and a reason. 'away' (flag off its stand) and
+    -- 'off_screen' (native edge clamp) mean no lift; any other reason is a failed read.
+    local function stand_lift(widget,container,target,markerScale)
+        local flag,why=home_flag(widget,target)
+        if not flag then return nil,why or 'away' end
+        local top=flag_top(flag)
+        if not top then return nil,'flag_bounds' end
+        local pc=widget:GetOwningPlayer()
+        local viewport=layout:GetViewportSize(pc)
+        local dpi=layout:GetViewportScale(pc)
+        if type(dpi)~='number' or dpi<=0 or viewport.X<=0 or viewport.Y<=0 then return nil,'viewport' end
+        local width,height=viewport.X/dpi,viewport.Y/dpi
+        local from=on_screen(pc,target,dpi,width,height)
+        if not from then return nil,'off_screen' end
+        -- The flag top only has to be in front of the camera. Close to the stand (as at a
+        -- spawn by your own flag) it is often above the top edge while the stand target is on
+        -- screen; requiring it on screen dropped the lift there (#491).
+        local to=on_screen(pc,top,dpi)
+        if not to then return nil,'flag_top_behind' end
+        local size=container:GetDesiredSize()
+        if type(size.Y)~='number' then return nil,'icon_size' end
+        -- The stand icon is centred on the native target, and retail draws the distance
+        -- text below it (DistanceText at +24). The lowest of the two is the bottom edge.
+        local bottom=size.Y/2
+        local text=read(widget,'DistanceText')
+        local textSlot=valid(text) and read(text,'Slot')
+        if valid(textSlot) then
+            local shown=text:GetVisibility()
+            if shown~=1 and shown~=2 then
+                local at,textSize=textSlot:GetPosition(),text:GetDesiredSize()
+                if type(at.Y)=='number' and type(textSize.Y)=='number' then
+                    bottom=math.max(bottom,at.Y+textSize.Y)
+                end
+            end
+        end
+        -- The lift in parts that do not depend on the size: the gap from the stand target up
+        -- to the flag top, and the icon's unscaled bottom edge. lift = gap + bottom * size.
+        return {X=to.X-from.X,gap=from.Y-to.Y+margin,bottom=bottom,top=from.Y,half=size.Y/2}
+    end
+    -- The last good lift parts per icon, so a failed read rescales them to the current size
+    -- instead of keeping a pixel lift made for another size (#491).
+    local kept=setmetatable({},{__mode='k'})
+    local function lift_for(parts,markerScale,clamp)
+        local scale=markerScale or 1
+        local lift=parts.gap+parts.bottom*scale
+        if lift<=0 then return {X=0,Y=0} end
+        -- Keep the icon's top edge on screen when the flag reaches above it.
+        if clamp then lift=math.min(lift,math.max(0,parts.top-parts.half*scale)) end
+        return {X=parts.X,Y=-lift}
+    end
+
+    return function(widget,target,markerScale)
+        if not valid(widget) then return end
+        local kind=classes[widget:GetClass():GetFullName()]
+        if not kind then return end
+        local pc=widget:GetOwningPlayer()
+        if not valid(pc) or not pc:IsLocalPlayerController() then return end
+        local container=read(widget,'Container')
+        local slot=valid(container) and read(container,'Slot')
+        if not valid(slot) then unavailable(kind=='flag' and 'UI_Game_Overlay_FlagObjective_C' or 'UI_Game_Overlay_FlagBase_C','Container');return end
+        apply_size(container,slot,markerScale)
+        if kind~='stand' or type(target)~='table' or type(target.X)~='number' then return end
+        -- Lift with Container's render translation, as the size uses its render scale.
+        -- The game owns Container's slot position and can rewrite it after this update,
+        -- which undid the earlier slot lift at range (#416); retail never sets this
+        -- translation. It is absolute, so it cannot build up.
+        -- A failed read keeps the last lift rather than dropping the icon onto the flag
+        -- (#491); each such reason is reported once.
+        local parts,why=stand_lift(widget,container,target,markerScale)
+        local transform=read(container,'RenderTransform')
+        local current=transform and read(transform,'Translation')
+        local offset
+        if parts then
+            kept[container]=parts
+            offset=lift_for(parts,markerScale,true)
+        elseif why=='away' or why=='off_screen' then
+            kept[container]=nil
+            offset={X=0,Y=0}
+        else
+            if not missing['lift'..why] then
+                missing['lift'..why]=true
+                report('FLAG_STAND_LIFT_KEPT|reason='..why)
+            end
+            if not kept[container] then return end
+            offset=lift_for(kept[container],markerScale)
+        end
+        if current and type(current.X)=='number' and same(current,offset) then return end
+        container:SetRenderTranslation({X=offset.X,Y=offset.Y})
+        return true
+    end
 end
 
--- Use the original overlay widgets when the lobby opts in.
-local function enabled_flag_markers(env)
- local valid,report=env.valid,env.report
- local project=flag_marker_projection(valid)
- local markerScale=0.25
- local center={X=0.5,Y=0.5}
- env.signature('/Script/Topaz.TopPickup_Flag:GetFlagState',{{'Querier','ObjectProperty',0},{'ReturnValue','EnumProperty',8}})
- env.signature('/Script/Engine.SceneComponent:K2_GetComponentLocation',{{'ReturnValue','StructProperty',0}})
- env.signature('/Script/Engine.KismetSystemLibrary:GetComponentBounds',{{'Component','ObjectProperty',0},
-  {'Origin','StructProperty',8},{'BoxExtent','StructProperty',32},{'SphereRadius','FloatProperty',56}})
- local system=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
- local state=nil
- local stopped=false
- local widgetPath='/Game/UI/Components/Game/Overlays/UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C'
- local library=StaticFindObject('/Script/UMG.Default__WidgetBlueprintLibrary')
- local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
- local function clear()
-  if state then for _,entry in pairs(state.entries) do if entry.owned and valid(entry.widget) then entry.widget:RemoveFromParent() end end end
-  state=nil
- end
- local function current(s)
-  return valid(s.pc) and valid(s.ps) and valid(s.gs) and same(s.pc.PlayerState,s.ps) and same(s.pc:GetWorld(),s.gs:GetWorld()) and s.gs:GetFullName()==s.gameState and not s.pc:HasAuthority() and s.pc:IsLocalPlayerController()
- end
- local function flag_holder(entry,info)
-  local holder,attachment,released,anchored=flag_hud_holder(entry.flag,info,entry.attachment)
-  entry.attachment=attachment
-  return anchored and holder or nil,released
- end
- local function loose_flag_anchor(flag,root)
-  -- The pickup root is a collision sphere. The flag's visible mesh has its
-  -- own transform and extends above that pivot.
-  local mesh=flag.Mesh
-  if valid(mesh) then
-   local origin,extent={},{}
-   system:GetComponentBounds(mesh,origin,extent,{})
-   origin,extent=origin.Origin or origin,extent.BoxExtent or extent
-   if type(extent.Z)=='number' and extent.Z>0 then
-    return {X=origin.X,Y=origin.Y,Z=origin.Z+extent.Z}
-   end
-  end
-  return {X=root.X,Y=root.Y,Z=root.Z+150}
- end
- local function carrier_anchor(holder)
-  local capsule=holder.CapsuleComponent
-  if valid(capsule) then
-   local center=capsule:K2_GetComponentLocation()
-   local halfHeight=capsule:GetScaledCapsuleHalfHeight()
-   if type(halfHeight)=='number' and halfHeight>0 and halfHeight<math.huge then
-    return {X=center.X,Y=center.Y,Z=center.Z+halfHeight+24}
-   end
-  end
-  -- Match the retail mesh lift when a remote pawn has no replicated capsule yet.
-  local mesh=holder.Mesh
-  local origin=valid(mesh) and mesh:K2_GetComponentLocation() or holder:K2_GetActorLocation()
-  return {X=origin.X,Y=origin.Y,Z=origin.Z+190}
- end
- local function compact(widget)
-  widget:SetRenderTransformPivot(center)
-  widget:SetRenderScale({X=markerScale,Y=markerScale})
- end
- local function pulse()
-  local s=state
-  if not s then return end
-  if not current(s) then clear();return end
-  local pawn=s.pc.Pawn
-  if not valid(pawn) or not pawn.bInitialized or pawn:GetHealth()<=0 then return end
-  local team=s.ps.r_TeamId
-  if team~=1 and team~=2 then return end
-  local carrying=false
-  for _,e in pairs(s.entries) do
-   local flag,w=e.flag,e.widget
-   if valid(flag) and valid(w) and same(flag:GetWorld(),s.pc:GetWorld()) then
-    local friendly=flag.r_TeamId==team
-    local flagState=flag:GetFlagState(pawn)
-    local holderInfo=flag:GetHeldBy()
-    local holder,released=flag_holder(e,holderInfo)
-    if released then
-     holderInfo={bReturned=false}
-     flagState=4 -- A release can arrive before the native flag state changes.
+-- Use the retail Blueprint to own objective updates and the flag stand handoff.
+local function flag_marker_policy(env)
+    local valid,report=env.valid,env.report
+    local markerScale=1.0
+    -- The Starter's saved size, {"sizePercent": 37} (25-100), reread once a second so a change made
+    -- during a match applies to it (#491). nil when the size was fixed at launch.
+    local markerSizeFile=nil
+    local sizeCheckedAt
+    local function follow_saved_size()
+        if not markerSizeFile then return end
+        local second=os.time()
+        if second==sizeCheckedAt then return end
+        sizeCheckedAt=second
+        local file=io.open(markerSizeFile,'rb')
+        if not file then return end
+        local text=file:read(64)
+        file:close()
+        local percent=tonumber(type(text)=='string' and text:match('^%s*{%s*"sizePercent"%s*:%s*(%d+)%s*}%s*$'))
+        if not percent or percent<25 or percent>100 then return end
+        if percent/100==markerScale then return end
+        markerScale=percent/100
+        report('FLAG_MARKER_SIZE_CHANGED|size='..markerScale)
     end
-    if not friendly and same(holder,pawn) then carrying=true end
-    e.flagState,e.holderInfo,e.holder=flagState,holderInfo,holder
-   end
-  end
-  for _,e in pairs(s.entries) do
-   local flag,w=e.flag,e.widget
-   if valid(flag) and valid(w) and same(flag:GetWorld(),s.pc:GetWorld()) then
-    local friendly=flag.r_TeamId==team
-    local flagState,holderInfo,holder=e.flagState,e.holderInfo,e.holder
-    local returned=holderInfo.bReturned==true
-    local holderAddress=valid(holder) and holder:GetAddress() or nil
-    if e.returned~=returned or e.holderAddress~=holderAddress then
-     -- Refresh the retail Tick on detachment as well as return. Both native
-     -- callbacks accept LastHolderInfo and use only the current value.
-     w:OnFlagHeldChanged(flag,holderInfo,holderInfo)
-     w.Content:SetRenderTranslation({X=0,Y=0})
-     e.holderAddress=holderAddress
+    local prefix='WidgetBlueprintGeneratedClass /Game/UI/Components/Game/Overlays/'
+    local objectiveClass=prefix..'UI_Game_Overlay_FlagObjective.UI_Game_Overlay_FlagObjective_C'
+    local standClass=prefix..'UI_Game_Overlay_FlagBase.UI_Game_Overlay_FlagBase_C'
+    local activeOverlay,objectiveRetry,standRetry
+    local standState,pickupState
+    local localStandState={name='local_stands'}
+
+    local function is_widget(widget,class)
+        return valid(widget) and widget:GetClass():GetFullName()==class
     end
-    if e.returned~=returned then
-     if returned and e.returned==nil then
-      e.home=flag:K2_GetActorLocation()
-      e.homeAnchor=loose_flag_anchor(flag,e.home)
-     end
-     -- The stationary base widgets consume the same native flag notification.
-     for _,base in ipairs(FindAllOf('UI_Game_Overlay_FlagBase_C') or {}) do
-      if valid(base) and same(base:GetWorld(),s.pc:GetWorld()) and same(base:GetOwningPlayer(),s.pc) then
-       base:OnFlagHeldChanged(flag,holderInfo,holderInfo)
-       if same(base.CachedFlag,flag) then
-        compact(base)
-        e.nativeBase=base
-       end
-      end
-     end
-     e.returned=returned
+
+    local function owned_overlay(pc,world)
+        local overlay
+        for _,candidate in ipairs(FindAllOf('UI_Game_Overlays_C') or {}) do
+            if valid(candidate) and same_object(candidate:GetWorld(),world)
+                and same_object(candidate:GetOwningPlayer(),pc)
+                and (valid(candidate.Flags) or valid(candidate.FlagStands)) then
+                if overlay then return end
+                overlay=candidate
+            end
+        end
+        return overlay
     end
-    local ownCarried=not friendly and same(holder,pawn)
-    local homeTarget=friendly and carrying and flagState==1
-    local text=friendly and (flagState==4 and 'RETURN' or flagState==3 and 'CHASE' or homeTarget and 'GO HERE' or 'DEFEND') or (flagState==2 and 'ESCORT' or 'GRAB')
-    w.BackgroundSwitcher:SetActiveWidget(friendly and (homeTarget and w.BlueGoTo or w.BlueDefend) or w.RedGoTo)
-    w.ActionLabelGroup:SetVisibility(4)
-    w.ActionText:SetText(FText(text))
-    local position
-    if returned then
-     -- Community matches can omit the stand actor and its widget on clients.
-     -- Keep the flag's original home position across out-of-order updates.
-     -- A client that joined with the flag away uses its replicated return.
-     if not valid(e.nativeBase) then position=e.home or flag:K2_GetActorLocation() end
-    elseif not ownCarried then
-     position=flag:K2_GetActorLocation()
+
+    -- The pinned map helper only hides pickups. Retail uses a second
+    -- canvas for GRAB and DEFEND, independent of the moving flag widgets.
+    if not env.enabled then
+        local hidden={}
+        local function collapse(panel,world,key)
+            if not valid(panel) or not same_object(panel:GetWorld(),world) then return end
+            panel:SetVisibility(1) -- ESlateVisibility::Collapsed
+            if not same_object(hidden[key],panel) then
+                hidden[key]=panel
+                report('FLAG_MARKERS_HIDDEN|scope=floating_flag_overlay_container|widgetsCreated=0|projectionHooks=0|canvas='..key)
+            end
+        end
+        return function(pc,ps,gs)
+            env.scope()
+            if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority()
+                or not pc:IsLocalPlayerController() or not same_object(pc.PlayerState,ps) then return end
+            local world=pc:GetWorld()
+            if not same_object(world,gs:GetWorld()) then return end
+            local overlay=owned_overlay(pc,world)
+            if not overlay then return end
+            collapse(overlay.Flags,world,'Flags')
+            collapse(overlay.FlagStands,world,'FlagStands')
+        end
     end
-    local visible=position~=nil
-    local projected=false
-    if visible then
-     local a,b=pawn:K2_GetActorLocation(),position
-     local distance=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)
-     w.DistanceText:SetText(FText(string.format('%dm',math.floor(distance/100+0.5))))
-     local anchor,lift
-     if holder then
-      anchor=carrier_anchor(holder)
-      -- Increase the clearance with the in-world marker size, from 8 to 32.
-      lift=32*markerScale
-     else
-      anchor=returned and e.homeAnchor or loose_flag_anchor(flag,b)
-      lift=8
-     end
-     projected=project(e,s.pc,anchor,lift)==true
-     if w.TimerIsActive and w.ResetDuration>0 then
-      local material=w.TimerFill:GetDynamicMaterial()
-      if valid(material) then
-       local progress=(w['Reset Time']-s.gs:GetServerWorldTimeSeconds())/w.ResetDuration
-       material:SetScalarParameterValue(FName('Progress'),math.max(0,math.min(1,progress)))
-      end
-     end
+
+    local function ctf_flags(world,gs)
+        -- Match BindFlagObjectives. A replaced pickup can still exist in the world.
+        local pickups=gs:GetFlagPickups()
+        if type(pickups)~='table' or #pickups~=2 then return end
+        local teams={}
+        for _,ref in ipairs(pickups) do
+            local flag=ref:get()
+            if not valid(flag) or not same_object(flag:GetWorld(),world) then return end
+            local team=flag.r_TeamId
+            if (team~=1 and team~=2) or teams[team] then return end
+            teams[team]=flag
+        end
+        return teams
     end
-    w:ShowOverlay(visible)
-    w:SetVisibility(visible and 4 or 1)
-    if projected and not e.projected then
-     e.projected=true
-     report('FLAG_MARKER_PROJECTED|team='..flag.r_TeamId)
+
+    local function needs_binding(panel,class,actors)
+        -- Native binders rebuild the canvas. Never clear unrelated widgets.
+        local bound={}
+        local stale=false
+        for index=0,panel:GetChildrenCount()-1 do
+            local child=panel:GetChildAt(index)
+            if not is_widget(child,class) then return false end
+            local actor,team
+            if class==standClass then
+                actor=child.CachedTopFlagStandActor
+                if valid(actor) then team=actor.TeamNum end
+            else
+                actor=child.CachedActor
+                if valid(actor) then team=actor.r_TeamId end
+            end
+            if not team or not same_object(actor,actors[team]) or bound[team] then
+                stale=true
+            else
+                bound[team]=true
+            end
+        end
+        return stale or (actors[1] and not bound[1]) or (actors[2] and not bound[2])
     end
-    local status=tostring(flag.r_TeamId)..'|'..text..'|'..tostring(ownCarried)..'|returned='..tostring(returned)
-    if status~=e.status then e.status=status;report('FLAG_MARKER_STATE|'..status) end
-   end
-  end
- end
- local schedule
- schedule=function()
-  ExecuteInGameThreadWithDelay(16,function()
-   if stopped then return end
-   local ok,why=pcall(function() env.scope();pulse();schedule() end)
-   if not ok then stopped=true;report('OPTIONAL_FLAG_MARKER_ERROR|'..tostring(why):sub(1,500)) end
-  end)
- end
- schedule();report('FLAG_MARKERS_READY')
- return function(pc,ps,gs)
-  if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority() or not pc:IsLocalPlayerController() or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
-  if not same(pc:GetWorld(),gs:GetWorld()) then return end
-  if state and (state.gameState~=gs:GetFullName() or not same(state.pc,pc) or not same(state.ps,ps)) then clear() end
-  if not state then state={pc=pc,ps=ps,gs=gs,gameState=gs:GetFullName(),entries={}} end
-  local parent
-  for _,o in ipairs(FindAllOf('UI_Game_Overlays_C') or {}) do if valid(o) and o:GetFullName():find('/Engine/Transient.',1,true) and same(o:GetWorld(),pc:GetWorld()) and valid(o.Flags) then assert(not parent,'multiple_runtime_flag_hud_containers');parent=o.Flags end end
-  if not parent then return end
-  local visibility=parent:GetVisibility()
-  if visibility==1 or visibility==2 then parent:SetVisibility(4) end
-  for key,e in pairs(state.entries) do
-   if not valid(e.flag) or not valid(e.widget) or not same(e.flag:GetWorld(),pc:GetWorld()) then
-    if e.owned and valid(e.widget) then e.widget:RemoveFromParent() end
-    state.entries[key]=nil
-   end
-  end
-  local cls=StaticFindObject(widgetPath);if not valid(cls) then cls=LoadAsset(widgetPath) end
-  assert(valid(cls) and valid(library),'original_flag_ui_required')
-  for _,flag in ipairs(FindAllOf('TopPickup_Flag') or {}) do
-   if valid(flag) and same(flag:GetWorld(),pc:GetWorld()) and (flag.r_TeamId==1 or flag.r_TeamId==2) then
-    local key=flag:GetFullName()..'|'..tostring(flag:GetAddress())
-    local e=state.entries[key]
-    local bound=e and valid(e.widget) and same(e.widget:GetParent(),parent)
-    local widget=bound and e.widget or nil
-    for i=parent:GetChildrenCount()-1,0,-1 do
-     local child=parent:GetChildAt(i)
-     if valid(child) and child:IsA(cls) and same(child.CachedActor,flag) then
-      if not widget then widget=child
-      elseif not same(child,widget) then parent:RemoveChildAt(i) end
-     end
+
+    local function flag_stands(world)
+        local teams={}
+        for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+            if valid(stand) and same_object(stand:GetWorld(),world) then
+                local team=stand.TeamNum
+                if (team~=1 and team~=2) or teams[team] then return end
+                teams[team]=stand
+            end
+        end
+        if teams[1] or teams[2] then return teams end
     end
-    if not bound then
-     if e and e.owned and valid(e.widget) then e.widget:RemoveFromParent() end
-     local owned=not valid(widget)
-     if owned then widget=library:Create(pc,cls,pc);assert(valid(widget),'original_flag_marker_creation_failed') end
-     -- The stock widget's Tick writes a second pixel position while the flag
-     -- is away. The HUD pulse owns positioning and the reset meter instead.
-     widget.TickFrequency=0
-     widget:StopAllAnimations()
-     if owned then parent:AddChildToCanvas(widget);widget:UpdateFlagActor(flag) end
-     -- The HUD pulse lifts the glyph with the same viewport projection that
-     -- tracks it. Clear native translations so they cannot apply a second lift.
-     local content=widget.Content
-     local container=content:GetParent()
-     container.Slot:SetAnchors({Minimum=center,Maximum=center})
-     container.Slot:SetAlignment(center)
-     content.Slot:SetAlignment(center)
-     content:SetRenderTranslation({X=0,Y=0})
-     widget:SetRenderTranslation({X=0,Y=0})
-     compact(widget)
-     state.entries[key]={flag=flag,widget=widget,owned=owned,scale=markerScale}
-     report('FLAG_MARKER_BOUND|team='..flag.r_TeamId..'|created='..tostring(owned))
+
+    -- #416: on maps whose objectives the host spawns while the match runs (every Map Tool map),
+    -- the server's flag stands never reach the client, so the retail binders build no home or
+    -- moving flag icons (local probe, Dec 14: 0 widgets after binding by hand). The game state
+    -- still replicates each stand's place and team (r_FlagStandData), as retail keeps it. Give
+    -- the client the stand a level would have: one local BP_FlagStand per listed team that has
+    -- none, created once per map, collision off. The retail stand blueprint holds only trigger
+    -- volumes and no mesh, so it adds nothing visible; scoring stays on the server's own stand.
+    -- Retail maps place their stands in the level, so nothing is created while the client has
+    -- any stand of the map's own; one that reaches the client later replaces the local ones.
+    local standAsset='/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C'
+    local localStands={byTeam={},checkAt=nil}
+    local function each(array,action)
+        if type(array)=='table' then
+            for _,item in ipairs(array) do action(item) end
+        elseif array then
+            array:ForEach(function(_,item) action(item:get()) end)
+        end
     end
-   end
-  end
- end
+    local function listed_stands(gs)
+        local rows={}
+        each(gs.r_FlagStandData,function(row)
+            local team,at=row.TeamId,row.Location
+            if (team==1 or team==2) and not rows[team] and at
+                and type(at.X)=='number' and type(at.Y)=='number' and type(at.Z)=='number' then
+                rows[team]={X=at.X,Y=at.Y,Z=at.Z}
+            end
+        end)
+        return rows
+    end
+    local function remove_local_stand(team)
+        local stand=localStands.byTeam[team]
+        localStands.byTeam[team]=nil
+        if valid(stand) then pcall(function() stand:K2_DestroyActor() end) end
+    end
+    local function spawn_local_stand(pc,team,at)
+        local class=StaticFindObject(standAsset)
+        if not valid(class) then class=LoadAsset(standAsset) end
+        assert(valid(class),'flag_stand_class_required')
+        local api=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        assert(valid(api),'flag_stand_spawner_required')
+        local transform={Rotation={X=0,Y=0,Z=0,W=1},Translation=at,Scale3D={X=1,Y=1,Z=1}}
+        local stand=api:BeginDeferredActorSpawnFromClass(pc,class,transform,1,nil,0)
+        assert(valid(stand),'flag_stand_spawn_failed')
+        stand.TeamNum=team
+        stand.TeamDefinition=FName(team==1 and 'TeamA' or 'TeamB')
+        stand:SetActorEnableCollision(false)
+        stand=api:FinishSpawningActor(stand,transform,0)
+        assert(valid(stand),'flag_stand_finish_failed')
+        stand:SetActorEnableCollision(false)
+        return stand
+    end
+    local function ensure_local_stands(pc,world,gs,now)
+        if not same_object(localStands.world,world) then
+            for team in pairs(localStands.byTeam) do remove_local_stand(team) end
+            localStands={world=world,byTeam={},checkAt=nil}
+        end
+        if localStands.checkAt and now<localStands.checkAt then return end
+        localStands.checkAt=now+1
+        -- Any stand of the map's own means its stands reach this client. Retail level stands
+        -- read TeamNum 0 here, as the host writes it on the server only (#511), so
+        -- the team is never used to decide this.
+        local mapStands=false
+        for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
+            if valid(stand) and same_object(stand:GetWorld(),world)
+                and not same_object(stand,localStands.byTeam[1])
+                and not same_object(stand,localStands.byTeam[2]) then
+                mapStands=true
+                break
+            end
+        end
+        for team in pairs(localStands.byTeam) do
+            if mapStands or not valid(localStands.byTeam[team]) then
+                remove_local_stand(team)
+                if mapStands then report('FLAG_STAND_LOCAL_REPLACED|team='..team) end
+            end
+        end
+        if mapStands then return end
+        for team,at in pairs(listed_stands(gs)) do
+            if not localStands.byTeam[team] then
+                localStands.byTeam[team]=spawn_local_stand(pc,team,at)
+                report(('FLAG_STAND_LOCAL|team=%d|at=%.0f,%.0f,%.0f'):format(team,at.X,at.Y,at.Z))
+            end
+        end
+    end
+
+    -- During replication either native canvas may fail independently. Keep
+    -- its retry delay local to that canvas and overlay.
+    local function guarded(state,action,...)
+        if state.retryAt and os.time()<state.retryAt then return end
+        local ok,why=pcall(action,...)
+        if ok then
+            state.retryAt=nil
+        else
+            state.retryAt=os.time()+3
+            if not state.reported then
+                state.reported=true
+                report('OPTIONAL_FLAG_MARKER_ERROR|'..state.name..'|'..tostring(why):sub(1,500))
+            end
+        end
+    end
+
+    local standSeen={} -- local stand address -> last held state passed to it (#526)
+    local function refresh_stands(overlay,world,now)
+        local stands=overlay.FlagStands
+        if valid(stands) and (not standRetry or now>=standRetry) then
+            local actors=flag_stands(world)
+            standRetry=now+0.5
+            if actors and needs_binding(stands,standClass,actors) then
+                standRetry=now+3
+                overlay:UpdateFlagStands()
+                standSeen={} -- new stand widgets get the current state again (#526)
+            end
+        end
+    end
+
+    -- #416: the retail moving-flag widget switches between home, carried and dropped only
+    -- when OnFlagHeldChanged is called, and in our matches nothing calls it on a drop.
+    -- The replicated holder can still name the thrower after the flag detaches, so the
+    -- widget stays in its last carried state and draws nothing (no icon on a dropped flag
+    -- since dbaa3de, Dec 4). Refresh it from the same corrected holder state the minimap
+    -- uses. A matching cache can still hide the dropped icon (#516).
+    -- Track native addresses across temporary Lua wrappers, pruning each pass.
+    local heldSeen={}
+    local holderUnreadable=false
+    -- #534: retail hides a loose flag's icon while it is on screen within about 1.5 m of the
+    -- camera (just after a throw or drop) and shows it again only on a held-state change or a
+    -- view change; a flag thrown forward stays on screen and can stay hidden for its whole
+    -- flight and on the ground (Drydock probe, Dec 14). Deliberately better than retail: show
+    -- it again once it is on screen and clear of the near zone, through the same native call.
+    -- The 3 m margin keeps clear of the native near hide, which stays.
+    local wakeDistance=300
+    local function hidden_far(widget,flag,camera)
+        if not camera then return false end
+        local ok,displayed,offScreen=pcall(function() return widget.bIsDisplayed,widget.bIsOffScreen end)
+        if not ok or displayed~=false or offScreen==true then return false end
+        local at=flag:K2_GetActorLocation()
+        local dx,dy,dz=at.X-camera.X,at.Y-camera.Y,at.Z-camera.Z
+        return dx*dx+dy*dy+dz*dz>wakeDistance*wakeDistance
+    end
+
+    local function sync_held_state(widget,seen,seed,camera,now)
+        local flag=widget.CachedActor
+        if not valid(flag) then return end
+        local info=flag:GetHeldBy()
+        if type(info.bReturned)~='boolean' then return end
+        local holder,attachment=env.flag_holder(flag,info,seen.attachment)
+        seen.attachment=attachment
+        local dropped=not info.bReturned and not valid(holder)
+        if dropped then info={bReturned=false} end
+        local ok,current=pcall(function() return widget.CachedHolderInfo end)
+        local stale
+        if ok and current~=nil and type(current.bReturned)=='boolean' then
+            if current.bReturned~=info.bReturned then stale=true
+            elseif info.bReturned then stale=false
+            elseif valid(holder) then stale=not same_object(current.Holder,holder)
+            else stale=valid(current.Holder) end
+        else
+            if not holderUnreadable then
+                holderUnreadable=true
+                report('FLAG_MARKER_UNAVAILABLE|class=UI_Game_Overlay_FlagObjective_C|missing=CachedHolderInfo')
+            end
+            local key=tostring(info.bReturned)..'|'..(valid(holder) and tostring(holder:GetAddress()) or '')
+            stale=seen.key~=key
+            seen.key=key
+        end
+        -- Replaying the replicated struct leaves the on-screen panel collapsed.
+        -- A clean release wakes it once even when retail already cleared Holder.
+        if seed or (dropped and not seen.dropped) or (not dropped and stale) then
+            widget:OnFlagHeldChanged(flag,info,info)
+            seen.wokeAt=now
+        elseif dropped and (not seen.wokeAt or now-seen.wokeAt>=1) and hidden_far(widget,flag,camera) then
+            widget:OnFlagHeldChanged(flag,info,info)
+            seen.wokeAt=now
+        end
+        seen.dropped=dropped
+    end
+
+    -- Map Tool stands exist only on this client. Leave the game-state registry alone.
+    local fallback={}
+    local function repair_local_stands(panel,teams)
+        if not valid(panel) or not teams or not next(localStands.byTeam) then return end
+        for i=0,panel:GetChildrenCount()-1 do
+            local w=panel:GetChildAt(i)
+            if is_widget(w,standClass) then
+                local stand=w.CachedTopFlagStandActor
+                local team=valid(stand) and stand.TeamNum
+                if team and same_object(stand,localStands.byTeam[team])
+                    and not same_object(w.CachedFlag,teams[team]) then
+                    w.CachedFlag=teams[team]
+                end
+            end
+        end
+    end
+
+    -- #526: real stands get each held change from the game state (TopFlagStand:
+    -- OnFlagHeldByChanged), and their widget picks the flag icon (home) or the stand
+    -- icon (away) from it. Local stands are not in that registry, so pass the same
+    -- corrected state through the stand's own handler: once when it is spawned, then on
+    -- every change. Without it a home flag showed the away icon (Arx Novena, Dec 15).
+    -- #545: the game can create or replace a stand's widget after that call (it ran before
+    -- the pawn and HUD were ready on GS01), and the new widget keeps the away default. So
+    -- each widget bound to a local stand gets the current state once, whenever it appears.
+    local resyncReported={}
+    local function bound_widget(panel,stand)
+        if not valid(panel) then return end
+        for i=0,panel:GetChildrenCount()-1 do
+            local w=panel:GetChildAt(i)
+            if is_widget(w,standClass) and same_object(w.CachedTopFlagStandActor,stand) then
+                return w
+            end
+        end
+    end
+
+    -- #554: UpdateFlagState reads HolderInfo from the widget's own map keyed by
+    -- CachedFlag. The stand actor callback does not populate that map. Replay
+    -- the native widget event, leaving scoring, labels and art to the Blueprint.
+    local function refresh_stand_icon(w,flag,state,seen,changed,now)
+        if not valid(w) or not same_object(w.CachedFlag,flag) then
+            seen.iconAt=nil
+            return
+        end
+        if not changed and seen.iconAt and now<seen.iconAt then return end
+        seen.iconAt=now+0.5
+        -- A new widget may not yet expose its switcher or team getter. Seed
+        -- it first, and retry a failed delivery without replaying healthy icons.
+        if changed or seen.pending then
+            seen.pending=true
+            w:OnFlagHeldChanged(flag,state,state)
+            seen.pending=false
+            seen.friendly=w:IsFriendly()
+            seen.stale=false
+            return
+        end
+        local friendly=w:IsFriendly()
+        local stale=false
+        if state.bReturned and w.CachedCTFType==0 and valid(w.BackgroundSwitcher) then
+            local index=w.BackgroundSwitcher:GetActiveWidgetIndex()
+            stale=index==7 or index==8
+        end
+        if friendly~=seen.friendly or (stale and not seen.stale) then
+            w:OnFlagHeldChanged(flag,state,state)
+        end
+        seen.friendly=friendly
+        seen.stale=stale
+    end
+
+    local function sync_local_stands(panel,teams,now)
+        local prior=standSeen
+        standSeen={}
+        if not teams then return end
+        for team,stand in pairs(localStands.byTeam) do
+            local flag=teams[team]
+            if valid(stand) and valid(flag) then
+                local key=stand:GetAddress()
+                local seen=prior[key]
+                if not seen or not same_object(seen.flag,flag) then seen={flag=flag} end
+                standSeen[key]=seen
+                local w=bound_widget(panel,stand)
+                local widget=w and w:GetAddress()
+                local info=flag:GetHeldBy()
+                if type(info.bReturned)=='boolean' then
+                    local holder,attachment=env.flag_holder(flag,info,seen.attachment)
+                    seen.attachment=attachment
+                    local state
+                    if info.bReturned then state={bReturned=true}
+                    elseif valid(holder) then state={bReturned=false,Holder=holder}
+                    else state={bReturned=false} end
+                    local id=tostring(state.bReturned)..'|'..(valid(holder) and tostring(holder:GetAddress()) or '')
+                    local newWidget=seen.id~=nil and widget~=nil and widget~=seen.widget
+                    local changed=seen.id~=id or newWidget
+                    if changed then
+                        stand:OnFlagHeldByChanged(flag,state,state)
+                        if newWidget and seen.id==id and not resyncReported[team] then
+                            resyncReported[team]=true
+                            report('FLAG_STAND_LOCAL_RESYNC|team='..team..'|reason=widget')
+                        end
+                        seen.id=id
+                    end
+                    seen.widget=widget
+                    local ok,why=pcall(refresh_stand_icon,w,flag,state,seen,changed,now)
+                    if not ok and not seen.iconError then
+                        seen.iconError=true
+                        report('FLAG_STAND_ICON_ERROR|team='..team..'|'..tostring(why):sub(1,180))
+                    end
+                end
+            end
+        end
+    end
+
+    local function retire_fallbacks(panel,teams)
+        for team,w in pairs(fallback) do
+            local keep=valid(w) and valid(panel) and teams and valid(localStands.byTeam[team])
+                and same_object(w.CachedActor,teams[team])
+            local present=false
+            if keep then
+                for i=0,panel:GetChildrenCount()-1 do
+                    local child=panel:GetChildAt(i)
+                    if same_object(child,w) then present=true
+                    elseif is_widget(child,objectiveClass) and same_object(child.CachedActor,teams[team]) then
+                        keep=false -- native binder caught up
+                    end
+                end
+            end
+            if not keep or not present then
+                if valid(w) then w:RemoveFromParent() end
+                fallback[team]=nil
+            end
+        end
+    end
+
+    local function fill_missing(overlay,teams)
+        local panel=overlay.Flags
+        if not valid(panel) or not next(localStands.byTeam) then return end
+        local bound={}
+        for i=0,panel:GetChildrenCount()-1 do
+            local child=panel:GetChildAt(i)
+            if not is_widget(child,objectiveClass) then return end
+            local actor=child.CachedActor
+            local team=valid(actor) and actor.r_TeamId
+            if not team or not same_object(actor,teams[team]) or bound[team] then return end
+            bound[team]=true
+        end
+        for team=1,2 do
+            if not bound[team] and valid(localStands.byTeam[team]) then
+                local path=objectiveClass:match('^%S+ (.+)$')
+                local class=StaticFindObject(path)
+                if not valid(class) then class=LoadAsset(path) end
+                local library=StaticFindObject('/Script/UMG.Default__WidgetBlueprintLibrary')
+                if not valid(class) or not valid(library) then return end
+                local pc=overlay:GetOwningPlayer()
+                local w=library:Create(pc,class,pc)
+                if not is_widget(w,objectiveClass) then return end
+                w.CachedActor=teams[team]
+                local slot=panel:AddChildToCanvas(w)
+                if valid(slot) then
+                    fallback[team]=w
+                    -- The retail binder's slot: 100x30, not auto-sized (probe, Dec 13). The icon
+                    -- panel is anchored to the widget's bottom edge, which an auto-sized (empty)
+                    -- widget moves, so the native placement would not land as on retail (#517).
+                    slot:SetSize({X=100,Y=30})
+                end
+            end
+        end
+    end
+
+    local function refresh_pickups(overlay,world,now,gs)
+        local teams=ctf_flags(world,gs)
+        repair_local_stands(overlay.FlagStands,teams)
+        sync_local_stands(overlay.FlagStands,teams,now)
+        retire_fallbacks(overlay.Flags,teams)
+        if teams and valid(overlay.Flags) and (not objectiveRetry or now>=objectiveRetry)
+            and needs_binding(overlay.Flags,objectiveClass,teams) then
+            objectiveRetry=now+3
+            overlay:BindFlagObjectives()
+            report('FLAG_MARKERS_NATIVE_REBOUND')
+            retire_fallbacks(overlay.Flags,teams)
+            fill_missing(overlay,teams)
+        end
+        local flags=overlay.Flags
+        local prior=heldSeen
+        local camera
+        local manager=overlay:GetOwningPlayer().PlayerCameraManager
+        if valid(manager) then camera=manager:GetCameraLocation() end
+        heldSeen={}
+        if valid(flags) then
+            for index=0,flags:GetChildrenCount()-1 do
+                local widget=flags:GetChildAt(index)
+                if is_widget(widget,objectiveClass) and valid(widget.CachedActor) then
+                    local key=widget:GetAddress()
+                    local seen=prior[key]
+                    if not seen or not same_object(seen.flag,widget.CachedActor) then
+                        seen={flag=widget.CachedActor}
+                    end
+                    heldSeen[key]=seen
+                    local seed=not seen.seeded and same_object(widget,fallback[widget.CachedActor.r_TeamId])
+                    sync_held_state(widget,seen,seed,camera,now)
+                    if seen.dropped~=nil then seen.seeded=true end
+                end
+            end
+        end
+    end
+
+    local function refresh(pc,ps,gs)
+        if not valid(pc) or not valid(ps) or not valid(gs) or pc:HasAuthority()
+            or not pc:IsLocalPlayerController() or (ps.r_TeamId~=1 and ps.r_TeamId~=2) then return end
+        local world=pc:GetWorld()
+        if not same_object(world,gs:GetWorld()) then return end
+        local overlay=owned_overlay(pc,world)
+        if not same_object(overlay,activeOverlay) then
+            heldSeen={}
+            standSeen={}
+            resyncReported={} -- report it again for a rejoin in the same game process
+            retire_fallbacks(nil,nil)
+            activeOverlay,objectiveRetry,standRetry=overlay,nil,nil
+            standState={name='stands'}
+            pickupState={name='pickups'}
+        end
+        if not valid(overlay) then return end
+
+        local now=gs:GetServerWorldTimeSeconds()
+        guarded(localStandState,ensure_local_stands,pc,world,gs,now)
+        guarded(standState,refresh_stands,overlay,world,now)
+        guarded(pickupState,refresh_pickups,overlay,world,now,gs)
+    end
+
+    local overlayState={name='overlay'}
+    local placementState={name='placement'}
+    local place
+    local function install_placement()
+        place=flag_marker_placement(env)
+        -- One hook per game process: a later match in the same process replaces the
+        -- handler instead of adding a second hook (seen as duplicate registrations, #416).
+        local shared=package.loaded['phoenix.flag_marker_placement']
+        if type(shared)~='table' then
+            shared={}
+            package.loaded['phoenix.flag_marker_placement']=shared
+            local register=env.register or RegisterHook
+            register('/Script/ValhallaUI.ValRHUIGameOverlay:UpdatePosition_Vector',function() end,
+                function(context,_,location)
+                    local handler=shared.handler
+                    if handler then handler(context,location) end
+                end)
+        end
+        shared.handler=function(context,location)
+            guarded(placementState,function()
+                env.scope()
+                local v=location:get()
+                place(context:get(),{X=v.X,Y=v.Y,Z=v.Z},markerScale)
+            end)
+        end
+        report('FLAG_MARKER_PLACEMENT_READY|owner=after_native_update_position_vector|size='..markerScale)
+    end
+    return function(pc,ps,gs)
+        follow_saved_size()
+        if not place then guarded(placementState,install_placement) end
+        guarded(overlayState,refresh,pc,ps,gs)
+    end
 end
 
 local shockLanceVisualFailed
-local markerFailed
 local function update_flag_markers(pc,ps,gs)
  if not markerService then
-  local factory=@@SHOW_FLAG_INDICATORS@@ and enabled_flag_markers or assert(loadfile(@@FLAG_MARKERS@@))()
-  markerService=factory({valid=valid,report=report,signature=signature,scope=scope})
+  markerService=flag_marker_policy({valid=valid,report=report,scope=scope,signature=signature,flag_holder=flag_hud_holder,enabled=@@SHOW_FLAG_INDICATORS@@})
  end
  markerService(pc,ps,gs)
 end
+
+-- TA conduits (T3BackEndServer#376): the host refunds jet energy inside a map's lift_zones; the same shared
+-- module refunds the local pawn's predicted energy so the bar does not dip and snap back.
+local observe_lift_zones=(function()
+ local path,service,failed=@@LIFT_ZONES@@,nil,false
+ return function(pc,gs)
+  if path==nil or failed or not valid(pc.Pawn) or not valid(gs) then return end
+  local name,rows=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return end
+  for _,row in pairs(mapDefinitions) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then rows=row.lift_zones;break end
+  end
+  if rows==nil then return end
+  local ok,why=pcall(function()
+   if not service then service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=scope,side='client'}) end
+   service(pc.Pawn,rows)
+  end)
+  if not ok then failed=true;report('LIFT_ZONES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end)()
 
 local bind_blink_movement=(function()
  local blink='BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/Blink/GA_Pack_Blink.GA_Pack_Blink_C'
@@ -1721,6 +2780,22 @@ local bind_blink_movement=(function()
    if executed and name==endCue and cast.predictionFrame and not replaying then cast.skipFlash=true end
   end
 
+  local function local_departure(cast)
+   if current()~=cast or cast.departurePlayed then return end
+   replaying=cast
+   local ok,reason=pcall(function()
+    local params={Location=cast.origin,GameplayEffectLevel=1,AbilityLevel=1}
+    cast.asc:NetMulticast_InvokeGameplayCueExecuted_WithParams({TagName=FName(startCue)},{Current=0},params)
+   end)
+   replaying=nil
+   if ok then
+    cast.departurePlayed=true
+    report('BLINK_LOCAL_DEPARTURE|source=input')
+   else
+    report('BLINK_LOCAL_DEPARTURE_ERROR|'..tostring(reason):sub(1,400))
+   end
+  end
+
   local function pulse(cast)
    if current()~=cast or cast.finished then return end
    local pawn=cast.pawn
@@ -1760,6 +2835,7 @@ local bind_blink_movement=(function()
    if name==startCue then
     if cast.departure then hide_cue(tag);return end
     cast.departure=point(params:get().Location)
+    if cast.departurePlayed then hide_cue(tag) else cast.departurePlayed=true end
    elseif name==endCue then
     hide_cue(tag)
     if cast.landing then return end
@@ -1815,10 +2891,14 @@ local bind_blink_movement=(function()
     local length=math.max(1,distance(target,origin))
     local axis={X=(target.X-origin.X)/length,Y=(target.Y-origin.Y)/length,Z=(target.Z-origin.Z)/length}
     local cast={pawn=pawn,asc=pawn.AbilitySystemComponent,ability=instance,
+     origin=point(origin),
      expires=os.clock()+2.5,predictionFrame=true,axis=axis,warp=0,progress=along(origin,axis),
      speed=along(pawn:GetVelocity(),axis),sampleTime=gameplay:GetTimeSeconds(pawn)}
     active=cast
-    ExecuteInGameThreadWithDelay(1,function()cast.predictionFrame,cast.skipFlash=false,false end)
+    ExecuteInGameThreadWithDelay(1,function()
+     cast.predictionFrame,cast.skipFlash=false,false
+     local_departure(cast)
+    end)
     ExecuteInGameThreadWithDelay(1,function()pulse(cast)end)
    end,
    clear=function()active=nil end,
@@ -1872,22 +2952,458 @@ local bind_blink_movement=(function()
  end
 end)()
 
+-- Force-field styles (T3BackEndServer#338, docs/FORCE_FIELD_STYLES.md): draw each field the host spawned in its
+-- map's source-game style, from the style pack the Map Tool builds out of that game's own files. The host still
+-- spawns, powers and removes every field and decides who passes; this only changes how it looks. Anything
+-- missing (no rows, no style, no pack, no matching gate) leaves the retail shield.
+-- T3_FORCE_FIELD_STYLES_V1
+-- FORCE_FIELD_STYLES_BEGIN
+local force_field_styles=function(env)
+ local valid,report,descriptors,load=env.valid,env.report,env.descriptors,env.load
+ -- force_field_style: Source Game Default is the only value; a later lobby mutator adds others (#338).
+ local SETTING='source_game_default'
+ local STYLES={T2=true}  -- Styles with a pack. T3 is the retail shield.
+ local MATCH_CM,POLL_S,DEPTH_CM=150,0.5,6
+ local decided,assets,reported={},{},{}
+ local nextPoll,failed
+ -- Inside a field, T2 washed the whole view in the field's colour. The slab's faces can't: its ends and floor sit
+ -- behind walls ("inside is still not filled", DeadManWalking, Dec 8), so the camera fade tints the screen instead.
+ local styled,inside_of,tintFailed={},nil,false
+ -- A map whose own material stands in for Unreal's tonemapper (an Ascend map: it draws TA's picture) never shows
+ -- the camera's fade, because Unreal mixes that in inside the colour table such a map does not use. Those maps
+ -- carry a parameter collection their material reads (Tribes3MapTool environment_ue5.py, MPC_ViewFade), so the
+ -- fade is set there too, the same colour and amount. Any other map has no collection and needs nothing.
+ local fadedMap,mapFadeFailed
+ local function map_fade(pc,amount,colour)
+  local id=valid(pc) and pc:GetFullName():match('/Game/Maps/Community/([%w_]+)/')
+  if not id then return end
+  local collection=env.object('/Game/Community/'..id..'/Environment/MPC_ViewFade.MPC_ViewFade')
+  if not valid(collection) then return end
+  env.library():SetVectorParameterValue(pc,collection,FName('ViewFade'),{R=colour.R,G=colour.G,B=colour.B,A=amount})
+  return true
+ end
+
+ local function map_row(gs)
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(descriptors) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
+  end
+ end
+ -- The setting, then the map's source game, then the retail shield.
+ local function resolve(row)
+  if SETTING~='source_game_default' then return nil end
+  local style=row.force_field_source
+  if type(style)~='string' or not STYLES[style] or type(row.force_fields)~='table' then return nil end
+  return style
+ end
+ local function pack_asset(style,name)
+  local path='/Game/Community/ForceFieldStyle'..style..'/'..name..'.'..name
+  if assets[path]==nil then
+   local ok,found=pcall(load,path)
+   assets[path]=ok and valid(found) and found or false
+   if not assets[path] and not reported[path] then
+    reported[path]=true
+    report('FORCE_FIELD_STYLE_MISSING|asset='..path)
+   end
+  end
+  return assets[path] or nil
+ end
+ local function gate_for(rows,location)
+  local best,nearest
+  for _,row in ipairs(rows) do
+   local p=type(row)=='table' and row.position_cm
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and type(row.field_type)=='string'
+      and row.field_type:match('^[a-z][a-z0-9_]*$') then
+    local d=math.sqrt((p[1]-location.X)^2+(p[2]-location.Y)^2)
+    if d<=MATCH_CM and (not nearest or d<nearest) then best,nearest=row,d end
+   end
+  end
+  return best
+ end
+ local function draw(style,actor,gate)
+  local box,mesh=actor.Box,actor.ForceFieldMesh
+  if not valid(box) or not valid(mesh) then return false end
+  local parent=pack_asset(style,'MI_'..gate.field_type)
+  local slab=parent and pack_asset(style,'SM_ForceFieldSlab')
+  if not slab then return false end
+  local clone=env.library():CreateDynamicMaterialInstance(mesh,parent,FName('None'),0)
+  if not valid(clone) then return false end
+  local extent=box:GetScaledBoxExtent()
+  clone:SetScalarParameterValue(FName('FieldWidthM'),2*extent.Y/100)
+  clone:SetScalarParameterValue(FName('FieldHeightM'),2*extent.Z/100)
+  mesh:SetStaticMesh(slab)
+  mesh:SetMaterial(0,clone)
+  -- The slab is a 100 cm cube centred on its origin: fill the field's own box, whatever the mesh's parent.
+  mesh:K2_SetWorldLocationAndRotation(box:K2_GetComponentLocation(),box:K2_GetComponentRotation(),false,{},false)
+  -- Tribes 2's field is a box as deep as its scale says (half_depth_cm); a row without it keeps a thin slab.
+  local depth=gate.half_depth_cm
+  depth=type(depth)=='number' and depth>0 and depth<=1000 and 2*depth or DEPTH_CM
+  mesh:SetWorldScale3D({X=depth/100,Y=2*extent.Y/100,Z=2*extent.Z/100})
+  -- The screen tint inside uses the field's own colour and translucency (T2's scene x (1 - t) + colour x t).
+  local got,amount,colour=pcall(function()
+   return clone:K2_GetScalarParameterValue(FName('Translucency')),clone:K2_GetVectorParameterValue(FName('Colour'))
+  end)
+  if got and type(amount)=='number' and amount>0 and amount<1 and type(colour)=='table' then
+   styled[actor:GetFullName()..'|'..tostring(actor:GetAddress())]={actor=actor,mesh=mesh,gate=gate,amount=amount,
+    colour={R=colour.R,G=colour.G,B=colour.B,A=1}}
+  end
+  return true
+ end
+ -- Whether a point is inside a field's own box, from its row: across its depth, along its width, within its height.
+ local function contains(gate,p)
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
+  local depth=gate.half_depth_cm
+  depth=type(depth)=='number' and depth>0 and depth<=1000 and depth or DEPTH_CM/2
+  local yaw=math.rad(gate.yaw_degrees)
+  local dx,dy=p.X-point[1],p.Y-point[2]
+  return math.abs(dx*math.cos(yaw)+dy*math.sin(yaw))<=depth and math.abs(-dx*math.sin(yaw)+dy*math.cos(yaw))<=half[1]
+     and math.abs(p.Z-point[3])<=half[2]
+ end
+ local function leave(camera)
+  if not inside_of then return end
+  if valid(inside_of.mesh) then inside_of.mesh:SetVisibility(true,false) end
+  if valid(camera) then camera:StopCameraFade() end
+  if fadedMap then
+   local pc=fadedMap
+   fadedMap=nil
+   local ok,why=pcall(map_fade,pc,0,{R=0,G=0,B=0})
+   if not ok and not mapFadeFailed then
+    mapFadeFailed=true;report('FORCE_FIELD_MAP_FADE_FAILED|'..tostring(why):sub(1,300))
+   end
+  end
+  inside_of=nil
+ end
+ local function tint(pc)
+  if tintFailed or not valid(pc) then return end
+  local ok,why=pcall(function()
+   local camera=pc.PlayerCameraManager
+   if not valid(camera) then return end
+   local eye,found=camera:GetCameraLocation(),nil
+   for _,entry in pairs(styled) do
+    if valid(entry.actor) and contains(entry.gate,eye) then found=entry break end
+   end
+   if found==inside_of then return end
+   leave(camera)
+   if not found then return end
+   camera:SetManualCameraFade(found.amount,found.colour,false)
+   -- The map's own fade never stops the tint: a map it fails on keeps Unreal's, which is all it had before.
+   local ok,set=pcall(map_fade,pc,found.amount,found.colour)
+   if ok and set then fadedMap=pc
+   elseif not ok and not mapFadeFailed then
+    mapFadeFailed=true;report('FORCE_FIELD_MAP_FADE_FAILED|'..tostring(set):sub(1,300))
+   end
+   -- The slab's faces would tint a second time, so it hides while the whole view is tinted.
+   if valid(found.mesh) then found.mesh:SetVisibility(false,false) end
+   inside_of=found
+   report('FORCE_FIELD_INSIDE|gate='..tostring(found.gate.id))
+  end)
+  if not ok then tintFailed=true;report('FORCE_FIELD_INSIDE_TINT_FAILED|'..tostring(why):sub(1,300)) end
+ end
+ -- The host spawns a map's gates itself (powered_shields.lua) and sets their team colours and deploy animation on its
+ -- own copy only, so a client kept the bare mesh: an untextured thin line (TWL Minotaur, DeadManWalking, Dec 8). A
+ -- field a player deploys has an owner and runs that path on every machine, so it is left alone.
+ local function show_retail(actor)
+  if valid(actor:GetOwner()) or valid(actor:GetInstigator()) then return end
+  local ok,why=pcall(function()
+   actor:UpdateTeamColors()
+   actor:StartForceFieldAnimIn()
+   local mesh=actor.ForceFieldMesh
+   if valid(mesh) then mesh:SetVisibility(true,true) end
+  end)
+  if ok then report('FORCE_FIELD_RETAIL_SHOWN|actor='..actor:GetFullName():sub(1,200))
+  else report('FORCE_FIELD_RETAIL_FAILED|'..tostring(why):sub(1,300)) end
+ end
+
+ return function(gs,pc)
+  if failed or not valid(gs) then return end
+  tint(pc)
+  local now=env.now()
+  if nextPoll and now<nextPoll then return end
+  nextPoll=now+POLL_S
+  local ok,why=pcall(function()
+   local row=map_row(gs)
+   local style=row and resolve(row)
+   local present={}
+   for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+    if valid(actor) then
+     local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
+     present[key]=true
+     if not decided[key] then
+      decided[key]=true  -- Styled or shown retail, each actor is decided once.
+      local gate=style and gate_for(row.force_fields,actor:K2_GetActorLocation())
+      if gate and draw(style,actor,gate) then
+       report('FORCE_FIELD_STYLED|style='..style..'|gate='..tostring(gate.id)..'|type='..gate.field_type)
+      else
+       show_retail(actor)
+      end
+     end
+    end
+   end
+   for key in pairs(decided) do if not present[key] then decided[key]=nil end end
+   for key,entry in pairs(styled) do
+    if not present[key] then
+     if inside_of==entry then leave(valid(pc) and pc.PlayerCameraManager or nil) end
+     styled[key]=nil
+    end
+   end
+  end)
+  if not ok then failed=true;report('FORCE_FIELD_STYLES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end
+-- FORCE_FIELD_STYLES_END
+-- Who may pass a map's powered field, and how it slows them (T3BackEndServer#338). The host sets the field's
+-- blocking and slows pawns only on its own copy: collision settings don't replicate, and a server-only velocity
+-- cap fights the player's predicted movement. So the client's copy blocked nobody (enemies ran ahead and were
+-- snapped back, "rollercoaster jitter only on enemy side") and the slow snapped back ("jitter and snap back" on
+-- TWL Minotaur, DeadManWalking, Dec 8). This applies the host's rules to the client's copy of each host-spawned
+-- field and slows the local pawn the way the host does; the host takes this client's position inside a slow field.
+-- T3_FORCE_FIELD_ACCESS_V1
+-- FORCE_FIELD_ACCESS_BEGIN
+local force_field_access=function(env)
+ local valid,report,descriptors=env.valid,env.report,env.descriptors
+ local MATCH_CM=150
+ -- The host's slow (host/lua/powered_shields.lua): the same zone and rule. Tribes 2's PhysicalZone multiplied the
+ -- velocity of anything inside by velocityMod (0.1) every 32 ms tick; each step here does the same for its own
+ -- interval. Nobody is held below 100 cm/s, so a field can always be crossed.
+ local SLOW_MS,T2_TICK_MS,SLOW_FLOOR_CM_S=25,32,100
+ local CAPSULE_RADIUS_CM,CAPSULE_HALF_HEIGHT_CM=42,96
+ local SLOW_DEPTH_CM,SLOW_REACH_CM=120,120
+ local fields,failed,slowing,looping,reported={},false,{},false,{}
+ local pawnRef
+ local function permits(gate,team)
+  local passable=gate.passable or 'team'
+  if passable=='all' then return true end
+  if passable=='none' then return false end
+  if passable=='enemy' then return team~=gate.team end
+  return team==gate.team
+ end
+ local function map_row(gs)
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(descriptors) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
+  end
+ end
+ -- The host spawns each field at its gate's position_cm (X, Y), on the gate's team.
+ local function gate_for(gates,actor)
+  local location,team=actor:K2_GetActorLocation(),actor:GetTeamId()
+  local best,nearest
+  for _,gate in ipairs(gates) do
+   local p=type(gate)=='table' and gate.position_cm
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and gate.team==team then
+    local d=math.sqrt((p[1]-location.X)^2+(p[2]-location.Y)^2)
+    if d<=MATCH_CM and (not nearest or d<nearest) then best,nearest=gate,d end
+   end
+  end
+  return best
+ end
+ local function usable(value,default)
+  return type(value)=='number' and value==value and value>0 and value<1000 and value or default
+ end
+ -- The host's inside(): the capsule overlaps the field's own box (or the older fixed zone without a depth).
+ local function inside(gate,p,capsule)
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or type(half)~='table' or type(gate.yaw_degrees)~='number' then return false end
+  local yaw=math.rad(gate.yaw_degrees)
+  local dx,dy=p.X-point[1],p.Y-point[2]
+  local across=dx*math.cos(yaw)+dy*math.sin(yaw)
+  local along=-dx*math.sin(yaw)+dy*math.cos(yaw)
+  local bottom=point[3]-half[2]
+  local top=bottom+2*half[2]
+  if type(gate.half_depth_cm)=='number' then
+   local ok,radius,halfHeight=pcall(function()
+    return capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
+   end)
+   radius=usable(ok and radius,CAPSULE_RADIUS_CM)
+   halfHeight=usable(ok and halfHeight,CAPSULE_HALF_HEIGHT_CM)
+   return math.abs(across)<=gate.half_depth_cm+radius and math.abs(along)<=half[1]+radius
+      and p.Z>=bottom-halfHeight and p.Z<=top+halfHeight
+  end
+  return math.abs(across)<=SLOW_DEPTH_CM and math.abs(along)<=half[1]
+     and p.Z>=bottom-SLOW_REACH_CM and p.Z<=top+SLOW_REACH_CM
+ end
+ local function slow_step(pawn)
+  if not valid(pawn) then return end
+  local movement,capsule=pawn.CharacterMovement,pawn.CapsuleComponent
+  if not valid(movement) then return end
+  local location=pawn:K2_GetActorLocation()
+  for _,gate in ipairs(slowing) do
+   if inside(gate,location,capsule) then
+    local v=movement.Velocity
+    local speed=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
+    if speed>SLOW_FLOOR_CM_S then
+     local k=math.max(gate.slow^(SLOW_MS/T2_TICK_MS),SLOW_FLOOR_CM_S/speed)
+     movement.Velocity={X=v.X*k,Y=v.Y*k,Z=v.Z*k}
+     if not reported[gate] then
+      reported[gate]=true
+      report('FORCE_FIELD_SLOW|gate='..tostring(gate.id)..'|velocity_mod='..tostring(gate.slow))
+     end
+    end
+    return
+   end
+  end
+ end
+ -- The 1 s client tick is too slow to catch a pawn crossing a field, so slowing runs on its own short loop
+ -- while this player has a field that slows them.
+ local function loop(pawn)
+  if looping then return end
+  looping=true
+  local function step()
+   if failed or #slowing==0 or not valid(pawn) or pawnRef~=tostring(pawn:GetAddress()) then looping=false return end
+   local ok,why=pcall(function() env.scope() slow_step(pawn) end)
+   if not ok then
+    failed,looping=true,false
+    report('FORCE_FIELD_SLOW_UNAVAILABLE|'..tostring(why):sub(1,400))
+    return
+   end
+   env.schedule(SLOW_MS,step)
+  end
+  env.schedule(SLOW_MS,step)
+ end
+ -- The host's blocker (powered_shields.lua create): blocks pawns only, queries only, off for 'all'.
+ local function configure(entry)
+  local box,gate=entry.actor.Box,entry.gate
+  box:SetCollisionObjectType(0)
+  box:SetCollisionResponseToAllChannels(0)
+  box:SetCollisionResponseToChannel(2,2)
+  box:SetCollisionEnabled(gate.passable=='all' and 0 or 1)
+  report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
+         ..'|slow='..tostring(gate.slow or 'none'))
+ end
+ local function pass(entry,capsule,team)
+  if entry.gate.passable=='all' or not valid(capsule) then return end
+  local key=tostring(capsule:GetAddress())
+  local want=permits(entry.gate,team)
+  if entry.capsule==key and entry.ignored==want then return end
+  if entry.capsule~=key then entry.ignored=nil end
+  if want or entry.ignored then capsule:IgnoreActorWhenMoving(entry.actor,want) end
+  entry.capsule,entry.ignored=key,want
+ end
+ return function(gs,pc)
+  if failed or not valid(gs) then return end
+  local ok,why=pcall(function()
+   local row=map_row(gs)
+   local gates=row and row.shield_access
+   if type(gates)~='table' then slowing={} return end
+   local pawn=valid(pc) and pc.Pawn or nil
+   local capsule=valid(pawn) and pawn.CapsuleComponent or nil
+   local team=valid(pawn) and pawn:GetTeamId() or nil
+   local present,nextSlowing={},{}
+   for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
+    if valid(actor) and not actor:HasAuthority() and not valid(actor:GetOwner())
+        and not valid(actor:GetInstigator()) and valid(actor.Box) then
+     local key=actor:GetFullName()..'|'..tostring(actor:GetAddress())
+     present[key]=true
+     local entry=fields[key]
+     if entry==nil then
+      local gate=gate_for(gates,actor)
+      entry=gate and {actor=actor,gate=gate} or false
+      fields[key]=entry
+      if entry then configure(entry) end
+     end
+     if entry then
+      pass(entry,capsule,team)
+      local slow=entry.gate.slow
+      if type(slow)=='number' and slow>0 and slow<1 and permits(entry.gate,team) then
+       nextSlowing[#nextSlowing+1]=entry.gate
+      end
+     end
+    end
+   end
+   for key in pairs(fields) do if not present[key] then fields[key]=nil end end
+   slowing=nextSlowing
+   pawnRef=valid(pawn) and tostring(pawn:GetAddress()) or nil
+   if #slowing>0 and valid(pawn) then loop(pawn) end
+  end)
+  if not ok then failed=true;report('FORCE_FIELD_ACCESS_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+end
+-- FORCE_FIELD_ACCESS_END
+local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,
+ find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
+
+local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
+ load=load_community_asset,find=FindAllOf,object=StaticFindObject,now=os.clock,
+ library=function()
+  return loaded('/Script/Engine.Default__KismetMaterialLibrary','KismetMaterialLibrary /Script/Engine.Default__KismetMaterialLibrary')
+ end})
+
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
+ observe_lift_zones(pc,gs)
+ style_force_fields(gs,pc)
+ mirror_field_access(gs,pc)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)
- if not @@SHOW_FLAG_INDICATORS@@ then
-  update_flag_markers(pc,ps,gs)
- elseif not markerFailed then
-  local ok,why=pcall(update_flag_markers,pc,ps,gs)
-  if not ok then markerFailed=true;report('OPTIONAL_FLAG_MARKER_ERROR|'..tostring(why):sub(1,500)) end
- end
+ update_flag_markers(pc,ps,gs)
 end
 
 local clientWorld=nil
 local lastJoin=0
 -- client_entry sets this false for --no-boundary-warning (lobby boundary warn_players=false, #96).
+local configurePerimeter=(function()
+local blockPerimeter=nil
+local applied
+-- BEGIN lobby perimeter
+local function apply_perimeter(world,block,valid,signature,report)
+ local function same(a,b)
+  return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() and a:GetFullName()==b:GetFullName()
+ end
+ local plans={}
+ local tag=FName('T3MissionPerimeter')
+ for _,kind in ipairs({{'TriggerBox','CollisionComponent'},{'StaticMeshActor','StaticMeshComponent'}}) do
+  for _,actor in ipairs(FindAllOf(kind[1]) or {}) do
+   if valid(actor) and same(actor:GetWorld(),world) and actor:ActorHasTag(tag) then
+    assert(actor:GetClass():GetFullName()=='Class /Script/Engine.'..kind[1],'boundary_wall_class')
+    local component=actor[kind[2]]
+    assert(valid(component) and same(component:GetOwner(),actor) and same(component:GetWorld(),world),
+           'boundary_wall_component')
+    plans[#plans+1]={component=component}
+   end
+  end
+ end
+ if #plans==0 then report('BOUNDARY_WALL_UNAVAILABLE|reason=no_perimeter');return end
+ local prefix='/Script/Engine.PrimitiveComponent:'
+ signature(prefix..'GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
+ signature(prefix..'GetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'ReturnValue','ByteProperty',1}})
+ signature(prefix..'SetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'NewResponse','ByteProperty',1}})
+ -- Map Tool mission_perimeter_collision.lua: change only the pawn channel. Keep vehicle and trace settings.
+ local pawn,desired=2,block and 2 or 0
+ for _,plan in ipairs(plans) do
+  assert(plan.component:GetCollisionObjectType()==0,'boundary_wall_not_static')
+  plan.previous=plan.component:GetCollisionResponseToChannel(pawn)
+  assert(plan.previous==0 or plan.previous==1 or plan.previous==2,'boundary_wall_response')
+ end
+ local changed={}
+ local ok,err=pcall(function()
+  for _,plan in ipairs(plans) do
+   if plan.previous~=desired then
+    changed[#changed+1]=plan
+    plan.component:SetCollisionResponseToChannel(pawn,desired)
+    assert(plan.component:GetCollisionResponseToChannel(pawn)==desired,'boundary_wall_readback')
+   end
+  end
+ end)
+ if not ok then
+  for _,plan in ipairs(changed) do
+   pcall(function() plan.component:SetCollisionResponseToChannel(pawn,plan.previous) end)
+  end
+  error(err)
+ end
+ report(('BOUNDARY_WALL_READY|block=%s|faces=%d|changed=%d'):format(tostring(block),#plans,#changed))
+end
+-- END lobby perimeter
+return function(world)
+ if blockPerimeter==nil or same_object(applied,world) then return end
+ applied=world
+ local ok,why=pcall(apply_perimeter,world,blockPerimeter,valid,signature,report)
+ if not ok then report('BOUNDARY_WALL_ERROR|'..tostring(why):sub(1,180)) end
+end
+end)()
+
 local missionBoundaryWarnings=true
 -- Embedded in the signed client script so an update needs no new package path.
 local warn_mission_boundary=(function()
@@ -1901,6 +3417,7 @@ return function(env)
  local max_vertices=32
  local out_of_bounds='OUT OF BOUNDS  ·  RETURN TO THE PLAY AREA'
  local flag_grace='RETURN TO THE FLAG AREA  ·  FLAG RETURN TIMER ACTIVE'
+ local player_grace_format='OUT OF BOUNDS  ·  RETURN WITHIN %d s'
  local flag_messages={
   t3flagboundarydrop='FLAG DROPPED AT THE MISSION BOUNDARY',
   t3flagboundaryreturn='FLAG RETURNED HOME  ·  OUT OF BOUNDS',
@@ -1991,7 +3508,7 @@ return function(env)
   assert(valid(component) and same(component:GetOwner(),cue) and valid(component.Sound),
          'boundary_warning_cue_required')
   local size=numbered(cue,'Count',3)
-  local zone={vertices={},cue=cue,audio=component}
+  local zone={vertices={},cue=cue,audio=component,character=StaticFindObject('/Script/Valhalla.ValCharacter')}
   local filtered=tagged(cue,'FilteredCue')
   local foot,vehicle=tagged(cue,'WarnFoot'),tagged(cue,'WarnVehicle')
   assert(filtered~=tagged(cue,'Cue') and (filtered and foot~=vehicle or not filtered and not foot and not vehicle),
@@ -2000,7 +3517,6 @@ return function(env)
    signature('/Script/Engine.Actor:GetAttachParentActor',{{'ReturnValue','ObjectProperty',0}})
    signature('/Script/Engine.PrimitiveComponent:GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
    zone.audience=foot and 'foot' or 'vehicle'
-   zone.character=StaticFindObject('/Script/Valhalla.ValCharacter')
    zone.pawn=StaticFindObject('/Script/Engine.Pawn')
    zone.primitive=StaticFindObject('/Script/Engine.PrimitiveComponent')
    zone.wheeled=StaticFindObject('/Script/ChaosVehicles.WheeledVehiclePawn')
@@ -2032,14 +3548,14 @@ return function(env)
   local root=actor.RootComponent
   return valid(root) and root:IsA(zone.primitive) and same(root:GetOwner(),actor) and root:GetCollisionObjectType()==6
  end
- local function warning_actor(zone,world,pawn)
+ local function boundary_actor(zone,world,pawn)
   if not zone.audience then return pawn end
   if pawn:IsA(zone.character) then
    local parent=pawn:GetAttachParentActor()
-   if is_vehicle(zone,world,parent) then
-    if zone.audience=='vehicle' then return parent end
-   elseif zone.audience=='foot' then return pawn end
-  elseif zone.audience=='vehicle' and is_vehicle(zone,world,pawn) then return pawn end
+   if is_vehicle(zone,world,parent) then return parent,'vehicle' end
+   return pawn,'foot'
+  end
+  if is_vehicle(zone,world,pawn) then return pawn,'vehicle' end
  end
  local function detach(row)
   if row and row.label and valid(row.label)then row.label:RemoveFromParent()end
@@ -2097,6 +3613,8 @@ return function(env)
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
+   row.player_grace=nil
+   if ps.r_bDead==true then row.character,row.entered=nil,nil end
    detach(row);return true
   end
   if not same(row.pawn,pawn)then
@@ -2105,13 +3623,22 @@ return function(env)
   end
   local warning
   if zone and valid(zone.cue) and same(zone.cue:GetWorld(),row.world)then
-   local sampled=warning_actor(zone,row.world,pawn)
+   -- Like Tribes 2, warn only after leaving: a life that starts outside (a spawn bunker beyond the
+   -- source mission area) stays quiet until the player has been inside once, on foot or mounted.
+   if valid(zone.character) and pawn:IsA(zone.character) and not same(row.character,pawn) then
+    if row.character then row.notice,row.grace=nil,nil end
+    row.character,row.entered=pawn,nil
+   end
+   local actor,audience=boundary_actor(zone,row.world,pawn)
+   local at=actor and point(actor)
+   local inside=at and contains(zone,at)
+   if inside then row.entered=true end
+   local sampled=actor
+   if zone.audience and zone.audience~=audience then sampled=nil end
    if not same(row.warning_actor,sampled) then
     row.warning_actor,row.last,row.hold=sampled,nil,nil
    end
    if sampled then
-    local at=point(sampled)
-    local inside=contains(zone,at)
     if row.last and row.inside and (not inside or crossed_notch(zone,row.last,at))then
      if inside then row.hold=now()+3 end
      assert(valid(zone.audio) and same(zone.audio:GetOwner(),zone.cue),'boundary_warning_cue_changed')
@@ -2119,16 +3646,22 @@ return function(env)
      report('MISSION_BOUNDARY_WARNING|crossed=true')
     end
     row.last,row.inside=at,inside
-    if not inside or row.hold and now()<row.hold then warning=out_of_bounds end
+    if row.entered and (not inside or row.hold and now()<row.hold) then warning=out_of_bounds end
    end
   end
   if row.grace then warning=flag_grace end
+  local player_grace=row.player_grace
+  if player_grace then
+   local seconds=math.ceil(player_grace.expires-now())
+   if seconds>0 and same(player_grace.pawn,pawn) then warning=player_grace_format:format(seconds)
+   else row.player_grace=nil end
+  end
   local notice=row.notice
   if notice and now()<notice.expires then warning=notice.text else row.notice=nil end
   if warning then show(row,warning) else detach(row)end
   return true
  end
- local function hook_flag_notices(world)
+ local function hook_notices(world,zone)
   local found=false
   for _,marker in ipairs(FindAllOf('TargetPoint') or {})do
    if valid(marker) and same(marker:GetWorld(),world)
@@ -2136,21 +3669,37 @@ return function(env)
     found=true;break
    end
   end
-  if not found then return false end
+  if not found and not zone then return false end
   if not hook_attempted then
    hook_attempted=true
    local installed,why=pcall(function()
     local path='/Script/Engine.PlayerController:ClientMessage'
     signature(path,{{'S','StrProperty',0},{'Type','NameProperty',16},{'MsgLifeTime','FloatProperty',24}})
-    local pre,post=RegisterHook(path,function()end,function(context,_,kind)
+    local pre,post=RegisterHook(path,function()end,function(context,message,kind)
      local row=state
-     if not row or not row.flag_notices then return end
+     if not row then return end
      local ok,problem=pcall(function()
       scope()
       local pc=context:get()
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
+      if tag=='t3boundaryplayer' then
+       if not row.zone then return end
+       local text=message:get()
+       if type(text)~='string' then text=text:ToString() end
+       if text=='Back in the play area.' then
+        row.player_grace=nil
+       else
+        -- The host sends rounded seconds in its legacy ClientMessage text.
+        local seconds=tonumber(text:match('^OUT OF BOUNDS  ·  RETURN WITHIN (%d%d?) s$'))
+        if seconds and seconds>=1 and seconds<=60 and valid(pc.Pawn) and row.ps.r_bDead~=true then
+         row.player_grace={pawn=pc.Pawn,expires=now()+seconds}
+        end
+       end
+       return
+      end
+      if not row.flag_notices then return end
       local text=flag_messages[tag]
       if text then
        row.grace=nil
@@ -2171,7 +3720,7 @@ return function(env)
    end)
    if not installed then report('MISSION_FLAG_LIMIT_HUD_UNAVAILABLE|'..tostring(why):sub(1,260)) end
   end
-  return true
+  return found
  end
  local function schedule(row)
   local handle=ExecuteInGameThreadWithDelay(100,function()
@@ -2193,10 +3742,10 @@ return function(env)
   state={pc=pc,ps=ps,world=world}
   local ok,why=pcall(function()
    scope()
-   state.flag_notices=hook_flag_notices(world)
    local read,zone=pcall(read_zone,world)
    if read then state.zone=zone
    else report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(zone):sub(1,300))end
+   state.flag_notices=hook_notices(world,state.zone)
    if state.zone or state.flag_notices then schedule(state)end
    if state.zone then report('MISSION_BOUNDARY_WARNING_READY')end
   end)
@@ -2254,7 +3803,7 @@ return function(env)
   team:OnRep_IsRadarOnline()
  end
  local function tick(gs)
-  if expected<=1 or env.descriptor.hide_minimap or gs:HasAuthority() then return end
+  if expected<=1 or env.descriptor.hide_minimap or env.descriptor.match_hide_minimap or gs:HasAuthority() then return end
   world=gs:GetWorld()
   local groups={{id=1,sensors={}},{id=2,sensors={}}}
   owners={}
@@ -2360,7 +3909,162 @@ return function(env)
   if ok and valid(texture) then return texture end
   report('MINIMAP_PNG_FALLBACK|map='..env.descriptor.name)
  end
- local function configure_framing(widget,initialize)
+ local function near(a,b)
+  return finite(a) and finite(b) and math.abs(a-b)<=math.max(.01,math.abs(b)*1e-6)
+ end
+ local function same_point(a,b)
+  return a and b and near(a.X,b.X) and near(a.Y,b.Y)
+ end
+ -- The HUD minimap is the map widget inside UI_Game_MiniMap_C; the full-screen map is not.
+ local function is_hud_minimap(widget)
+  local tree=widget:GetOuter()
+  local frame=valid(tree) and tree:GetOuter() or nil
+  return valid(frame) and frame:GetClass():GetFullName()==
+   'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C'
+ end
+ -- #569: the game places radar sensor and turret icons once, when it binds them. Retail
+ -- never moved the HUD minimap after that; the #556 follow moves it every frame, and
+ -- the icons stayed put in the frame while the map slid under them. Measure once,
+ -- from the widget tree, whether each layer moves with the map. If it stays, shift
+ -- each icon by the translation applied since it was placed. If the layer already
+ -- moves, or the game re-places the icons itself, leave it alone.
+ local staticLayers={'RadarSensors','Turrets'}
+ local function chain_offset(w)
+  local x,y,depth=0,0,0
+  while valid(w) and depth<32 do
+   local transform=w.RenderTransform
+   local t=transform and transform.Translation
+   if t and finite(t.X) and finite(t.Y) then x,y=x+t.X,y+t.Y end
+   local slot=w.Slot
+   if valid(slot) and slot:GetClass():GetFName():ToString()=='CanvasPanelSlot' then
+    local p=slot:GetPosition();x,y=x+p.X,y+p.Y
+   end
+   w=w:GetParent();depth=depth+1
+  end
+  return {X=x,Y=y}
+ end
+ local function layer_icons(canvas)
+  local icons={}
+  for index=0,canvas:GetChildrenCount()-1 do
+   local child=canvas:GetChildAt(index)
+   local slot=valid(child) and child.Slot or nil
+   if not (valid(slot) and slot.GetPosition) then return nil end
+   icons[#icons+1]={key=child:GetAddress(),slot=slot}
+  end
+  return #icons>0 and icons or nil
+ end
+ local function same_icons(a,b)
+  if #a~=#b then return false end
+  for index=1,#a do if a[index].key~=b[index].key then return false end end
+  return true
+ end
+ local function measure_layer(widget,canvas,layer,now)
+  local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
+  if dx*dx+dy*dy<64 then return nil end
+  for _,icon in ipairs(layer.icons) do
+   if not same_point(icon.slot:GetPosition(),icon.base) then return 'native' end
+  end
+  local map,here=chain_offset(widget.MapTexture),chain_offset(canvas)
+  local mx,my=map.X-layer.map.X,map.Y-layer.map.Y
+  local lx,ly=here.X-layer.here.X,here.Y-layer.here.Y
+  local moved=math.sqrt(mx*mx+my*my)
+  if moved<4 then return 'unknown' end
+  if math.sqrt(lx*lx+ly*ly)<=moved*.1 then return 'pin' end
+  if math.sqrt((lx-mx)^2+(ly-my)^2)<=moved*.1 then return 'native' end
+  return 'unknown'
+ end
+ local function pin_static_layers(widget,record)
+  if record.layers_failed then return end
+  local ok,why=pcall(function()
+   local now=widget.TargetTranslation
+   if not (now and finite(now.X) and finite(now.Y)) then return end
+   record.layers=record.layers or {}
+   for _,name in ipairs(staticLayers) do
+    local canvas=widget[name]
+    local icons=valid(canvas) and layer_icons(canvas) or nil
+    local layer=record.layers[name]
+    if icons and not (layer and same_icons(layer.icons,icons)) then
+     -- A new or rebuilt set was placed at the current translation.
+     for _,icon in ipairs(icons) do local p=icon.slot:GetPosition();icon.base={X=p.X,Y=p.Y} end
+     layer={icons=icons,at={X=now.X,Y=now.Y},mode=layer and layer.mode}
+     if not layer.mode then layer.map,layer.here=chain_offset(widget.MapTexture),chain_offset(canvas) end
+     record.layers[name]=layer
+    end
+    if icons and layer then
+     if not layer.mode then
+      layer.mode=measure_layer(widget,canvas,layer,now)
+      if layer.mode then report('MINIMAP_STATIC_LAYER|layer='..name..'|mode='..layer.mode..'|map='..env.descriptor.name) end
+     end
+     if layer.mode=='pin' then
+      local dx,dy=now.X-layer.at.X,now.Y-layer.at.Y
+      for _,icon in ipairs(layer.icons) do
+       local want={X=icon.base.X+dx,Y=icon.base.Y+dy}
+       if not same_point(icon.slot:GetPosition(),want) then icon.slot:SetPosition(want) end
+      end
+     end
+    end
+   end
+  end)
+  if not ok then
+   record.layers_failed=true
+   report('MINIMAP_STATIC_LAYER_ERROR|'..tostring(why):sub(1,200))
+  end
+ end
+ -- Centre the HUD minimap on the local pawn, clamped to the play area so the view never
+ -- centres outside the map. Returns false when there is no pawn to follow.
+ local function follow_pawn(widget,record,initialize)
+  local pawn=state.pc.Pawn
+  local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
+  if not (at and finite(at.X) and finite(at.Y)) then return false end
+  -- Register icons bound at the current translation before it changes.
+  pin_static_layers(widget,record)
+  local x,y=at.X,at.Y
+  if minimap.extent then
+   local cx,cy=minimap.center and minimap.center[1] or 0,minimap.center and minimap.center[2] or 0
+   local hx,hy=minimap.extent[1]/2,minimap.extent[2]/2
+   x=math.max(cx-hx,math.min(cx+hx,x))
+   y=math.max(cy-hy,math.min(cy+hy,y))
+  end
+  local translation={X=-x*widget.MapScale,Y=-y*widget.MapScale}
+  if initialize or not same_point(widget.TargetTranslation,translation) then
+   widget.DefaultMapTranslation=translation
+   widget.TargetTranslation=translation
+   widget:UpdateTranslation(0,false)
+  end
+  record.applied_center=translation
+  pin_static_layers(widget,record)
+  return true
+ end
+ -- #560: the client tick runs once a second, so a moving view jumped. Follow every
+ -- frame until the widget, world or pawn goes; an error is reported once and
+ -- leaves the 1 s follow in place.
+ local function start_follow(widget,record)
+  if record.follow_loop or record.follow_failed then return end
+  local owner,loop=state,{}
+  record.follow_loop=loop
+  local function frame()
+   if record.follow_loop~=loop then return end
+   local ok,keep=pcall(function()
+    return not retired and state==owner and same(widget,record.widget) and not widget.DefaultRadar
+     and follow_pawn(widget,record,false)
+   end)
+   if ok and keep then
+    ok,keep=pcall(ExecuteInGameThreadAfterFrames,1,frame)
+    if ok then return end
+   end
+   record.follow_loop=nil
+   if not ok then
+    record.follow_failed=true
+    report('MINIMAP_FOLLOW_ERROR|'..tostring(keep):sub(1,200))
+   end
+  end
+  local ok,why=pcall(ExecuteInGameThreadAfterFrames,1,frame)
+  if not ok then
+   record.follow_loop=nil;record.follow_failed=true
+   report('MINIMAP_FOLLOW_ERROR|'..tostring(why):sub(1,200))
+  end
+ end
+ local function configure_framing(widget,record,initialize)
   local width=state.capture_width
   local scale=1024/width
   if initialize or math.abs(widget.CachedMapScale-scale)>math.max(1e-8,scale*1e-6) then
@@ -2369,13 +4073,17 @@ return function(env)
   end
   if minimap.zoom then
    local zoom=minimap.zoom
-   local function to_native(factor) return (1+factor/2)/widget.DefaultZoom end
+   -- MapScale already includes DefaultZoom. A factor of one must show
+   -- exactly the authored frame, including on widgets with non-unit zoom.
+   local function to_native(factor) return factor/widget.DefaultZoom end
    local low=zoom.min and to_native(zoom.min) or widget.DefaultMinZoom
    local high=zoom.max and to_native(zoom.max) or widget.DefaultMaxZoom
-   if not zoom.min then low=math.min(low,high) end
-   if not zoom.max then high=math.max(high,low) end
+   -- An omitted limit must not clamp an explicit map default.
+   local initial=zoom.default and to_native(zoom.default)
+   if not zoom.min then low=math.min(low,initial or high) end
+   if not zoom.max then high=math.max(high,initial or low) end
    widget.DefaultMinZoom,widget.DefaultMaxZoom=low,high
-   local wanted=initialize and zoom.default and to_native(zoom.default) or widget.TargetZoom
+   local wanted=initialize and initial or widget.TargetZoom
    local target=math.max(low,math.min(high,wanted))
    if initialize or target~=widget.TargetZoom then
     widget.CachedZoom,widget.TargetZoom=target,target
@@ -2387,24 +4095,47 @@ return function(env)
    local theta=math.rad(minimap.rotation_deg+90)
    widget:RotateMapToVector({X=math.cos(theta),Y=math.sin(theta)})
   end
-  if initialize and minimap.center and not widget.DefaultRadar then
+  -- #556: the HUD minimap follows the local pawn. Retail never did; the full-screen
+  -- map keeps its authored centre and the player's pan. #560: the 1 s tick only
+  -- starts a per-frame loop; it also keeps following if that loop has failed.
+  local hud=is_hud_minimap(widget)
+  if widget.DefaultRadar then
+   record.applied_center=nil
+  elseif hud and follow_pawn(widget,record,initialize) then
+   start_follow(widget,record)
+  elseif minimap.center then
    local translation={X=-minimap.center[1]*widget.MapScale,Y=-minimap.center[2]*widget.MapScale}
-   widget.DefaultMapTranslation,widget.TargetTranslation=translation,translation
-   widget:UpdateTranslation(0,false)
+   local prior,target=widget.DefaultMapTranslation,widget.TargetTranslation
+   -- Compare before changing the default. A distinct target is a player pan.
+   local centered=not record.applied_center or same_point(target,prior) or same_point(target,record.applied_center)
+   if not same_point(prior,translation) then widget.DefaultMapTranslation=translation end
+   if centered and (initialize or not same_point(target,translation)) then
+    widget.TargetTranslation=translation
+    widget:UpdateTranslation(0,false)
+   end
+   record.applied_center=translation
+   -- #569: icons placed while following go back with the view.
+   if hud then pin_static_layers(widget,record) end
   end
-  if initialize and minimap.frame then
-   local tree=widget:GetOuter()
-   local frame=valid(tree) and tree:GetOuter() or nil
-   if valid(frame) and frame:GetClass():GetFullName()==
-      'WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_MiniMap.UI_Game_MiniMap_C' then
+  if minimap.frame and hud then
+   local frame=widget:GetOuter():GetOuter()
+   do
     local retainer=frame.RetainerBox_0
     local slot=valid(retainer) and retainer.Slot or nil
     if valid(slot) then
-     slot:SetAutoSize(false)
-     slot:SetSize({X=minimap.frame.width,Y=minimap.frame.height})
+     local size=slot:GetSize()
+     if slot:GetAutoSize() or not near(size.X,minimap.frame.width) or not near(size.Y,minimap.frame.height) then
+      slot:SetAutoSize(false)
+      slot:SetSize({X=minimap.frame.width,Y=minimap.frame.height})
+     end
     end
    end
   end
+ end
+ local function background_visible(widget)
+  local visibility=widget.MapTexture:GetVisibility()
+  local placeholder=valid(widget.EmptyTexture) and widget.EmptyTexture:GetVisibility() or 1
+  return (visibility==0 or visibility==3 or visibility==4) and (placeholder==1 or placeholder==2)
  end
  local function configure_texture(widget,record)
   local image=state.texture
@@ -2412,23 +4143,23 @@ return function(env)
   local material=widget.Material
   if valid(image) and not record.png_failed then
    local ok=pcall(function()
-    if not same(background.Brush.ResourceObject,image) then
+    if not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
      background:SetBrushFromTexture(image,false)
      if valid(widget.EmptyTexture) then widget.EmptyTexture:SetVisibility(1) end
      background:SetVisibility(4)
     end
    end)
-   if not ok then
+   if not ok or not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
     record.png_failed=true
-    widget:UpdateTexture()
     report('MINIMAP_BRUSH_FALLBACK|map='..env.descriptor.name)
    end
   end
   if record.png_failed then image=nil end
-  if not same(background.Brush.ResourceObject,image) and not same(background.Brush.ResourceObject,material) then
+  if not valid(image) and (not same(background.Brush.ResourceObject,material) or not background_visible(widget)) then
    widget:UpdateTexture()
+   if not same(background.Brush.ResourceObject,material) or not background_visible(widget) then return end
   end
-  if not (valid(image) or minimap.center or minimap.scale or minimap.extent) then return end
+  if not minimap or not (valid(image) or minimap.center or minimap.scale or minimap.extent) then return end
   local bounds=valid(image) and minimap.image_bounds or nil
   local position=state.capture_center
   local spanX,spanY=state.capture_width,state.capture_width
@@ -2612,12 +4343,14 @@ return function(env)
   local canvas=widget.RadarSensors
   if not valid(canvas) then return false end
   local before=canvas:GetChildrenCount();assert(type(before)=='number' and before>=0 and before<=64,'radar_client_native_radar_canvas_capacity')
+  if env.retail and before~=0 then return true end
   local perTeam=env.descriptor.radars_per_team or 1
   local expected=2*perTeam
   local teams={0,0}
   local friendly
   local ps=state.pc.PlayerState
   local localTeam=valid(ps) and ps.r_TeamId
+  if env.retail and localTeam~=1 and localTeam~=2 then return false end
   for _,actor in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
    if valid(actor) and same(actor:GetWorld(),state.world) then
     assert(actor:GetClass():GetFullName()=='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C','radar_client_original_radar_class_required')
@@ -2630,7 +4363,7 @@ return function(env)
   local complete=teams[1]==perTeam and teams[2]==perTeam
   -- The original widget has one detection center. Match its range to the
   -- friendly sensor only where there is exactly one center for that team.
-  if perTeam==1 then sync_detection_range(widget,record,complete and friendly or nil) end
+  if not env.retail and perTeam==1 then sync_detection_range(widget,record,complete and friendly or nil) end
   if not complete then return false end
   -- Native initialization can run while only some replicated sensors exist.
   -- Rebuild that partial sensor layer once, after every team ID has arrived.
@@ -2648,6 +4381,7 @@ return function(env)
   if before==0 then
    -- Invoke the exact original zero-parameter Blueprint only on its empty
    -- native canvas; it owns creation, binding, friendliness and positions.
+   if env.retail then verify_blueprints() end
    widget:BindRadarSensors()
    local after=canvas:GetChildrenCount()
    if after~=expected then return false end
@@ -2663,7 +4397,28 @@ return function(env)
  local service={}
  function service.tick(pc,gs)
   own_world(pc,gs)
-  if env.descriptor.hide_minimap==true then
+  local hide_minimap=env.descriptor.hide_minimap==true or env.descriptor.match_hide_minimap==true
+  if env.retail and not hide_minimap then
+   if env.descriptor.radars_per_team==0 then return true end
+   if not state then
+    signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
+    state={pc=pc,gs=gs,world=pc:GetWorld(),widgets={}}
+   end
+   for _,widget in ipairs(FindAllOf('UI_Game_Map_C') or {}) do
+    if valid(widget) and same(widget:GetWorld(),state.world) and same(widget:GetOwningPlayer(),pc)
+     and finite(widget.MapScale) and widget.MapScale>0
+     and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
+     local key,name=widget:GetAddress(),widget:GetFullName()
+     local record=state.widgets[key]
+     if not record or not same(widget,record.widget) or record.name~=name then
+      record={widget=widget,name=name};state.widgets[key]=record
+     end
+     if not record.radar_canvas_ready then record.radar_canvas_ready=bind_native_radars(widget,record) end
+    end
+   end
+   return true
+  end
+  if hide_minimap then
    if not state then
     signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
     state={pc=pc,gs=gs,world=pc:GetWorld()}
@@ -2700,24 +4455,19 @@ return function(env)
      state.widgets[key]={widget=widget,name=widget:GetFullName(),prior=prior}
      widget.MinimapCapture=state.capture
      widget:UpdateSublevel()
-     if minimap then configure_framing(widget,true) end
+     if minimap then configure_framing(widget,state.widgets[key],true) end
      local baseScale=1024/state.capture_width
      assert(finite(widget.CachedMapScale) and math.abs(widget.CachedMapScale-baseScale)<=math.max(1e-8,baseScale*1e-6),
             'radar_client_native_widget_scale_mismatch')
      local expectedScale=widget.CachedMapScale*(minimap and widget.DefaultZoom or 1)
      assert(finite(widget.MapScale) and math.abs(widget.MapScale-expectedScale)<=math.max(1e-8,expectedScale*1e-6),
             'radar_client_marker_scale_mismatch')
-     assert(same(widget.MapTexture.Brush.ResourceObject,widget.Material),'radar_client_native_material_binding_mismatch')
      report('BASE_RADAR_CLIENT_WIDGET_BOUND|widget='..widget:GetFullName()..'|cachedScale='..widget.CachedMapScale..'|mapScale='..widget.MapScale..'|projectionWidthCm='..state.capture_width..'|zoom='..tostring(widget.CachedZoom))
     end
     if state.widgets[key] then
      assert(same(widget.MinimapCapture,state.capture),'radar_client_widget_binding_changed')
-     if minimap then
-      configure_framing(widget,false)
-      configure_texture(widget,state.widgets[key])
-     else
-      assert(same(widget.MapTexture.Brush.ResourceObject,widget.Material),'radar_client_widget_binding_changed')
-     end
+     if minimap then configure_framing(widget,state.widgets[key],false) end
+     configure_texture(widget,state.widgets[key])
      projected=projected+1
      recover_minimap_data(gs,widget,state.widgets[key])
      if not state.manual_capture then
@@ -2727,6 +4477,8 @@ return function(env)
       report('BASE_RADAR_CLIENT_CAPTURE_REQUESTED|source=bound_community_map')
      end
      if env.descriptor.radars_per_team~=0 and bind_native_radars(widget,state.widgets[key]) then bound=bound+1 end
+     -- #569: register icons bound this tick at the translation they were placed with.
+     if minimap and not widget.DefaultRadar and is_hud_minimap(widget) then pin_static_layers(widget,state.widgets[key]) end
     end
    end
   end
@@ -2835,7 +4587,7 @@ return function(env)
  local nativeSettings=assert(env.world_settings_guard_factory)(env)
  local function draft_turret_recovery(descriptor,pc,world)
   local expected=descriptor.turrets_per_team
-  if not expected or descriptor.hide_minimap or not descriptor.name:match('^DraftT2%d%d%d$') then return end
+  if not expected or descriptor.hide_minimap or not community_radar_group(descriptor) then return end
   local bindPath='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets'
   local turretClass='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
   local attempted={}
@@ -2891,18 +4643,20 @@ return function(env)
    if power then power.retire();power=nil end
    if service then service.retire('remote_world_changed');retired[#retired+1]=service end
    service=nil;turrets=nil;identity=key
-   local selected
+   local selected,retail
    for _,descriptor in pairs(descriptors) do
-    if community_radar_group(descriptor) and name:find(descriptor.world,1,true) then
+    local stock=descriptor.native==true and type(descriptor.package)=='string'
+     and descriptor.package:find('/Game/Maps/Active/',1,true)==1
+    if (stock or community_radar_group(descriptor)) and name:find(descriptor.world,1,true) then
      assert(not selected,'radar_runtime_ambiguous_actual_remote_map')
-     selected=descriptor
+     selected,retail=descriptor,stock
     end
    end
    if not selected then return true end
    local e={};for k,v in pairs(env) do e[k]=v end
    e.world_prefix=selected.world;e.client_context_guard=guard;e.descriptor=selected;e.world_settings_guard=nativeSettings
-   e.capture_bounds=captureBounds
-   power=releaseRadarPowerFactory(e)
+   e.capture_bounds=captureBounds;e.retail=retail
+   if not retail then power=releaseRadarPowerFactory(e) end
    service=assert(env.helper_factory)(e)
    turrets=draft_turret_recovery(selected,pc,world)
   end
@@ -2938,9 +4692,106 @@ local releaseRadarRuntime=releaseRadarRuntimeFactory({valid=valid,report=report,
  map_descriptors=mapDefinitions,guard_factory=releaseRadarGuardFactory,helper_factory=releaseRadarHelperFactory,
  capture_bounds_factory=releaseRadarBoundsFactory,world_settings_guard_factory=releaseNativeWorldSettingsFactory,blueprint_contracts=releaseRadarBlueprintContracts})
 
+local refresh_radar_border=(function()
+    local filename, matches=tostring(@@FLAG_MARKERS@@):gsub('flag_markers%.lua$', 'radar_border.png')
+    local file=matches==1 and io.open(filename,'rb')
+    if not file then return function() end end
+    file:close()
+
+    local retainer,artwork,artworkSlot,texture,layoutKey,disabled
+    local function detach()
+        if valid(artwork) then artwork:RemoveFromParent() end
+        retainer,artwork,artworkSlot,layoutKey=nil,nil,nil,nil
+    end
+    local function visible(widget)
+        if not valid(widget) then return false end
+        local visibility=widget:GetVisibility()
+        return visibility~=1 and visibility~=2
+    end
+    local function refresh(pc,world)
+        local current, nativeSlot, canvas
+        local canvasClass=StaticFindObject('/Script/UMG.CanvasPanel')
+        if not valid(canvasClass) then return end
+        for _,frame in ipairs(FindAllOf('UI_Game_MiniMap_C') or {}) do
+            if valid(frame) and same_object(frame:GetWorld(),world)
+               and same_object(frame:GetOwningPlayer(),pc)
+               and (valid(frame:GetParent()) or frame:IsInViewport())
+               and visible(frame) and visible(frame.Map) and visible(frame.RetainerBox_0) then
+                local box=frame.RetainerBox_0
+                local parent=box:GetParent()
+                if valid(parent) and parent:IsA(canvasClass) and valid(box.Slot) then
+                    current,nativeSlot,canvas=box,box.Slot,parent
+                    break
+                end
+            end
+        end
+        if not same_object(current,retainer) or (valid(artwork) and not same_object(artwork:GetParent(),canvas)) then
+            detach()
+        end
+        if not current then return end
+
+        local offsets=nativeSlot:GetOffsets()
+        local width,height=offsets.Right,offsets.Bottom
+        if nativeSlot:GetAutoSize() then
+            local size=current:GetDesiredSize()
+            if size.X>0 and size.Y>0 then width,height=size.X,size.Y end
+        end
+        local anchors,alignment=nativeSlot:GetAnchors(),nativeSlot:GetAlignment()
+        local z=nativeSlot:GetZOrder()+1
+        local key=table.concat({offsets.Left,offsets.Top,width,height,
+            anchors.Minimum.X,anchors.Minimum.Y,anchors.Maximum.X,anchors.Maximum.Y,
+            alignment.X,alignment.Y,z},',')
+
+        if not valid(artwork) then
+            if not valid(texture) then
+                signature('/Script/Engine.KismetRenderingLibrary:ImportFileAsTexture2D',
+                    {{'WorldContextObject','ObjectProperty',0},{'Filename','StrProperty',8},{'ReturnValue','ObjectProperty',24}})
+                local path='/Script/Engine.Default__KismetRenderingLibrary'
+                texture=loaded(path,'KismetRenderingLibrary '..path):ImportFileAsTexture2D(pc,filename)
+                assert(valid(texture),'radar_border_texture_unavailable')
+            end
+            local imageClass=StaticFindObject('/Script/UMG.Image')
+            assert(valid(imageClass),'radar_border_image_class_unavailable')
+            artwork=StaticConstructObject(imageClass,canvas:GetOuter())
+            assert(valid(artwork),'radar_border_image_unavailable')
+            artwork:SetBrushFromTexture(texture,false)
+            artwork:SetVisibility(3) -- Hit-test invisible.
+            artworkSlot=canvas:AddChildToCanvas(artwork)
+            assert(valid(artworkSlot),'radar_border_slot_unavailable')
+            artworkSlot:SetAutoSize(false)
+            retainer=current
+            layoutKey=nil
+        end
+        if key~=layoutKey then
+            artworkSlot:SetAnchors({Minimum={X=anchors.Minimum.X,Y=anchors.Minimum.Y},
+                                    Maximum={X=anchors.Maximum.X,Y=anchors.Maximum.Y}})
+            artworkSlot:SetAlignment({X=alignment.X,Y=alignment.Y})
+            artworkSlot:SetOffsets({Left=offsets.Left,Top=offsets.Top,Right=width,Bottom=height})
+            artworkSlot:SetZOrder(z)
+            layoutKey=key
+        end
+    end
+    return function(pc,world)
+        if disabled then return end
+        local ok,why=pcall(refresh,pc,world)
+        if not ok then
+            disabled=true
+            pcall(detach)
+            report('RADAR_BORDER_UNAVAILABLE|'..tostring(why):sub(1,240))
+        end
+    end
+end)()
+
 local postMatchEscapeBound=false
-local observe_post_match_result
-local function bind_post_match_escape()
+local observe_post_match_result,postMatchEscapeActive
+local function bind_post_match_escape(gs)
+ -- Escape belongs to the retail pause menu until results. On a later match
+ -- the callbacks may still be registered, but must not enqueue or inspect UI.
+ postMatchEscapeActive=false
+ if stopped or not valid(gs) or gs:HasAuthority() then return end
+ local info=gs.r_GameplayPhaseInfo
+ if not info or info.Phase.TagName:ToString()~='GamePhase.GameplayEndedPhase' then return end
+ postMatchEscapeActive=true
  if postMatchEscapeBound then return end
  local path='/Game/UI/RallyHereUpdates/UI_Scene_Result_Frontier_RH_v2.UI_Scene_Result_Frontier_RH_v2_C'
  local menuClass='WidgetBlueprintGeneratedClass /Game/UI/RallyHereUpdates/Shared/Scenes/UI_Scene_Menu_RH_v2.UI_Scene_Menu_RH_v2_C'
@@ -2954,7 +4805,7 @@ local function bind_post_match_escape()
  end
  local function results_world()
   scope()
-  if stopped or failed then return end
+  if not postMatchEscapeActive or stopped or failed then return end
   local gs=state()
   if not valid(gs) or gs:HasAuthority()
    or gs.r_GameplayPhaseInfo.Phase.TagName:ToString()~='GamePhase.GameplayEndedPhase' then return end
@@ -2996,17 +4847,20 @@ local function bind_post_match_escape()
   end)
  end
  local function on_escape()
-  if closing or pending or failed or stopped then return end
+  if not postMatchEscapeActive or closing or pending or failed or stopped then return end
   pending=true
   local queued,reason=pcall(ExecuteInGameThread,function()
    local ok,why=pcall(function()
     local result=active_result()
     if not result then pending=false;return end
+    -- Retain identity only. A native menu transition can destroy the result widget.
+    local address,name=result:GetAddress(),result:GetFullName()
     -- Let the normal press/release handler take the menu route first.
     ExecuteInGameThreadWithDelay(175,function()
      pending=false
      local handled,err=pcall(function()
-      if not same(result,active_result()) then return end
+      local result=active_result()
+      if not valid(result) or result:GetAddress()~=address or result:GetFullName()~=name then return end
       if not checked then signature(path..':OnNavigateMenu',{});checked=true end
       result:OnNavigateMenu()
       if not reported and result:GetViewManager():GetTopViewRoute():ToString()=='StartMenu' then
@@ -3023,6 +4877,7 @@ local function bind_post_match_escape()
  local ok,why=pcall(function()
   signature(menuHide,{})
   RegisterHook(menuHide,function(context)
+   if not postMatchEscapeActive or stopped or failed then return end
    local observed,err=pcall(function()
     local world=results_world()
     local widget=context:get()
@@ -3066,15 +4921,101 @@ return function(env)
  signature('/Script/Engine.GameplayStatics:GetTimeSeconds',{{'WorldContextObject','ObjectProperty',0},{'ReturnValue','DoubleProperty',8}})
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics')
  assert(valid(statics),'flag_release_native_world_rebase_required')
+ -- Keep native flight and pickup collision at the server position. Only the
+ -- thrower's non-colliding flag art bridges the one-off position correction.
+ local blends={}
+ local function vector(v)return {X=v.X,Y=v.Y,Z=v.Z}end
+ local function owned(row)
+  local mesh=row.mesh
+  if not valid(mesh) or not same(mesh:GetOwner(),row.flag) or not same(row.flag:GetWorld(),world)
+     or not same(mesh:GetAttachParent(),row.root) or mesh:GetCollisionEnabled()~=0 then return false end
+  -- A native pose change supersedes the offset we own.
+  local v,last=mesh.RelativeLocation,row.last
+  return math.abs(v.X-last.X)<.001 and math.abs(v.Y-last.Y)<.001 and math.abs(v.Z-last.Z)<.001
+ end
+ local function finish(id)
+  local blend=blends[id]
+  if not blend then return end
+  blends[id]=nil
+  for _,row in ipairs(blend) do
+   pcall(function()
+    if owned(row) then row.mesh:K2_SetRelativeLocation(row.home,false,{},true) end
+   end)
+  end
+ end
+ local function prepare_visuals()
+  signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
+  signature('/Script/Engine.PrimitiveComponent:GetCollisionEnabled',{{'ReturnValue','ByteProperty',0}})
+  signature('/Script/Engine.SceneComponent:K2_GetComponentLocation',{{'ReturnValue','StructProperty',0}})
+  for _,method in ipairs({'K2_SetWorldLocation','K2_SetRelativeLocation'}) do
+   signature('/Script/Engine.SceneComponent:'..method,{{'NewLocation','StructProperty',0},
+    {'bSweep','BoolProperty',24},{'SweepHitResult','StructProperty',32},{'bTeleport','BoolProperty',264}})
+  end
+  return StaticFindObject('/Script/Engine.MeshComponent')
+ end
+ local visualOK,meshClass=pcall(prepare_visuals)
+ local function smooth(id,release,delta)
+  local flag,root=release.flag,release.root
+  local components=flag:K2_GetComponentsByClass(meshClass)
+  if type(components)~='table' or #components>12 then return end
+  local blend={}
+  blends[id]=blend
+  for _,component in ipairs(components) do
+   local mesh=component:get()
+   if valid(mesh) and not same(mesh,root) and same(mesh:GetOwner(),flag)
+     and same(mesh:GetAttachParent(),root) and mesh:GetCollisionEnabled()==0 then
+    local pos=mesh:K2_GetComponentLocation()
+    local home=vector(mesh.RelativeLocation)
+    if bounded_vector(pos) and bounded_vector(home) then
+     mesh:K2_SetWorldLocation({X=pos.X+delta.X,Y=pos.Y+delta.Y,Z=pos.Z+delta.Z},false,{},true)
+     local start=vector(mesh.RelativeLocation)
+     blend[#blend+1]={flag=flag,root=root,mesh=mesh,home=home,start=start,last=start}
+    end
+   end
+  end
+  if #blend==0 then blends[id]=nil;return end
+  local started=statics:GetTimeSeconds(world)
+  local function frame()
+   if blends[id]~=blend then return end
+   local ok,keep=pcall(function()
+    if not active or not valid(flag) or flag:HasAuthority() or not same(flag:GetWorld(),world)
+      or not same(flag.RootComponent,root) or valid(root:GetAttachParent()) or valid(flag:GetOwner()) then return end
+    local t=(statics:GetTimeSeconds(world)-started)/.12
+    if t<0 or t>=1 then return end
+    -- Ease the correction in the moving root's local space. Never chase
+    -- later packets or interpolate the flag back to a stale world point.
+    local weight=1-t*t*(3-2*t)
+    for _,row in ipairs(blend) do
+     if not owned(row) then return end
+     local a,b=row.start,row.home
+     local nextPos={X=b.X+(a.X-b.X)*weight,Y=b.Y+(a.Y-b.Y)*weight,Z=b.Z+(a.Z-b.Z)*weight}
+     row.mesh:K2_SetRelativeLocation(nextPos,false,{},true)
+     row.last=nextPos
+    end
+    ExecuteInGameThreadAfterFrames(1,frame)
+    return true
+   end)
+   if not ok or not keep then finish(id) end
+  end
+  ExecuteInGameThreadAfterFrames(1,frame)
+ end
  local function before_attach(context)
   local flag=context:get()
   if not active or not valid(flag) or flag:GetClass():GetFullName()~=flagClass
      or flag:HasAuthority() or not same(flag:GetWorld(),world) then return end
   scope()
+  pending[flag:GetAddress()]=nil
   local root,holder=flag.RootComponent,flag.r_HeldBy
   if not valid(root) or not same(root:GetOwner(),flag) or not valid(root:GetAttachParent())
      or not valid(holder) then return end
-  pending[flag:GetAddress()]={flag=flag,root=root,at=statics:GetTimeSeconds(world)}
+  finish(flag:GetAddress())
+  -- The replicated holder and the carrier mesh's owner can be different
+  -- objects on the detach frame. Resolve the thrower while still attached.
+  local pc=env.controller
+  local localThrow=valid(pc) and (same(holder,pc.Pawn) or same(holder,pc.PlayerState)
+   or same(root:GetAttachParent():GetOwner(),pc.Pawn))
+  pending[flag:GetAddress()]={flag=flag,root=root,holder=holder:GetAddress(),
+   localThrow=localThrow,at=statics:GetTimeSeconds(world)}
  end
  local function on_movement(context)
   local flag=context:get()
@@ -3082,18 +5023,31 @@ return function(env)
   local id=flag:GetAddress()
   local release=pending[id]
   if not release then return end
+  local age=statics:GetTimeSeconds(world)-release.at
+  if age<0 or age>0.20 or flag:HasAuthority() or not same(flag:GetWorld(),world)
+     or not same(flag,release.flag) or not same(flag.RootComponent,release.root)
+     or valid(release.root:GetAttachParent()) then pending[id]=nil;return end
+  local owner=flag:GetOwner()
+  if valid(owner) then
+   -- Owner and attachment notifications can land in separate packets.
+   if owner:GetAddress()~=release.holder then pending[id]=nil end
+   return
+  end
   pending[id]=nil
-  if not same(flag,release.flag) or not same(flag.RootComponent,release.root)
-     or valid(release.root:GetAttachParent()) or valid(flag:GetOwner())
-     or statics:GetTimeSeconds(world)-release.at>0.20 then return end
   local location=flag.ReplicatedMovement.Location
   if not bounded_vector(location) then return end
   local to=statics:RebaseZeroOriginOntoLocal(flag,{X=location.X,Y=location.Y,Z=location.Z})
   if not bounded_vector(to) then return end
   local from=flag:K2_GetActorLocation()
+  if not bounded_vector(from) then return end
   local distance=(to.X-from.X)^2+(to.Y-from.Y)^2+(to.Z-from.Z)^2
   if distance<1 or distance>300^2 then return end
-  if flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) and not reported then
+  local delta={X=from.X-to.X,Y=from.Y-to.Y,Z=from.Z-to.Z}
+  if not flag:K2_SetActorLocation({X=to.X,Y=to.Y,Z=to.Z},false,{},true) then return end
+  if release.localThrow and visualOK and valid(meshClass) then
+   if not pcall(smooth,id,release,delta) then finish(id) end
+  end
+  if not reported then
    reported=true
    report('FLAG_RELEASE_POSITION_SEEDED|distanceCm='..string.format('%.1f',math.sqrt(distance)))
   end
@@ -3107,19 +5061,128 @@ return function(env)
    end
   end
  end
- local pre,post=RegisterHook(attach,guarded(before_attach),function()end)
+ local function after_attach(context)
+  local flag=context:get()
+  if not active or not valid(flag) then return end
+  local id=flag:GetAddress()
+  if blends[id] and valid(flag.RootComponent) and valid(flag.RootComponent:GetAttachParent()) then finish(id) end
+ end
+ local pre,post=RegisterHook(attach,guarded(before_attach),guarded(after_attach))
  local ok,mp,mq=pcall(RegisterHook,move,function()end,guarded(on_movement))
  if not ok then UnregisterHook(attach,pre,post);error(mp) end
  return {retire=function()
   active=false;pending={}
+  for id in pairs(blends) do finish(id) end
   local detach=pcall(UnregisterHook,attach,pre,post)
   local movement=pcall(UnregisterHook,move,mp,mq)
   return detach and movement
  end}
 end
 end)()
+-- BEGIN_INHERITANCE_SETTING_SYNC
+-- #740: the game's own Settings page saves projectile inheritance per category in
+-- GameUserSettings (SpinfusorForwardInheritance and so on). The client predicts its shots with
+-- it, but the host only learns it through ServerSetProjectileInheritanceSetting, which nothing
+-- sent in our matches: the host flew discs with the category default (100% forward) while the
+-- client predicted 0% (kit probe, Dec 15). Send the saved values once per pawn, on a team change
+-- and whenever they change. Repeating the same values is harmless if the game also sends them.
+-- Sends are not logged here: the send/receive log is a TEST-ONLY probe kept off test (#740).
+local inheritanceSetting=(function()
+ local rpcPath='/Script/Valhalla.ValPlayerController:ServerSetProjectileInheritanceSetting'
+ local enumPaths={'/Script/Valhalla.EProjectileVelocityInheritanceCategory','/Script/Topaz.EProjectileVelocityInheritanceCategory'}
+ local categories={'Spinfusor','BoltLauncher','Chaingun','Thumper','PlasmaGun','Honorfusor'}
+ local parameters={{'InheritanceCategory',{EnumProperty=true,ByteProperty=true}},
+  {'ForwardInheritance',{FloatProperty=true,DoubleProperty=true}},
+  {'LateralInheritance',{FloatProperty=true,DoubleProperty=true}}}
+ local enumValues,failed,sentPawn,sentTeam,sentValues
+ local function text(parameter)
+  local remote,value=pcall(function() return parameter:get() end)
+  if not remote then value=parameter end
+  return type(value)=='string' and value or value:ToString()
+ end
+ local function check()
+  if enumValues then return end
+  local fn=StaticFindObject(rpcPath)
+  assert(valid(fn),'inheritance_setting_rpc_missing')
+  local n=0
+  fn:ForEachProperty(function(property)
+   n=n+1
+   local expected=assert(parameters[n],'inheritance_setting_extra_parameter')
+   local full=property:GetFullName()
+   local kind,name=full:match('^(%S+) '),full:match(':([%w_]+)$')
+   assert(name==expected[1] and expected[2][kind],'inheritance_setting_parameter_changed='..tostring(full))
+  end)
+  assert(n==#parameters,'inheritance_setting_parameter_count='..n)
+  local enum
+  for _,path in ipairs(enumPaths) do
+   enum=StaticFindObject(path)
+   if valid(enum) then break end
+  end
+  assert(valid(enum),'inheritance_category_enum_missing')
+  local values={}
+  enum:ForEachName(function(name,value)
+   local label=text(name)
+   values[label:match('::(.+)$') or label]=value
+  end)
+  for _,category in ipairs(categories) do
+   assert(type(values[category])=='number','inheritance_category_missing='..category)
+  end
+  enumValues=values
+ end
+ -- The saved percentages exactly as the game's menu stores them. A category the player never
+ -- changed has no forward key: the game keeps its own default there, so it is not sent.
+ -- The menu shows a missing lateral key as 0.
+ local function saved()
+  local defaults=StaticFindObject('/Script/Engine.Default__GameUserSettings')
+  if not valid(defaults) then return end
+  local settings=defaults:GetGameUserSettings()
+  if not valid(settings) then return end
+  local raw={}
+  settings.SavedSettingsConfig:ForEach(function(key,value) raw[text(key)]=text(value) end)
+  local values={}
+  for _,category in ipairs(categories) do
+   local forward=tonumber(raw[category..'ForwardInheritance'])
+   local lateral=tonumber(raw[category..'LateralInheritance'] or '0')
+   if forward and lateral and forward>=0 and forward<=100 and lateral>=0 and lateral<=100 then
+    values[category]={forward,lateral}
+   end
+  end
+  return values
+ end
+ return function(pc)
+  if failed or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+  local pawn=pc.Pawn
+  if not valid(pawn) then return end
+  local ok,why=pcall(function()
+   check()
+   local values=saved()
+   if not values then return end
+   local ps=pc.PlayerState
+   local team=valid(ps) and ps.r_TeamId or nil
+   local newPawn=sentPawn~=pawn:GetAddress()
+   local newTeam=not newPawn and sentTeam~=team
+   local changed={}
+   for _,category in ipairs(categories) do
+    local now,before=values[category],sentValues and sentValues[category]
+    if now and (newPawn or newTeam or not before or before[1]~=now[1] or before[2]~=now[2]) then
+     changed[#changed+1]=category
+    end
+   end
+   for _,category in ipairs(changed) do
+    local value=values[category]
+    pc:ServerSetProjectileInheritanceSetting(enumValues[category],value[1],value[2])
+   end
+   sentPawn,sentTeam,sentValues=pawn:GetAddress(),team,values
+  end)
+  if not ok then
+   failed=true
+   report('PROJECTILE_INHERITANCE_SETTING_UNAVAILABLE|'..tostring(why):sub(1,300))
+  end
+ end
+end)()
+-- END_INHERITANCE_SETTING_SYNC
 local flagReleaseService,flagReleaseWorld
-local function ensure_flag_release_handoff(gs)
+local function ensure_flag_release_handoff(gs,pc)
  local world=gs:GetWorld()
  if valid(flagReleaseWorld) and flagReleaseWorld:GetAddress()==world:GetAddress() then return end
  if flagReleaseService then
@@ -3130,7 +5193,7 @@ local function ensure_flag_release_handoff(gs)
   flagReleaseService=nil
  end
  flagReleaseWorld=world
- local ok,service=pcall(flagReleaseFactory,{valid=valid,scope=scope,signature=signature,report=report,world=world})
+ local ok,service=pcall(flagReleaseFactory,{controller=pc,valid=valid,scope=scope,signature=signature,report=report,world=world})
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end
@@ -3714,13 +5777,422 @@ local starterWeaponSkin=(function()
         nextFrame()
     end
 
-    return {prepare=prepare,watch=watch}
+    local sharedFinishes = nil -- Starter shared weapon finishes
+    local sharedWorld, sharedSignature, sharedFailed
+    local sharedMaterials, sharedPaint = {}, {}
+
+    local function requested_finishes()
+        local stream = io.open(sharedFinishes.path,'rb')
+        if not stream then return {} end
+        local raw=stream:read(4097)
+        stream:close()
+        if not raw or #raw>4096 or raw:sub(-4)~='end\n' then return {} end
+        local stamp=tonumber(raw:match('^(%d+)\n'))
+        if not stamp then return {} end
+        local age=os.time()-stamp
+        if age<0 or age>5 then return {} end
+        local wanted,seen={},{}
+        local lines=0
+        for line in raw:gmatch('([^\n]*)\n') do
+            lines=lines+1
+            if lines>66 then return {} end
+            if lines>1 and line~='end' then
+                local ident, skin=line:match('^(%d+) ([%w_]+)$')
+                ident=tonumber(ident)
+                if not ident or not skin or seen[ident] then return {} end
+                seen[ident]=true
+                if sharedFinishes.allowed[skin] then wanted[ident]=skin end
+            end
+        end
+        return wanted
+    end
+
+    local function shared_materials(skin)
+        local cached=sharedMaterials[skin]
+        if cached==nil or (cached and (not valid(cached[0]) or not valid(cached[2]))) then
+            local ok,result=pcall(function()
+                local lib=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                                 'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+                local entries={}
+                for _,index in ipairs(slots) do
+                    local part=partNames[index]
+                    local path=skinPath..skin..'/'..part..'.'..part
+                    local reference=lib:Conv_SoftObjPathToSoftObjRef(lib:MakeSoftObjectPath(path))
+                    local value=lib:LoadAsset_Blocking(reference)
+                    assert(valid(value) and value:GetFullName()=='MaterialInstanceConstant '..path)
+                    entries[index]=value
+                end
+                return entries
+            end)
+            sharedMaterials[skin]=ok and result or false
+        end
+        return sharedMaterials[skin]
+    end
+
+    local function uses_finish(current, finish)
+        return same_object(current,finish) or (valid(current) and same_object(current.Parent,finish))
+    end
+
+    local function restore_shared(entry)
+        local gun=entry.gun
+        if not valid(gun) or not same_object(gun:GetOwner(),entry.pawn) then return end
+        local sameMesh=same_object(gun:GetSkeletalMeshAsset(),entry.mesh)
+        for _,index in ipairs(slots) do
+            if entry.changed[index] and index<gun:GetNumMaterials()
+             and uses_finish(gun:GetMaterial(index),entry.finish[index]) then
+                local original=entry.original[index]
+                gun:SetMaterial(index,sameMesh and valid(original) and original or nil)
+            end
+        end
+    end
+
+    local function paint_shared(world)
+        if not sharedSignature then
+            signature('/Script/Engine.PlayerState:GetPlayerId',{{'ReturnValue','IntProperty',0}})
+            signature('/Script/Engine.PlayerState:IsABot',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetMaterial',
+                      {{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+            sharedSignature=true
+        end
+        local wanted,candidates=requested_finishes(),{}
+        if next(wanted)~=nil then
+            for _,pawn in ipairs(FindAllOf('ValCharacter') or {}) do
+                if valid(pawn) and same_object(pawn:GetWorld(),world) and pawn.bInitialized==true then
+                    local player=pawn.PlayerState
+                    if valid(player) and same_object(player:GetWorld(),world)
+                     and player:IsABot()==false and player.r_bDead==false then
+                        local ident=player:GetPlayerId()
+                        if wanted[ident] then
+                            if candidates[ident]~=nil then candidates[ident]=false
+                            else candidates[ident]=pawn end
+                        end
+                    end
+                end
+            end
+        end
+        for ident,entry in pairs(sharedPaint) do
+            local pawn=candidates[ident] or nil
+            local gun=valid(pawn) and pawn:GetGunMesh3P() or nil
+            if not same_object(entry.pawn,pawn) or not same_object(entry.gun,gun)
+             or wanted[ident]~=entry.skin or not same_object(gun:GetSkeletalMeshAsset(),entry.mesh) then
+                restore_shared(entry)
+                sharedPaint[ident]=nil
+            end
+        end
+        for ident,pawn in pairs(candidates) do
+            local gun=pawn and valid(pawn) and pawn:GetGunMesh3P() or nil
+            local mesh=valid(gun) and gun:GetSkeletalMeshAsset() or nil
+            if valid(mesh) and mesh:GetFullName()==light and gun:GetNumMaterials()==3
+             and same_object(gun:GetOwner(),pawn) then
+                local skin=wanted[ident]
+                local finish=shared_materials(skin)
+                if finish then
+                    local entry=sharedPaint[ident]
+                    if not entry then
+                        entry={pawn=pawn,gun=gun,mesh=mesh,skin=skin,finish=finish,original={},changed={}}
+                        sharedPaint[ident]=entry
+                    end
+                    for _,index in ipairs(slots) do
+                        local current=gun:GetMaterial(index)
+                        if not uses_finish(current,finish[index]) then
+                            entry.original[index],entry.changed[index]=current,true
+                            gun:SetMaterial(index,finish[index])
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function observe_remote(world)
+        if not sharedFinishes or sharedFailed then return end
+        local ok,why=pcall(function()
+            if not same_object(world,sharedWorld) then
+                for _,entry in pairs(sharedPaint) do restore_shared(entry) end
+                sharedWorld,sharedPaint=world,{}
+            end
+            paint_shared(world)
+        end)
+        if not ok then
+            sharedFailed=true
+            for _,entry in pairs(sharedPaint) do pcall(restore_shared,entry) end
+            sharedPaint={}
+            report('SHARED_WEAPON_FINISH_UNAVAILABLE|'..tostring(why):sub(1,150))
+        end
+    end
+
+    return {prepare=prepare,watch=watch,observe_remote=observe_remote}
+end)()
+
+
+local championWeaponSkin = (function()
+    local weapons = {
+        EmeraldDisc='LightSpinfusor',
+        SlalomGold='Thumper',
+        OrbitalStrike='MortarLauncher',
+    }
+    local bodyMaterials = {
+        'Championship_enamel_and_engraved_gold',
+        'Champions_engraving',
+        'Polished_trophy_brass',
+    }
+    local transform = {
+        Rotation={X=0,Y=0,Z=0,W=1}, Translation={X=0,Y=0,Z=0}, Scale3D={X=1,Y=1,Z=1},
+    }
+    local watchState
+
+    local function restore(state, showGun)
+        if valid(state.overlay) then
+            state.overlay:SetVisibility(false,false)
+            state.overlay:K2_DestroyComponent(state.overlay)
+        end
+        if valid(state.gun) and state.hidden then
+            state.gun:SetVisibility(showGun~=false and state.originalVisibility,false)
+            state.gun.VisibilityBasedAnimTickOption=state.originalTick
+        end
+        state.overlay, state.gun, state.hidden, state.skin = nil, nil, nil, nil
+    end
+
+    local function apply(state, pawn, gun, skin)
+        local library=loaded('/Script/Engine.Default__KismetSystemLibrary',
+                             'KismetSystemLibrary /Script/Engine.Default__KismetSystemLibrary')
+        local namespace='/Game/Community/ChampionWeaponSkins/'..skin..'/'
+        local function loadAsset(name, class)
+            local path=namespace..name..'.'..name
+            local asset=library:LoadAsset_Blocking(library:Conv_SoftObjPathToSoftObjRef(library:MakeSoftObjectPath(path)))
+            assert(valid(asset) and asset:GetFullName()==class..' '..path,'champion_weapon_asset_unavailable='..name)
+            return asset
+        end
+        local mesh=loadAsset('SK_Champion','SkeletalMesh')
+        state.gun=gun
+        local overlay=pawn:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,transform,false)
+        state.overlay=overlay
+        assert(valid(overlay) and same_object(overlay:GetOwner(),pawn),'champion_weapon_owner_required')
+        overlay:SetVisibility(false,false)
+        overlay:SetCollisionEnabled(0)
+        overlay:SetCastShadow(false)
+        overlay:SetBoundsScale(6)
+        assert(overlay:K2_AttachToComponent(gun,FName('None'),2,2,2,false),'champion_weapon_attach_failed')
+        overlay:SetSkeletalMeshAsset(mesh)
+        local bones=overlay:GetNumBones()
+        assert(bones>0 and bones<=256,'champion_weapon_skeleton_unavailable')
+        for index=0,bones-1 do
+            assert(gun:GetBoneIndex(overlay:GetBoneName(index))>=0,'champion_weapon_skeleton_mismatch')
+        end
+        overlay:SetLeaderPoseComponent(gun,true,false)
+        assert(same_object(overlay.SkeletalMesh,mesh),'champion_weapon_mesh_readback_failed')
+        local function applyMaterial(name)
+            local slot=overlay:GetMaterialIndex(FName(name))
+            assert(slot>=0,'champion_weapon_slot_missing='..name)
+            local material=loadAsset('M_'..name,'Material')
+            overlay:SetMaterial(slot,material)
+            assert(same_object(overlay:GetMaterial(slot),material),'champion_weapon_material_readback_failed='..name)
+        end
+        for _,name in ipairs(bodyMaterials) do applyMaterial(name) end
+        if skin=='EmeraldDisc' then applyMaterial('Emerald_disc_chamber') end
+        local display=overlay:GetMaterialIndex(FName('Telemetry_glass'))
+        assert(display>=0 and valid(gun:GetMaterial(1)),'champion_weapon_display_missing')
+        state.display=display
+
+        -- The retail component still owns sockets, animation, readout and weapon mechanics.
+        state.originalVisibility=gun:IsVisible()
+        state.originalTick=gun.VisibilityBasedAnimTickOption
+        assert(state.originalVisibility==true and state.originalTick~=nil,'champion_weapon_render_state_unavailable')
+        state.hidden=true
+        gun.VisibilityBasedAnimTickOption=0
+        gun:SetVisibility(false,false)
+        overlay:SetMaterial(display,gun:GetMaterial(1))
+        overlay:SetVisibility(true,false)
+        report('CHAMPION_WEAPON_APPLIED|skin='..skin..'|weapon='..weapons[skin])
+    end
+
+    local function watch(pc, choices)
+        local world=pc:GetWorld()
+        if not valid(world) then return end
+        if watchState and same_object(watchState.controller,pc) and same_object(watchState.world,world) then return end
+        if watchState then restore(watchState) end
+        local state={controller=pc,world=world}
+        watchState=state
+        local byMesh={}
+        for _,skin in ipairs(choices) do
+            local weapon=weapons[skin]
+            if weapon then
+                local prefix='/Game/Weapons/'..weapon..'/1p/SK_'..weapon..'_1p'
+                byMesh['SkeletalMesh '..prefix..'.SK_'..weapon..'_1p']=skin
+            end
+        end
+        local rejected={}
+        local function refresh()
+            assert(IsInGameThread()==true,'game_thread_required')
+            if not valid(pc) or not same_object(pc:GetWorld(),state.world) then
+                restore(state)
+                return false
+            end
+            local pawn=pc.Pawn
+            local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
+            local mesh=valid(gun) and gun.SkeletalMesh or nil
+            local firstPerson=not pc:IsThirdPerson()
+            local skin=valid(mesh) and byMesh[mesh:GetFullName()] or nil
+            if not skin or rejected[skin] or not firstPerson or gun.bHiddenInGame==true then
+                restore(state,firstPerson)
+            else
+                if state.skin~=skin or not same_object(gun,state.gun) or not valid(state.overlay) then
+                    restore(state)
+                    if not gun:IsVisible() then return true end
+                    local ok,why=pcall(apply,state,pawn,gun,skin)
+                    if not ok then
+                        restore(state)
+                        rejected[skin]=true
+                        report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
+                        return true
+                    end
+                    state.skin=skin
+                end
+                local display=gun:GetMaterial(1)
+                if valid(display) and not same_object(state.overlay:GetMaterial(state.display),display) then
+                    state.overlay:SetMaterial(state.display,display)
+                end
+                if gun:IsVisible() then gun:SetVisibility(false,false) end
+            end
+            return true
+        end
+
+        local function nextFrame()
+            if watchState~=state then return end
+            local ok,keepWatching=pcall(refresh)
+            if ok and keepWatching then
+                ok,keepWatching=pcall(ExecuteInGameThreadAfterFrames,1,nextFrame)
+                if ok then return end
+            end
+            if not ok then
+                pcall(restore,state)
+                report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(keepWatching):sub(1,200))
+            end
+        end
+
+        local ok,why=pcall(function()
+            signature('/Script/Engine.Actor:AddComponentByClass',{{'Class','ClassProperty',0},{'bManualAttachment','BoolProperty',8},{'RelativeTransform','StructProperty',16},{'bDeferredFinish','BoolProperty',112},{'ReturnValue','ObjectProperty',120}})
+            signature('/Script/Engine.SceneComponent:K2_AttachToComponent',{{'Parent','ObjectProperty',0},{'SocketName','NameProperty',8},{'LocationRule','EnumProperty',16},{'RotationRule','EnumProperty',17},{'ScaleRule','EnumProperty',18},{'bWeldSimulatedBodies','BoolProperty',19},{'ReturnValue','BoolProperty',20}})
+            signature('/Script/Engine.SkeletalMeshComponent:SetSkeletalMeshAsset',{{'NewMesh','ObjectProperty',0}})
+            signature('/Script/Engine.SkinnedMeshComponent:SetLeaderPoseComponent',{{'NewLeaderBoneComponent','ObjectProperty',0},{'bForceUpdate','BoolProperty',8},{'bInFollowerShouldTickPose','BoolProperty',9}})
+            signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
+            signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetCollisionEnabled',{{'NewType','ByteProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetCastShadow',{{'NewCastShadow','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetBoundsScale',{{'NewBoundsScale','FloatProperty',0}})
+            signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Engine.PrimitiveComponent:SetMaterial',{{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
+            signature('/Script/Engine.ActorComponent:K2_DestroyComponent',{{'Object','ObjectProperty',0}})
+        end)
+        if not ok then
+            report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
+            return
+        end
+        nextFrame()
+    end
+    return {watch=watch}
 end)()
 
 local starterWeaponSkinChoice = nil -- Starter weapon skin
+local starterChampionSkinChoices = nil -- Starter champion weapon skins
+
+local function configure_enemy_ping(pc,pawn,world)
+    if not valid(pawn) or pawn.bInitialized~=true or not same_object(pc.Pawn,pawn)
+        or not same_object(pawn.Controller,pc) or not same_object(pawn:GetWorld(),world) then return end
+    local player=pawn.PlayerState
+    if not valid(player) or player.r_bDead~=false then return end
+    local component=pawn.PingComponent
+    if not valid(component) or not same_object(component:GetOuter(),pawn)
+        or component:GetClass():GetFullName()~='Class /Script/Valhalla.ValPingComponent' then return end
+    -- Widen the stock enemy search only. Native selection, visibility, range and ping admission still apply.
+    if component.EnemyCheckRadius==150 then component.EnemyCheckRadius=260 end
+end
+
+-- Restore the ski pose on the owning player's third-person mesh (Starter r45).
+local thirdPersonSki=(function()
+    local animationClass='AnimBlueprintGeneratedClass /Game/Animations/ABP_CharPlayer.ABP_CharPlayer_C'
+    local controlled
+    local running,disabled=false,false
+
+    local function release()
+        local state=controlled
+        controlled=nil
+        if not state or not valid(state.animation) then return end
+        if state.wroteSki then state.animation.CharProxy.bIsSkiing=false end
+        if state.restoreParallel then state.animation.bUseMultiThreadedAnimationUpdate=true end
+    end
+
+    local function update(pc,world)
+        if not valid(pc) or not same_object(pc:GetWorld(),world)
+            or pc:HasAuthority() or not pc:IsLocalPlayerController() or not pc:IsThirdPerson() then
+            release()
+            return false
+        end
+        local pawn=pc.Pawn
+        if not valid(pawn) or not same_object(pawn.Controller,pc)
+            or not same_object(pawn:GetWorld(),world) or not pawn.bInitialized or not pawn:IsAlive() then
+            release()
+            return false
+        end
+        local movement=pawn.CharacterMovement
+        if not valid(movement) or movement:IsSkiing()~=true then
+            release()
+            return true
+        end
+        local mesh=pawn.Mesh
+        local animation=valid(mesh) and mesh:GetAnimInstance() or nil
+        if controlled and not same_object(controlled.animation,animation) then release() end
+        if not valid(animation) or animation:GetClass():GetFullName()~=animationClass then
+            release()
+            return true
+        end
+
+        local proxy=animation.CharProxy
+        if not controlled then
+            local parallel=animation.bUseMultiThreadedAnimationUpdate
+            if type(parallel)~='boolean' or proxy.bIsSkiing~=false then return true end
+            controlled={animation=animation,restoreParallel=parallel}
+            if parallel then
+                -- Give an in-flight native animation update time to finish before writing the proxy.
+                animation.bUseMultiThreadedAnimationUpdate=false
+                return true
+            end
+        end
+        if proxy.bIsSkiing==false then
+            proxy.bIsSkiing=true
+            controlled.wroteSki=true
+        end
+        return true
+    end
+
+    local function poll(pc,world)
+        local ok,keepRunning=pcall(function()
+            scope()
+            if not update(pc,world) then return false end
+            local handle=ExecuteInGameThreadWithDelay(25,function() poll(pc,world) end)
+            assert(type(handle)=='number','third_person_ski_timer_unavailable')
+            return true
+        end)
+        if ok and keepRunning then return end
+        running=false
+        if not ok then
+            disabled=true
+            pcall(release)
+            report('THIRD_PERSON_SKI_ERROR|'..tostring(keepRunning):sub(1,300))
+        end
+    end
+
+    return function(pc,world)
+        if disabled or running or not pc:IsThirdPerson() then return end
+        running=true
+        poll(pc,world)
+    end
+end)()
 
 local function client_tick(sys)
-    if joined and os.time()-lastJoin>=30 then
+    postMatchEscapeActive=false -- disarm callbacks during travel and early returns
+    if not externalTravel and joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
         if #modes==1 and valid(modes[1]) and modes[1]:GetFullName():find('/Game/Maps/Active/Drydock/Arena_Drydock_P.Arena_Drydock_P:',1,true) and sys:IsStandalone(modes[1]) then
             joined=false;report('RECONNECTING_TO_FIXED_SERVER')
@@ -3736,35 +6208,51 @@ local function client_tick(sys)
         if #pcs==1 and valid(pcs[1]) and pcs[1]:IsLocalPlayerController()
             and same_object(pcs[1]:GetWorld(),world) then apply_saved_sound_settings(world,pcs[1]) end
         signature("/Script/Engine.GameplayStatics:OpenLevel",{{"WorldContextObject","ObjectProperty",0},{"LevelName","NameProperty",8},{"bAbsolute","BoolProperty",16},{"Options","StrProperty",24}})
-        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then starterWeaponSkin.prepare(starterWeaponSkinChoice) end
+        if SPECTATOR_ROLE=="player" and starterWeaponSkinChoice then
+            starterWeaponSkin.prepare(starterWeaponSkinChoice)
+        end
         local name=FName(DESTINATION);assert(name:ToString()==DESTINATION)
         joined=true;lastJoin=os.time();report("JOIN_REQUESTED")
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
         return
     end
-    local gs=state();if not gs or gs:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);return end
+    local gs=state();if not gs or gs:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
     configure_geometry(gs)
     configure_community_lighting(gs)
     configure_stock_clouds(gs,sys)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
-    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then configure_water(nil,nil);update_match_music(nil,nil);return end
-    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);return end
+    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
     local world=pc:GetWorld()
     local pawnReady=SPECTATOR_ROLE=="player" and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
-    if not valid(pc.PlayerState) then configure_water(nil,nil);update_match_music(nil,nil);return end
+    if not valid(pc.PlayerState) then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    reconcile_score_bar('server_label',function()
+        if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)
+        else refresh_match_server_label(nil,nil) end
+    end)
+    if sessionReady and same_object(world,gs:GetWorld()) then configurePerimeter(world) end
     configure_weather(gs,pc)
     configure_base_lighting(gs)
     configure_draft_interior_lighting(gs)
+    configure_force_field_colors(gs)
     configure_water(gs,pc)
+    if starterWeaponSkin and same_object(world,gs:GetWorld()) then starterWeaponSkin.observe_remote(world) end
     local ps=pc.PlayerState
     if SPECTATOR_ROLE=="spectator" then
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end
         spectatorRuntime.tick(pc,ps,gs);return
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
-    if starterWeaponSkinChoice and same_object(world,gs:GetWorld()) then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
+    if same_object(world,gs:GetWorld()) then
+        if pawnReady then
+            thirdPersonSki(pc,world)
+            configure_enemy_ping(pc,pc.Pawn,world)
+        end
+        if starterChampionSkinChoices then championWeaponSkin.watch(pc,starterChampionSkinChoices) end
+        if starterWeaponSkinChoice then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
+    end
     if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()
@@ -3784,6 +6272,7 @@ local function client_tick(sys)
     update_match_music(pc,gs)
     configure_shield_wall_preview()
     reconcile_score_bar('refresh',function() refresh_ctf_score_bar(pc,ps,gs) end)
+    reconcile_score_bar('rounds_goal',function() refresh_rounds_goal(pc,gs) end)
     local team=ps.r_TeamId
     local world=pc:GetWorld()
     if (team==1 or team==2) and same_object(world,gs:GetWorld()) then
@@ -3791,7 +6280,7 @@ local function client_tick(sys)
         local flags,markers
         reconcile_score_bar('flags',function() flags,markers=ctfFlagHud.prepare(pc,world) end)
         if markers then
-            reconcile_score_bar('minimap_flags',function() ctfFlagHud.minimap(pc,world,markers,now) end)
+            reconcile_score_bar('minimap_flags',function() ctfFlagHud.minimap(pc,world,markers,now,flags~=nil) end)
         end
         reconcile_score_bar('players',function() ctfFlagHud.players(pc,world,gs,team) end)
         for _,widget in ipairs(scoreBars) do
@@ -3807,9 +6296,10 @@ local function client_tick(sys)
         local ok,why=pcall(configure_shock_lance)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
     end
-    ensure_flag_release_handoff(gs)
-    bind_post_match_escape()
-    if observe_post_match_result then observe_post_match_result() end
+    ensure_flag_release_handoff(gs,pc)
+    inheritanceSetting(pc)
+    if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
+    if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
     local r=player_record(pc,ps)
     if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
@@ -3832,8 +6322,9 @@ local function client_tick(sys)
         observe_markers(pc,ps,gs)
         releaseRadarRuntime.tick(pc,gs)
         if not r.ready then r.ready=true;report("REMOTE_PAWN_READY|role=client") end
-        return
     end
+    refresh_radar_border(pc,world)
+    if pawnReady then return end
     if r.selectionAttempted or valid(pc.Pawn) or (ps.r_TeamId~=1 and ps.r_TeamId~=2) or not plc:IsComponentReady() then return end
     local choices=plc.r_PlayerLoadouts;if choices:GetArrayNum()==0 then return end;assert(choices:GetArrayNum()<=64)
     local chosen=nil

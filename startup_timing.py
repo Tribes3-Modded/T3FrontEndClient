@@ -46,3 +46,8 @@ class StartupTiming:
                 'cpu_seconds': time.process_time() - self.cpu_started,
                 'peak_process_family_memory': 'unmeasured',
                 'scope': 'launcher work only; excludes native game initialization'}
+
+
+# The Starter's Windows icon (base85 of zlib level 9), filled in by the signed update build (#345). This module
+# rarely changes, so its signed bytes, and so the icon download, stay the same from one update to the next.
+LAUNCHER_ICON_DEFLATE = b''

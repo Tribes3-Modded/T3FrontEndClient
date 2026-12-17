@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-01
+- Updated: 2026-12-15
 - Target: not set
 - Repos: client, backend
 
@@ -16,9 +16,13 @@ Weapons, abilities and movement feel right on the client at real latencies.
 
 ## Issues
 
-- [ ] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
+- [x] #41 Projectile inheritance setting missing on many weapons; add per-loadout inheritance presets
 - [ ] #45 Discussion: free character orientation on all axes (not locked to the horizon), like Rocket League
 - [ ] #60 Blink cues play twice and can precede arrival at high ping
+
+- [ ] #216 Detect and equip the private Holiday Showdown champions skin pack
+- [ ] #541 Inheritance dialog shows game defaults as 0/0 and hides unsaved changes
+- [ ] #551 Game resends default projectile inheritance around team assignment (follows Tribes3-Modded/T3BackEndServer#740)
 
 ## Progress log
 
@@ -29,3 +33,15 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-11-30: On issue-16-spinfusor-retail-alignment, added the corrected ten-finish Light Spinfusor cook to the Windows Starter allowlist while retaining the two previous verified packs. The player confirmed Moo Cow Full Wrap in offline Katabatic. The local Dev 2026.11.30.012 candidate passed community-launch selection, mount, and cleanup checks for the corrected pack. Live community gameplay and shared release are pending.
 - 2026-12-01: Fixed the one-second Light Spinfusor skin flash on re-equip. The native Katabatic test confirmed the selected finish on the first sampled frame of four returns and preserved the stock ammo material. Installed the local Dev 2026.12.01.002 package for community-match verification.
 - 2026-12-01: On dev/t24085, moved the tested Light Spinfusor fix to the current Dev source for review and verified extraction and staging of the private ten-skin companion archive. A live community match is pending.
+- 2026-12-02: Added Windows Starter discovery and equip handling for the Holiday Showdown finishes (#216). Picker, pack verification, and stock restoration passed fixtures. Unreal cook and native qualification are pending.
+- 2026-12-02: The #216 Windows cook now embeds material shaders. Starter verifies that exact inventory and binds the cooked materials by their slots. An offline Katabatic capture showed the Emerald Disc finish with the stock ammo display. Native checks for the full pack remain in progress.
+- 2026-12-02: Verified all three #216 champion finishes in first person on retail Katabatic, including a Mortar switch to stock and back. Integrated the merged shared weapon renderer while keeping champion equip local. Dev and Stable publication remain pending.
+- 2026-12-02: Starter groups weapons by armor class, counts available skins, and saves finishes per weapon (#216). Windows picker, separate pack fallback, and same-component Lua switch fixtures passed from the isolated test-branch worktree. Native multi-finish switching and rollout remain pending.
+- 2026-12-02: On the November 25 Windows contributor kit in offline retail Katabatic, one launch with the verified winner pack and all three saved IDs applied Emerald Disc on Light, then Slalom Gold on a distinct Medium pawn after an in-match loadout change (#216). The first attempt exceeded startup time. The Mortar config was staged and its switch was covered by fixtures. Live community verification and publication remain pending.
+- 2026-12-02: Issue #60 follow-up staged from test 3ef9509 for dev/t24085. A private Damnation Blink trial with 240 ms added RTT measured 357 ms input-to-departure on current test and 105 ms with the local cue, with host-authoritative arrival and no owner snapback in either case. The host pawn remained damageable with unchanged capsule collision at the move and 300 ms afterward. Rendered feedback and opposing-player hits still need a playtest.
+- 2026-12-04: On dev/t24085, restore the r45 third-person ski pose for the local player on current test. Read native movement state, repair the stock animation proxy only during a mismatch, and restore its prior threading setting on exit. Five focused tests cover native blending, camera and pawn changes, and safe cleanup. The archived observer capture lacks the ski state even when the host is skiing. A fresh two-client render check remains pending.
+- 2026-12-10: Closed #41 after verifying on Starter test c5eb554 and backend test bb97182 that all 27 projectile families accept both inheritance axes. The official retail guide identifies Shotgun and Shock Lance as hitscan. Grenade Launcher firing behavior stays under backend #391.
+- 2026-12-14: Client #541: Starter inheritance dialog now labels greyed sliders 'Game default (not set)' and marks unsaved changes (dev/aoakeley). Dialog test covers it; not checked in the running Starter.
+- 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#740 on dev/aoakeley: send the game's own per-category projectile inheritance to the host (ServerSetProjectileInheritanceSetting) once per pawn and on change. Fixture tests only; GS01 check pending.
+- 2026-12-15: #551 on dev/aoakeley: inheritance SENT lines carry cat=N, team and server clock, the category list is logged once, and a team change resends the saved set. Fixture tests only; GS01 check pending.
+- 2026-12-15: #551: diagnostic inheritance SENT and category-list log lines removed from test as test-only (Tribes3-Modded/T3BackEndServer#751); sends on pawn, change and team change kept. TEST-ONLY probe copy kept outside the repo. Unit tests only.

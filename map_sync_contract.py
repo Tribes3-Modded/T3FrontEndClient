@@ -3,12 +3,15 @@ import hashlib
 import json
 import re
 
-from community_maps import MAX_MAPS, declared_definitions, declared_shared_content, valid_id, valid_label
+from community_maps import (MAX_MAPS, declared_definitions, declared_map_shared, declared_shared_content,
+                           shared_owners, valid_id, valid_label)
 from verified_file_cache import MAX_PACKAGE_FILES, MAX_PACKAGE_MANIFEST_BYTES
 
 VERSION = 1
 MANIFEST_ROUTE = '/api/map-files-v1'
 FILE_ROUTE = MANIFEST_ROUTE + '/'
+MAP_FILE_CHANGED = 'map_file_changed'
+MAP_FILE_CHANGED_MESSAGE = 'Map file changed. Ask the server operator to restart map distribution.'
 MAP_ARCHIVE_NAME = 'Clan Wars Maps.zip'
 MAP_ARCHIVE_ASSETS = 'map-downloads/'
 CATALOG_VERSION = 2
@@ -22,6 +25,13 @@ SESSION_INDEX = '/api/maps-v3'
 SESSION_MAP = SESSION_INDEX + '/map/'
 SESSION_SHARED = SESSION_INDEX + '/shared/'
 SESSION_CORE = SESSION_INDEX + '/core'
+MAP_STORE_CATALOG = '/api/map-store-catalog'
+MAP_STORE_CATALOG_CAPABILITY = 'mapStoreCatalog'
+MAP_STORE_CATALOG_VERSION = 1
+MAP_STORE_STATES = frozenset({'unreleased', 'unsupported', 'waiting', 'refused', 'synced', 'pending'})
+MAP_STORE_REFUSALS = frozenset({'storage', 'invalid', 'install'})
+STORE_MAP_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+STORE_MAP_VERSION = re.compile(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{3}')
 MAX_MANIFEST = MAX_PACKAGE_MANIFEST_BYTES
 MAX_FILE = 256 * 1024**2
 MAX_TOTAL = 16 * 1024**3
@@ -30,6 +40,9 @@ SHA = re.compile('[0-9a-f]{64}')
 COOKED_PATH = re.compile(
     r'content/(?:Maps/)?Community/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:umap|uasset|uexp|ubulk|uptnl)')
 RESERVED = re.compile(r'CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]', re.I)
+# A map's source game as the Starter shows it: T1, T2, T3, TA, TV, Community or any later short tag. Any tag of
+# letters and numbers is accepted, so a new game never makes older Starters reject the whole map list.
+GAME_TAG = re.compile(r'[A-Za-z0-9]{1,12}')
 
 
 def encode(value):
@@ -42,6 +55,28 @@ def sha256_bytes(data):
 
 def valid_sha(value):
     return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def map_store_catalog(document):
+    if (not isinstance(document, dict) or type(document.get('format')) is not int
+            or document['format'] != MAP_STORE_CATALOG_VERSION
+            or document.get('channel') not in ('test', 'production') or type(document.get('stale')) is not bool
+            or not isinstance(document.get('items'), list) or len(document['items']) > 1024):
+        raise ValueError('Invalid Store map catalog.')
+    entries = {}
+    for row in document['items']:
+        if (not isinstance(row, dict) or not isinstance(row.get('id'), str) or not STORE_MAP_ID.fullmatch(row['id'])
+                or not isinstance(row.get('version'), str) or not STORE_MAP_VERSION.fullmatch(row['version'])
+                or not isinstance(row.get('status'), str) or row['status'] not in MAP_STORE_STATES):
+            raise ValueError('Invalid Store map entry.')
+        if row['status'] == 'refused' and (
+                not isinstance(row.get('reason'), str) or row['reason'] not in MAP_STORE_REFUSALS):
+            raise ValueError('Invalid Store map refusal reason.')
+        key = row['id'].casefold()
+        if key in entries:
+            raise ValueError('Duplicate Store map entry.')
+        entries[key] = row
+    return {'channel': document['channel'], 'stale': document['stale'], 'entries': entries}
 
 
 # A host whose maps come from the R2 content store advertises the store's public address in
@@ -169,7 +204,8 @@ def session_index(value):
         if (not isinstance(row, dict) or not fields <= row.keys() <= fields | {'hasMinimap'}
                 or 'hasMinimap' in row and not isinstance(row['hasMinimap'], bool)
                 or not valid_id(row['id']) or row['id'].casefold() in result
-                or not valid_label(row['label']) or row['gameTag'] not in ('T1', 'T2', 'T3', 'Community')
+                or not valid_label(row['label'])
+                or not isinstance(row['gameTag'], str) or not GAME_TAG.fullmatch(row['gameTag'])
                 or type(row['bytes']) is not int or not 0 <= row['bytes'] <= MAX_TOTAL + 256 * 1024 + MINIMAP_MAX_IMAGE
                 or type(row['fileCount']) is not int or not 0 <= row['fileCount'] <= MAX_PACKAGE_FILES + 2
                 or not valid_sha(row['contentHash']) or not valid_sha(row['manifestHash'])
@@ -222,6 +258,7 @@ def map_groups(manifest):
     definitions = declared_definitions(manifest)
     maps = tuple(definitions)
     shared = declared_shared_content(manifest, definitions)
+    map_shared = declared_map_shared(manifest, definitions)
     runtime = manifest['map_runtime']
     if set(runtime) != set(maps):
         raise ValueError('Runtime ownership differs from selected maps.')
@@ -229,7 +266,7 @@ def map_groups(manifest):
     base = None
     for row in manifest['files']:
         name = row['path']
-        owners = {owner for prefix, names in shared.items() if name.startswith(prefix) for owner in names}
+        owners = set(shared_owners(name, shared, map_shared))
         for map_id in maps:
             definition = definitions[map_id]
             level = f'content/Maps/Community/{definition.asset_group}/{definition.level}.'

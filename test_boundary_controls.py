@@ -29,11 +29,35 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(with_mode(override, 0), {'vehicles': 'destroy'})
         self.assertIsNone(with_mode({'mode': 'block'}, 0))
 
+    def test_t2_throw_home_is_selectable_and_round_trips(self):
+        default = {'mode': 'flag_only', 'flag_rule': 'throw_home'}
+        label = default_label('flag_rule', default)
+        self.assertEqual(label, 'Map default (Throw toward home)')
+        self.assertIn('thrown toward home', summary(default))
+        self.assertIsNone(override_from_fields({'flag_rule': label}, default))
+        self.assertEqual(override_from_fields({'flag_rule': 'Throw toward home'}, None),
+                         {'flag_rule': 'throw_home'})
+
+    def test_delayed_return_uses_map_delay_in_standalone_override(self):
+        values = {'flag_rule': 'Return home after a delay',
+                  'flag_return_delay_s': default_label('flag_return_delay_s', T1)}
+        self.assertEqual(override_from_fields(values, T1),
+                         {'flag_rule': 'return_after', 'flag_return_delay_s': 5})
+        values['flag_return_delay_s'] = '9'
+        self.assertEqual(override_from_fields(values, T1)['flag_return_delay_s'], 9)
+        self.assertEqual(override_from_fields({'warn_players': 'Off'}, T1),
+                         {'warn_players': False})
+
     def test_dialog_fields_become_a_validated_override(self):
         texts = {key: default_label(key, T1) for key, *_ in FIELDS}
         self.assertIsNone(override_from_fields(texts, T1))
         texts.update(flag_return_delay_s='10', vehicles='Destroy', grace_s='2.5')
         self.assertEqual(override_from_fields(texts, T1), {'flag_return_delay_s': 10, 'grace_s': 2.5, 'vehicles': 'destroy'})
+        # Radar and power on maps without sensors or generators travel with the boundary override.
+        texts.update(radar_without_sensors='No minimap', power_without_generators='Unpowered')
+        self.assertEqual(override_from_fields(texts, T1), {'flag_return_delay_s': 10, 'grace_s': 2.5, 'vehicles': 'destroy',
+                                                           'radar_without_sensors': 'hidden',
+                                                           'power_without_generators': 'unpowered'})
         texts.update(grace_s='99')
         with self.assertRaises(ValueError):
             override_from_fields(texts, T1)
@@ -76,8 +100,21 @@ class TkTests(unittest.TestCase):
         self.assertIn('between', dialog.error.get())
         dialog.window.destroy()
 
+    def test_throw_home_reopens_and_resets_to_map_rule(self):
+        applied = []
+        dialog = BoundaryDialog(self.root, T1, {'flag_rule': 'throw_home'}, applied.append)
+        field = dialog.fields['flag_rule']
+        self.assertIn('Throw toward home', field['values'])
+        self.assertEqual(field.get(), 'Throw toward home')
+        dialog.submit()
+        self.assertEqual(applied, [{'flag_rule': 'throw_home'}])
+        dialog = BoundaryDialog(self.root, T1, applied[-1], applied.append)
+        dialog.reset()
+        dialog.submit()
+        self.assertIsNone(applied[-1])
+
     def test_launcher_row_sends_mode_and_saves_rule_sets(self):
-        from desktop_launcher import Desktop
+        from desktop_launcher import Desktop, lobby_rule_snapshot
         from test_desktop_launcher import FakeGame, FakeLobby
 
         lobby = FakeLobby()
@@ -89,9 +126,23 @@ class TkTests(unittest.TestCase):
                 time.sleep(.01)
             app.render(lobby.room)
             self.assertFalse(app.boundary_row.winfo_manager())  # Older servers send no boundaryDefault.
-            lobby.room.update(boundaryDefault=T1, boundary=None)
+            lobby.room.update(boundaryDefault=T1, boundary={'mode': 'block'})
             app.render(lobby.room)
             self.assertTrue(app.boundary_row.winfo_manager())
+            self.assertEqual(str(app.boundary_choice.cget('state')), 'disabled')
+            self.assertTrue(app.boundary_settings.instate(['disabled']))
+            self.assertIn('Lobby overrides unavailable', app.boundary_text.get())
+            self.assertIn(summary(T1), app.boundary_text.get())
+            self.assertNotIn('boundary', lobby_rule_snapshot(lobby.room, app.caps))
+            lobby.room['boundaryOverridesEnabled'] = False
+            app.render(lobby.room)
+            with patch.object(app, 'call_action') as call:
+                app.boundary_choice.current(2)
+                app.change_boundary()
+                call.assert_not_called()
+
+            lobby.room.update(boundaryOverridesEnabled=True, boundary=None)
+            app.render(lobby.room)
             self.assertEqual(app.boundary_text.get(), summary(T1))
             with patch.object(app, 'call_action') as call:
                 app.boundary_choice.current(2)  # Block players and flag

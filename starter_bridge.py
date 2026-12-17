@@ -22,7 +22,7 @@ import traceback
 import types
 from pathlib import Path
 
-EMBEDDED_ORDER = ('release_contract', 'release_installs')  # release_installs imports release_contract
+EMBEDDED_ORDER = ('release_contract', 'starter_tls', 'release_installs')  # Load release_installs dependencies first.
 DOWNLOAD_PAGE = 'https://github.com/Tribes3-Modded/T3FrontEndClient/releases/latest'
 TITLE = 'Phoenix Rising'
 WORKING = 'Phoenix Rising has a new Starter. Updating now…'

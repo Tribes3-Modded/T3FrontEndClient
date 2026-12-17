@@ -67,9 +67,12 @@ class OldInstall(unittest.TestCase):
             (self.root / name).write_bytes(raw)
         rows = [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)} for name, raw in files.items()]
         (self.root / 'package-manifest.json').write_text(json.dumps({'files': rows}), encoding='utf-8')
-        self.store = FakeStore({RELEASE_FILE: release_file('stable', TAG[1:]), 'shared.bin': self.kept,
-                                'clan_wars_windows.pyw': b'# new entry\n', 'python/pythonw.exe': b'python',
-                                'release_installs.py': b'# new module\n'})
+        current = {RELEASE_FILE: release_file('stable', TAG[1:]), 'shared.bin': self.kept,
+                   'clan_wars_windows.pyw': b'# new entry\n', 'python/pythonw.exe': b'python',
+                   'release_installs.py': b'# new module\n'}
+        inventory = [{'path': name, 'bytes': len(raw), 'sha256': sha(raw)} for name, raw in current.items()]
+        current['package-manifest.json'] = json.dumps({'files': inventory}).encode()
+        self.store = FakeStore(current)
         self.events = []
         for patch in (mock.patch.object(bridge.os, 'name', 'nt'), mock.patch.object(bridge.traceback, 'print_exc')):
             patch.start()
@@ -158,7 +161,7 @@ class Embedded(unittest.TestCase):
                    'release_contract': 'VALUE = 1\n'}
         with mock.patch.dict(sys.modules):
             for name in bridge.EMBEDDED_ORDER:
-                del sys.modules[name]
+                sys.modules.pop(name, None)
             bridge.load_embedded(sources, find=lambda name: None)
             self.assertEqual(sys.modules['release_installs'].VALUE, 2)
 
@@ -197,7 +200,13 @@ class BuildingTheBridge(unittest.TestCase):
         self.assertEqual(namespace['_STARTER_BRIDGE_SOURCE'], (ROOT / 'starter_bridge.py').read_text(encoding='utf-8'))
         self.assertEqual(set(namespace['_STARTER_BRIDGE_EMBEDDED']), set(bridge.EMBEDDED_ORDER))
         for name, source in namespace['_STARTER_BRIDGE_EMBEDDED'].items():
-            self.assertEqual(source, (ROOT / f'{name}.py').read_text(encoding='utf-8'))
+            original = (ROOT / f'{name}.py').read_text(encoding='utf-8')
+            if name == 'starter_tls':
+                roots = (ROOT / 'third_party/certifi/ca-bundle.crt').read_text(encoding='ascii')
+                license_notice = (ROOT / 'third_party/certifi/LICENSE').read_text(encoding='ascii').splitlines()
+                original = '\n'.join('# ' + line for line in license_notice) + '\n' + original
+                original = original.replace('EMBEDDED_ROOTS = None', 'EMBEDDED_ROOTS = ' + repr(roots), 1)
+            self.assertEqual(source, original)
 
     def test_a_bridge_that_cannot_load_runs_the_old_starter(self):
         raw = build.bridged_direct_client(OLD_CLIENT, ROOT).replace(

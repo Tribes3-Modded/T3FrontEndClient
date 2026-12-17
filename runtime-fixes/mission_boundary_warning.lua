@@ -7,6 +7,7 @@ return function(env)
  local max_vertices=32
  local out_of_bounds='OUT OF BOUNDS  ·  RETURN TO THE PLAY AREA'
  local flag_grace='RETURN TO THE FLAG AREA  ·  FLAG RETURN TIMER ACTIVE'
+ local player_grace_format='OUT OF BOUNDS  ·  RETURN WITHIN %d s'
  local flag_messages={
   t3flagboundarydrop='FLAG DROPPED AT THE MISSION BOUNDARY',
   t3flagboundaryreturn='FLAG RETURNED HOME  ·  OUT OF BOUNDS',
@@ -97,7 +98,7 @@ return function(env)
   assert(valid(component) and same(component:GetOwner(),cue) and valid(component.Sound),
          'boundary_warning_cue_required')
   local size=numbered(cue,'Count',3)
-  local zone={vertices={},cue=cue,audio=component}
+  local zone={vertices={},cue=cue,audio=component,character=StaticFindObject('/Script/Valhalla.ValCharacter')}
   local filtered=tagged(cue,'FilteredCue')
   local foot,vehicle=tagged(cue,'WarnFoot'),tagged(cue,'WarnVehicle')
   assert(filtered~=tagged(cue,'Cue') and (filtered and foot~=vehicle or not filtered and not foot and not vehicle),
@@ -106,7 +107,6 @@ return function(env)
    signature('/Script/Engine.Actor:GetAttachParentActor',{{'ReturnValue','ObjectProperty',0}})
    signature('/Script/Engine.PrimitiveComponent:GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
    zone.audience=foot and 'foot' or 'vehicle'
-   zone.character=StaticFindObject('/Script/Valhalla.ValCharacter')
    zone.pawn=StaticFindObject('/Script/Engine.Pawn')
    zone.primitive=StaticFindObject('/Script/Engine.PrimitiveComponent')
    zone.wheeled=StaticFindObject('/Script/ChaosVehicles.WheeledVehiclePawn')
@@ -138,14 +138,14 @@ return function(env)
   local root=actor.RootComponent
   return valid(root) and root:IsA(zone.primitive) and same(root:GetOwner(),actor) and root:GetCollisionObjectType()==6
  end
- local function warning_actor(zone,world,pawn)
+ local function boundary_actor(zone,world,pawn)
   if not zone.audience then return pawn end
   if pawn:IsA(zone.character) then
    local parent=pawn:GetAttachParentActor()
-   if is_vehicle(zone,world,parent) then
-    if zone.audience=='vehicle' then return parent end
-   elseif zone.audience=='foot' then return pawn end
-  elseif zone.audience=='vehicle' and is_vehicle(zone,world,pawn) then return pawn end
+   if is_vehicle(zone,world,parent) then return parent,'vehicle' end
+   return pawn,'foot'
+  end
+  if is_vehicle(zone,world,pawn) then return pawn,'vehicle' end
  end
  local function detach(row)
   if row and row.label and valid(row.label)then row.label:RemoveFromParent()end
@@ -203,6 +203,8 @@ return function(env)
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
+   row.player_grace=nil
+   if ps.r_bDead==true then row.character,row.entered=nil,nil end
    detach(row);return true
   end
   if not same(row.pawn,pawn)then
@@ -211,13 +213,22 @@ return function(env)
   end
   local warning
   if zone and valid(zone.cue) and same(zone.cue:GetWorld(),row.world)then
-   local sampled=warning_actor(zone,row.world,pawn)
+   -- Like Tribes 2, warn only after leaving: a life that starts outside (a spawn bunker beyond the
+   -- source mission area) stays quiet until the player has been inside once, on foot or mounted.
+   if valid(zone.character) and pawn:IsA(zone.character) and not same(row.character,pawn) then
+    if row.character then row.notice,row.grace=nil,nil end
+    row.character,row.entered=pawn,nil
+   end
+   local actor,audience=boundary_actor(zone,row.world,pawn)
+   local at=actor and point(actor)
+   local inside=at and contains(zone,at)
+   if inside then row.entered=true end
+   local sampled=actor
+   if zone.audience and zone.audience~=audience then sampled=nil end
    if not same(row.warning_actor,sampled) then
     row.warning_actor,row.last,row.hold=sampled,nil,nil
    end
    if sampled then
-    local at=point(sampled)
-    local inside=contains(zone,at)
     if row.last and row.inside and (not inside or crossed_notch(zone,row.last,at))then
      if inside then row.hold=now()+3 end
      assert(valid(zone.audio) and same(zone.audio:GetOwner(),zone.cue),'boundary_warning_cue_changed')
@@ -225,16 +236,22 @@ return function(env)
      report('MISSION_BOUNDARY_WARNING|crossed=true')
     end
     row.last,row.inside=at,inside
-    if not inside or row.hold and now()<row.hold then warning=out_of_bounds end
+    if row.entered and (not inside or row.hold and now()<row.hold) then warning=out_of_bounds end
    end
   end
   if row.grace then warning=flag_grace end
+  local player_grace=row.player_grace
+  if player_grace then
+   local seconds=math.ceil(player_grace.expires-now())
+   if seconds>0 and same(player_grace.pawn,pawn) then warning=player_grace_format:format(seconds)
+   else row.player_grace=nil end
+  end
   local notice=row.notice
   if notice and now()<notice.expires then warning=notice.text else row.notice=nil end
   if warning then show(row,warning) else detach(row)end
   return true
  end
- local function hook_flag_notices(world)
+ local function hook_notices(world,zone)
   local found=false
   for _,marker in ipairs(FindAllOf('TargetPoint') or {})do
    if valid(marker) and same(marker:GetWorld(),world)
@@ -242,21 +259,37 @@ return function(env)
     found=true;break
    end
   end
-  if not found then return false end
+  if not found and not zone then return false end
   if not hook_attempted then
    hook_attempted=true
    local installed,why=pcall(function()
     local path='/Script/Engine.PlayerController:ClientMessage'
     signature(path,{{'S','StrProperty',0},{'Type','NameProperty',16},{'MsgLifeTime','FloatProperty',24}})
-    local pre,post=RegisterHook(path,function()end,function(context,_,kind)
+    local pre,post=RegisterHook(path,function()end,function(context,message,kind)
      local row=state
-     if not row or not row.flag_notices then return end
+     if not row then return end
      local ok,problem=pcall(function()
       scope()
       local pc=context:get()
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
+      if tag=='t3boundaryplayer' then
+       if not row.zone then return end
+       local text=message:get()
+       if type(text)~='string' then text=text:ToString() end
+       if text=='Back in the play area.' then
+        row.player_grace=nil
+       else
+        -- The host sends rounded seconds in its legacy ClientMessage text.
+        local seconds=tonumber(text:match('^OUT OF BOUNDS  ·  RETURN WITHIN (%d%d?) s$'))
+        if seconds and seconds>=1 and seconds<=60 and valid(pc.Pawn) and row.ps.r_bDead~=true then
+         row.player_grace={pawn=pc.Pawn,expires=now()+seconds}
+        end
+       end
+       return
+      end
+      if not row.flag_notices then return end
       local text=flag_messages[tag]
       if text then
        row.grace=nil
@@ -277,7 +310,7 @@ return function(env)
    end)
    if not installed then report('MISSION_FLAG_LIMIT_HUD_UNAVAILABLE|'..tostring(why):sub(1,260)) end
   end
-  return true
+  return found
  end
  local function schedule(row)
   local handle=ExecuteInGameThreadWithDelay(100,function()
@@ -299,10 +332,10 @@ return function(env)
   state={pc=pc,ps=ps,world=world}
   local ok,why=pcall(function()
    scope()
-   state.flag_notices=hook_flag_notices(world)
    local read,zone=pcall(read_zone,world)
    if read then state.zone=zone
    else report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(zone):sub(1,300))end
+   state.flag_notices=hook_notices(world,state.zone)
    if state.zone or state.flag_notices then schedule(state)end
    if state.zone then report('MISSION_BOUNDARY_WARNING_READY')end
   end)

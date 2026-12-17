@@ -8,6 +8,7 @@ import runpy
 from pathlib import Path
 import ssl
 import sys
+import time
 import traceback
 
 ROOT = Path(__file__).resolve().parent
@@ -87,6 +88,7 @@ def main():
         old_streams = sys.stdout, sys.stderr
         try:
             sys.stdout = sys.stderr = log
+            started = time.time()
             wine = check_proton()
             ca = args.launch_dir/'ca-bundle.pem'
             if not 0 < ca.stat().st_size <= 4*1024*1024 or hashlib.sha256(ca.read_bytes()).hexdigest() != args.ca_sha256:
@@ -97,6 +99,9 @@ def main():
             os.environ['TCL_LIBRARY'] = str(ROOT/'python/tcl/tcl8.6')
             os.environ['TK_LIBRARY'] = str(ROOT/'python/tcl/tk8.6')
             ownership = check_owned_jobs(args.launch_dir)
+            # Start times for this log (phoenix_retail_start.start_mark writes them with the Starter's own).
+            os.environ['PHOENIX_START_TIMES'] = (os.environ.get('PHOENIX_START_TIMES', '')
+                                                 + f';windows-python={started:.3f};job-check-done={time.time():.3f}')
             if args.ubuntu_join is not None:
                 from ubuntu_join_worker import serve
                 return serve(args.ubuntu_join, ROOT, Path(args.game_dir), Path(args.workspace), context)

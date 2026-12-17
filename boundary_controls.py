@@ -27,7 +27,7 @@ FIELDS = (
     ('mode', 'Boundary mode', MODES),
     ('warn_players', 'Warn players on crossing', ON_OFF),
     ('flag_rule', 'Flag outside', (('drop', 'Drop at the line'), ('return_after', 'Return home after a delay'),
-                                   ('none', 'Nothing'))),
+                                   ('throw_home', 'Throw toward home'), ('none', 'Nothing'))),
     ('flag_return_delay_s', 'Flag return delay (s)', tuple((n, str(n)) for n in (1, 3, 5, 10, 15, 30, 45, 60))),
     ('flag_pickup_outside', 'Flag pickup from outside', ON_OFF),
     ('grace_s', 'Grace time before damage (s)', tuple((n, str(n)) for n in (0, 2, 4, 5, 10, 15, 30))),
@@ -37,6 +37,10 @@ FIELDS = (
     ('vehicles', 'Vehicles outside', (('ignore', 'Ignore'), ('destroy', 'Destroy'))),
     ('apply_flight_ceiling', 'Apply flight ceiling', ON_OFF),
     ('apply_kill_floor', 'Apply kill floor', ON_OFF),
+    # Only on a map without radar sensors or generators (community_maps.BASE_POWER_CHOICES).
+    ('radar_without_sensors', 'Radar on a map without sensors',
+     (('online', 'Online'), ('offline', 'Offline'), ('hidden', 'No minimap'))),
+    ('power_without_generators', 'Power on a map without generators', (('powered', 'Powered'), ('unpowered', 'Unpowered'))),
 )
 NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 
@@ -58,6 +62,8 @@ def summary(settings):
         parts.append(f"flag home after {settings.get('flag_return_delay_s', '?')} s")
     elif rule == 'drop':
         parts.append('flag drops at the line')
+    elif rule == 'throw_home':
+        parts.append('flag thrown toward home')
     if settings.get('mode') == 'damage':
         parts.append(f"{settings.get('grace_s', 0):g} s grace")
     if settings.get('vehicles') == 'destroy':
@@ -114,6 +120,9 @@ def override_from_fields(values, default):
         return None
     merged = effective(default, override)
     validated_boundary(merged)  # The whole result must be valid, e.g. return_after needs a delay.
+    # The host validates saved overrides before merging them with a map.
+    if override.get('flag_rule') == 'return_after' and 'flag_return_delay_s' in merged:
+        override.setdefault('flag_return_delay_s', merged['flag_return_delay_s'])
     return validated_boundary(override)
 
 

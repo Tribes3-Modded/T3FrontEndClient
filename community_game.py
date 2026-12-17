@@ -14,20 +14,36 @@ from client_preparation import (MAX_PREPARED_IDENTITIES, empty_client_job, logge
 from community_transport import CommunityError
 from map_catalog import verified_catalog
 from runtime_health import runtime_failure
-from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase
+from startup_progress import PHASES, observed_phase, observed_failure, runtime_phase, archive_caption
 
 PUBLIC_CONNECT_SECONDS = 150
 JOIN_REQUEST = 'JOIN_REQUESTED'
 
 
+def _cancelled_job_receipt(error, argv, artifacts):
+    """Accept a failed stop-file read only after the supervisor emptied this Job."""
+    if not isinstance(error, PermissionError) or error.filename != str(artifacts / 'stop.json'):
+        return None
+    try:
+        receipt = json.loads((artifacts / 'owner/execution.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if (isinstance(receipt, dict) and receipt.get('status') == 'supervisor_error'
+            and receipt.get('argv') == argv and receipt.get('assigned_suspended') is True
+            and 'job_active_processes_after_cleanup' in receipt and empty_client_job(receipt)):
+        return receipt
+    return None
+
+
 class CommunityGame:
     def __init__(self, lobby, package, game_source, workspace, artifacts, *, catalog_loader=verified_catalog,
-                 map_sync=None, flag_marker_size=None, weapon_state=None):
+                 map_sync=None, flag_marker_percent=None, weapon_state=None, retail_session=None):
         self.lobby = lobby
         self.catalog_loader = catalog_loader
         self.map_sync = map_sync
-        self.flag_marker_size = flag_marker_size
+        self.flag_marker_percent = flag_marker_percent
         self.weapon_state = weapon_state
+        self.retail_session = retail_session
         self.package = Path(package).resolve(strict=True)
         self.game_source = Path(game_source).resolve(strict=True)
         self.workspace = Path(workspace).resolve()
@@ -50,6 +66,7 @@ class CommunityGame:
         self.failure_reason = None
         self.cancellation_written = False
         self.startup_phase = None
+        self.archive_caption = None
         self.startup_failure = None
         self.preparation_status = 'idle'
         self.preparation_error = None
@@ -127,6 +144,9 @@ class CommunityGame:
                   '--prepare-only','--game-dir',str(self.game_source),'--workspace',str(self.workspace)]
             if revision is not None:
                 argv += ['--map-revision', revision]
+            if getattr(self.retail_session, 'stable', None) is not None:
+                # The menu's game is running from the kept game folder; this match only adds its maps (#394).
+                argv.append('--menu-open')
             self.preparation_thread=threading.Thread(target=self._prepare,args=(argv,artifacts),name='client-preparation',daemon=False)
             self.preparation_thread.start()
             return True
@@ -144,6 +164,8 @@ class CommunityGame:
             if log.is_file() and log.stat().st_size>1048576: raise CommunityError('Preparation output exceeded its bound.')
             lines=log.read_text(errors='replace').splitlines() if log.is_file() else []
             descriptors=[line[len('CLIENT_PREPARED|'):]for line in lines if line.startswith('CLIENT_PREPARED|')]
+            for line in lines:
+                if line.startswith('CLIENT_MENU_FALLBACK|'):print(line[:600],flush=True)  # say why in the Starter's own log
             unused = logged_stage(lines)
             with self.lock:
                 if self.preparation_stop_requested:
@@ -166,18 +188,9 @@ class CommunityGame:
                     self.preparation_status='ready'
                     unused = None
         except Exception as exc:
-            if (failure_status == 'quarantined' and isinstance(exc, PermissionError)
-                    and exc.filename == str(artifacts/'stop.json') and self.preparation_stop_requested):
-                # The supervisor can raise when reading the stop file even after
-                # its exception handler has terminated and emptied the Job.
-                try:
-                    receipt = json.loads((artifacts/'owner/execution.json').read_text(encoding='utf-8'))
-                except (OSError, ValueError):
-                    receipt = {}
-                if (isinstance(receipt, dict) and receipt.get('status') == 'supervisor_error'
-                        and receipt.get('argv') == argv and receipt.get('assigned_suspended') is True
-                        and 'job_active_processes_after_cleanup' in receipt and empty_client_job(receipt)):
-                    failure_status = 'stopped'
+            if (failure_status == 'quarantined' and self.preparation_stop_requested
+                    and _cancelled_job_receipt(exc, argv, artifacts) is not None):
+                failure_status = 'stopped'
             with self.lock:
                 self.preparation_status = failure_status
                 self.preparation_error = None if failure_status == 'stopped' else str(exc)
@@ -339,28 +352,27 @@ class CommunityGame:
                     raise CommunityError('The ranked match changed while preparing the game.')
                 target = verified
                 self.match_id = target['matchId']
-            elif target_loader() != target:
-                raise CommunityError('The match changed while verifying your map. Please try again.')
+            else:
+                # Only the match itself must be unchanged. A direct host's endpoint is this client's local UDP
+                # proxy for the current admission grant, which a long map preparation can outlive; join through
+                # the fresh one (Quagmire and Arx on GameServer01, Dec 3).
+                verified = target_loader()
+                if ({key: value for key, value in verified.items() if key != 'endpoint'}
+                        != {key: value for key, value in target.items() if key != 'endpoint'}):
+                    raise CommunityError('The match changed while verifying your map. Please try again.')
+                target = verified
             endpoint = target['endpoint']
             ident = uuid.uuid4().hex
             argv = [str(self.package / 'python/python.exe'), '-B', '-u', str(self.package / 'client.py'),
                     '--endpoint', endpoint, '--game-dir', str(self.game_source), '--workspace', str(self.workspace)]
+            server_label = (getattr(self.lobby, 'match_server_label', None)
+                            or getattr(self.lobby, 'announced_server_label', None))
+            if isinstance(server_label, str) and server_label:
+                argv.append('--match-server-label=' + server_label)
             weather_off = target.get('weather') is False
             if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off:
                 argv += ['--expected-map', target['map'], '--expected-content-hash', target['contentHash']]
-            if watch_id is None and self.weapon_state is not None:
-                from player_profile import (WEAPON_LOADOUT_FILE, has_weapon_skin, load_weapon_loadout,
-                                            weapon_library_directories)
-                weapon_loadout = load_weapon_loadout(self.weapon_state / WEAPON_LOADOUT_FILE)
-                if weapon_loadout:
-                    skin = weapon_loadout.pop('skin', None)
-                    if skin:
-                        directories = weapon_library_directories(self.weapon_state, self.package/'weapon-library')
-                        library = next((path for path in directories if has_weapon_skin(path, skin)), None)
-                        if library is not None:
-                            weapon_loadout['skin'] = skin
-                            argv += ['--weapon-library', str(library)]
-                    argv += ['--weapon-loadout', json.dumps(weapon_loadout, separators=(',', ':'))]
+            self._weapon_options(argv, target, watch_id)
             if watch_id is None and target.get('projectileSettings') is True:
                 from player_profile import load_projectile_settings
                 proposed = load_projectile_settings()
@@ -373,10 +385,14 @@ class CommunityGame:
                     argv += ['--projectile-inheritance', json.dumps(settings, separators=(',',':'))]
             if target.get('flagIndicators') is True:
                 argv.append('--show-flag-indicators')
-                if self.flag_marker_size is not None:
-                    argv += ['--flag-marker-size', str(self.flag_marker_size)]
+                if self.flag_marker_percent is not None:
+                    argv += ['--flag-marker-percent', str(self.flag_marker_percent)]
             if weather_off:
                 argv.append('--no-weather')
+            if target.get('minimapVisibility'):
+                argv += ['--minimap-visibility', target['minimapVisibility']]
+            if 'boundaryWall' in target:
+                argv += ['--boundary-wall', 'block' if target['boundaryWall'] else 'ignore']
             if (target.get('boundary') or {}).get('warn_players') is False:
                 argv.append('--no-boundary-warning')
             if public_name is not None:
@@ -413,6 +429,76 @@ class CommunityGame:
             if prepared is not None:
                 self._retire_payload(Path(prepared['path']).parent)
 
+    def _weapon_options(self, argv, target, watch_id):
+        from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, available_weapon_skins,
+                                    has_weapon_skin, load_weapon_loadout, shared_light_finish,
+                                    weapon_library_directories, weapon_skin_choices, with_weapon_skins)
+        match_id = target.get('matchId')
+        shared = (getattr(self.lobby, 'weapon_finishes_supported', False) is True
+                  and isinstance(match_id, str) and re.fullmatch('[0-9a-f]{32}', match_id) is not None)
+        state = self.weapon_state
+        loadout = load_weapon_loadout(state / WEAPON_LOADOUT_FILE) if state is not None and watch_id is None else {}
+        if not loadout and not shared:
+            return
+        directories = weapon_library_directories(state, self.package/'weapon-library')
+        skins = weapon_skin_choices(loadout)
+        champion_skins = {item: skin for item, skin in skins.items() if skin in CHAMPION_WEAPON_SKINS}
+        enabled = {}
+        if champion_skins:
+            library = next((path for path in directories if has_weapon_skin(path, next(iter(champion_skins.values())))), None)
+            if library is not None:
+                enabled.update(champion_skins)
+                argv += ['--champion-weapon-library', str(library)]
+        skin = shared_light_finish(loadout)
+        if shared:
+            candidates = [(path, available_weapon_skins(path/'skins')) for path in directories]
+            candidates = sorted(((path, paints) for path, paints in candidates if paints),
+                                key=lambda entry: (skin in entry[1], len(entry[1])), reverse=True)[:4]
+            if candidates and skin in candidates[0][1]:
+                enabled['1'] = skin
+            for library, _ in candidates:
+                argv += ['--weapon-library', str(library)]
+        elif skin:
+            library = next((path for path in directories if has_weapon_skin(path, skin)), None)
+            if library is not None:
+                enabled['1'] = skin
+                argv += ['--weapon-library', str(library)]
+        loadout = with_weapon_skins(loadout, enabled)
+        if loadout:
+            argv += ['--weapon-loadout', json.dumps(loadout, separators=(',', ':'))]
+        if shared:
+            argv += ['--weapon-finish-match', match_id]
+
+    def _poll_weapon_finishes(self, stop, artifacts, match_id, watch_id, finish):
+        from player_profile import WEAPON_SKINS, weapon_finish_snapshot
+
+        snapshot = artifacts/'weapon-finishes.txt'
+        status = snapshot.with_suffix('.status')
+        temporary = snapshot.with_suffix('.tmp')
+        registered = watch_id is not None
+        expected = b'verified:' + finish.encode('ascii') if finish in WEAPON_SKINS.values() else None
+        while not stop.is_set():
+            try:
+                if status.is_file():
+                    with status.open('rb') as stream:
+                        signal = stream.read(128)
+                    equipped = signal == expected
+                    mounted = equipped or signal == b'verified'
+                    if mounted or not registered:
+                        response = self.lobby.weapon_finishes(match_id, watch_id=watch_id,
+                                                             update=not registered, finish=finish if equipped else None)
+                        if not mounted or stop.is_set():
+                            return
+                        payload = weapon_finish_snapshot(response, match_id, int(time.time()))
+                        temporary.write_bytes(payload)
+                        os.replace(temporary, snapshot)
+                        registered = True
+                    else:
+                        return
+            except (CommunityError, OSError, ValueError):
+                pass  # An expired snapshot falls back to stock without interrupting the match.
+            stop.wait(1)
+
     def _map_revision(self, target):
         args = (target['map'], target['contentHash'])
         if 'manifestHash' in target:
@@ -427,6 +513,7 @@ class CommunityGame:
             lines = log.read_text(errors='replace').splitlines()
             phase = observed_phase(lines)
             if phase is not None: self.startup_phase = phase
+            self.archive_caption = archive_caption(lines) if phase == 'verifying_game' else None
             failure = observed_failure(lines)
             if failure is not None: self.startup_failure = failure
             for line in lines:
@@ -437,11 +524,50 @@ class CommunityGame:
 
     def _run(self, argv, artifacts):
         retire = None
+        stop_finishes = threading.Event()
         try:
             owner = artifacts / 'owner'
             env = dict(os.environ, T3_CLIENT_DESKTOP_EXECUTION=str(owner/'execution.json'))
-            result = self.owner.run_owned_job(argv, self.package, env, owner,
-                                              budget=None, cancellation_path=artifacts / 'stop.json')
+            if '--weapon-finish-match' in argv:
+                match_id = argv[argv.index('--weapon-finish-match') + 1]
+                from player_profile import shared_light_finish
+
+                finish = (shared_light_finish(json.loads(argv[argv.index('--weapon-loadout') + 1]))
+                          if '--weapon-loadout' in argv else None)
+                threading.Thread(target=self._poll_weapon_finishes,
+                                 args=(stop_finishes, artifacts, match_id, self.watch_id, finish),
+                                 name='match-weapon-finishes', daemon=True).start()
+            if self.retail_session is not None:
+                if '--prepared' not in argv:
+                    raise CommunityError('Retail home requires the verified preparation contract.')
+                retire = Path(argv[argv.index('--prepared') + 1]).parent
+                self.run = staged_session(self.workspace, retire, package=self.package)
+                try:
+                    outcome = self.retail_session.join(argv[4:], artifacts)
+                    with self.lock:
+                        self.status = ('failed' if self.failure_reason else
+                                       'finished' if self.scoreboard_return else outcome)
+                except (CommunityError, OSError, ValueError, RuntimeError) as error:
+                    with self.lock:
+                        self.status, self.error = 'failed', str(error)
+                try:
+                    self._release_watch()
+                except (CommunityError, OSError, ValueError) as error:
+                    with self.lock:
+                        self.error = 'Spectator admission release will be retried: ' + str(error)
+                return
+            recovered_cancellation = False
+            try:
+                result = self.owner.run_owned_job(argv, self.package, env, owner,
+                                                  budget=None, cancellation_path=artifacts / 'stop.json')
+            except PermissionError as exc:
+                with self.lock:
+                    if not self.cancellation_written:
+                        raise
+                result = _cancelled_job_receipt(exc, argv, artifacts)
+                if result is None:
+                    raise
+                recovered_cancellation = True
             empty = empty_client_job(result)
             if empty:
                 if '--prepared' in argv:
@@ -457,7 +583,8 @@ class CommunityGame:
                     self.status, self.error = 'failed', self.failure_reason
                 elif self.scoreboard_return:
                     self.status = 'finished'
-                elif self.stop_requested and result['status'] == 'cancelled_by_owner_request':
+                elif self.stop_requested and (recovered_cancellation
+                                              or result['status'] == 'cancelled_by_owner_request'):
                     self.status = 'stopped'
                 else:
                     run = self._session(artifacts)
@@ -472,6 +599,7 @@ class CommunityGame:
             with self.lock:
                 self.status, self.error = 'quarantined', 'Client ownership or cleanup failed: ' + repr(exc)
         finally:
+            stop_finishes.set()
             self._retire_payload(retire)
         # A native Job with unknown cleanup keeps its watcher grant and ownership.
         try:
@@ -507,7 +635,7 @@ class CommunityGame:
                         self.failure_reason = self.error = 'Disconnected from the match. Use Join game to reconnect.'
                         self.status = 'stopping'
                     elif self.role == 'public' and self._public_connection_expired(lines, phase):
-                        self.failure_reason = self.error = 'Public CTF could not finish connecting. Use Join Public CTF to try again.'
+                        self.failure_reason = self.error = 'Could not connect to the public lobby. Select Play Now to try again.'
                         self.status = 'stopping'
                     elif self.status == 'starting' and phase == 'playing':
                         self.status = 'playing'
@@ -518,6 +646,8 @@ class CommunityGame:
                 self._request_cancel()
             preparation=self.preparation_snapshot()
             progress=PHASES.get(self.startup_phase) if self.status=='starting' else None
+            if self.status == 'starting' and self.startup_phase == 'verifying_game':
+                progress = self.archive_caption or progress
             if self.status == 'finished' and self.scoreboard_return:
                 progress = 'Match ended. Back in the lobby.'
             if self.status=='starting' and self.startup_phase=='preparing_client' and preparation['status']=='preparing':
@@ -547,7 +677,10 @@ class CommunityGame:
                 if log.is_file():
                     if log.stat().st_size>1048576:raise CommunityError('Preparation output exceeded its bound.')
                     lines=log.read_text(errors='replace').splitlines()
-                    progress=PHASES.get(observed_phase(lines))
+                    phase = observed_phase(lines)
+                    progress = PHASES.get(phase)
+                    if phase == 'verifying_game':
+                        progress = archive_caption(lines) or progress
                     for line in reversed(lines):
                         match=re.fullmatch(r'CLIENT_PREPARATION_PROGRESS\|([0-9]{1,5})/([0-9]{1,5})',line)
                         if match:

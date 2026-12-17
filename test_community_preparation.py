@@ -56,6 +56,19 @@ class CommunityPreparationTest(unittest.TestCase):
   self.assertEqual(len(self.calls),2)
   self.assertFalse((self.game.workspace/'client-000000000001/game').exists())
   self.assertTrue((self.game.workspace/'client-000000000001/prepared.json').is_file())
+ def test_a_preparation_started_from_the_open_menu_only_adds_maps_to_its_game(self):
+  self.game.owner.run_owned_job=self.ready_owner
+  self.assertTrue(self.game.prepare());self.assertTrue(self.entered.wait(2))
+  self.assertNotIn('--menu-open',self.calls[0])
+  self.gate.set();self.game.preparation_thread.join(3)
+  class Menu:stable=None  # a menu that runs a folder of its own, as before #394
+  self.game.preparation_status=None;self.game.retail_session=Menu()
+  self.assertTrue(self.game.prepare());self.game.preparation_thread.join(3)
+  self.assertNotIn('--menu-open',self.calls[1])
+  Menu.stable=object()  # the menu runs the kept game
+  self.game.preparation_status=None
+  self.assertTrue(self.game.prepare());self.game.preparation_thread.join(3)
+  self.assertEqual(self.calls[2][-1],'--menu-open')
  def test_close_cancels_owned_preparation_and_never_launches_game(self):
   self.game.owner.run_owned_job=self.ready_owner;self.game.prepare();self.assertTrue(self.entered.wait(2))
   self.game.stop();self.gate.set();self.game.preparation_thread.join(3)

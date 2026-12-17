@@ -1,0 +1,8 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.3",
+  "DisableEnginePluginsByDefault": true,
+  "Modules": [
+    { "Name": "PhoenixWidgetTools", "Type": "Editor", "LoadingPhase": "Default" }
+  ]
+}

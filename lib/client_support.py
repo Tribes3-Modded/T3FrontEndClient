@@ -3,8 +3,8 @@ from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parent.parent
 REL=Path('Topaz/Binaries/Win64')
 def digest(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+    from verified_file_cache import original_game_digest
+    return original_game_digest(path)
 
 def engine_command_line(arguments):
     """Match UE 5.3's BuildFromArgV format after Windows parses the transport."""
@@ -21,9 +21,16 @@ def engine_command_line(arguments):
 
 
 def save(path, value):
+    """Flush and fsync before the rename: a crash must never publish an empty or zero-filled record (#427)."""
     temp = path.with_suffix('.tmp-' + uuid.uuid4().hex)
-    temp.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
-    os.replace(temp, path)
+    try:
+        with temp.open('xb') as stream:
+            stream.write((json.dumps(value, indent=2) + '\n').encode('utf-8'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 def relative(value):
     p = PurePosixPath(value.replace('\\', '/'))
@@ -80,9 +87,12 @@ def verify_game(source, workspace, force=False):
     old = {}
     if cache.is_file() and not force:
         try:
-            old = json.loads(cache.read_text())
-        except (OSError, ValueError):
-            pass
+            cached = json.loads(cache.read_text(encoding='utf-8'))
+            if not isinstance(cached, dict) or type(cached.get('verified_at')) not in (int, float):
+                raise ValueError('Invalid source verification cache')
+            old = cached
+        except (OSError, ValueError, RecursionError):
+            print(f'Cannot read {cache.name}. Rebuilding it from verified files.', flush=True)
     reused = (old.get('source') == str(source) and old.get('manifest') == key
               and old.get('identities') == identities and 0 <= time.time() - old.get('verified_at', 0) < 86400)
     if not reused:
@@ -101,5 +111,7 @@ def verify_game(source, workspace, force=False):
     return manifest, identities, 'retained hashes with 24-hour file-identity/size/time guards' if reused else 'fresh SHA256'
 
 def running_image(name):
-    result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + name, '/FO', 'CSV', '/NH'], capture_output=True, text=True, check=True)
+    # The Starter runs without a console, so a console program would open a blank window of its own.
+    result = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + name, '/FO', 'CSV', '/NH'], capture_output=True, text=True,
+                            check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     return any(row and row[0].lower() == name.lower() for row in csv.reader(io.StringIO(result.stdout)))

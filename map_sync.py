@@ -1,14 +1,20 @@
 """Fetch and stage immutable cooked-map revisions without changing the client ZIP's files."""
 import gzip
-from contextlib import closing, contextmanager
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
+from functools import partial
 import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import ssl
+import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -16,17 +22,32 @@ import zlib
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from bulk_asset_cache import DISK_RESERVE_BYTES
+from client_preparation import _try_lock
 from community_transport import CommunityError, PinnedHTTPSConnection
 from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE, MANIFEST_ROUTE, MAX_MANIFEST, SHA, VERSION,
-                               MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, OBJECTIVES_HEADER,
+                               MAP_ARCHIVE_ASSETS, MAP_ARCHIVE_NAME, MAP_FILE_CHANGED, MAP_FILE_CHANGED_MESSAGE,
+                               OBJECTIVES_HEADER,
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED, SESSION_VERSION,
+                               COOKED_PATH, MAP_STORE_CATALOG, STORE_MAP_VERSION, map_store_catalog,
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
                                minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
-from community_maps import BY_ID, declared_definitions, valid_id
+from community_maps import BY_ID, MAX_MAPS, declared_definitions, valid_id
+from store_address import fallback_open
 from verified_file_cache import MAX_MERGED_HOST_FILES, digest
+try:
+    import store_transfer
+except ImportError:  # A Starter self-update can't deliver new files to older Starters: keep plain downloads.
+    store_transfer = None
 
 
 NOT_MODIFIED = object()
+HOST_DOWNLOAD_WAIT = 'Waiting for a map download slot…'
+MAP_CACHE_LIMIT = 16 * 1024**3
+MAP_CACHE_FREE_TARGET = 2 * DISK_RESERVE_BYTES
+DOWNLOAD_WORKERS = 6  # map files fetched at once from the store or the host (T3BackEndServer#277)
+INCOMPLETE_DOWNLOAD_GRACE_NS = 24 * 60 * 60 * 10**9
+CACHE_CLEANUP_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error)
+CLEANUP_FAILURES = CACHE_CLEANUP_ERRORS + (CommunityError,)
 
 
 def bounded_read(stream):
@@ -42,6 +63,38 @@ def cache_path(workspace, name, *, session=False):
     if path.resolve() != path or path.is_symlink() or root.is_symlink() or root.is_junction():
         raise ValueError('Map download cache must be a private workspace directory.')
     return path
+
+
+def cached_asset_identity(info):
+    # Require the same file that the store download installed, even if the
+    # player later places another file at that hash-addressed destination.
+    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
+
+
+def session_manifest_assets(root):
+    revisions = {}
+    for path in root.glob('*.json'):
+        if not valid_sha(path.stem):
+            continue
+        if path.resolve() != path or not path.is_file():
+            raise ValueError('Unsafe map cache manifest.')
+        with path.open('rb') as stream:
+            raw = bounded_read(stream)
+        if sha256_bytes(raw) != path.stem:
+            raise ValueError('A cached map manifest changed.')
+        doc = json.loads(raw)
+        map_id, = doc['maps']
+        if doc['format'] != SESSION_VERSION or not valid_id(map_id):
+            raise ValueError('Invalid session map manifest.')
+        assets = {row['sha256'] for row in doc['files'] + doc['objectives']}
+        if 'minimap' in doc:
+            image = minimap_payload(map_id, doc['minimap'])['image']
+            if image is not None:
+                assets.add(image['sha256'])
+        if not all(valid_sha(sha) for sha in assets):
+            raise ValueError('Invalid cached map asset.')
+        revisions[path.stem] = map_id, assets
+    return revisions
 
 
 def overlay(package, remote):
@@ -72,7 +125,9 @@ def overlay(package, remote):
         custom = remote['map_definitions']
         effective.update(community_maps=remote['community_maps'], map_definitions=custom)
         selected = declared_definitions(effective)
-        effective['map_runtime'] = {name: package['map_runtime'].get(name, []) for name in selected}
+        # A legacy ID with an explicit portable definition must not inherit the old bundle's Lua.
+        effective['map_runtime'] = {name: [] if name in custom and name in BY_ID
+                                    else package['map_runtime'].get(name, []) for name in selected}
         if version == SESSION_VERSION:
             runtime = remote['runtime']
             local = {row['path'] for row in effective['files'] if row['path'].startswith('lua/')}
@@ -81,7 +136,7 @@ def overlay(package, remote):
                     or len(set(runtime)) != len(runtime)):
                 raise ValueError('This map requires a newer Starter runtime.')
             effective['map_runtime'] = {next(iter(selected)):runtime}
-        elif any(name not in package['map_runtime'] and name in BY_ID for name in selected):
+        elif any(name not in package['map_runtime'] and name in BY_ID and name not in custom for name in selected):
             raise ValueError('Server maps require a newer Starter or matching base game.')
     catalog = map_catalog(effective)
     if catalog != remote['maps']:
@@ -156,8 +211,25 @@ HOST_BUSY_RETRIES = 30
 # host until the next server connection.
 STORE_MISSES = 3
 STORE_BUSY_RETRIES = 4  # 429/503 from the store are waited out, not counted as misses
-STORE_TIMEOUT = 15
+# A slow store is not a down store (T3FrontEndClient#244): a timeout or dropped connection is
+# retried and the file resumes where it stopped. Only this many tries in a row that receive
+# nothing count as a miss; any progress starts the count again.
+STORE_STALL_RETRIES = 6
+STORE_TIMEOUT = 30
+# The content store holds most files but not always every one a server lists. A 404 for one file
+# fetches just that file from the host; once a file has come from the store this connection, 404s
+# never turn the store off (Discord, Dec 10: 138 missing textures sent 1.6 GB to the host).
+STORE_ABSENT = 404
+# A host download that cannot connect, stalls or is cut off is retried; only this many failures in a
+# row for one file end the map update, with a message that says the server could not be reached.
+HOST_STALL_RETRIES = 6
+# Players see only the Starter's name; the interpreter path goes to the log for support.
+HOST_UNREACHABLE = ('The game server did not answer a map download ({}). If a security app is blocking '
+                    'Phoenix Rising Starter, allow it, then join again.')
 STORE_AGENT = 'T3-Community-Starter/map-store'
+# Large files are asked for as a compressed copy first (files/<sha256>.gz, T3BackEndServer#279). Older
+# releases have none, so after this many misses with no hit the Starter stops asking until it reconnects.
+COMPRESSED_GIVE_UP = 8
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -167,8 +239,27 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def store_interrupted(error):
+    """True when a store request was slow or cut off (retry it), not refused or missing (a miss)."""
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, BaseException) and store_interrupted(error.reason)
+    return isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
+                              http.client.IncompleteRead, http.client.RemoteDisconnected))
+
+
+def host_interrupted(error):
+    """True when a host file request could not connect or was slow or cut off (retry it)."""
+    if isinstance(error, ssl.SSLError):
+        return isinstance(error, ssl.SSLEOFError) or 'timed out' in str(error)
+    return isinstance(error, (TimeoutError, ConnectionError, EOFError, http.client.IncompleteRead,
+                              http.client.RemoteDisconnected))
+
+
 def store_opener():
-    return urllib.request.build_opener(_NoRedirect).open
+    from community_transport import starter_https_handler
+    return urllib.request.build_opener(_NoRedirect, starter_https_handler()).open
 
 
 def retry_after(value):
@@ -202,10 +293,15 @@ class MapSync:
         self.prefetch_lock = threading.Lock()
         self.prefetch_target = None
         self.prefetch_thread = None
+        self.cleanup_requested = threading.Event()
         self.store = None
         self.store_misses = 0
+        self.store_hit = False
+        self.compressed = [0, 0]  # hits, misses
         self.store_lock = threading.Lock()
-        self.store_open = store_opener()
+        self.store_open = fallback_open(store_opener())  # custom domain first, then r2.dev (#277)
+        self.pack_store = None
+        self.pack_opener = None
 
     def start(self, version, *, session_version=None, content_store=None):
         self.available = type(version) is int and version in (VERSION, CATALOG_VERSION)
@@ -214,6 +310,176 @@ class MapSync:
         with self.store_lock:
             self.store = content_store_address(content_store) if self.available else None
             self.store_misses = 0
+            self.store_hit = False
+            self.compressed = [0, 0]
+            # Map misses never disable store-first audio or the optional host mirror.
+            self.pack_store = self.store
+        if self.session_enabled:
+            self.cleanup_requested.set()
+
+    @contextmanager
+    def _store_ledger(self, *, create=False):
+        path = self.session_path('store-downloads.sqlite3')
+        if not create and not path.is_file():
+            yield None
+            return
+        with closing(sqlite3.connect(path)) as db, db:
+            if create:
+                db.execute('CREATE TABLE IF NOT EXISTS assets (sha TEXT PRIMARY KEY, identity TEXT NOT NULL)')
+                db.execute('''CREATE TABLE IF NOT EXISTS revisions (
+                    revision TEXT PRIMARY KEY, map_id TEXT NOT NULL, manifest_hash TEXT NOT NULL,
+                    accessed INTEGER NOT NULL, retired INTEGER NOT NULL DEFAULT 0)''')
+            yield db
+
+    @contextmanager
+    def _workspace_cache_lock(self, *, blocking=True):
+        try:
+            path = self.session_path('store-downloads.lock')
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as exc:
+            raise CommunityError('Could not open the map cache workspace.') from exc
+        while True:
+            self._check_cancelled()
+            try:
+                handle = _try_lock(path)
+            except OSError as exc:
+                raise CommunityError('Could not lock the map cache workspace.') from exc
+            if handle is not None:
+                with handle:
+                    yield True
+                return
+            if not blocking:
+                yield False
+                return
+            self.cancelled.wait(0.1)
+
+    def _record_store_asset(self, output, sha):
+        try:
+            with self._store_ledger(create=True) as db:
+                db.execute('INSERT OR REPLACE INTO assets VALUES (?, ?)',
+                           (sha, cached_asset_identity(output.stat())))
+            self.cleanup_requested.set()
+        except CACHE_CLEANUP_ERRORS:
+            # A successful verified download works even if ownership tracking fails.
+            pass
+
+    def _touch_store_revision(self, revision, map_id, manifest_hash, assets):
+        if not assets:
+            return
+        try:
+            with self._store_ledger() as db:
+                if db is None:
+                    return
+                known = dict(db.execute('SELECT sha, identity FROM assets'))
+                if all(known.get(sha) == cached_asset_identity(self.session_path(sha + '.asset').stat())
+                       for sha in assets):
+                    db.execute('INSERT OR REPLACE INTO revisions VALUES (?, ?, ?, ?, 0)',
+                               (revision, map_id, manifest_hash, time.time_ns()))
+        except CACHE_CLEANUP_ERRORS:
+            pass
+
+    def cleanup_cached_maps(self):
+        """Retire verified store assets while the Starter and native slots are idle."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.cleanup_requested.clear()
+            if not self.session_path('store-downloads.sqlite3').is_file():
+                return
+            with self._workspace_cache_lock(blocking=False) as acquired, ExitStack() as leases:
+                if not acquired:
+                    return
+                for slot in self.workspace.glob('game-install-*'):
+                    lock = slot / 'game.lock'
+                    if lock.resolve() != lock or not lock.is_file():
+                        # A slot without a recognizable lock may still be in preparation.
+                        return
+                    handle = _try_lock(lock)
+                    if handle is None:
+                        return
+                    leases.enter_context(handle)
+                self._prune_store_cache()
+        except CLEANUP_FAILURES:
+            # Broken provenance or an unreadable manifest cannot authorize deletion.
+            pass
+        finally:
+            self.lock.release()
+
+    def _prune_store_cache(self):
+        with self._store_ledger() as db:
+            known = {}
+            for sha, identity in db.execute('SELECT sha, identity FROM assets'):
+                if not valid_sha(sha):
+                    continue
+                path = self.session_path(sha + '.asset')
+                try:
+                    info = path.stat()
+                except FileNotFoundError:
+                    info = None
+                if info is not None and identity == cached_asset_identity(info):
+                    known[sha] = (path, info)
+                else:
+                    db.execute('DELETE FROM assets WHERE sha = ?', (sha,))
+            if not known:
+                return
+            manifests = session_manifest_assets(self.session_path('store-downloads.sqlite3').parent)
+            retired = {revision for revision, in db.execute('SELECT revision FROM revisions WHERE retired = 1')}
+            history = [record for record in db.execute(
+                'SELECT revision, map_id, manifest_hash, accessed FROM revisions WHERE retired = 0 ORDER BY accessed')
+                if record[0] in manifests and manifests[record[0]][0] == record[1]]
+            kept = manifests.keys() - retired
+            last_access = {revision: used for revision, _, _, used in history}
+            def recency(revision):
+                accessed = last_access.get(revision, 0)
+                written = self.session_path(revision + '.json').stat().st_mtime_ns
+                # The filesystem can round two writes to the same timestamp.
+                return max(written, accessed), accessed
+
+            latest = max(kept, default=None, key=recency)
+            references = Counter(sha for key in kept for sha in manifests[key][1])
+            size = sum(info.st_size for _, info in known.values())
+
+            changed = False
+
+            def remove(candidates):
+                nonlocal size, changed
+                all_removed = True
+                for sha in candidates & known.keys():
+                    self._check_cancelled()
+                    path, info = known[sha]
+                    try:
+                        # If it was replaced after this scan, discard only the ledger record.
+                        if cached_asset_identity(path.stat()) == cached_asset_identity(info):
+                            path.unlink()
+                            changed = True
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        all_removed = False
+                        continue
+                    size -= info.st_size
+                    del known[sha]
+                    db.execute('DELETE FROM assets WHERE sha = ?', (sha,))
+                return all_removed
+
+            cutoff = time.time_ns() - INCOMPLETE_DOWNLOAD_GRACE_NS
+            remove({sha for sha, (_, info) in known.items()
+                    if not references[sha] and info.st_mtime_ns < cutoff})
+            # Least recently used first, and only under pressure. A version is never retired because the connected
+            # server lists another one: a map's test and stable versions are both live, so each stays cached until
+            # the cache passes its cap or the disk runs low (T3BackEndServer two live versions, Dec 9).
+            evictable = [revision for revision, _, _, _ in history if revision != latest]
+            for revision in evictable:
+                self._check_cancelled()
+                if size <= MAP_CACHE_LIMIT and shutil.disk_usage(self.workspace).free >= MAP_CACHE_FREE_TARGET:
+                    break
+                assets = manifests[revision][1]
+                if remove({sha for sha in assets if references[sha] == 1}):
+                    references.subtract(assets)
+                    # Preserve small verified manifests and receipts for re-download.
+                    db.execute('UPDATE revisions SET retired = 1 WHERE revision = ?', (revision,))
+            if changed:
+                self.local_version += 1
 
     def _store_download(self, row, output, check):
         """Fetch one file from the content store; False (and the host is used) on any miss."""
@@ -221,37 +487,88 @@ class MapSync:
             store = self.store
         if store is None:
             return False
+        if self._wants_compressed(row) and self._store_download_compressed(store, row, output, check):
+            with self.store_lock:
+                self.store_misses, self.store_hit = 0, True
+            return True
         base, prefix = store
         url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}'
+        sha, length = row['sha256'], row['bytes']
+        partial = output.with_name(output.name + '.' + uuid.uuid4().hex + '.part')
         try:
-            request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
-            for attempt in range(STORE_BUSY_RETRIES + 1):
-                try:
-                    response = self.store_open(request, timeout=STORE_TIMEOUT)
-                    break
-                except urllib.error.HTTPError as error:
-                    # A busy store (r2.dev rate-limits) is not a miss: wait and try again.
-                    if error.code not in BUSY_STATUSES or attempt == STORE_BUSY_RETRIES:
-                        raise
-                    delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
-                    self.cancelled.wait(delay if delay is not None else attempt + 1)
+            checksum, received, busy, stalls = hashlib.sha256(), 0, 0, 0
+            with partial.open('xb') as stream:
+                while True:
                     check()
-            with response:
-                if response.status != 200 or (response.length is not None and response.length != row['bytes']):
-                    raise ValueError('The content store returned an unexpected file.')
-                # The same size and SHA-256 check as a host download: the store cannot change the file.
-                self._write_asset(response, output, row['sha256'], row['bytes'], check=check)
+                    headers = {'User-Agent': STORE_AGENT}
+                    if received:
+                        headers['Range'] = f'bytes={received}-'
+                    before = received
+                    try:
+                        with self.store_open(urllib.request.Request(url, headers=headers),
+                                             timeout=STORE_TIMEOUT) as response:
+                            if received and response.status == 206:
+                                found = getattr(response, 'headers', None)
+                                found = found.get('Content-Range') if found is not None else None
+                                if found != f'bytes {received}-{length - 1}/{length}':
+                                    raise ValueError('The content store resumed the wrong part of a file.')
+                            elif response.status == 200:
+                                if response.length is not None and response.length != length:
+                                    raise ValueError('The content store returned an unexpected file.')
+                                if received:  # the store sent the whole file again: start over
+                                    stream.seek(0)
+                                    stream.truncate()
+                                    checksum, received, before = hashlib.sha256(), 0, 0
+                            else:
+                                raise ValueError('The content store returned an unexpected file.')
+                            while chunk := response.read(min(CHUNK, length - received + 1)):
+                                check()
+                                received += len(chunk)
+                                if received > length:
+                                    raise ValueError('Map download exceeded its declared size.')
+                                stream.write(chunk)
+                                checksum.update(chunk)
+                        if received == length:
+                            break
+                        raise http.client.IncompleteRead(b'', length - received)
+                    except urllib.error.HTTPError as error:
+                        # A busy store (r2.dev rate-limits) is not a miss: wait and try again.
+                        if error.code not in BUSY_STATUSES or busy == STORE_BUSY_RETRIES:
+                            raise
+                        delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
+                        busy += 1
+                        self.cancelled.wait(delay if delay is not None else busy)
+                    except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+                        if not store_interrupted(error):
+                            raise
+                        # Slow or cut off: keep what arrived and resume. Only tries that bring
+                        # nothing at all count towards giving up on the store.
+                        stalls = 0 if received > before else stalls + 1
+                        if stalls > STORE_STALL_RETRIES:
+                            raise
+                        self.cancelled.wait(min(6, stalls) + (uuid.uuid4().int % 1000) / 1000)
+            # The same size and SHA-256 check as a host download: the store cannot change the file.
+            if checksum.hexdigest() != sha:
+                raise ValueError('Map download failed SHA-256 verification.')
+            installed = self._install_asset(partial, output, sha, length)
         except CommunityError:
             raise  # cancelled: stop, don't fall back
-        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
+            absent = isinstance(error, urllib.error.HTTPError) and error.code == STORE_ABSENT
             with self.store_lock:
-                if self.store == store:
+                # A file the store lacks comes from the host; the store stays on for the rest.
+                if self.store == store and not (absent and self.store_hit):
                     self.store_misses += 1
                     if self.store_misses >= STORE_MISSES:
                         self.store = None
             return False
+        finally:
+            partial.unlink(missing_ok=True)
+        # On POSIX, removing the temporary hard link changes the installed inode's ctime.
+        if installed and output.parent == self.workspace / 'session-map-downloads':
+            self._record_store_asset(output, sha)
         with self.store_lock:
-            self.store_misses = 0
+            self.store_misses, self.store_hit = 0, True
         return True
 
     def _connection(self):
@@ -295,33 +612,128 @@ class MapSync:
                     raise CommunityError('The map catalog download was interrupted. Try again shortly.') from exc
                 self.cancelled.wait(attempt + 1)
 
+    def _wants_compressed(self, row):
+        if store_transfer is None or not store_transfer.wanted(row['bytes']):
+            return False
+        with self.store_lock:
+            hits, misses = self.compressed
+        return hits > 0 or misses < COMPRESSED_GIVE_UP
+
+    def _store_download_compressed(self, store, row, output, check):
+        """Fetch files/<sha256>.gz and unpack it; False on any miss, and the plain file is tried next.
+
+        The copy is held in a part file (at most store_transfer.max_compressed bytes), then unpacked through
+        the same capped, SHA-256-checked write as a host download, so a bad copy can't install anything.
+        """
+        base, prefix = store
+        url = f'{base}/{prefix + "/" if prefix else ""}files/{row["sha256"]}{store_transfer.SUFFIX}'
+        sha, length = row['sha256'], row['bytes']
+        limit = store_transfer.max_compressed(length)
+        partial = output.with_name(output.name + '.' + uuid.uuid4().hex + '.gz.part')
+        try:
+            with partial.open('xb') as stream:
+                for busy in range(STORE_BUSY_RETRIES + 1):
+                    check()
+                    try:
+                        request = urllib.request.Request(url, headers={'User-Agent': STORE_AGENT})
+                        with self.store_open(request, timeout=STORE_TIMEOUT) as response:
+                            if response.status != 200 or (response.length is not None and response.length > limit):
+                                raise ValueError('The content store returned an unexpected compressed copy.')
+                            received = 0
+                            while chunk := response.read(min(CHUNK, limit - received + 1)):
+                                check()
+                                received += len(chunk)
+                                if received > limit:
+                                    raise ValueError('A compressed copy exceeded its size limit.')
+                                stream.write(chunk)
+                        break
+                    except urllib.error.HTTPError as error:
+                        if error.code not in BUSY_STATUSES or busy == STORE_BUSY_RETRIES:
+                            raise
+                        delay = retry_after(error.headers.get('Retry-After') if error.headers else None)
+                        self.cancelled.wait(delay if delay is not None else busy + 1)
+            with partial.open('rb') as packed, store_transfer.unpacked(packed) as plain:
+                installed = self._write_asset(plain, output, sha, length, check=check)
+            if installed and output.parent == self.workspace / 'session-map-downloads':
+                self._record_store_asset(output, sha)
+        except CommunityError:
+            raise  # cancelled: stop, don't fall back
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, EOFError, zlib.error):
+            with self.store_lock:
+                if self.store == store:
+                    self.compressed[1] += 1
+            return False
+        finally:
+            partial.unlink(missing_ok=True)
+        with self.store_lock:
+            self.compressed[0] += 1
+        return True
+
     def _download(self, row, output, *, check=None):
         check = check or self._check_cancelled
         sha, length = row['sha256'], row['bytes']
         if self._store_download(row, output, check):
             return
-        for attempt in range(HOST_BUSY_RETRIES + 1):
+        attempts = stalls = 0
+        progress = self.progress
+        while True:
             check()
-            with closing(self._connection()) as connection:
-                connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
-                with connection.getresponse() as response:
-                    # 503 is a busy host; 429 is its per-player request limit
-                    # (T3BackEndServer#171). Both clear on their own, so wait.
-                    if response.status not in BUSY_STATUSES:
-                        if (response.status != 200 or response.getheader('Content-Type') != 'application/octet-stream'
-                                or response.getheader('Content-Encoding') != 'gzip'):
-                            raise CommunityError('A requested map file is unavailable. Try joining again.')
-                        self._write_verified(response, output, sha, length, check=check)
-                        return
-                    delay = retry_after(response.getheader('Retry-After'))
+            try:
+                with closing(self._connection()) as connection:
+                    connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
+                    with connection.getresponse() as response:
+                        if response.status == 503 and self._host_file_changed(response):
+                            raise CommunityError(MAP_FILE_CHANGED_MESSAGE)
+                        # A busy host or a per-player request limit can clear on its own.
+                        if response.status not in BUSY_STATUSES:
+                            if (response.status != 200
+                                    or response.getheader('Content-Type') != 'application/octet-stream'
+                                    or response.getheader('Content-Encoding') != 'gzip'):
+                                raise CommunityError('A requested map file is unavailable. Try joining again.')
+                            self._write_verified(response, output, sha, length, check=check)
+                            return
+                        delay = retry_after(response.getheader('Retry-After'))
+                stalls = 0
+            except ssl.SSLCertVerificationError:
+                raise
+            except (OSError, http.client.HTTPException, EOFError, zlib.error) as exc:
+                # Could not connect, or slow or cut off: try this file again.
+                if not host_interrupted(exc):
+                    raise
+                stalls += 1
+                if stalls > HOST_STALL_RETRIES:
+                    print(f'MAP_HOST_UNREACHABLE|program={sys.executable}|error={type(exc).__name__}: {exc}', flush=True)
+                    raise CommunityError(HOST_UNREACHABLE.format(exc)) from exc
+                self.status = HOST_DOWNLOAD_WAIT
+                self.cancelled.wait(min(6, stalls) + (uuid.uuid4().int % 1000) / 1000)
+                continue
             # Each wait must lead to another request, including the wait that
             # reaches the host's 60-second request window when it asks for 2s.
-            if attempt == HOST_BUSY_RETRIES:
+            current = self.progress
+            if progress is not None and current is not None and current[1] == progress[1] and current[0] > progress[0]:
+                progress, attempts = current, 0
+            if attempts == HOST_BUSY_RETRIES:
                 break
             if delay is None:
-                delay = min(6, 1 + attempt) + (uuid.uuid4().int % 1000) / 1000
+                delay = min(6, 1 + attempts) + (uuid.uuid4().int % 1000) / 1000
+            self.status = HOST_DOWNLOAD_WAIT
+            attempts += 1
             self.cancelled.wait(delay)
         raise CommunityError('The map download server is busy. Try joining again.')
+
+    @staticmethod
+    def _host_file_changed(response):
+        if response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
+            return False
+        raw = response.read(4097)
+        if len(raw) > 4096:
+            return False
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            return False
+        return isinstance(data, dict) and (data.get('code') == MAP_FILE_CHANGED
+                                           or data.get('error') == MAP_FILE_CHANGED_MESSAGE)
 
     def _write_verified(self, response, output, sha, length, *, check=None):
         with gzip.GzipFile(fileobj=response) as incoming:
@@ -343,16 +755,23 @@ class MapSync:
                     checksum.update(chunk)
             if remaining or checksum.hexdigest() != sha:
                 raise ValueError('Map download failed SHA-256 verification.')
-            try:
-                if os.name == 'nt':
-                    os.rename(temporary, output)
-                else:
-                    os.link(temporary, output)
-            except FileExistsError:
-                if output.stat().st_size != length or digest(output) != sha:
-                    os.replace(temporary, output)
+            return self._install_asset(temporary, output, sha, length)
         finally:
             temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _install_asset(temporary, output, sha, length):
+        """Move a verified download into place; False when an intact copy was already there."""
+        try:
+            if os.name == 'nt':
+                os.rename(temporary, output)
+            else:
+                os.link(temporary, output)
+            return True
+        except FileExistsError:
+            if output.stat().st_size != length or digest(output) != sha:
+                os.replace(temporary, output)
+            return False
 
     def _import_archive_asset(self, archive, row, output, *, check=None):
         try:
@@ -396,6 +815,9 @@ class MapSync:
     def map_index(self):
         return session_index(self._document(SESSION_INDEX))
 
+    def map_store_catalog(self):
+        return map_store_catalog(self._document(MAP_STORE_CATALOG))
+
     def refresh_map_index(self):
         # Only the Maps catalog worker writes this cache. Downloads use their
         # own manifest requests and can continue while the index is refreshed.
@@ -411,19 +833,31 @@ class MapSync:
     def session_path(self, name):
         return cache_path(self.workspace, name, session=True)
 
-    def _receipt(self, map_id):
-        if not valid_id(map_id):
+    def _receipt(self, map_id, manifest_hash=None):
+        """The cached revision of one version of a map: map-<id>-<manifest hash>.json, so a test and a stable
+        version of the same map stay cached side by side (T3BackEndServer two live versions, Dec 9). Without a
+        hash, or for a version cached by an older Starter, map-<id>.json names the last version synced."""
+        if not valid_id(map_id) or manifest_hash is not None and not valid_sha(manifest_hash):
             raise ValueError('Invalid map identity.')
-        try:
-            with self.session_path(f'map-{map_id}.json').open('rb') as stream:
-                raw = stream.read(512)
-            receipt = json.loads(raw)
+        names = ([f'map-{map_id}-{manifest_hash}.json'] if manifest_hash else []) + [f'map-{map_id}.json']
+        for name in names:
+            try:
+                with self.session_path(name).open('rb') as stream:
+                    raw = stream.read(512)
+                receipt = json.loads(raw)
+            except (OSError, ValueError, RecursionError):
+                continue
             if (isinstance(receipt, dict) and valid_sha(receipt.get('revision'))
-                    and valid_sha(receipt.get('manifestHash'))):
+                    and valid_sha(receipt.get('manifestHash'))
+                    and (manifest_hash is None or receipt['manifestHash'] == manifest_hash)):
                 return receipt
-        except (OSError, ValueError, RecursionError):
-            pass
         return None
+
+    def _receipt_paths(self, map_id):
+        """Every receipt of a map: the last-synced one and one per cached version."""
+        root = self.session_path(f'map-{map_id}.json').parent
+        return [root / f'map-{map_id}.json', *(path for path in root.glob(f'map-{map_id}-*.json')
+                                               if valid_sha(path.stem[len(f'map-{map_id}-'):]))]
 
     def _cached_session(self, revision, package):
         with self.session_path(revision + '.json').open('rb') as stream:
@@ -468,10 +902,276 @@ class MapSync:
                 'objectives': doc['objectives'], 'runtime':doc['runtime'],
                 **({'minimap': minimap_payload(map_id, doc['minimap'])} if 'minimap' in doc else {})}
 
-    def sync_map(self, map_id, fingerprint, manifest_hash=None, *, obsolete=None, notice_target=None):
+    def import_map_archive(self, path):
+        """Seed the normal map and sound caches using host and Store manifests."""
+        from sound_packs import ARCHIVE_CATALOG, archive_pack_versions
+
+        if not self.session_enabled:
+            raise CommunityError('Connect to a server that supports per-map downloads.')
+        try:
+            with ZipFile(path) as archive:
+                entries = archive.namelist()
+                if len(entries) > MAX_MERGED_HOST_FILES + 3 or len(entries) != len(set(entries)):
+                    raise ValueError('The ZIP has too many files or duplicate entries.')
+                with archive.open('map-catalog.json') as stream:
+                    catalog = json.loads(bounded_read(stream))
+                if not isinstance(catalog, dict):
+                    raise ValueError('The map ZIP has an invalid catalog.')
+                maps = catalog.get('maps')
+                if isinstance(maps, list):
+                    maps = {row['id']: row['contentHash'] for row in session_index(catalog)}
+                if (not isinstance(maps, dict) or not 1 <= len(maps) <= MAX_MAPS
+                        or any(not valid_id(name) or not valid_sha(sha) for name, sha in maps.items())):
+                    raise ValueError('The map ZIP has an invalid catalog.')
+                packs = None
+                if ARCHIVE_CATALOG in entries:
+                    with archive.open(ARCHIVE_CATALOG) as stream:
+                        packs = archive_pack_versions(json.loads(bounded_read(stream)))
+                result = self._import_archive_maps(archive, maps)
+                if packs:
+                    self._import_archive_packs(archive, packs, result)
+                return result
+        except CommunityError:
+            raise
+        except (BadZipFile, KeyError, EOFError, RuntimeError, NotImplementedError, zlib.error) as exc:
+            raise ValueError('Choose a readable Phoenix Rising map and sound pack ZIP.') from exc
+
+    def _import_archive_maps(self, archive, maps):
+        current = {row['id']: row for row in self.map_index() if row['id'] in maps}
+        downloaded = {row['id'] for row in self.local_maps(current.values()) if row['state'] == 'Downloaded'}
+        result = {'installed': [], 'skipped': [], 'rejected': []}
+        deferred = []
+        for name, fingerprint in maps.items():
+            self._check_cancelled()
+            item = current.get(name)
+            if item is None or item['contentHash'] != fingerprint:
+                label = item['label'] if item else name
+                try:
+                    restored = self._restore_archive_map(archive, name, fingerprint)
+                except (CommunityError, OSError, ValueError) as exc:
+                    self._check_cancelled()
+                    result['rejected'].append(f'{label}: {exc}')
+                else:
+                    if restored is None:
+                        deferred.append((name, item))
+                    elif restored:
+                        result.setdefault('restored', []).append(label)
+                    else:
+                        result['skipped'].append(label)
+            elif name in downloaded:
+                result['skipped'].append(item['label'])
+            else:
+                try:
+                    self.sync_map(name, fingerprint, item['manifestHash'], archive=archive)
+                except CommunityError as exc:
+                    self._check_cancelled()
+                    result['rejected'].append(f"{item['label']}: {exc}")
+                else:
+                    result['installed'].append(item['label'])
+        if deferred:
+            self._preload_archive_maps(archive, deferred, result)
+        return result
+
+    def _restore_archive_map(self, archive, name, fingerprint):
+        """Use only cooked hashes from a previously verified session, never ZIP metadata."""
+        package = None
+        seen = set()
+        for path in self._receipt_paths(name):
+            self._check_cancelled()
+            key = None if path.name == f'map-{name}.json' else path.stem[-64:]
+            receipt = self._receipt(name, key)
+            if not receipt or receipt['revision'] in seen:
+                continue
+            revision = receipt['revision']
+            seen.add(revision)
+            try:
+                if package is None:
+                    package = json.loads((self.package / 'package-manifest.json').read_bytes())
+                _, (rows, sources, catalog, _) = self._cached_session(revision, package)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                continue
+            if catalog != {name: fingerprint}:
+                continue
+            # Historical content may seed the shared cache, but only a host can
+            # select a map version. Leave both current and versioned receipts alone.
+            cooked = [row for key, row in rows.items() if sources[key] is None and COOKED_PATH.fullmatch(key)]
+            if not cooked:
+                return False
+            return self._cache_archive_cooked_map(archive, cooked, restore=(revision, name, receipt['manifestHash']))
+        return None
+
+    def _store_map_document(self, base, key, *, expected_hash=None):
+        self._check_cancelled()
+        request = urllib.request.Request(base + key, headers={'User-Agent': STORE_AGENT})
+        with self.store_open(request, timeout=STORE_TIMEOUT) as response:
+            if response.status != 200:
+                raise ValueError('The Store map catalog is unavailable.')
+            raw = bounded_read(response)
+        if expected_hash is not None and sha256_bytes(raw) != expected_hash:
+            raise ValueError('The released Store map manifest failed verification.')
+        return json.loads(raw)
+
+    def _content_release(self):
+        """Use the running Starter's release for both map and sound pack compatibility."""
+        from release_contract import RELEASE_FILE, read_release_file
+
+        try:
+            release = read_release_file((self.package / RELEASE_FILE).read_bytes())
+        except (OSError, ValueError):
+            return 'stable', None
+        return release['channel'], release['version']
+
+    def _preload_archive_maps(self, archive, deferred, result):
+        from release_channel import content_index
+        from release_contract import version_key
+
+        with self.store_lock:
+            store = self.pack_store
+        released = {}
+        if store is not None:
+            url, prefix = store
+            base = url + '/' + (prefix + '/' if prefix else '')
+            release_channel, version = self._content_release()
+            index_key = content_index(release_channel)
+            channel = 'test' if release_channel == 'test' else 'production'
+            client_version = version_key(version) if version is not None else None
+            try:
+                index = self._store_map_document(base, index_key)
+                if (not isinstance(index, dict) or type(index.get('format')) is not int
+                        or index['format'] != 1 or index.get('channel') != channel
+                        or not isinstance(index.get('items'), list) or len(index['items']) > 1024):
+                    raise ValueError('Invalid Store release catalog.')
+                wanted = {name.casefold() for name, _ in deferred}
+                for row in index['items']:
+                    if (isinstance(row, dict) and row.get('kind') == 'map'
+                            and isinstance(row.get('id'), str) and row['id'].casefold() in wanted):
+                        identity = row['id'].casefold()
+                        if identity in released:
+                            raise ValueError('Duplicate map in the Store release catalog.')
+                        released[identity] = row
+            except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                self._check_cancelled()
+                released.clear()
+        for name, host in deferred:
+            label = host['label'] if host is not None else name
+            row = released.get(name.casefold())
+            version = row.get('version') if row else None
+            key = f'maps/{name}/{version}.json'
+            if (row is None or row['id'] != name or row.get('released') is not True
+                    or not isinstance(version, str) or not STORE_MAP_VERSION.fullmatch(version)
+                    or not valid_sha(row.get('manifestSha256'))
+                    or row.get('manifest') not in (key, (prefix + '/' if prefix else '') + key)):
+                result['rejected'].append(f'{label}: No matching released Store version was available.')
+                continue
+            try:
+                minimum = row['minClientVersion']
+                if minimum is not None and (client_version is None or client_version < version_key(minimum)):
+                    raise ValueError('This Store map needs a newer Starter.')
+                manifest = self._store_map_document(base, key, expected_hash=row['manifestSha256'])
+                if (not isinstance(manifest, dict) or type(manifest.get('format')) is not int
+                        or manifest['format'] != 1 or manifest.get('kind') != 'map'
+                        or manifest.get('id') != name or manifest.get('version') != version
+                        or not isinstance(manifest.get('files'), list)):
+                    raise ValueError('Invalid released Store map manifest.')
+                # The Store can verify cooked blobs in advance. Only the session
+                # manifest can supply map configuration, Lua, and launch authority.
+                cooked = [file for file in manifest['files'] if isinstance(file, dict)
+                          and isinstance(file.get('path'), str) and COOKED_PATH.fullmatch(file['path'])]
+                cached = self._cache_archive_cooked_map(archive, cooked_rows(cooked).values())
+            except (OSError, ValueError, KeyError, RecursionError, http.client.HTTPException, CommunityError) as exc:
+                self._check_cancelled()
+                result['rejected'].append(f'{label}: {exc}')
+            else:
+                if cached:
+                    result.setdefault('preloaded', []).append(f'{label} {version}')
+                else:
+                    result['skipped'].append(f'{label} {version}')
+
+    def _cache_archive_cooked_map(self, archive, rows, *, restore=None):
+        with self.lock, self._workspace_cache_lock():
+            pending = {}
+            for row in rows:
+                self._check_cancelled()
+                sha = row['sha256']
+                path = self.session_path(sha + '.asset')
+                if not path.is_file() or path.stat().st_size != row['bytes'] or digest(path) != sha:
+                    pending[sha] = (row, path)
+            if not pending:
+                return False
+            folder = self.session_path('store-downloads.sqlite3').parent
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                self._fetch_pending(list(pending.values()), archive, self._check_cancelled,
+                                    session=True, optional_path=None, folder=folder, archive_only=True)
+                for sha, (_, path) in pending.items():
+                    self._record_store_asset(path, sha)
+                if restore:
+                    self._touch_store_revision(*restore, {row['sha256'] for row in rows})
+                    self.local_version += 1
+                return True
+            finally:
+                self.progress = None
+
+    @contextmanager
+    def _host_sound(self, channel, key, check):
+        from sound_packs import SoundPackError
+        if channel not in ('production', 'test') or (key != 'index.json' and not SHA.fullmatch(key)):
+            raise SoundPackError('Invalid sound mirror request.')
+        route = FILE_ROUTE + 'sound/' + channel + '/' + key
+        for attempt in range(4):
+            check()
+            with closing(self._connection()) as connection:
+                connection.request('GET', route, headers=self.lobby.request_headers())
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        if key == 'index.json':
+                            yield response
+                        else:
+                            if (response.getheader('Content-Type') != 'application/octet-stream'
+                                    or response.getheader('Content-Encoding') != 'gzip'):
+                                raise SoundPackError('Unexpected sound mirror response.')
+                            with gzip.GzipFile(fileobj=response) as stream:
+                                # SoundPackSync verifies the uncompressed size and SHA-256.
+                                stream.status, stream.length = 200, None
+                                try:
+                                    yield stream
+                                except (EOFError, zlib.error) as exc:
+                                    raise SoundPackError('Incomplete sound mirror response.') from exc
+                        return
+                    if response.status not in BUSY_STATUSES or attempt == 3:
+                        raise SoundPackError('The host cannot supply this sound pack.')
+                    delay = retry_after(response.getheader('Retry-After'))
+            self.cancelled.wait(delay or attempt + 1)
+
+    def _sound_pack_sync(self, store, *, mirror=False):
+        from sound_packs import INDEX_CHANNELS, SoundPackCache, SoundPackSync
+
+        channel, version = self._content_release()
+        cache = SoundPackCache(self.workspace, INDEX_CHANNELS[channel])
+        return SoundPackSync(store, cache, opener=self.pack_opener or self.store_open,
+                             host_open=self._host_sound if mirror and self.lobby is not None else None,
+                             cancelled=self.cancelled, client_version=version,
+                             disk_reserve=DISK_RESERVE_BYTES, emit=lambda line: print(line, flush=True))
+
+    def _import_archive_packs(self, archive, packs, result):
+        from sound_packs import SoundPackError
+
+        try:
+            with self.lock, self._workspace_cache_lock():
+                with self.store_lock:
+                    store = self.pack_store
+                if store is None:
+                    raise SoundPackError('This server does not advertise a content store.')
+                sync = self._sound_pack_sync(store)
+                sync.import_archive(packs, partial(self._import_archive_asset, archive), result)
+        except (SoundPackError, OSError, http.client.HTTPException) as exc:
+            self._check_cancelled()
+            result['rejected'].extend(f'{pack} {version}: {exc}' for pack, version in packs.items())
+
+    def sync_map(self, map_id, fingerprint, manifest_hash=None, *, obsolete=None, notice_target=None, archive=None):
         if not valid_id(map_id) or not valid_sha(fingerprint):
             raise CommunityError('The server did not provide a valid map version.')
-        with self.lock:
+        with self.lock, self._workspace_cache_lock():
             try:
                 self.notice_target = notice_target
                 self.notice_active = True
@@ -487,7 +1187,7 @@ class MapSync:
                 if not valid_sha(manifest_hash):
                     raise ValueError('Invalid map manifest hash.')
                 package = json.loads((self.package / 'package-manifest.json').read_bytes())
-                receipt = self._receipt(map_id)
+                receipt = self._receipt(map_id, manifest_hash)
                 raw = None
                 if receipt and receipt['manifestHash'] == manifest_hash:
                     try:
@@ -504,11 +1204,18 @@ class MapSync:
                         raise ValueError('The combined map manifest exceeds its size limit.')
                 revision = sha256_bytes(raw)
                 image = json.loads(raw).get('minimap', {}).get('image')
-                self._cache_revision(rows, sources, revision, raw, session=True, obsolete=obsolete,
-                                     optional_path=image['path'] if image is not None else None)
-                self._store(self.session_path(f'map-{map_id}.json'),
-                            encode({'revision': revision, 'manifestHash': manifest_hash}))
+                assets = self._cache_revision(rows, sources, revision, raw, session=True, obsolete=obsolete,
+                                              optional_path=image['path'] if image is not None else None,
+                                              selected_archive=archive)
+                record = encode({'revision': revision, 'manifestHash': manifest_hash})
+                self._store(self.session_path(f'map-{map_id}-{manifest_hash}.json'), record)
+                self._store(self.session_path(f'map-{map_id}.json'), record)  # Last synced, for older Starters.
+                self._touch_store_revision(revision, map_id, manifest_hash, assets)
                 self.local_version += 1
+                if archive is None:
+                    if receipt is None or receipt['revision'] != revision or receipt['manifestHash'] != manifest_hash:
+                        self.cleanup_requested.set()
+                    self.sync_sound_packs(map_id, rows, sources)
                 self.status = 'Map ready.'
                 return revision
             except (OSError, ValueError, TypeError, KeyError, EOFError, http.client.HTTPException, zlib.error) as exc:
@@ -520,6 +1227,30 @@ class MapSync:
             finally:
                 self.notice_active = False
                 self.progress = None
+
+    def sync_sound_packs(self, map_id, rows, sources):
+        """Fetch optional sound packs for the map, leaving retail audio for unavailable categories."""
+        name = f'lua/{map_id}/objectives.lua'
+        row = rows.get(name)
+        with self.store_lock:
+            store = self.pack_store
+        if row is None or store is None:
+            return None
+        try:
+            from sound_packs import requested_set
+            path = self.session_path(row['sha256'] + '.asset') if sources[name] is None else self.package / sources[name]
+            with path.open('rb') as stream:
+                raw = stream.read(row['bytes'] + 1)
+            if len(raw) != row['bytes'] or sha256_bytes(raw) != row['sha256']:
+                raise ValueError('The cached map objectives changed.')
+            sound_set = requested_set(raw)
+            if sound_set is None:
+                return None
+            self.status = f'Checking {sound_set} sound packs…'
+            return self._sound_pack_sync(store, mirror=True).sync(sound_set)
+        except Exception as exc:  # noqa: BLE001 - a pack failure only means retail T3 sounds
+            print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
+            return None
 
     def prefetch(self, target):
         """Keep only the latest lobby selection when members switch maps."""
@@ -551,10 +1282,12 @@ class MapSync:
         bundled_groups = None
         result = []
         for row in index:
-            receipt = self._receipt(row['id'])
-            state, removable = 'Not downloaded', False
+            # Only this server's version counts. Another server's version of the same map (test and stable are
+            # both live) is not an older copy of this one, so it never shows as "Update available".
+            receipt = self._receipt(row['id'], row['manifestHash'])
+            state = 'Not downloaded'
+            removable = any(path.is_file() for path in self._receipt_paths(row['id']))
             if receipt:
-                removable = True
                 try:
                     raw, (rows, sources, _, _) = self._cached_session(receipt['revision'], package)
                     image = json.loads(raw).get('minimap', {}).get('image')
@@ -565,8 +1298,7 @@ class MapSync:
                                 else self.package / sources[name])
                         if not self._matches(path, item['bytes'], item['sha256']):
                             raise ValueError('Missing cached map file.')
-                    state = ('Downloaded' if receipt['manifestHash'] == row['manifestHash']
-                             else 'Update available')
+                    state = 'Downloaded'
                 except (OSError, ValueError, TypeError, KeyError):
                     pass
             elif not row['hasObjectives'] and not row.get('hasMinimap') and self.bundled_catalog().get(row['id']) == row['contentHash']:
@@ -593,7 +1325,7 @@ class MapSync:
     def remove_map(self, map_id):
         if not valid_id(map_id):
             raise ValueError('Invalid map identity.')
-        with self.lock:
+        with self.lock, self._workspace_cache_lock():
             root = self.session_path(f'map-{map_id}.json').parent
             removed = set()
             retained = set()
@@ -616,7 +1348,8 @@ class MapSync:
                     removed.update(assets)
                 else:
                     retained.update(assets)
-            self.session_path(f'map-{map_id}.json').unlink(missing_ok=True)
+            for path in self._receipt_paths(map_id):
+                path.unlink(missing_ok=True)
             for path in selected:
                 path.unlink(missing_ok=True)
             for sha in removed - retained:
@@ -660,7 +1393,8 @@ class MapSync:
         self.status = 'Maps up to date.'
         return self.current
 
-    def _cache_revision(self, rows, sources, revision, raw, *, session=False, obsolete=None, optional_path=None):
+    def _cache_revision(self, rows, sources, revision, raw, *, session=False, obsolete=None, optional_path=None,
+                        selected_archive=None):
         def check():
             self._check_cancelled()
             if obsolete and obsolete():
@@ -681,46 +1415,100 @@ class MapSync:
                 pending.append((row, path))
             if session:
                 self.progress = (checked, len(needed))
-        total = len(pending)
         if pending:
-            options = {'check': check} if obsolete is not None else {}
-            with shared_map_zip(self.package) as archive:
-                remaining = sum(row['bytes'] for row, _ in pending if row['path'] != optional_path)
-                for number, (row, path) in enumerate(pending, 1):
-                    check()
-                    self.progress = (number - 1, total)
-                    self.status = (f'Syncing map files ({number:,}/{total:,})…' if session
-                                   else f'Downloading map updates ({number:,}/{total:,} files)...')
-                    linked = False
-                    previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
-                    reusable = (previous is not None and previous.is_file()
-                                and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
-                    if reusable and not path.exists():
-                        try:
-                            os.link(previous, path)
-                            linked = True
-                        except OSError:
-                            pass
-                    if row['path'] == optional_path:
-                        try:
-                            if not linked and shutil.disk_usage(manifest_path.parent).free >= DISK_RESERVE_BYTES + row['bytes']:
-                                if archive is None or not self._import_archive_asset(archive, row, path, **options):
-                                    self._download(row, path, **options)
-                        except (OSError, ValueError, EOFError, http.client.HTTPException, zlib.error, CommunityError):
-                            check()
-                        continue
-                    if not linked:
-                        if shutil.disk_usage(manifest_path.parent).free < DISK_RESERVE_BYTES + remaining:
-                            raise CommunityError('Free up space on the game workspace drive to download map updates.')
-                        if reusable:
-                            with previous.open('rb') as incoming:
-                                self._write_asset(incoming, path, row['sha256'], row['bytes'], **options)
-                        elif archive is None or not self._import_archive_asset(archive, row, path, **options):
-                            self._download(row, path, **options)
-                    remaining -= row['bytes']
-                    self.progress = (number, total)
+            with ExitStack() as stack:
+                archive = selected_archive if selected_archive is not None else stack.enter_context(
+                    shared_map_zip(self.package))
+                self._fetch_pending(pending, archive, check, session=session, optional_path=optional_path,
+                                    folder=manifest_path.parent, archive_only=selected_archive is not None)
         check()
         self._store(manifest_path, raw)
+        return needed.keys()
+
+    def _fetch_pending(self, pending, archive, check, *, session, optional_path, folder, archive_only=False):
+        """Place every pending asset with DOWNLOAD_WORKERS at a time (T3BackEndServer#277).
+
+        Each file is still size- and SHA-256-checked before it is installed. The first failure or a cancel stops
+        the other workers at their next check, and that error is raised once they have all stopped. The optional
+        file (a minimap) may fail on its own without stopping the rest."""
+        total = len(pending)
+        state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] != optional_path)}
+        state_lock, stop = threading.Lock(), threading.Event()
+        created = []
+
+        def worker_check():
+            if stop.is_set():
+                raise CommunityError('Map download stopped.')
+            check()
+
+        def fetch_asset(row, path):
+            if archive is not None and self._import_archive_asset(archive, row, path, check=worker_check):
+                return
+            if archive_only:
+                raise CommunityError('A required file is missing from the ZIP or failed verification.')
+            self._download(row, path, check=worker_check)
+
+        def place(row, path):
+            worker_check()
+            with state_lock:
+                state['started'] += 1
+                started = state['started']
+            self.status = (f'Syncing map files ({started:,}/{total:,})…' if session
+                           else f'Downloading map updates ({started:,}/{total:,} files)...')
+            new_archive_file = archive_only and not path.exists()
+            linked = False
+            previous = cache_path(self.workspace, row['sha256'] + '.asset') if session else None
+            reusable = (previous is not None and previous.is_file()
+                        and previous.stat().st_size == row['bytes'] and digest(previous) == row['sha256'])
+            if reusable and not path.exists():
+                try:
+                    os.link(previous, path)
+                    linked = True
+                except OSError:
+                    pass
+            if row['path'] == optional_path:
+                try:
+                    if not linked and shutil.disk_usage(folder).free >= DISK_RESERVE_BYTES + row['bytes']:
+                        fetch_asset(row, path)
+                except (OSError, ValueError, EOFError, http.client.HTTPException, zlib.error, CommunityError):
+                    worker_check()
+            elif not linked:
+                with state_lock:  # the bytes still to come, including files other workers are fetching
+                    if shutil.disk_usage(folder).free < DISK_RESERVE_BYTES + state['remaining']:
+                        raise CommunityError('Free up space on the game workspace drive to download map updates.')
+                if reusable:
+                    with previous.open('rb') as incoming:
+                        self._write_asset(incoming, path, row['sha256'], row['bytes'], check=worker_check)
+                else:
+                    fetch_asset(row, path)
+            with state_lock:
+                if new_archive_file and path.is_file():
+                    created.append(path)
+                if row['path'] != optional_path:
+                    state['remaining'] -= row['bytes']
+                state['done'] += 1
+                done = state['done']
+                self.progress = (done, total)
+                if self.status == HOST_DOWNLOAD_WAIT:
+                    self.status = (f'Syncing map files ({done:,}/{total:,})…' if session
+                                   else f'Downloading map updates ({done:,}/{total:,} files)...')
+
+        self.progress = (0, total)
+        failure = None
+        with ThreadPoolExecutor(max_workers=min(DOWNLOAD_WORKERS, total), thread_name_prefix='map-sync') as pool:
+            futures = [pool.submit(place, row, path) for row, path in pending]
+            for future in futures:
+                try:
+                    future.result()
+                except BaseException as exc:  # noqa: B902 - re-raised below once every worker stopped
+                    if failure is None or isinstance(failure, CommunityError) and str(failure) == 'Map download stopped.':
+                        failure = exc
+                    stop.set()
+        if failure is not None:
+            # The map has no new receipt. Remove only files this import created while holding the cache lock.
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise failure
 
     @staticmethod
     def _store(path, raw):
@@ -729,6 +1517,8 @@ class MapSync:
         try:
             with temporary.open('xb') as stream:
                 stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())  # Never publish a zero-filled cache record after a crash (#427).
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)

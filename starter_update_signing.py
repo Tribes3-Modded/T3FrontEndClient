@@ -69,5 +69,6 @@ def verify_openssl(payload, signature):
         result = subprocess.run(
             ['openssl', 'dgst', '-sha256', '-keyform', 'DER', '-verify', str(public_key), '-signature', str(signed)],
             input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),  # the Starter has no console on Windows
         )
     return result.returncode == 0
