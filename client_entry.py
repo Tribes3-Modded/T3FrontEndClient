@@ -634,17 +634,23 @@ local function apply_weather(id,path)
  if type(adapter)~='table' then return end
  -- Map Tool equipment layouts bind to a world identity, including for author-named maps.
  local editor=adapter.editor_layout
- if type(editor)=='table' and editor.format==1 and editor.map_id==id
-     and editor.package==row.package and editor.world==row.world then
+ local own_editor=type(editor)=='table' and editor.format==1 and editor.map_id==id
+     and editor.package==row.package and editor.world==row.world
+ if own_editor then
   apply_turret_count(row,editor.layout)
   apply_force_fields(row,editor.layout)
  end
- -- A Map Tool draft keeps its layout in editor_layout and its sound set, liquids and music at the top level
- -- (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes).
- local draft
- if id:match('^DraftT2%d%d%d$') and type(adapter.editor_layout)=='table' then
-  if adapter.format==1 and adapter.map_id==id then draft=adapter end
-  adapter=adapter.editor_layout
+ -- A Map Tool export keeps its layout in editor_layout and its sound set, liquids, music and weather at the top
+ -- level (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes). Decide it from the data,
+ -- never from the id: the author-key ids (DMW_Katabatic_T2, Dec 9) failed the old DraftT2NNN check and lost their
+ -- emergency lighting and turret counts (#577). A bare editor_layout wrapper is unwrapped the same way.
+ local draft,export
+ if own_editor then
+  if adapter.format==1 and adapter.map_id==id then
+   draft,export,adapter=adapter,true,editor
+  elseif adapter.format==nil and adapter.descriptor==nil then
+   export,adapter=true,editor
+  end
  end
  local authored,layout=adapter.descriptor
  if type(authored)=='function' then
@@ -653,9 +659,9 @@ local function apply_weather(id,path)
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
  elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
-     or adapter.weather_drawn~=nil or (draft and draft.weather_drawn~=nil) or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+     or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
-         or (id:match('^DraftT2%d%d%d$') and adapter.layout.turrets_per_team~=nil)))) then
+         or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
          'weather_catalog_map_identity')
   authored=adapter
@@ -663,7 +669,8 @@ local function apply_weather(id,path)
  else return end
  if draft then
   for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones',
-                   'force_field_source','force_fields','weather_drawn'}) do
+                   'force_field_source','force_fields','weather','weather_drawn','emergency_lighting',
+                   'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
  end
@@ -674,7 +681,9 @@ local function apply_weather(id,path)
  assert(hide==nil or hide==false or (hide==true and radars==0),'radar_catalog_hide_requires_no_radars')
  row.radars_per_team=radars
  row.hide_minimap=hide
- if id:match('^DraftT2%d%d%d$') and type(layout)=='table' then
+ -- Only a Map Tool export's layout sets the client turret count and interior circuits; retail and hand-built
+ -- adapters keep their own.
+ if export and type(layout)=='table' then
   apply_turret_count(row,layout)
  end
  if authored.weather~=nil then
@@ -704,7 +713,7 @@ local function apply_weather(id,path)
   assert(type(authored.emergency_lighting)=='boolean','emergency_lighting_setting_required')
   row.emergency_lighting=authored.emergency_lighting
  end
- if id:match('^DraftT2%d%d%d$') and type(layout)=='table' and layout.powered_interiors~=nil then
+ if export and type(layout)=='table' and layout.powered_interiors~=nil then
   row.interior_power={interiors=layout.powered_interiors,groups=layout.power_groups,entries=layout.entries}
  end
  apply_pack(id,authored)
