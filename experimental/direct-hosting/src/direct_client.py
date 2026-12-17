@@ -3367,6 +3367,7 @@ class OfflineLobby(CommunityClient):
     """Keep the normal Starter window available for Local Play when offline."""
 
     public_supported = armor_supported = proximity_supported = public_only = False
+    pug_supported = career_supported = False
 
     @staticmethod
     def accepts_server_address(address):

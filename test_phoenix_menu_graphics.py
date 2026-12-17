@@ -11,6 +11,67 @@ MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
 
 
 class MenuGraphicsTests(unittest.TestCase):
+    def test_borderless_refreshes_input_on_the_first_usable_frame(self):
+        LuaRuntime().execute("""
+            local activePage, now = "settings", 1000
+            local os = {time=function() return now end}
+            local viewportWidth, viewportHeight, viewportScale, inputPending
+            local pc, layout, menu, widgets = {bShowMouseCursor=true}, {}, {}, {}
+            local rotateShowcase, draws, inputs = true, 0, 0
+            local function report() end
+            local function valid(obj) return obj ~= nil end
+            local function redraw() draws=draws+1 end
+            local size = {X=1920,Y=1080}
+            function layout:GetViewportSize() return size end
+            function layout:GetViewportScale() return 1 end
+            function menu:SetDesiredSizeInViewport() end
+            function menu:SetPositionInViewport() end
+            local failFocus = false
+            function widgets:SetInputMode_GameAndUIEx()
+                if failFocus then error("display is still switching") end
+                inputs=inputs+1
+            end
+            local s={mode=0}
+            function s:GetScreenResolution() return {X=1920,Y=1080} end
+            function s:GetFullscreenMode() return self.mode end
+            function s:SetFullscreenMode(mode) self.mode=mode end
+            function s:SetScreenResolution() end
+            function s:ApplyResolutionSettings() end
+            function s:ConfirmVideoMode() end
+            function s:SaveSettings() end
+            local function StaticFindObject() return {GetGameUserSettings=function() return s end} end
+        """ + MENU[MENU.index('local function update_viewport'):MENU.index('local function open_menu')]
+            + MENU[MENU.index('local displayTrial'):MENU.index('local nextGraphicsCheck')] + """
+            local function frame() update_viewport(pc); focus_menu(pc) end
+            local function refreshed(expected)
+                frame(); frame()
+                assert(draws==expected and inputs==expected)
+            end
+            refreshed(1)
+            apply_display(pc,'try1000a0x1920x1080a1x1920x1080','a')
+            -- No resize notification at all when the dimensions match.
+            refreshed(2)
+            apply_display(pc,'undoa')
+            size={X=1,Y=1}
+            frame()
+            assert(draws==2 and inputs==2)
+            size={X=1920,Y=1080}
+            refreshed(3)
+            apply_display(pc,'try1000a0x1920x1080a1x1920x1080','b')
+            refreshed(4)
+            now=1016
+            expire_display()
+            failFocus=true
+            frame()
+            assert(draws==5 and inputs==4)
+            failFocus=false
+            refreshed(5)
+            apply_display(pc,'try1016a0x1920x1080a1x1920x1080','c')
+            refreshed(6)
+            apply_display(pc,'keepc')
+            refreshed(6)
+        """)
+
     def test_display_preview_times_out_without_starter_and_only_keeps_current_token(self):
         LuaRuntime().execute("""
             local activePage, now = "settings", 1000
@@ -66,48 +127,86 @@ class MenuGraphicsTests(unittest.TestCase):
             assert(display('read')==target)
         """)
 
-    def test_exclusive_fullscreen_always_uses_the_desktop_resolution(self):
-        # Slate scales clicks by window size / display size in Fullscreen. A Starter panel click ends
-        # exclusive mode, so a smaller Fullscreen window made every menu click miss its button.
+    def test_exclusive_matches_keep_a_borderless_menu_without_saving_over_the_player(self):
         LuaRuntime().execute("""
             local activePage, now = "settings", 1000
             local os = {time=function() return now end}
             local function valid(obj) return obj ~= nil end
-            local reports = {}
-            local function report(line) reports[#reports+1] = line end
+            local function string_value(value) return value end
+            local function report() end
+            local STARTER_PANELS, system, pc, commands = true, {}, {}, {}
             local s={mode=0,size={X=1280,Y=720},saves=0,confirmed=0,desktop={X=2560,Y=1440}}
+            function system:ExecuteConsoleCommand(world,command,controller)
+                assert(world==pc and controller==pc)
+                commands[#commands+1]=command
+                self.value=command:match('^r.SetRes (.+)$')
+            end
+            function system:GetConsoleVariableStringValue(key)
+                assert(key=='r.SetRes')
+                return self.value
+            end
             function s:GetScreenResolution() return self.size end
             function s:GetFullscreenMode() return self.mode end
             function s:GetDesktopResolution() return self.desktop end
             function s:SetScreenResolution(value) self.size=value end
             function s:SetFullscreenMode(value) self.mode=value end
-            function s:ApplyResolutionSettings(overrides) assert(overrides==false) end
+            function s:ApplyResolutionSettings(overrides)
+                assert(overrides==false)
+                commands[#commands+1]=string.format("%dx%dx%d",self.mode,self.size.X,self.size.Y)
+                system.value=nil
+            end
             function s:ConfirmVideoMode() self.confirmed=self.confirmed+1 end
             function s:SaveSettings() self.saves=self.saves+1 end
             local function StaticFindObject() return {GetGameUserSettings=function() return s end} end
         """ + MENU[MENU.index('local displayTrial'):MENU.index('local nextGraphicsCheck')] + """
-            -- A saved or imported Fullscreen below the desktop size is moved to it, confirmed and saved.
-            native_fullscreen()
-            assert(display_value(s)=='0x2560x1440' and s.confirmed==1 and s.saves==1)
-            assert(reports[1]=='DISPLAY_FULLSCREEN_DESKTOP|0x1280x720|0x2560x1440')
-            -- Already at the desktop size, windowed, or during a preview: nothing changes.
+            local function display(payload,id) return apply_display(pc,payload,id or 'a') end
+            local function preview(before,target,id)
+                assert(display('try'..now..'a'..before..'a'..target,id)=='preview'..target)
+            end
+            local saved, menuSize = '0x1280x720', 'r.SetRes 2560x1440wf'
+            ensure_menu_display(pc)
+            assert(#commands==1 and commands[1]==menuSize)
             now=now+5
-            native_fullscreen()
-            s.mode, s.size = 2, {X=1280,Y=720}
+            ensure_menu_display(pc)
+            assert(#commands==1 and display('read')==saved and s.confirmed==0 and s.saves==0)
+            -- Switching to windowed or borderless cancels the temporary override.
+            preview(saved,'2x1600x900','a')
+            assert(commands[2]=='2x1600x900')
+            assert(display('undoa')==saved and commands[3]==menuSize)
+            preview(saved,'1x2560x1440','b')
+            assert(display('keepb')=='1x2560x1440')
+            match_display()
+            assert(#commands==4 and commands[4]=='1x2560x1440')
+            -- A fullscreen preview must keep the confirmation buttons visible.
+            preview('1x2560x1440',saved,'c')
+            assert(commands[5]==menuSize and s.saves==1)
+            now=now+16
+            expire_display(pc)
+            assert(commands[6]=='1x2560x1440' and s.saves==1)
+            preview('1x2560x1440',saved,'d')
+            assert(display('keepd')==saved and commands[7]==menuSize)
+            assert(s.saves==2 and s.confirmed==2)
+            match_display()
+            match_display()
+            assert(#commands==8 and commands[8]==saved)
+            -- An immediate return from a match must show the menu again.
+            ensure_menu_display(pc)
+            assert(commands[9]==menuSize and s.saves==2 and s.confirmed==2)
+            -- A settings reload can reapply exclusive mode without changing dimensions.
+            system.value='1280x720f'
             now=now+5
-            native_fullscreen()
-            assert(display_value(s)=='2x1280x720' and s.saves==1 and #reports==1)
-            -- A Fullscreen preview runs at the desktop size whatever size was asked for.
-            local shown = apply_display({}, 'try'..now..'a2x1280x720a0x1920x1080', 'a')
-            assert(shown=='preview0x2560x1440' and display_value(s)=='0x2560x1440', shown)
-            s.size={X=1920,Y=1080}
+            ensure_menu_display(pc)
+            assert(commands[10]==menuSize and display_value(s)==saved)
+            match_display()
+            STARTER_PANELS=nil
             now=now+5
-            native_fullscreen()
-            assert(s.saves==1, 'a preview is never saved by the repair')
-            s.size={X=2560,Y=1440}
-            assert(apply_display({}, 'keepa', 'b')=='0x2560x1440' and s.saves==2)
-            -- Borderless and windowed previews keep the requested size.
-            assert(apply_display({}, 'try'..now..'a0x2560x1440a2x1600x900', 'c')=='preview2x1600x900')
+            ensure_menu_display(pc)
+            assert(#commands==11 and commands[11]==saved)
+            -- No desktop metrics during the transition. Still request a borderless viewport.
+            STARTER_PANELS,s.desktop=true,nil
+            now=now+5
+            ensure_menu_display(pc)
+            assert(commands[12]=='r.SetRes 1280x720wf' and s.saves==2)
         """)
 
     def test_profile_categories_use_native_types_and_reject_stale_or_unavailable_edits(self):
@@ -312,6 +411,7 @@ class MenuGraphicsTests(unittest.TestCase):
         for target in ('target', 'detail'):
             before = MENU[:MENU.index('gameplay:OpenLevel(pc, FName(' + target + ')')]
             self.assertIn('menu_graphics(pc, false)', before.split('menu:RemoveFromParent()')[-1])
+            self.assertIn('match_display()', before.split('menu:RemoveFromParent()')[-1])
         lua.execute("""
             local system, menu, pc = {}, {}, {}
             local values = {["r.ScreenPercentage"]=72.5, ["t.MaxFPS"]=0, ["r.MaxAnisotropy"]=4}

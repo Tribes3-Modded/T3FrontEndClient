@@ -58,7 +58,7 @@ local lastState, lastReply, pendingJoin, departure
 local activePage
 local showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll
 local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
-local lastError, drawAttempts, inputChecks = nil, 0, 0
+local lastError, drawAttempts, inputPending = nil, 0, true
 local viewportWidth, viewportHeight, viewportScale
 local readyToLoadAfter = 0
 local retailMatch, lastRetailMatch
@@ -237,21 +237,27 @@ end
 local function update_viewport(pc)
     local size = layout:GetViewportSize(pc)
     local scale = layout:GetViewportScale(pc)
-    if size.X <= 0 or size.Y <= 0 or scale <= 0 then return end
+    if size.X <= 1 or size.Y <= 1 or scale <= 0 then
+        -- Do not consume the input reset on a temporary swap-chain size.
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        return
+    end
     if size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then return end
 
     menu:SetDesiredSizeInViewport({X=size.X/scale,Y=size.Y/scale})
     menu:SetPositionInViewport({X=0,Y=0}, false)
     viewportWidth, viewportHeight, viewportScale = size.X, size.Y, scale
+    inputPending = true
     redraw()
     report(string.format("VIEWPORT_SIZE|%.0fx%.0f|scale=%.2f", size.X, size.Y, scale))
 end
 
+local lastInputError
 local function focus_menu(pc)
+    if not viewportWidth then return end
     local hidden = pc.bShowMouseCursor ~= true
     if hidden then pc.bShowMouseCursor = true end
-    inputChecks = inputChecks + 1
-    if hidden or inputChecks == 1 then
+    if hidden or inputPending then
         local ok, reason = pcall(function()
             local entry = menu.MatchId
             local target = valid(entry) and entry or menu
@@ -261,7 +267,10 @@ local function focus_menu(pc)
                 widgets:SetInputMode_UIOnlyEx(pc, target, 0, false)
             end
         end)
-        if not ok then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
+        -- Slate can still be rebuilding on the first full-sized frame.
+        inputPending = not ok
+        if not ok and reason ~= lastInputError then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
+        lastInputError = reason
     end
 end
 
@@ -666,6 +675,59 @@ end
 -- Keep the timeout in the game. A hidden, stalled or closed Starter cannot
 -- confirm a display preview. Never let another SaveSettings persist it.
 local displayTrial
+local menuOverride, nextFullscreenCheck = nil, 0
+
+-- The Starter panels are separate windows. An exclusive swap chain can
+-- cover them even when the buttons and the panels both receive clicks.
+-- Change the live viewport only. Keep the player's mode and match size in
+-- GameUserSettings, including during a fullscreen preview.
+local function borderless_menu(pc, settings)
+    local ok, size = pcall(function() return settings:GetDesktopResolution() end)
+    if not ok or not size or size.X <= 1 or size.Y <= 1 then size = settings:GetScreenResolution() end
+    local target = string.format("%dx%dwf", size.X, size.Y)
+    if menuOverride == target then
+        local readOk, current = pcall(function()
+            return string_value(system:GetConsoleVariableStringValue("r.SetRes"))
+        end)
+        if not readOk or current == "" or current == target then return end
+    end
+    system:ExecuteConsoleCommand(pc, "r.SetRes " .. target, pc)
+    menuOverride = target
+    viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+    report("DISPLAY_MENU_BORDERLESS|" .. target)
+end
+
+local function ensure_menu_display(pc)
+    if not STARTER_PANELS or displayTrial or os.time() < nextFullscreenCheck then return end
+    nextFullscreenCheck = os.time() + 2
+    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+    if valid(settings) and math.tointeger(settings:GetFullscreenMode()) == 0 then
+        borderless_menu(pc, settings)
+    end
+end
+
+local function match_display()
+    if not menuOverride then return end
+    menuOverride, nextFullscreenCheck = nil, 0
+    -- A display error must not interrupt match travel or run on every match tick.
+    local ok, reason = pcall(function()
+        local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
+        settings:ApplyResolutionSettings(false)
+    end)
+    if not ok then report("DISPLAY_MATCH_RESTORE_ERROR|" .. tostring(reason)) end
+end
+
+local function apply_resolution(pc, settings)
+    -- Fullscreen and borderless can have identical dimensions and DPI.
+    viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+    if STARTER_PANELS and math.tointeger(settings:GetFullscreenMode()) == 0 then
+        borderless_menu(pc, settings)
+    else
+        settings:ApplyResolutionSettings(false)
+        menuOverride = nil
+    end
+end
+
 local function display_value(settings)
     local size = settings:GetScreenResolution()
     local mode = math.tointeger(settings:GetFullscreenMode())
@@ -673,7 +735,7 @@ local function display_value(settings)
     return string.format("%dx%dx%d", mode, size.X, size.Y)
 end
 
-local function restore_display()
+local function restore_display(pc)
     if not displayTrial then return end
     local trial = displayTrial
     local settings = trial.settings
@@ -682,65 +744,34 @@ local function restore_display()
     local ok = pcall(function()
         settings:SetFullscreenMode(trial.mode)
         settings:SetScreenResolution({X=trial.width, Y=trial.height})
-        settings:ApplyResolutionSettings(false)
+        apply_resolution(pc, settings)
         assert(display_value(settings) == trial.before)
     end)
     if not ok then
         settings:RevertVideoMode()
-        settings:ApplyResolutionSettings(false)
+        apply_resolution(pc, settings)
         assert(display_value(settings) == trial.before, "Display restore failed")
     end
 end
 
-local function expire_display()
+local function expire_display(pc)
     if displayTrial and (activePage ~= "settings" or os.time() >= displayTrial.deadline) then
-        restore_display()
+        restore_display(pc)
     end
-end
-
--- Exclusive Fullscreen runs at the desktop resolution. Slate scales each cursor
--- position by window size / current display size while the window is in
--- Fullscreen. A click on a Starter panel (another process) ends DXGI's
--- exclusive mode and the display returns to the desktop size, but the window
--- keeps the smaller Fullscreen size, so every click lands up and to the left of
--- the menu buttons. At the desktop size that scale is 1 whether exclusive mode
--- holds or not. Initial display metrics: the desktop, not the exclusive mode.
-local function desktop_size(settings)
-    local ok, size = pcall(function() return settings:GetDesktopResolution() end)
-    if ok and size and size.X >= 1024 and size.Y >= 720 then
-        return math.tointeger(size.X), math.tointeger(size.Y)
-    end
-end
-
-local nextFullscreenCheck = 0
-local function native_fullscreen()
-    if displayTrial or os.time() < nextFullscreenCheck then return end
-    nextFullscreenCheck = os.time() + 2
-    local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
-    if not valid(settings) or math.tointeger(settings:GetFullscreenMode()) ~= 0 then return end
-    local width, height = desktop_size(settings)
-    local size = settings:GetScreenResolution()
-    if not width or (size.X == width and size.Y == height) then return end
-    local before = display_value(settings)
-    settings:SetScreenResolution({X=width, Y=height})
-    settings:ApplyResolutionSettings(false)
-    settings:ConfirmVideoMode()
-    settings:SaveSettings()
-    report("DISPLAY_FULLSCREEN_DESKTOP|" .. before .. "|" .. display_value(settings))
 end
 
 local function apply_display(pc, payload, nonce)
     local settings = StaticFindObject("/Script/Engine.Default__GameUserSettings"):GetGameUserSettings()
     assert(valid(settings))
-    expire_display()
+    expire_display(pc)
     if payload == "read" then
-        restore_display()
+        restore_display(pc)
         return display_value(settings)
     end
     if displayTrial then
         local trial = displayTrial
         if payload == "undo"..trial.id then
-            restore_display()
+            restore_display(pc)
             return display_value(settings)
         end
         assert(payload == "keep"..trial.id, "Unknown display preview")
@@ -750,7 +781,7 @@ local function apply_display(pc, payload, nonce)
             settings:SaveSettings()
         end)
         if not ok then
-            restore_display()
+            restore_display(pc)
             settings:ConfirmVideoMode()
             settings:SaveSettings()
             error(why)
@@ -763,13 +794,6 @@ local function apply_display(pc, payload, nonce)
     assert(stamp and math.abs(os.time()-tonumber(stamp)) <= 5 and display_value(settings) == before,
            "Stale display preview")
     mode, width, height = tonumber(mode), tonumber(width), tonumber(height)
-    if mode == 0 then
-        local desktopWidth, desktopHeight = desktop_size(settings)
-        if desktopWidth then
-            width, height = desktopWidth, desktopHeight
-            target = string.format("0x%dx%d", width, height)
-        end
-    end
     assert(width >= 1024 and width <= 16384 and height >= 720 and height <= 16384
            and width*height <= 7680*4320, "Invalid screen size")
     local size = settings:GetScreenResolution()
@@ -780,10 +804,10 @@ local function apply_display(pc, payload, nonce)
     local ok, why = pcall(function()
         settings:SetFullscreenMode(mode)
         settings:SetScreenResolution({X=width, Y=height})
-        settings:ApplyResolutionSettings(false)
+        apply_resolution(pc, settings)
         assert(display_value(settings) == target, "Display preview rejected")
     end)
-    if not ok then restore_display(); error(why) end
+    if not ok then restore_display(pc); error(why) end
     return "preview"..target
 end
 
@@ -889,7 +913,7 @@ local function check_retail_match(pc, standalone)
     local id, target, spectator
     if request then id, target, spectator = request:match("^([a-f0-9]+)|(127%.0%.0%.1:%d+)|([01])\n$") end
     if not id or #id ~= 32 or id == lastRetailMatch then return end
-    restore_display()
+    restore_display(pc)
     lastRetailMatch = id
     retailMatch = {id=id, started=os.time()}
     local ok, error = pcall(install_match_runtime, retailMatch)
@@ -905,12 +929,12 @@ local function check_retail_match(pc, standalone)
     menu:RemoveFromParent()
     menu, departure = nil, os.time()
     menu_graphics(pc, false)
+    match_display()
     report("RETAIL_MATCH_TRAVEL_REQUESTED")
     gameplay:OpenLevel(pc, FName(target), true, spectator == "1" and "SpectatorOnly=1" or "")
 end
 
 local function tick()
-    expire_display()
     system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
     widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -924,6 +948,7 @@ local function tick()
         end
     end
     if not pc then return end
+    expire_display(pc)
     local world = pc:GetWorld()
     if not valid(world) then return end
     local name = world:GetFullName()
@@ -931,13 +956,14 @@ local function tick()
     local standalone = system:IsStandalone(pc)
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
-        drawAttempts, inputChecks = 0, 0
+        drawAttempts, inputPending = 0, true
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
     end
-    if next(savedGraphics) and (not standalone or not name:find(MENU_WORLD, 1, true)) then
+    if (next(savedGraphics) or menuOverride) and (not standalone or not name:find(MENU_WORLD, 1, true)) then
         menu_graphics(pc, false)
+        match_display()
     end
     check_retail_match(pc, standalone)
     if retailMatch then return end
@@ -1031,7 +1057,7 @@ local function tick()
 
     update_viewport(pc)
     focus_menu(pc)
-    local fullscreenOk, fullscreenError = pcall(native_fullscreen)
+    local fullscreenOk, fullscreenError = pcall(ensure_menu_display, pc)
     if not fullscreenOk then
         nextFullscreenCheck = os.time() + 60
         report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
@@ -1093,7 +1119,7 @@ local function tick()
         if action == "PAGE" and pages[argument] then
             select_page(argument)
         elseif action == "QUIT" or action == "REFRESH" or action == "MODE" then
-            if action == "QUIT" then restore_display() end
+            if action == "QUIT" then restore_display(pc) end
             send(action, argument)
         elseif action == "JOIN" and not pendingJoin then
             if argument:match("^[%w_%-]+$") then
@@ -1118,7 +1144,7 @@ local function tick()
                 menu:SetProgress(0.0, detail)
                 redraw()
             elseif kind == "READY" and detail:match("^127%.0%.0%.1:%d+$") then
-                restore_display()
+                restore_display(pc)
                 menu:SetProgress(1.0, "Connecting to the match")
                 widgets:SetInputMode_GameOnly(pc, false)
                 pc.bShowMouseCursor = false
@@ -1126,6 +1152,7 @@ local function tick()
                 returnPage = pages[activePage] and activePage or nil
                 menu, departure = nil, os.time()
                 menu_graphics(pc, false)
+                match_display()
                 report("MATCH_TRAVEL_REQUESTED")
                 gameplay:OpenLevel(pc, FName(detail), true, "")
             end
