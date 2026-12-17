@@ -71,6 +71,7 @@ class LocalPlayClientTest(unittest.TestCase):
         with patch('community_transport.PinnedHTTPSConnection') as network:
             with self.assertRaisesRegex(CommunityError, 'remote host is unavailable'):
                 OfflineLobby().capabilities()
+            self.assertFalse(OfflineLobby().pug_supported)
             network.assert_not_called()
 
     def test_local_start_retries_while_the_windows_status_file_is_replaced(self):

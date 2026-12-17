@@ -2200,7 +2200,9 @@ class DesktopTest(unittest.TestCase):
             buttons['Preview'].invoke()
             token = page.pending
             self.assertTrue(command.read_text().endswith('a0x1920x1080a2x1280x720'))
+            app.embedded.placement = (0, 0, 1280, 720)
             answer('preview2x1280x720')
+            self.assertIsNone(app.embedded.placement)
             self.assertEqual(page.trial, token)
             buttons['Tribes Audio'].invoke()
             self.assertEqual(command.read_text(), page.pending + '|undo' + token)

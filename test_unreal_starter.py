@@ -195,6 +195,104 @@ class UnrealStarter(unittest.TestCase):
         desktop.show_fullscreen_scene.assert_called_once_with()
         panels.position.assert_called_with(desktop, 42, 'play')
 
+    def test_menu_recovers_after_borderless_transition(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.user, panels.moves, panels.hwnd, panels.placement = Mock(), Mock(), 7, None
+        panels.user.IsIconic.return_value = False
+        size = [1920, 1080]
+
+        def bounds(_, rect):
+            rect._obj.right, rect._obj.bottom = size
+            return True
+
+        panels.user.GetClientRect.side_effect = bounds
+        desktop = Mock(settings_window=None)
+        desktop.fullscreen_status.winfo_reqheight.return_value = 35
+        for page in ('settings', 'play', 'maps', 'stats'):
+            with self.subTest(page=page):
+                panels.user.IsWindowVisible.side_effect = None
+                panels.user.IsWindowVisible.return_value = True
+                panels.placement = None
+                panels.moves.reset_mock()
+                panels.position(desktop, 42, page)
+                move = panels.moves.put.call_args
+                panels.position(desktop, 42, page)
+                self.assertEqual(panels.moves.put.call_count, 1)
+                panels.user.IsWindowVisible.side_effect = lambda handle: handle != panels.hwnd
+                panels.position(desktop, 42, page)
+                self.assertEqual(panels.moves.put.call_args_list, [move, move])
+                panels.user.IsIconic.return_value = True
+                panels.position(desktop, 42, page)
+                panels.user.IsIconic.return_value = False
+                size[:] = [1, 1]
+                panels.position(desktop, 42, page)
+                self.assertEqual(panels.moves.put.call_count, 2)
+                size[:] = [1920, 1080]
+                panels.user.IsWindowVisible.side_effect = None
+                panels.position(desktop, 42, page)
+                self.assertEqual(panels.moves.put.call_args_list, [move] * 3)
+
+    def test_replaced_game_window_reattaches_the_same_menu(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.request = self.root / 'panel-page.txt'
+        panels.status_file = self.root / 'panel-status.txt'
+        panels.hwnd, panels.parent, panels.game_pid = 7, 42, 1234
+        panels.page, panels.placement = None, None
+        panels.user, panels.stopped, panels.position = Mock(), Mock(), Mock()
+        panels.stopped.is_set.return_value = False
+        panels.user.IsIconic.return_value = False
+        panels.user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 42
+        panels.user.GetParent.side_effect = lambda hwnd: 52 if panels.user.SetWindowLongPtrW.called else 42
+        panels.menu_window = Mock(side_effect=[None, 52])
+        desktop, navigate = Mock(), Mock()
+        panels.request.write_bytes(b'settings\n')
+        panels.start(desktop, navigate, 42)
+        tick = desktop.schedule_ui.call_args.args[1]
+        tick()
+        panels.menu_window.assert_called_with(1234)
+        self.assertEqual(panels.parent, 52)
+        panels.position.assert_called_with(desktop, 52, 'settings')
+        for page in ('play', 'maps', 'stats', 'armor', 'about', 'settings'):
+            panels.request.write_bytes((page + '\n').encode('ascii'))
+            tick()
+            navigate.assert_called_with(desktop, page)
+            panels.position.assert_called_with(desktop, 52, page)
+        desktop.close.assert_not_called()
+
+    def test_lost_window_does_not_interrupt_match_and_menu_errors_keep_polling(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.request = self.root / 'panel-page.txt'
+        panels.status_file = self.root / 'panel-status.txt'
+        panels.hwnd, panels.parent, panels.game_pid = 7, 42, 1234
+        panels.user, panels.stopped, panels.position = Mock(), Mock(), Mock()
+        panels.moves, panels.retail_session = Mock(), Mock()
+        panels.stopped.is_set.return_value = False
+        panels.user.IsIconic.return_value = False
+        panels.user.GetParent.return_value = 42
+        panels.page = None
+        desktop, navigate = Mock(), Mock()
+        panels.request.write_bytes(b'home\n')
+        panels.start(desktop, navigate, 42)
+        tick = desktop.schedule_ui.call_args.args[1]
+        panels.request.write_bytes(b'settings\n')
+        panels.position.side_effect = OSError('temporary display failure')
+        desktop.schedule_ui.reset_mock()
+        with self.assertRaises(OSError):
+            tick()
+        desktop.schedule_ui.assert_called_once_with(100, tick)
+        panels.position.side_effect = None
+        panels.request.write_bytes(b'play\n')
+        tick()
+        self.assertEqual(panels.page, 'play')
+        panels.user.IsWindow.return_value = False
+        panels.request.write_bytes(b'match\n')
+        tick()
+        desktop.close.assert_not_called()
+        panels.request.write_bytes(b'home\n')
+        tick()
+        desktop.close.assert_called_once_with()
+        self.assertTrue(panels.surface_lost)
+
     def test_fullscreen_tables_use_the_workspace_and_armory_fits_its_controls(self):
         for width, height in ((1280, 720), (1920, 1080), (3440, 1440)):
             with self.subTest(size=(width, height)):

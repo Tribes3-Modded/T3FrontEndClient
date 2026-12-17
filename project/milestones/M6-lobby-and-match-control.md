@@ -61,6 +61,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #493 Starting window shows no step while the menu starts
 - [ ] #499 Keep proximity voice muted after reconnects and binding changes
 - [ ] #543 In-game "Import settings from retail" always refuses because the game is running
+- [x] #571 Restore menu controls after switching from fullscreen to borderless
 
 ## Progress log
 
@@ -225,3 +226,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-16: Refs #558 and Tribes3-Modded/T3BackEndServer#762. Reset to defaults in Lobby mutators now asks "Are you sure?" with Reset and Cancel, and Cancel changes nothing. Flag indicators (GRAB/DEFEND and flag icons) default to on in the shared lobby rules. Rooms from older hosts are turned on unless the player saved off. Passed 152 launcher and lobby tests (15 skipped) and paired check_source both ways. Not checked in game.
 - 2026-12-16: Refs Tribes3-Modded/T3BackEndServer#767 and Tribes3-Modded/T3BackEndServer#19. Label per-team fill, keep saved counts and explain team changes on supporting hosts.
 - 2026-12-16: Refs #564 and Tribes3-Modded/T3BackEndServer#19. Show team restrictions in local and regional live listings and disable Join for a blocked selection. Older hosts work without matchTeamBlocks.
+- 2026-12-16: Refs #571. Refresh menu layout and input on display changes, recover hidden or replaced community panels, and allow offline startup. The Windows offscreen check and focused regressions passed. Rendered Windows and Proton switches still need a Dev Starter check.

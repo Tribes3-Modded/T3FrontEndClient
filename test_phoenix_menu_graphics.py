@@ -11,6 +11,67 @@ MENU = (LUA / 'phoenix_retail_menu.lua').read_text(encoding='utf-8')
 
 
 class MenuGraphicsTests(unittest.TestCase):
+    def test_borderless_refreshes_input_on_the_first_usable_frame(self):
+        LuaRuntime().execute("""
+            local activePage, now = "settings", 1000
+            local os = {time=function() return now end}
+            local viewportWidth, viewportHeight, viewportScale, inputPending
+            local pc, layout, menu, widgets = {bShowMouseCursor=true}, {}, {}, {}
+            local rotateShowcase, draws, inputs = true, 0, 0
+            local function report() end
+            local function valid(obj) return obj ~= nil end
+            local function redraw() draws=draws+1 end
+            local size = {X=1920,Y=1080}
+            function layout:GetViewportSize() return size end
+            function layout:GetViewportScale() return 1 end
+            function menu:SetDesiredSizeInViewport() end
+            function menu:SetPositionInViewport() end
+            local failFocus = false
+            function widgets:SetInputMode_GameAndUIEx()
+                if failFocus then error("display is still switching") end
+                inputs=inputs+1
+            end
+            local s={mode=0}
+            function s:GetScreenResolution() return {X=1920,Y=1080} end
+            function s:GetFullscreenMode() return self.mode end
+            function s:SetFullscreenMode(mode) self.mode=mode end
+            function s:SetScreenResolution() end
+            function s:ApplyResolutionSettings() end
+            function s:ConfirmVideoMode() end
+            function s:SaveSettings() end
+            local function StaticFindObject() return {GetGameUserSettings=function() return s end} end
+        """ + MENU[MENU.index('local function update_viewport'):MENU.index('local function open_menu')]
+            + MENU[MENU.index('local displayTrial'):MENU.index('local nextGraphicsCheck')] + """
+            local function frame() update_viewport(pc); focus_menu(pc) end
+            local function refreshed(expected)
+                frame(); frame()
+                assert(draws==expected and inputs==expected)
+            end
+            refreshed(1)
+            apply_display(pc,'try1000a0x1920x1080a1x1920x1080','a')
+            -- No resize notification at all when the dimensions match.
+            refreshed(2)
+            apply_display(pc,'undoa')
+            size={X=1,Y=1}
+            frame()
+            assert(draws==2 and inputs==2)
+            size={X=1920,Y=1080}
+            refreshed(3)
+            apply_display(pc,'try1000a0x1920x1080a1x1920x1080','b')
+            refreshed(4)
+            now=1016
+            expire_display()
+            failFocus=true
+            frame()
+            assert(draws==5 and inputs==4)
+            failFocus=false
+            refreshed(5)
+            apply_display(pc,'try1016a0x1920x1080a1x1920x1080','c')
+            refreshed(6)
+            apply_display(pc,'keepc')
+            refreshed(6)
+        """)
+
     def test_display_preview_times_out_without_starter_and_only_keeps_current_token(self):
         LuaRuntime().execute("""
             local activePage, now = "settings", 1000

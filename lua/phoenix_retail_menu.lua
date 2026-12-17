@@ -58,7 +58,7 @@ local lastState, lastReply, pendingJoin, departure
 local activePage
 local showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll
 local pages = {play=true, maps=true, about=true, public=true, stats=true, armor=true, settings=true}
-local lastError, drawAttempts, inputChecks = nil, 0, 0
+local lastError, drawAttempts, inputPending = nil, 0, true
 local viewportWidth, viewportHeight, viewportScale
 local readyToLoadAfter = 0
 local retailMatch, lastRetailMatch
@@ -237,21 +237,27 @@ end
 local function update_viewport(pc)
     local size = layout:GetViewportSize(pc)
     local scale = layout:GetViewportScale(pc)
-    if size.X <= 0 or size.Y <= 0 or scale <= 0 then return end
+    if size.X <= 1 or size.Y <= 1 or scale <= 0 then
+        -- Do not consume the input reset on a temporary swap-chain size.
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        return
+    end
     if size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then return end
 
     menu:SetDesiredSizeInViewport({X=size.X/scale,Y=size.Y/scale})
     menu:SetPositionInViewport({X=0,Y=0}, false)
     viewportWidth, viewportHeight, viewportScale = size.X, size.Y, scale
+    inputPending = true
     redraw()
     report(string.format("VIEWPORT_SIZE|%.0fx%.0f|scale=%.2f", size.X, size.Y, scale))
 end
 
+local lastInputError
 local function focus_menu(pc)
+    if not viewportWidth then return end
     local hidden = pc.bShowMouseCursor ~= true
     if hidden then pc.bShowMouseCursor = true end
-    inputChecks = inputChecks + 1
-    if hidden or inputChecks == 1 then
+    if hidden or inputPending then
         local ok, reason = pcall(function()
             local entry = menu.MatchId
             local target = valid(entry) and entry or menu
@@ -261,7 +267,10 @@ local function focus_menu(pc)
                 widgets:SetInputMode_UIOnlyEx(pc, target, 0, false)
             end
         end)
-        if not ok then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
+        -- Slate can still be rebuilding on the first full-sized frame.
+        inputPending = not ok
+        if not ok and reason ~= lastInputError then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
+        lastInputError = reason
     end
 end
 
@@ -666,6 +675,12 @@ end
 -- Keep the timeout in the game. A hidden, stalled or closed Starter cannot
 -- confirm a display preview. Never let another SaveSettings persist it.
 local displayTrial
+local function apply_resolution(settings)
+    -- Fullscreen and borderless can have identical dimensions and DPI.
+    viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+    settings:ApplyResolutionSettings(false)
+end
+
 local function display_value(settings)
     local size = settings:GetScreenResolution()
     local mode = math.tointeger(settings:GetFullscreenMode())
@@ -682,12 +697,12 @@ local function restore_display()
     local ok = pcall(function()
         settings:SetFullscreenMode(trial.mode)
         settings:SetScreenResolution({X=trial.width, Y=trial.height})
-        settings:ApplyResolutionSettings(false)
+        apply_resolution(settings)
         assert(display_value(settings) == trial.before)
     end)
     if not ok then
         settings:RevertVideoMode()
-        settings:ApplyResolutionSettings(false)
+        apply_resolution(settings)
         assert(display_value(settings) == trial.before, "Display restore failed")
     end
 end
@@ -742,7 +757,7 @@ local function apply_display(pc, payload, nonce)
     local ok, why = pcall(function()
         settings:SetFullscreenMode(mode)
         settings:SetScreenResolution({X=width, Y=height})
-        settings:ApplyResolutionSettings(false)
+        apply_resolution(settings)
         assert(display_value(settings) == target, "Display preview rejected")
     end)
     if not ok then restore_display(); error(why) end
@@ -893,7 +908,7 @@ local function tick()
     local standalone = system:IsStandalone(pc)
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
-        drawAttempts, inputChecks = 0, 0
+        drawAttempts, inputPending = 0, true
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))

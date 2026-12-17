@@ -368,6 +368,8 @@ def build_tribes_display(desktop, panel, palette):
             if not result.startswith(token + '|') and time.monotonic() - started < 5:
                 desktop.schedule_ui(100, poll)
                 return
+            if action in ('try', 'keep', 'undo'):
+                desktop.embedded.placement = None
             panel.pending = panel.trial = None
             if action == 'try' and result == token + '|preview' + target:
                 panel.trial = token
@@ -663,6 +665,8 @@ class PanelWindow:
     keeps_focus = False  # Linux: the game stays the active window (game_keeps_focus)
     typing = False       # ...except while the player types in a text field
     guards = ()
+    game_pid = None
+    surface_lost = False
 
     def __init__(self, request, stopped, cooked_suits):
         self.request = request
@@ -685,6 +689,7 @@ class PanelWindow:
         signature = {
             'EnumWindows': (W.BOOL, self.enum_callback, W.LPARAM),
             'IsWindow': (W.BOOL, W.HWND),
+            'IsIconic': (W.BOOL, W.HWND),
             'IsWindowVisible': (W.BOOL, W.HWND),
             'GetWindowThreadProcessId': (W.DWORD, W.HWND, C.POINTER(W.DWORD)),
             'GetClassNameW': (C.c_int, W.HWND, W.LPWSTR, C.c_int),
@@ -749,6 +754,8 @@ class PanelWindow:
             raise OSError('The community panel could not attach to the fullscreen launcher.')
         self.hwnd = hwnd
         self.parent = parent
+        self.placement = None
+        self.typing = False
         self.user.ShowWindowAsync(hwnd, SW_HIDE)
         if self.keeps_focus and self.guard_activation(hwnd):
             root.bind_all('<ButtonPress-1>', self.clicked, add='+')
@@ -846,8 +853,10 @@ class PanelWindow:
     def position(self, desktop, parent, page):
         rect = W.RECT()
         origin = W.POINT()
-        if (not self.user.GetClientRect(parent, C.byref(rect)) or not rect.right or not rect.bottom
+        if (not self.user.IsWindowVisible(parent) or self.user.IsIconic(parent)
+                or not self.user.GetClientRect(parent, C.byref(rect)) or rect.right <= 1 or rect.bottom <= 1
                 or not self.user.ClientToScreen(parent, C.byref(origin))):
+            self.placement = None
             return
         footer = desktop.fullscreen_status
         desktop.refresh_fullscreen_status()
@@ -864,7 +873,8 @@ class PanelWindow:
                                                footer_height=footer_height)
         desktop.set_fullscreen_status_width(width)
         placement = origin.x + x, origin.y + y, width, height
-        if placement == self.placement:
+        # A display transition can hide a surface without changing its size.
+        if placement == self.placement and self.user.IsWindowVisible(self.hwnd):
             return
         self.moves.put((self.hwnd, placement))
         self.placement = placement
@@ -886,24 +896,52 @@ class PanelWindow:
             return desktop.pug_panel.panel.winfo_reqheight() + 24
         return None
 
+    def refresh_owner(self):
+        # A mode change can hide or replace the Unreal window. Only
+        # rediscover a visible Unreal window from the owned game process.
+        parent = self.parent
+        if self.user.IsIconic(parent):
+            self.placement = None
+            return False
+        if not self.user.IsWindowVisible(parent):
+            self.placement = None
+            parent = self.menu_window(self.game_pid)
+            if not parent or self.user.IsIconic(parent):
+                return False
+        if self.user.GetParent(self.hwnd) != parent:
+            self.user.SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent)
+            if self.user.GetParent(self.hwnd) != parent:
+                return False
+            self.placement = None
+        self.parent = parent
+        return True
+
     def start(self, desktop, navigate, parent):
         desktop.build_fullscreen_status()
+        if not getattr(self, 'parent', None):
+            self.parent = parent
 
-        def poll():
-            if self.stopped.is_set() or not self.user.IsWindow(parent):
+        def update_page():
+            page = requested_page(self.request)
+            if page == 'match':
+                if self.retail_session is not None and self.page != page:
+                    self.moves.put((self.hwnd, None))
+                    self.placement = None
+                    self.page = page
+                return
+            if self.game_pid is not None:
+                if not self.user.IsWindow(self.hwnd):
+                    self.surface_lost = True
+                    desktop.close()
+                    return
+                if not self.refresh_owner():
+                    return
+            elif not self.user.IsWindow(self.parent):
                 desktop.close()
                 return
             if self.keeps_focus and not self.typing:
                 self.allow_activation(False)
-            page = requested_page(self.request)
             if page is not None:
-                if page == 'match':
-                    if getattr(self, 'retail_session', None) is not None and self.page != page:
-                        self.moves.put((self.hwnd, None))
-                        self.placement = None
-                        self.page = page
-                    desktop.schedule_ui(100, poll)
-                    return
                 if page == 'home':
                     desktop.show_fullscreen_scene()
                 elif page != self.page:
@@ -918,9 +956,19 @@ class PanelWindow:
                     else:
                         desktop.set_play_entry_mode(None)
                         navigate(desktop, page)
-                self.position(desktop, parent, page)
+                self.position(desktop, self.parent, page)
                 self.page = page
-            desktop.schedule_ui(100, poll)
+
+        def poll():
+            if self.stopped.is_set():
+                desktop.close()
+                return
+            # A transient Tk error while changing displays must not stop the
+            # next menu request. Desktop stops scheduling once it closes.
+            try:
+                update_page()
+            finally:
+                desktop.schedule_ui(100, poll)
 
         poll()
         atomic_bytes(self.status_file, b'')
@@ -975,6 +1023,9 @@ def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_wor
                 continue
             parent = panels.menu_window(pid)
             if parent is not None:
+                panels.parent = parent
+                panels.game_pid = pid
+                panels.surface_lost = False
                 atomic_bytes(panels.status_file, 'Connecting to the community server…'.encode('utf-8'))
                 try:
                     from direct_client import main
@@ -987,7 +1038,11 @@ def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_wor
                     failed_page = requested_page(request)
                     atomic_bytes(panels.status_file,
                                  b'Community controls closed. Return home and select a menu to reconnect.')
-                    while not stopped.wait(.15) and requested_page(request) in (None, failed_page):
+                    # A replacement game window can open on the same page. Let
+                    # menu_window rediscover it using the owned process ID.
+                    while (not stopped.wait(.15) and not panels.surface_lost
+                           and panels.user.IsWindow(panels.parent or parent)
+                           and requested_page(request) in (None, failed_page)):
                         pass
                     panels.page = panels.placement = None
                 if panels.restart is not None:
