@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from lupa.lua54 import LuaRuntime
 
@@ -60,6 +61,9 @@ function kismetMaterials:CreateDynamicMaterialInstance(component,parent)
  return material
 end
 local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+local elapsed=0
+function gameplay:GetTimeSeconds(w)assert(w==world);return elapsed end
 probes={};obstacles={}
 function sys:SphereTraceSingleForObjects(target,start,finish,radius,types,complex,ignore,_,hit)
  assert(types[1]==0 and #types==1 and complex and ignore[1]==target and radius==16)
@@ -174,7 +178,15 @@ local pending=nil;local handle=0
 function ExecuteInGameThreadWithDelay(delay,callback)
  assert(not pending);pending=callback;handle=handle+1;return handle
 end
-function follow_once()local callback=assert(pending);pending=nil;callback()end
+function follow_once(dt)
+ elapsed=elapsed+(dt or .02)
+ local callback=assert(pending);pending=nil;callback()
+end
+function enable_frames()
+ function ExecuteInGameThreadAfterFrames(count,callback)
+  assert(count==1 and not pending);pending=callback;frameCount=(frameCount or 0)+1
+ end
+end
 events={};applied={};polled={};presentations={}
 local materials={}
 function materials.apply(target,third)
@@ -195,13 +207,38 @@ env={lease_id='lease',watch_id='watch',now=function()return clock end,
  report=function(event)events[#events+1]=event end,
  material_factory=function()return materials end}
 gameState=object('game_state')
+function participant(target,id,team)
+ local state=target.PlayerState
+ state.class='/Script/Engine.PlayerState'
+ state.r_TeamId=team or 1
+ function state:GetPlayerId()return id end
+ function state:IsOnlyASpectator()return self.observer==true end
+ return state
+end
+function roster(...)
+ local players={...}
+ gameState.PlayerArray={ForEach=function(_,visit)
+  for index,state in ipairs(players)do visit(index-1,{get=function()return state end}) end
+ end}
+end
+function respawn(state,name)
+ local replacement=make_target(name)
+ replacement.PlayerState=state
+ state.PawnPrivate=replacement
+ state.r_bDead=false
+ return replacement
+end
 '''
 
 
 class SpectatorCameraTests(unittest.TestCase):
     def setUp(self):
+        self.load_camera()
+
+    def load_camera(self, setup=''):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(FIXTURE)
+        self.lua.execute(setup)
         factory = self.lua.execute((ROOT / 'lua/spectator_client.lua').read_text(encoding='utf-8'))
         self.lua.globals().service = factory(self.lua.globals().env)
         self.lua.execute('service.tick(pc,ps,gameState)')
@@ -255,33 +292,57 @@ class SpectatorCameraTests(unittest.TestCase):
         assert(#presentations==1 and presentations[1]==true)
         pc.PlayerCameraManager.location.X=-50;follow_once()
         assert(#presentations==1 and presentations[1]==true)
-        assert(active.ThirdPersonCameraBoom.TargetArmLength==580 and active.ThirdPersonCameraComponent.location.Z>280)
+        assert(active.ThirdPersonCameraBoom.TargetArmLength==732.4 and active.ThirdPersonCameraComponent.location.Z>280)
         ''')
 
     def test_chase_uses_aim_yaw_and_stays_above_the_player_at_extreme_pitch(self):
         self.check('''
         active.aim={Pitch=85,Yaw=90,Roll=31};follow_once()
         local arm,camera=active.ThirdPersonCameraBoom,active.ThirdPersonCameraComponent
-        assert(arm.TargetArmLength==580 and camera.rotation.Yaw==90 and camera.rotation.Pitch==-14 and camera.rotation.Roll==0)
+        assert(arm.TargetArmLength==732.4 and camera.rotation.Yaw==90 and camera.rotation.Pitch==-14 and camera.rotation.Roll==0)
         assert(not arm.bUsePawnControlRotation and not arm.bDoCollisionTest)
         local shot=probes[#probes]
-        assert(shot.start.Z==148 and shot.finish.Z>280 and shot.finish.Y<-550)
+        assert(shot.start.Z==148 and shot.finish.Z>280 and shot.finish.Y<-710)
         active.aim.Pitch=-85;follow_once()
-        assert(camera.rotation.Pitch==-14 and arm.TargetArmLength==580)
+        assert(camera.rotation.Pitch==-14 and arm.TargetArmLength==732.4)
         ''')
 
     def test_chase_tries_an_elevated_view_and_a_shoulder_view_before_closing_in(self):
         self.check('''
         obstacles={.08};follow_once()
         local arm,camera=active.ThirdPersonCameraBoom,active.ThirdPersonCameraComponent
-        assert(#probes==2 and camera.rotation.Pitch==-34 and arm.TargetArmLength==580)
+        assert(#probes==2 and camera.rotation.Pitch==-34 and arm.TargetArmLength==732.4)
         obstacles={.08,.1};follow_once()
-        assert(#probes==5 and camera.rotation.Pitch==-26 and camera.rotation.Yaw==55 and arm.TargetArmLength==580)
+        assert(#probes==5 and camera.rotation.Pitch==-26 and camera.rotation.Yaw==55 and arm.TargetArmLength==732.4)
         obstacles={.08,.2,.15,.3};follow_once()
-        assert(#probes==9 and camera.rotation.Yaw==-55 and arm.TargetArmLength==166)
-        follow_once()
-        assert(camera.rotation.Pitch==-14 and arm.TargetArmLength==211)
+        assert(#probes==9 and camera.rotation.Yaw==-55 and math.abs(arm.TargetArmLength-211.72)<.001)
+        follow_once();assert(camera.rotation.Pitch==-14 and math.abs(arm.TargetArmLength-256.72)<.001)
         ''')
+
+    def test_frame_chase_uses_elapsed_time_and_immediate_wall_retraction(self):
+        for rate in (30, 60, 120):
+            with self.subTest(rate=rate):
+                self.load_camera()
+                self.lua.globals().rate = rate
+                self.check('''
+                enable_frames()
+                obstacles={.2,.1,.05,.06};follow_once()
+                local rig=service.owned().rig
+                local start=rig.arm.TargetArmLength
+                assert(math.abs(start-(732.4*.2-8))<.001 and frameCount==1)
+                active.aim.Yaw=90
+                for i=1,rate/10 do
+                 active.RootComponent.position.X=i*1000/rate
+                 follow_once(1/rate)
+                end
+                assert(frameCount==1+rate/10 and math.abs(rig.chaseYaw-90*(1-.75^5))<.001)
+                assert(math.abs(rig.arm.TargetArmLength-(start+225))<.001)
+                obstacles={.1,.08,.05,.05};follow_once(1/rate)
+                assert(math.abs(rig.arm.TargetArmLength-(732.4*.1-8))<.001)
+                local before=#probes
+                keys.F7();follow_once()
+                assert(not pc.third and #probes==before and rig.first.parent==active.eye)
+                ''')
 
     def test_chase_follows_the_rendered_mesh_and_eases_wrapped_aim(self):
         self.check('''
@@ -309,7 +370,7 @@ class SpectatorCameraTests(unittest.TestCase):
         follow_once()
         local rig=service.owned().rig
         assert(rig.camera:IsActive() and not active.eye:IsActive())
-        pc.PlayerCameraManager.location.X=-450
+        pc.PlayerCameraManager.location.X=-732.4
         keys.F7();follow_once()
         assert(not pc.third and rig.first:IsActive() and not rig.camera:IsActive())
         assert(presentations[#presentations]==true)
@@ -443,6 +504,332 @@ class SpectatorCameraTests(unittest.TestCase):
         assert(pc.third)
         active=make_target('respawned');keys.left();follow_once()
         assert(applied[#applied]=='respawned'and pc.third)
+        ''')
+
+    def test_startup_without_native_target_acquires_first_ready_team_player(self):
+        self.load_camera('function pc:ServerRequestStartSpectating() end')
+        self.check('''
+        roster(ps);follow_once()
+        local waiting=participant(make_target('waiting'),1);waiting.PawnPrivate=nil
+        local first=participant(active,2)
+        local second=participant(make_target('other'),3)
+        roster(waiting,second,ps,first)
+        clock=clock+1;follow_once()
+        assert(pc.view==first.PawnPrivate and #pc.directions==0)
+        respawn(waiting,'later')
+        clock=clock+2;follow_once()
+        assert(pc.view==first.PawnPrivate and #pc.directions==0)
+        ''')
+
+    def test_missing_optional_reflection_uses_identity_order_and_timer(self):
+        self.load_camera('''
+        enable_frames()
+        function env.signature(name)
+         if name:find('GetPlayerId')or name:find('GetTimeSeconds')then error('not available')end
+        end
+        function StaticFindObjectTimeError()error('unverified clock called')end
+        StaticFindObject('/Script/Engine.Default__GameplayStatics').GetTimeSeconds=StaticFindObjectTimeError
+        ''')
+        self.check('''
+        local a=participant(active,1)
+        local b=participant(make_target('other'),2)
+        a.GetPlayerId=nil;b.GetPlayerId=nil
+        roster(a,b)
+        follow_once();keys.left();follow_once()
+        assert(pc.view==b.PawnPrivate and not frameCount)
+        ''')
+
+    def test_watched_state_survives_death_and_a_native_target_change(self):
+        self.check('''
+        local first=participant(active,11)
+        local other=make_target('other')
+        roster(first,participant(other,22,2))
+        follow_once();keys.F7()
+        first.PawnPrivate=nil;first.r_bDead=true
+        active=other
+        follow_once()
+        assert(#pc.directions==0,'death must not request the next player')
+        pc.view=other
+        first.r_TeamId=0
+        clock=clock+10;follow_once();clock=clock+5;follow_once()
+        assert(pc.view~=other and applied[#applied]=='player_one')
+        first.r_TeamId=1
+        local replacement=respawn(first,'respawned')
+        replacement.bInitialized=false;follow_once()
+        assert(applied[#applied]=='player_one')
+        replacement.bInitialized=true;follow_once()
+        assert(pc.view==replacement and applied[#applied]=='respawned' and not pc.third)
+        assert(#pc.directions==0)
+        ''')
+
+    def test_replacement_pawn_before_view_update_keeps_the_same_player(self):
+        self.check('''
+        local first=participant(active,1)
+        local second=participant(make_target('other'),2)
+        roster(first,second)
+        follow_once()
+        local fresh=respawn(first,'replacement')
+        active=second.PawnPrivate
+        fresh.PlayerState=second;follow_once()
+        assert(pc.view~=fresh and #pc.directions==0)
+        fresh.PlayerState=first;follow_once()
+        assert(pc.view==fresh and applied[#applied]=='replacement' and pc.third)
+        ''')
+
+    def test_cycle_visits_each_player_once_across_reordering_and_respawn(self):
+        self.check('''
+        local first=participant(active,11)
+        local second=participant(make_target('second'),22,2)
+        local third=participant(make_target('third'),33)
+        local observer=participant(make_target('observer'),15);observer.observer=true
+        local unassigned=participant(make_target('unassigned'),16,3)
+        local elsewhere=participant(make_target('other_world'),17)
+        function elsewhere:GetWorld()return object('elsewhere')end
+        second.PawnPrivate=nil;second.r_bDead=true
+        roster(ps,third,observer,second,elsewhere,first,unassigned,second)
+        follow_once()
+        keys.left();follow_once();clock=clock+8;follow_once()
+        assert(pc.view~=third.PawnPrivate and #pc.directions==0)
+        roster(second,first,third)
+        local fresh=respawn(second,'new_second')
+        follow_once();assert(pc.view==fresh)
+        keys.left();follow_once();assert(pc.view==third.PawnPrivate)
+        keys.left();follow_once();assert(pc.view==first.PawnPrivate)
+        keys.right();follow_once();assert(pc.view==third.PawnPrivate)
+        keys.right();keys.right();follow_once();assert(pc.view==first.PawnPrivate)
+        pc.bShowMouseCursor=true;keys.left();follow_once();assert(pc.view==first.PawnPrivate)
+        assert(#pc.directions==0 and pc.third)
+        ''')
+
+    def test_departure_changes_target_once_and_empty_roster_does_not_spin(self):
+        self.check('''
+        local first=participant(active,1)
+        local second=participant(make_target('second'),2)
+        local third=participant(make_target('third'),3)
+        roster(first,second,third);follow_once()
+        roster(second,third);clock=clock+1;follow_once()
+        roster(first,second,third);clock=clock+1;follow_once()
+        assert(pc.view==first.PawnPrivate,'a partial roster is not a departure')
+        first.alive=false;roster(third,second);clock=clock+1;follow_once()
+        assert(pc.view==second.PawnPrivate)
+        second.alive=false;roster()
+        for i=1,5 do clock=clock+2;follow_once()end
+        roster(third);clock=clock+1;follow_once()
+        assert(pc.view==third.PawnPrivate and #pc.directions==0)
+        ''')
+
+    def test_pending_native_cycle_never_gets_a_second_automatic_step(self):
+        self.check('''
+        follow_once()
+        active=make_target('second');active.bInitialized=false
+        keys.left()
+        local pending=active
+        active=make_target('third')
+        follow_once();clock=clock+5;follow_once()
+        assert(#pc.directions==1 and pc.directions[1]==1)
+        pending.bInitialized=true;follow_once()
+        assert(applied[#applied]=='second')
+        ''')
+
+    def test_camera_does_not_flip_at_a_wall_clearance_boundary(self):
+        self.check('''
+        obstacles={(299+8)/732.4};follow_once()
+        local camera=active.ThirdPersonCameraComponent
+        assert(camera.rotation.Pitch==-34)
+        for _,distance in ipairs({301,299,301})do
+         obstacles={(distance+8)/732.4};follow_once()
+         assert(camera.rotation.Pitch==-34,'flipped between two almost equal clearances')
+        end
+        obstacles={(350+8)/732.4};follow_once()
+        assert(camera.rotation.Pitch==-14)
+        ''')
+
+    def test_nearly_equal_blocked_shoulders_do_not_swap_sides(self):
+        self.check('''
+        for _,delta in ipairs({1,-1,1,-1})do
+         obstacles={.1,.2,(268+delta)/732.4,(268-delta)/732.4}
+         follow_once()
+         assert(active.ThirdPersonCameraComponent.rotation.Yaw==55)
+         assert(math.abs(active.ThirdPersonCameraBoom.TargetArmLength-(260+delta))<.001)
+        end
+        obstacles={.1,.2,.1,.4};follow_once()
+        assert(active.ThirdPersonCameraComponent.rotation.Yaw==-55)
+        ''')
+
+    def test_delayed_native_response_is_not_undone_when_roster_returns(self):
+        self.check('''
+        local first=participant(active,1)
+        local second=participant(make_target('other'),2)
+        roster(first,second);follow_once()
+        gameState.PlayerArray=nil
+        function pc:ServerSpectateNext(direction)table.insert(self.directions,direction)end
+        keys.left()
+        roster(first,second);clock=clock+1;follow_once()
+        pc.view=second.PawnPrivate;follow_once()
+        assert(pc.view==second.PawnPrivate and #pc.directions==1)
+        gameState.alive=false
+        gameState=object('new_state');roster(first,second)
+        service.tick(pc,ps,gameState)
+        keys.right();follow_once()
+        assert(pc.view==first.PawnPrivate and #pc.directions==1)
+        ''')
+
+    def test_rejected_refresh_back_to_a_player_is_throttled(self):
+        self.check('''
+        local first=participant(active,1)
+        local target=make_target('second')
+        roster(first,participant(target,2))
+        follow_once()
+        local change=pc.SetViewTargetWithBlend
+        local calls=0
+        function pc:SetViewTargetWithBlend(view,...)
+         calls=calls+1
+         if self.view==self.spectator and view==target then self.view=active;return end
+         change(self,view,...)
+        end
+        keys.left();for i=1,12 do follow_once()end
+        assert(calls==3 and pc.view==active)
+        pc.SetViewTargetWithBlend=change;clock=clock+1;follow_once()
+        assert(pc.view==target)
+        ''')
+
+    def test_camera_waits_for_root_and_skips_stale_owned_components(self):
+        self.check('''
+        local first=participant(active,1)
+        local target=make_target('second')
+        local second=participant(target,2)
+        roster(first,second);follow_once()
+        local root=target.RootComponent
+        target.RootComponent=nil
+        keys.left();follow_once()
+        assert(not target.ThirdPersonCameraBoom and not target.ThirdPersonCameraComponent)
+        target.RootComponent=root;follow_once()
+        assert(pc.view==target and service.owned().rig.target==target)
+        local old=target.ThirdPersonCameraComponent
+        old.alive=false
+        function old:K2_SetWorldLocationAndRotation()error('wrote a dead camera')end
+        function old:IsActive()error('read a dead camera')end
+        keys.F8();follow_once()
+        assert(target.ThirdPersonCameraComponent~=old and not service.owned().stopped)
+        target.RootComponent=nil;follow_once()
+        target.RootComponent=root;follow_once()
+        assert(service.owned().rig.target==target)
+        ''')
+
+    def test_swap_rechecks_ownership_on_fresh_inventory_before_camera_cleanup(self):
+        # UE4SS returns an array of userdata with a Lua get method.
+        self.lua.globals().rootParam = SimpleNamespace(get=self.lua.eval('function() return old.RootComponent end'))
+        self.lua.globals().cameraParam = SimpleNamespace(get=self.lua.eval('function() return fresh end'))
+        self.check('''
+        follow_once()
+        old=active
+        local stale=old.ThirdPersonCameraComponent
+        stale.alive=false
+        function stale:K2_DestroyComponent()error('used cached wrapper')end
+        fresh=object(stale.name);fresh.address=stale.address
+        old.ThirdPersonCameraComponent=fresh
+        function old.eye:SetActive(value)
+         self.active=value
+         if value then pc.view=old end -- native re-entry during lens restoration
+        end
+        function fresh:IsValid()return true end
+        function old.RootComponent:IsValid()return true end
+        function fresh:GetOwner()return old end
+        function fresh:K2_DestroyComponent()
+         assert(pc.view~=old and old.ThirdPersonCameraComponent==nil)
+         fresh.alive=false
+        end
+        function old:K2_GetComponentsByClass()
+         return fresh.alive and {rootParam,cameraParam} or {rootParam}
+        end
+        active=make_target('second')
+        roster(participant(old,1),participant(active,2))
+        keys.left();follow_once()
+        assert(fresh.alive and pc.view==old)
+        follow_once()
+        assert(not fresh.alive and service.owned().rig.target==active and not service.owned().stopped)
+        ''')
+
+    def test_partial_component_inventory_defers_cleanup_and_retries_the_same_rig(self):
+        # Check each read: before retirement, after lens restoration, then
+        # after destroying the first component while the second is still live.
+        for fail_at in (1, 2, 3):
+            with self.subTest(fail_at=fail_at):
+                self.load_camera()
+                self.lua.globals().failAt = fail_at
+                for name in ('root', 'camera', 'arm', 'garbage'):
+                    self.lua.globals()[name+'Param'] = SimpleNamespace(
+                        get=self.lua.eval('function() return '+name+' end'))
+                self.check('''
+                follow_once()
+                local prior=service.owned().rig
+                local old=active
+                root,camera,arm=old.RootComponent,prior.camera,prior.arm
+                garbage=object('expired');garbage.alive=false
+                function garbage:GetOwner()error('read an expired component')end
+                local reads,destroyed=0,0
+                for _,part in ipairs({root,camera,arm,garbage})do
+                 function part:IsValid()return self.alive end
+                 function part:K2_DestroyComponent()
+                  assert(self.alive and self~=root and pc.view~=old)
+                  self.alive=false;destroyed=destroyed+1
+                 end
+                end
+                function old:K2_GetComponentsByClass()
+                 reads=reads+1
+                 local inventory={rootParam}
+                 if reads==failAt then table.insert(inventory,garbageParam)end
+                 if camera.alive then table.insert(inventory,cameraParam)end
+                 if arm.alive then table.insert(inventory,armParam)end
+                 return inventory
+                end
+                active=make_target('second')
+                roster(participant(old,1),participant(active,2))
+                keys.left();follow_once()
+                assert(service.owned().rig==prior and #service.owned().retired==0)
+                assert(not service.owned().stopped and arm.alive and destroyed==(failAt==3 and 1 or 0))
+                follow_once()
+                assert(service.owned().rig.target==active and destroyed==2 and root.alive)
+                ''')
+
+    def test_frame_scheduler_rejection_uses_only_one_timer_and_stops_on_retirement(self):
+        self.check('''
+        function ExecuteInGameThreadAfterFrames()return false end
+        follow_once();follow_once()
+        local count=#probes
+        service.retire();follow_once()
+        assert(#probes==count and service.owned().stopped)
+        ''')
+
+    def test_failed_change_does_not_spam_or_modify_a_rejected_player(self):
+        self.check('''
+        local first=participant(active,1)
+        local target=make_target('second')
+        local second=participant(target,2)
+        roster(first,second);follow_once()
+        local change=pc.SetViewTargetWithBlend
+        local attempts=0
+        function pc:SetViewTargetWithBlend(view,...)
+         if view==target then attempts=attempts+1;return end
+         change(self,view,...)
+        end
+        keys.left();for i=1,10 do follow_once()end
+        assert(attempts==1 and not target.ThirdPersonCameraComponent)
+        pc.SetViewTargetWithBlend=change;clock=clock+1;follow_once()
+        assert(pc.view==target and service.owned().rig.target==target)
+        ''')
+
+    def test_bounded_retirement_waits_for_collection_and_resumes(self):
+        self.check('''
+        follow_once()
+        -- Empty component inventories emulate retired actors awaiting native GC.
+        for i=1,70 do active=make_target('target'..i);keys.left();follow_once()end
+        assert(not service.owned().stopped and #service.owned().retired==64)
+        for _,r in ipairs(service.owned().retired)do
+         r.target.alive=false;r.camera.alive=false;r.arm.alive=false
+        end
+        follow_once()
+        assert(service.owned().rig.target==active and #service.owned().retired==0)
         ''')
 
     def test_clicks_leave_menus_alone(self):

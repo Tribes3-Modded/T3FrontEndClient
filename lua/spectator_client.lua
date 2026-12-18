@@ -4,7 +4,10 @@ return function(env)
  local valid,scope,signature,report=assert(env.valid),assert(env.scope),assert(env.signature),assert(env.report)
  local passive=env.passive==true
  local pc,ps,world,rig,nextHandle;local stopped=false;local started=false;local primed=false
- local ready=false;local lastNext=0;local lastTarget=nil
+ local ready=false;local lastTarget=nil
+ local match,watched,checkedAt,missingSince
+ local nativeStepAt,nativeSource
+ local playerIds,gameplayClock
  local preferredThird=true
  local renderedThird=nil
  local cameraRefresh=false
@@ -14,7 +17,7 @@ return function(env)
  local materials=nil
  local retired={}
  local service={};local now=env.now or os.time
- local chaseDistance,chaseHeight=580,48
+ local chaseDistance,chaseHeight=732.4,48 -- original 580 cm plus five feet, chase only
  local cameraProbe,surfaceMargin=16,8
  local comfortableDistance=300
  local cameraAngles={{-14,0},{-34,0},{-26,55},{-26,-55}}
@@ -73,12 +76,18 @@ return function(env)
  end
  local function observer_context()
   return local_context() and ps:IsOnlyASpectator() and not valid(pc.Pawn)
+   and valid(match)and same(match:GetWorld(),world)
  end
  local function prime()
   if primed then return end
   local callback=StaticFindObject('/Script/Topaz.TopGameMode_Topaz:OnGeneratorOnline');assert(valid(callback),'spectator_client_property_initializer_required')
   callback:ForEachProperty(function(p)assert(type(p.GetPropertyClass)=='function'and p:GetPropertyClass():GetFullName()=='Class /Script/Topaz.TopGenerator','spectator_client_object_binding_required')end)
   signature('/Script/Engine.PlayerState:IsOnlyASpectator',{{'ReturnValue','BoolProperty',0}})
+  -- A different engine layout can still use stable actor order and timer cadence.
+  playerIds=pcall(signature,'/Script/Engine.PlayerState:GetPlayerId',{{'ReturnValue','IntProperty',0}})
+  if pcall(signature,'/Script/Engine.GameplayStatics:GetTimeSeconds',{{'WorldContextObject','ObjectProperty',0},{'ReturnValue','DoubleProperty',8}})then
+   gameplayClock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+  end
   signature('/Script/Engine.Controller:GetViewTarget',{{'ReturnValue','ObjectProperty',0}})
   signature('/Script/Valhalla.ValCharacter:GetThirdPersonCameraAlpha',{{'ReturnValue','FloatProperty',0}})
   signature('/Script/Engine.PlayerCameraManager:GetCameraLocation',{{'ReturnValue','StructProperty',0}})
@@ -145,7 +154,11 @@ return function(env)
   for i,parameter in ipairs(raw)do
    assert(type(parameter)=='userdata'and type(parameter.get)=='function','spectator_camera_component_parameter_required')
    local component=parameter:get()
-   assert(component and type(component.IsValid)=='function'and valid(component),'spectator_camera_component_object_required')
+   -- A component can expire between enumeration and unwrapping. A partial
+   -- inventory is neither an empty actor nor proof that cleanup succeeded.
+   if component==nil then return nil end
+   assert(type(component.IsValid)=='function','spectator_camera_component_object_required')
+   if not valid(component)then return nil end
    assert(same(component:GetOwner(),target),'spectator_camera_inventory_owner_changed')
    components[i]=component
   end
@@ -182,10 +195,13 @@ return function(env)
   end
   r.hiddenParts=nil
  end
+ local function owned_by(component,key,target)
+  return valid(component)and identity(component)==key and same(component:GetOwner(),target)
+ end
  local function hide_viewmodel(r)
   restore_world_parts(r)
-  if valid(r.viewArms)and r.viewArms:IsVisible()then r.viewArms:SetVisibility(false,false)end
-  if valid(r.viewGun)and r.viewGun:IsVisible()then r.viewGun:SetVisibility(false,false)end
+  if owned_by(r.viewArms,r.viewArmsIdentity,r.target)and r.viewArms:IsVisible()then r.viewArms:SetVisibility(false,false)end
+  if owned_by(r.viewGun,r.viewGunIdentity,r.target)and r.viewGun:IsVisible()then r.viewGun:SetVisibility(false,false)end
  end
  local function attach_viewmodel(r,field,boundsScale)
   local component=r.target:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,viewmodelTransform,false)
@@ -295,9 +311,11 @@ return function(env)
    return true
   end
   local r=rig;local target=r.target
+  r.retiring=true
   local components=nil
-  if valid(target)and identity(target)==r.identity then
+  if valid(target)and identity(target)==r.identity and same(target:GetWorld(),world)and not target:HasAuthority()then
    components=component_inventory(target)
+   if not components then return false end
   end
   if components and #components>=1 then
    -- The native camera manager may cache the component selected on entering
@@ -315,22 +333,31 @@ return function(env)
   if components and #components>=1 then
    -- A stored Lua wrapper is not a native lifetime guarantee. Never put an
    -- invalid original back into a reflected camera field during restoration.
-   if r.camera and same(target.ThirdPersonCameraComponent,r.camera)then target.ThirdPersonCameraComponent=valid(r.originalCamera)and r.originalCamera or nil end
-   if r.arm and same(target.ThirdPersonCameraBoom,r.arm)then target.ThirdPersonCameraBoom=valid(r.originalArm)and r.originalArm or nil end
-   if r.changedForce and target.bForceOnlySpectatorToThirdPerson==false then target.bForceOnlySpectatorToThirdPerson=r.originalForce end
-   if r.first and same(target.FirstPersonCameraComponent,r.first) then
-    target.FirstPersonCameraComponent=valid(r.nativeEye) and r.nativeEye or nil
+   local function restore_field(field,key,original)
+    if key and owned_by(target[field],key,target)then
+     target[field]=valid(original)and same(original:GetOwner(),target)and original or nil
+    end
    end
+   restore_field('ThirdPersonCameraComponent',r.cameraIdentity,r.originalCamera)
+   restore_field('ThirdPersonCameraBoom',r.armIdentity,r.originalArm)
+   restore_field('FirstPersonCameraComponent',r.firstIdentity,r.nativeEye)
+   if r.changedForce and target.bForceOnlySpectatorToThirdPerson==false then target.bForceOnlySpectatorToThirdPerson=r.originalForce end
    for _,lens in pairs(r.disabledCameras) do
     if valid(lens) and same(lens:GetOwner(),target) and not lens:IsActive() then lens:SetActive(true,false) end
    end
-   for _,entry in ipairs({{r.viewArms,r.viewArmsIdentity},{r.viewGun,r.viewGunIdentity},{r.first,r.firstIdentity},{r.camera,r.cameraIdentity},{r.arm,r.armIdentity}})do
-    local component,wanted=entry[1],entry[2]
-    local present=false
-    for _,current in ipairs(components)do if valid(current)and identity(current)==wanted then present=true end end
-    if present then
-     assert(valid(component)and identity(component)==wanted,'spectator_camera_component_identity_changed')
-     assert(same(component:GetOwner(),target),'spectator_camera_cleanup_owner_changed')
+   -- Use the freshly enumerated component. A cached wrapper can already be stale.
+   components=component_inventory(target)
+   if not components or #components==0 then return false end
+   for _,field in ipairs({'viewArms','viewGun','first','camera','arm'})do
+    local wanted=r[field..'Identity']
+    local component
+    for _,current in ipairs(components)do
+     if wanted and owned_by(current,wanted,target)then component=current;break end
+    end
+    if component then
+     -- Reactivating an original lens can make the camera manager re-enter
+     -- the old pawn during cleanup. Defer destruction until it leaves again.
+     if valid(pc)and same(viewed_pawn(),target)then return false end
      local address,name=component:GetAddress(),component:GetFullName()
      component:K2_DestroyComponent(component)
      -- ProcessEvent skips garbage objects, so calling IsBeingDestroyed on a
@@ -340,7 +367,7 @@ return function(env)
      -- snapshot still contains the camera just destroyed above; its garbage
      -- wrapper must never be queried while removing the arm.
      components=component_inventory(target)
-     assert(#components>=1,'spectator_camera_component_inventory_bound')
+     if not components or #components==0 then return false end
      for _,current in ipairs(components)do
       assert(not(valid(current)and current:GetAddress()==address and current:GetFullName()==name),'spectator_camera_cleanup_unconfirmed')
      end
@@ -371,9 +398,23 @@ return function(env)
   r.target.bForceOnlySpectatorToThirdPerson=false
   return true
  end
+ -- FIX(spectator-chase-rig) #576: recheck the current replica before every camera write.
+ -- Depends on: owned live lenses, an attached pawn root and bounded cleanup after swaps.
+ local function live_rig(target)
+  if not rig or rig.retiring or not same(rig.target,target)or rig.identity~=identity(target)then return false end
+  return owned_by(rig.camera,rig.cameraIdentity,target)and owned_by(rig.arm,rig.armIdentity,target)
+   and (not rig.first or owned_by(rig.first,rig.firstIdentity,target))
+   and (not rig.viewGun or owned_by(rig.viewGun,rig.viewGunIdentity,target))
+   and (not rig.viewArms or owned_by(rig.viewArms,rig.viewArmsIdentity,target))
+ end
  local function target_rig(target)
-  if rig and same(rig.target,target)then return true end
+  if live_rig(target)then return true end
   if not release_rig() then return false end
+  -- If GC falls behind rapid switching, wait instead of creating another rig
+  -- whose ownership we could no longer track on retirement.
+  if #retired>=64 then return false end
+  local root=target.RootComponent
+  if not valid(root)or not same(root:GetOwner(),target)then return false end
   assert(not target:HasAuthority()and same(target:GetWorld(),world),'spectator_camera_remote_replica_required')
   local r={target=target,identity=identity(target),originalCamera=target.ThirdPersonCameraComponent,originalArm=target.ThirdPersonCameraBoom,originalForce=target.bForceOnlySpectatorToThirdPerson,disabledCameras={}}
   assert(type(r.originalForce)=='boolean','spectator_original_camera_policy_required')
@@ -392,8 +433,6 @@ return function(env)
   r.camera=target:AddComponentByClass(StaticFindObject('/Script/Engine.CameraComponent'),false,transform,false)
   if valid(r.camera)then r.cameraIdentity=identity(r.camera)end
   assert(valid(r.camera)and same(r.camera:GetOwner(),target),'spectator_local_camera_creation_failed')
-  local root=target.RootComponent
-  assert(valid(root)and same(root:GetOwner(),target),'spectator_local_camera_root_required')
   r.camera:SetAbsolute(false,true,false)
   assert(r.camera:K2_AttachToComponent(root,FName('None'),0,0,0,false),'spectator_local_camera_attach_failed')
   target.ThirdPersonCameraBoom=r.arm;target.ThirdPersonCameraComponent=r.camera
@@ -486,20 +525,37 @@ return function(env)
   assert(valid(sys),'spectator_chase_system_library_required')
   local aim=r.target:GetBaseAimRotation().Yaw
   local yaw=r.chaseYaw or aim
+  local time=valid(gameplayClock)and gameplayClock:GetTimeSeconds(world)or nil
+  -- Keep the former 20 ms response at any frame rate and limit catch-up after a stall.
+  local steps=time and r.chaseTime and math.max(0,math.min(5,(time-r.chaseTime)/.02))or 1
+  r.chaseTime=time
   -- Interpolate on the shortest arc so replicated heading steps and the
   -- wrap at north don't snap the chase camera from one side to the other.
-  yaw=yaw+((aim-yaw+180)%360-180)*.25
+  yaw=yaw+((aim-yaw+180)%360-180)*(1-.75^steps)
   r.chaseYaw=yaw
   local pivot=chase_pivot(r)
-  local bestDistance,bestPitch,bestYaw=-1,cameraAngles[1][1],yaw
-  for _,angle in ipairs(cameraAngles)do
+  local bestDistance,bestIndex=-1,1
+  local previousClearance
+  for index,angle in ipairs(cameraAngles)do
    local pitch,heading=angle[1],yaw+angle[2]
    local distance=chase_clearance(sys,r,pivot,pitch,heading)
-   if distance>bestDistance then bestDistance,bestPitch,bestYaw=distance,pitch,heading end
-   if bestDistance>=comfortableDistance then break end
+   if index==r.chaseAngle then previousClearance=distance end
+   if distance>bestDistance then bestDistance,bestIndex=distance,index end
+   -- Avoid rocking between two views when the wall clearance straddles
+   -- the threshold. Never reuse a previous frame's clearance.
+   local margin=index<(r.chaseAngle or 1)and 2*cameraProbe or 0
+   if distance>=comfortableDistance+margin then bestDistance,bestIndex=distance,index;break end
   end
+  -- In a tight corridor neither shoulder clears the threshold. Keep the
+  -- current shoulder if nearly tied, using only its newly traced distance.
+  if bestDistance<comfortableDistance and previousClearance and previousClearance>cameraProbe
+     and bestDistance-previousClearance<=2*cameraProbe then
+   bestDistance,bestIndex=previousClearance,r.chaseAngle
+  end
+  r.chaseAngle=bestIndex
+  local bestPitch,bestYaw=cameraAngles[bestIndex][1],yaw+cameraAngles[bestIndex][2]
   -- Retract immediately for an obstacle and ease back as clearance returns.
-  local length=r.chaseLength and math.min(bestDistance,r.chaseLength+45)or bestDistance
+  local length=r.chaseLength and math.min(bestDistance,r.chaseLength+45*steps)or bestDistance
   r.chaseLength=length
   r.arm.TargetArmLength=length
   -- Remote actor components can retain the spring arm's initial socket pose.
@@ -507,11 +563,14 @@ return function(env)
   local location=chase_endpoint(pivot,bestPitch,bestYaw,length)
   r.camera:K2_SetWorldLocationAndRotation(location,{Pitch=bestPitch,Yaw=bestYaw,Roll=0},false,{},true)
  end
- local function current_target()
-  local target=viewed_pawn()
+ local function ready_pawn(target)
   local characterClass=StaticFindObject('/Script/Valhalla.ValCharacter')
   if valid(target)and target:IsA(characterClass)and same(target:GetWorld(),world)and target.bInitialized==true
    and not same(target,pc.Pawn) then
+   if not passive then
+    local root=target.RootComponent
+    if target:HasAuthority()or not valid(root)or not same(root:GetOwner(),target)then return nil end
+   end
    -- Replicated initialization can precede the PlayerState's pawn update.
    -- This boundary owns readiness; consumers must not assert through that lag.
    local state=target.PlayerState
@@ -519,16 +578,127 @@ return function(env)
   end
   return nil
  end
+ local function current_target()
+  return ready_pawn(viewed_pawn())
+ end
+ -- FIX(spectator-watch-player) #576: the watched player outlives the viewed pawn.
+ -- Depends on: native spectator admission, same-world PlayerArray and reciprocal PawnPrivate.
+ -- Use the server's initial view. Only a click or a departure changes that selection.
+ local function viewed_state()
+  local view=pc:GetViewTarget()
+  if not valid(view)or not same(view:GetWorld(),world)then return end
+  if view:IsA(StaticFindObject('/Script/Engine.PlayerState'))then return view end
+  if view:IsA(StaticFindObject('/Script/Valhalla.ValCharacter'))then return view.PlayerState end
+ end
+ local function participant(state)
+  return valid(state)and not same(state,ps)and same(state:GetWorld(),world)
+   and not state:IsOnlyASpectator()
+ end
+ local function assigned(state)
+  return state.r_TeamId==1 or state.r_TeamId==2
+ end
+ local function before(a,b)
+  return a.id<b.id or (a.id==b.id and a.key<b.key)
+ end
+ local function select_player(step)
+  if not valid(match)or not same(match:GetWorld(),world)or not match.PlayerArray then return false end
+  local stamp=now()
+  checkedAt=stamp
+  local source=watched and watched.key
+  if not source then
+   local initial=viewed_state()
+   if participant(initial)then source=identity(initial)end
+   -- A manual native step can outlive a temporarily unavailable roster.
+   -- Don't lock the old view back in while the server reply is in flight.
+   if nativeStepAt and stamp-nativeStepAt<2 and (not source or source==nativeSource)then return false end
+   nativeStepAt=nil
+  end
+  -- Snapshot on input and at most once a second otherwise, never per camera frame.
+  -- Array order changes on removals. Keep dead and respawning players in the cycle.
+  local players,seen={},{}
+  match.PlayerArray:ForEach(function(_,element)
+   local state=element:get()
+   if not participant(state)then return end
+   local key=identity(state)
+   if seen[key]then return end
+   seen[key]=true
+   if not assigned(state)then return end
+   players[#players+1]={state=state,key=key,id=playerIds and state:GetPlayerId()or 0}
+  end)
+  table.sort(players,before)
+  -- The observer can join before the first player spawns. If the native
+  -- start request gave us no player, acquire one once the roster is ready.
+  if not source then
+   for i=1,#players do
+    local entry=players[step==-1 and #players-i+1 or i]
+    local pawn=ready_pawn(entry.state.PawnPrivate)
+    if pawn and same(pawn.PlayerState,entry.state)then watched=entry;return true end
+   end
+   return false
+  end
+  for i,entry in ipairs(players)do
+   if entry.key==source then
+    watched=players[(i-1+(step or 0))%#players+1]
+    missingSince=nil
+    return true
+   end
+  end
+  if not watched then return false end
+  -- A team can clear during a respawn even though the player is still here.
+  if seen[source]and not step then missingSince=nil;return true end
+  -- A replicated roster can be incomplete for a tick. When a player leaves,
+  -- pick their neighbour once, without sending repeated server cycle requests.
+  missingSince=missingSince or stamp
+  if not step and valid(watched.state)and stamp-missingSince<2 then return true end
+  if #players>0 then
+   local nextIndex=1
+   while players[nextIndex]and before(players[nextIndex],watched)do nextIndex=nextIndex+1 end
+   watched=players[(nextIndex-1+(step==-1 and -1 or 0))%#players+1]
+   missingSince=nil
+  else
+   watched.state=nil -- keep only the ordering key while the roster is empty
+  end
+  return true
+ end
+ local rejectedView,rejectedAt
+ local function point_at(actor)
+  local key=identity(actor)
+  if rejectedView==key and rejectedAt==now()then return false end
+  pc:SetViewTargetWithBlend(actor,0,0,0,false)
+  if not same(pc:GetViewTarget(),actor)then
+   rejectedView,rejectedAt=key,now()
+   return false
+  end
+  rejectedView=nil
+  return true
+ end
+ local function watched_pawn()
+  if now()~=checkedAt then select_player()end
+  if not watched then return current_target()end
+  local state=watched.state
+  local target=participant(state)and assigned(state)and identity(state)==watched.key and ready_pawn(state.PawnPrivate)
+  if not target or not same(target.PlayerState,state)then
+   -- Native spectating may move on while the chosen player is between pawns.
+   -- Wait on our own camera rather than showing someone else's view.
+   local spectator=spectator_pawn()
+   if spectator and not same(viewed_state(),state)and not same(pc:GetViewTarget(),spectator)then
+    point_at(spectator)
+   end
+   return
+  end
+  if not same(current_target(),target)then
+   if not point_at(target)or not same(current_target(),target)then return end
+   cameraRefresh=true
+  end
+  return target
+ end
  local function refresh_camera(target)
   local spectator=spectator_pawn()
   if not spectator then return false end
   -- Val's camera manager caches its component when the view target changes.
   -- Re-enter the same native target after installing a viewer-local rig or
   -- changing perspective; no server target or possession is changed.
-  pc:SetViewTargetWithBlend(spectator,0,0,0,false)
-  if not same(pc:GetViewTarget(),spectator) then return false end
-  pc:SetViewTargetWithBlend(target,0,0,0,false)
-  return same(viewed_pawn(),target)
+  return point_at(spectator)and point_at(target)and same(viewed_pawn(),target)
  end
  local function select_perspective()
   if pc:IsThirdPerson()==preferredThird then
@@ -583,7 +753,7 @@ return function(env)
    rig.chaseMesh=target:GetMesh3P()
    update_chase(rig)
   elseif not update_first_person(rig) then
-   update_presentation(target,true)
+   if same(current_target(),target)then update_presentation(target,true)end
    return false
   end
   select_lens(rig,preferredThird)
@@ -609,12 +779,19 @@ return function(env)
  function service.action(action)
   scope()
   if stopped or not observer_context() then return end
-  if action=='next'or action=='previous'then pc:ServerSpectateNext(action=='next'and 1 or -1)
+  if action=='next'or action=='previous'then
+   local step=action=='next'and 1 or -1
+   if not select_player(step)then
+    watched=nil;missingSince=nil
+    local current=viewed_state()
+    nativeStepAt=now();nativeSource=valid(current)and identity(current)or nil
+    pc:ServerSpectateNext(step)
+   end
   elseif action=='first'or action=='third'then
    preferredThird=action=='third'
    cameraRefresh=true;modeRetryAt=nil
    local target=current_target()
-   if target and same(rig and rig.target,target) then apply_view(target)
+   if target and live_rig(target)and (not watched or same(watched.state,target.PlayerState))then apply_view(target)
    else select_perspective()end
    report('SPECTATOR_VIEW|mode='..action)
   else error('spectator_unknown_camera_action')end
@@ -640,14 +817,13 @@ return function(env)
   local idle=pc.AFKTimer
   assert(type(idle)=='number'and idle==idle and idle>=0 and idle<math.huge,'spectator_idle_timer_invalid')
   pc.AFKTimer=0
-  sweep_retired();local target=current_target()
+  sweep_retired();local target=watched_pawn()
   if not target then
    select_perspective()
-   if release_rig() then lastTarget=nil;renderedThird=nil end
-   if now()-lastNext>=2 then lastNext=now();pc:ServerSpectateNext(1)end
+   if rig and release_rig()then lastTarget=nil;renderedThird=nil end
    return
   end
-  local changed=lastTarget~=identity(target)
+  local changed=lastTarget~=identity(target)or not live_rig(target)
   if changed then
    if not target_rig(target) then return end
    lastTarget=identity(target);renderedThird=nil;cameraRefresh=true
@@ -668,6 +844,14 @@ return function(env)
     stopped=true;local cleaned,reason=pcall(cleanup)
     report('RUNTIME_ERROR|spectator_camera|'..tostring(why)..(cleaned and''or'|cleanup_retained='..tostring(reason)))
    end
+  end
+  -- Track the interpolated character mesh on game frames in chase mode.
+  -- Keep exactly one owned callback, including on older timer-only runtimes.
+  if preferredThird and valid(gameplayClock)and type(ExecuteInGameThreadAfterFrames)=='function'then
+   owned={};nextHandle=owned
+   local ok,scheduled=pcall(ExecuteInGameThreadAfterFrames,1,callback)
+   if ok and scheduled~=false then return end
+   nextHandle=nil
   end
   owned=ExecuteInGameThreadWithDelay(20,callback)
   assert(type(owned)=='number'and owned%1==0,'spectator_timer_registration_unknown');nextHandle=owned
@@ -690,8 +874,12 @@ return function(env)
  function service.tick(controller,state,gameState)
   assert(not passive,'spectator_lease_runtime_required')
   scope()
+  if started and same(controller,pc)and same(state,ps)and valid(gameState)
+     and same(gameState:GetWorld(),world)and not same(gameState,match)then
+   match=gameState;watched=nil;checkedAt=nil;missingSince=nil;nativeStepAt=nil
+  end
   if not started then
-   pc=controller;ps=state;world=pc:GetWorld()
+   pc=controller;ps=state;world=pc:GetWorld();match=gameState
    if not local_context() or not same(gameState:GetWorld(),world)then return end
    prime()
    if not observer_context() then return end
