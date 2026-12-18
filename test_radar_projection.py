@@ -118,6 +118,12 @@ local function slot()
     return s
 end
 widget.MapTexture={Brush={ResourceObject=widget.Material},Slot=slot()}
+widget.MapTexture.RenderTransform={Translation={X=0,Y=0}}
+function widget.MapTexture:SetRenderTranslation(t)
+    if f.fail_translation and self==f.terrain then error('terrain unavailable') end
+    self.RenderTransform.Translation={X=t.X,Y=t.Y}
+    self.moves=(self.moves or 0)+1
+end
 local rotator=object('MapRotator')
 function rotator:GetOuter() return widget end
 function widget.MapTexture:GetParent() return rotator end
@@ -126,6 +132,8 @@ function StaticConstructObject(class,tree)
     assert(class:GetFullName()=='Image' and tree==widget)
     if f.fail_underlay then error('optional layer unavailable') end
     local img=object('Captured terrain')
+    img.RenderTransform={Translation={X=0,Y=0}}
+    img.SetRenderTranslation=widget.MapTexture.SetRenderTranslation
     function img:SetBrushFromMaterial(material) self.material=material end
     function img:SetVisibility(value) self.visibility=value end
     function img:GetParent() return self.parent end
@@ -171,6 +179,8 @@ end
 function widget:UpdateTranslation(delta,interpolate)
     assert(delta==0 and not interpolate)
     self.CachedMapTranslation=self.TargetTranslation
+    -- Retail translates the image itself, not its parent canvas.
+    self.MapTexture:SetRenderTranslation(self.CachedMapTranslation)
 end
 function widget:UpdateTexture()
     self.refreshes=(self.refreshes or 0)+1
@@ -392,6 +402,69 @@ class RadarProjectionTest(unittest.TestCase):
                 self.assertEqual((base.writes, f.requests), (1, 1))
                 self.assertAlmostEqual(w.TargetTranslation.X, -3500 * w.MapScale)
 
+    def cropped_hud(self):
+        return self.fixture(*MAPS[-1], minimap=(
+            "{center={1500,-4000},extent={60000,100000},image_file='valid.png',"
+            "image_bounds={{-28500,-54000},{31500,46000}}}"
+        ))
+
+    def test_cropped_hud_terrain_tracks_rendered_art_each_frame_and_on_respawn(self):
+        f = self.cropped_hud()
+        w = f.widget
+
+        def check_layers():
+            for axis in ('X', 'Y'):
+                self.assertAlmostEqual(f.terrain.RenderTransform.Translation[axis],
+                                       w.MapTexture.RenderTransform.Translation[axis])
+
+        f.set_pawn(10000, -2000)
+        self.assertTrue(f.tick())
+        check_layers()
+        for x, y in ((20000, 3600), (-12000, -5000), (80000, -80000)):
+            f.set_pawn(x, y)
+            self.assertEqual(f.next_frame(), 1)
+            check_layers()
+        moves = f.terrain.moves
+        self.assertEqual(f.next_frame(), 1)
+        self.assertEqual(f.terrain.moves, moves)
+        f.set_pawn(None, None)
+        self.assertEqual(f.next_frame(), 0)
+        self.assertTrue(f.tick())
+        check_layers()
+        f.set_pawn(-5000, 3000)
+        self.assertTrue(f.tick())
+        check_layers()
+        self.assertEqual(f.terrain.Slot.writes, 1)
+
+    def test_default_radar_mirrors_native_translation_without_steering_the_map(self):
+        f = self.cropped_hud()
+        w = f.widget
+        w.DefaultRadar = True
+        f.set_pawn(4000, 1000)
+        self.assertTrue(f.tick())
+        w.MapTexture.RenderTransform.Translation = f.point(37, -23)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertEqual((f.terrain.RenderTransform.Translation.X, f.terrain.RenderTransform.Translation.Y),
+                         (37, -23))
+        self.assertIsNone(w.MapTexture.moves)
+        f.retire()
+        self.assertEqual(f.next_frame(), 0)
+
+    def test_terrain_translation_failure_keeps_the_png_and_follow_loop(self):
+        f = self.cropped_hud()
+        f.set_pawn(0, 0)
+        self.assertTrue(f.tick())
+        f.fail_translation = True
+        f.set_pawn(10000, -2000)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertIsNone(f.terrain)
+        f.set_pawn(-20000, 0)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertAlmostEqual(f.widget.MapTexture.RenderTransform.Translation.X, 20000*f.widget.MapScale)
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        self.assertEqual(sum(r.startswith('MINIMAP_TERRAIN_FALLBACK|') for r in f.reports.values()), 1)
+
     def test_lost_brush_clears_terrain_before_native_placeholder_recovers(self):
         f = self.fixture(*MAPS[-1], minimap=(
             "{extent={100000,100000},image_file='valid.png',"
@@ -611,6 +684,8 @@ function(f, inside, replace_on_move)
     function w:UpdateTranslation(d,i)
         update(self,d,i)
         local t=self.CachedMapTranslation
+        -- This alternate tree translates the shared panel instead of its image.
+        self.MapTexture:SetRenderTranslation({X=0,Y=0})
         panel.RenderTransform.Translation={X=t.X,Y=t.Y}
         if replace_on_move and #layer.icons>0 then place(self) end
     end

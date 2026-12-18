@@ -387,6 +387,9 @@
       "guards": [
         "test_radar_border.RadarBorderTest.test_auto_border_tracks_allocated_local_size_after_layout",
         "test_radar_projection.RadarProjectionTest.test_hud_fills_uncovered_terrain_without_stretching_map_or_zoom",
+        "test_radar_projection.RadarProjectionTest.test_cropped_hud_terrain_tracks_rendered_art_each_frame_and_on_respawn",
+        "test_radar_projection.RadarProjectionTest.test_default_radar_mirrors_native_translation_without_steering_the_map",
+        "test_radar_projection.RadarProjectionTest.test_terrain_translation_failure_keeps_the_png_and_follow_loop",
         "test_radar_projection.RadarProjectionTest.test_lost_brush_clears_terrain_before_native_placeholder_recovers",
         "test_radar_projection.RadarProjectionTest.test_hud_underlay_skips_full_coverage_fullscreen_and_handles_missing_image_class",
         "test_radar_projection.RadarProjectionTest.test_map_zoom_is_relative_to_the_authored_frame"

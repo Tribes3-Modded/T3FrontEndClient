@@ -4060,6 +4060,24 @@ return function(env)
   pin_static_layers(widget,record)
   return true
  end
+ local function terrain_failure(record,why)
+  record.terrain_failed=true
+  if valid(record.terrain) then pcall(function() record.terrain:RemoveFromParent() end) end
+  record.terrain=nil
+  report('MINIMAP_TERRAIN_FALLBACK|'..tostring(why):sub(1,160))
+ end
+ -- #586: UpdateTranslation and UpdateMap move MapTexture itself. Its sibling
+ -- already shares rotation and zoom through the canvas, but not this offset.
+ local function align_terrain(widget,record)
+  if not valid(record.terrain) then return end
+  local ok,why=pcall(function()
+   local offset=widget.MapTexture.RenderTransform.Translation
+   if not same_point(record.terrain.RenderTransform.Translation,offset) then
+    record.terrain:SetRenderTranslation({X=offset.X,Y=offset.Y})
+   end
+  end)
+  if not ok then terrain_failure(record,why) end
+ end
  -- #560: the client tick runs once a second, so a moving view jumped. Follow every
  -- frame until the widget, world or pawn goes; an error is reported once and
  -- leaves the 1 s follow in place.
@@ -4070,8 +4088,10 @@ return function(env)
   local function frame()
    if record.follow_loop~=loop then return end
    local ok,keep=pcall(function()
-    return not retired and state==owner and same(widget,record.widget) and not widget.DefaultRadar
-     and follow_pawn(widget,record,false)
+    if retired or state~=owner or not same(widget,record.widget) then return false end
+    local following=not widget.DefaultRadar and follow_pawn(widget,record,false)
+    align_terrain(widget,record)
+    return following or (widget.DefaultRadar and valid(record.terrain))
    end)
    if ok and keep then
     ok,keep=pcall(ExecuteInGameThreadAfterFrames,1,frame)
@@ -4218,11 +4238,9 @@ return function(env)
     record.terrain_scale=scale
    end
   end)
-  if not ok then
-   record.terrain_failed=true
-   if valid(record.terrain) then pcall(function() record.terrain:RemoveFromParent() end) end
-   report('MINIMAP_TERRAIN_FALLBACK|'..tostring(why):sub(1,160))
-  end
+  if not ok then terrain_failure(record,why);return end
+  align_terrain(widget,record)
+  if widget.DefaultRadar and valid(record.terrain) then start_follow(widget,record) end
  end
  local function configure_texture(widget,record)
   local image=state.texture
