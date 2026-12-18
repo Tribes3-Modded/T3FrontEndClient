@@ -232,9 +232,35 @@
       ],
       "guards": [
         "test_armor_sidebar.ArmorSidebarTests.test_regional_server_uses_coordinator_for_previews_without_saving",
-        "test_armor_sidebar.ArmorSidebarTests.test_tab_visible_when_preview_service_is_unavailable"
+        "test_armor_sidebar.ArmorSidebarTests.test_tab_visible_when_preview_service_is_unavailable",
+        "test_armor_sidebar.UbuntuArmorTabTests.test_ubuntu_armor_tab_does_not_depend_on_server_armor_support",
+        "test_armor_sidebar.UbuntuArmorTabTests.test_ubuntu_armor_tab_previews_through_the_coordinator"
       ],
-      "in_game": "not gameplay: Starter sidebar; the Ubuntu copy has no test of its own"
+      "in_game": "not gameplay: Starter sidebar on Windows and Ubuntu"
+    },
+    {
+      "id": "t2-minimap-turrets",
+      "issues": [
+        327
+      ],
+      "summary": "T2 Map Tool maps show their base turrets on the minimap, whatever the map is called (Tribes3MapTool#57).",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "turrets_per_team comes from the map's own layout data (editor_layout), never from its id or name.",
+        "The map has a community radar group and does not hide the minimap.",
+        "UI_Game_Map's BindTurrets and the native BP_Topaz_BaseTurret class."
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_author_key_t2_export_keeps_emergency_lighting_turrets_and_top_level_weather",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_author_named_map_uses_only_its_own_valid_turret_layout",
+        "test_radar_projection.RadarProjectionTest.test_draft_turret_canvas_recovers_after_team_replication",
+        "test_radar_projection.RadarProjectionTest.test_draft_turret_recovery_uses_an_initialized_native_capture",
+        "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names"
+      ],
+      "in_game": "pending"
     }
   ]
 }

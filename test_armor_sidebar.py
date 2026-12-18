@@ -116,3 +116,41 @@ class ArmorSidebarTests(unittest.TestCase):
                     panel.request('load')
         fallback.armor_suits.assert_not_called()
         server.armor_suits.assert_not_called()
+
+
+class UbuntuArmorTabTests(unittest.TestCase):
+    """The Ubuntu Starter builds its own Armor tab; #156 once hid it on servers without Armor support."""
+
+    def armor_tab_call(self):
+        import ast
+        source = (Path(__file__).resolve().parent / 'ubuntu_starter.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Attribute) and node.targets[0].attr == 'armor_panel'
+                    and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == 'UbuntuArmorPanel'):
+                conditions = []
+                parent = parents.get(node)
+                while parent is not None:
+                    if isinstance(parent, ast.If):
+                        conditions.append(ast.unparse(parent.test))
+                    parent = parents.get(parent)
+                return node.value, conditions
+        self.fail('ubuntu_starter.py no longer builds the Armor tab (app.armor_panel = UbuntuArmorPanel(...)).')
+
+    def test_ubuntu_armor_tab_does_not_depend_on_server_armor_support(self):
+        _, conditions = self.armor_tab_call()
+        self.assertFalse([c for c in conditions if 'armor_supported' in c],
+                         'The Ubuntu Armor tab must not be gated on lobby.armor_supported (#156).')
+
+    def test_ubuntu_armor_tab_previews_through_the_coordinator(self):
+        call, _ = self.armor_tab_call()
+        keywords = {item.arg: ast_name(item.value) for item in call.keywords}
+        self.assertEqual(keywords.get('preview_lobby'), 'coordinator')
+
+
+def ast_name(node):
+    import ast
+    return ast.unparse(node)

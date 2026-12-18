@@ -4613,6 +4613,8 @@ return function(env)
  local captureBounds=assert(env.capture_bounds_factory)(env)
  local guard=assert(env.guard_factory)(env)
  local nativeSettings=assert(env.world_settings_guard_factory)(env)
+ -- FIX(t2-minimap-turrets) #327, Tribes3MapTool#57: base turrets are bound to the minimap from map data.
+ -- Depends on: descriptor.turrets_per_team, a community radar group, UI_Game_Map:BindTurrets.
  local function draft_turret_recovery(descriptor,pc,world)
   local expected=descriptor.turrets_per_team
   if not expected or descriptor.hide_minimap or not community_radar_group(descriptor) then return end
