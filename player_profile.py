@@ -80,7 +80,18 @@ CHAMPION_WEAPON_SKINS = {
     'SlalomGold': ('Thumper', 'Slalom Gold', 529, 1, 446),
     'OrbitalStrike': ('Mortar Launcher', 'Orbital Strike', 531, 2, 9),
 }
+# Known Windows cooks from the December Thumper set. Do not trust a player's own skin.json.
+THUMPER_WEAPON_SKINS = {
+    'custom:donald_thumper': ('Thumper', 'Donald Thumper', 529, 1, 446),
+    'custom:afterburn': ('Thumper', 'Thumper Dev Special - Afterburn', 529, 1, 446),
+}
+THUMPER_WEAPON_PACK = 'CustomWeaponSkins'
+THUMPER_SHA256 = {
+    'donald_thumper': 'dcc0b529cdbe5ae5743b55eec4dc9e6f357b477a1398963d9b28ba37ad9115af',
+    'afterburn': '2380d1de31d27c0958ad41897e526406105206bf039ec25376441be736870b12',
+}
 WEAPON_SKIN_ITEMS = {
+    **dict.fromkeys(THUMPER_WEAPON_SKINS, 446),
     **dict.fromkeys(WEAPON_SKINS.values(), 1),
     **{skin: record[4] for skin, record in CHAMPION_WEAPON_SKINS.items()},
 }
@@ -123,7 +134,7 @@ def validated_weapon_loadout(value):
         skin = value['skin']
         if not isinstance(skin, str):
             raise ValueError('Invalid weapon skin.')
-        champion = CHAMPION_WEAPON_SKINS.get(skin)
+        champion = CHAMPION_WEAPON_SKINS.get(skin) or THUMPER_WEAPON_SKINS.get(skin)
         required = champion[2:] if champion else (527, 1, 1)
         required_loadout, required_slot, required_item = required
         if ((champion is None and skin not in WEAPON_SKINS.values()) or
@@ -199,6 +210,15 @@ def weapon_library_directories(state, default):
         except (OSError, ValueError, RecursionError):
             pass
         directories.append(state / 'weapon-library')
+        try:
+            from official_skins import official_library
+            installed = official_library(state, default.parent if default else None)
+            if installed is not None:
+                directories.append(installed)
+        except (ImportError, ValueError, OSError):
+            pass  # Older Starter bundles can still use a local library.
+        if (state / 'Custom Skins' / 'Weapons').is_dir():
+            directories.append(state / 'Custom Skins')
     if default is not None:
         directories.append(default)
         from release_installs import InstallError, base_folder, is_release_copy
@@ -219,6 +239,12 @@ def _weapon_skin_present(skins, skin):
 def has_weapon_skin(directory, skin):
     if directory is None:
         return False
+    if skin in THUMPER_WEAPON_SKINS:
+        try:
+            _verify_thumper(directory, skin)
+            return True
+        except (OSError, ValueError, RuntimeError):
+            return False
     if skin in CHAMPION_WEAPON_SKINS:
         return bool(available_champion_weapon_skins(directory))
     return skin in WEAPON_SKINS.values() and _weapon_skin_present(directory / 'skins', skin)
@@ -273,6 +299,41 @@ def available_champion_weapon_skins(directory):
 
 
 
+def _verify_thumper(directory, skin, destination=None):
+    # The signed library has one flat directory per skin. Also recognize the two original
+    # development cooks locally. Only the exact pinned bytes can enter a game.
+    if skin not in THUMPER_WEAPON_SKINS:
+        raise ValueError('Unknown Thumper finish.')
+    slug = skin.removeprefix('custom:')
+    source = _child(directory, f'{THUMPER_WEAPON_PACK}/{slug}')
+    if not source.is_dir():
+        source = _child(directory, f'Weapons/{slug}/Cooked')
+    if source.resolve(strict=True) != source.absolute():
+        raise ValueError('Invalid Thumper cook path.')
+    entries = []
+    total = 0
+    if destination is not None:
+        (destination / slug).mkdir()
+    for path in source.iterdir():
+        if (len(entries) >= 20 or not path.is_file() or path.resolve(strict=True) != path.absolute()
+                or not re.fullmatch(r'[A-Za-z0-9_]+\.(uasset|uexp|ubulk)', path.name)):
+            raise ValueError('Unexpected Thumper file.')
+        data = _read(path, 16 * 1024**2)
+        total += len(data)
+        if total > 64 * 1024**2:
+            raise ValueError('Thumper skin exceeds size limit.')
+        entries.append([path.name, hashlib.sha256(data).hexdigest()])
+        if destination is not None:
+            (destination / slug / path.name).write_bytes(data)
+    digest = hashlib.sha256(json.dumps(sorted(entries), separators=(',', ':')).encode()).hexdigest()
+    if digest != THUMPER_SHA256[slug]:
+        raise ValueError('Unverified Thumper cook.')
+
+
+def available_thumper_weapon_skins(directory):
+    return {key: record for key, record in THUMPER_WEAPON_SKINS.items() if has_weapon_skin(directory, key)}
+
+
 def _copy_weapon_skin_pack(source, destination):
     # Hash the exact bytes we stage. The signed source pins the entire cook inventory.
     source = source.resolve(strict=True)
@@ -315,14 +376,18 @@ def staged_weapon_skin(library, game, skin=None):
     if parent.resolve(strict=True) != parent:
         raise ValueError('Weapon skin namespace is a link.')
     is_champion = skin in CHAMPION_WEAPON_SKINS
-    target = parent / (CHAMPION_WEAPON_PACK if is_champion else 'WeaponSkinsLocal')
+    is_thumper = skin in THUMPER_WEAPON_SKINS
+    target = parent / (THUMPER_WEAPON_PACK if is_thumper else
+                       CHAMPION_WEAPON_PACK if is_champion else 'WeaponSkinsLocal')
     try:
         if os.path.lexists(target):
             raise ValueError('Weapon skin namespace is already occupied.')
         with TemporaryDirectory(prefix='.starter-skins-', dir=parent) as temporary:
             candidate = Path(temporary) / target.name
             candidate.mkdir()
-            if is_champion:
+            if is_thumper:
+                _verify_thumper(Path(library), skin, candidate)
+            elif is_champion:
                 _verify_champion_weapon_pack(Path(library) / CHAMPION_WEAPON_PACK, candidate)
             else:
                 _copy_weapon_skin_pack(Path(library) / 'skins', candidate)

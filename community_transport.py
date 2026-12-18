@@ -350,7 +350,7 @@ class CommunityClient:
         if data is not None:
             method = 'POST'
             body = json.dumps(data, ensure_ascii=True).encode('utf-8')
-            if len(body) > 4096:
+            if len(body) > (8192 if path == 'weapon-finishes' and data.get('studio') is True else 4096):
                 raise CommunityError('Request is too large.')
             headers.update({'Content-Type':'application/json', 'Origin':self.origin})
             if lobby_token is not None:
@@ -370,8 +370,11 @@ class CommunityClient:
             if on_sent is not None:
                 on_sent()
             response = conn.getresponse()
-            raw = response.read(65537)
-            if len(raw) > 65536 or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
+            studio = (path in ('weapon-finishes', 'spectator-weapon-finishes')
+                      and isinstance(data, dict) and data.get('studio') is True)
+            limit = 512 * 1024 if studio else 65536
+            raw = response.read(limit + 1)
+            if len(raw) > limit or response.getheader('Content-Type', '').split(';', 1)[0] != 'application/json':
                 raise CommunityError('Invalid lobby response.')
             value = json.loads(raw)
             if not isinstance(value, dict):

@@ -4,7 +4,7 @@
   "files": {
     "community_maps.py": "0b6acccbdf4f2336bcbe79dbcec40188801c07a6cddf2c66351102e50e177594",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
-    "community_transport.py": "a06248bf6409970ae29b1c5e6d3255c9683914dfc5c72a310563953379648579",
+    "community_transport.py": "6a26866f79552399d6b9bf1d53e362109847d1d6158422f3bf324054b33c038b",
     "compare_map_packages.py": "b518d085f3515ffe32320bee5fb4c524e5c2f7acee185fe24e04f6970044c620",
     "map_catalog.py": "6e38203be5f274dcbbd75cd8a939cdf4d323f3066d6745a3bf8b55b15280c464",
     "player_names.py": "cd8667b6f015bcf12de9f9053e00bcc168d6e2b8bcbc8072bb60fe7ee2b18ea4",
@@ -23,7 +23,8 @@
     "servers/server-group.json": "d0c4419030067ab620f279475ea4860c3b91d75aadccd785cc1dde49adb6d236",
     "runtime-fixes/lift_zones.lua": "c5dbe53b143a485224e017a485e4aa51db3cbac22427a6267fa4b3a8e99d9fad",
     "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
-    "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746"
+    "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746",
+    "skin_contract.py": "eb8eb709352c3cedf8bcc414c446a2da12b5a90c5de6ee0f4c7b72af0d142514"
   },
   "map_runtime": {
     "lua/community_maps.lua": "55d953edf12b169aa54350dd88bc383abd73339b7803390e0ae863a40837825b",

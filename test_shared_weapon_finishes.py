@@ -82,6 +82,51 @@ class SharedWeaponFinishesTest(unittest.TestCase):
             game._poll_weapon_finishes(stop, root, MATCH, 'watcher', None)
             game.lobby.weapon_finishes.assert_not_called()
 
+    def test_public_round_uses_bridge_id_and_checks_round_before_writing(self):
+        game = CommunityGame.__new__(CommunityGame)
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        game.package, game.weapon_state = root, None
+        game.lobby = SimpleNamespace(weapon_finishes_supported=True, skin_studio_supported=True,
+                                     weapon_finishes=Mock())
+        public = ('b' * 32, 1)
+        argv = []
+        game._weapon_options(argv, {'publicRound': public}, None)
+        self.assertEqual(argv, ['--weapon-finish-match', public[0]])
+        # The next launch may already have updated the game object before this worker runs.
+        game.public_round = (public[0], 2)
+        (root/'weapon-finishes.status').write_bytes(f'verified:{RED}'.encode('ascii'))
+        snapshot = root/'weapon-finishes.txt'
+        payload = {'matchId': public[0], 'finishes': {'7': RED}}
+        for echo, accepted in (({}, False), ({'round': 2}, False), ({'round': True}, False),
+                               ({'round': 1.0}, False), ({'round': 1, 'matchId': MATCH}, False),
+                               ({'round': 1}, True)):
+            with self.subTest(echo=echo), patch('community_game.time.time', return_value=123):
+                game.lobby.weapon_finishes.reset_mock()
+                game.lobby.weapon_finishes.return_value = {**payload, **echo}
+                stop = Mock()
+                stop.is_set.side_effect = [False, False, True]
+                game._poll_weapon_finishes(stop, root, MATCH, None, RED, public)
+                game.lobby.weapon_finishes.assert_called_once_with(
+                    public[0], watch_id=None, update=True, finish=RED, studio=True, round_id=1)
+                if accepted:
+                    self.assertEqual(snapshot.read_bytes(), f'123\n7 {RED}\nend\n'.encode('ascii'))
+                else:
+                    self.assertFalse(snapshot.exists())
+
+    def test_legacy_public_host_private_and_observer_keep_original_requests(self):
+        game = CommunityGame.__new__(CommunityGame)
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        (root/'weapon-finishes.status').write_bytes(b'verified')
+        public = ('b' * 32, 3)
+        for capable, watch, context in ((False, None, public), (True, None, None), (True, 'watcher', public)):
+            with self.subTest(capable=capable, watch=watch, context=context):
+                request = Mock(return_value={'matchId': MATCH, 'finishes': {}})
+                game.lobby = SimpleNamespace(skin_studio_supported=capable, weapon_finishes=request)
+                stop = Mock()
+                stop.is_set.side_effect = [False, False, True]
+                game._poll_weapon_finishes(stop, root, MATCH, watch, RED, context)
+                request.assert_called_once_with(MATCH, watch_id=watch, update=watch is None, finish=None)
+
     @staticmethod
     def make_library(directory, finishes):
         entries = []
@@ -201,7 +246,7 @@ class SharedWeaponFinishesTest(unittest.TestCase):
 
     def test_materials_are_independent_and_restore_on_expiry_or_ambiguity(self):
         source = (ROOT/'lua/client.lua').read_text(encoding='utf-8')
-        begin = source.index('local starterWeaponSkin=(function()')
+        begin = source.index('local worldSkinsAvailable = false -- Starter world materials')
         end = source.index('local starterWeaponSkinChoice', begin)
         runtime = source[begin:end]
         marker = 'local sharedFinishes = nil -- Starter shared weapon finishes'
@@ -259,11 +304,32 @@ class SharedWeaponFinishesTest(unittest.TestCase):
             os.time=function()return stamp end
         ''' + runtime.replace(marker, config) + '''
             local tick=function()starterWeaponSkin.observe_remote(world)end
+            -- Even with an approved selection, projected view-model materials
+            -- must never be used as a fallback on the world component.
             tick()
-            assert(gunA:GetMaterial(0):GetFullName():find('Glem_Red_Vanguard',1,true))
+            assert(gunA:GetMaterial(0)==gunA.base[0] and gunB:GetMaterial(2)==gunB.base[2])
+            worldSkinsAvailable=true
+            tick()
+            assert(gunA:GetMaterial(0):GetFullName():find('/WeaponSkinsWorld/WeaponSkinsLocal/Glem_Red_Vanguard/',1,true))
             assert(gunB:GetMaterial(2):GetFullName():find('PandaMonium_Gilded_Fang_Night_Finish',1,true))
             assert(gunA:GetMaterial(1)==gunA.base[1] and gunB:GetMaterial(1)==gunB.base[1])
             assert(gunBot:GetMaterial(0)==gunBot.base[0])
+            -- A locally selected finish wins even if the shared snapshot is stale
+            -- or contains an older entry for this same player.
+            local function mine() starterWeaponSkin.observe_remote(world,a,'Moo_Cow') end
+            mine()
+            assert(gunA:GetMaterial(0):GetFullName():find('/WeaponSkinsWorld/WeaponSkinsLocal/Moo_Cow/',1,true))
+            assert(gunA:GetMaterial(2):GetFullName():find('/Moo_Cow/MI_Chamber.',1,true))
+            assert(gunA:GetMaterial(1)==gunA.base[1])
+            stamp=129
+            mine()
+            assert(gunB:GetMaterial(0)==gunB.base[0] and gunA:GetMaterial(0)~=gunA.base[0])
+            a.PlayerState.r_bDead=true
+            mine()
+            assert(gunA:GetMaterial(0)==gunA.base[0] and gunA:GetMaterial(2)==gunA.base[2])
+            a.PlayerState.r_bDead=false
+            stamp=123
+            tick()
             local duplicate,dupGun=player(7,false)
             table.insert(actors,duplicate)
             tick()

@@ -429,18 +429,37 @@ class CommunityGame:
             if prepared is not None:
                 self._retire_payload(Path(prepared['path']).parent)
 
+    def _public_finish_route(self, public_round, watch_id):
+        # Public CTF routes the legacy finish through the Studio-capable endpoint.
+        # Observers use their separate watch grant and never send a round or finish.
+        return (public_round is not None and watch_id is None
+                and getattr(self.lobby, 'skin_studio_supported', False) is True)
+
     def _weapon_options(self, argv, target, watch_id):
-        from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, available_weapon_skins,
+        from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, available_weapon_skins,
                                     has_weapon_skin, load_weapon_loadout, shared_light_finish,
                                     weapon_library_directories, weapon_skin_choices, with_weapon_skins)
         match_id = target.get('matchId')
+        public_round = target.get('publicRound')
+        if self._public_finish_route(public_round, watch_id):
+            match_id = public_round[0]
         shared = (getattr(self.lobby, 'weapon_finishes_supported', False) is True
                   and isinstance(match_id, str) and re.fullmatch('[0-9a-f]{32}', match_id) is not None)
         state = self.weapon_state
         loadout = load_weapon_loadout(state / WEAPON_LOADOUT_FILE) if state is not None and watch_id is None else {}
+        directories = weapon_library_directories(state, self.package/'weapon-library')
+        self.studio_match = match_id
+        if state is not None and (self.package/'lua/skin_studio.lua').is_file():
+            from skin_materials import verify_studio_materials
+            for directory in directories:
+                try:
+                    verify_studio_materials(directory/'SkinStudio')
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                argv += ['--studio-library', str(directory/'SkinStudio')]
+                break
         if not loadout and not shared:
             return
-        directories = weapon_library_directories(state, self.package/'weapon-library')
         skins = weapon_skin_choices(loadout)
         champion_skins = {item: skin for item, skin in skins.items() if skin in CHAMPION_WEAPON_SKINS}
         enabled = {}
@@ -449,7 +468,14 @@ class CommunityGame:
             if library is not None:
                 enabled.update(champion_skins)
                 argv += ['--champion-weapon-library', str(library)]
+        thumper = skins.get('446')
+        if thumper in THUMPER_WEAPON_SKINS:
+            library = next((path for path in directories if has_weapon_skin(path, thumper)), None)
+            if library is not None:
+                enabled['446'] = thumper
+                argv += ['--thumper-weapon-library', str(library)]
         skin = shared_light_finish(loadout)
+        candidates = []
         if shared:
             candidates = [(path, available_weapon_skins(path/'skins')) for path in directories]
             candidates = sorted(((path, paints) for path, paints in candidates if paints),
@@ -463,15 +489,34 @@ class CommunityGame:
             if library is not None:
                 enabled['1'] = skin
                 argv += ['--weapon-library', str(library)]
+        if enabled or candidates:
+            # The signed world cook can complement an older first-person library.
+            # The child checks the bytes as it stages the first valid candidate.
+            from skin_materials import WORLD_PACK
+            for directory in directories:
+                source = directory / WORLD_PACK
+                try:
+                    if source.is_dir():
+                        argv += ['--world-library', str(source)]
+                except OSError:
+                    continue
         loadout = with_weapon_skins(loadout, enabled)
         if loadout:
             argv += ['--weapon-loadout', json.dumps(loadout, separators=(',', ':'))]
         if shared:
             argv += ['--weapon-finish-match', match_id]
 
-    def _poll_weapon_finishes(self, stop, artifacts, match_id, watch_id, finish):
+    def _poll_weapon_finishes(self, stop, artifacts, match_id, watch_id, finish, public_round=None):
         from player_profile import WEAPON_SKINS, weapon_finish_snapshot
 
+        options = {}
+        if self._public_finish_route(public_round, watch_id):
+            match_id, round_id = public_round
+            if type(round_id) is not int or round_id < 1:
+                return
+            options = dict(studio=True, round_id=round_id)
+        if watch_id is not None:
+            finish = None
         snapshot = artifacts/'weapon-finishes.txt'
         status = snapshot.with_suffix('.status')
         temporary = snapshot.with_suffix('.tmp')
@@ -485,10 +530,13 @@ class CommunityGame:
                     equipped = signal == expected
                     mounted = equipped or signal == b'verified'
                     if mounted or not registered:
-                        response = self.lobby.weapon_finishes(match_id, watch_id=watch_id,
-                                                             update=not registered, finish=finish if equipped else None)
+                        response = self.lobby.weapon_finishes(match_id, watch_id=watch_id, update=not registered,
+                                                             finish=finish if equipped else None, **options)
                         if not mounted or stop.is_set():
                             return
+                        if options and (not isinstance(response, dict) or type(response.get('round')) is not int
+                                        or response['round'] != round_id):
+                            raise ValueError('Weapon finishes belong to another public round.')
                         payload = weapon_finish_snapshot(response, match_id, int(time.time()))
                         temporary.write_bytes(payload)
                         os.replace(temporary, snapshot)
@@ -528,6 +576,14 @@ class CommunityGame:
         try:
             owner = artifacts / 'owner'
             env = dict(os.environ, T3_CLIENT_DESKTOP_EXECUTION=str(owner/'execution.json'))
+            if '--studio-library' in argv:
+                from skin_session import start_studio
+                from player_profile import weapon_skin_choices
+                legacy = (weapon_skin_choices(json.loads(argv[argv.index('--weapon-loadout') + 1]))
+                          if '--weapon-loadout' in argv else {})
+                start_studio(stop_finishes, artifacts, self.lobby, self.weapon_state, self.package,
+                             self.studio_match, self.public_round, self.watch_id,
+                             {'weapon:' + item for item in legacy})
             if '--weapon-finish-match' in argv:
                 match_id = argv[argv.index('--weapon-finish-match') + 1]
                 from player_profile import shared_light_finish
@@ -535,7 +591,7 @@ class CommunityGame:
                 finish = (shared_light_finish(json.loads(argv[argv.index('--weapon-loadout') + 1]))
                           if '--weapon-loadout' in argv else None)
                 threading.Thread(target=self._poll_weapon_finishes,
-                                 args=(stop_finishes, artifacts, match_id, self.watch_id, finish),
+                                 args=(stop_finishes, artifacts, match_id, self.watch_id, finish, self.public_round),
                                  name='match-weapon-finishes', daemon=True).start()
             if self.retail_session is not None:
                 if '--prepared' not in argv:

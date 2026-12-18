@@ -1,3 +1,18 @@
+# Skin Studio candidate (#588)
+
+Open **Armor > Skin Studio** to create, save and equip designs. All 18 starting
+weapons and the three armor classes have design slots. Use **Download or update
+skins** to install the [official library](OFFICIAL_SKINS.md), including the
+reviewed materials required for in-game rendering. The editor can save designs
+offline. Previews are approximate and use a sample if the model is missing.
+
+Personal designs start private. Checking the sharing option requests visibility
+in compatible matches where the server grants access. Owners can still use
+private designs when sharing is unavailable. Existing weapon finishes take
+precedence for their item. This candidate needs the versioned Starter release
+and the paired host change in T3BackEndServer#809 for match sharing. The live
+catalog and any purchase flow are outside this source change.
+
 # Starter weapon picker and retail loadout
 
 Armor > Weapons groups the native inventory under Light, Medium, and Heavy.
@@ -5,16 +20,24 @@ All lists the complete library and More previews contains models without a
 verified retail loadout slot. A number beside a weapon counts its distinct
 custom skins in the library, including preview-only variants.
 
-On Windows, choose an installed first-person finish and use **Save skin**.
+On Windows, choose an installed finish and use **Save skin**.
 Starter remembers one finish per weapon across armor classes and applies the
 saved finish when the matching weapon is used. Choosing the stock variant
 and pressing **Use stock skin** resets that weapon alone. Champion finishes
 stay local. The existing supported Light Spinfusor finishes can still be
 shared through compatible community matches.
 
+Download the official world materials before joining to see these finishes
+in third person. Light Spinfusor uses the native gun and hand socket.
+Champion and custom Thumper wraps follow the equipped weapon's skeleton.
+First-person projection stays on the view model. If the world materials are
+missing or fail verification the native third-person weapon remains visible.
+Studio designs use their own world material for armor and third-person guns.
+
 **Set starting weapon** can save a finish and set an item in one starting class
 loadout. Up to three slots in that class are retained. **Clear choices** resets
-all saved weapon and skin preferences. The native client checks starting items
+the starting loadouts and finishes on the Weapons tab. Skin Studio designs
+and selections are stored separately. The native client checks starting items
 against the inventory offered by the match before applying them.
 
 The verified Katabatic inventory offers 18 unique weapons across Light,

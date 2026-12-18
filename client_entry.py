@@ -306,15 +306,16 @@ def pack_lua(value):
 
 
 def apply_weapon_loadout(template, choice):
-    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, validated_weapon_loadout, weapon_skin_choices
+    from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, shared_light_finish,
+                                validated_weapon_loadout, weapon_skin_choices)
 
     choice = validated_weapon_loadout(choice)
     skins = weapon_skin_choices(choice)
-    champions = [skin for skin in skins.values() if skin in CHAMPION_WEAPON_SKINS]
+    overlays = [skin for skin in skins.values() if skin in CHAMPION_WEAPON_SKINS or skin in THUMPER_WEAPON_SKINS]
     bindings = (
         ('choice', 'weapon loadout', {key: choice[key] for key in ('loadout', 'slots')} if 'slots' in choice else None),
         ('starterWeaponSkinChoice', 'weapon skin', shared_light_finish(choice)),
-        ('starterChampionSkinChoices', 'champion weapon skins', champions),
+        ('starterChampionSkinChoices', 'champion weapon skins', overlays),
     )
     for name, label, value in bindings:
         if value:
@@ -753,7 +754,10 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
     parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--thumper-weapon-library', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--weapon-finish-match', help=argparse.SUPPRESS)
+    parser.add_argument('--studio-library', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--world-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
     parser.add_argument('--no-weather', action='store_true')
     parser.add_argument('--boundary-wall', choices=('block', 'ignore'))
     parser.add_argument('--no-boundary-warning', action='store_true')
@@ -773,27 +777,37 @@ def main(argv=None, *, retail_join=None):
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('A weapon loadout requires a player match.')
         args.weapon_loadout = validated_weapon_loadout(json.loads(args.weapon_loadout))
-    from player_profile import CHAMPION_WEAPON_SKINS, shared_light_finish, weapon_skin_choices
+    from player_profile import CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, shared_light_finish, weapon_skin_choices
     loadout = args.weapon_loadout or {}
     champion = any(skin in CHAMPION_WEAPON_SKINS for skin in weapon_skin_choices(loadout).values())
     has_legacy_skin = shared_light_finish(loadout) is not None
+    thumper = weapon_skin_choices(loadout).get('446') in THUMPER_WEAPON_SKINS
+    if thumper != (args.thumper_weapon_library is not None):
+        raise ValueError('A Thumper finish requires its selected library.')
     if champion != (args.champion_weapon_library is not None):
         raise ValueError('A champion finish requires a selected champion weapon library.')
     args.weapon_finishes = None
-    if args.weapon_finish_match is not None:
+    args.studio_artifacts = None
+    if args.weapon_finish_match is not None or args.studio_library is not None:
         execution = str(retail_join.artifacts / 'owner/execution.json') if retail_join is not None else os.environ.get('T3_CLIENT_DESKTOP_EXECUTION')
         if (args.prepare_only or args.check or not execution
-                or re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
-                or args.spectate and args.weapon_finish_match != args.match_id):
+                or args.weapon_finish_match is not None and (
+                    re.fullmatch('[0-9a-f]{32}', args.weapon_finish_match) is None
+                    or args.spectate and args.weapon_finish_match != args.match_id)):
             raise ValueError('Shared weapon finishes require an owned match.')
         owner = Path(execution).resolve()
         if owner.name != 'execution.json' or owner.parent.name != 'owner' or not owner.parent.parent.is_dir():
             raise ValueError('Shared weapon finishes require the owned match directory.')
-        args.weapon_finishes = owner.parent.parent/'weapon-finishes.txt'
+        if args.weapon_finish_match is not None:
+            args.weapon_finishes = owner.parent.parent/'weapon-finishes.txt'
+        if args.studio_library is not None:
+            args.studio_artifacts = owner.parent.parent
     if (has_legacy_skin and not args.weapon_library
             or args.weapon_library and not has_legacy_skin and args.weapon_finishes is None
             or len(args.weapon_library) > 4):
         raise ValueError('A weapon skin requires a selected local weapon library.')
+    if args.world_library and (len(args.world_library) > 6 or not (args.weapon_library or champion or thumper)):
+        raise ValueError('World materials require a selected weapon skin library.')
     projectile_settings = {}
     if args.projectile_inheritance is not None:
         from community_transport import validated_projectile_settings
@@ -862,7 +876,7 @@ def menu_fallback(reason):
 
 
 def apply_match_weapon_choices(template, args, game, resources):
-    from player_profile import (CHAMPION_WEAPON_SKINS, available_weapon_skins, shared_light_finish,
+    from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, available_weapon_skins, shared_light_finish,
                                 staged_weapon_skin, weapon_skin_choices, with_weapon_skins)
 
     loadout = getattr(args, 'weapon_loadout', None) or {}
@@ -877,6 +891,12 @@ def apply_match_weapon_choices(template, args, game, resources):
             for item in champions:
                 skins.pop(item)
             print(f'Champion skin pack unavailable. Using stock finishes for its weapons. {exc}', flush=True)
+    if skins.get('446') in THUMPER_WEAPON_SKINS:
+        try:
+            resources.enter_context(staged_weapon_skin(args.thumper_weapon_library, game, skins['446']))
+        except (OSError, ValueError, RuntimeError) as exc:
+            skins.pop('446')
+            print(f'Thumper finish unavailable. Using stock. {exc}', flush=True)
     skin = shared_light_finish(loadout)
     installed = set()
     if skin or shared_finishes is not None:
@@ -906,6 +926,30 @@ def apply_match_weapon_choices(template, args, game, resources):
             signal.replace(shared_finishes.with_suffix('.status'))
         except OSError:
             pass  # Cosmetic sharing remains optional for the owned game process.
+    # FIX(world-weapon-skin-alignment) #588
+    # Depends on: Enable third-person finishes only after the pinned world cook is mounted.
+    marker = 'local worldSkinsAvailable = false -- Starter world materials'
+    if (skins or shared_finishes is not None and installed) and template.count(marker) == 1:
+        from skin_materials import staged_world
+        for source in getattr(args, 'world_library', ()):
+            try:
+                resources.enter_context(staged_world(source, game))
+            except (ValueError, OSError, RuntimeError):
+                continue  # Missing or outdated world materials leave the original finishes intact.
+            template = template.replace(marker, 'local worldSkinsAvailable = true')
+            break
+    if getattr(args, 'studio_artifacts', None) is not None:
+        from skin_materials import staged_studio
+        marker = 'local studioConfig = nil -- Starter Skin Studio'
+        runtime = ROOT / 'lua/skin_studio.lua'
+        if template.count(marker) == 1 and runtime.is_file():
+            try:
+                resources.enter_context(staged_studio(args.studio_library, game))
+                config = {'runtime': runtime.as_posix(), 'directory': args.studio_artifacts.as_posix()}
+                (args.studio_artifacts/'studio.ready').write_bytes(b'1')
+                template = template.replace(marker, 'local studioConfig = ' + pack_lua(config))
+            except (ValueError, OSError):
+                print('Skin Studio materials unavailable. Keeping existing finishes.', flush=True)
     return apply_weapon_loadout(template, loadout) if loadout else template
 
 

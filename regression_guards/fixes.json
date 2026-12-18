@@ -395,6 +395,30 @@
         "test_radar_projection.RadarProjectionTest.test_map_zoom_is_relative_to_the_authored_frame"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "world-weapon-skin-alignment",
+      "issues": [
+        588
+      ],
+      "summary": "Third-person weapon finishes follow the stock grip without first-person camera projection.",
+      "code": [
+        "lua/client.lua",
+        "lua/skin_studio.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "Starter verifies and mounts the matching WeaponSkinsWorld cook before enabling third-person finishes.",
+        "The native world component uses a 1p-named skeletal mesh. Only the first-person view model can use the projected materials.",
+        "The stock weapon retains its hand socket, animation and ammo display."
+      ],
+      "guards": [
+        "test_shared_weapon_finishes.SharedWeaponFinishesTest.test_materials_are_independent_and_restore_on_expiry_or_ambiguity",
+        "test_weapon_loadout.WeaponLoadoutTest.test_champion_overlay_keeps_retail_gun_and_restores_it_on_switch",
+        "test_official_skins.OfficialSkins.test_world_cook_can_ship_separately_and_complement_an_older_legacy_library",
+        "test_skin_session.StudioTest.test_projection_isolated_owners_and_expiry"
+      ],
+      "in_game": "Verified in standalone Windows Dangerous Crossing on 2026-12-18 with Moo Cow, Full Wrap, Studio, Emerald Disc and Afterburn. A second player is pending."
     }
   ]
 }
