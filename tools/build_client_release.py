@@ -83,6 +83,8 @@ SECRETS = frozenset({'group-invitation.json', 'instance.lock', 'client-settings.
 ICONS = ('client', 'server', 'editor', 'folder')
 # Modules the versioned Starter imports that older packages do not carry, and where they live in the repo.
 RELEASE_FILES = {
+    **{name: name for name in ('skin_studio.py', 'skin_session.py', 'skin_contract.py',
+                               'skin_materials.py', 'official_skins.py', 'lua/skin_studio.lua')},
     'clan_wars_windows.pyw': 'branding/clan_wars_windows.pyw',
     'clan_wars.py': 'clan_wars.py',  # the Phoenix Rising window branding (#166)
     'starter_shortcut.py': 'starter_shortcut.py',  # the desktop shortcut with the v3 icon (#166)

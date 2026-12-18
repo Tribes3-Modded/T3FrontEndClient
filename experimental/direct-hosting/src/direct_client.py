@@ -29,7 +29,8 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
                                  validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
-from player_profile import (CHAMPION_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
+from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
+                            available_thumper_weapon_skins,
                             available_champion_weapon_skins, available_weapon_skins, has_weapon_skin,
                             load_weapon_loadout, weapon_library_directories, weapon_skin_choices, with_weapon_skins)
 from dynamic_destination import DIRECT_BRIDGE_POLICY
@@ -393,6 +394,8 @@ class DirectClient(CommunityClient):
         self._apply_proximity_voice(enabled)
         self.public_supported = self.public_only = False
         self.armor_supported = False
+        self.skin_studio_supported = self.can_share_designs = False
+        self.official_skins = ()
         self.weapon_finishes_supported = False
         self.pug_supported = False
         self.career_supported = False
@@ -447,6 +450,11 @@ class DirectClient(CommunityClient):
         self.public_supported = caps.get('publicCTF') is True
         self.public_only = self.public_supported and caps.get('publicOnly') is True
         self.armor_supported = caps.get('armorSuits') == 1
+        self.skin_studio_supported = type(caps.get('skinStudio')) is int and caps['skinStudio'] == 1
+        self.can_share_designs = self.skin_studio_supported and caps.get('canShareDesigns') is True
+        ids = caps.get('officialSkins')
+        self.official_skins = tuple(ids) if (self.skin_studio_supported and isinstance(ids, list)
+                                             and len(ids) <= 128 and all(isinstance(i, str) for i in ids)) else ()
         self.weapon_finishes_supported = type(caps.get('weaponFinishes')) is int and caps['weaponFinishes'] == 1
         self.pug_supported = caps.get('rankedPug') == 1 and not self.public_only
         self.career_supported = caps.get('careerStats') == 1
@@ -475,15 +483,26 @@ class DirectClient(CommunityClient):
     def armor_suits(self, **data):
         return self._request('armor-suits', data, use_lobby_token=False)
 
-    def weapon_finishes(self, match_id, *, watch_id=None, update=False, finish=None):
+    def weapon_finishes(self, match_id, *, watch_id=None, update=False, finish=None,
+                        studio=False, designs=None, round_id=None):
+        options = {}
+        if studio:
+            if not self.skin_studio_supported or (watch_id is not None and (designs is not None or round_id is not None)):
+                raise CommunityError('This session cannot publish designs.')
+            options['studio'] = True
+            if designs is not None:
+                from skin_contract import validate_designs
+                options['designs'] = validate_designs(designs)
+            if round_id is not None:
+                options['round'] = round_id
         if watch_id is not None:
             with self.lock:
                 token = self._watch_tokens.get(watch_id)
             if token is None:
                 raise CommunityError('No observer session is available.', 'spectator_session_invalid')
-            return self._request('spectator-weapon-finishes', {'watchId': watch_id},
+            return self._request('spectator-weapon-finishes', {'watchId': watch_id, **options},
                                  spectator_token=token, use_lobby_token=False)
-        data = {'matchId': match_id}
+        data = {'matchId': match_id, **options}
         if update:
             data['finish'] = finish
         return self._request('weapon-finishes', data, use_lobby_token=False)
@@ -1158,8 +1177,8 @@ class WeaponLibraryPanel:
         except (OSError, ValueError):
             catalog = {}
         champions = available_champion_weapon_skins(directory) if os.name == 'nt' else {}
-        if not catalog and not champions:
-            self.status.set('Choose a folder containing a valid weapon catalog or champion pack.')
+        if not catalog and not champions and not (os.name == 'nt' and available_thumper_weapon_skins(directory)):
+            self.status.set('Choose a folder containing a weapon catalog or verified skin pack.')
             return
         self.set_catalog(catalog, directory)
         if self.preference is not None:
@@ -1169,7 +1188,12 @@ class WeaponLibraryPanel:
                 self.status.set('Library opened for this session. The folder could not be saved.')
 
     def set_catalog(self, catalog, directory):
-        champions = {}
+        # Derived view entries must disappear when switching to an unverified library.
+        from copy import deepcopy
+        catalog = deepcopy(catalog)
+        champions, thumpers = {}, {}
+        world_ready = False
+        self.world_variants = set()
         self.legacy_skins = set()
         if os.name == 'nt':
             directories = dict.fromkeys(([directory] if directory is not None else [])
@@ -1178,6 +1202,14 @@ class WeaponLibraryPanel:
                 if not champions:
                     champions = available_champion_weapon_skins(path)
                 self.legacy_skins.update(available_weapon_skins(path / 'skins'))
+                thumpers.update(available_thumper_weapon_skins(path))
+                if not world_ready:
+                    try:
+                        from skin_materials import WORLD_PACK, verify_world_materials
+                        verify_world_materials(path / WORLD_PACK)
+                        world_ready = True
+                    except (ImportError, OSError, ValueError, RuntimeError):
+                        pass
         if self.legacy_skins:
             variants = catalog.setdefault('Light Spinfusor', {}).setdefault('First person', {})
             variants.setdefault('Light Spinfusor', None)
@@ -1185,14 +1217,26 @@ class WeaponLibraryPanel:
                 if skin in self.legacy_skins:
                     variants.setdefault(f'{name} (Custom)', None)
         self.champion_skins = {}
-        for skin, (family, name, *_) in champions.items():
+        for skin, (family, name, *_) in (champions | thumpers).items():
             label = f'{name} (Custom)'
             variants = catalog.setdefault(family, {}).setdefault('First person', {})
             variants.setdefault(family, None)
-            variants[label] = None
+            variants.setdefault(label, None)
             self.champion_skins[(family, label)] = skin
-        self.catalog = catalog
         self.library_directory = directory
+        if world_ready:
+            # The world cook contains materials. A finish still needs its own installed pack.
+            for family, views in catalog.items():
+                first = views.get('First person', {})
+                for label in first:
+                    if self.skin_for_label(family, label) is None:
+                        continue
+                    third = views.setdefault('Third person', {})
+                    for variant in (family, label):
+                        if third.get(variant) is None:
+                            third[variant] = first.get(variant)
+                        self.world_variants.add((family, variant))
+        self.catalog = catalog
         self.model_directory = directory / 'models' if directory is not None else None
         self.status.set('')
         self.set_options(self.armor_class, ['All', 'Light', 'Medium', 'Heavy', 'More previews'])
@@ -1238,17 +1282,21 @@ class WeaponLibraryPanel:
         variants = self.catalog.get(self.weapon_family(), {}).get(self.view.get(), {})
         self.set_options(self.variant, sorted(
             variants, key=lambda name: (variants[name] is None, name != self.weapon_family(), name.casefold())))
-        if restore_skin and self.view.get() == 'First person':
+        if restore_skin and self.view.get() in ('First person', 'Third person'):
             saved = weapon_skin_choices(self.saved_loadout)
             for label in variants:
                 skin = self.skin_for_label(self.weapon_family(), label)
-                if skin is not None and skin in saved.values():
+                if skin is not None and skin in saved.values() and self.skin_view(label):
                     self.variant.set(label)
                     break
         self.show_model()
 
+    def skin_view(self, label):
+        return (self.view.get() in ('', 'First person') or
+                (self.view.get() == 'Third person' and (self.weapon_family(), label) in self.world_variants))
+
     def selected_skin(self):
-        if self.view.get() != 'First person':
+        if not self.skin_view(self.variant.get()):
             return None
         return self.skin_for_label(self.weapon_family(), self.variant.get())
 
@@ -1275,7 +1323,7 @@ class WeaponLibraryPanel:
         self.equip_button.configure(state='normal' if ready else 'disabled')
         active = self.saved_loadout
         saved = weapon_skin_choices(active)
-        can_clear_skin = (not custom and self.view.get() in ('', 'First person')
+        can_clear_skin = (not custom and self.skin_view(variant)
                           and any(str(item) in saved for _, _, item in options.values()))
         self.skin_button.configure(state='normal' if ready and (skin or can_clear_skin) else 'disabled',
                                    text='Use stock skin' if can_clear_skin else 'Save skin')
@@ -1285,10 +1333,12 @@ class WeaponLibraryPanel:
                  if selected.intersection(destinations.values())]
         summary = 'Next match: ' + ', '.join(names) if names else ''
         skin_names = {key: name for name, key in WEAPON_SKINS.items()}
-        skin_names.update({key: record[1] for key, record in CHAMPION_WEAPON_SKINS.items()})
+        skin_names.update({key: record[1] for key, record in (CHAMPION_WEAPON_SKINS | THUMPER_WEAPON_SKINS).items()})
         finishes = 'Saved skins: ' + ', '.join(skin_names[key] for key in saved.values()) if saved else ''
         if skin:
-            message = 'First-person finish on this client.'
+            message = ('First and third person use the same saved finish. Rejoin to apply.'
+                       if (family, variant) in self.world_variants else
+                       'First-person only. Download the official skins in Skin Studio for third person.')
         elif custom:
             message = ('This skin requires the cooked files in your weapon library.' if os.name == 'nt'
                        else 'In-match custom skins are available in Windows Starter.')
@@ -1296,6 +1346,15 @@ class WeaponLibraryPanel:
             message = 'No retail loadout slot is available for this weapon.'
         else:
             message = ''
+        if self.state is not None and saved and options:
+            try:
+                from skin_studio import equipped_designs
+                studio_items = {row['target'] for row in equipped_designs(self.state)}
+                if any(str(item) in saved and f'weapon:{item}' in studio_items
+                       for _, _, item in options.values()):
+                    message = 'This finish overrides Skin Studio. Choose the stock variant and use stock skin to restore it.'
+            except ImportError:
+                pass  # Older Starter versions do not include Skin Studio.
         self.equip_status.set('\n'.join(part for part in (summary, finishes, message) if part))
 
     @property
@@ -1325,7 +1384,7 @@ class WeaponLibraryPanel:
         skins = weapon_skin_choices(previous)
         if skin:
             skins[str(item)] = skin
-        elif self.view.get() in ('', 'First person'):
+        elif self.skin_view(self.variant.get()):
             skins.pop(str(item), None)
         choice = with_weapon_skins(previous, skins)
         if starting:
@@ -1455,6 +1514,9 @@ class ArmorPanel:
         self.weapons = WeaponLibraryPanel(tk, desktop, self.sections, weapon_directory, weapon_state, weapon_viewport)
         self.sections.add(suits, text='Suits')
         self.sections.add(self.weapons.panel, text='Weapons')
+        studio_root = ROOT.parents[2] if ROOT.parts[-3:] == ('experimental', 'direct-hosting', 'src') else ROOT
+        if weapon_state is not None and (studio_root / 'skin_studio.py').is_file():
+            self._studio_controls(BG, MUTED)
         self.sections.bind('<<NotebookTabChanged>>', self.section_changed)
         instructions = ('Choose a suit for each armor class.' if self.can_save
                         else 'Preview only. The selected server cannot save armor choices.')
@@ -1521,6 +1583,107 @@ class ArmorPanel:
         if len(self.requests) == 1:
             self.desktop.schedule_ui(80, self.tick)
 
+    def _studio_controls(self, background, muted):
+        tk = self.tk
+        page = tk.Frame(self.sections, bg=background)
+        self.sections.add(page, text='Skin Studio')
+        self.studio_page = page
+        self.studio_package = self.weapons.directory.parent if self.weapons.directory else ROOT
+        state = self.weapons.state
+        self.studio_auto = state / 'official-skins-auto'
+        self.auto_update = tk.BooleanVar(page, self.studio_auto.is_file())
+        self.studio_status = tk.StringVar(page)
+        self.studio_busy = False
+        def text(label, **opts):
+            tk.Label(page, text=label, bg=background, fg=muted, justify='left',
+                     wraplength=420, **opts).pack(anchor='w', padx=12, pady=(12, 4))
+        text('Design a weapon or armor finish', font=('Segoe UI', 13, 'bold'))
+        text('Create and equip designs for free on this device. Each design starts private. '
+             'You can request sharing on servers where you have access.')
+        self.studio_open = self.desktop.button(page, 'Open Skin Studio', self.open_studio, True)
+        self.studio_open.pack(anchor='w', padx=12, pady=6)
+        text('Official library', font=('Segoe UI', 13, 'bold'))
+        text('Get verified previews, materials and finishes in the background. '
+             'Download the materials before playing, then rejoin to load them.')
+        self.studio_download = self.desktop.button(page, 'Download or update skins', self.sync_studio, False)
+        self.studio_download.pack(anchor='w', padx=12, pady=5)
+        self.studio_check = tk.Checkbutton(
+            page, text='Automatically update at Starter launch', variable=self.auto_update,
+            command=self.set_studio_auto, bg=background, selectcolor=background, fg=muted,
+            activeforeground=muted, activebackground=background, font=('Segoe UI', 10), highlightthickness=0)
+        self.studio_check.pack(anchor='w', padx=12)
+        tk.Label(page, textvariable=self.studio_status, bg=background, fg=muted, wraplength=420,
+                 justify='left').pack(anchor='w', padx=12, pady=6)
+        if self.auto_update.get():
+            page.after_idle(self.sync_studio)
+
+    def studio_libraries(self):
+        # The Studio tab can be opened without ever visiting the weapon picker.
+        for directory in weapon_library_directories(self.weapons.state, self.weapons.directory):
+            try:
+                catalog = load_weapon_library(directory)
+            except (OSError, ValueError):
+                catalog = {}
+            yield directory, catalog
+
+    def open_studio(self):
+        from skin_studio import open_studio
+        return open_studio(self, WEAPON_EQUIP_OPTIONS, package=self.studio_package, refresh=self.sync_studio)
+
+    def set_studio_auto(self):
+        try:
+            if self.auto_update.get():
+                self.studio_auto.parent.mkdir(parents=True, exist_ok=True)
+                self.studio_auto.touch(exist_ok=False)
+                self.sync_studio()
+            else:
+                self.studio_auto.unlink(missing_ok=True)
+        except OSError:
+            self.auto_update.set(self.studio_auto.is_file())
+            self.studio_status.set('Could not change the automatic download preference.')
+
+    def sync_studio(self):
+        if self.studio_busy:
+            return 'Already checking the official library…'
+        results = queue.Queue()
+        self.studio_busy = True
+        self.studio_download.configure(state='disabled')
+        self.studio_status.set('Checking the signed skin library…')
+
+        def fetch():
+            success = False
+            try:
+                from official_skins import sync_official_skins
+                sync_official_skins(self.weapons.state, self.studio_package)
+                success = True
+            except (ImportError, OSError, ValueError, RuntimeError):
+                pass
+            finally:
+                results.put(success)
+
+        def poll():
+            try:
+                success = results.get_nowait()
+            except queue.Empty:
+                self.panel.after(250, poll)
+                return
+            self.studio_busy = False
+            self.studio_download.configure(state='normal')
+            message = ('Official skins verified. Rejoin to load new materials.' if success else
+                       'Update unavailable. Your installed library and personal designs are unchanged.')
+            self.studio_status.set(message)
+            studio = getattr(self, 'skin_studio', None)
+            if studio and studio.window.winfo_exists():
+                if success:
+                    studio.reload_official()
+                studio.message.set(message)
+            if success and self.sections.select() == str(self.weapons.panel):
+                self.weapons.open()
+
+        threading.Thread(target=fetch, daemon=True, name='official-skins').start()
+        self.panel.after(250, poll)
+        return self.studio_status.get()
+
     def section_changed(self, _event):
         if self.panel.winfo_ismapped():
             self.open()
@@ -1536,6 +1699,9 @@ class ArmorPanel:
             self.desktop.schedule_ui(None, self.fit_tab)
         if self.sections.select() == str(self.weapons.panel):
             self.weapons.open()
+            return
+        if self.sections.select() == str(getattr(self, 'studio_page', None)):
+            self.studio_open.focus_set()
             return
         if focus_suit:
             self.suit_box.focus_set()

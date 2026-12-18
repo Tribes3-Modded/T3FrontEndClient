@@ -258,3 +258,80 @@ class ArmorViewport:
         if self.dc is not None:
             self.user.ReleaseDC(self.window, self.dc)
             self.dc = None
+
+
+class StudioViewport(ArmorViewport):
+    """Approximate a surface design on both textured suits and untextured weapon meshes.
+
+    Model coordinates span approximately -1..1. Projecting along local Z means the
+    preview works even on older models with no UVs. Keep the source geometry and
+    material immutable. Each viewport owns its own OpenGL context and texture.
+    """
+
+    def _bind_functions(self):
+        super()._bind_functions()
+        for name, args in {
+                'glTexGeni': (C.c_uint, C.c_uint, C.c_int),
+                'glTexGenfv': (C.c_uint, C.c_uint, C.POINTER(C.c_float)),
+                'glMaterialf': (C.c_uint, C.c_uint, C.c_float),
+                'glMaterialfv': (C.c_uint, C.c_uint, C.POINTER(C.c_float)),
+        }.items():
+            fn = getattr(self.gl, name)
+            fn.restype = None
+            fn.argtypes = args
+
+    def reset_camera(self):
+        if getattr(self, 'weapon', False):
+            self.yaw, self.pitch, self.distance = -17.0, 6.0, 2.4
+            self.redraw()
+        else:
+            super().reset_camera()
+
+    def preview(self, model, texture, size, metallic, *, weapon=False):
+        if model is not self.model:
+            self.weapon = weapon
+            self.reset_camera()
+        # Swap only the small material, so dragging a slider never resets the camera.
+        self.surface = model._replace(texture=texture, width=size, height=size)
+        self.metallic = metallic / 100
+        self.show(model)
+
+    def bind_material(self, model):
+        super().bind_material(self.surface)
+        gl = self.gl
+        vec = C.c_float * 4
+        # Center an emblem on the body of an unwrapped mesh.
+        for axis, plane in enumerate((vec(.5, 0, 0, .75), vec(0, .5, 0, .75))):
+            if model.texture is not None:
+                gl.glDisable(0x0C60 + axis)
+                continue
+            gl.glEnable(0x0C60 + axis)  # GL_TEXTURE_GEN_S / T
+            gl.glTexGeni(0x2000 + axis, 0x2500, 0x2401)  # GL_OBJECT_LINEAR
+            gl.glTexGenfv(0x2000 + axis, 0x2501, plane)
+        gl.glEnable(0x4001)  # Soft fill from below the key light.
+        gl.glLightfv(0x4001, 0x1203, vec(-.8, -.5, .6, 0))
+        gl.glLightfv(0x4001, 0x1201, vec(.32, .38, .46, 1))
+        gl.glLightfv(0x4001, 0x1202, vec(.8, .9, 1, 1))
+        specular = .08 + self.metallic * .9
+        gl.glMaterialfv(0x0408, 0x1202, vec(specular, specular, specular, 1))
+        gl.glMaterialf(0x0408, 0x1601, 6 + self.metallic * 90)
+        return 0x2A2C if model.texture is not None else 0x2A26
+
+
+def material_sample():
+    """A rotatable material sample for targets whose preview mesh isn't installed."""
+    rings, sides = 32, 64
+    raw = bytearray()
+
+    def vertex(r, s):
+        latitude, angle = math.pi * (r / rings - .5), 2 * math.pi * s / sides
+        x = math.cos(latitude) * math.cos(angle)
+        y = math.sin(latitude)
+        z = math.cos(latitude) * math.sin(angle)
+        raw.extend(VERTEX.pack(1, 1, 1, 1, x, y, z, x, y, z))
+
+    for r in range(rings):
+        for s in range(sides):
+            for dr, ds in ((0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)):
+                vertex(r + dr, s + ds)
+    return decode_model(HEADER.pack(b'T3M1', rings * sides * 6) + raw)
