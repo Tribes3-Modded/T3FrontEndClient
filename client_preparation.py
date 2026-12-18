@@ -113,6 +113,9 @@ def _install_identity(package):
 def _installation_key(package):
     # One slot per install and channel, so updates and Stable/Beta switches reuse one exe path. Keying by the
     # release folder made a new game copy for every release (#228, a regression of #6).
+    # FIX(one-game-slot-per-install) #228, #6: the base Client Files and every releases/<tag> of one install, on
+    # one channel, share one game slot.
+    # Depends on: release_installs' <install>/releases/<tag> layout beside Client Files; release_channel.current.
     base, channel = _install_identity(package)
     return hashlib.sha256((os.path.normcase(str(base)) + '|' + channel).encode('utf-8')).hexdigest()[:24]
 

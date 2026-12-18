@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-14
+- Updated: 2026-12-18
 - Target: not set
 - Repos: client, backend
 
@@ -19,6 +19,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 
 - [ ] #121 Starter r95 regression: features from unmerged branches missing (skins, Phoenix artwork, map queue, lobby codes, Steam lookup, retail import, armor viewer)
 - [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
+- [ ] #579 Fix registry and guard tests so confirmed fixes can't be silently undone
 
 ## Progress log
 
@@ -32,3 +33,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-09: Refs #159. Apply the approved v3 icon to the extracted Windows Starter Client Files folder on launch, preserving existing Explorer customization. No changes to the ZIP root.
 - 2026-12-09: Refs #159. Let Windows Starter players create branded Stable and Test Start menu shortcuts from Settings using the existing base installation and channel arguments.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#625. Record the two required GitHub Actions contexts on test and their relationship to workflow job names. Verified effective rules on both repositories.
+- 2026-12-18: Refs #579. On dev/aoakeley: client fix registry ported from T3BackEndServer#801 (T3BackEndServer#800 analysis). regression_guards/fixes.json registers 11 confirmed client fixes (T2 lighting from map data #577, CTF chevrons #141, saved sound #39, minimap framing #531/#532, sensor icons #569, Map Tool flag stands #416/#555, retail stands #511, dropped-flag icon #416, Starter panels over Fullscreen #571/#572, one game slot #228, Armor tab #156) with FIX comments, Depends on lines and existing guard tests; test_map_id_gates.py fails on new code keyed on map ids such as ^DraftT2; tools/check_fix_registry.py runs in CI; AGENTS.md gains Protect confirmed fixes. Comments and tests only, no behaviour change; not checked in game.

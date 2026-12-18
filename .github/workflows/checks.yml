@@ -13,6 +13,8 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r requirements-dev.txt
       - run: python tools/check_source.py
+      # Confirmed fixes keep their FIX comments, dependencies and guard tests (#579, AGENTS.md).
+      - run: python tools/check_fix_registry.py
       - run: python -m unittest discover -s . -p "test_*.py" -v
   commit-messages:
     # Every commit added by a push or pull request must explain what changed and why.

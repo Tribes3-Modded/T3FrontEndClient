@@ -176,6 +176,18 @@ Every setting a player can change (Starter, in-game menu, Linux Starter) takes e
 - A control that does nothing in the current situation says why (for example "Shown only when the lobby has Flag indicators on").
 - A setting that silently waits for the next launch is a bug.
 
+## Protect confirmed fixes
+
+Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 across the five repositories (T3BackEndServer#800). In the client, the Nov 25 rollback dropped the CTF HUD, saved sound and minimap fixes (#141, #39, #531, #532), and a map rename turned off T2 emergency lighting because the code checked for `DraftT2` ids (#577). There are too few players to regression test every fix by hand, so the repository records what each fix depends on, and CI keeps that record true (#579, like T3BackEndServer#801).
+
+1. **Register the fix.** A fix for a regression, or for a bug a player confirmed, adds an entry to `regression_guards/fixes.json`. The entry gives the issues, the files, what the fix depends on, at least one guard test, and its in-game status. A fix with no test yet says why under `gap`.
+2. **Mark the code.** At the fix, add a comment starting `FIX(<id>)`, followed in the same comment block by a `Depends on:` line naming the conditions it needs, for example `-- FIX(retail-stands-no-local-copies) #511` then `-- Depends on: map-tool-local-flag-stands`. Use Lua's `--` in Lua, including Lua inside Python strings, and `#` in Python. Mark both copies of a paired file (the Windows and Ubuntu Starters, for example).
+3. **Guard it.** A guard test fails if the fix is removed or its dependency changes. Also test the dependency itself: `test_map_id_gates.py` fails on new code keyed on map ids or names such as `^DraftT2`, which is what #577 depended on without saying so. Decide from the map's own data instead.
+4. **Before a broad change**, meaning one switch that affects many classes, maps or systems, run `python tools/check_fix_registry.py depends <term>`. List the fixes it finds in the pull request, keep their guards passing, and add them to the in-game checks for that release.
+5. **Never delete a `FIX(...)` comment or registry entry to make CI pass.** If a fix really is replaced, the pull request says what replaced it, and the entry and guards move to the new code.
+
+`python tools/check_fix_registry.py` runs in CI and in the unit tests. It fails when a registered fix's comment, `Depends on:` line or guard test is missing, or when a `FIX(...)` comment has no entry. T3BackEndServer has the same registry and checker; keep the two checkers in step.
+
 ## Checks
 
 Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py"`. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.

@@ -5043,6 +5043,10 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                 gui.pug_panel.board_id = local_board_id(local)
         if primary is not None and isinstance(lobby, DirectClient):
             coordinator = lobby if selected is None else DirectClient(primary)
+        # FIX(armor-tab-always-visible) #156: the Armor tab is always built; a server without Armor support gets
+        # coordinator previews and cannot save. Mark both copies: ubuntu_starter.py does the same.
+        # Depends on: lobby.armor_supported gating only saving; the primary (coordinator) server answering
+        # armor previews.
         gui.armor_panel = ArmorPanel(tk, gui, lobby, model_directory=root/'armor-models',
                                      preview_lobby=coordinator, weapon_directory=root/'weapon-library',
                                      weapon_state=local)

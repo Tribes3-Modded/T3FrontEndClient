@@ -205,6 +205,10 @@ local configure_base_lighting=(function()
 end)()
 local configure_water=assert(loadfile(@@DAMNATION_WATER@@))()({
     valid=valid,report=report,descriptors=mapDefinitions,signature=signature,load_asset=load_community_asset})
+-- FIX(t2-lighting-from-map-data) #577, #137: emergency lighting follows the descriptor's interior_power and
+-- the replicated generators, never the map id.
+-- Depends on: client_entry.py giving Map Tool exports their interior_power from editor_layout (map data,
+-- not the id); the game state replicating r_Generators with each generator's team and IsOnline.
 local configure_draft_interior_lighting=(function()
  local current
  local generatorClass='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -1814,6 +1818,10 @@ local ctfFlagHud=(function()
         scanDelay=scanDelay-1
     end
 
+    -- FIX(ctf-chevrons-reconcile) #141: overhead chevrons are rebound when the viewer, a player's settled
+    -- team, pawn or state changes (lost in the Nov 25 rollback, archived dd2becf and 7950208).
+    -- Depends on: the replicated PlayerState team and PawnPrivate; the native overlay widget keeping
+    -- CachedTeamRelation; reconcile_score_bar running each tick.
     local function refresh_chevron(icon,row,viewer,bindings,config)
         local key=icon:GetAddress()
         if bindings[key] then return end
@@ -2266,6 +2274,11 @@ local function flag_marker_policy(env)
     -- volumes and no mesh, so it adds nothing visible; scoring stays on the server's own stand.
     -- Retail maps place their stands in the level, so nothing is created while the client has
     -- any stand of the map's own; one that reaches the client later replaces the local ones.
+    -- FIX(map-tool-local-flag-stands) #416, #554: Map Tool maps get a local stand per team so the retail
+    -- binders build home and moving flag icons, and each local stand widget is fed the held state.
+    -- Depends on: the host spawning Map Tool objectives at run time, so their stands never replicate (#756);
+    -- the game state replicating r_FlagStandData (place and team). The host's flag-stand-perk-recovery
+    -- (T3BackEndServer regression_guards/fixes.json) relies on these local stands too.
     local standAsset='/Game/Topaz/Game/Objectives/BP_FlagStand.BP_FlagStand_C'
     local localStands={byTeam={},checkAt=nil}
     local function each(array,action)
@@ -2318,6 +2331,10 @@ local function flag_marker_policy(env)
         -- Any stand of the map's own means its stands reach this client. Retail level stands
         -- read TeamNum 0 here, as the host writes it on the server only (#511), so
         -- the team is never used to decide this.
+        -- FIX(retail-stands-no-local-copies) #511: retail maps keep only their own stands; #503's TeamNum check
+        -- doubled them.
+        -- Depends on: map-tool-local-flag-stands; FindAllOf('TopFlagStand') seeing the level's stands; TeamNum
+        -- never being read here, as the host writes it on the server only.
         local mapStands=false
         for _,stand in ipairs(FindAllOf('TopFlagStand') or {}) do
             if valid(stand) and same_object(stand:GetWorld(),world)
@@ -2378,6 +2395,10 @@ local function flag_marker_policy(env)
     -- widget stays in its last carried state and draws nothing (no icon on a dropped flag
     -- since dbaa3de, Dec 4). Refresh it from the same corrected holder state the minimap
     -- uses. A matching cache can still hide the dropped icon (#516).
+    -- FIX(dropped-flag-icon-refresh) #416: a dropped or released flag gets its moving-flag icon back without
+    -- the native OnFlagHeldChanged call (dbaa3de removed this refresh on Dec 4).
+    -- Depends on: the corrected holder state the minimap uses (replicated holder plus attach parent); the
+    -- retail moving-flag widget's held-state switcher.
     -- Track native addresses across temporary Lua wrappers, pruning each pass.
     local heldSeen={}
     local holderUnreadable=false
@@ -3928,6 +3949,9 @@ return function(env)
  -- from the widget tree, whether each layer moves with the map. If it stays, shift
  -- each icon by the translation applied since it was placed. If the layer already
  -- moves, or the game re-places the icons itself, leave it alone.
+ -- FIX(minimap-sensor-icons-follow) #569: sensor and turret icons move with the following HUD minimap.
+ -- Depends on: the #556 follow moving the map with UpdateTranslation; the game binding each icon once;
+ -- the RadarSensors and Turrets layer names in UI_Game_MiniMap_C.
  local staticLayers={'RadarSensors','Turrets'}
  local function chain_offset(w)
   local x,y,depth=0,0,0
@@ -4064,6 +4088,10 @@ return function(env)
    report('MINIMAP_FOLLOW_ERROR|'..tostring(why):sub(1,200))
   end
  end
+ -- FIX(minimap-framing-recovery) #531, #532: a native minimap reset gets the authored center and frame back
+ -- without undoing a player pan, and a placeholder left over a bound brush is cleared (background_visible).
+ -- Depends on: the map descriptor's minimap center, frame and image; the native widget's
+ -- DefaultMapTranslation, TargetTranslation, MapTexture and EmptyTexture fields.
  local function configure_framing(widget,record,initialize)
   local width=state.capture_width
   local scale=1024/width
@@ -5197,6 +5225,10 @@ local function ensure_flag_release_handoff(gs,pc)
  if ok then flagReleaseService=service
  else report('FLAG_RELEASE_HANDOFF_UNAVAILABLE|'..tostring(service)) end
 end
+-- FIX(saved-sound-on-join) #39, #141: saved volumes are applied before travel, on join and again when the
+-- player is ready, because the native spawn resets the mix (lost in the Nov 25 rollback, archived 2e9b2a3).
+-- Depends on: the local RHSettingsDataFactory being loaded; the match tick calling this before
+-- PlayerState or the pawn exist and again with sessionReady.
 local apply_saved_sound_settings=(function()
     local factoryPath='/Script/RallyHereStart.RHSettingsDataFactory'
     local volumeKeys={MasterSoundVolume=true,SFXSoundVolume=true,MusicSoundVolume=true,

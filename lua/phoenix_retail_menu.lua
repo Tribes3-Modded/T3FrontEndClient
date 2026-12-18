@@ -681,6 +681,10 @@ local menuOverride, nextFullscreenCheck = nil, 0
 -- cover them even when the buttons and the panels both receive clicks.
 -- Change the live viewport only. Keep the player's mode and match size in
 -- GameUserSettings, including during a fullscreen preview.
+-- FIX(starter-panels-over-fullscreen) #571, #572: while the Starter menu is open an exclusive Fullscreen
+-- viewport becomes borderless at the desktop size, and the player's saved mode returns on match travel.
+-- Depends on: STARTER_PANELS; GetFullscreenMode()==0 meaning exclusive; match_display() running on both
+-- travel paths; r.SetRes taking a "wf" (windowed fullscreen) target.
 local function borderless_menu(pc, settings)
     local ok, size = pcall(function() return settings:GetDesktopResolution() end)
     if not ok or not size or size.X <= 1 or size.Y <= 1 then size = settings:GetScreenResolution() end

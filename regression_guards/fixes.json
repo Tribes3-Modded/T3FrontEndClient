@@ -1,0 +1,240 @@
+{
+  "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
+  "fixes": [
+    {
+      "id": "t2-lighting-from-map-data",
+      "issues": [
+        577,
+        137
+      ],
+      "summary": "T2 Map Tool maps switch base interiors to emergency lighting, and get their turret counts, whatever the map is called.",
+      "code": [
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "No client code decides a map's behaviour from its id or name, such as ^DraftT2 (test_map_id_gates.py; #577 and Tribes3MapTool#57).",
+        "The Map Tool writes editor_layout with this map's map_id, package and world.",
+        "The game state replicates r_Generators with each generator's team and online state."
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_author_key_t2_export_keeps_emergency_lighting_turrets_and_top_level_weather",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_bare_editor_layout_wrapper_is_unwrapped_from_its_data",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_editor_layout_for_another_world_is_not_unwrapped",
+        "test_base_lighting.BaseLightingTests.test_draft_bakes_follow_independent_replicated_circuits",
+        "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names"
+      ],
+      "in_game": "pending: Katabatic T2 interiors go dark with the generators down (#577)"
+    },
+    {
+      "id": "ctf-chevrons-reconcile",
+      "issues": [
+        141
+      ],
+      "summary": "Overhead chevrons, player markers and the CTF score bar follow each player's settled team and current pawn.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The replicated PlayerState team (r_TeamId) and PawnPrivate.",
+        "The native character overlay widget keeping CachedTeamRelation.",
+        "reconcile_score_bar running on the match tick."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_overhead_chevrons_follow_settled_team_and_current_pawn",
+        "test_restored_hud.FlagHudTest.test_player_markers_rebuild_after_team_and_pawn_changes",
+        "test_restored_hud.FlagHudTest.test_score_uses_native_icons_and_recovers_late_names_for_both_teams"
+      ],
+      "in_game": "pending: #141 in-match check (chevrons and markers stay in sync)"
+    },
+    {
+      "id": "saved-sound-on-join",
+      "issues": [
+        39,
+        141
+      ],
+      "summary": "Saved sound levels apply on join, before Settings is opened, and again after the native spawn resets the mix.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The local RHSettingsDataFactory is loaded before the levels are applied.",
+        "The match tick calls apply_saved_sound_settings before PlayerState or the pawn exist, and again with sessionReady."
+      ],
+      "guards": [
+        "test_startup_audio.StartupAudioTest.test_applies_before_travel_and_again_on_join_before_player_state_or_pawn",
+        "test_startup_audio.StartupAudioTest.test_player_ready_restores_saved_levels_after_native_spawn_resets_the_mix",
+        "test_startup_audio.StartupAudioTest.test_retries_failed_application_until_success_without_reapplying_afterward"
+      ],
+      "in_game": "pending: audible check on join (#39)"
+    },
+    {
+      "id": "minimap-framing-recovery",
+      "issues": [
+        531,
+        532
+      ],
+      "summary": "After a native minimap reset the authored center and frame come back without undoing a player's pan, and a stuck placeholder is cleared.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The map descriptor's minimap center, frame and image.",
+        "The native map widget's DefaultMapTranslation, TargetTranslation, MapTexture and EmptyTexture fields."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_native_reset_restores_center_and_frame_without_undoing_pan",
+        "test_radar_projection.RadarProjectionTest.test_placeholder_clears_even_when_the_correct_brush_is_still_bound",
+        "test_radar_projection.RadarProjectionTest.test_missing_initial_brush_recovers_without_authored_settings"
+      ],
+      "in_game": "pending: native Map Tool check (#531, #532)"
+    },
+    {
+      "id": "minimap-sensor-icons-follow",
+      "issues": [
+        569
+      ],
+      "summary": "Radar sensor and turret icons stay on their sensors while the HUD minimap follows the player.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The #556/#557/#561 minimap follow moves the map with UpdateTranslation.",
+        "The game binds each sensor and turret icon once.",
+        "The RadarSensors and Turrets layers of UI_Game_MiniMap_C."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_sensor_icons_stay_on_their_sensors_while_the_hud_minimap_follows"
+      ],
+      "in_game": "pending: #569 is still open"
+    },
+    {
+      "id": "map-tool-local-flag-stands",
+      "issues": [
+        416,
+        554,
+        555
+      ],
+      "summary": "Map Tool maps show home and moving flag icons: the client makes a local stand per team and feeds each stand widget the held state.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The host spawns Map Tool objectives at run time, so their stands never reach the client (#756).",
+        "The game state replicates r_FlagStandData (each stand's place and team).",
+        "The host's flag-stand-perk-recovery (T3BackEndServer) relies on these local stands."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_custom_map_gets_local_stands_once_from_the_game_state",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_server_stand_arriving_later_replaces_the_local_one",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_local_stands_get_the_held_state_at_spawn_and_on_every_change",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_local_stand_widget_uses_its_own_pickup_cache_and_late_team"
+      ],
+      "in_game": "pending: Arx Novena and Beggars Run join, rejoin, carry, drop and return (#555)"
+    },
+    {
+      "id": "retail-stands-no-local-copies",
+      "issues": [
+        511,
+        503
+      ],
+      "summary": "Retail maps get no extra local flag stands.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "map-tool-local-flag-stands",
+        "FindAllOf('TopFlagStand') sees the level's own stands on the client.",
+        "TeamNum is never read: the host writes it on the server only."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_retail_map_stands_are_left_alone",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_retail_level_stands_without_a_replicated_team_are_left_alone",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_retail_stands_never_get_the_local_held_state"
+      ],
+      "in_game": "pending: Drydock shows one stand per team (#511)"
+    },
+    {
+      "id": "dropped-flag-icon-refresh",
+      "issues": [
+        416
+      ],
+      "summary": "A dropped or released flag gets its moving-flag icon back without the native OnFlagHeldChanged call.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The corrected holder state the minimap uses (replicated holder plus attach parent).",
+        "The retail moving-flag widget's held-state switcher."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_drop_without_the_native_callback_refreshes_the_moving_flag_icon",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_dead_carrier_drop_refreshes_the_moving_flag_icon",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_collapsed_drop_with_matching_cached_state_gets_one_clean_release"
+      ],
+      "in_game": "pending"
+    },
+    {
+      "id": "starter-panels-over-fullscreen",
+      "issues": [
+        571,
+        572
+      ],
+      "summary": "Exclusive Fullscreen does not hide or break the Starter menus, and the player's saved display mode returns for the match.",
+      "code": [
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "STARTER_PANELS is set when the Starter shows its panels.",
+        "GetFullscreenMode()==0 means exclusive Fullscreen.",
+        "match_display() runs on both travel paths."
+      ],
+      "guards": [
+        "test_phoenix_menu_graphics.MenuGraphicsTests.test_exclusive_matches_keep_a_borderless_menu_without_saving_over_the_player",
+        "test_desktop_launcher.DesktopTest.test_display_fullscreen_keeps_the_match_resolution_editable"
+      ],
+      "in_game": "pending: rendered Windows and Proton checks (#571, #572)"
+    },
+    {
+      "id": "one-game-slot-per-install",
+      "issues": [
+        228,
+        6
+      ],
+      "summary": "One install and channel keeps one game copy across releases.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "release_installs keeps each release in <install>/releases/<tag> beside the base Client Files.",
+        "release_channel.current names the channel."
+      ],
+      "guards": [
+        "test_stable_game_slot.StableGameSlotTest.test_releases_of_one_channel_share_a_slot",
+        "test_stable_game_slot.StableGameSlotTest.test_the_base_code_set_and_its_releases_share_a_slot",
+        "test_stable_game_slot.StableGameSlotTest.test_channels_and_installs_keep_their_own_slots"
+      ],
+      "in_game": "not gameplay: a Starter update reuses the same game folder"
+    },
+    {
+      "id": "armor-tab-always-visible",
+      "issues": [
+        156
+      ],
+      "summary": "The Starter's Armor tab stays visible on every server; servers without Armor support preview through the coordinator and cannot save.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py",
+        "ubuntu_starter.py"
+      ],
+      "depends_on": [
+        "lobby.armor_supported gates only saving.",
+        "The primary (coordinator) server answers armor previews."
+      ],
+      "guards": [
+        "test_armor_sidebar.ArmorSidebarTests.test_regional_server_uses_coordinator_for_previews_without_saving",
+        "test_armor_sidebar.ArmorSidebarTests.test_tab_visible_when_preview_service_is_unavailable"
+      ],
+      "in_game": "not gameplay: Starter sidebar; the Ubuntu copy has no test of its own"
+    }
+  ]
+}
