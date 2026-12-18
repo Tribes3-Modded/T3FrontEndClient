@@ -53,6 +53,18 @@ MAX_MATCH_MINUTES = 60
 DEFAULT_MATCH_LIMITS = {'scoreLimit': None, 'matchMinutes': None}
 
 
+# A zero entry leaves that armor's native movement untouched.
+DEFAULT_SPEED_CAPS = {'light': 0, 'medium': 0, 'heavy': 0}
+MAX_SPEED_KMH = 1000
+
+
+def validated_speed_caps(value):
+    if (not isinstance(value, dict) or value.keys() != DEFAULT_SPEED_CAPS.keys()
+            or any(type(speed) is not int or not 0 <= speed <= MAX_SPEED_KMH for speed in value.values())):
+        raise ValueError(f'Enter a whole speed from 1 to {MAX_SPEED_KMH} km/h for each class, or 0 for no cap.')
+    return dict(value)
+
+
 def validated_match_limits(value):
     if not isinstance(value, dict) or value.keys() != DEFAULT_MATCH_LIMITS.keys():
         raise ValueError('Invalid score or time limit settings.')
@@ -185,13 +197,15 @@ CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'i
 
 
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
     result = {'version': 1}
     if 'rules' in value:
         result['rules'] = validated_lobby_rules(value['rules'], partial=True)
+    if 'speedCaps' in value:
+        result['speedCaps'] = validated_speed_caps(value['speedCaps'])
     if 'matchLimits' in value:
         result['matchLimits'] = validated_match_limits(value['matchLimits'])
     if 'weather' in value:
@@ -388,6 +402,8 @@ class CommunityClient:
             room = value.get('room')
             if isinstance(room, dict) and 'matchLimits' in room:
                 validated_match_limits(room['matchLimits'])
+            if isinstance(room, dict) and 'speedCaps' in room:
+                validated_speed_caps(room['speedCaps'])
             return value
         except CommunityError:
             raise
@@ -626,6 +642,11 @@ class CommunityClient:
             if type(match['flagIndicators']) is not bool:
                 raise CommunityError('Invalid flag indicator policy.')
             target['flagIndicators'] = match['flagIndicators']
+        if not spectator and 'speedCaps' in match:
+            try:
+                target['speedCaps'] = validated_speed_caps(match['speedCaps'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match speed caps.') from exc
         if not spectator and 'projectileSettings' in match:
             if type(match['projectileSettings']) is not bool:
                 raise CommunityError('Invalid projectile settings capability.')

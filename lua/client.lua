@@ -6421,6 +6421,70 @@ end
 local starterWeaponSkinChoice = nil -- Starter weapon skin
 local starterChampionSkinChoices = nil -- Starter champion weapon skins
 
+-- FIX(lobby-speed-caps) #599 Mirror host km/h limits locally to reduce movement corrections.
+-- Depends on: verified per-match speedCaps, active gameplay phase and the owning pawn's movement.
+local predictSpeedCap=(function()
+    local speedCaps=nil
+    if not speedCaps or SPECTATOR_ROLE~='player' then return nil end
+    local limits={}
+    for armor,speed in pairs(speedCaps) do
+        if speed>0 then limits[armor]=speed/0.036 end
+    end
+    if not next(limits) then return nil end
+
+    local function update(pc,world,gs)
+        if stopped or not valid(pc) or pc:HasAuthority() or not pc:IsLocalPlayerController()
+            or not same_object(pc:GetWorld(),world) or not valid(gs)
+            or not same_object(gs:GetWorld(),world) or gs:HasMatchEnded() then return false end
+        local phase=gs.r_GameplayPhaseInfo.Phase.TagName:ToString()
+        if phase~='GamePhase.GameplayStartPhase' and phase~='GamePhase.OvertimePhase'
+            and phase~='GamePhase.SuddenDeath' then return true end
+        -- Fetch fresh references on every pass. Never retain a pawn across death or suit changes.
+        local pawn,ps=pc.Pawn,pc.PlayerState
+        if not valid(pawn) or not same_object(pawn.Controller,pc) or not same_object(pawn:GetWorld(),world)
+            or not same_object(pawn.PlayerState,ps) or not same_object(ps:GetWorld(),world)
+            or ps.r_bDead~=false then return true end
+        local class=pawn:GetClass():GetFullName():match('%.BP_TopazCharacter_(%a+)_C$')
+        local limit=class and limits[class:lower()]
+        if not limit or pawn.bInitialized~=true or not pawn:IsAlive()
+            or valid(pawn:GetAttachParentActor()) then return true end
+        local movement=pawn.CharacterMovement
+        if not valid(movement) or not same_object(movement:GetOwner(),pawn) then return true end
+        local v=movement.Velocity
+        local x,y,z=v.X,v.Y,v.Z
+        local squared=x*x+y*y+z*z
+        if squared>limit*limit and squared<math.huge then
+            local scale=limit/math.sqrt(squared)
+            movement.Velocity={X=x*scale,Y=y*scale,Z=z*scale}
+        end
+        return true
+    end
+
+    local running,disabled=false,false
+    return function(pc,world,gs)
+        if running or disabled then return end
+        local function poll()
+            local ok,again=pcall(function()
+                scope()
+                if not running then
+                    signature('/Script/Engine.GameStateBase:HasMatchEnded',{{'ReturnValue','BoolProperty',0}})
+                    signature('/Script/Engine.Actor:GetAttachParentActor',{{'ReturnValue','ObjectProperty',0}})
+                end
+                if not update(pc,world,gs) then return false end
+                local handle=ExecuteInGameThreadWithDelay(25,poll)
+                assert(type(handle)=='number','speed_cap_timer_unavailable')
+                return true
+            end)
+            running=ok and again
+            if not ok then
+                disabled=true
+                report('SPEED_CAP_PREDICTION_ERROR|'..tostring(again):sub(1,250))
+            end
+        end
+        poll()
+    end
+end)()
+
 local function configure_enemy_ping(pc,pawn,world)
     if not valid(pawn) or pawn.bInitialized~=true or not same_object(pc.Pawn,pawn)
         or not same_object(pawn.Controller,pc) or not same_object(pawn:GetWorld(),world) then return end
@@ -6577,6 +6641,7 @@ local function client_tick(sys)
     end
     assert(SPECTATOR_ROLE=="player","unknown_client_role")
     if same_object(world,gs:GetWorld()) then
+        if predictSpeedCap then predictSpeedCap(pc,world,gs) end
         if pawnReady then
             thirdPersonSki(pc,world)
             configure_enemy_ping(pc,pc.Pawn,world)

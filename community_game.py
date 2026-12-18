@@ -370,7 +370,12 @@ class CommunityGame:
             if isinstance(server_label, str) and server_label:
                 argv.append('--match-server-label=' + server_label)
             weather_off = target.get('weather') is False
-            if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off:
+            # Speed caps belong to this freshly verified private match, never the prepared game.
+            capped = (watch_id is None and public_name is None and pug_target is None
+                      and any(target.get('speedCaps', {}).values()))
+            if capped:
+                argv += ['--speed-caps', json.dumps(target['speedCaps'], separators=(',', ':'))]
+            if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off or capped:
                 argv += ['--expected-map', target['map'], '--expected-content-hash', target['contentHash']]
             self._weapon_options(argv, target, watch_id)
             if watch_id is None and target.get('projectileSettings') is True:

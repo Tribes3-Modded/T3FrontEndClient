@@ -68,6 +68,8 @@ class MutatorLobby(FakeLobby):
                      'matchLimits': {'scoreLimit': None, 'matchMinutes': None},
                      'rules': {'botCount': 0, 'retailCapturePoint': True, 'flagIndicators': self.flag_default,
                                'fallDamage': False}}
+        if self.caps.get('speedCapsEnabled'):
+            self.room['speedCaps'] = dict(light=0, medium=0, heavy=0)
         return self.room
 
     def action(self, operation, **data):
@@ -79,7 +81,7 @@ class MutatorLobby(FakeLobby):
             if rules.get('botCount', old['botCount']) + len(self.room['players']) > self.capacity:
                 raise CommunityError(f'Players and bots must fit within the {self.capacity} match slots.')
             rules_update = {**old, **rules}
-            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked')
+            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked', 'speedCaps')
             self.room = {**self.room, 'rules': rules_update,
                          **{key: settings[key] for key in fields if key in settings}}
             return self.room
@@ -2553,14 +2555,80 @@ class DesktopTest(unittest.TestCase):
                 app.restore_lobby_mutators(dict(app.room, matchMode=mode))
                 self.assertEqual(apply.call_args.args[1].get('matchLimits'), limits)
 
+    def test_speed_caps_apply_only_valid_edits_from_the_setup_leader(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby(speedCapsEnabled=True)
+        app = self.new_mutator_starter(lobby)
+        app.render(lobby.create('One'))
+        self.assertEqual(app.speed_caps_row.winfo_manager(), 'grid')
+        light, medium, heavy = app.speed_inputs.values()
+        self.assertEqual([field.get() for field in (light, medium, heavy)], ['Off'] * 3)
+        light.set('337')
+        medium.set('250')
+        app.render(dict(lobby.room))  # unchanged poll while a custom value is being entered
+        self.assertEqual((light.get(), medium.get()), ('337', '250'))
+        for bad in ('', '-1', '3.5', '1001', '20 km/h'):
+            heavy.set(bad)
+            app.speed_apply.invoke()
+            self.assertIn('Heavy', app.mutator_feedback.get())
+            self.assertFalse(any(op[0] == 'rules' for op in lobby.calls))
+        heavy.set('0')
+        app.speed_apply.invoke()
+        self.wait_for_mutator_response(app, lambda: app.room['speedCaps']['light'] == 337)
+        expected = dict(light=337, medium=250, heavy=0)
+        self.assertIn(('rules', {'speedCaps': expected}), lobby.calls)
+        self.assertEqual(heavy.get(), 'Off')
+        self.assertEqual(json.loads(app.lobby_rules_path.read_bytes())['speedCaps'], expected)
+        light.set('1000')
+        guest = dict(lobby.room, playerId='another')
+        for room in (guest, dict(lobby.room, phase='ready')):
+            app.render(room)
+            self.assertEqual(light.get(), '337')
+            for widget in (light, medium, heavy, app.speed_apply):
+                self.assertTrue(widget.instate(['disabled']))
+            with patch.object(app, 'call_action') as call:
+                app.change_speed_caps()
+                call.assert_not_called()
+        for room in (dict(lobby.room, speedCaps={'medium': 200}), dict(lobby.room, speedCaps=None)):
+            app.render(room)
+            self.assertFalse(app.speed_caps_row.winfo_manager())
+            self.assertNotIn('speedCaps', lobby_rule_snapshot(room, app.caps))
+
+    def test_speed_caps_rule_sets_and_older_servers(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby(speedCapsEnabled=True)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        room['speedCaps'] = dict(light=1000, medium=275, heavy=1)
+        app.render(room)
+        path = app.lobby_rules_path.with_name('speed-preset.json')
+        with patch('desktop_launcher.filedialog.asksaveasfilename', return_value=str(path)):
+            app.save_rule_preset()
+        exported = json.loads(path.read_bytes())
+        self.assertEqual(exported['speedCaps'], room['speedCaps'])
+        with (patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)),
+              patch.object(app, 'call_action') as call):
+            app.load_rule_preset()
+            call.assert_called_once_with('rules', preset=exported)
+            call.reset_mock()
+            app.caps.pop('speedCapsEnabled')
+            app.render(room)
+            self.assertFalse(app.speed_caps_row.winfo_manager())
+            self.assertNotIn('speedCaps', lobby_rule_snapshot(room, app.caps))
+            app.load_rule_preset()
+            self.assertIn('does not support', app.mutator_feedback.get())
+            call.assert_not_called()
+
     def test_fullscreen_remembers_applies_and_resets_mutators_after_restart(self):
-        lobby = MutatorLobby()
+        lobby = MutatorLobby(speedCapsEnabled=True)
         first = self.new_mutator_starter(lobby)
         first.create()
         self.wait_for_mutator_response(first, lambda: first.room is not None)
         preset = {'version': 1, 'rules': {'fallDamage': True, 'botCount': 2},
                   'weather': False, 'matchLimits': {'scoreLimit': 8, 'matchMinutes': 20},
-                  'waitForAllPlayers': True}
+                  'waitForAllPlayers': True, 'speedCaps': dict(light=380, medium=300, heavy=0)}
         first.call_action('rules', preset=preset)
         self.wait_for_mutator_response(first, lambda: first.room.get('weather') is False)
         first.call_action('rules', locked=True)
@@ -2571,7 +2639,7 @@ class DesktopTest(unittest.TestCase):
         first.close()
         first.close_worker.join(2)
 
-        next_lobby = MutatorLobby()
+        next_lobby = MutatorLobby(speedCapsEnabled=True)
         restarted = self.new_mutator_starter(next_lobby)
         self.assertTrue(restarted.lock_lobby.get())
         restarted.create()
@@ -2579,6 +2647,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(restarted.room['rules']['botCount'], 2)
         self.assertTrue(restarted.room['rules']['fallDamage'])
         self.assertTrue(restarted.room['waitForAllPlayers'])
+        self.assertEqual(restarted.room['speedCaps'], preset['speedCaps'])
         self.assertFalse(restarted.room['allowSpectators'])
         self.assertFalse(restarted.room['weather'])
         self.assertEqual(restarted.room['matchLimits'], {'scoreLimit': 8, 'matchMinutes': 20})
@@ -2598,6 +2667,7 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(restarted.room['locked'])
         self.assertTrue(restarted.room['allowSpectators'])
         self.assertFalse(restarted.room['waitForAllPlayers'])
+        self.assertEqual(restarted.room['speedCaps'], dict(light=0, medium=0, heavy=0))
         self.assertIsNone(restarted.room['weather'])
         self.assertEqual(restarted.room['rules']['botCount'], 0)
         self.assertFalse(restarted.room['rules']['fallDamage'])
@@ -3043,12 +3113,14 @@ class DesktopTest(unittest.TestCase):
         root=tk.Tk();root.attributes('-alpha',0)
         lobby,game=FakeLobby(),FakeGame()
         caps = dict(matchRulesEnabled=True, matchLimitsEnabled=True, fallDamageEnabled=True, spectateEnabled=True,
-                    matchRestartEnabled=True, waitForAllPlayersEnabled=True, **{LOBBY_LOCK_RULES_ENABLED: True})
+                    matchRestartEnabled=True, waitForAllPlayersEnabled=True, speedCapsEnabled=True,
+                    **{LOBBY_LOCK_RULES_ENABLED: True})
         lobby.capabilities = lambda: caps
         app=Desktop(root,lobby,lambda _:game)
         try:
             root.geometry('%dx%d' % root.minsize())
             lobby.room.update(blueSide='B', waitForAllPlayers=True, locked=True,
+                              speedCaps=dict(light=0, medium=265, heavy=300),
                               weatherDefault=True, weather=None, boundaryDefault=None)
             app.caps = caps
             app.render(lobby.room)
@@ -3070,6 +3142,7 @@ class DesktopTest(unittest.TestCase):
                      *app.rosters.values(),app.blue_button,app.red_button,app.move_blue,app.move_red,
                      app.start_button,app.game_button,app.stop_button,app.reset_button,app.leave_button,status,
                      app.score_limit, app.match_minutes, app.flag_toggle, app.fall_toggle, app.bot_spinner,
+                     *app.speed_inputs.values(), app.speed_apply,
                      app.capture_toggle, app.spectator_toggle, app.room_lock_toggle, app.wait_for_all_toggle,
                      app.weather_choice, app.boundary_choice, app.boundary_settings, app.rule_presets)
             self.assertGreaterEqual(status.winfo_height(),status.winfo_reqheight())
