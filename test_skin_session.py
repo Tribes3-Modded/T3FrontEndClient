@@ -191,16 +191,37 @@ class StudioTest(unittest.TestCase):
         end,Conv_SoftObjPathToSoftObjRef=function(s,x)return x end,
         MakeSoftObjectPath=function(s,x)return x end,LoadAsset_Blocking=function(s,x)return named('Material '..x)end}
         StaticFindObject=function()return lib end
-        local paint=factory(folder,valid,same,error)
-        local pc={Pawn=a,third=false,IsThirdPerson=function(s)return s.third end}
+        local frame
+        ExecuteInGameThreadAfterFrames=function(n,callback) assert(n==1 and not frame); frame=callback end
+        local function step()
+            local old=assert(frame)
+            frame=nil
+            old()
+        end
+        local function view(pc,scene)
+            assert(scene==world)
+            if not pc.Pawn or pc.Pawn.PlayerState.r_bDead or pc.transition then return end
+            return pc.third and 'third' or 'first'
+        end
+        local paint=factory(folder,valid,same,error,view)
+        local pc={Pawn=a,third=false,GetWorld=function()return world end}
         paint(pc,world,true)
         assert(a.FP_Gun[0].shader=='M_StudioFirst' and a.gun[0].shader=='M_StudioBody')
         assert(a.body[0].shader=='M_StudioBody' and b.gun[0].shader=='M_StudioBody')
         assert(a.FP_Gun[0].StudioBase.R==1 and a.body[0].StudioBase.R==1)
         assert(b.gun[0].StudioBase.B==1 and b.gun[0].StudioDecal==3)
         assert(b.FP_Gun[0]==stock and b.body[0]==stock and a.gun[1]==ammo)
+        step()
+        assert(a.FP_Gun[0].shader=='M_StudioFirst')
+        pc.third=true; step()
+        assert(a.FP_Gun[0]==stock and a.gun[0].shader=='M_StudioBody' and not frame)
         people[3]=make(2); now=101; paint(pc,world,true); assert(b.gun[0]==stock)
+        assert(a.FP_Gun[0]==stock and a.gun[1]==ammo)
+        pc.third=false
         people[3]=nil; now=102; paint(pc,world,true); assert(b.gun[0]~=stock)
+        a.PlayerState.r_bDead=true; step()
+        assert(a.FP_Gun[0]==stock and not frame)
+        a.PlayerState.r_bDead=false
         -- The two camera paths can point at the very same native component.
         local originalGun,armor,remote=a.gun,a.body[0],b.gun[0]
         a.gun=a.FP_Gun
@@ -210,11 +231,14 @@ class StudioTest(unittest.TestCase):
         now=104; paint(pc,world,true); assert(a.gun[0]==third)
         pc.third=false; now=105; paint(pc,world,true)
         assert(a.gun[0].shader=='M_StudioFirst' and a.gun[0].StudioBase.R==1)
-        pc.third=true; now=106; paint(pc,world,true)
+        pc.transition=true; step()
+        assert(a.gun[0]==stock and not frame)
+        pc.transition=false; pc.third=true; now=106; paint(pc,world,true)
         assert(a.gun[0].shader=='M_StudioBody' and a.gun[1]==ammo)
         assert(a.body[0]==armor and b.gun[0]==remote and b.FP_Gun[0]==stock)
         now=108; paint(pc,world,true)
         assert(b.gun[0]==stock and a.gun[0]==stock and a.FP_Gun[0]==stock and a.body[0]==stock)
+        pc.third=false
         mesh=named('SkeletalMesh /Game/Weapons/Minigun/1p/SK_Minigun_1p.SK_Minigun_1p')
         for _,row in ipairs({{'Light',448},{'Medium',8},{'Heavy',449}}) do
             a.GetClass=function()return named('BP_TopazCharacter_'..row[1]..'_C')end
@@ -223,6 +247,17 @@ class StudioTest(unittest.TestCase):
             f:write(now,'\\nself weapon:',row[2],' FFFFFF 000000 10 10 0\\nend\\n');f:close()
             paint(pc,world,true)
             assert(a.FP_Gun[0].StudioBase.R==1)
+            if row[1]=='Medium' then
+                local old=mesh
+                mesh=named('SkeletalMesh /Game/Weapons/Thumper/1p/SK_Thumper_1p.SK_Thumper_1p')
+                step()
+                assert(a.FP_Gun[0]==nil and not frame)
+                mesh=old
+                a.FP_Gun[0]=stock
+            else
+                pc.Pawn=nil; step(); pc.Pawn=a
+                assert(a.FP_Gun[0]==stock and not frame)
+            end
         end
         """)
 
