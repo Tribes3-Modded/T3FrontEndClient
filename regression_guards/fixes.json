@@ -230,6 +230,63 @@
       "in_game": "pending"
     },
     {
+      "id": "spectator-watch-player",
+      "issues": [
+        576
+      ],
+      "summary": "Keep the watched player across death and respawn. Each click steps once through the team roster in stable order.",
+      "code": [
+        "lua/spectator_client.lua",
+        "runtime-fixes/spectator_client.lua"
+      ],
+      "depends_on": [
+        "The admitted local spectator has no possessed pawn. Native player death cameras stay passive.",
+        "PlayerArray keeps team PlayerStates during respawn. A replacement pawn must point back to the watched state in the same world."
+      ],
+      "guards": [
+        "test_spectator_camera.SpectatorCameraTests.test_startup_without_native_target_acquires_first_ready_team_player",
+        "test_spectator_camera.SpectatorCameraTests.test_watched_state_survives_death_and_a_native_target_change",
+        "test_spectator_camera.SpectatorCameraTests.test_replacement_pawn_before_view_update_keeps_the_same_player",
+        "test_spectator_camera.SpectatorCameraTests.test_cycle_visits_each_player_once_across_reordering_and_respawn",
+        "test_spectator_camera.SpectatorCameraTests.test_departure_changes_target_once_and_empty_roster_does_not_spin",
+        "test_spectator_camera.SpectatorCameraTests.test_pending_native_cycle_never_gets_a_second_automatic_step",
+        "test_spectator_camera.SpectatorCameraTests.test_delayed_native_response_is_not_undone_when_roster_returns",
+        "test_spectator_camera.SpectatorCameraTests.test_native_death_camera_repairs_only_remote_views_and_stops_at_respawn"
+      ],
+      "in_game": "pending: watch three players through death, delayed respawn, next, previous, wrap and departure"
+    },
+    {
+      "id": "spectator-chase-rig",
+      "issues": [
+        576
+      ],
+      "summary": "Keep the chase camera five feet farther back in open space and avoid abrupt wall-angle changes and stale camera writes on swaps.",
+      "code": [
+        "lua/spectator_client.lua",
+        "runtime-fixes/spectator_client.lua"
+      ],
+      "depends_on": [
+        "spectator-watch-player",
+        "The pawn owns a valid root and the viewer's camera components. Cleanup uses the current native component inventory.",
+        "Each chase update checks world-static clearance from the rendered mesh and scales heading and extension by elapsed game time."
+      ],
+      "guards": [
+        "test_spectator_camera.SpectatorCameraTests.test_runtime_fix_copy_matches_packaged_source",
+        "test_spectator_camera.SpectatorCameraTests.test_frame_chase_uses_elapsed_time_and_immediate_wall_retraction",
+        "test_spectator_camera.SpectatorCameraTests.test_camera_does_not_flip_at_a_wall_clearance_boundary",
+        "test_spectator_camera.SpectatorCameraTests.test_nearly_equal_blocked_shoulders_do_not_swap_sides",
+        "test_spectator_camera.SpectatorCameraTests.test_rejected_refresh_back_to_a_player_is_throttled",
+        "test_spectator_camera.SpectatorCameraTests.test_camera_waits_for_root_and_skips_stale_owned_components",
+        "test_spectator_camera.SpectatorCameraTests.test_missing_optional_reflection_uses_identity_order_and_timer",
+        "test_spectator_camera.SpectatorCameraTests.test_failed_change_does_not_spam_or_modify_a_rejected_player",
+        "test_spectator_camera.SpectatorCameraTests.test_swap_rechecks_ownership_on_fresh_inventory_before_camera_cleanup",
+        "test_spectator_camera.SpectatorCameraTests.test_partial_component_inventory_defers_cleanup_and_retries_the_same_rig",
+        "test_spectator_camera.SpectatorCameraTests.test_bounded_retirement_waits_for_collection_and_resumes",
+        "test_spectator_camera.SpectatorCameraTests.test_first_person_keeps_full_body_until_eye_is_the_rendered_view"
+      ],
+      "in_game": "pending: check fast swaps, moving players near walls, F7 and F8. Native crash cause unconfirmed."
+    },
+    {
       "id": "starter-panels-over-fullscreen",
       "issues": [
         571,
@@ -314,6 +371,28 @@
         "test_radar_projection.RadarProjectionTest.test_draft_turret_canvas_recovers_after_team_replication",
         "test_radar_projection.RadarProjectionTest.test_draft_turret_recovery_uses_an_initialized_native_capture",
         "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names"
+      ],
+      "in_game": "pending"
+    },
+    {
+      "id": "radar-frame-coverage",
+      "issues": [586, 307],
+      "summary": "The border uses the allocated HUD size and cropped map art leaves the aligned native terrain visible behind it.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "minimap-framing-recovery",
+        "The native terrain material and PNG share the same MapRotator canvas and world projection.",
+        "The HUD retainer and border share canvas-local layout coordinates."
+      ],
+      "guards": [
+        "test_radar_border.RadarBorderTest.test_auto_border_tracks_allocated_local_size_after_layout",
+        "test_radar_projection.RadarProjectionTest.test_hud_fills_uncovered_terrain_without_stretching_map_or_zoom",
+        "test_radar_projection.RadarProjectionTest.test_cropped_hud_terrain_tracks_rendered_art_each_frame_and_on_respawn",
+        "test_radar_projection.RadarProjectionTest.test_default_radar_mirrors_native_translation_without_steering_the_map",
+        "test_radar_projection.RadarProjectionTest.test_terrain_translation_failure_keeps_the_png_and_follow_loop",
+        "test_radar_projection.RadarProjectionTest.test_lost_brush_clears_terrain_before_native_placeholder_recovers",
+        "test_radar_projection.RadarProjectionTest.test_hud_underlay_skips_full_coverage_fullscreen_and_handles_missing_image_class",
+        "test_radar_projection.RadarProjectionTest.test_map_zoom_is_relative_to_the_authored_frame"
       ],
       "in_game": "pending"
     }

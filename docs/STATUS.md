@@ -210,13 +210,23 @@ native death camera follows another player. This path leaves the view target,
 input, AFK policy, and respawn under native control. It restores presentation
 when the player respawns or the remote view ends.
 
-Spectators start with the chase camera. In open space the camera sits 5.8 m
+Spectators start with the chase camera. In open space the camera sits 7.324 m
 from a raised pivot and looks down at a steady angle. A world-static sweep
 selects a raised or shoulder angle when a nearby wall blocks the usual view.
+The camera retracts immediately. It waits for another 32 cm of clearance
+before switching back to the usual view near an obstruction. Chase follows
+the rendered mesh each game frame when supported, with a 20 ms timer fallback.
 The client writes the resulting pose directly to the camera because the
-spring arm socket can retain its initial position on a remote actor. Left
-click selects the next player and right click selects the
-previous player. F7 selects first person, F8 selects chase, and middle click
+spring arm socket can retain its initial position on a remote actor.
+
+If the game supplies no initial view, the observer starts with the first
+ready player. Left and right click move forward and back through team
+members in player ID order, including those respawning. A Starter without
+the native ID lookup uses a stable order based on player state instead.
+If the roster is unavailable, each click requests one native step. The
+spectator tracks the selected player's state through death and follows the
+replacement pawn once it is ready. A departure releases that selection.
+F7 selects first person, F8 selects chase, and middle click
 switches between them. Explicit perspective keys also refresh a cached camera
 when the controller already reports the requested mode. The selected perspective
 persists across target changes and respawns.
