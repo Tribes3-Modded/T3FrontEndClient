@@ -235,12 +235,16 @@ class DamagedProjectileSettingsTests(unittest.TestCase):
 class StableStarterAfterRepairTests(unittest.TestCase):
     """The affected player starts the Beta Starter once, then returns to Stable on the same folder (#427)."""
 
+    # The stable release players had when #427 was reported, which still had the NUL lockout. Pinned to its tag:
+    # origin/production moved on and now has the fix, so the lockout assertion below no longer held there.
+    LOCKED_OUT_STABLE = 'v2026.12.11.017'
+
     def stable_profiles(self):
         try:
-            source = subprocess.run(['git', 'show', 'origin/production:player_profile.py'], capture_output=True,
-                                    cwd=Path(__file__).parent, check=True).stdout
+            source = subprocess.run(['git', 'show', f'{self.LOCKED_OUT_STABLE}:player_profile.py'],
+                                    capture_output=True, cwd=Path(__file__).parent, check=True).stdout
         except (OSError, subprocess.CalledProcessError):
-            self.skipTest('origin/production is not available in this checkout.')
+            self.skipTest(f'Tag {self.LOCKED_OUT_STABLE} is not available in this checkout.')
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / 'stable_player_profile.py'
