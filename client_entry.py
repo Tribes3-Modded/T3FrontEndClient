@@ -588,6 +588,8 @@ local function apply_pack(id, authored)
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
 end
 
+-- FIX(t2-minimap-turrets) #327, Tribes3MapTool#57: the turret count comes from the map's own layout.
+-- Depends on: turrets_per_team in the map data, never the map id or name.
 local function apply_turret_count(row,layout)
  local count=type(layout)=='table' and layout.turrets_per_team
  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
