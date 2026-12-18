@@ -421,6 +421,28 @@
       "in_game": "Verified in standalone Windows Dangerous Crossing on 2026-12-18 with Moo Cow, Full Wrap, Studio, Emerald Disc and Afterburn. A second player is pending."
     },
     {
+      "id": "weapon-skin-respawn-view",
+      "issues": [
+        595
+      ],
+      "summary": "Discard projected first-person finishes on death or a camera change and rebind only to the live local view.",
+      "code": [
+        "lua/client.lua",
+        "lua/skin_studio.lua"
+      ],
+      "depends_on": [
+        "world-weapon-skin-alignment",
+        "A matching live pawn, player state, controller and view target are required for first-person projection.",
+        "The rendered camera must be at the owned first-person eye. Outgoing components must not be forced visible on death."
+      ],
+      "guards": [
+        "test_weapon_loadout.WeaponLoadoutTest.test_champion_overlay_keeps_retail_gun_and_restores_it_on_switch",
+        "test_weapon_loadout.WeaponLoadoutTest.test_skin_reapplies_after_native_equip_and_rolls_back_failed_binding",
+        "test_skin_session.StudioTest.test_projection_isolated_owners_and_expiry"
+      ],
+      "in_game": "pending: next Dev Starter, death and respawn in both perspectives with a custom weapon"
+    },
+    {
       "id": "radar-follow-footprint",
       "issues": [
         586

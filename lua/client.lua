@@ -5914,47 +5914,113 @@ local starterWeaponSkin=(function()
         if not ok then fail(why) end
     end
 
+    -- FIX(weapon-skin-respawn-view) #595
+    -- Depends on: Only the live local player looking through their own camera can use a projected gun.
+    -- nil is a transition or death camera. It must never be treated as first person.
+    local checkedView,reportedView=false,false
+    local currentEye,previousEye
+    local function nearEye(camera,origin)
+        local dx,dy,dz=camera.X-origin.X,camera.Y-origin.Y,camera.Z-origin.Z
+        return dx*dx+dy*dy+dz*dz<=64*64
+    end
+    local function weaponView(pc,world)
+        if not checkedView then
+            signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+            signature('/Script/Engine.Controller:GetViewTarget',{{'ReturnValue','ObjectProperty',0}})
+            signature('/Script/Engine.PlayerCameraManager:GetCameraLocation',{{'ReturnValue','StructProperty',0}})
+            signature('/Script/Engine.SceneComponent:K2_GetComponentLocation',{{'ReturnValue','StructProperty',0}})
+            checkedView=true
+        end
+        local pawn,ps=pc.Pawn,pc.PlayerState
+        if not valid(ps) or not valid(pawn) or pawn.bInitialized~=true or not same_object(pawn:GetWorld(),world)
+            or not same_object(pawn.Controller,pc) or not same_object(pawn.PlayerState,ps)
+            or ps.r_bDead~=false or not pawn:IsAlive() then return end
+        local target=pc:GetViewTarget()
+        if not same_object(target,pawn) and not (same_object(target,ps) and same_object(ps.PawnPrivate,pawn)) then return end
+        local third=pc:IsThirdPerson()
+        if third==true then return 'third' end
+        -- The controller setting can change before the camera catches up after possession.
+        -- Use the spectator rig's eye tolerance. Reading camera alpha also triggers the Blink hook.
+        local eye,manager=pawn.FirstPersonCameraComponent,pc.PlayerCameraManager
+        if third~=false or not valid(eye) or not same_object(eye:GetOwner(),pawn) or not valid(manager) then return end
+        local camera,origin=manager:GetCameraLocation(),eye:K2_GetComponentLocation()
+        -- Fast skiing can move the eye more than 64 cm before the camera manager updates.
+        -- Accept one previous sample from this same uninterrupted first-person view.
+        local now=os.clock()
+        if not currentEye or currentEye.X~=origin.X or currentEye.Y~=origin.Y or currentEye.Z~=origin.Z
+            or not same_object(currentEye.eye,eye) or not same_object(currentEye.pawn,pawn) then
+            previousEye=currentEye
+            currentEye={X=origin.X,Y=origin.Y,Z=origin.Z,eye=eye,pawn=pawn}
+        end
+        currentEye.time=now
+        if nearEye(camera,origin) or (previousEye and now-previousEye.time<0.1
+            and same_object(previousEye.eye,eye) and same_object(previousEye.pawn,pawn)
+            and nearEye(camera,previousEye)) then return 'first' end
+    end
+
+    local function view(pc,world)
+        -- A camera can be replaced while native properties are being read. Treat that
+        -- frame like a transition and let the next frame retry with the new target.
+        local ok,mode=pcall(weaponView,pc,world)
+        if not ok or mode~='first' then currentEye,previousEye=nil,nil end
+        if ok then return mode end
+        if not reportedView then
+            reportedView=true
+            report('WEAPON_VIEW_UNAVAILABLE|'..tostring(mode):sub(1,140))
+        end
+    end
+
+    local function uses_finish(current, finish)
+        return same_object(current,finish) or (valid(current) and same_object(current.Parent,finish))
+    end
+
     local function watch(pc, skin)
         prepare(skin)
         if failed or (activeWatch and same_object(activeWatch.controller,pc)) then return end
         local watchState={controller=pc,world=pc:GetWorld()}
         if not valid(watchState.world) then return end
+        local original,suspended={},{}
+        local function clearProjected()
+            local gun=watchState.gun
+            if not valid(gun) or not same_object(gun:GetOwner(),watchState.pawn) then return end
+            local sameMesh=same_object(gun.SkeletalMesh,watchState.mesh)
+            local count=gun:GetNumMaterials()
+            for _,index in ipairs(slots) do
+                local current=index<count and gun:GetMaterial(index) or nil
+                if same_object(current,materials[index]) or (sameMesh and uses_finish(current,materials[index])) then
+                    suspended[index]=current
+                    gun:SetMaterial(index,sameMesh and valid(original[index]) and original[index] or nil)
+                end
+            end
+        end
         local function refresh()
             assert(IsInGameThread()==true,'game_thread_required')
             if not valid(pc) or not same_object(pc:GetWorld(),watchState.world) then return false end
             if not valid(materials[0]) or not valid(materials[2]) then return false end
             local pawn=pc.Pawn
-            local gun=valid(pawn) and pawn.bInitialized==true and pawn.FP_Gun or nil
+            local gun=valid(pawn) and pawn.bInitialized==true and same_object(pawn.Controller,pc)
+                and same_object(pawn:GetWorld(),watchState.world) and pawn.FP_Gun or nil
+            if valid(gun) and not same_object(gun:GetOwner(),pawn) then gun=nil end
+            if not gun and not watchState.gun then return true end
             local mesh=valid(gun) and gun.SkeletalMesh or nil
-            if not valid(mesh) then return true end
-            if not same_object(watchState.mesh,mesh) then
-                watchState.mesh=mesh
-                watchState.isLight=mesh:GetFullName()==light
+            if not same_object(watchState.gun,gun) or not same_object(watchState.mesh,mesh) then
+                if watchState.isLight then clearProjected() end
+                watchState.pawn,watchState.gun,watchState.mesh=pawn,gun,mesh
+                watchState.isLight=valid(mesh) and mesh:GetFullName()==light
+                original,suspended={},{}
             end
-            if not watchState.isLight then
-                if same_object(watchState.paintedGun,gun) then
-                    local count=gun:GetNumMaterials()
-                    for _,index in ipairs(slots) do
-                        if index<count and same_object(gun:GetMaterial(index),materials[index]) then
-                            gun:SetMaterial(index,nil)
-                        end
-                    end
-                end
-                watchState.paintedGun=nil
-                return true
-            end
-
-            -- Native equip can replace the body independently of the appearance asset.
-            -- Keep its dynamic chamber when the parent already has the selected finish.
+            if not watchState.isLight then return true end
+            -- Native equip can pre-fill both slots, even when spawning directly into 3P.
+            if view(pc,watchState.world)~='first' then clearProjected(); return true end
             assert(gun:GetNumMaterials()==3,'weapon_skin_slot_layout_changed')
             local changed=false
             for _,index in ipairs(slots) do
                 local current=gun:GetMaterial(index)
-                if not same_object(current,materials[index]) and
-                   not (valid(current) and same_object(current.Parent,materials[index])) then
-                    gun:SetMaterial(index,materials[index])
-                    assert(same_object(gun:GetMaterial(index),materials[index]),'weapon_skin_readback_failed')
-                    watchState.paintedGun=gun
+                if not uses_finish(current,materials[index]) then
+                    original[index]=current
+                    local finish=valid(suspended[index]) and suspended[index] or materials[index]
+                    gun:SetMaterial(index,finish)
+                    assert(same_object(gun:GetMaterial(index),finish),'weapon_skin_readback_failed')
                     changed=true
                 end
             end
@@ -5970,6 +6036,7 @@ local starterWeaponSkin=(function()
                 if ok then return end
             end
             activeWatch=nil
+            if watchState.isLight then pcall(clearProjected) end
             if not ok then fail(keepWatching) end
         end
         local ok,why=pcall(signature,'/Script/Engine.PrimitiveComponent:SetMaterial',
@@ -6029,10 +6096,6 @@ local starterWeaponSkin=(function()
             sharedMaterials[skin]=ok and result or false
         end
         return sharedMaterials[skin]
-    end
-
-    local function uses_finish(current, finish)
-        return same_object(current,finish) or (valid(current) and same_object(current.Parent,finish))
     end
 
     local function restore_shared(entry)
@@ -6133,7 +6196,7 @@ local starterWeaponSkin=(function()
         end
     end
 
-    return {prepare=prepare,watch=watch,observe_remote=observe_remote}
+    return {prepare=prepare,watch=watch,observe_remote=observe_remote,view=view}
 end)()
 
 
@@ -6155,14 +6218,19 @@ local championWeaponSkin = (function()
     }
     local watchState
 
-    local function restore(state)
-        if valid(state.gun) and state.hidden then
-            state.gun.VisibilityBasedAnimTickOption=state.originalTick
-            state.gun:SetVisibility(state.originalVisibility,false)
-        end
+    local function restore(state,activeGun)
         if valid(state.overlay) then
             state.overlay:SetVisibility(false,false)
             state.overlay:K2_DestroyComponent(state.overlay)
+        end
+        if state.hidden and valid(state.gun) and same_object(state.gun:GetOwner(),state.pawn) then
+            state.gun.VisibilityBasedAnimTickOption=state.originalTick
+            -- Never wake a detached first-person gun in the death or chase camera.
+            if state.third or same_object(state.gun,activeGun) then
+                state.gun:SetVisibility(state.originalVisibility,false)
+            else
+                state.parkedGun,state.parkedPawn=state.gun,state.pawn
+            end
         end
         state.overlay, state.gun, state.hidden, state.skin = nil, nil, nil, nil
         state.pawn, state.mesh, state.third = nil, nil, nil
@@ -6183,7 +6251,7 @@ local championWeaponSkin = (function()
             return asset
         end
         local mesh=loadAsset(thumper and 'SK_Custom' or 'SK_Champion','SkeletalMesh')
-        state.gun=gun
+        state.gun,state.pawn,state.third=gun,pawn,third
         local overlay=pawn:AddComponentByClass(StaticFindObject('/Script/Engine.SkeletalMeshComponent'),true,transform,false)
         state.overlay=overlay
         assert(valid(overlay) and same_object(overlay:GetOwner(),pawn),'champion_weapon_owner_required')
@@ -6236,9 +6304,11 @@ local championWeaponSkin = (function()
     local function watch(pc, choices)
         local world=pc:GetWorld()
         if not valid(world) then return end
-        if watchState and same_object(watchState.controller,pc) and same_object(watchState.world,world) then return end
+        local resume=watchState and same_object(watchState.controller,pc) and same_object(watchState.world,world)
+        if resume and not watchState.stopped then return end
         if watchState then restore(watchState) end
         local state={controller=pc,world=world}
+        if resume then state.parkedGun,state.parkedPawn=watchState.parkedGun,watchState.parkedPawn end
         watchState=state
         local byMesh={}
         for _,skin in ipairs(choices) do
@@ -6248,12 +6318,9 @@ local championWeaponSkin = (function()
                 byMesh['SkeletalMesh '..prefix..'.SK_'..weapon..'_1p']=skin
             end
         end
-        local worldReady=worldSkinsAvailable==true
-        if worldReady then
-            local ok,why=pcall(signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
-            worldReady=ok
-            if not ok then report('CHAMPION_WEAPON_UNAVAILABLE|view=3p|'..tostring(why):sub(1,200)) end
-        end
+        -- A shared FP/3P component must be released to stock even without the world pack.
+        local canReadWorld,why=pcall(signature,'/Script/Valhalla.ValCharacter:GetGunMesh3P',{{'ReturnValue','ObjectProperty',0}})
+        if not canReadWorld then report('CHAMPION_WEAPON_UNAVAILABLE|view=3p|'..tostring(why):sub(1,200)) end
         local rejected={[true]={},[false]={}}
         local function refresh()
             assert(IsInGameThread()==true,'game_thread_required')
@@ -6261,38 +6328,43 @@ local championWeaponSkin = (function()
                 restore(state)
                 return false
             end
-            local pawn,third=pc.Pawn,pc:IsThirdPerson()
+            local pawn,view=pc.Pawn,starterWeaponSkin.view(pc,state.world)
+            local third=view=='third'
             local gun,mesh
-            if valid(pawn) and pawn.bInitialized==true and not (valid(pawn.PlayerState) and pawn.PlayerState.r_bDead) then
-                if third then
-                    if worldReady and same_object(pawn:GetWorld(),state.world) then
-                        gun=pawn:GetGunMesh3P()
-                        if valid(gun) and same_object(gun:GetOwner(),pawn) then mesh=gun:GetSkeletalMeshAsset() end
-                    end
-                else
-                    gun=pawn.FP_Gun
-                    if valid(gun) then mesh=gun.SkeletalMesh end
+            if view=='first' then gun=pawn.FP_Gun
+            elseif third and canReadWorld then
+                local ok,worldGun=pcall(function() return pawn:GetGunMesh3P() end)
+                if ok then gun=worldGun end
+            end
+            if valid(gun) and same_object(gun:GetOwner(),pawn) then
+                if same_object(gun,state.parkedGun) and same_object(pawn,state.parkedPawn) then
+                    gun:SetVisibility(true,false)
+                    state.parkedGun,state.parkedPawn=nil,nil
                 end
+                if not third then mesh=gun.SkeletalMesh
+                elseif worldSkinsAvailable then mesh=gun:GetSkeletalMeshAsset() end
+            else
+                gun=nil
             end
             local skin=valid(mesh) and byMesh[mesh:GetFullName()] or nil
             if not skin or rejected[third][skin] or gun.bHiddenInGame==true then
-                restore(state)
+                restore(state,gun)
             else
                 if state.skin~=skin or state.third~=third or not same_object(pawn,state.pawn)
                     or not same_object(gun,state.gun) or not same_object(mesh,state.mesh) or not valid(state.overlay) then
-                    restore(state)
+                    restore(state,gun)
                     if not gun:IsVisible() then return true end
                     local ok,why=pcall(apply,state,pawn,gun,skin,third)
                     if not ok then
-                        restore(state)
+                        restore(state,gun)
                         rejected[third][skin]=true
                         report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(why):sub(1,200))
                         return true
                     end
-                    state.skin,state.third,state.pawn,state.mesh=skin,third,pawn,mesh
+                    state.skin,state.mesh=skin,mesh
                 end
                 local display=gun:GetMaterial(1)
-                if not valid(display) then restore(state); return true end
+                if not valid(display) then restore(state,gun); return true end
                 if not same_object(state.overlay:GetMaterial(state.display),display) then
                     state.overlay:SetMaterial(state.display,display)
                     assert(same_object(state.overlay:GetMaterial(state.display),display),'champion_weapon_display_readback_failed')
@@ -6309,6 +6381,7 @@ local championWeaponSkin = (function()
                 ok,keepWatching=pcall(ExecuteInGameThreadAfterFrames,1,nextFrame)
                 if ok then return end
             end
+            state.stopped=true
             if not ok then
                 pcall(restore,state)
                 report('CHAMPION_WEAPON_UNAVAILABLE|'..tostring(keepWatching):sub(1,200))
@@ -6325,7 +6398,6 @@ local championWeaponSkin = (function()
             signature('/Script/Engine.PrimitiveComponent:SetCollisionEnabled',{{'NewType','ByteProperty',0}})
             signature('/Script/Engine.PrimitiveComponent:SetCastShadow',{{'NewCastShadow','BoolProperty',0}})
             signature('/Script/Engine.PrimitiveComponent:SetBoundsScale',{{'NewBoundsScale','FloatProperty',0}})
-            signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
             signature('/Script/Engine.PrimitiveComponent:SetMaterial',{{'ElementIndex','IntProperty',0},{'Material','ObjectProperty',8}})
             signature('/Script/Engine.ActorComponent:K2_DestroyComponent',{{'Object','ObjectProperty',0}})
         end)
@@ -6342,7 +6414,7 @@ local studioConfig = nil -- Starter Skin Studio
 local studioPaint
 if studioConfig then
     local ok, paint = pcall(function()
-        return assert(loadfile(studioConfig.runtime))()(studioConfig.directory,valid,same_object,report)
+        return assert(loadfile(studioConfig.runtime))()(studioConfig.directory,valid,same_object,report,starterWeaponSkin.view)
     end)
     if ok then studioPaint=paint else report('STUDIO_UNAVAILABLE') end
 end

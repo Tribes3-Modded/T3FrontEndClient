@@ -196,11 +196,20 @@ class WeaponLoadoutTest(unittest.TestCase):
                 function gun:GetNumMaterials() return 3 end
                 function gun:GetMaterial(index) return parts[index] end
                 function gun:SetMaterial(index, material)
-                    assert(index == 0)
+                    assert(index == 0 or index == 2)
                     parts[index] = material
                     changes = changes + 1
                 end
-                local pc = {Pawn={bInitialized=true, FP_Gun=gun}, world={}}
+                local pc = {Pawn={bInitialized=true, FP_Gun=gun}, world={},PlayerState={r_bDead=false}}
+                local pawn=pc.Pawn
+                pawn.Controller,pawn.PlayerState=pc,pc.PlayerState
+                function pawn:GetWorld() return pc.world end
+                function pawn:IsAlive() return true end
+                function gun:GetOwner() return pawn end
+                function pc:GetViewTarget() return pawn end
+                function pc:IsThirdPerson() return self.third==true end
+                pawn.FirstPersonCameraComponent={GetOwner=gun.GetOwner,K2_GetComponentLocation=function()return {X=0,Y=0,Z=0} end}
+                pc.PlayerCameraManager={GetCameraLocation=pawn.FirstPersonCameraComponent.K2_GetComponentLocation}
                 function pc:GetWorld() return self.world end
                 starterWeaponSkin.watch(pc, 'PandaMonium_Wild')
                 starterWeaponSkin.watch(pc, 'PandaMonium_Wild')
@@ -217,6 +226,20 @@ class WeaponLoadoutTest(unittest.TestCase):
                 run_frame()
                 assert(parts[0] == expectedBody and changes == 3)
                 assert(parts[1] == ammo and parts[2] == chamberMID)
+                -- Unequip projected overrides while watching another life or a third-person camera.
+                pc.third=true
+                run_frame()
+                assert(parts[0]==body and parts[1]==ammo and parts[2]~=chamberMID)
+                -- Native equip can pre-populate both projected slots without any watcher writes.
+                parts[0],parts[2]=expectedBody,chamberMID
+                run_frame()
+                assert(parts[0]~=expectedBody and parts[2]~=chamberMID)
+                pc.third=false
+                run_frame()
+                assert(parts[0]==expectedBody and parts[1]==ammo and parts[2]==chamberMID)
+                pc.PlayerState.r_bDead=true
+                run_frame()
+                assert(parts[0]~=expectedBody)
                 pc.world = {}
                 run_frame()
                 assert(not queued)
@@ -232,11 +255,11 @@ class WeaponLoadoutTest(unittest.TestCase):
         from lupa.lua54 import LuaRuntime
 
         script = (Path(__file__).resolve().parent / 'lua/client.lua').read_text(encoding='utf-8')
-        start = script.index('local championWeaponSkin =')
+        start = script.index('local starterWeaponSkin=(function()')
         end = script.index('local starterWeaponSkinChoice =', start)
         fixture = '''
             local weapon, skin, matching, scenario = ...
-            local worldSkinsAvailable=scenario and scenario~='uninstalled'
+            local worldSkinsAvailable=scenario and scenario~='uninstalled' and scenario~='shared-fallback'
             local function valid(value) return type(value)=='table' end
             local function same_object(a,b) return a==b end
             local function signature(...) end
@@ -276,14 +299,22 @@ class WeaponLoadoutTest(unittest.TestCase):
                 IsVisible=function(self) return self.visible end,
                 SetVisibility=function(self,value) self.visible=value end,
             }
-            local third=false
+            local third,eyeOffset,position=false,0,0
+            local function eye()return {X=position,Y=0,Z=180}end
+            local function attach(actor,fp)
+                actor.FP_Gun=fp
+                actor.IsAlive=function(self)return not self.dead end
+                fp.GetOwner=function()return actor end
+                actor.FirstPersonCameraComponent={GetOwner=fp.GetOwner,K2_GetComponentLocation=eye}
+            end
+            attach(pawn,gun)
             local native=setmetatable({
                 visible=true, VisibilityBasedAnimTickOption=2, display={},
                 GetMaterial=function(self,i) assert(i==1); return self.display end,
                 GetSkeletalMeshAsset=function(self) return self.SkeletalMesh end,
                 GetOwner=function() return scenario=='foreign' and {} or pawn end,
             },{__index=gun})
-            pawn.GetGunMesh3P=function() assert(worldSkinsAvailable); return native end
+            pawn.GetGunMesh3P=function() return scenario=='shared-fallback' and gun or native end
             local overlay={
                 GetOwner=function() return pawn end,
                 SetCollisionEnabled=function(_,value) assert(value==0) end,
@@ -317,6 +348,10 @@ class WeaponLoadoutTest(unittest.TestCase):
             pawn.FP_Gun=gun
             pawn.AddComponentByClass=function() return overlay end
             local controller={Pawn=pawn,GetWorld=function() return world end,IsThirdPerson=function() return third end}
+            local ps={r_bDead=false,PawnPrivate=pawn}
+            controller.PlayerState,pawn.PlayerState,pawn.Controller=ps,ps,controller
+            controller.GetViewTarget=function(self)return self.target or self.Pawn end
+            controller.PlayerCameraManager={GetCameraLocation=function()return {X=eyeOffset,Y=0,Z=180} end}
             championWeaponSkin.watch(controller,{"SlalomGold", "OrbitalStrike", skin})
             if not matching then
                 assert(overlay.destroyed and gun.visible and queued)
@@ -337,9 +372,73 @@ class WeaponLoadoutTest(unittest.TestCase):
                     latest=setmetatable({visible=false,destroyed=false,materials={}}, {__index=overlay})
                     return latest
                 end
+                if scenario=='skiing' then
+                    -- Camera manager can still contain the previous frame while skiing.
+                    for i=1,5 do
+                        eyeOffset,position=position,position+120
+                        queued()
+                        assert(overlay.visible and not overlay.destroyed and not latest)
+                        assert(starterWeaponSkin.view(controller,world)=='first','second skin check disagreed')
+                    end
+                    eyeOffset=position-350
+                    queued()
+                    assert(overlay.destroyed and not overlay.visible)
+                    return log[1]
+                elseif scenario=='shared-fallback' then
+                    third=true
+                    queued()
+                    assert(overlay.destroyed and gun.visible and not latest,'shared stock gun hidden in third person')
+                    third=false
+                    queued()
+                    assert(latest.visible and latest.parent==gun and not gun.visible)
+                    return log[1]
+                elseif scenario=='view-read' then
+                    local original=controller.GetViewTarget
+                    controller.GetViewTarget=function()error('camera being replaced')end
+                    local frame=queued; queued=nil; frame()
+                    assert(not overlay.visible and not gun.visible and queued)
+                    controller.GetViewTarget=original
+                    queued()
+                    assert(latest.visible and latest.parent==gun and not gun.visible)
+                    return log[1]
+                end
+                if scenario=='death' or scenario=='lost-state' or scenario=='swapped' or scenario=='blend'
+                    or scenario=='unpossessed' or scenario=='inactive' or scenario=='detached' then
+                    if scenario=='lost-state' then pawn.PlayerState=nil; ps.r_bDead=true
+                    elseif scenario=='death' then ps.r_bDead=true
+                    elseif scenario=='swapped' then controller.target={}
+                    elseif scenario=='blend' then eyeOffset=300
+                    elseif scenario=='unpossessed' then controller.Pawn=nil
+                    elseif scenario=='inactive' then pawn.dead=true
+                    else pawn.Controller=nil end
+                    queued()
+                    assert(overlay.destroyed and not overlay.visible and not latest,'projected skin survived transition')
+                    assert(not gun.visible and gun.VisibilityBasedAnimTickOption==1,'outgoing view model reappeared')
+                    if scenario=='death' or scenario=='lost-state' or scenario=='unpossessed' then
+                        controller.Pawn=nil
+                        queued()
+                        third=true
+                        pawn={bInitialized=true,GetWorld=pawn.GetWorld,AddComponentByClass=pawn.AddComponentByClass,
+                              GetGunMesh3P=pawn.GetGunMesh3P,PlayerState=ps,Controller=controller}
+                        local replacement=setmetatable({visible=true},{__index=gun})
+                        attach(pawn,replacement)
+                        controller.Pawn,ps.PawnPrivate,ps.r_bDead=pawn,pawn,false
+                        queued()
+                        assert(not gun.visible and latest.visible and latest.parent==native)
+                        assert(latest:GetMaterial(0):GetFullName():find('/WeaponSkinsWorld/',1,true))
+                        gun=replacement
+                    else
+                        controller.target,eyeOffset,pawn.dead,pawn.Controller=ps,0,false,controller
+                    end
+                    third=false
+                    queued()
+                    assert(latest.visible and latest.parent==gun and not gun.visible,'first person failed to recover')
+                    assert(latest:GetMaterial(3)==stockDisplay)
+                    return log[1]
+                end
                 third=true
                 queued()
-                assert(overlay.destroyed and gun.visible and gun.VisibilityBasedAnimTickOption==1)
+                assert(overlay.destroyed and not gun.visible and gun.VisibilityBasedAnimTickOption==1)
                 if scenario=='uninstalled' or scenario=='foreign' then
                     assert(not latest and native.visible)
                 elseif scenario=='missing' then
@@ -404,7 +503,8 @@ class WeaponLoadoutTest(unittest.TestCase):
                 self.assertIn('champion_weapon_skeleton_mismatch',
                               runtime.execute(fixture + script[start:end] + verify, weapon, skin, False))
                 for scenario in ('toggle', 'switch', 'respawn', 'travel', 'hidden', 'telemetry',
-                                 'uninstalled', 'missing', 'foreign'):
+                                 'uninstalled', 'missing', 'foreign', 'death', 'lost-state', 'swapped',
+                                 'blend', 'unpossessed', 'inactive', 'detached', 'shared-fallback', 'view-read', 'skiing'):
                     with self.subTest(scenario=scenario):
                         self.assertEqual(runtime.execute(fixture + script[start:end] + verify,
                                                          weapon, skin, True, scenario),

@@ -1,5 +1,5 @@
 -- Render only a pinned material with bounded parameters. Never load a path from a recipe.
-return function(directory,valid,same,report)
+return function(directory,valid,same,report,weaponView)
     local weapons={
         lightspinfusor=1,spinfusor=2,heavyspinfusor=3,pistol=4,phaserifle=5,
         grenadelauncher=6,shotgun=7,chaingun=8,mortarlauncher=9,lightboltlauncher=26,
@@ -100,6 +100,33 @@ return function(directory,valid,same,report)
         end
     end
 
+    -- FIX(weapon-skin-respawn-view) #595
+    -- Depends on: The Starter's live view check also gates the private Studio view model.
+    -- Snapshot reads run once per second. Retire just the projected material on the next
+    -- game frame, even when there is no replacement pawn to drive another snapshot.
+    local function watchProjection(pc,world,address,entry)
+        local function frame()
+            if painted[address]~=entry then return end
+            local ok,why=pcall(function()
+                if valid(pc) and same(pc:GetWorld(),world) and same(pc.Pawn,entry.pawn)
+                    and same(entry.pawn.FP_Gun,entry.component)
+                    and same(entry.component:GetSkeletalMeshAsset(),entry.mesh)
+                    and same(entry.component:GetMaterial(0),entry.mid) and weaponView(pc,world)=='first' then
+                    ExecuteInGameThreadAfterFrames(1,frame)
+                    return
+                end
+                restore(entry)
+                painted[address]=nil
+            end)
+            if not ok then
+                pcall(restore,entry)
+                painted[address]=nil
+                report('STUDIO_VIEW_UNAVAILABLE|'..tostring(why):sub(1,140))
+            end
+        end
+        ExecuteInGameThreadAfterFrames(1,frame)
+    end
+
     local function update(pc,world,playing)
         local personal=playing and parse('studio-local.txt',true).self or nil
         local remote=parse('studio-remote.txt',false)
@@ -124,12 +151,9 @@ return function(directory,valid,same,report)
                     local gun=pawn:GetGunMesh3P()
                     -- FIX(world-weapon-skin-alignment) #588
                     -- Depends on: The active camera selects the material if both views use the same component.
-                    if mine and same(gun,pawn.FP_Gun) then
-                        -- A shared component needs the world shader in third person.
-                        -- The first-person shader offsets vertices relative to the camera.
-                        desire(wanted,pawn,gun,choices,pc:IsThirdPerson()==false,false)
-                    else
-                        if mine then desire(wanted,pawn,pawn.FP_Gun,choices,true,false) end
+                    local first=mine and weaponView(pc,world)=='first'
+                    if first then desire(wanted,pawn,pawn.FP_Gun,choices,true,false) end
+                    if not first or not same(gun,pawn.FP_Gun) then
                         desire(wanted,pawn,gun,choices,false,false)
                     end
                     desire(wanted,pawn,pawn:GetMesh3P(),choices,false,true)
@@ -157,6 +181,7 @@ return function(directory,valid,same,report)
                 painted[address]=entry
                 part:SetMaterial(0,entry.mid)
                 assert(same(part:GetMaterial(0),entry.mid),'studio_material_readback')
+                if entry.first then watchProjection(pc,world,address,entry) end
             end
         end
     end
