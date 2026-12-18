@@ -20,6 +20,12 @@ class CheckSourceTest(unittest.TestCase):
         self.pins = {'shared.py': sha256(module).hexdigest()}
         for checkout in (self.local, self.peer):
             checkout.mkdir()
+            # A real set of Lua pairs with tiny, independent protocol manifests.
+            source = Path(__file__).parent
+            for folder in ('runtime-fixes', 'host/lua' if (source / 'host/lua').is_dir() else 'lua'):
+                (checkout / folder).mkdir(parents=True)
+                for script in (source / folder).glob('*.lua'):
+                    shutil.copyfile(script, checkout / folder / script.name)
             (checkout / 'shared.py').write_bytes(module)
             self.write_pins(checkout, self.pins)
         tools = self.local / 'tools'
@@ -75,3 +81,63 @@ class CheckSourceTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing from peer: ['shared.py']", result.stderr)
         self.assertIn("Only in peer: ['other.py']", result.stderr)
+
+    def test_local_and_peer_runtime_edits_cannot_hide_behind_shared_pins(self):
+        for checkout in (self.local, self.peer):
+            with self.subTest(checkout=checkout.name):
+                path = checkout / 'runtime-fixes/flag_projection.lua'
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(b'-- drift\n' + original)
+                    args = ('--peer', str(self.peer)) if checkout == self.peer else ()
+                    result = self.run_checker(*args, optimized=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Runtime copies differ:', result.stderr)
+                    self.assertIn('flag_projection.lua', result.stderr)
+                finally:
+                    path.write_bytes(original)
+
+    def test_missing_mirror_and_new_differing_mirror_fail(self):
+        lua = self.local / ('host/lua' if (self.local / 'host').exists() else 'lua')
+        (lua / 'new.lua').write_bytes(b'live\n')
+        (self.local / 'runtime-fixes/new.lua').write_bytes(b'other\n')
+        self.assertIn('Runtime copies differ:', self.run_checker().stderr)
+        (lua / 'new.lua').write_bytes(b'other\n')
+        self.assertEqual(self.run_checker().returncode, 0)
+        (lua / 'flag_markers.lua').unlink()
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('flag_markers.lua', result.stderr)
+
+    def test_factory_body_must_match_in_place_exactly_once(self):
+        if (self.local / 'host').exists():
+            path, name = 'host/lua/network.lua', 'flag_thrower_guard.lua'
+        else:
+            path, name = 'lua/client.lua', 'flag_release_handoff.lua'
+        script = self.local / path
+        original = script.read_bytes()
+        module = self.local / 'runtime-fixes' / name
+        body = module.read_bytes()
+        self.assertEqual(original.count(body), 1)
+        updated = b'-- synchronized change\n' + body
+        changed = original.replace(body, updated)
+        opening = original.split(body, 1)[0].splitlines()[-1]
+        adjacent = original.replace(body, opening + b'\n' + body, 1)
+        for bad in (changed + b'\n' + body, original + b'\n' + opening + b'\n', adjacent):
+            script.write_bytes(bad)
+            result = self.run_checker(optimized=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Embedded runtime copy differs:', result.stderr)
+            self.assertIn(name, result.stderr)
+        script.write_bytes(changed)
+        module.write_bytes(updated)
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_snowblind_original_is_checked_inside_the_composite(self):
+        module = self.peer / 'runtime-fixes/snowblind_weather.lua'
+        module.write_bytes(module.read_bytes() + b'-- drift\n')
+        result = self.run_checker('--peer', str(self.peer))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Embedded runtime copy differs:', result.stderr)
+        self.assertIn('snowblind_weather.lua', result.stderr)
