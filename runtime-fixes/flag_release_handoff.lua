@@ -24,6 +24,8 @@ return function(env)
  assert(valid(statics),'flag_release_native_world_rebase_required')
  -- Keep native flight and pickup collision at the server position. Only the
  -- thrower's non-colliding flag art bridges the one-off position correction.
+ -- FIX(flag-release-handoff) #533, #536, #563: ease only the thrower's non-colliding flag art.
+ -- Depends on: per-world replication hooks, the local controller and the host's first detached position.
  local blends={}
  local function vector(v)return {X=v.X,Y=v.Y,Z=v.Z}end
  local function owned(row)

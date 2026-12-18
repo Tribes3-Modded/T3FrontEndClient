@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-16
+- Updated: 2026-12-18
 - Target: not set
 - Repos: client, backend
 
@@ -34,6 +34,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #526 Map Tool maps: home flag shows the stand icon, not the flag icon
 - [ ] #534 Dropped flag icon disappears mid-flight on Map Tool maps
 - [ ] #545 Map Tool stands show the away diamond at match start and after a rejoin
+- [ ] #584 Guard the client flag handoff and radar together with host death drops
 
 ## Progress log
 
@@ -70,3 +71,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-14: Client #545 on dev/aoakeley: each stand widget bound to a Map Tool local stand now gets the current held state once when it appears or is replaced, with a FLAG_STAND_LOCAL_RESYNC event. Fixture test fails on old code; native rejoin on GS01 not yet checked.
 - 2026-12-15: Refs #554 and #545. Seed the widget holder cache for client-created stands and refresh on binding, team and holder changes. Regression fixture covers late team, widget replacement and callback retry. Native TA and T2 comparisons pending.
 - 2026-12-16: Refs Tribes3-Modded/T3BackEndServer#740. Ease the local thrower flag mesh into the replicated path over 120 ms without delaying pickup collision. Test moving throws, immediate catches, native pose overrides and cleanup. Live verification pending.
+- 2026-12-18: dev/t24085 #584 registers the flag release and loose icon guards. The player tick installed both hooks once per world across two simulated matches. All 62 focused checks passed. Native throws and moving carrier deaths with T3BackEndServer#796 remain unverified.

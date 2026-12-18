@@ -1563,6 +1563,8 @@ local function refresh_generator_icons(widget,gs,world,team)
     end
 end
 
+-- FIX(minimap-flag-handoff) #34, #250, #524: follow both flags through carry, release and return.
+-- Depends on: the HUD seeing holder, death and attachment changes even when the owner is stale.
 local function flag_hud_holder(flag,info,previousAttachment)
     local holder=info.Holder
     if info.bReturned or not valid(holder) then return end
@@ -2395,10 +2397,9 @@ local function flag_marker_policy(env)
     -- widget stays in its last carried state and draws nothing (no icon on a dropped flag
     -- since dbaa3de, Dec 4). Refresh it from the same corrected holder state the minimap
     -- uses. A matching cache can still hide the dropped icon (#516).
-    -- FIX(dropped-flag-icon-refresh) #416: a dropped or released flag gets its moving-flag icon back without
+    -- FIX(dropped-flag-icon-refresh) #416, #516, #534: a dropped flag gets its moving icon back without
     -- the native OnFlagHeldChanged call (dbaa3de removed this refresh on Dec 4).
-    -- Depends on: the corrected holder state the minimap uses (replicated holder plus attach parent); the
-    -- retail moving-flag widget's held-state switcher.
+    -- Depends on: minimap-flag-handoff, the native held-state switcher and camera distance for hidden icons.
     -- Track native addresses across temporary Lua wrappers, pruning each pass.
     local heldSeen={}
     local holderUnreadable=false
@@ -4953,6 +4954,8 @@ return function(env)
  assert(valid(statics),'flag_release_native_world_rebase_required')
  -- Keep native flight and pickup collision at the server position. Only the
  -- thrower's non-colliding flag art bridges the one-off position correction.
+ -- FIX(flag-release-handoff) #533, #536, #563: ease only the thrower's non-colliding flag art.
+ -- Depends on: per-world replication hooks, the local controller and the host's first detached position.
  local blends={}
  local function vector(v)return {X=v.X,Y=v.Y,Z=v.Z}end
  local function owned(row)

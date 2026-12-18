@@ -1,7 +1,7 @@
 # M4: Sensors, radar and minimap (client side)
 
 - Status: in progress
-- Updated: 2026-12-16
+- Updated: 2026-12-18
 - Target: not set
 - Repos: client, backend
 
@@ -53,3 +53,4 @@ The client radar and minimap show what the host's sensors and power state allow.
 - 2026-12-16: #556: HUD minimap follows the local pawn on Map Tool maps, clamped to the play area; full-screen map unchanged (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.
 - 2026-12-16: #560: HUD minimap follow moved to a per-frame loop (was the 1 s client tick, visible jumps); falls back to the 1 s follow on error (dev/aoakeley PR). 4 new radar projection tests pass; not verified in game.
 - 2026-12-16: #569: HUD minimap radar sensor and turret icons stay on their actors while the minimap follows the player (static icon layers are measured once and shifted by the follow translation only when the game does not move them). dev/aoakeley; radar projection tests pass; not yet verified in game.
+- 2026-12-18: dev/t24085 #584 guards both radar flags during carry, detachment, death and actor replacement. The Lua match tick refreshed the minimap across simulated travel. All 62 focused checks passed. In-game radar verification remains pending.
