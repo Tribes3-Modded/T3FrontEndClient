@@ -1,6 +1,7 @@
 """Exercise the production minimap binding with generated community map rows."""
 
 from pathlib import Path
+import math
 import tempfile
 import unittest
 
@@ -109,6 +110,7 @@ widget.Material=object('Map material')
 local function slot()
     local s={}
     function s:SetPosition(value) self.position=value end
+    function s:GetPosition() return self.position or {X=0,Y=0} end
     function s:SetSize(value) self.size=value;self.writes=(self.writes or 0)+1 end
     function s:GetSize() return self.size or {X=0,Y=0} end
     function s:GetAutoSize() return self.automatic or false end
@@ -327,6 +329,28 @@ function f.set_pawn(x,y)
     function pawn:K2_GetActorLocation() return {X=x,Y=y,Z=0} end
     pc.Pawn=pawn
 end
+function f.layout(width,height,scale,angle,dpi)
+    local slate=object('Slate')
+    function StaticFindObject(path)
+        if path=='/Script/UMG.Default__SlateBlueprintLibrary' then return slate end
+        if path=='/Game/UI/Components/Game/UI_Game_Map.UI_Game_Map_C:BindTurrets' then
+            return object('Function '..path)
+        end
+        return stored_find(path)
+    end
+    local box=wrapper.RetainerBox_0
+    function box:GetCachedGeometry() return self end
+    function rotator:GetCachedGeometry() return self end
+    function slate:GetLocalSize(g) assert(g==box);return f.point(width,height) end
+    function slate:LocalToAbsolute(g,p)
+        assert(g==box);return f.point(21+p.X*dpi,66+p.Y*dpi)
+    end
+    function slate:AbsoluteToLocal(g,p)
+        assert(g==rotator)
+        local c,s=math.cos(math.rad(angle)),math.sin(math.rad(angle))
+        return f.point(512+(c*p.X+s*p.Y)/(dpi*scale),512+(-s*p.X+c*p.Y)/(dpi*scale))
+    end
+end
 function f.make_fullscreen()
     local other=object('fullscreen root')
     function other:GetClass() return object('WidgetBlueprintGeneratedClass /Game/UI/Components/Game/UI_Game_FullscreenMap.UI_Game_FullscreenMap_C') end
@@ -407,6 +431,109 @@ class RadarProjectionTest(unittest.TestCase):
             "{center={1500,-4000},extent={60000,100000},image_file='valid.png',"
             "image_bounds={{-28500,-54000},{31500,46000}}}"
         ))
+
+    def test_visible_hud_corners_stay_on_terrain_during_follow_and_alt_tab(self):
+        # Synthetic Slate geometry in local units, independent of desktop DPI.
+        # A raised zoom, a rotated rectangle and an off-centre map must all work.
+        for art in ("", ",image_file='valid.png',image_bounds={{-28500,-54000},{31500,46000}}"):
+            with self.subTest(art=art):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{center={1500,-4000},extent={60000,100000}" + art + "}"
+                ))
+                f.set_pawn(1500, -4000)
+                self.assertTrue(f.tick())
+                w = f.widget
+                for width, height, scale, angle, dpi in (
+                    (320, 320, .75, 0, 1), (420, 260, .90, 35, 1.5), (300, 340, 1.5, 90, 2)
+                ):
+                    f.layout(width, height, scale, angle, dpi)
+                    self.assertTrue(f.tick())
+                    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+                    for dx, dy in ((0, 0), (750, -2000), (-30000, -50000), (30000, 50000),
+                                   (-30000, 50000), (30000, -50000)):
+                        f.set_pawn(1500 + dx, -4000 + dy)
+                        self.assertEqual(f.next_frame(), 1)
+                        layer = f.terrain if art else w.MapTexture
+                        for u in (-width / 2, width / 2):
+                            for v in (-height / 2, height / 2):
+                                for axis, pixel in (('X', c*u + s*v), ('Y', -s*u + c*v)):
+                                    origin = layer.Slot.position[axis] + layer.RenderTransform.Translation[axis]
+                                    self.assertLessEqual(abs(pixel / scale - origin),
+                                                         layer.Slot.size[axis] / 2 + 1e-5)
+                        if abs(dx) < 1000:
+                            self.assertAlmostEqual(w.TargetTranslation.X, -(1500+dx)*w.MapScale)
+                            self.assertAlmostEqual(w.TargetTranslation.Y, -(-4000+dy)*w.MapScale)
+                    # Minimize reports zero size. Keep the last usable footprint until restore.
+                    before = w.TargetTranslation.Y
+                    f.layout(0, 0, scale, angle, dpi)
+                    self.assertTrue(f.tick())
+                    self.assertAlmostEqual(w.TargetTranslation.Y, before)
+                self.assertEqual(f.requests, 1)
+                self.assertAlmostEqual(w.MapScale, 1024/100000)
+
+    def test_hud_remeasures_on_rotation_and_delayed_zoom_between_ticks(self):
+        f = self.cropped_hud()
+        f.layout(320, 320, 1, 0, 1)
+        f.set_pawn(-28500, -54000)
+        self.assertTrue(f.tick())
+        w = f.widget
+
+        def margin():
+            return (f.terrain.Slot.size.Y / 2 - f.terrain.Slot.position.Y
+                    - w.MapTexture.RenderTransform.Translation.Y)
+
+        self.assertAlmostEqual(margin(), 160)
+        w.CachedMapRotationAngle = 45
+        f.layout(320, 320, 1, 45, 1)
+        self.assertEqual(f.next_frame(), 1)
+        self.assertAlmostEqual(margin(), 160 * math.sqrt(2))
+        # A Slate geometry cache may trail a change by one paint.
+        w.CachedZoom = .75
+        f.next_frame()
+        f.layout(320, 320, .75, 45, 1)
+        f.next_frame()
+        self.assertAlmostEqual(margin(), 160 * math.sqrt(2) / .75)
+
+    def test_missing_terrain_keeps_the_visible_hud_inside_the_remaining_png(self):
+        f = self.cropped_hud()
+        f.fail_underlay = True
+        f.layout(320, 320, .75, 0, 1)
+        f.set_pawn(-28500, -54000)
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        for x, y in ((-28500, -54000), (31500, 46000)):
+            f.set_pawn(x, y)
+            self.assertEqual(f.next_frame(), 1)
+            image = f.widget.MapTexture
+            for axis in ('X', 'Y'):
+                origin = image.Slot.position[axis] + image.RenderTransform.Translation[axis]
+                self.assertLessEqual(abs(origin) + 160/.75, image.Slot.size[axis]/2 + 1e-5)
+        # Losing the PNG restores the full capture, including the available pan.
+        f.brush_lost = True
+        image.Brush.ResourceObject = None
+        self.assertTrue(f.tick())
+        self.assertIsNone(image.Brush.ResourceObject)
+        f.brush_lost = False
+        self.assertTrue(f.tick())
+        self.assertEqual(image.Brush.ResourceObject.GetFullName(image.Brush.ResourceObject), 'Map material')
+        f.next_frame()
+        self.assertAlmostEqual(image.RenderTransform.Translation.X, -(1500*f.widget.MapScale + 512 - 160/.75))
+
+    def test_hud_restores_reset_art_and_terrain_slots_at_the_same_scale(self):
+        f = self.cropped_hud()
+        f.set_pawn(0, 0)
+        self.assertTrue(f.tick())
+        layers = (f.widget.MapTexture, f.terrain)
+        expected = [(img.Slot.size.X, img.Slot.size.Y, img.Slot.position.X) for img in layers]
+        for img in layers:
+            img.Slot.SetSize(img.Slot, f.point(10, 10))
+            img.Slot.SetPosition(img.Slot, f.point(100, 100))
+        self.assertTrue(f.tick())
+        for img, old in zip(layers, expected):
+            self.assertEqual((img.Slot.size.X, img.Slot.size.Y, img.Slot.position.X), old)
+            self.assertEqual(img.Slot.writes, 3)
+        self.assertTrue(f.tick())
+        self.assertEqual(f.terrain.Slot.writes, 3)
 
     def test_cropped_hud_terrain_tracks_rendered_art_each_frame_and_on_respawn(self):
         f = self.cropped_hud()

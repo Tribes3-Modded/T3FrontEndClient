@@ -2201,7 +2201,15 @@ class PublicCTFPanel:
     def refresh_ballot(self, state, active):
         from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT
 
-        if state.get('phase') != 'voting' or not state.get('team') or not active:
+        show = active and state.get('phase') == 'voting' and state.get('team')
+        # FIX(menu-focus-recovery) #593: the topmost ballot must not cover another app on Alt+Tab.
+        # Depends on: PanelWindow.in_foreground counting the ballot's own Tk thread as foreground.
+        panels = getattr(self.desktop, 'embedded', None)
+        if show and getattr(panels, 'retail_session', None) is not None and not panels.in_foreground():
+            if self.ballot is not None and self.ballot.state() == 'withdrawn':
+                return  # The player dismissed this vote. Don't reopen it on return.
+            show = False  # Rebuild from the latest vote on return, without releasing the seat.
+        if not show:
             if self.ballot is not None:
                 self.ballot.destroy()
                 self.ballot = None
