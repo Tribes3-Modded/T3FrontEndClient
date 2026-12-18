@@ -31,6 +31,7 @@ from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
+    DEFAULT_SPEED_CAPS, MAX_SPEED_KMH, validated_speed_caps,
     decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
@@ -68,6 +69,15 @@ def read_lobby_preferences(path):
     return value if isinstance(value, dict) else {}
 
 
+def lobby_speed_caps(room, caps):
+    if room and caps.get('speedCapsEnabled') is True:
+        try:
+            return validated_speed_caps(room.get('speedCaps'))
+        except ValueError:
+            pass
+    return None
+
+
 def lobby_rule_snapshot(room, caps, *, defaults=False):
     """Return the v1 fields this room can accept, with confirmed or default values."""
     preset = {'version': 1}
@@ -94,6 +104,9 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
         preset['teamBalanceLimit'] = 1 if defaults else room['teamBalanceLimit']
     if caps.get('waitForAllPlayersEnabled') is True and type(room.get('waitForAllPlayers')) is bool:
         preset['waitForAllPlayers'] = False if defaults else room['waitForAllPlayers']
+    speed_caps = lobby_speed_caps(room, caps)
+    if speed_caps is not None:
+        preset['speedCaps'] = dict(DEFAULT_SPEED_CAPS) if defaults else speed_caps
     return preset
 
 
@@ -1591,6 +1604,25 @@ class Desktop:
         self.bot_units.grid(row=0, column=1, padx=(8, 0))
         self.bot_spinner.grid(row=0, column=2, padx=(6, 0))
 
+        # FIX(lobby-speed-caps) #599
+        # Depends on: server capability, setup leadership and optional speedCaps in the room.
+        speed = self.speed_caps_row = tk.Frame(gameplay, bg=PANEL)
+        speed.grid(row=5, column=0, sticky='ew', pady=(8, 0))
+        speed.columnconfigure((0, 1, 2), weight=1, uniform='speed')
+        self.label(speed, 'Speed caps (km/h)', 10, True, bg=PANEL).grid(row=0, column=0, columnspan=3, sticky='w')
+        self.speed_inputs = {}
+        self.confirmed_speed_caps = None
+        values = ('Off', *(str(v) for v in range(50, MAX_SPEED_KMH + 1, 50)))
+        for column, armor in enumerate(DEFAULT_SPEED_CAPS):
+            self.label(speed, armor.title(), 9, bg=PANEL).grid(row=1, column=column, sticky='w')
+            control = ttk.Combobox(speed, width=5, values=values, state='disabled', style='Mutators.TCombobox')
+            control.grid(row=2, column=column, sticky='ew', padx=(0, 6))
+            control.bind('<Return>', self.change_speed_caps)
+            self.speed_inputs[armor] = control
+        self.speed_apply = ttk.Button(speed, text='Apply', command=self.change_speed_caps,
+                                      style='Mutators.TButton', width=5, state='disabled')
+        self.speed_apply.grid(row=2, column=3)
+
         environment = section('Map and environment', 1, 1)
         self.weather_row = tk.Frame(environment, bg=PANEL)
         self.weather_row.grid(row=1, column=0, sticky='ew')
@@ -1616,7 +1648,7 @@ class Desktop:
         self.mutator_sections = (
             (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
-            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots)),
+            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row)),
             (environment, (self.weather_row, self.boundary_row)),
         )
         footer = tk.Frame(window, bg=BG)
@@ -1669,6 +1701,7 @@ class Desktop:
                         bordercolor=field, font=('Segoe UI', 9, 'bold'))
         style.map('Mutators.TButton', background=[('active', selected)], foreground=[('disabled', MUTED)],
                   bordercolor=[('focus', color(ACCENT))])
+        style.configure('Mutators.TCombobox', padding=(4, 3), insertcolor=TEXT)
         style.configure('Mutators.TSpinbox', fieldbackground=field, background=field, foreground=TEXT,
                         arrowcolor=color(ACCENT), padding=(4, 2))
         style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
@@ -1913,6 +1946,8 @@ class Desktop:
             if isinstance(child, tk.Toplevel):
                 child.destroy()
         self.mutators_window.withdraw()
+        if self.confirmed_speed_caps is not None:
+            self.show_speed_caps(self.confirmed_speed_caps)
 
     def sync_mutators_window(self, editable):
         available = False
@@ -1929,7 +1964,8 @@ class Desktop:
             self.mutators_button.grid_remove()
             self.close_mutators()
         if editable:
-            notice = 'Changes apply immediately.'
+            notice = ('Press Apply or Enter to set speed caps. Other changes apply immediately.'
+                      if self.speed_caps_row.winfo_manager() else 'Changes apply immediately.')
         elif self.controls_busy:
             notice = 'Waiting for the server…'
         else:
@@ -3029,6 +3065,8 @@ class Desktop:
             def completed(room):
                 if operation in ('rules', 'spectators') and lobby_setup_leader(room):
                     self.remember_lobby_edit(room, operation, data)
+                    if 'speedCaps' in data.get('preset', data):
+                        self.confirmed_speed_caps = None
                 self.render(room)
             if operation == 'mode':
                 if self.pending_mode_change is None:
@@ -3460,6 +3498,7 @@ class Desktop:
         if self.controls_busy or self.pending_map is not None or not lobby_setup_leader(room):
             return
         preset = lobby_rule_snapshot(room, self.caps, defaults=True)
+        self.confirmed_speed_caps = None
         self.apply_lobby_preferences(room, preset, DEFAULT_LOBBY_ACCESS, reset=True)
 
     def apply_lobby_preferences(self, room, preset, access, *, reset=False):
@@ -3557,7 +3596,47 @@ class Desktop:
             if 'waitForAllPlayers' in preset and self.caps.get('waitForAllPlayersEnabled') is not True:
                 self.show_rule_set_status('This server does not support the wait-for-all-players rule in this rule set.')
                 return
+            if 'speedCaps' in preset and lobby_speed_caps(room, self.caps) is None:
+                self.show_rule_set_status('This server does not support armor speed caps.')
+                return
             self.call_action('rules', preset=preset)
+
+    def show_speed_caps(self, caps):
+        for armor, control in self.speed_inputs.items():
+            control.set(str(caps[armor]) if caps[armor] else 'Off')
+        self.confirmed_speed_caps = caps
+
+    def render_speed_caps(self, room, editable):
+        caps = lobby_speed_caps(room, self.caps)
+        if caps is None:
+            self.confirmed_speed_caps = None
+            self.speed_caps_row.grid_remove()
+            return
+        self.speed_caps_row.grid()
+        state = 'normal' if editable else 'disabled'
+        # Polling must not replace a leader's unfinished edits with the same server response.
+        if caps != self.confirmed_speed_caps or not lobby_setup_leader(room):
+            self.show_speed_caps(caps)
+        for control in (*self.speed_inputs.values(), self.speed_apply):
+            control.configure(state=state)
+
+    def change_speed_caps(self, _event=None):
+        if (self.speed_apply.instate(['disabled']) or not lobby_setup_leader(self.room)
+                or lobby_speed_caps(self.room, self.caps) is None):
+            return
+        values = {}
+        for armor, control in self.speed_inputs.items():
+            text = control.get().strip()
+            if text.lower() == 'off':
+                values[armor] = 0
+            elif re.fullmatch(r'[0-9]{1,4}', text) and int(text) <= MAX_SPEED_KMH:
+                values[armor] = int(text)
+            else:
+                self.show_rule_set_status(f'{armor.title()} speed must be Off or 0–{MAX_SPEED_KMH} km/h.')
+                control.focus_set()
+                control.selection_range(0, 'end')
+                return
+        self.call_action('rules', speedCaps=values)
 
     def render_match_rules(self, room, editable):
         default = room.get('weatherDefault') if room else None
@@ -3613,7 +3692,9 @@ class Desktop:
         else:
             self.wait_for_all_toggle.grid_remove()
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
+        self.render_speed_caps(room, editable)
         supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool
+                                                or self.confirmed_speed_caps is not None
                                                 or self.caps.get('matchLimitsEnabled') is True
                                                 or room.get('boundaryOverridesEnabled') is True or type(default) is bool)
         self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')

@@ -138,6 +138,30 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('100.80.168.96:18818', captured['argv'])
         self.assertIn('--match-server-label=Palo Alto (US West)', captured['argv'])
         self.assertNotIn('-server', captured['argv'])
+        self.assertNotIn('--speed-caps', captured['argv'])
+
+    def test_prepared_private_join_uses_verified_speed_caps(self):
+        game = self.game
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))
+        caps = {'light': 210, 'medium': 0, 'heavy': 135}
+        target = dict(self.lobby.match_target(), speedCaps=caps)
+        argv = []
+        game._prepared_for_join = lambda revision: {'path': 'prepared', 'sha256': 'a'*64}
+        game._run = lambda args, artifacts: argv.extend(args)
+        with patch.object(self.lobby, 'match_target', side_effect=[target, dict(target, endpoint='100.80.168.96:18819')]):
+            self.assertEqual(game.start(), 'starting')
+            game.thread.join(3)
+        self.assertIn('--prepared', argv)
+        self.assertIn('100.80.168.96:18819', argv)
+        self.assertEqual(json.loads(argv[argv.index('--speed-caps')+1]), caps)
+
+    def test_speed_cap_change_during_verification_never_starts_game(self):
+        target = self.lobby.match_target()
+        changed = dict(target, speedCaps={'light': 210, 'medium': 0, 'heavy': 135})
+        with patch.object(self.lobby, 'match_target', side_effect=[target, changed]):
+            with self.assertRaisesRegex(CommunityError, 'match changed'):
+                self.game.start()
+        self.assertIsNone(self.game.thread)
 
     def test_projectile_settings_launch_uses_the_authenticated_host_response(self):
         import json
@@ -274,7 +298,7 @@ class CommunityGameTest(unittest.TestCase):
         game, lobby = self.game, self.lobby
         (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract':'prepared-client-v1'}))
         steps = []
-        target = lobby.match_target()
+        target = dict(lobby.match_target(), speedCaps={'light': 210, 'medium': 0, 'heavy': 135})
         lobby.public_map = lambda: target
         lobby.public_join = lambda name: steps.append(('reserve', name))
         lobby.public_target = lambda **_: target
@@ -284,6 +308,7 @@ class CommunityGameTest(unittest.TestCase):
         game.thread.join(3)
         self.assertEqual(steps[:2], ['prepare', ('reserve', 'Player')])
         self.assertIn('--public-session', steps[2])
+        self.assertNotIn('--speed-caps', steps[2])
 
     def test_selected_ui_map_cannot_launch_a_different_server_target(self):
         with patch.object(self.game.owner,'run_owned_job') as owner:

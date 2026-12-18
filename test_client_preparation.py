@@ -72,9 +72,7 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual(record['sound_packs'],[rows[0][0]])
   with self.assertRaisesRegex(ValueError,'Unexpected sound pack file'):
    self.prepare(sound_packs=[rows[2]])
- def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
-  from lupa.lua54 import LuaRuntime
-
+ def copy_join_runtime(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
   (self.package / 'package-manifest.json').write_text(json.dumps(self.package_manifest), encoding='utf-8')
@@ -83,6 +81,36 @@ class ClientPreparationTest(unittest.TestCase):
    path.parent.mkdir(parents=True, exist_ok=True)
    path.write_bytes((root / name).read_bytes())
   (self.package / 'connection-policy.json').write_text('{}', encoding='utf-8')
+ def test_retail_menu_travel_uses_only_current_match_caps(self):
+  from lupa.lua54 import LuaRuntime
+
+  self.copy_join_runtime()
+  menu = SimpleNamespace(expected='fixture', fullscreen_default=False, directory=lambda run:run/'profile')
+  menu.mount_match = lambda game, outputs:setattr(menu, 'game', game)
+  menu.travel = lambda destination, code, run, spectate:code
+  with (patch.object(client_entry, 'ROOT', self.package),
+        patch.object(client_entry, 'installation_options', return_value=(str(self.source), self.workspace)),
+        patch.object(client_entry, 'discover_game', return_value=self.source),
+        patch.object(client_entry, 'running_image', return_value=True),
+        patch.object(client_entry, 'validate_destination', return_value='127.0.0.1:7777'),
+        patch('client_preparation.lock_stable_game', return_value=nullcontext()),
+        patch('local_http_proxy.loopback_http_failure_preflight'),
+        redirect_stdout(io.StringIO())):
+   for caps in ({'light': 210, 'medium': 0, 'heavy': 135}, None):
+    descriptor = self.prepare()
+    argv = ['--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
+            '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
+            '--prepared-sha256', descriptor['sha256']]
+    if caps:
+     argv += ['--speed-caps', json.dumps(caps)]
+    code = client_entry.main(argv, retail_join=menu)
+    LuaRuntime().compile(code)
+    self.assertIn('local externalTravel=true', code)
+    self.assertIn('local speedCaps=' + (client_entry.pack_lua(caps) if caps else 'nil') + '\n', code)
+ def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
+  from lupa.lua54 import LuaRuntime
+
+  self.copy_join_runtime()
   valid_label = 'Palo Alto "Beta" \\ West (US West)'
   for wall, (settings, saved_size, handoff_size, server_label) in zip((None, "block", "ignore"), (
       ({}, None, None, None), ({}, 75, None, valid_label), ({'thumper': [30, 70]}, 75, 100, 'Invalid\nlabel')), strict=True):
@@ -91,6 +119,9 @@ class ClientPreparationTest(unittest.TestCase):
     argv = ['client.py', '--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
             '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
             '--prepared-sha256', descriptor['sha256'], '--show-flag-indicators']
+    caps = {'light': 210, 'medium': 0, 'heavy': 135} if wall == 'block' else None
+    if caps:
+     argv += ['--speed-caps', json.dumps(caps)]
     if wall:
      argv += ['--boundary-wall', wall]
     if handoff_size is not None:
@@ -108,6 +139,7 @@ class ClientPreparationTest(unittest.TestCase):
      LuaRuntime().compile(code)
      wall_value = {None: 'nil', 'block': 'true', 'ignore': 'false'}[wall]
      self.assertIn(f'local blockPerimeter={wall_value}\n', code)
+     self.assertIn('local speedCaps=' + (client_entry.pack_lua(caps) if caps else 'nil') + '\n', code)
      expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
      self.assertIn(f'local matchServerLabel={expected_label}\n', code)
      self.assertIn(f'local markerScale={(handoff_size or saved_size or 100) / 100}\n', code)

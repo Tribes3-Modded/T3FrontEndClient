@@ -512,6 +512,25 @@
         "test_unreal_starter.UnrealStarter.test_panel_worker_rechecks_focus_and_dpi"
       ],
       "in_game": "pending: next Dev Starter on a scaled laptop display, windowed and fullscreen, after Alt+Tab and resize"
+    },
+    {
+      "id": "lobby-speed-caps",
+      "issues": [599],
+      "summary": "Only supported private lobbies offer per-armor limits and only the owning player predicts the authoritative cap.",
+      "code": ["desktop_launcher.py", "lua/client.lua"],
+      "depends_on": [
+        "The host advertises speedCapsEnabled, validates the leader's complete selection and includes speedCaps in the player match target.",
+        "Each join reads the new target. Prediction measures three-dimensional movement in cm/s on the current pawn."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_speed_caps_apply_only_valid_edits_from_the_setup_leader",
+        "test_desktop_launcher.DesktopTest.test_speed_caps_rule_sets_and_older_servers",
+        "test_speed_caps_contract.SpeedCapsContract.test_only_a_validated_player_receives_caps",
+        "test_community_game.CommunityGameTest.test_prepared_private_join_uses_verified_speed_caps",
+        "test_client_preparation.ClientPreparationTest.test_retail_menu_travel_uses_only_current_match_caps",
+        "test_speed_cap_prediction.SpeedCapPredictionTest.test_local_velocity_caps_follow_respawns_and_class_changes"
+      ],
+      "in_game": "pending: test a capped private lobby, respawn and rejoin an uncapped match in the same Starter"
     }
   ]
 }

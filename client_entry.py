@@ -751,6 +751,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
+    parser.add_argument('--speed-caps', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
     parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
@@ -814,6 +815,11 @@ def main(argv=None, *, retail_join=None):
         if args.spectate or args.prepare_only or args.check:
             raise ValueError('Projectile settings require an admitted player match.')
         projectile_settings = validated_projectile_settings(json.loads(args.projectile_inheritance))
+    if args.speed_caps is not None:
+        from community_transport import validated_speed_caps
+        if args.spectate or args.prepare_only or args.check or args.public_session or not args.expected_map:
+            raise ValueError('Speed caps require a verified private player match.')
+        args.speed_caps = validated_speed_caps(json.loads(args.speed_caps))
     if args.no_weather and (args.public_session or not args.expected_map):
         raise ValueError('The weather override requires a verified private match map.')
     if args.public_session and (args.spectate or args.prepare_only or args.check or not args.expected_map):
@@ -1106,6 +1112,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 assert template.count(size_file) == 1, 'flag marker size file switch missing'
                 live = json.dumps(flag_marker_size_path().as_posix(), ensure_ascii=False)
                 template = template.replace(size_file, f'local markerSizeFile={live}\n', 1)
+        if args.speed_caps and any(args.speed_caps.values()):
+            marker = 'local speedCaps=nil'
+            if template.count(marker) != 1:
+                raise ValueError('Update the community client to play with armor speed caps.')
+            template = template.replace(marker, 'local speedCaps=' + pack_lua(args.speed_caps))
         if args.boundary_wall is not None:
             marker = 'local blockPerimeter=nil'
             assert template.count(marker) == 1, 'boundary wall switch missing'

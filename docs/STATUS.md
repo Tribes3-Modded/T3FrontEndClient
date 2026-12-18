@@ -1,3 +1,16 @@
+# Private lobby speed caps (#599)
+
+During setup, the lobby leader can open **Lobby mutators → Gameplay** and
+choose a speed for Light, Medium and Heavy. Select a preset or type a whole
+number from 1 to 1,000 km/h, then press **Apply** or Enter. **Off** (zero)
+keeps the class's usual movement. All three start off. The settings follow
+the lobby's saved mutators and **Reset to defaults** clears them.
+
+The cap applies to total movement, including vertical speed. It preserves
+direction and never speeds up a player. Only supported private hosts show
+the controls. A paired host enforces limits and the Starter predicts them
+on the local player. Public and ranked matches keep their usual settings.
+
 # Skin Studio candidate (#588)
 
 Open **Armor > Skin Studio** to create, save and equip designs. All 18 starting
