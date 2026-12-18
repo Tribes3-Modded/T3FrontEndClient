@@ -316,6 +316,25 @@
         "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "radar-frame-coverage",
+      "issues": [586, 307],
+      "summary": "The border uses the allocated HUD size and cropped map art leaves the aligned native terrain visible behind it.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "minimap-framing-recovery",
+        "The native terrain material and PNG share the same MapRotator canvas and world projection.",
+        "The HUD retainer and border share canvas-local layout coordinates."
+      ],
+      "guards": [
+        "test_radar_border.RadarBorderTest.test_auto_border_tracks_allocated_local_size_after_layout",
+        "test_radar_projection.RadarProjectionTest.test_hud_fills_uncovered_terrain_without_stretching_map_or_zoom",
+        "test_radar_projection.RadarProjectionTest.test_lost_brush_clears_terrain_before_native_placeholder_recovers",
+        "test_radar_projection.RadarProjectionTest.test_hud_underlay_skips_full_coverage_fullscreen_and_handles_missing_image_class",
+        "test_radar_projection.RadarProjectionTest.test_map_zoom_is_relative_to_the_authored_frame"
+      ],
+      "in_game": "pending"
     }
   ]
 }

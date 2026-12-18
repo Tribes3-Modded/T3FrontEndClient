@@ -66,6 +66,7 @@ local contracts=releaseRadarBlueprintContracts
 local radarWidgetClass=object('Radar widget class')
 function StaticFindObject(path)
     if path=='/Game/UI/Components/Game/UI_Game_Minimap_Radar.UI_Game_Minimap_Radar_C' then return radarWidgetClass end
+    if path=='/Script/UMG.Image' then return object('Image') end
     if path=='/Script/ValhallaUI.Default__UILibrary' then return lib end
     if path=='/Script/Engine.Default__GameplayStatics' then return api end
     if path=='/Script/Engine.Default__KismetRenderingLibrary' then
@@ -117,7 +118,30 @@ local function slot()
     return s
 end
 widget.MapTexture={Brush={ResourceObject=widget.Material},Slot=slot()}
+local rotator=object('MapRotator')
+function rotator:GetOuter() return widget end
+function widget.MapTexture:GetParent() return rotator end
+function widget.MapTexture.Slot:GetZOrder() return -9 end
+function StaticConstructObject(class,tree)
+    assert(class:GetFullName()=='Image' and tree==widget)
+    if f.fail_underlay then error('optional layer unavailable') end
+    local img=object('Captured terrain')
+    function img:SetBrushFromMaterial(material) self.material=material end
+    function img:SetVisibility(value) self.visibility=value end
+    function img:GetParent() return self.parent end
+    function img:RemoveFromParent() self.parent=nil; f.terrain=nil end
+    return img
+end
+function rotator:AddChildToCanvas(img)
+    assert(not f.terrain)
+    f.terrain=img
+    img.parent=self
+    img.Slot=slot()
+    function img.Slot:SetZOrder(value) self.z=value end
+    return img.Slot
+end
 function widget.MapTexture:SetBrushFromTexture(texture,matchSize)
+    if f.brush_lost then return end
     assert(not matchSize)
     self.Brush.ResourceObject=texture
 end
@@ -150,6 +174,7 @@ function widget:UpdateTranslation(delta,interpolate)
 end
 function widget:UpdateTexture()
     self.refreshes=(self.refreshes or 0)+1
+    if f.brush_lost then return end
     self.MapTexture:SetVisibility(4)
     self.EmptyTexture:SetVisibility(1)
     self.MapTexture.Brush.ResourceObject=self.Material
@@ -333,6 +358,78 @@ class RadarProjectionTest(unittest.TestCase):
         start = SOURCE.index('local function community_radar_group(')
         end = SOURCE.index('local releaseRadarRuntime=releaseRadarRuntimeFactory(', start)
         return lua.execute(SOURCE[start:end] + FIXTURE)
+
+    def test_hud_fills_uncovered_terrain_without_stretching_map_or_zoom(self):
+        # Rectangular art and older square art with a frame margin, in world units.
+        for width, height, art_width, art_height in (
+            (30129, 36035, 30129, 36035), (110000, 110000, 100000, 100000)
+        ):
+            with self.subTest(width=width):
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{center={-2354,1164},extent={%s,%s},zoom={default=1},image_file='valid.png',"
+                    "image_bounds={{%s,%s},{%s,%s}}}" % (
+                        width, height, -2354-art_width/2, 1164-art_height/2,
+                        -2354+art_width/2, 1164+art_height/2)
+                ))
+                f.widget.DefaultZoom = 1.5
+                f.set_pawn(-1000, 3000)
+                self.assertTrue(f.tick())
+                self.assertIsNotNone(f.terrain)
+                w, terrain = f.widget, f.terrain
+                art, base = w.MapTexture.Slot, terrain.Slot
+                self.assertEqual(terrain.material.GetAddress(terrain.material), w.Material.GetAddress(w.Material))
+                self.assertEqual((terrain.visibility, base.z), (3, -11))
+                self.assertAlmostEqual(w.CachedZoom * w.DefaultZoom, 1)
+                self.assertIsNone(f.frame.size)
+                for axis, center, span in (('X', -2354, art_width), ('Y', 1164, art_height)):
+                    self.assertAlmostEqual(base.size[axis] * w.CachedZoom, 1024)
+                    self.assertAlmostEqual(art.size[axis], span * w.MapScale)
+                    self.assertAlmostEqual(base.position[axis], center * w.MapScale)
+                    self.assertAlmostEqual(art.position[axis], base.position[axis])
+                f.set_pawn(3500, -1000)
+                f.next_frame()
+                self.assertTrue(f.tick())
+                self.assertEqual((base.writes, f.requests), (1, 1))
+                self.assertAlmostEqual(w.TargetTranslation.X, -3500 * w.MapScale)
+
+    def test_lost_brush_clears_terrain_before_native_placeholder_recovers(self):
+        f = self.fixture(*MAPS[-1], minimap=(
+            "{extent={100000,100000},image_file='valid.png',"
+            "image_bounds={{-40000,-50000},{40000,50000}}}"
+        ))
+        self.assertTrue(f.tick())
+        self.assertIsNotNone(f.terrain)
+        f.brush_lost = True
+        f.widget.MapTexture.Brush.ResourceObject = None
+        f.widget.EmptyTexture.visibility = 0
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        self.assertIsNone(f.widget.MapTexture.Brush.ResourceObject)
+        self.assertEqual(f.widget.EmptyTexture.visibility, 0)
+        f.brush_lost = False
+        self.assertTrue(f.tick())
+        self.assertIsNone(f.terrain)
+        material = f.widget.MapTexture.Brush.ResourceObject
+        self.assertEqual(material.GetFullName(material), 'Map material')
+
+    def test_hud_underlay_skips_full_coverage_fullscreen_and_handles_missing_image_class(self):
+        for case in ('covered', 'fullscreen', 'unavailable'):
+            with self.subTest(case=case):
+                size = 50000 if case == 'covered' else 35000
+                f = self.fixture(*MAPS[-1], minimap=(
+                    "{extent={100000,100000},image_file='valid.png',"
+                    "image_bounds={{-%d,-50000},{%d,50000}}}" % (size, size)
+                ))
+                if case == 'fullscreen':
+                    f.make_fullscreen()
+                f.fail_underlay = case == 'unavailable'
+                self.assertTrue(f.tick())
+                self.assertTrue(f.tick())
+                self.assertIsNone(f.terrain)
+                image = f.widget.MapTexture.Brush.ResourceObject
+                self.assertEqual(image.GetFullName(image), 'valid.png')
+                self.assertEqual(sum(line.startswith('MINIMAP_TERRAIN_FALLBACK|')
+                                     for line in f.reports.values()), int(f.fail_underlay))
 
     def test_authored_frame_and_png_share_the_native_world_projection(self):
         f = self.fixture(*MAPS[-1], minimap=(

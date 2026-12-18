@@ -4166,6 +4166,64 @@ return function(env)
   local placeholder=valid(widget.EmptyTexture) and widget.EmptyTexture:GetVisibility() or 1
   return (visibility==0 or visibility==3 or visibility==4) and (placeholder==1 or placeholder==2)
  end
+ -- FIX(radar-frame-coverage) #586: the PNG can cover less ground than the square
+ -- HUD. Keep its real world bounds and draw the existing capture behind the gaps.
+ -- Depends on: minimap-framing-recovery, the MapRotator canvas and native material.
+ local function terrain_underlay(widget,record,bounds)
+  if record.terrain_failed then return end
+  local ok,why=pcall(function()
+   local center,width=state.capture_center,state.capture_width
+   local half=width/2
+   local needed=bounds and is_hud_minimap(widget) and
+    (bounds[1][1]>center.X-half+.01 or bounds[1][2]>center.Y-half+.01 or
+     bounds[2][1]<center.X+half-.01 or bounds[2][2]<center.Y+half-.01)
+   local terrain=record.terrain
+   if not needed then
+    if valid(terrain) then terrain:RemoveFromParent() end
+    record.terrain=nil
+    return
+   end
+   local background=widget.MapTexture
+   local canvas=background:GetParent()
+   if not valid(canvas) then return end
+   if valid(terrain) and not same(terrain:GetParent(),canvas) then
+    terrain:RemoveFromParent()
+    terrain=nil
+   end
+   if not valid(terrain) then
+    local class=StaticFindObject('/Script/UMG.Image')
+    assert(valid(class),'missing_image_class')
+    terrain=StaticConstructObject(class,canvas:GetOuter())
+    assert(valid(terrain),'missing_terrain_image')
+    record.terrain=terrain
+    terrain:SetVisibility(3) -- Never intercept map input.
+    local slot=canvas:AddChildToCanvas(terrain)
+    assert(valid(slot),'missing_map_canvas')
+    local pivot={X=.5,Y=.5}
+    slot:SetAnchors({Minimum=pivot,Maximum=pivot})
+    slot:SetAlignment(pivot)
+    slot:SetAutoSize(false)
+    -- EmptyTexture (offline/loading) is one layer below MapTexture.
+    slot:SetZOrder(background.Slot:GetZOrder()-2)
+    record.terrain_scale,record.terrain_material=nil,nil
+   end
+   if not same(record.terrain_material,widget.Material) then
+    terrain:SetBrushFromMaterial(widget.Material)
+    record.terrain_material=widget.Material
+   end
+   if record.terrain_scale~=widget.MapScale then
+    local scale=widget.MapScale
+    terrain.Slot:SetSize({X=width*scale,Y=width*scale})
+    terrain.Slot:SetPosition({X=center.X*scale,Y=center.Y*scale})
+    record.terrain_scale=scale
+   end
+  end)
+  if not ok then
+   record.terrain_failed=true
+   if valid(record.terrain) then pcall(function() record.terrain:RemoveFromParent() end) end
+   report('MINIMAP_TERRAIN_FALLBACK|'..tostring(why):sub(1,160))
+  end
+ end
  local function configure_texture(widget,record)
   local image=state.texture
   local background=widget.MapTexture
@@ -4174,6 +4232,7 @@ return function(env)
    local ok=pcall(function()
     if not same(background.Brush.ResourceObject,image) or not background_visible(widget) then
      background:SetBrushFromTexture(image,false)
+     if not same(background.Brush.ResourceObject,image) then return end
      if valid(widget.EmptyTexture) then widget.EmptyTexture:SetVisibility(1) end
      background:SetVisibility(4)
     end
@@ -4184,12 +4243,15 @@ return function(env)
    end
   end
   if record.png_failed then image=nil end
+  -- UpdateTexture may return before a valid brush is available.
+  if not valid(image) and record.terrain then terrain_underlay(widget,record,nil) end
   if not valid(image) and (not same(background.Brush.ResourceObject,material) or not background_visible(widget)) then
    widget:UpdateTexture()
    if not same(background.Brush.ResourceObject,material) or not background_visible(widget) then return end
   end
   if not minimap or not (valid(image) or minimap.center or minimap.scale or minimap.extent) then return end
   local bounds=valid(image) and minimap.image_bounds or nil
+  if bounds then terrain_underlay(widget,record,bounds) end
   local position=state.capture_center
   local spanX,spanY=state.capture_width,state.capture_width
   local x,y=position.X,position.Y
@@ -4763,11 +4825,24 @@ local refresh_radar_border=(function()
 
         local offsets=nativeSlot:GetOffsets()
         local width,height=offsets.Right,offsets.Bottom
-        if nativeSlot:GetAutoSize() then
-            local size=current:GetDesiredSize()
-            if size.X>0 and size.Y>0 then width,height=size.X,size.Y end
-        end
         local anchors,alignment=nativeSlot:GetAnchors(),nativeSlot:GetAlignment()
+        if nativeSlot:GetAutoSize() then
+            -- #586: desired size can differ from the actual allocation. Both
+            -- siblings use canvas-local units, so do not apply viewport DPI again.
+            local ok,x,y=pcall(function()
+                local slate=StaticFindObject('/Script/UMG.Default__SlateBlueprintLibrary')
+                if not valid(slate) then return end
+                local size=slate:GetLocalSize(current:GetCachedGeometry())
+                if size.X>0 and size.Y>0 and size.X<math.huge and size.Y<math.huge then return size.X,size.Y end
+            end)
+            if not ok or not x then
+                local desired=current:GetDesiredSize()
+                x,y=desired.X,desired.Y
+            end
+            -- Stretched axes use trailing margins rather than fixed sizes.
+            if anchors.Minimum.X==anchors.Maximum.X and x>0 then width=x end
+            if anchors.Minimum.Y==anchors.Maximum.Y and y>0 then height=y end
+        end
         local z=nativeSlot:GetZOrder()+1
         local key=table.concat({offsets.Left,offsets.Top,width,height,
             anchors.Minimum.X,anchors.Minimum.Y,anchors.Maximum.X,anchors.Maximum.Y,
