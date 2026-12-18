@@ -67,6 +67,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #576 Keep the watched player through respawn and stabilize spectator cycling and chase
 - [ ] #593 Restore the fullscreen menu and game window cleanly after Alt+Tab
 - [ ] #595 Keep the first-person weapon out of third-person and death cameras with custom skins
+- [ ] #597 Keep the fullscreen Play panel inside the game on a scaled laptop display
 
 ## Progress log
 
@@ -239,3 +240,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-18: Refs #588. Reproduced Moo Cow shifting away from the hands on Dangerous Crossing. Keep first-person projection off the third-person weapon. Add the separately verified world materials to the Starter download, use the same saved finish across views, and keep local selection independent of sharing. Verified the private 34-package Windows cook, offline Moo Cow and Afterburn grip alignment, first/third-person switches and the simulated 451-file catalog. All 109 focused tests passed. Two-player rendering, Linux, signed publication and rollout remain pending.
 - 2026-12-18: Refs #593. Hide background panels across Alt+Tab, invalidate stale placement, and restore menu input and armor camera ownership on return. Local window and Lua simulations passed. Native Windows, Proton and match return checks remain pending.
 - 2026-12-18: Refs #595 on dev/t24085. Retire projected weapons on death, camera handoff and pawn replacement for overlays, local finishes and Skin Studio. Reproduced the leak in Lua and verified first-person recovery, world grip, ammunition and fast movement. Native respawn and rollout remain pending.
+- 2026-12-18: Refs #597 on dev/t24085. Use the measuring thread's DPI context for the owned panel and correct drift even when the requested game rectangle is unchanged. Reproduced the offset and verified the fix with simulated scaling and focus transitions. Laptop and in-game checks remain pending.

@@ -673,6 +673,8 @@ class PanelWindow:
     surface_lost = False
     focus_sent = True  # No marker in a fresh session means active.
     placement_dpi = None
+    retry_delay = 0.0
+    retry_after = 0.0
     retail_session = None
 
     def __init__(self, request, stopped, cooked_suits):
@@ -699,12 +701,14 @@ class PanelWindow:
             'IsWindowVisible': (W.BOOL, W.HWND),
             'GetWindowThreadProcessId': (W.DWORD, W.HWND, C.POINTER(W.DWORD)),
             'GetClassNameW': (C.c_int, W.HWND, W.LPWSTR, C.c_int),
+            'GetWindowRect': (W.BOOL, W.HWND, C.POINTER(W.RECT)),
             'GetClientRect': (W.BOOL, W.HWND, C.POINTER(W.RECT)),
             'ClientToScreen': (W.BOOL, W.HWND, C.POINTER(W.POINT)),
             'GetForegroundWindow': (W.HWND,),
             'GetAncestor': (W.HWND, W.HWND, W.UINT),
             'GetDpiForWindow': (W.UINT, W.HWND),
             'GetWindowDpiAwarenessContext': (W.HANDLE, W.HWND),
+            'GetThreadDpiAwarenessContext': (W.HANDLE,),
             'SetThreadDpiAwarenessContext': (W.HANDLE, W.HANDLE),
             'GetParent': (W.HWND, W.HWND),
             'GetWindowLongW': (W.LONG, W.HWND, C.c_int),
@@ -824,7 +828,7 @@ class PanelWindow:
         self.typing = False
         self.placement = None
         if self.user.IsWindowVisible(self.hwnd):
-            self.moves.put((self.hwnd, None))
+            self.moves.put((self.hwnd, None, None))
 
     def clicked(self, event):
         if self.page in (None, 'match') or not self.in_foreground():
@@ -858,7 +862,7 @@ class PanelWindow:
     def move_surface(self):
         # SetWindowPos can synchronously re-enter Tk if called from a Tk callback.
         while (move := self.moves.get()) is not None:
-            hwnd, placement = move
+            hwnd, placement, context = move
             # A new request can supersede a queued move even at identical dimensions.
             if hwnd != self.hwnd or placement is not self.placement or not self.user.IsWindow(hwnd):
                 continue
@@ -868,8 +872,8 @@ class PanelWindow:
                     or self.retail_session is not None and requested_page(self.request) in (None, 'match')):
                 self.user.ShowWindowAsync(hwnd, SW_HIDE)
                 continue
-            # DPI awareness is thread-local. Match the coordinates measured by the Tk thread.
-            context = self.user.GetWindowDpiAwarenessContext(self.parent)
+            # The owner can be replaced with a different DPI context after Tk starts.
+            # Use the measuring thread's context carried by this particular move.
             if context:
                 self.user.SetThreadDpiAwarenessContext(context)
             if not self.user.SetWindowPos(hwnd, None, *placement, SWP_SHOW_FRAME):
@@ -925,12 +929,31 @@ class PanelWindow:
                                                footer_height=footer_height)
         desktop.set_fullscreen_status_width(width)
         placement = origin.x + x, origin.y + y, width, height
-        # A display transition can hide a surface without changing its size.
-        dpi = self.user.GetDpiForWindow(parent)
+        # FIX(panel-dpi-alignment) #597
+        # Depends on: Tk measures the game and owned popup in the same screen coordinates.
+        context = self.user.GetThreadDpiAwarenessContext() or self.user.GetWindowDpiAwarenessContext(parent)
+        dpi = self.user.GetDpiForWindow(parent), context
+        now = time.monotonic()
         if placement == self.placement and dpi == self.placement_dpi and self.user.IsWindowVisible(self.hwnd):
-            return
+            # Windows can move or resize the borderless popup independently of the game.
+            # Read the actual edges, tolerating fractional DPI rounding.
+            actual = W.RECT()
+            if not self.user.GetWindowRect(self.hwnd, C.byref(actual)):
+                return
+            left, top, w, h = placement
+            if max(abs(actual.left - left), abs(actual.top - top),
+                   abs(actual.right - (left + w)), abs(actual.bottom - (top + h))) <= 1:
+                self.retry_after = self.retry_delay = 0.0
+                return
+            # Allow an asynchronous move to settle. Back off if the OS constrains it.
+            if now < self.retry_after:
+                return
+            self.retry_delay = min(2.0, max(.2, self.retry_delay * 2))
+        else:
+            self.retry_delay = .2
+        self.retry_after = now + self.retry_delay
         self.placement, self.placement_dpi = placement, dpi
-        self.moves.put((self.hwnd, placement))
+        self.moves.put((self.hwnd, placement, context))
 
     def panel_height(self, desktop, page):
         if page in ('armor', 'weapons'):

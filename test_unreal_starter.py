@@ -251,6 +251,7 @@ class UnrealStarter(unittest.TestCase):
         user.GetParent.return_value = 42
         user.GetDpiForWindow.return_value = 96
         user.GetWindowDpiAwarenessContext.return_value = -4
+        user.GetThreadDpiAwarenessContext.return_value = -4
 
         def bounds(_, rect):
             rect._obj.right, rect._obj.bottom = 1920, 1080
@@ -279,7 +280,7 @@ class UnrealStarter(unittest.TestCase):
             write.assert_not_called()
             panels.user.GetForegroundWindow.return_value = 99  # unrelated app, game still visible
             tick()
-            self.assertEqual(panels.moves.get_nowait(), (7, None))
+            self.assertEqual(panels.moves.get_nowait(), (7, None, None))
             self.assertEqual(marker.read_bytes(), b'inactive')
             panels.user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 7
             desktop.fullscreen_status.winfo_reqheight.return_value = 90
@@ -297,6 +298,75 @@ class UnrealStarter(unittest.TestCase):
             self.assertEqual(write.call_count, 2)
         navigate.assert_called_once_with(desktop, 'play')
         panels.user.SetForegroundWindow.assert_not_called()
+
+    def test_panel_worker_uses_measured_coordinates_on_scaled_displays(self):
+        for monitor_dpi in (96, 120, 144, 168, 192):
+            for left, top in ((0, 0), (110, 90), (-2100, -80)):
+                with self.subTest(dpi=monitor_dpi, origin=(left, top)):
+                    panels, desktop = self.panel_session()
+                    user = panels.user
+                    # The replacement game window and worker are DPI unaware.
+                    # Tk still measures in per-monitor physical coordinates.
+                    user.GetWindowDpiAwarenessContext.return_value = -1
+                    user.GetDpiForWindow.return_value = 96  # unaware regardless of monitor
+                    worker_context = -1
+                    actual = []
+
+                    def switch_context(context):
+                        nonlocal worker_context
+                        previous, worker_context = worker_context, context
+                        return previous
+
+                    def origin(_, point):
+                        point._obj.x, point._obj.y = left, top
+                        return True
+
+                    def place(hwnd, after, x, y, w, h, flags):
+                        scale = monitor_dpi / 96 if worker_context == -1 else 1
+                        actual.append(tuple(round(v * scale) for v in (x, y, w, h)))
+                        return True
+
+                    user.ClientToScreen.side_effect = origin
+                    user.SetThreadDpiAwarenessContext.side_effect = switch_context
+                    user.SetWindowPos.side_effect = place
+                    panels.position(desktop, 42, 'play')
+                    panels.moves.put(None)
+                    panels.move_surface()
+                    self.assertEqual(actual, [(left + 451, top + 59, 1421, 993)])
+
+    def test_panel_repairs_external_drift_with_unchanged_game_bounds(self):
+        panels, desktop = self.panel_session()
+        actual = [451, 59, 1872, 1052]
+
+        def bounds(hwnd, rect):
+            self.assertEqual(hwnd, panels.hwnd)
+            r = rect._obj
+            r.left, r.top, r.right, r.bottom = actual
+            return True
+
+        panels.user.GetWindowRect.side_effect = bounds
+        with patch('phoenix_menu_panels.time.monotonic', return_value=0) as clock:
+            def poll(at):
+                clock.return_value = at
+                panels.position(desktop, 42, 'play')
+                panels.moves.put(None)
+                panels.move_surface()
+                return panels.user.SetWindowPos.call_count
+
+            self.assertEqual(poll(0), 1)
+            self.assertEqual(poll(1), 1)
+            actual[:] = [677, 89, 2809, 1579]  # externally displaced and resized
+            self.assertEqual(poll(2), 2)
+            self.assertEqual(poll(2.1), 2)  # asynchronous move still settling
+            self.assertEqual(panels.user.SetWindowPos.call_args.args[2:6], (451, 59, 1421, 993))
+            actual[:] = [450, 60, 1872, 1053]  # fractional scaling rounding
+            self.assertEqual(poll(3), 2)
+            actual[2] += 350  # size alone can drift too
+            self.assertEqual(poll(4), 3)
+            for tick in range(1, 31):
+                poll(4 + tick / 10)
+            self.assertLessEqual(panels.user.SetWindowPos.call_count, 6)
+            panels.user.SetForegroundWindow.assert_not_called()
 
     def test_panel_worker_rechecks_focus_and_dpi(self):
         panels, desktop = self.panel_session()
@@ -338,16 +408,16 @@ class UnrealStarter(unittest.TestCase):
         panels.request.write_bytes(b'match\n')
         panels.start(desktop, navigate, 42)
         tick = desktop.schedule_ui.call_args.args[1]
-        self.assertEqual(panels.moves.get_nowait(), (7, None))
+        self.assertEqual(panels.moves.get_nowait(), (7, None, None))
         user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 7
         tick()
         self.assertTrue(panels.moves.empty())
         user.IsWindowVisible.side_effect = None
         tick()  # owner restored a visible panel while still playing
-        self.assertEqual(panels.moves.get_nowait(), (7, None))
+        self.assertEqual(panels.moves.get_nowait(), (7, None, None))
         panels.request.write_bytes(b'')  # transient gap while swapping pages
         tick()
-        self.assertEqual(panels.moves.get_nowait(), (7, None))
+        self.assertEqual(panels.moves.get_nowait(), (7, None, None))
         self.assertEqual((self.root / 'menu-focus.txt').read_bytes(), b'inactive')
         field = Mock(winfo_class=lambda: 'Entry', cget=lambda _: 'normal')
         panels.clicked(SimpleNamespace(widget=field))
