@@ -182,18 +182,27 @@ local function style_navigation(page)
     end
 end
 
+-- A reader can briefly lock panel-page.txt on Windows. Retry only the latest
+-- resolved page, never the click that toggled it, even during match travel.
+local pendingPage
+local function publish_panel_page()
+    if not pendingPage then return end
+    local path = STARTER_PANELS .. "/panel-page.txt"
+    local pending = path .. ".tmp"
+    local file = io.open(pending, "wb")
+    if not file then return end
+    local written = file:write(pendingPage, "\n")
+    if not file:close() or not written then return end
+    os.remove(path)
+    if os.rename(pending, path) then pendingPage = nil end
+end
+
 local function select_page(page)
     if not STARTER_PANELS then return end
     if page == "public" then page = "play" end
     if page == activePage then page = "home" end
-    local path = STARTER_PANELS .. "/panel-page.txt"
-    local pending = path .. ".tmp"
-    local file = assert(io.open(pending, "wb"))
-    file:write(page, "\n")
-    file:close()
-    os.remove(path)
-    assert(os.rename(pending, path))
-    activePage = page
+    activePage, pendingPage = page, page
+    publish_panel_page()
     if page ~= "match" then style_navigation(page) end
     menu.LineupLabels:SetVisibility((page == "home" or page == "armor") and 4 or 2)
     report("MENU_PAGE|" .. page)
@@ -234,7 +243,7 @@ local function redraw()
     pcall(function() menu:ForceLayoutPrepass() end)
 end
 
-local function update_viewport(pc)
+local function update_viewport(pc, detached)
     local size = layout:GetViewportSize(pc)
     local scale = layout:GetViewportScale(pc)
     if size.X <= 1 or size.Y <= 1 or scale <= 0 then
@@ -242,7 +251,11 @@ local function update_viewport(pc)
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         return
     end
-    if size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then return end
+    if detached then
+        menu:AddToViewport(100)
+    elseif size.X == viewportWidth and size.Y == viewportHeight and scale == viewportScale then
+        return
+    end
 
     menu:SetDesiredSizeInViewport({X=size.X/scale,Y=size.Y/scale})
     menu:SetPositionInViewport({X=0,Y=0}, false)
@@ -272,6 +285,48 @@ local function focus_menu(pc)
         if not ok and reason ~= lastInputError then report("MENU_INPUT_ERROR|" .. tostring(reason)) end
         lastInputError = reason
     end
+end
+
+-- FIX(menu-focus-recovery) #593: Alt+Tab can leave the same viewport dimensions and a visible cursor.
+-- Depends on: PanelWindow publishing inactive or a fresh active:<generation> beside panel-page.txt.
+-- A minimized game may miss the entire inactive period, so compare the generation as a string.
+local focusStamp, menuController, skipFocusPoll
+local function menu_focus()
+    if not STARTER_PANELS then return end
+    local file = io.open(STARTER_PANELS .. "/menu-focus.txt", "rb")
+    if not file then return focusStamp end
+    local value = file:read(48)
+    file:close()
+    if value == "inactive" or (value and value:match("^active:%d+$")) then return value end
+    return focusStamp
+end
+
+local function update_menu_input(pc)
+    local owner = pc:GetAddress()
+    local replaced = menuController and menuController ~= owner
+    local previous = focusStamp
+    -- Poll at the normal 80 ms menu cadence even when armor input runs twice as fast.
+    local needsInput = replaced or inputPending or not viewportWidth or not pc.bShowMouseCursor
+    if not skipFocusPoll or (focusStamp ~= "inactive" and needsInput) then
+        focusStamp = menu_focus()
+        skipFocusPoll = rotateShowcase ~= nil
+    else
+        skipFocusPoll = false
+    end
+    local active = focusStamp ~= "inactive"
+    if previous ~= focusStamp or (active and replaced) then
+        viewportWidth, viewportHeight, viewportScale = nil, nil, nil
+        inputPending = true
+        if rotateShowcase then rotateShowcase(layout, 0, false, active and replaced and pc or nil) end
+    end
+    if not active then return false end
+    if replaced and menu.SetOwningPlayer then menu:SetOwningPlayer(pc) end
+    menuController = owner
+    local wasSized = viewportWidth
+    update_viewport(pc, not menu:IsInViewport())
+    if wasSized and not viewportWidth and rotateShowcase then rotateShowcase(layout, 0, false) end
+    focus_menu(pc)
+    return true
 end
 
 local function open_menu(pc)
@@ -939,6 +994,7 @@ local function check_retail_match(pc, standalone)
 end
 
 local function tick()
+    publish_panel_page()
     system = system or StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     gameplay = gameplay or StaticFindObject("/Script/Engine.Default__GameplayStatics")
     widgets = widgets or StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
@@ -961,6 +1017,7 @@ local function tick()
     if key ~= worldKey then
         worldKey, menu, drawn, settled, lastState = key, nil, false, 0, nil
         drawAttempts, inputPending = 0, true
+        focusStamp, menuController, skipFocusPoll = nil, nil, false
         showcaseStarted, updateShowcase, rotateShowcase, nextShowcasePoll = false, nil, nil, 0
         viewportWidth, viewportHeight, viewportScale = nil, nil, nil
         report("WORLD|" .. name .. "|standalone=" .. tostring(standalone))
@@ -1059,16 +1116,19 @@ local function tick()
         redraw()
     end
 
-    update_viewport(pc)
-    focus_menu(pc)
-    local fullscreenOk, fullscreenError = pcall(ensure_menu_display, pc)
-    if not fullscreenOk then
-        nextFullscreenCheck = os.time() + 60
-        report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
+    -- Keep the display trial timeout, travel and request pump independent of menu focus.
+    if update_menu_input(pc) then
+        local fullscreenOk, fullscreenError = pcall(ensure_menu_display, pc)
+        if not fullscreenOk then
+            nextFullscreenCheck = os.time() + 60
+            report("DISPLAY_FULLSCREEN_ERROR|" .. tostring(fullscreenError))
+        end
     end
     check_graphics(pc)
     if rotateShowcase and viewportWidth then
-        rotateShowcase(layout, viewportWidth / viewportScale, activePage == "home" or activePage == "armor")
+        local dragging = rotateShowcase(layout, viewportWidth / viewportScale,
+                                        activePage == "home" or activePage == "armor")
+        if dragging then skipFocusPoll = false end
     end
     if updateShowcase and os.time() >= nextShowcasePoll then
         nextShowcasePoll = os.time() + 1

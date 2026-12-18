@@ -633,8 +633,9 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
 WS_EX_NOACTIVATE = 0x08000000
 SW_HIDE = 0
+GA_ROOTOWNER = 3
 # Post the change to the surface's thread, show it, and leave focus alone.
-SWP_SHOW_FRAME = 0x4000 | 0x0040 | 0x0020 | 0x0010
+SWP_SHOW_FRAME = 0x4000 | 0x0040 | 0x0020 | 0x0010 | 0x0200  # also keep the owner's Z order
 
 
 # Linux (Steam Proton): a click on the panels must not take focus from the fullscreen game. Each focus move
@@ -670,6 +671,9 @@ class PanelWindow:
     guards = ()
     game_pid = None
     surface_lost = False
+    focus_sent = True  # No marker in a fresh session means active.
+    placement_dpi = None
+    retail_session = None
 
     def __init__(self, request, stopped, cooked_suits):
         self.request = request
@@ -678,7 +682,6 @@ class PanelWindow:
         self.hwnd = None
         self.parent = None
         self.restart = None
-        self.retail_session = None
         self.releases = None  # Linux: the native Starter installs releases (ubuntu_menu.ProtonMenu)
         self.page = None
         self.placement = None
@@ -698,6 +701,9 @@ class PanelWindow:
             'GetClassNameW': (C.c_int, W.HWND, W.LPWSTR, C.c_int),
             'GetClientRect': (W.BOOL, W.HWND, C.POINTER(W.RECT)),
             'ClientToScreen': (W.BOOL, W.HWND, C.POINTER(W.POINT)),
+            'GetForegroundWindow': (W.HWND,),
+            'GetAncestor': (W.HWND, W.HWND, W.UINT),
+            'GetDpiForWindow': (W.UINT, W.HWND),
             'GetWindowDpiAwarenessContext': (W.HANDLE, W.HWND),
             'SetThreadDpiAwarenessContext': (W.HANDLE, W.HANDLE),
             'GetParent': (W.HWND, W.HWND),
@@ -789,7 +795,40 @@ class PanelWindow:
         previous = self.user.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, C.cast(guarded, C.c_void_p).value)
         return bool(previous)
 
+    # FIX(menu-focus-recovery) #593: a borderless game stays visible while another app has focus.
+    # Depends on: the owned Unreal window, Tk popups and the retail menu-focus.txt handoff.
+    def in_foreground(self):
+        active = self.user.GetForegroundWindow()
+        if not active:
+            return False
+        ours = (self.parent, self.hwnd)
+        if active in ours or self.user.GetAncestor(active, GA_ROOTOWNER) in ours:
+            return True
+        # Tk dropdowns and some modal dialogs have their own top-level window.
+        thread = self.user.GetWindowThreadProcessId(active, None)
+        return bool(thread and thread == self.user.GetWindowThreadProcessId(self.hwnd, None))
+
+    def publish_focus(self, active):
+        if self.retail_session is None or self.focus_sent == active:
+            return
+        # A paused game may miss the inactive tick. A distinct return token still resets Slate.
+        value = f'active:{time.monotonic_ns()}'.encode('ascii') if active else b'inactive'
+        try:
+            atomic_bytes(self.request.with_name('menu-focus.txt'), value)
+        except OSError:
+            self.focus_sent = None  # File temporarily busy. Retry on the next poll.
+        else:
+            self.focus_sent = active
+
+    def hide_surface(self):
+        self.typing = False
+        self.placement = None
+        if self.user.IsWindowVisible(self.hwnd):
+            self.moves.put((self.hwnd, None))
+
     def clicked(self, event):
+        if self.page in (None, 'match') or not self.in_foreground():
+            return
         wanted = takes_typing(event.widget)
         if wanted and not self.typing:
             self.take_keys(event.widget)
@@ -798,7 +837,7 @@ class PanelWindow:
 
     def take_keys(self, widget):
         """Make the panel the active window so the keyboard reaches a text field."""
-        if not self.keeps_focus:
+        if not self.keeps_focus or not self.in_foreground():
             return
         self.typing = True
         self.allow_activation(True)
@@ -807,7 +846,8 @@ class PanelWindow:
     def return_keys(self):
         self.typing = False
         self.allow_activation(False)
-        self.user.SetForegroundWindow(self.parent)
+        if self.in_foreground():
+            self.user.SetForegroundWindow(self.parent)
 
     def allow_activation(self, allowed):
         style = self.user.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
@@ -819,11 +859,20 @@ class PanelWindow:
         # SetWindowPos can synchronously re-enter Tk if called from a Tk callback.
         while (move := self.moves.get()) is not None:
             hwnd, placement = move
-            if not self.user.IsWindow(hwnd):
+            # A new request can supersede a queued move even at identical dimensions.
+            if hwnd != self.hwnd or placement is not self.placement or not self.user.IsWindow(hwnd):
                 continue
-            if placement is None:
+            if (placement is None or self.stopped.is_set() or not self.in_foreground()
+                    or not self.user.IsWindowVisible(self.parent) or self.user.IsIconic(self.parent)
+                    or self.user.GetParent(hwnd) != self.parent
+                    or self.retail_session is not None and requested_page(self.request) in (None, 'match')):
                 self.user.ShowWindowAsync(hwnd, SW_HIDE)
-            elif not self.user.SetWindowPos(hwnd, None, *placement, SWP_SHOW_FRAME):
+                continue
+            # DPI awareness is thread-local. Match the coordinates measured by the Tk thread.
+            context = self.user.GetWindowDpiAwarenessContext(self.parent)
+            if context:
+                self.user.SetThreadDpiAwarenessContext(context)
+            if not self.user.SetWindowPos(hwnd, None, *placement, SWP_SHOW_FRAME):
                 print(f'Could not position the community panel: {C.WinError(C.get_last_error())}', flush=True)
 
     def restart_after_exit(self, folder, reconnect_server):
@@ -859,7 +908,7 @@ class PanelWindow:
         if (not self.user.IsWindowVisible(parent) or self.user.IsIconic(parent)
                 or not self.user.GetClientRect(parent, C.byref(rect)) or rect.right <= 1 or rect.bottom <= 1
                 or not self.user.ClientToScreen(parent, C.byref(origin))):
-            self.placement = None
+            self.hide_surface()
             return
         footer = desktop.fullscreen_status
         desktop.refresh_fullscreen_status()
@@ -877,10 +926,11 @@ class PanelWindow:
         desktop.set_fullscreen_status_width(width)
         placement = origin.x + x, origin.y + y, width, height
         # A display transition can hide a surface without changing its size.
-        if placement == self.placement and self.user.IsWindowVisible(self.hwnd):
+        dpi = self.user.GetDpiForWindow(parent)
+        if placement == self.placement and dpi == self.placement_dpi and self.user.IsWindowVisible(self.hwnd):
             return
+        self.placement, self.placement_dpi = placement, dpi
         self.moves.put((self.hwnd, placement))
-        self.placement = placement
 
     def panel_height(self, desktop, page):
         if page in ('armor', 'weapons'):
@@ -926,19 +976,25 @@ class PanelWindow:
 
         def update_page():
             page = requested_page(self.request)
-            if page == 'match':
-                if self.retail_session is not None and self.page != page:
-                    self.moves.put((self.hwnd, None))
-                    self.placement = None
-                    self.page = page
+            if page in (None, 'match'):
+                if self.retail_session is not None:
+                    # A missing request while Lua replaces the file is not a menu return.
+                    if page == 'match':
+                        self.page = page
+                    # Windows can restore an owned popup with its owner during a match.
+                    self.hide_surface()
+                    self.publish_focus(False)
                 return
             if self.game_pid is not None:
                 if not self.user.IsWindow(self.hwnd):
                     self.surface_lost = True
                     desktop.close()
                     return
-                if not self.refresh_owner():
+                if not self.refresh_owner() or not self.in_foreground():
+                    self.hide_surface()
+                    self.publish_focus(False)
                     return
+                self.publish_focus(True)
             elif not self.user.IsWindow(self.parent):
                 desktop.close()
                 return
@@ -1011,6 +1067,11 @@ def run_fullscreen_panels(run, command, root, environment, artifact, *, menu_wor
 
     panels = PanelWindow(request, stopped, packaged_armor_suits(root))
     panels.retail_session = retail_session
+    if retail_session is not None:
+        try:
+            request.with_name('menu-focus.txt').unlink(missing_ok=True)
+        except OSError:
+            panels.focus_sent = None  # Replace a stale marker once the exchange is writable.
     panels.releases = releases
     worker = Thread(target=supervise, name='Phoenix menu supervisor')
     panels.positioner.start()

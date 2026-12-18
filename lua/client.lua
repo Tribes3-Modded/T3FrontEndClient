@@ -4035,6 +4035,53 @@ return function(env)
    report('MINIMAP_STATIC_LAYER_ERROR|'..tostring(why):sub(1,200))
   end
  end
+ -- FIX(radar-follow-footprint) #586: keep the whole visible rectangle over terrain.
+ -- Measure in map canvas units to account for DPI, HUD scale, zoom and rotation.
+ -- Depends on: radar-frame-coverage, the retainer and MapTexture's parent canvas.
+ local function hud_half_size(widget)
+  local box=widget:GetOuter():GetOuter().RetainerBox_0
+  local canvas=widget.MapTexture:GetParent()
+  local slate=StaticFindObject('/Script/UMG.Default__SlateBlueprintLibrary')
+  if not (valid(box) and valid(canvas) and valid(slate)) then return end
+  local frame,map=box:GetCachedGeometry(),canvas:GetCachedGeometry()
+  local size=slate:GetLocalSize(frame)
+  if not (finite(size.X) and finite(size.Y) and size.X>1 and size.Y>1) then return end
+  local function point(x,y)
+   local p=slate:AbsoluteToLocal(map,slate:LocalToAbsolute(frame,{X=x,Y=y}))
+   return p.X,p.Y
+  end
+  -- Subtract the origin before taking magnitudes. Only the two basis
+  -- vectors matter, even when the retainer has an offscreen render target.
+  local x,y=point(0,0)
+  local ax,ay=point(size.X,0)
+  local bx,by=point(0,size.Y)
+  local hx,hy=(math.abs(ax-x)+math.abs(bx-x))/2,(math.abs(ay-y)+math.abs(by-y))/2
+  if finite(hx) and finite(hy) and hx>0 and hy>0 then return hx,hy end
+ end
+ local function measure_hud(widget,record)
+  -- Keep the last good geometry across minimization or a transient layout reset.
+  local ok,hx,hy=pcall(hud_half_size,widget)
+  if ok and hx then record.half_x,record.half_y=hx,hy end
+  record.zoom,record.angle=widget.CachedZoom,widget.CachedMapRotationAngle
+ end
+ -- A cropped PNG may be the only remaining layer if the optional terrain
+ -- material failed. Use its actual centre, even for asymmetric crops.
+ local function follow_axis(value,center,extent,margin,art,axis)
+  local middle,half=center,state.capture_width/2
+  if art then
+   local low,high=art[1][axis],art[2][axis]
+   middle,half=(low+high)/2,(high-low)/2
+  end
+  if margin then
+   local travel=math.max(0,half-margin)
+   value=math.max(middle-travel,math.min(middle+travel,value))
+  end
+  if extent then
+   local limit=extent[axis]/2
+   value=math.max(center-limit,math.min(center+limit,value))
+  end
+  return value
+ end
  -- Centre the HUD minimap on the local pawn, clamped to the play area so the view never
  -- centres outside the map. Returns false when there is no pawn to follow.
  local function follow_pawn(widget,record,initialize)
@@ -4043,14 +4090,14 @@ return function(env)
   if not (at and finite(at.X) and finite(at.Y)) then return false end
   -- Register icons bound at the current translation before it changes.
   pin_static_layers(widget,record)
-  local x,y=at.X,at.Y
-  if minimap.extent then
-   local cx,cy=minimap.center and minimap.center[1] or 0,minimap.center and minimap.center[2] or 0
-   local hx,hy=minimap.extent[1]/2,minimap.extent[2]/2
-   x=math.max(cx-hx,math.min(cx+hx,x))
-   y=math.max(cy-hy,math.min(cy+hy,y))
-  end
-  local translation={X=-x*widget.MapScale,Y=-y*widget.MapScale}
+  local scale,center=widget.MapScale,state.capture_center
+  if not finite(scale) or scale<=0 then return false end
+  -- Stop scrolling at the last covered pixel. The player marker can
+  -- still move to the edge. Leave the icon projection and zoom intact.
+  local art=record.terrain_failed and record.background_image and minimap.image_bounds
+  local x=follow_axis(at.X,center.X,minimap.extent,record.half_x and record.half_x/scale,art,1)
+  local y=follow_axis(at.Y,center.Y,minimap.extent,record.half_y and record.half_y/scale,art,2)
+  local translation={X=-x*scale,Y=-y*scale}
   if initialize or not same_point(widget.TargetTranslation,translation) then
    widget.DefaultMapTranslation=translation
    widget.TargetTranslation=translation
@@ -4089,6 +4136,13 @@ return function(env)
    if record.follow_loop~=loop then return end
    local ok,keep=pcall(function()
     if retired or state~=owner or not same(widget,record.widget) then return false end
+    if not widget.DefaultRadar then
+     -- Zoom and rotation can change between service ticks. Cached geometry
+     -- can be one paint behind, so sample again on the following frame.
+     local changed=record.zoom~=widget.CachedZoom or record.angle~=widget.CachedMapRotationAngle
+     if changed or record.remeasure then measure_hud(widget,record) end
+     record.remeasure=changed
+    end
     local following=not widget.DefaultRadar and follow_pawn(widget,record,false)
     align_terrain(widget,record)
     return following or (widget.DefaultRadar and valid(record.terrain))
@@ -4148,6 +4202,10 @@ return function(env)
   -- map keeps its authored centre and the player's pan. #560: the 1 s tick only
   -- starts a per-frame loop; it also keeps following if that loop has failed.
   local hud=is_hud_minimap(widget)
+  if hud and not widget.DefaultRadar then
+   measure_hud(widget,record)
+   record.remeasure=true
+  end
   if widget.DefaultRadar then
    record.applied_center=nil
   elseif hud and follow_pawn(widget,record,initialize) then
@@ -4185,6 +4243,11 @@ return function(env)
   local visibility=widget.MapTexture:GetVisibility()
   local placeholder=valid(widget.EmptyTexture) and widget.EmptyTexture:GetVisibility() or 1
   return (visibility==0 or visibility==3 or visibility==4) and (placeholder==1 or placeholder==2)
+ end
+ -- Slate may restore a default slot during a same-resolution display change.
+ local function slot_matches(slot,x,y,w,h)
+  local size,at=slot:GetSize(),slot:GetPosition()
+  return not slot:GetAutoSize() and near(size.X,w) and near(size.Y,h) and near(at.X,x) and near(at.Y,y)
  end
  -- FIX(radar-frame-coverage) #586: the PNG can cover less ground than the square
  -- HUD. Keep its real world bounds and draw the existing capture behind the gaps.
@@ -4231,8 +4294,9 @@ return function(env)
     terrain:SetBrushFromMaterial(widget.Material)
     record.terrain_material=widget.Material
    end
-   if record.terrain_scale~=widget.MapScale then
-    local scale=widget.MapScale
+   local scale=widget.MapScale
+   if record.terrain_scale~=scale or not slot_matches(terrain.Slot,center.X*scale,center.Y*scale,width*scale,width*scale) then
+    terrain.Slot:SetAutoSize(false)
     terrain.Slot:SetSize({X=width*scale,Y=width*scale})
     terrain.Slot:SetPosition({X=center.X*scale,Y=center.Y*scale})
     record.terrain_scale=scale
@@ -4278,9 +4342,11 @@ return function(env)
    spanX,spanY=hi[1]-lo[1],hi[2]-lo[2]
    x,y=(lo[1]+hi[1])/2,(lo[2]+hi[2])/2
   end
-  if record.background_scale~=widget.MapScale or record.background_image~=valid(image) then
-   local slot=background.Slot
-   assert(valid(slot),'minimap_background_canvas_slot_required')
+  local slot=background.Slot
+  assert(valid(slot),'minimap_background_canvas_slot_required')
+  local scale=widget.MapScale
+  if record.background_scale~=scale or record.background_image~=valid(image) or
+     not slot_matches(slot,x*scale,y*scale,spanX*scale,spanY*scale) then
    local pivot={X=.5,Y=.5}
    slot:SetAnchors({Minimum=pivot,Maximum=pivot})
    slot:SetAlignment(pivot)

@@ -419,6 +419,56 @@
         "test_skin_session.StudioTest.test_projection_isolated_owners_and_expiry"
       ],
       "in_game": "Verified in standalone Windows Dangerous Crossing on 2026-12-18 with Moo Cow, Full Wrap, Studio, Emerald Disc and Afterburn. A second player is pending."
+    },
+    {
+      "id": "radar-follow-footprint",
+      "issues": [
+        586
+      ],
+      "summary": "Keep the whole HUD in bounds as the player moves and repair reset map slots after a display change.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "radar-frame-coverage",
+        "The retainer and MapTexture parent expose cached Slate geometry in the same coordinate space. Map scale converts canvas travel to world units."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_visible_hud_corners_stay_on_terrain_during_follow_and_alt_tab",
+        "test_radar_projection.RadarProjectionTest.test_hud_remeasures_on_rotation_and_delayed_zoom_between_ticks",
+        "test_radar_projection.RadarProjectionTest.test_missing_terrain_keeps_the_visible_hud_inside_the_remaining_png",
+        "test_radar_projection.RadarProjectionTest.test_hud_restores_reset_art_and_terrain_slots_at_the_same_scale",
+        "test_radar_projection.RadarProjectionTest.test_native_reset_restores_center_and_frame_without_undoing_pan"
+      ],
+      "in_game": "pending: test Starter on community and retail maps"
+    },
+    {
+      "id": "menu-focus-recovery",
+      "issues": [
+        593
+      ],
+      "summary": "Hide inactive Starter surfaces, recover the menu and camera on return and keep panels out of matches.",
+      "code": [
+        "phoenix_menu_panels.py",
+        "lua/phoenix_retail_menu.lua",
+        "lua/phoenix_retail_showcase.lua",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "starter-panels-over-fullscreen",
+        "Window ownership includes the panel and its dialogs. The worker rechecks placement and focus before showing a surface.",
+        "The retail menu reads the latest menu-focus.txt generation even if it missed the inactive tick."
+      ],
+      "guards": [
+        "test_unreal_starter.UnrealStarter.test_alt_tab_hides_panels_and_restores_the_same_page",
+        "test_desktop_launcher.DesktopTest.test_fullscreen_public_ballot_follows_game_focus",
+        "test_unreal_starter.UnrealStarter.test_panel_worker_rechecks_focus_and_dpi",
+        "test_unreal_starter.UnrealStarter.test_match_rehides_restored_popup_and_background_cannot_take_keys",
+        "test_unreal_starter.UnrealStarter.test_focus_retry_and_fresh_generation_when_lua_sleeps_through_alt_tab",
+        "test_phoenix_menu_graphics.MenuGraphicsTests.test_focus_recovery_ignores_background_and_rebinds_without_a_resize",
+        "test_phoenix_menu_graphics.MenuGraphicsTests.test_panel_page_retry_during_travel_keeps_latest_selection"
+      ],
+      "in_game": "pending: test Starter on Windows and Proton"
     }
   ]
 }

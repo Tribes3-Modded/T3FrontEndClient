@@ -2020,6 +2020,52 @@ class DesktopTest(unittest.TestCase):
         app.name.set('One')
         return app
 
+    def test_fullscreen_public_ballot_follows_game_focus(self):
+        direct_src = Path(__file__).resolve().parent / 'experimental/direct-hosting/src'
+        with patch.object(sys, 'path', [str(direct_src), *sys.path]):
+            from direct_client import PublicCTFPanel
+        from phoenix_menu_panels import PanelWindow
+
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.hwnd, panels.parent, panels.retail_session, panels.user = 7, 42, Mock(), Mock()
+        panels.user.GetAncestor.side_effect = lambda hwnd, _: hwnd
+        panels.user.GetWindowThreadProcessId.side_effect = lambda hwnd, _: 5 if hwnd in (7, 8) else 6
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.desktop = SimpleNamespace(embedded=panels)
+        panel.tk, panel.root, panel.center_ballot = Mock(), Mock(), Mock()
+        panel.ballot = panel.ballot_key = None
+        state = dict(phase='voting', team='blue', round=2, seconds=20, selected=None,
+                     options=[dict(id='map', label='Map', votes=1)])
+
+        def vote(foreground):
+            panels.user.GetForegroundWindow.return_value = foreground
+            panel.refresh_ballot(state, True)
+
+        vote(99)  # first voting update while tabbed out
+        panel.tk.Toplevel.assert_not_called()
+        vote(42)  # game
+        first = panel.ballot
+        first.state.return_value = 'normal'
+        vote(8)  # ballot has keyboard focus on the Starter's Tk thread
+        panel.center_ballot.assert_called_once_with(first)
+        first.destroy.assert_not_called()
+        vote(99)
+        first.destroy.assert_called_once()
+        self.assertIsNone(panel.ballot)
+        state['seconds'] = 12
+        vote(7)  # back at the Starter between rounds
+        self.assertEqual(panel.center_ballot.call_count, 2)
+        panel.ballot_message.set.assert_called_with('12 seconds left')
+        panel.ballot.state.return_value = 'withdrawn'  # player dismissed it
+        vote(99)
+        vote(42)
+        self.assertEqual(panel.center_ballot.call_count, 2)
+        panel.refresh_ballot(state, False)
+        self.assertIsNone(panel.ballot)
+        panels.retail_session = None  # unrelated launch workflows retain their vote behavior
+        vote(99)
+        self.assertEqual(panel.center_ballot.call_count, 3)
+
     def test_fullscreen_play_now_reuses_public_admission_and_team_limits(self):
         sys.path.insert(0, str(Path(__file__).parent/'experimental/direct-hosting/src'))
         self.addCleanup(sys.path.pop, 0)

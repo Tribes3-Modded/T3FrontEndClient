@@ -72,6 +72,121 @@ class MenuGraphicsTests(unittest.TestCase):
             refreshed(6)
         """)
 
+    def test_panel_page_retry_during_travel_keeps_latest_selection(self):
+        LuaRuntime().execute("""
+            local STARTER_PANELS, activePage = "surface", "play"
+            local io, os, menu = {}, {}, {LineupLabels={}}
+            local locked, page, data, renames, styles = true, "play\\n", nil, 0, 0
+            local function style_navigation() styles=styles+1 end
+            function menu.LineupLabels:SetVisibility() end
+            local function report() end
+            local function valid() return false end  -- no controller or widgets during travel
+            local function StaticFindObject() end
+            function io.open(path, mode)
+                assert(path=="surface/panel-page.txt.tmp" and mode=="wb")
+                return {write=function(f, name, newline) data=name..newline; return f end,
+                        close=function() return true end}
+            end
+            function os.remove() if not locked then page=nil end end
+            function os.rename()
+                renames=renames+1
+                if locked then return nil, "sharing violation" end
+                page=data
+                return true
+            end
+        """ + MENU[MENU.index('local pendingPage'):MENU.index('local function load_menu_class')]
+            + MENU[MENU.index('local function tick()'):MENU.index('local function schedule()')]
+            .replace('@@HOME_SCENE@@', 'nil') + """
+            select_page("match")
+            assert(activePage=="match" and page=="play\\n")
+            tick()
+            locked=false; tick(); tick()
+            assert(page=="match\\n" and renames==3 and styles==0)
+            locked=true; select_page("play"); tick()
+            assert(page=="match\\n" and activePage=="play" and styles==1)
+            -- A new click supersedes the unsent page, even if the old file is still open.
+            select_page("armor")
+            locked=false; tick(); tick()
+            assert(page=="armor\\n" and activePage=="armor" and styles==2 and renames==7)
+            -- Toggling the current page returns home exactly once.
+            locked=true; select_page("armor"); locked=false; tick()
+            assert(page=="home\\n" and activePage=="home" and styles==3)
+        """)
+
+    def test_focus_recovery_ignores_background_and_rebinds_without_a_resize(self):
+        showcase = (LUA / 'phoenix_retail_showcase.lua').read_text(encoding='utf-8')
+        # Exercise the actual drag closure. Losing focus while dragging must release the old mouse sample.
+        LuaRuntime().execute("""
+            local STARTER_PANELS, stamp, reads = "surface", nil, 0
+            local io = {}
+            function io.open(path, mode)
+                assert(path=="surface/menu-focus.txt" and mode=="rb")
+                reads=reads+1
+                if stamp then return {read=function() return stamp end, close=function() end} end
+            end
+            local function valid(x) return x ~= nil end
+            local function report() end
+            local viewportWidth, viewportHeight, viewportScale, inputPending
+            local draws, inputs, binds, camera = 0, 0, 0, {}
+            local function redraw() draws=draws+1 end
+            local layout, menu, widgets = {}, {attached=true}, {}
+            local function player(id)
+                return {bShowMouseCursor=true, GetAddress=function() return id end,
+                    IsInputKeyDown=function() return true end,
+                    SetViewTargetWithBlend=function(self, view) self.view=view end}
+            end
+            local pc, width = player(1), 1920
+            local controller, mouseButton, x = pc, {}, 0
+            local held, drag, lastX = false, nil, nil
+            local suit={name='Light',yaw=0,actors={}}
+            local function pick_suit() return suit end
+            function layout:GetMousePositionOnViewport(c) assert(c==pc); return {X=x} end
+            function layout:GetViewportSize() return {X=width,Y=1080} end
+            function layout:GetViewportScale() return 1 end
+            function menu:SetDesiredSizeInViewport() end
+            function menu:SetPositionInViewport() end
+            function menu:SetOwningPlayer(c) self.owner=c end
+            function menu:IsInViewport() return self.attached end
+            function menu:AddToViewport(z) assert(z==100); self.attached=true; binds=binds+1 end
+            function widgets:SetInputMode_GameAndUIEx(c) assert(c==pc); inputs=inputs+1 end
+        """ + showcase[showcase.index('local function rotate_suit'):showcase.index('return update_suits, rotate_suit')]
+            + 'local rotateShowcase = rotate_suit\n'
+            + MENU[MENU.index('local function update_viewport'):MENU.index('local function open_menu')] + """
+            local activePage, checks = 'armor', 0
+            local function ensure_menu_display() checks=checks+1 end
+            local function check_graphics() end
+            local function frame()
+                local before=checks
+        """ + MENU[MENU.index('if update_menu_input(pc) then'):MENU.index('if updateShowcase and os.time()')] + """
+                return checks>before
+            end
+            frame(); x=8; frame()
+            assert(inputs==1 and draws==1 and reads==2 and suit.yaw==-3)
+            stamp="inactive"; pc.bShowMouseCursor=false; x=720
+            assert(not frame() and not held and not viewportWidth)
+            stamp=nil
+            assert(not frame() and not pc.bShowMouseCursor and inputs==1)
+            stamp="active:12"; frame(); frame()
+            assert(inputs==2 and draws==2 and pc.bShowMouseCursor and suit.yaw==-3)
+            -- The game thread missed the entire inactive interval while minimized.
+            x=812; stamp="active:13"; frame(); frame()
+            assert(inputs==3 and draws==3 and suit.yaw==-3)
+            frame(); frame()
+            assert(inputs==3 and draws==3)
+            -- Same world and size, replaced controller and a detached widget.
+            pc=player(2); menu.attached=false; width=1
+            frame()
+            assert(inputs==3 and binds==0 and menu.owner==pc and pc.view==camera and controller==pc)
+            width=1920; frame(); frame()
+            assert(binds==1 and inputs==4 and draws==4)
+            menu.attached=false; frame(); frame()
+            assert(binds==2 and inputs==5 and draws==5)
+            width=0; frame()
+            assert(not held and not viewportWidth)
+            width=1920; x=1050; frame()
+            assert(inputs==6 and suit.yaw==-3)
+        """)
+
     def test_display_preview_times_out_without_starter_and_only_keeps_current_token(self):
         LuaRuntime().execute("""
             local activePage, now = "settings", 1000

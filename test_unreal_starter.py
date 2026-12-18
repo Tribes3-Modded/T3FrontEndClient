@@ -2,6 +2,7 @@ import json
 import os
 import time
 from pathlib import Path
+from queue import SimpleQueue
 from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
@@ -232,6 +233,151 @@ class UnrealStarter(unittest.TestCase):
                 panels.position(desktop, 42, page)
                 self.assertEqual(panels.moves.put.call_args_list, [move] * 3)
 
+    def panel_session(self):
+        panels = PanelWindow.__new__(PanelWindow)
+        panels.request = self.root / 'panel-page.txt'
+        panels.status_file = self.root / 'panel-status.txt'
+        panels.request.write_bytes(b'play\n')
+        panels.hwnd, panels.parent, panels.game_pid = 7, 42, 1234
+        panels.page, panels.placement, panels.retail_session = None, None, Mock()
+        panels.moves, panels.user, panels.stopped = SimpleQueue(), Mock(), Mock()
+        panels.stopped.is_set.return_value = False
+        user = panels.user
+        user.GetForegroundWindow.return_value = 42
+        user.GetAncestor.side_effect = lambda hwnd, _: 42 if hwnd == 12 else hwnd
+        user.GetWindowThreadProcessId.side_effect = lambda hwnd, _: 5 if hwnd in (7, 13) else 6
+        user.IsWindowVisible.return_value = True
+        user.IsIconic.return_value = False
+        user.GetParent.return_value = 42
+        user.GetDpiForWindow.return_value = 96
+        user.GetWindowDpiAwarenessContext.return_value = -4
+
+        def bounds(_, rect):
+            rect._obj.right, rect._obj.bottom = 1920, 1080
+            return True
+
+        user.GetClientRect.side_effect = bounds
+        desktop = Mock(settings_window=None)
+        desktop.fullscreen_status.winfo_reqheight.return_value = 35
+        return panels, desktop
+
+    def test_alt_tab_hides_panels_and_restores_the_same_page(self):
+        from phoenix_menu_panels import atomic_bytes
+
+        panels, desktop = self.panel_session()
+        marker = self.root / 'menu-focus.txt'
+        navigate = Mock()
+        panels.start(desktop, navigate, 42)
+        tick = desktop.schedule_ui.call_args.args[1]
+        show = panels.moves.get_nowait()
+        self.assertIsNotNone(show[1])
+        with patch('phoenix_menu_panels.atomic_bytes', wraps=atomic_bytes) as write:
+            for hwnd in (7, 12, 13, 42):  # panel, owned dialog, Tk dropdown, game
+                panels.user.GetForegroundWindow.return_value = hwnd
+                tick()
+            self.assertTrue(panels.moves.empty())
+            write.assert_not_called()
+            panels.user.GetForegroundWindow.return_value = 99  # unrelated app, game still visible
+            tick()
+            self.assertEqual(panels.moves.get_nowait(), (7, None))
+            self.assertEqual(marker.read_bytes(), b'inactive')
+            panels.user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 7
+            desktop.fullscreen_status.winfo_reqheight.return_value = 90
+            tick()
+            self.assertTrue(panels.moves.empty())
+            self.assertEqual(write.call_count, 1)
+            panels.user.GetForegroundWindow.return_value = 42
+            # Windows may already have restored the popup at the wrong place.
+            panels.user.IsWindowVisible.side_effect = None
+            tick()
+            tick()
+            self.assertEqual(panels.moves.get_nowait(), show)
+            self.assertTrue(panels.moves.empty())
+            self.assertRegex(marker.read_bytes(), rb'^active:\d+$')
+            self.assertEqual(write.call_count, 2)
+        navigate.assert_called_once_with(desktop, 'play')
+        panels.user.SetForegroundWindow.assert_not_called()
+
+    def test_panel_worker_rechecks_focus_and_dpi(self):
+        panels, desktop = self.panel_session()
+        user = panels.user
+
+        def drain():
+            panels.moves.put(None)
+            panels.move_surface()
+
+        panels.position(desktop, 42, 'play')
+        user.GetForegroundWindow.return_value = 99
+        drain()  # Alt+Tab between measuring and posting the move.
+        user.SetWindowPos.assert_not_called()
+        user.ShowWindowAsync.assert_called_once_with(7, 0)
+        user.GetForegroundWindow.return_value = 42
+        panels.hide_surface()
+        panels.position(desktop, 42, 'play')
+        user.GetDpiForWindow.return_value = 144
+        panels.position(desktop, 42, 'play')
+        drain()  # Only the latest move should survive, even at identical dimensions.
+        user.SetThreadDpiAwarenessContext.assert_called_once_with(-4)
+        user.SetWindowPos.assert_called_once()
+        self.assertTrue(user.SetWindowPos.call_args.args[-1] & 0x0010)  # SWP_NOACTIVATE
+        user.ShowWindowAsync.assert_called_once()
+        user.GetDpiForWindow.return_value = 96
+        panels.position(desktop, 42, 'play')
+        self.assertFalse(panels.moves.empty())
+        panels.request.write_bytes(b'match\n')
+        drain()
+        user.SetWindowPos.assert_called_once()
+        self.assertEqual(user.ShowWindowAsync.call_count, 2)
+        user.SetForegroundWindow.assert_not_called()
+
+    def test_match_rehides_restored_popup_and_background_cannot_take_keys(self):
+        panels, desktop = self.panel_session()
+        user, navigate = panels.user, Mock()
+        panels.keeps_focus = True
+        user.GetWindowLongW.return_value = 0
+        panels.request.write_bytes(b'match\n')
+        panels.start(desktop, navigate, 42)
+        tick = desktop.schedule_ui.call_args.args[1]
+        self.assertEqual(panels.moves.get_nowait(), (7, None))
+        user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 7
+        tick()
+        self.assertTrue(panels.moves.empty())
+        user.IsWindowVisible.side_effect = None
+        tick()  # owner restored a visible panel while still playing
+        self.assertEqual(panels.moves.get_nowait(), (7, None))
+        panels.request.write_bytes(b'')  # transient gap while swapping pages
+        tick()
+        self.assertEqual(panels.moves.get_nowait(), (7, None))
+        self.assertEqual((self.root / 'menu-focus.txt').read_bytes(), b'inactive')
+        field = Mock(winfo_class=lambda: 'Entry', cget=lambda _: 'normal')
+        panels.clicked(SimpleNamespace(widget=field))
+        user.GetForegroundWindow.return_value = 99
+        panels.request.write_bytes(b'code\n')
+        tick()
+        panels.clicked(SimpleNamespace(widget=field))
+        navigate.assert_not_called()
+        desktop.code_entry.focus_set.assert_not_called()
+        field.focus_force.assert_not_called()
+        user.SetForegroundWindow.assert_not_called()
+        panels.retail_session = None
+        with patch('phoenix_menu_panels.atomic_bytes') as write:
+            panels.publish_focus(True)
+            write.assert_not_called()
+
+    def test_focus_retry_and_fresh_generation_when_lua_sleeps_through_alt_tab(self):
+        panels, _ = self.panel_session()
+        marker = self.root / 'menu-focus.txt'
+        with patch('phoenix_menu_panels.atomic_bytes', side_effect=PermissionError):
+            panels.publish_focus(False)
+        panels.publish_focus(False)
+        self.assertEqual(marker.read_bytes(), b'inactive')
+        with patch('phoenix_menu_panels.time.monotonic_ns', side_effect=(123, 456)):
+            panels.publish_focus(True)
+            self.assertEqual(marker.read_bytes(), b'active:123')
+            panels.publish_focus(False)
+            panels.publish_focus(True)
+            self.assertEqual(marker.read_bytes(), b'active:456')
+
     def test_replaced_game_window_reattaches_the_same_menu(self):
         panels = PanelWindow.__new__(PanelWindow)
         panels.request = self.root / 'panel-page.txt'
@@ -241,6 +387,8 @@ class UnrealStarter(unittest.TestCase):
         panels.user, panels.stopped, panels.position = Mock(), Mock(), Mock()
         panels.stopped.is_set.return_value = False
         panels.user.IsIconic.return_value = False
+        panels.moves = Mock()
+        panels.user.GetForegroundWindow.return_value = 52
         panels.user.IsWindowVisible.side_effect = lambda hwnd: hwnd != 42
         panels.user.GetParent.side_effect = lambda hwnd: 52 if panels.user.SetWindowLongPtrW.called else 42
         panels.menu_window = Mock(side_effect=[None, 52])
@@ -269,6 +417,7 @@ class UnrealStarter(unittest.TestCase):
         panels.stopped.is_set.return_value = False
         panels.user.IsIconic.return_value = False
         panels.user.GetParent.return_value = 42
+        panels.user.GetForegroundWindow.return_value = 42
         panels.page = None
         desktop, navigate = Mock(), Mock()
         panels.request.write_bytes(b'home\n')
@@ -442,6 +591,8 @@ class UnrealStarter(unittest.TestCase):
 
         panels = PanelWindow.__new__(PanelWindow)
         panels.user, panels.hwnd, panels.parent, panels.keeps_focus = Mock(), 7, 42, True
+        panels.page = 'code'
+        panels.user.GetForegroundWindow.return_value = 7
         style = {'value': 0x80 | WS_EX_NOACTIVATE}
         panels.user.GetWindowLongW.side_effect = lambda *_: style['value']
         panels.user.SetWindowLongW.side_effect = lambda _hwnd, _index, value: style.update(value=value)

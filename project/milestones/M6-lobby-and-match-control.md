@@ -65,6 +65,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #571 Restore menu controls after switching from fullscreen to borderless
 - [x] #572 Fullscreen display setting makes main menu buttons ignore clicks
 - [ ] #576 Keep the watched player through respawn and stabilize spectator cycling and chase
+- [ ] #593 Restore the fullscreen menu and game window cleanly after Alt+Tab
 
 ## Progress log
 
@@ -235,3 +236,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-18: dev/t24085 #576 follows a spectator's selected player through respawn and cycles the team roster in a stable order. Chase moves back five feet to 732.4 cm and smooths frame timing and wall-angle changes. Camera swaps verify ownership and retry cleanup after partial component reads. All 53 focused checks passed after reproducing skips and unsafe transitions in Lua. Native motion, switching and the intermittent crash still need a multiplayer check.
 - 2026-12-18: Refs #588, paired with T3BackEndServer#809. Local test worktree at e93a3c3 adds the private Skin Studio, signed catalog sync and opt-in match designs. Official items may require a grant to equip. Verified the Windows editor, a local catalog with a temporary signing key, and Light Spinfusor changes with ammo preserved in offline Dangerous Crossing. The full suite had four environment errors, all passing on retry. Remote rendering, Linux and publication remain pending.
 - 2026-12-18: Refs #588. Reproduced Moo Cow shifting away from the hands on Dangerous Crossing. Keep first-person projection off the third-person weapon. Add the separately verified world materials to the Starter download, use the same saved finish across views, and keep local selection independent of sharing. Verified the private 34-package Windows cook, offline Moo Cow and Afterburn grip alignment, first/third-person switches and the simulated 451-file catalog. All 109 focused tests passed. Two-player rendering, Linux, signed publication and rollout remain pending.
+- 2026-12-18: Refs #593. Hide background panels across Alt+Tab, invalidate stale placement, and restore menu input and armor camera ownership on return. Local window and Lua simulations passed. Native Windows, Proton and match return checks remain pending.
