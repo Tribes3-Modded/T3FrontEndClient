@@ -491,6 +491,27 @@
         "test_phoenix_menu_graphics.MenuGraphicsTests.test_panel_page_retry_during_travel_keeps_latest_selection"
       ],
       "in_game": "pending: test Starter on Windows and Proton"
+    },
+    {
+      "id": "panel-dpi-alignment",
+      "issues": [
+        597
+      ],
+      "summary": "Keep the Starter popup aligned with the Unreal client area after scaling, moving or restoring the game.",
+      "code": [
+        "phoenix_menu_panels.py"
+      ],
+      "depends_on": [
+        "menu-focus-recovery",
+        "The worker uses the DPI context of the thread measuring client coordinates, including the monitor origin.",
+        "GetWindowRect measures the actual borderless popup in that same coordinate space."
+      ],
+      "guards": [
+        "test_unreal_starter.UnrealStarter.test_panel_worker_uses_measured_coordinates_on_scaled_displays",
+        "test_unreal_starter.UnrealStarter.test_panel_repairs_external_drift_with_unchanged_game_bounds",
+        "test_unreal_starter.UnrealStarter.test_panel_worker_rechecks_focus_and_dpi"
+      ],
+      "in_game": "pending: next Dev Starter on a scaled laptop display, windowed and fullscreen, after Alt+Tab and resize"
     }
   ]
 }
