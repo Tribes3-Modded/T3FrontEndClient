@@ -6,6 +6,80 @@ from lupa.lua54 import LuaRuntime
 
 
 class FlagReleaseHandoffTests(unittest.TestCase):
+    def test_match_tick_installs_release_hooks_and_updates_radar_across_travel(self):
+        client = Path(__file__).with_name('lua').joinpath('client.lua').read_text(encoding='utf-8')
+        start = client.index('local flagReleaseFactory=(function()')
+        factory = client[start:client.index('\nend)()\n', start) + len('\nend)()\n')]
+        start = client.index('local flagReleaseService,flagReleaseWorld')
+        installer = client[start:client.index('\nend\n', start) + len('\nend\n')]
+        tick = client[client.index('local function client_tick('):client.index('\nlocal schedule\n')]
+        tick = re.sub(r'@@[A-Z0-9_]+@@', '"fixture"', tick)
+        # Exercise the packaged factory from the player tick, including a change of
+        # world and controller. The other HUD, sound and map services are stubs.
+        LuaRuntime().execute("""
+            local function noop() end
+            local function valid(o) return o ~= nil end
+            local function same_object(a,b) return a == b end
+            local function report(value) assert(not value:find('HANDOFF_UNAVAILABLE'),value) end
+            local signature, scope, StaticFindObject = noop, noop, function() return {} end
+            local joined, externalTravel, SPECTATOR_ROLE = true, true, 'player'
+            local configure_geometry, configure_community_lighting, configure_stock_clouds = noop, noop, noop
+            local configure_weather, configure_base_lighting, configure_water = noop, noop, noop
+            local configure_draft_interior_lighting, configure_force_field_colors = noop, noop
+            local apply_saved_sound_settings, update_match_music, configure_shield_wall_preview = noop, noop, noop
+            local configurePerimeter, thirdPersonSki, configure_enemy_ping = noop, noop, noop
+            local inheritanceSetting, bind_post_match_escape, configure_shock_lance = noop, noop, noop
+            local world, pc
+            local gs = {GetWorld=function() return world end, HasAuthority=function() return false end,
+                        GetFullName=function() return 'match' end, GetServerWorldTimeSeconds=function() return 12 end}
+            local function travel()
+                world = {GetAddress=function(self) return self end}
+                pc = {GetWorld=gs.GetWorld, HasAuthority=gs.HasAuthority, IsLocalPlayerController=function() return true end,
+                      Pawn={bInitialized=true}, PlayerState={r_TeamId=1}}
+            end
+            local function state() return gs end
+            local function FindAllOf(name) assert(name=='ValPlayerController'); return {pc} end
+            local scoreBars, markers, radarUpdates = {}, {}, 0
+            local function reconcile_score_bar(name,fn)
+                if name=='flags' or name=='minimap_flags' then fn() end
+            end
+            local ctfFlagHud = {
+                prepare=function() return {}, markers end,
+                minimap=function(controller,level,seen,now,complete)
+                    assert(controller==pc and level==world and seen==markers and now==12 and complete)
+                    radarUpdates=radarUpdates+1
+                end,
+            }
+            local hooks, installs = {}, 0
+            local function RegisterHook(path,before,after)
+                assert(not hooks[path] and before and after, 'duplicate or incomplete hook')
+                hooks[path]={before,after}
+                return before,after
+            end
+            local function UnregisterHook(path,before,after)
+                assert(hooks[path][1]==before and hooks[path][2]==after)
+                hooks[path]=nil
+            end
+        """ + factory + """
+            local install = flagReleaseFactory
+            flagReleaseFactory = function(env)
+                assert(env.controller==pc and env.world==world and not next(hooks))
+                installs=installs+1
+                return install(env)
+            end
+        """ + installer + tick + """
+            for match=1,2 do
+                travel()
+                for update=1,2 do
+                    client_tick({})
+                    assert(installs==match, 'expected one handoff per world')
+                    assert(hooks['/Script/Engine.Actor:OnRep_AttachmentReplication'])
+                    assert(hooks['/Script/Engine.Actor:OnRep_ReplicatedMovement'])
+                    assert(radarUpdates==(match-1)*2+update, 'lost flag radar update')
+                end
+            end
+        """)
+
     def test_release_seeds_only_the_detached_network_flag(self):
         root = Path(__file__).resolve().parent
         module = (root / 'runtime-fixes/flag_release_handoff.lua').read_text()

@@ -155,22 +155,77 @@
       "in_game": "pending: Drydock shows one stand per team (#511)"
     },
     {
+      "id": "flag-release-handoff",
+      "issues": [
+        533,
+        536,
+        563,
+        584
+      ],
+      "summary": "On release, seed the detached network flag once and ease only the thrower's non-colliding mesh over 120 ms.",
+      "code": [
+        "runtime-fixes/flag_release_handoff.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The match tick installs attachment and movement hooks once per world with the local controller.",
+        "The previous owner clears within the 200 ms handoff window. The host supplies the flight path, including carrier momentum on death (T3BackEndServer#796).",
+        "The embedded client factory matches the source module and leaves collision at the authoritative position."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseHandoffTests.test_match_tick_installs_release_hooks_and_updates_radar_across_travel",
+        "test_flag_release_handoff.FlagReleaseHandoffTests.test_release_seeds_only_the_detached_network_flag"
+      ],
+      "in_game": "pending: compare throws and moving carrier deaths for the carrier and an observer on the same test build"
+    },
+    {
+      "id": "minimap-flag-handoff",
+      "issues": [
+        34,
+        250,
+        524,
+        584
+      ],
+      "summary": "Radar follows both flags through carry, release and return even if the replicated owner clears late.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The match tick forwards the current flag markers to the minimap.",
+        "The HUD tracks the previous attachment and checks carrier death and detachment before accepting a stale holder."
+      ],
+      "guards": [
+        "test_flag_release_handoff.FlagReleaseHandoffTests.test_match_tick_installs_release_hooks_and_updates_radar_across_travel",
+        "test_minimap_flags.MinimapFlagsTest.test_both_flags_show_in_every_state_at_once",
+        "test_minimap_flags.MinimapFlagsTest.test_own_carried_flag_follows_your_arrow_with_the_switch_on",
+        "test_minimap_flags.MinimapFlagsTest.test_death_and_detachment_override_a_stale_owner_on_the_minimap",
+        "test_minimap_flags.MinimapFlagsTest.test_minimap_keeps_only_the_previously_witnessed_flag_during_actor_replacement"
+      ],
+      "in_game": "pending: follow both flags on radar through pickup, toss, death and return"
+    },
+    {
       "id": "dropped-flag-icon-refresh",
       "issues": [
-        416
+        416,
+        516,
+        534
       ],
       "summary": "A dropped or released flag gets its moving-flag icon back without the native OnFlagHeldChanged call.",
       "code": [
         "lua/client.lua"
       ],
       "depends_on": [
-        "The corrected holder state the minimap uses (replicated holder plus attach parent).",
-        "The retail moving-flag widget's held-state switcher."
+        "minimap-flag-handoff",
+        "The retail moving-flag widget's held-state switcher and display state.",
+        "A hidden on-screen loose icon wakes only when clear of the camera's near hide zone."
       ],
       "guards": [
         "test_flag_marker_projection.RetailFlagOverlayTest.test_drop_without_the_native_callback_refreshes_the_moving_flag_icon",
         "test_flag_marker_projection.RetailFlagOverlayTest.test_dead_carrier_drop_refreshes_the_moving_flag_icon",
-        "test_flag_marker_projection.RetailFlagOverlayTest.test_collapsed_drop_with_matching_cached_state_gets_one_clean_release"
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_collapsed_drop_with_matching_cached_state_gets_one_clean_release",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_loose_flag_far_on_screen_and_hidden_is_shown_again",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_loose_flag_near_the_camera_stays_hidden",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_carried_and_home_flags_are_not_woken_by_distance"
       ],
       "in_game": "pending"
     },
