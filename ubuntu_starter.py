@@ -808,6 +808,8 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
     if getattr(lobby, 'pug_supported', False):
         app.pug_panel = direct_client.RankedPugPanel(tk, app, lobby)
     armor_panel = getattr(direct_client, 'ArmorPanel', None)
+    # FIX(armor-tab-always-visible) #156: the Armor tab is shown whatever the selected server supports.
+    # Depends on: lobby.armor_supported gating only saving (direct_client.ArmorPanel); coordinator previews.
     if armor_panel is not None:
         viewport = armor_viewport(tk, direct_client.ArmorViewport)
 

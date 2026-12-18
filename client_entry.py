@@ -644,6 +644,10 @@ local function apply_weather(id,path)
  -- level (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes). Decide it from the data,
  -- never from the id: the author-key ids (DMW_Katabatic_T2, Dec 9) failed the old DraftT2NNN check and lost their
  -- emergency lighting and turret counts (#577). A bare editor_layout wrapper is unwrapped the same way.
+ -- FIX(t2-lighting-from-map-data) #577, #137: a Map Tool export is found from its editor_layout naming this
+ -- map's id, package and world, so T2 emergency lighting and turret counts survive any map rename.
+ -- Depends on: no client code keyed on map ids or names (test_map_id_gates.py); the Map Tool writing
+ -- editor_layout with map_id, package and world; lua/client.lua configure_draft_interior_lighting.
  local draft,export
  if own_editor then
   if adapter.format==1 and adapter.map_id==id then
