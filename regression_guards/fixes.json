@@ -2,6 +2,30 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "confirmed-team-switch",
+      "issues": [
+        566
+      ],
+      "summary": "Show a brief confirmed team change without requiring map markers or displacing a safety warning.",
+      "code": [
+        "runtime-fixes/mission_boundary_warning.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The host sends the T3TeamSwitch messages in testdata/team_switch.json only after native confirmation.",
+        "The local HUD owns a separate text label and a single ClientMessage hook."
+      ],
+      "guards": [
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_confirmed_moves_without_boundary_markers_or_a_living_pawn",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_disabled_warnings_still_allow_switches_and_skip_invalid_messages",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_travel_and_controller_replacement_retire_stale_notices",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_only_the_current_players_hud_can_display_a_notice",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_safety_warning_remains_visible_and_owns_its_timer",
+        "test_mission_boundary_warning.BoundaryWarningPackagingTest.test_signed_client_embeds_the_offline_warning_module"
+      ],
+      "in_game": "pending: verify the notice in a Dev match without boundary markers and again during a boundary warning."
+    },
+    {
       "id": "map-id-gates",
       "issues": [602, 579],
       "summary": "Detect Starter behavior tied to renamed map IDs, author prefixes or lists of map IDs.",

@@ -69,6 +69,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #595 Keep the first-person weapon out of third-person and death cameras with custom skins
 - [ ] #597 Keep the fullscreen Play panel inside the game on a scaled laptop display
 - [ ] #599 Set Light, Medium and Heavy speed caps in Lobby mutators
+- [x] #566 Display confirmed team changes on the in-game HUD (host + client)
 - [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
 
 ## Progress log
@@ -245,3 +246,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-18: Refs #597 on dev/t24085. Use the measuring thread's DPI context for the owned panel and correct drift even when the requested game rectangle is unchanged. Reproduced the offset and verified the fix with simulated scaling and focus transitions. Laptop and in-game checks remain pending.
 - 2026-12-18: Refs #599 on dev/t24085 with T3BackEndServer#824. Lobby leaders can set independent Light, Medium and Heavy speed caps in km/h and save them in presets. Focused UI, permission and transport checks passed. Native prediction and in-game speed verification remain pending.
 - 2026-12-19: Refs #604 and Tribes3-Modded/T3BackEndServer#791 on dev/t24085. Show waiting display names in the shared Ranked PUG panel. Verified 37 local host responses in Tk including voting and count-only fallback. No live rollout.
+- 2026-12-19: Refs #566 and Tribes3-Modded/T3BackEndServer#19. Show short team changes on the local HUD, including maps without boundary markers. Lua tests cover travel, respawn and safety warnings. Native match pending.

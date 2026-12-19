@@ -3428,9 +3428,9 @@ end)()
 
 local missionBoundaryWarnings=true
 -- Embedded in the signed client script so an update needs no new package path.
-local warn_mission_boundary=(function()
+local refresh_match_notices=(function()
 -- BEGIN SHARED mission_boundary_warning.lua
--- Local presentation for an authored boundary. No match state is changed.
+-- Local HUD notices share one ClientMessage hook. No match state is changed.
 return function(env)
  local valid,scope,report=assert(env.valid),assert(env.scope),assert(env.report)
  local now=env.now or os.time
@@ -3583,13 +3583,15 @@ return function(env)
   if row and row.label and valid(row.label)then row.label:RemoveFromParent()end
   if row then row.label,row.text=nil,nil end
  end
- local function canvas(world)
+ local function canvas(world,owner)
   local cls=StaticFindObject('/Script/UMG.CanvasPanel')
   if not valid(cls)then return end
   for _,overlay in ipairs(FindAllOf('UI_Game_Overlays_C') or {})do
    if valid(overlay) and overlay:GetFullName():find('/Engine/Transient.',1,true)
-      and same(overlay:GetWorld(),world) and valid(overlay.Flags)then
-    local parent=overlay.Flags:GetParent()
+      and same(overlay:GetWorld(),world) and (not owner or same(overlay:GetOwningPlayer(),owner))then
+    local child=overlay.Flags
+    if owner and not valid(child) then child=overlay.Players end
+    local parent=valid(child) and child:GetParent() or nil
     for _=1,12 do
      if not valid(parent)then break end
      if parent:IsA(cls)then return parent,overlay end
@@ -3599,7 +3601,7 @@ return function(env)
   end
  end
  local function show(row,text)
-  local panel,overlay=canvas(row.world)
+  local panel,overlay=canvas(row.world,row.owner)
   if not panel then detach(row);return end
   if valid(row.label) and same(row.label:GetParent(),panel)then
    if row.text~=text then row.label:SetText(FText(text));row.text=text end
@@ -3618,20 +3620,49 @@ return function(env)
   label:SetVisibility(4) -- SelfHitTestInvisible
   local slot=panel:AddChildToCanvas(label)
   assert(valid(slot),'boundary_warning_canvas_slot_required')
-  -- Keep the boundary text below the native match-start announcement.
-  local anchor={X=0.5,Y=0.36}
+  -- Keep safety warnings below the match-start announcement. Team news has its own lower label.
+  local anchor={X=0.5,Y=row.owner and 0.70 or 0.36}
   slot:SetAnchors({Minimum=anchor,Maximum=anchor})
   slot:SetAlignment({X=0.5,Y=0.5})
   slot:SetAutoSize(true)
   slot:SetPosition({X=0,Y=0})
   slot:SetZOrder(50)
  end
+ -- FIX(confirmed-team-switch) #566
+ -- Depends on: the host's confirmed T3TeamSwitch sequence per world and the local HUD canvas.
+ -- The recipient may be respawning, or watching a teammate switch. Never infer a move from a pawn.
+ local schedule
+ local function team_switch(row,message)
+  local text=message and message:get()
+  if not text then return end
+  if type(text)~='string' then text=text:ToString() end
+  if type(text)~='string' or #text>108 then return end
+  local seq,side,name=text:match('^([1-9][0-9]*)|([AB])|(.+)$')
+  if not seq or #seq>9 or #name>96 or name:find('[%z\1-\31\127<>|]') or name:find('^ ')
+     or name:find(' $') or not utf8.len(name) then return end
+  local number=tonumber(seq)
+  if number<=row.sequence then return end
+  row.sequence=number
+  local team=row.team or {world=row.world,owner=row.pc}
+  team.line,team.expires=name..' switched to Team '..side,now()+4
+  row.team=team
+  schedule(row)
+ end
+ local function clear_team(row)
+  if row and row.team then
+   pcall(detach,row.team)
+   row.team=nil
+  end
+ end
  local function tick(row)
   local pc,ps,zone=row.pc,row.ps,row.zone
   if not valid(pc) or not valid(ps) or not pc:IsLocalPlayerController() or not same(pc.PlayerState,ps)
      or not same(pc:GetWorld(),row.world)then
-   detach(row);return false
+   clear_team(row);detach(row);return false
   end
+  if row.team and (now()>=row.team.expires or not same(ps:GetWorld(),row.world)
+      or not pcall(show,row.team,row.team.line)) then clear_team(row) end
+  if not zone and not row.flag_notices then return row.team~=nil end
   local pawn=pc.Pawn
   if not valid(pawn) or not same(pawn:GetWorld(),row.world) or ps.r_bDead==true then
    row.pawn,row.warning_actor,row.last,row.hold,row.notice,row.grace=nil,nil,nil,nil,nil,nil
@@ -3683,15 +3714,16 @@ return function(env)
   if warning then show(row,warning) else detach(row)end
   return true
  end
- local function hook_notices(world,zone)
-  local found=false
+ local function has_flag_limits(world)
   for _,marker in ipairs(FindAllOf('TargetPoint') or {})do
    if valid(marker) and same(marker:GetWorld(),world)
       and (marker:ActorHasTag(FName('T3MissionFlagMin')) or marker:ActorHasTag(FName('T3MissionFlagPolygon')))then
-    found=true;break
+    return true
    end
   end
-  if not found and not zone then return false end
+  return false
+ end
+ local function hook_notices()
   if not hook_attempted then
    hook_attempted=true
    local installed,why=pcall(function()
@@ -3706,6 +3738,10 @@ return function(env)
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
+      if tag=='t3teamswitch' then
+       if same(row.ps:GetWorld(),row.world) then team_switch(row,message) end
+       return
+      end
       if tag=='t3boundaryplayer' then
        if not row.zone then return end
        local text=message:get()
@@ -3742,32 +3778,38 @@ return function(env)
    end)
    if not installed then report('MISSION_FLAG_LIMIT_HUD_UNAVAILABLE|'..tostring(why):sub(1,260)) end
   end
-  return found
  end
- local function schedule(row)
+ schedule=function(row)
+  if row.scheduled then return end
   local handle=ExecuteInGameThreadWithDelay(100,function()
    if state~=row then return end
+   row.scheduled=false
    local ok,why=pcall(function()
     scope()
     if tick(row)then schedule(row)end
    end)
-   if not ok then detach(row);report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(why):sub(1,300))end
+   if not ok then clear_team(row);detach(row);report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(why):sub(1,300))end
   end)
   assert(type(handle)=='number','boundary_warning_timer_required')
+  row.scheduled=true
  end
  return function(pc,ps)
   if not valid(pc) or not valid(ps) or not pc:IsLocalPlayerController() or not same(pc.PlayerState,ps)then return end
   local world=pc:GetWorld()
   if not valid(world)then return end
   if state and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
+  local sequence=state and same(state.world,world) and state.sequence or 0
+  clear_team(state)
   detach(state)
-  state={pc=pc,ps=ps,world=world}
+  state={pc=pc,ps=ps,world=world,sequence=sequence}
   local ok,why=pcall(function()
    scope()
+   hook_notices()
+   if env.boundary_warnings==false then return end
    local read,zone=pcall(read_zone,world)
    if read then state.zone=zone
    else report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(zone):sub(1,300))end
-   state.flag_notices=hook_notices(world,state.zone)
+   state.flag_notices=has_flag_limits(world)
    if state.zone or state.flag_notices then schedule(state)end
    if state.zone then report('MISSION_BOUNDARY_WARNING_READY')end
   end)
@@ -3775,7 +3817,7 @@ return function(env)
  end
 end
 -- END SHARED mission_boundary_warning.lua
-end)()({valid=valid,scope=scope,report=report})
+end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings})
 local function community_radar_group(descriptor)
  local package=descriptor and descriptor.package
  return type(package)=='string' and package:match('^/Game/Maps/Community/([^/]+)/') or nil
@@ -6649,7 +6691,9 @@ local function client_tick(sys)
         if starterChampionSkinChoices then championWeaponSkin.watch(pc,starterChampionSkinChoices) end
         if starterWeaponSkinChoice then starterWeaponSkin.watch(pc,starterWeaponSkinChoice) end
     end
-    if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end
+    reconcile_score_bar('notices',function()
+        if same_object(world,gs:GetWorld()) then refresh_match_notices(pc,ps) end
+    end)
     if nativeSpectatorPresentation~=false and (nativeSpectatorPresentation or ps.r_bDead==true) then
         local ok,why=pcall(function()
             if not nativeSpectatorPresentation then
