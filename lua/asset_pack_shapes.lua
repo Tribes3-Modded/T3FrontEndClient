@@ -163,6 +163,9 @@ local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereCo
                capsule='/Script/Engine.CapsuleComponent'}
 local CHANNELS=32
 
+-- FIX(asset-pack-generator-collision) #857: native arrays are read through their remote params.
+-- Depends on: UE4SS returning a UFunction's array (K2_GetComponentsByClass) as a 1-based Lua table of remote
+-- params read with :get(); the first Blueshift match stopped at setup without this (Dec 19).
 -- An element of a native array: the remote param's object, or the value itself when it is no remote param.
 local function native_element(element)
  if type(element)=='userdata' or type(element)=='table' then
