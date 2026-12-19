@@ -491,15 +491,22 @@ return log,generators
         self.assertEqual(len(generators[1].added), 8)
         self.assertTrue(generators[1].retail.visible)
 
-    def test_the_shapes_block_like_the_retail_mesh_on_the_real_generator(self):
+    def test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator(self):
         # The second Blueshift match (Dec 19) copied the retail weapon hit box, which ignores the Pawn.
         log, generators = self.run_lua(self.rows(), self.LAYOUT, generators='{real_generator(1,1000,2000,250)}')
         lines = list(log.values())
         self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 8)
-        for shape in generator.added.values():
-            self.assertEqual((shape.object, shape.enabled, shape.responses[2]), (0, 3, 2))
+        self.assertEqual(len(generator.added), 16)
+        movement = [shape for shape in generator.added.values() if shape.object == 0]
+        weapon = [shape for shape in generator.added.values() if shape.object == 16]
+        self.assertEqual((len(movement), len(weapon)), (8, 8))
+        for shape in movement:
+            self.assertEqual((shape.enabled, shape.responses[2], shape.responses[1], shape.responses[23]), (3, 2, 2, 2))
+        # The third Blueshift match: hitscan hits need the retail weapon hit box's settings on each TA shape.
+        for shape in weapon:
+            self.assertEqual((shape.enabled, shape.responses[2]), (1, 0))
+            self.assertEqual(''.join(str(shape.responses[c]) for c in range(32)), '00002000022222120002201200222222')
         parts = {part.kind: part for part in generator.parts.values()}
         self.assertEqual((parts['ActorMesh'].enabled, parts['BoxCollision'].enabled), (0, 0))
         volume = parts['GenerDefenderVolume']
