@@ -2,6 +2,20 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "map-id-gates",
+      "issues": [602, 579],
+      "summary": "Detect Starter behavior tied to renamed map IDs, author prefixes or lists of map IDs.",
+      "code": ["test_map_id_gates.py"],
+      "depends_on": ["Tracked Starter sources and the Map Tool draft and author key formats."],
+      "guards": [
+        "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names",
+        "test_map_id_gates.MapIdGateTest.test_the_patterns_that_caused_577_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_author_keys_and_literal_membership_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_author_key_data_is_allowed"
+      ],
+      "in_game": "Source check only. Lighting and turret checks remain separate."
+    },
+    {
       "id": "t2-lighting-from-map-data",
       "issues": [
         577,

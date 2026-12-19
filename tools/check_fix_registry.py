@@ -35,7 +35,7 @@ ID = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
 # The client's Lua and Python, the Starter's .pyw entry points and its shell and PowerShell scripts.
 SCANNED_SUFFIXES = {'.lua', '.py', '.pyw', '.ps1', '.sh', '.js', '.ts'}
 # This checker and its test spell the marker out on purpose.
-SKIP_FILES = {'tools/check_fix_registry.py', 'test_fix_registry.py', 'test_map_id_gates.py'}
+SKIP_FILES = {'tools/check_fix_registry.py', 'test_fix_registry.py'}
 
 
 def load(root=ROOT):

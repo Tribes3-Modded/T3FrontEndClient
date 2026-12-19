@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-18
+- Updated: 2026-12-19
 - Target: not set
 - Repos: client, backend
 
@@ -40,3 +40,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-18: Damaged-settings test (#582) pinned to stable v2026.12.11.017 instead of moving origin/production; full local suite now passes (1247 tests). Branch dev/aoakeley.
 - 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800. On dev/t24085, check four direct Lua mirrors and five embedded modules, including flag release and spectator scripts. Check host copies with --peer. Source checks only.
 - 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Require a complete map_runtime inventory in current source. Optimized checker rejects missing or null pins and altered Lua. No installed runtime changes.
+- 2026-12-19: Refs #602 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Guard named map comparisons, author prefixes, TV and literal membership. Verified Starter source and catalog controls. No gameplay changes.
