@@ -45,7 +45,7 @@
     },
     {
       "id": "map-id-gates",
-      "issues": [602, 579],
+      "issues": [602, 579, 611],
       "summary": "Detect Starter behavior tied to renamed map IDs, author prefixes or lists of map IDs.",
       "code": ["test_map_id_gates.py"],
       "depends_on": ["Tracked Starter sources and the Map Tool draft and author key formats."],
@@ -53,6 +53,8 @@
         "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names",
         "test_map_id_gates.MapIdGateTest.test_the_patterns_that_caused_577_are_caught",
         "test_map_id_gates.MapIdGateTest.test_author_keys_and_literal_membership_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_split_and_normalized_predicates_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_catalog_data_and_unrelated_prefixes_are_allowed",
         "test_map_id_gates.MapIdGateTest.test_author_key_data_is_allowed"
       ],
       "in_game": "Source check only. Lighting and turret checks remain separate."

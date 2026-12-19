@@ -12,7 +12,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SCANNED_SUFFIXES = {'.lua', '.py', '.pyw', '.ps1', '.sh'}
-COMMENT = re.compile(r'^\s*(?:--|#|//)')
+# Skip quoted text when finding a comment. Lua uses #players for the length of a list.
+QUOTE_OR_COMMENT = re.compile(
+    r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?P<comment>^\s*(?:--|#|//)|\s--|\s#\s)''')
+
+
+def without_notes(line):
+    if '#' not in line and '--' not in line and '//' not in line:
+        return line
+    for match in QUOTE_OR_COMMENT.finditer(line):
+        if match['comment']:
+            return line[:match.start()]
+    return line
+
 
 # FIX(map-id-gates) #602
 # Depends on: tracked Starter scripts, embedded Lua and unittest discovery.
@@ -22,38 +34,37 @@ AUTHOR_ID = r'''[A-Z]{1,3}_(?:['"]\s*(?:\.\.|\+)\s*['"])?[A-Za-z0-9_]+_T[12VA]''
 MAP_ID = rf'''['"](?:DraftT[12VA]\d+|{AUTHOR_ID})['"]'''
 COMPARE = re.compile(rf'''(?:==|~=|!=)\s*{MAP_ID}|{MAP_ID}\s*(?:==|~=|!=)''', re.I)
 IDENTITY = (
-    r'''(?:\b(?:map(?:_?id|_?name)?|(?<!\.)id|(?:descriptor|map)\.(?:id|name))\b'''
-    r'''|(?:\[|\.get\()\s*['"]map_?(?:id|name)['"]\s*[\])])''')
+    r'''(?:\b(?:map(?:_?id|_?name)?|(?<!\.)id|(?:descriptor|definition|map)\.(?:id|name))\b'''
+    r'''|\[\s*['"]map_?(?:id|name)['"]\s*\]'''
+    r'''|\.get\(\s*['"]map_?(?:id|name)['"](?:\s*,\s*(?:None|''|""))?\s*\))'''
+    r'''(?:\s*[.:](?:casefold|lower|upper|strip)\(\s*\))*''')
+# A prefix or suffix may follow other string literals in a tuple.
+TUPLE_HEAD = r'''(?:\(\s*(?:['"][^'"\n]*['"]\s*,\s*)*)?'''
 AUTHOR_PREFIX = re.compile(
-    rf'''(?:{IDENTITY}\s*[.:](?:startswith|find|match)\s*\(\s*\(?\s*'''
-    rf'''|string\.(?:find|match)\s*\(\s*{IDENTITY}\s*,\s*)['"]\^?[A-Z]{{1,3}}_''', re.I)
+    rf'''(?:{IDENTITY}\s*[.:](?:startswith|find|match)\s*\(\s*'''
+    rf'''|string\.(?:find|match)\s*\(\s*{IDENTITY}\s*,\s*)'''
+    rf'''{TUPLE_HEAD}['"]\^?(?:[A-Z]{{1,3}}_|DraftT[12VA])''', re.I)
 MEMBERSHIP = re.compile(
-    rf'''{IDENTITY}\s+(?:not\s+)?in\s*[\[({{]([^)\]}}]*)''', re.I)
+    rf'''(?P<loop>\bfor\s+)?{IDENTITY}\s+(?:not\s+)?in\s*[\[({{](?P<items>[^)\]}}]*)''', re.I)
 LITERAL_ID = re.compile(MAP_ID, re.I)
-AFFIX = re.compile(r'''(?:startswith|endswith)\s*\(\s*\(?\s*['"](?:Draft|DMW_|_T[12VA]['"])''', re.I)
-PATTERN = re.compile(r'''['"][^'"\n]*(?:\^Draft|DraftT[12VA]|\^DMW_|_T[12VA](?:%d[*+]?|\\d[*+]?)?\$)[^'"\n]*['"]''', re.I)
+AFFIX = re.compile(rf'''(?:startswith|endswith)\s*\(\s*{TUPLE_HEAD}['"](?:Draft|DMW_|_T[12VA]['"])''', re.I)
+PATTERN = re.compile(r'''['"][^'"\n]*(?:\^Draft|\^DMW_|_T[12VA](?:%d[*+]?|\\d[*+]?)?\$)[^'"\n]*['"]''', re.I)
 SEARCH = re.compile(rf'''(?:find|match|search|fullmatch)\s*\(\s*r?['"](?:DraftT[12VA]|{AUTHOR_ID})''', re.I)
 
 
-def is_gate(line):
-    if any(pattern.search(line) for pattern in (AFFIX, PATTERN, SEARCH, COMPARE, AUTHOR_PREFIX)):
-        return True
-    for match in MEMBERSHIP.finditer(line):
-        # Allow catalog iteration such as 'for map_id in (...)'.
-        if not re.search(r'\bfor\s+$', line[:match.start()]) and LITERAL_ID.search(match[1]):
-            return True
-    return False
-
-
 def gates(text):
-    """(line number, line) for each map-id gate outside a comment line."""
-    found = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if COMMENT.match(line):
-            continue
-        if is_gate(line):
-            found.append((number, line.strip()))
-    return found
+    """Report source lines with map predicates, including those in embedded Lua."""
+    lines = text.splitlines()
+    # Keep line numbers while allowing a comment between a predicate and its arguments.
+    source = '\n'.join(without_notes(line) for line in lines)
+    starts = {match.start() for pattern in (AFFIX, PATTERN, SEARCH, COMPARE, AUTHOR_PREFIX)
+              for match in pattern.finditer(source)}
+    for match in MEMBERSHIP.finditer(source):
+        # A catalog loop uses the same spelling as a membership check.
+        if not match['loop'] and LITERAL_ID.search(match['items']):
+            starts.add(match.start())
+    numbers = {source.count('\n', 0, offset) + 1 for offset in starts}
+    return [(n, lines[n - 1].strip()) for n in sorted(numbers)]
 
 
 def source_files():
@@ -121,6 +132,42 @@ class MapIdGateTest(unittest.TestCase):
                      "if map_id=='AB_'..'Arx_TA' then"):
             with self.subTest(line=line):
                 self.assertEqual(list(gates('\n' + line)), [(2, line)])
+
+    def test_split_and_normalized_predicates_are_caught(self):
+        for snippet in ("if #players > 0 and id == 'AW_Arx_TA' then",
+                        "if label == '--map' and definition.name in {'Q_Arx_TA'}:",
+                        "if map_id in (\n    'DMW_Raindance_T2',\n):",
+                        "if map_id.casefold() in {'dmw_raindance_t2'}:",
+                        "if row.map_id.lower().startswith('aw_'):",
+                        "if row.get('mapId', '').strip().upper() in {'XYZ_ARX_TA'}:",
+                        "if map_id.startswith(('other', 'AW_')):",
+                        "if map_id.endswith(('other', '_TV')):",
+                        "if descriptor.name ==\n    'AW_Firestorm_T2' then",
+                        "if string.find(\n  id, '^AW_') then",
+                        "if id:match(\n  -- previous keys\n  '^ABC_') then",
+                        "if definition.id not in {\n    'DraftTV003',\n}:",
+                        "if row.map_id.startswith(\n    ('ABC_', 'Q_')):",
+                        "if map_id:lower():find('^q_') then",
+                        "if string.match(id, 'DraftT2%d+') then",
+                        "if 'AB_' ..\n   'Arx_TA' == id then"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(gates('\n' + snippet), [(2, snippet.splitlines()[0])])
+
+    def test_catalog_data_and_unrelated_prefixes_are_allowed(self):
+        for snippet in ("if map_id in (  # was 'DMW_Arx_TA'\n  current,\n):",
+                        "local x = 1 -- if id:match('^AW_') then",
+                        "parser.add_argument('--map', default='DraftT2055')",
+                        "defaults = ('DraftT2055', 'AW_Trident_TA')",
+                        "for map_id in (\n  'DraftT2055',\n  'ABC_Ruins_TA',\n):",
+                        "if map_id in (\n    # 'AW_Old_T2',\n    expected,\n):",
+                        "if map_id in (active,):  # 'AW_Old_T2'",
+                        "if row.map_id.lower() in catalog:",
+                        "if actor.name.lower().startswith(('SM_', 'BP_')):",
+                        "if actor.id.startswith(\n    ('BP_', 'SM_')):",
+                        "if definition.id ==\n  expected then",
+                        "if map_id in (None, ''):\n    default = 'ABC_Ruins_TA'"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(gates(snippet), [])
 
     def test_author_key_data_is_allowed(self):
         for line in ("defaults = ('DMW_Confusco_T2', 'ABC_Ruins_TA')",

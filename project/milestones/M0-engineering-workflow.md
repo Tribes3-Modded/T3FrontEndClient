@@ -23,6 +23,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [ ] #582 Damaged-settings test reads moving origin/production and fails in full clones
 - [x] #589 Check Starter gameplay scripts against their runtime copies
 - [x] #607 Check both host turret copies during Starter peer validation
+- [x] #611 Catch split and normalized map ID conditions in Starter checks
 
 ## Progress log
 
@@ -43,3 +44,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Require a complete map_runtime inventory in current source. Optimized checker rejects missing or null pins and altered Lua. No installed runtime changes.
 - 2026-12-19: Refs #602 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Guard named map comparisons, author prefixes, TV and literal membership. Verified Starter source and catalog controls. No gameplay changes.
 - 2026-12-19: Refs #607 and Tribes3-Modded/T3BackEndServer#800 item 8 on dev/t24085. Check the host turret factory during paired validation. Cover one-sided edits with optimized Python. No client runtime changes.
+- 2026-12-19: Refs #611 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Check multiline map predicates, normalized IDs and prefix or suffix tuples. Permit catalog values and comments. Verified 19 focused tests in each checkout. Source checks only, no gameplay change.
