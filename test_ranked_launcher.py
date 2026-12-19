@@ -319,6 +319,111 @@ class RankedLauncherTests(unittest.TestCase):
             self.assertEqual(client.shared_ranked(offset=0), {'players': []})
         request.assert_called_once_with('ranked-career-stats', {'offset': 0}, use_lobby_token=False)
 
+    def queue_panel(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        desktop = SimpleNamespace(root=root, embedded=True, closing=False, current_panel='pug', game_status='idle',
+                                  controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
+                                  header_art=tk.PhotoImage(master=root, width=8, height=8),
+                                  schedule_ui=lambda *args: None)
+        desktop.label = lambda *args, **kw: Desktop.label(desktop, *args, **kw)
+        desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
+        desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
+        panel = RankedPugPanel(tk, desktop, SimpleNamespace(map_label=lambda key: key))
+        panel.poll_at = float('inf')
+        return panel
+
+    def test_queue_shows_only_ordered_names_to_viewers_and_queued_players(self):
+        panel = self.queue_panel()
+        tree = panel.queue_tree
+        names = ['Zephyr', 'A player', 'Zephyr', 'Ren\u00e9'] + [f'Player {i}' for i in range(12)]
+        panel.state = dict(queued=False, queuedPlayers=len(names), queuedList=names, notice='Next round',
+                           roleOptions=['Capper'], userId=123456)
+        panel.render()
+        self.assertTrue(panel.roster.winfo_manager())
+        self.assertTrue(panel.queue_card.winfo_manager())
+        self.assertTrue(tree.cget('yscrollcommand'))
+        self.assertIn('16/14 queued', panel.status.get())
+        self.assertIn('Next round', panel.status.get())
+        items = tree.get_children()
+        self.assertEqual([tree.set(item, 'name') for item in items], names)
+        self.assertEqual([int(tree.set(item, 'position')) for item in items], list(range(1, 17)))
+        panel.state.update(queued=True, queuedRole='Capper')
+        panel.render()
+        self.assertEqual(tree.get_children(), items)
+        self.assertIn('Queued as Capper', panel.status.get())
+        panel.state.update(queued=False, queuedPlayers=1, queuedList=['Other'])
+        panel.render()
+        self.assertEqual([tree.set(item, 'name') for item in tree.get_children()], ['Other'])
+        panel.state.update(queuedPlayers=0, queuedList=[])
+        panel.render()
+        self.assertFalse(tree.get_children())
+        self.assertFalse(panel.roster.winfo_manager())
+
+    def test_count_only_and_invalid_queue_snapshots_clear_previous_names(self):
+        panel = self.queue_panel()
+        for optional in ({}, {'queuedList': 'guest'}, {'queuedList': ['only one']},
+                         {'queuedList': ['A', {'userId': 123}]}, {'queuedList': ['A', 123]},
+                         {'queuedList': ['A', 'bad\nline']}, {'queuedList': ['A', 'x'*129]}):
+            panel.state = dict(queuedPlayers=1, queuedList=['Original'])
+            panel.render()
+            self.assertTrue(panel.queue_tree.get_children())
+            panel.state = dict(queuedPlayers=2, **optional)
+            panel.render()
+            self.assertFalse(panel.queue_tree.get_children())
+            self.assertFalse(panel.queue_card.winfo_manager())
+            self.assertIn('2/14 queued', panel.status.get())
+        for invalid in (True, '1', 987654321, {'userId': 123}):
+            panel.state = dict(queuedPlayers=invalid, queuedList=['Secret'])
+            panel.render()
+            self.assertFalse(panel.queue_tree.get_children())
+            self.assertIn('?/14 queued', panel.status.get())
+
+    def test_queue_handoff_clears_names_and_discards_stale_polls(self):
+        panel = self.queue_panel()
+        queued = dict(queued=True, queuedPlayers=1, queuedList=['Previous'])
+        panel.queue_revision = 1
+        panel.pending.update(('queue', 'poll'))
+        panel.responses.put(('queue', dict(queued=False, queuedPlayers=0, queuedList=[]), None))
+        panel.responses.put(('poll', queued, None))
+        panel.tick()
+        self.assertFalse(panel.queue_tree.get_children())
+        panel.pending.update(('queue', 'poll'))
+        panel.responses.put(('queue', queued, None))
+        panel.responses.put(('poll', None, 'Old error'))
+        panel.tick()
+        self.assertTrue(panel.queue_tree.get_children())
+        panel.poll_revision = panel.queue_revision
+        panel.pending.add('poll')
+        panel.responses.put(('poll', None, 'Server unavailable'))
+        panel.tick()
+        self.assertFalse(panel.queue_tree.get_children())
+        self.assertEqual(panel.status.get(), 'Server unavailable')
+
+        panel.state = queued
+        panel.render()
+        panel.state = dict(queued, room=dict(phase='voting', seconds=12, team='blue',
+                                             blue=['Blue'], red=['Red'], options=[]))
+        panel.render()
+        self.assertFalse(panel.queue_tree.get_children())
+        self.assertTrue(panel.teams['blue'].master.winfo_manager())
+        self.assertTrue(panel.ballot.winfo_manager())
+        panel.state = queued
+        panel.render()
+        self.assertFalse(panel.ballot.winfo_manager())
+        self.assertTrue(panel.queue_tree.get_children())
+        with patch.object(panel, 'poll'):
+            panel.open('pug')
+        self.assertFalse(panel.queue_tree.get_children())
+        # A server switch closes the old desktop and builds a fresh panel.
+        panel.ui.closing = True
+        panel.responses.put(('poll', queued, None))
+        panel.tick()
+        self.assertFalse(panel.queue_tree.get_children())
+        fresh = RankedPugPanel(tk, panel.ui, SimpleNamespace())
+        self.assertFalse(fresh.queue_tree.get_children())
+
     def test_play_queue_ballot_loading_and_profile_controls(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)

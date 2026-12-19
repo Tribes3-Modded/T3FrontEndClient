@@ -29,6 +29,7 @@ from community_transport import (CommunityClient, CommunityConnectionError, Comm
                                  validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
+from player_names import display_name
 from player_profile import (CHAMPION_WEAPON_SKINS, THUMPER_WEAPON_SKINS, WEAPON_LOADOUT_FILE, WEAPON_SKINS,
                             available_thumper_weapon_skins,
                             available_champion_weapon_skins, available_weapon_skins, has_weapon_skin,
@@ -2359,7 +2360,7 @@ class RankedPugPanel:
         self.offset = 0
         self.board_query = ''
         self.board_sort = 'mu'
-        self.queue_revision = 0
+        self.queue_revision = self.poll_revision = 0
         self.discord_linked = False
         self.ranked_supported = getattr(lobby, 'pug_supported', True)
         career_supported = getattr(lobby, 'career_supported', False)
@@ -2422,6 +2423,14 @@ class RankedPugPanel:
             names.configure(justify='left', anchor='nw')
             names.pack(fill='both', expand=True, pady=(5, 0))
             self.teams[side] = names
+
+        self.queue_names = ()
+        self.queue_card = tk.Frame(self.roster, bg=PANEL)
+        self.queue_tree = self.career_tree(tk, ttk, self.queue_card, PANEL,
+                                           (('position', 'Position', 80), ('name', 'Queued player', 300)),
+                                           expand=True)
+        self.queue_tree.column('position', stretch=False)
+        self.queue_tree.configure(selectmode='none')
 
         if career_supported:
             boards = getattr(lobby, 'career_boards', False)
@@ -3105,16 +3114,18 @@ class RankedPugPanel:
             self.render()
 
     def poll(self):
-        revision = self.queue_revision
         if 'queue' in self.pending or 'poll' in self.pending:
             return
+        # Only one poll can be pending. Discard both successes and failures
+        # from a poll overtaken by a join, leave or role change.
+        self.poll_revision = self.queue_revision
         discord_ready = {}
         if self.discord_linked and self.ui.current_panel == 'pug' and self.idle_game():
             try:
                 discord_ready['discordReady'] = self.ui.player_name_for_action()
             except (ValueError, RuntimeError):
                 pass
-        self.submit('poll', lambda: (revision, self.lobby.pug('state', **discord_ready)))
+        self.submit('poll', lambda: self.lobby.pug('state', **discord_ready))
 
     def link_discord(self):
         from tkinter import simpledialog
@@ -3129,6 +3140,10 @@ class RankedPugPanel:
 
     def open(self, page):
         if page == 'pug':
+            # A viewer's queue can expire while a different page is open.
+            if self.state.get('queuedList'):
+                self.state = dict(self.state, queuedList=None)
+                self.render()
             self.poll()
         elif self.stats_view == 'career':
             self.load_career()
@@ -3184,10 +3199,41 @@ class RankedPugPanel:
         return (self.ui.game_status in ('idle', 'stopped', 'finished', 'failed')
                 and not self.ui.controls_busy and 'launch' not in self.pending)
 
+    # FIX(ranked-queue-names) #604
+    # Depends on: the host's optional ordered queuedList matching queuedPlayers and
+    # the current panel's revision check discarding polls superseded by a queue action.
+    def render_queue(self, count, room):
+        names = ()
+        rows = self.state.get('queuedList')
+        if not room and isinstance(rows, list) and len(rows) == count:
+            try:
+                names = tuple(display_name(name) for name in rows)
+            except ValueError:
+                pass  # Reject the whole optional list. Never stringify a player record.
+        if names == self.queue_names:
+            return  # Preserve scroll position across identical polls.
+        self.queue_names = names
+        self.queue_tree.delete(*self.queue_tree.get_children())
+        if names:
+            for label in self.teams.values():
+                label.master.grid_remove()
+            self.queue_card.grid(row=0, column=0, columnspan=2, sticky='nsew')
+            for position, name in enumerate(names, 1):
+                self.queue_tree.insert('', 'end', values=(position, name))
+        else:
+            self.queue_card.grid_remove()
+            for label in self.teams.values():
+                label.master.grid()
+
     def render(self):
         state = self.state
         room = state.get('room')
         queued = state.get('queued') is True
+        count = state.get('queuedPlayers', 0)
+        # Role queues can exceed the 14 seats needed for one match.
+        if type(count) is not int or not 0 <= count <= 256:
+            count = '?'
+        self.render_queue(count, room)
         idle = self.idle_game()
         busy = 'queue' in self.pending
         if type(state.get('discordLinked')) is bool:
@@ -3245,9 +3291,12 @@ class RankedPugPanel:
                     message += '\nPreparing the game server.'
         else:
             self.ballot.pack_forget()
-            self.roster.pack_forget()
+            if self.queue_names:
+                self.roster.pack(fill='both', expand=True)
+            else:
+                self.roster.pack_forget()
             balance = 'Teams balanced by μ' if state.get('muBalanced') else 'Random teams'
-            message = f"{state.get('queuedPlayers', 0)}/14 queued · {balance} · CTF map vote"
+            message = f"{count}/14 queued · {balance} · CTF map vote"
             if queued and roles:
                 message += f"\nQueued as {state.get('queuedRole') or 'Flex'}."
             if state.get('notice'):
@@ -3371,13 +3420,10 @@ class RankedPugPanel:
                     else:
                         self.render_shared_ranked(*value)
                 else:
-                    if kind == 'queue' and error is None:
-                        self.state = value
-                    if kind == 'poll' and error is None:
-                        revision, view = value
-                        if revision != self.queue_revision:
-                            continue
-                        self.state = view
+                    if kind == 'poll' and self.poll_revision != self.queue_revision:
+                        continue
+                    if kind in ('queue', 'poll'):
+                        self.state = value if error is None else dict(self.state, queuedList=None)
                     self.render()
                     if error:
                         self.status.set(error)

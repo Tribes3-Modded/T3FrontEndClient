@@ -547,6 +547,22 @@
       "in_game": "pending: test a capped private lobby, respawn and rejoin an uncapped match in the same Starter"
     },
     {
+      "id": "ranked-queue-names",
+      "issues": [604],
+      "summary": "Show current ranked queue names to all viewers in join order and clear stale names before showing teams.",
+      "code": ["experimental/direct-hosting/src/direct_client.py"],
+      "depends_on": [
+        "The host supplies queuedPlayers and an optional queuedList of display names only, in matching order.",
+        "Each server owns a fresh RankedPugPanel. Queue actions invalidate earlier polls."
+      ],
+      "guards": [
+        "test_ranked_launcher.RankedLauncherTests.test_queue_shows_only_ordered_names_to_viewers_and_queued_players",
+        "test_ranked_launcher.RankedLauncherTests.test_count_only_and_invalid_queue_snapshots_clear_previous_names",
+        "test_ranked_launcher.RankedLauncherTests.test_queue_handoff_clears_names_and_discards_stale_polls"
+      ],
+      "in_game": "pending: check a viewer and queued player on Dev, change server, then verify the ballot replaces the queue"
+    },
+    {
       "id": "shared-map-inventory",
       "issues": [589],
       "summary": "Require current source checks to verify all shared map runtime hashes even if both manifests omit the same inventory.",
