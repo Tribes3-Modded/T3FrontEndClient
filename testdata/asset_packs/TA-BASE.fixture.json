@@ -59,7 +59,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Root.AggGeom.BoxElems[0]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_1.AggGeom.BoxElems[0]"
           },
           {
             "kind": "box",
@@ -79,11 +79,11 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Top.AggGeom.BoxElems[0]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_12.AggGeom.BoxElems[0]"
           },
           {
             "kind": "box",
-            "bone": "Back",
+            "bone": "back",
             "centre": [
               -28,
               0,
@@ -99,7 +99,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Back.AggGeom.BoxElems[0]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_13.AggGeom.BoxElems[0]"
           },
           {
             "kind": "box",
@@ -119,7 +119,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Front.AggGeom.BoxElems[0]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_15.AggGeom.BoxElems[0]"
           },
           {
             "kind": "box",
@@ -139,7 +139,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Left.AggGeom.BoxElems[0]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_16.AggGeom.BoxElems[0]"
           },
           {
             "kind": "box",
@@ -159,7 +159,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Left.AggGeom.BoxElems[1]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_16.AggGeom.BoxElems[1]"
           },
           {
             "kind": "box",
@@ -179,7 +179,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Right.AggGeom.BoxElems[0]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_14.AggGeom.BoxElems[0]"
           },
           {
             "kind": "box",
@@ -199,7 +199,7 @@
               0,
               0
             ],
-            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Right.AggGeom.BoxElems[1]"
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_14.AggGeom.BoxElems[1]"
           }
         ]
       },
