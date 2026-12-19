@@ -366,12 +366,14 @@ end
 local world={GetAddress=function() return 1 end}
 local function generator(team,x,y,z)
  local retail=component('mesh',3)
- local self={retail=retail,added={},r_TeamId=team}
+ -- The retail weapon hit box: query only, object 16, ignores the Pawn.
+ local hitbox=component('hitbox',1);hitbox.base_object=16;hitbox.base='00002000022222120002201200222222'
+ local self={retail=retail,hitbox=hitbox,added={},r_TeamId=team}
  function self:GetAddress() return 100+x end
  function self:GetClass() return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C' end} end
  function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
  -- As UE4SS returns it: a 1-based table of remote params, each read with :get().
- function self:K2_GetComponentsByClass() return {{get=function() return retail end}} end
+ function self:K2_GetComponentsByClass() return {{get=function() return retail end},{get=function() return hitbox end}} end
  function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
  return self
 end
@@ -435,16 +437,18 @@ return log,generators
         self.assertIn('ASSET_PACK_CLIENT_READY|map=B|placements=1', lines)
         self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=g1') for line in lines), 1)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 8)
-        self.assertEqual(generator.retail.enabled, 0)
+        self.assertEqual(len(generator.added), 16)  # a movement and a weapon copy per shape
+        self.assertEqual((generator.retail.enabled, generator.hitbox.enabled), (0, 0))
         # The same world shapes the shared module gives the host for this placement and anchor.
         lua = LuaRuntime(unpack_returned_tuples=True)
         module = lua.execute(SHAPES.read_text(encoding='utf-8'))
         expected, _ = module.placement_shapes(lua.execute('return ' + self.rows()), 'generator',
                                               lua.execute('return ' + PLACEMENT), lua.execute('return {1000.5,2000,300}'))
         for index in range(1, 9):
-            made, want = generator.added[index].transform.Translation, expected[index].location
-            self.assertEqual((made.X, made.Y, made.Z), (want.X, want.Y, want.Z))
+            want = expected[index].location
+            for made in (generator.added[2 * index - 1], generator.added[2 * index]):
+                at = made.transform.Translation
+                self.assertEqual((at.X, at.Y, at.Z), (want.X, want.Y, want.Z))
 
     def test_anchor_drift_stops_the_game_before_join(self):
         log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1000.5,2000,300}', '{1100,2000,300}'))
@@ -483,12 +487,12 @@ return log,generators
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 9)
-        self.assertEqual(generator.added[9].mesh.path, '/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G')
+        self.assertEqual(len(generator.added), 17)
+        self.assertEqual(generator.added[17].mesh.path, '/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G')
         self.assertFalse(generator.retail.visible)
         self.assertTrue(any(line.startswith('ASSET_PACK_MODEL|id=g1') for line in log.values()))
         log, generators = self.run_lua(self.rows(), self.LAYOUT)
-        self.assertEqual(len(generators[1].added), 8)
+        self.assertEqual(len(generators[1].added), 16)
         self.assertTrue(generators[1].retail.visible)
 
     def test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator(self):
@@ -520,7 +524,7 @@ return log,generators
         lines = list(log.values())
         self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_RETAIL|pack=TA-BASE') for line in lines), lines)
         self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')])
-        self.assertEqual(len(generators[1].added), 8)
+        self.assertEqual(len(generators[1].added), 16)
         self.assertTrue(generators[1].retail.visible)
 
     def test_client_template_wires_the_runtime(self):

@@ -157,11 +157,11 @@ end
 -- ue = {valid, report, load_class(path)}. The new shape components take the object type, per-channel
 -- responses and collision mode of the retail component that blocks the Pawn (the mesh), so pawns,
 -- projectiles and traces meet them as they met the retail mesh, and hits still land on the retail actor,
--- which keeps damage, health, power and team. When the retail actor has a weapon hit box (a part that ignores
--- the Pawn and blocks weapon channels), each shape also gets a copy with the hit box's settings, so the host's
--- hit validation finds the shape as it found the hit box. Then the retail blocking components stop colliding,
--- and retail volumes that overlap the Pawn keep only their overlaps. An actor with no Pawn-blocking component,
--- or a failure before that point, leaves the actor fully retail and returns nil and the reason; it never
+-- which keeps damage, health, power and team. Each shape also gets a copy with the settings of the retail
+-- weapon hit box (a part that ignores the Pawn and blocks weapon channels), so the host's hit validation finds
+-- the shape as it found the hit box. Then the retail blocking components stop colliding, and retail volumes
+-- that overlap the Pawn keep only their overlaps. An actor with no Pawn-blocking component or no weapon hit
+-- box, or a failure before that point, leaves the actor fully retail and returns nil and the reason; it never
 -- leaves half of each.
 local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereComponent',
                capsule='/Script/Engine.CapsuleComponent'}
@@ -228,14 +228,15 @@ local function apply(ue,actor,shapes)
    end
   end
  end
+ -- Without a weapon hit box the host would reject every hitscan hit on the shapes: stay fully retail.
+ if not receiver then return nil,'retail_weapon_receiver' end
  local function profile(source)
   local responses={}
   for channel=0,CHANNELS-1 do responses[channel]=source:GetCollisionResponseToChannel(channel) end
   return {object=source:GetCollisionObjectType(),enabled=source:GetCollisionEnabled(),responses=responses}
  end
  -- The movement copy blocks players as the mesh did; the weapon copy takes hits as the hit box did.
- local profiles={profile(template)}
- if receiver then profiles[2]=profile(receiver) end
+ local profiles={profile(template),profile(receiver)}
  local object,enabled=profiles[1].object,profiles[1].enabled
  local made={}
  local function undo(reason)
@@ -281,7 +282,7 @@ local function apply(ue,actor,shapes)
  end
  ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
            '|volumes_kept='..kept..'|object='..tostring(object)..'|mode='..tostring(enabled)..
-           '|weapon_shapes='..(receiver and #shapes or 0)..'|weapon_object='..(receiver and tostring(profiles[2].object) or 'none'))
+           '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[2].object))
  return made,nil
 end
 

@@ -697,7 +697,7 @@
       "issues": [
         614
       ],
-      "summary": "The shared asset_pack_shapes.apply (Tribes3-Modded/T3BackEndServer#857) gives each pack shape a movement copy (the retail mesh's settings) and a weapon copy (the retail weapon hit box's settings, object 16), so hitscan hits on the TA shapes are found by hit validation as they were on the hit box. The client builds the same components as the host.",
+      "summary": "The shared asset_pack_shapes.apply (Tribes3-Modded/T3BackEndServer#857) gives each pack shape a movement copy (the retail mesh's settings) and a weapon copy (the retail weapon hit box's settings, object 16), so hitscan hits on the TA shapes are found by hit validation as they were on the hit box; an actor without both a Pawn blocker and a weapon hit box stays fully retail. The client builds the same components as the host.",
       "code": [
         "runtime-fixes/asset_pack_shapes.lua",
         "lua/asset_pack_shapes.lua"
