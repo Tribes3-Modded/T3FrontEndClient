@@ -22,6 +22,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [ ] #579 Fix registry and guard tests so confirmed fixes can't be silently undone
 - [ ] #582 Damaged-settings test reads moving origin/production and fails in full clones
 - [x] #589 Check Starter gameplay scripts against their runtime copies
+- [x] #607 Check both host turret copies during Starter peer validation
 
 ## Progress log
 
@@ -41,3 +42,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800. On dev/t24085, check four direct Lua mirrors and five embedded modules, including flag release and spectator scripts. Check host copies with --peer. Source checks only.
 - 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Require a complete map_runtime inventory in current source. Optimized checker rejects missing or null pins and altered Lua. No installed runtime changes.
 - 2026-12-19: Refs #602 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Guard named map comparisons, author prefixes, TV and literal membership. Verified Starter source and catalog controls. No gameplay changes.
+- 2026-12-19: Refs #607 and Tribes3-Modded/T3BackEndServer#800 item 8 on dev/t24085. Check the host turret factory during paired validation. Cover one-sided edits with optimized Python. No client runtime changes.

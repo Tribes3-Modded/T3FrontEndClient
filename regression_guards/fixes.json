@@ -600,6 +600,24 @@
         "test_check_source.CheckSourceTest.test_missing_peer_inventory_and_one_sided_script_drift_are_rejected"
       ],
       "in_game": "not gameplay: source validation only, with no change to installed files or legacy release handling"
+    },
+    {
+      "id": "host-turret-copies",
+      "issues": [
+        607
+      ],
+      "summary": "Reject a host peer whose embedded turret service differs from the standalone copy.",
+      "code": [
+        "tools/check_source.py"
+      ],
+      "depends_on": [
+        "The host network script embeds base_turrets.lua in baseKitTurretFactory with one blank line before the closing delimiter.",
+        "The Starter checker inspects the host checkout when invoked with --peer."
+      ],
+      "guards": [
+        "test_check_source.CheckSourceTest.test_turret_factory_cannot_drift_in_host_or_peer"
+      ],
+      "in_game": "Source validation only. No player-facing change."
     }
   ]
 }
