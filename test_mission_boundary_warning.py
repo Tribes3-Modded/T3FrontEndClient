@@ -16,10 +16,14 @@ class BoundaryWarningPackagingTest(unittest.TestCase):
         )
         self.assertIsNotNone(block)
         self.assertEqual(block[1], shared)
-        self.assertIn("warn_mission_boundary(pc,ps)", source)
+        tick = source[source.index('local function client_tick'):]
+        self.assertIn("refresh_match_notices(pc,ps)", tick)
+        self.assertLess(tick.index('assert(SPECTATOR_ROLE=="player"'), tick.index("refresh_match_notices(pc,ps)"))
         # client_entry turns warnings off for --no-boundary-warning by flipping this one line (#96).
         self.assertEqual(source.count("local missionBoundaryWarnings=true" + chr(10)), 1)
-        self.assertIn("if missionBoundaryWarnings then warn_mission_boundary(pc,ps) end", source)
+        self.assertIn("boundary_warnings=missionBoundaryWarnings", source)
+        self.assertNotIn("if missionBoundaryWarnings", tick)
+        self.assertEqual(source.count("/Script/Engine.PlayerController:ClientMessage"), 1)
         entry = (root / "client_entry.py").read_text(encoding="utf-8")
         self.assertIn("'--no-boundary-warning'", entry)
         self.assertIn("local missionBoundaryWarnings=false", entry)
