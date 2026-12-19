@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "lift-zone-ownership",
+      "issues": [609],
+      "summary": "Limit each predicted lift refund to the local player in the current world.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "The player tick detaches on travel and missing state. Delayed polls also check possession.",
+        "The shared lift service calls scope before sampling and removes a pawn given nil rows."
+      ],
+      "guards": [
+        "test_lift_zones.LiftZoneRuntimeTest.test_stale_world_cannot_grant_a_lift_refund",
+        "test_lift_zones.LiftZoneRuntimeTest.test_lift_tracking_detaches_and_recovers_across_travel",
+        "test_lift_zones.LiftZoneRuntimeTest.test_delayed_samples_require_live_local_possession",
+        "test_lift_zones.LiftZoneRuntimeTest.test_client_tick_detaches_while_waiting_for_match_state",
+        "test_lift_zones.LiftZoneRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn"
+      ],
+      "in_game": "pending: compare jet drain inside and outside a conduit, after respawn and on the next map."
+    },
+    {
       "id": "confirmed-team-switch",
       "issues": [
         566

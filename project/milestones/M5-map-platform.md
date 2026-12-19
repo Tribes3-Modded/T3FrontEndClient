@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-17
+- Updated: 2026-12-19
 - Target: not set
 - Repos: client, backend
 
@@ -36,6 +36,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [x] #383 Weather a map draws itself, under its own name: objectives entry weather_drawn (backend #598)
 - [ ] #469 Use a verified host sound mirror during store outages
 - [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
+- [ ] #609 Stop old lift zones refunding jet energy after a map or pawn change
 
 ## Progress log
 
@@ -130,3 +131,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-13: Refs #97. Include the actual default perimeter callback in the startup audio replay after #489 so the player-state tick remains covered.
 - 2026-12-14: Refs Tribes3-Modded/T3BackEndServer#60. Apply a camera-based underwater room at 0.6 inside authored T2 water. Check independent loop playback, spectator transitions and cleanup. 70 audio tests and 22 contracts passed. Native listening pending.
 - 2026-12-17: #577 on dev/aoakeley: the client decides a Map Tool export from its objectives data (a verified editor_layout for this map's id, package and world, beside a top-level format=1 export or alone), never from the DraftT2NNN id pattern. Author-key T2 maps such as DMW_Katabatic_T2 and DMW_TWLKatabatic_T2 again get interior_power (emergency lighting), the client turret count and radars, and keep their top-level weather, emergency_lighting and hide_minimap. Hand-built and retail adapters are unchanged. New fixtures, the full client suite and the real v008/v011 Katabatic exports pass; in-game lighting not yet checked.
+- 2026-12-19: Refs #609. Stop predicting a lift refund after travel or loss of possession. Lua tests reproduced the stale refund with the previous observer and verify recovery with a single polling loop. Host policy is unchanged. Native check pending.

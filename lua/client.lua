@@ -2728,21 +2728,56 @@ end
 
 -- TA conduits (T3BackEndServer#376): the host refunds jet energy inside a map's lift_zones; the same shared
 -- module refunds the local pawn's predicted energy so the bar does not dip and snap back.
+-- FIX(lift-zone-ownership) #609
+-- Depends on: one local controller, pawn and game state in the same world. Passing
+-- nil rows removes the old pawn from the shared service's delayed refund loop.
 local observe_lift_zones=(function()
  local path,service,failed=@@LIFT_ZONES@@,nil,false
- return function(pc,gs)
-  if path==nil or failed or not valid(pc.Pawn) or not valid(gs) then return end
-  local name,rows=gs:GetFullName()
-  if not name:find('/Game/Maps/Community/',1,true) then return end
-  for _,row in pairs(mapDefinitions) do
-   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then rows=row.lift_zones;break end
+ local owner
+ local function clear()
+  if owner then
+   service(owner.pawn,nil)
+   owner=nil
   end
-  if rows==nil then return end
-  local ok,why=pcall(function()
-   if not service then service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=scope,side='client'}) end
-   service(pc.Pawn,rows)
-  end)
-  if not ok then failed=true;report('LIFT_ZONES_UNAVAILABLE|'..tostring(why):sub(1,400)) end
+ end
+ local function owns(pc,pawn,gs,world)
+  return not stopped and valid(pc) and valid(gs) and valid(pawn) and pawn.bInitialized
+   and pc:IsLocalPlayerController() and not pc:HasAuthority() and not gs:HasAuthority() and not pawn:HasAuthority()
+   and same_object(pc.Pawn,pawn) and same_object(pawn.Controller,pc)
+   and same_object(world,pc:GetWorld()) and same_object(world,gs:GetWorld()) and same_object(world,pawn:GetWorld())
+ end
+ local function poll_scope()
+  scope()
+  -- Possession can change between the one-second observations.
+  if owner and not owns(owner.pc,owner.pawn,owner.gs,owner.world) then clear() end
+ end
+ local function observe(pc,gs)
+  if not valid(pc) then clear();return end
+  local pawn,world=pc.Pawn,pc:GetWorld()
+  if not owns(pc,pawn,gs,world) then clear();return end
+  local name,rows=gs:GetFullName()
+  if name:find('/Game/Maps/Community/',1,true) then
+   for _,row in pairs(mapDefinitions) do
+    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then rows=row.lift_zones;break end
+   end
+  end
+  if not rows then clear();return end
+  if owner and not (same_object(owner.pawn,pawn) and same_object(owner.pc,pc)
+      and same_object(owner.gs,gs) and same_object(owner.world,world)) then clear() end
+  if not service then
+   service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=poll_scope,side='client'})
+  end
+  owner={pc=pc,pawn=pawn,gs=gs,world=world}
+  service(pawn,rows)
+ end
+ return function(pc,gs)
+  if path==nil or failed then return end
+  local ok,why=pcall(observe,pc,gs)
+  if not ok then
+   failed=true
+   pcall(clear)
+   report('LIFT_ZONES_UNAVAILABLE|'..tostring(why):sub(1,400))
+  end
  end
 end)()
 
@@ -3354,7 +3389,6 @@ local style_force_fields=force_field_styles({valid=valid,report=report,descripto
 
 local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
- observe_lift_zones(pc,gs)
  style_force_fields(gs,pc)
  mirror_field_access(gs,pc)
  weaponInput(pc,ps)
@@ -6621,6 +6655,12 @@ local thirdPersonSki=(function()
 end)()
 
 local function client_tick(sys)
+    local function suspend_match_services()
+        observe_lift_zones(nil,nil)
+        configure_water(nil,nil)
+        update_match_music(nil,nil)
+        refresh_match_server_label(nil,nil)
+    end
     postMatchEscapeActive=false -- disarm callbacks during travel and early returns
     if not externalTravel and joined and os.time()-lastJoin>=30 then
         local modes=FindAllOf('TopGameMode_Topaz') or {}
@@ -6629,6 +6669,7 @@ local function client_tick(sys)
         end
     end
     if not joined then
+        observe_lift_zones(nil,nil)
         update_match_music(nil,nil)
         local modes=FindAllOf("TopGameMode_Topaz") or {};if #modes~=1 or not valid(modes[1]) then return end
         local gm=modes[1]
@@ -6646,18 +6687,23 @@ local function client_tick(sys)
         loaded("/Script/Engine.Default__GameplayStatics","GameplayStatics /Script/Engine.Default__GameplayStatics"):OpenLevel(gm,name,true,SPECTATOR_ROLE=="spectator" and "SpectatorOnly=1" or "")
         return
     end
-    local gs=state();if not gs or gs:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end
     configure_geometry(gs)
     configure_community_lighting(gs)
     configure_stock_clouds(gs,sys)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
-    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
-    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then return suspend_match_services() end
+    local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then return suspend_match_services() end
     local world=pc:GetWorld()
     local pawnReady=SPECTATOR_ROLE=="player" and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
-    if not valid(pc.PlayerState) then configure_water(nil,nil);update_match_music(nil,nil);refresh_match_server_label(nil,nil);return end
+    if not valid(pc.PlayerState) then return suspend_match_services() end
+    if pawnReady then
+        observe_lift_zones(pc,gs)
+    else
+        observe_lift_zones(nil,nil)
+    end
     reconcile_score_bar('server_label',function()
         if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)
         else refresh_match_server_label(nil,nil) end
