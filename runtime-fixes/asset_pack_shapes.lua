@@ -154,14 +154,20 @@ local function pack_placements(rows,roles)
 end
 
 -- Put the pack's shapes on a spawned retail actor (host) or its replicated copy (client).
--- ue = {valid, report, load_class(path)}. The new shape components take the retail collision's own object
--- type, per-channel responses and collision mode, so pawns, projectiles and traces meet them exactly as
--- they met the retail mesh, and hits still land on the retail actor, which keeps damage, health, power and
--- team. Then the retail components stop colliding. A failure before that point leaves the actor fully
--- retail and returns nil and the reason; it never leaves half of each.
+-- ue = {valid, report, load_class(path)}. The new shape components take the object type, per-channel
+-- responses and collision mode of the retail component that blocks the Pawn (the mesh), so pawns,
+-- projectiles and traces meet them as they met the retail mesh, and hits still land on the retail actor,
+-- which keeps damage, health, power and team. Then the retail blocking components stop colliding, and
+-- retail volumes that overlap the Pawn keep only their overlaps. An actor with no Pawn-blocking component,
+-- or a failure before that point, leaves the actor fully retail and returns nil and the reason; it never
+-- leaves half of each.
 local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereComponent',
                capsule='/Script/Engine.CapsuleComponent'}
 local CHANNELS=32
+-- Engine enums: ECollisionChannel ECC_Pawn, ECollisionResponse, ECollisionEnabled.
+local ECC_PAWN=2
+local RESPONSE_IGNORE,RESPONSE_OVERLAP,RESPONSE_BLOCK=0,1,2
+local QUERY_ONLY,QUERY_AND_PHYSICS,QUERY_AND_PROBE=1,3,5
 
 -- FIX(asset-pack-generator-collision) #857: native arrays are read through their remote params.
 -- Depends on: UE4SS returning a UFunction's array (K2_GetComponentsByClass) as a 1-based Lua table of remote
@@ -187,8 +193,23 @@ local function apply(ue,actor,shapes)
   local component=native_element(found[i])
   if ue.valid(component) and component:GetCollisionEnabled()~=0 then retail[#retail+1]=component end
  end
- local template=retail[1]
- if not template then return nil,'retail_collision' end
+ if #retail==0 then return nil,'retail_collision' end
+ -- FIX(asset-pack-pawn-blocker) #857: the shapes copy the retail component that stops players.
+ -- Depends on: the retail actor's Pawn-blocking geometry being a query-enabled component that Blocks ECC_Pawn
+ -- (BP_Objective_Generator_C's ActorMesh, QueryAndPhysics), listed after trigger boxes that ignore Pawn
+ -- (BoxCollision, the retail weapon hit box). The second Blueshift match (Dec 19) copied BoxCollision, the first
+ -- colliding component: QueryOnly, Pawn ignored, so players and shots went through the TA boxes.
+ local template=nil
+ for _,component in ipairs(retail) do
+  local mode=component:GetCollisionEnabled()
+  if (mode==QUERY_ONLY or mode==QUERY_AND_PHYSICS or mode==QUERY_AND_PROBE)
+     and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_BLOCK then
+   if template==nil or (mode==QUERY_AND_PHYSICS and template:GetCollisionEnabled()~=QUERY_AND_PHYSICS) then
+    template=component
+   end
+  end
+ end
+ if not template then return nil,'retail_pawn_blocker' end
  local object=template:GetCollisionObjectType()
  local enabled=template:GetCollisionEnabled()
  local responses={}
@@ -216,8 +237,25 @@ local function apply(ue,actor,shapes)
   for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,responses[channel]) end
   component:SetCollisionEnabled(enabled)
  end
- for _,component in ipairs(retail) do component:SetCollisionEnabled(0) end
- ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|object='..tostring(object))
+ -- Retail blocking geometry stops colliding (the mesh and the retail weapon hit box: TA boxes only, DeadManWalking,
+ -- Dec 19). A volume that overlaps the Pawn (GenerDefenderVolume) keeps its overlaps for gameplay, but loses
+ -- every Block, so nothing retail stops a player or a shot before the TA boxes do.
+ local off,kept=0,0
+ for _,component in ipairs(retail) do
+  if component~=template and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_OVERLAP then
+   for channel=0,CHANNELS-1 do
+    if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then
+     component:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE)
+    end
+   end
+   kept=kept+1
+  else
+   component:SetCollisionEnabled(0)
+   off=off+1
+  end
+ end
+ ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
+           '|volumes_kept='..kept..'|object='..tostring(object)..'|mode='..tostring(enabled))
  return made,nil
 end
 
