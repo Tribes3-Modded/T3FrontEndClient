@@ -654,7 +654,8 @@
         "community_transport validating assetPacks on the match target and sending X-T3-Starter-Release.",
         "The host announcing the exact pack.json it builds collision from and serving it on the lobby file route by SHA-256.",
         "The Map Tool writing each pack placement's source_transform and anchor_position_cm in editor_layout entries.",
-        "runtime-fixes/asset_pack_shapes.lua staying byte-identical with the host's copy (shared-contracts.json)."
+        "runtime-fixes/asset_pack_shapes.lua staying byte-identical with the host's copy (shared-contracts.json).",
+        "UE4SS returning K2_GetComponentsByClass as a 1-based table of remote params read with :get() (asset_pack_shapes.native_element)."
       ],
       "guards": [
         "test_asset_packs.FetchTest.test_the_store_comes_before_the_host_and_fills_the_cache",
@@ -665,6 +666,7 @@
         "test_asset_packs.JoinTest.test_a_client_that_cannot_build_packs_is_refused",
         "test_asset_packs.DefinitionsTest.test_rows_render_like_the_host",
         "test_asset_packs.ClientLuaTest.test_the_generator_gets_the_hosts_shapes",
+        "test_asset_packs.ClientLuaTest.test_the_model_draws_only_when_announced_and_retail_is_hidden",
         "test_asset_packs.ClientLuaTest.test_a_map_without_packs_is_untouched",
         "test_asset_packs.ClientLuaTest.test_client_template_wires_the_runtime"
       ],

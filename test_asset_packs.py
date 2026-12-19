@@ -366,7 +366,8 @@ local function generator(team,x,y,z)
  function self:GetAddress() return 100+x end
  function self:GetClass() return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C' end} end
  function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
- function self:K2_GetComponentsByClass() return {retail} end
+ -- As UE4SS returns it: a 1-based table of remote params, each read with :get().
+ function self:K2_GetComponentsByClass() return {{get=function() return retail end}} end
  function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
  return self
 end

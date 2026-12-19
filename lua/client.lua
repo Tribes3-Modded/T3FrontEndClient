@@ -177,8 +177,9 @@ local asset_pack_runtime=function(env)
    assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
    component:K2_SetWorldTransform({Rotation=frame.rotation,Translation={X=frame.position[1]+offset[1],
      Y=frame.position[2]+offset[2],Z=frame.position[3]+offset[3]},Scale3D={X=scale,Y=scale,Z=scale}},false,{},true)
+   -- UE4SS returns this array as remote params; read each with :get() (asset_pack_shapes.native_element).
    for i=1,#retail do
-    local part=retail[i]
+    local part=module().native_element(retail[i])
     if valid(part) and part:IsVisible() then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
    end
   end)
