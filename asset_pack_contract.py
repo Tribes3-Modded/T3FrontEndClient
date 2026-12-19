@@ -26,7 +26,7 @@ ROLES = {
     'flag': 'BASE', 'grav_cycle': 'VEH', 'assault_tank': 'VEH', 'scout_flier': 'VEH',
 }
 TURRET_ROLES = frozenset({'base_turret', 'sentry_turret'})
-SHAPE_KINDS = ('box', 'capsule', 'sphere', 'convex')
+SHAPE_KINDS = ('box', 'capsule', 'cylinder', 'sphere', 'convex')
 # Shapes host and client can build at runtime today. A role with any other shape stays retail.
 RUNTIME_SHAPE_KINDS = frozenset({'box', 'capsule', 'sphere'})
 # The one value of asset_style today ("The style setting").
