@@ -117,7 +117,7 @@ local LAYOUT_ROLES={generator='generator',radar='sensor',turret='base_turret'}
 -- anchor is the retail actor's authored anchor (anchor_position_cm). The shapes hang on the retail actor,
 -- which takes the damage and the interact point, so a pack placement whose anchor sits more than
 -- ANCHOR_TOLERANCE_CM from its source_transform is refused (anchor_drift): collision and damage would part.
-local ANCHOR_TOLERANCE_CM=50
+local ANCHOR_TOLERANCE_CM=1  -- cm; Blueshift TA generators drift 0 (float rounding <0.01), 1 TA unit = 1.92 cm
 local function anchor_drift(anchor,placement)
  if not vector(anchor) or type(placement)~='table' or not vector(placement.position_cm) then return nil end
  local p=placement.position_cm

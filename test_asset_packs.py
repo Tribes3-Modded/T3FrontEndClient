@@ -26,7 +26,7 @@ ANNOUNCEMENT = {'style': 'source_game_default',
                 'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': SHA, 'bytes': len(DATA)}]}
 PLACEMENT = '{position_cm={1000,2000,300},rotation_xyzw={0,0,0,1}}'
 OBJECTIVES = ('return setmetatable({\n asset_packs={"TA-BASE"},\n source_units_per_metre=52.0833,\n'
-              ' editor_layout={layout={entries={{id="g1",role="generator",team=1,anchor_position_cm={1010,2000,300},'
+              ' editor_layout={layout={entries={{id="g1",role="generator",team=1,anchor_position_cm={1000.5,2000,300},'
               'source_transform=' + PLACEMENT + '}}}}},{})\n')
 
 
@@ -404,7 +404,7 @@ return log,generators
     def rows(self):
         return apc.lua_value(apc.runtime_rows([('TA-BASE', VERSION, SHA, json.loads(DATA))], UNITS))
 
-    LAYOUT = ('{{id="g1",role="generator",team=1,anchor_position_cm={1010,2000,300},source_transform=' + PLACEMENT
+    LAYOUT = ('{{id="g1",role="generator",team=1,anchor_position_cm={1000.5,2000,300},source_transform=' + PLACEMENT
               + '},{id="r1",role="radar",team=1,anchor_position_cm={0,0,0}}}')
 
     def test_the_generator_gets_the_hosts_shapes(self):
@@ -420,13 +420,13 @@ return log,generators
         lua = LuaRuntime(unpack_returned_tuples=True)
         module = lua.execute(SHAPES.read_text(encoding='utf-8'))
         expected, _ = module.placement_shapes(lua.execute('return ' + self.rows()), 'generator',
-                                              lua.execute('return ' + PLACEMENT), lua.execute('return {1010,2000,300}'))
+                                              lua.execute('return ' + PLACEMENT), lua.execute('return {1000.5,2000,300}'))
         for index in range(1, 9):
             made, want = generator.added[index].transform.Translation, expected[index].location
             self.assertEqual((made.X, made.Y, made.Z), (want.X, want.Y, want.Z))
 
     def test_anchor_drift_stops_the_game_before_join(self):
-        log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1010,2000,300}', '{1100,2000,300}'))
+        log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1000.5,2000,300}', '{1100,2000,300}'))
         lines = list(log.values())
         self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'anchor_drift' in line for line in lines),
                         lines)
