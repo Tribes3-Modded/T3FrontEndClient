@@ -673,6 +673,46 @@
       "in_game": "pending: DMW_Blueshift_TA on GS01, walk into and shoot the TA generator boxes; no rubber-banding against them."
     },
     {
+      "id": "asset-pack-pawn-blocker",
+      "issues": [
+        614
+      ],
+      "summary": "The shared asset_pack_shapes.apply (Tribes3-Modded/T3BackEndServer#857) copies the collision of the retail part that Blocks ECC_Pawn (the generator's ActorMesh), not the first colliding part (the BoxCollision weapon hit box, which ignores Pawn), switches off the retail blocking parts, keeps Pawn-overlap volumes with overlaps only, and fails closed when no part blocks the Pawn. The client copy must match the host's so both predict the same collision.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The retail actor's Pawn-blocking geometry being a query-enabled component that Blocks ECC_Pawn (BP_Objective_Generator_C's ActorMesh, QueryAndPhysics).",
+        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-weapon-receiver",
+      "issues": [
+        614
+      ],
+      "summary": "The shared asset_pack_shapes.apply (Tribes3-Modded/T3BackEndServer#857) gives each pack shape a movement copy (the retail mesh's settings) and a weapon copy (the retail weapon hit box's settings, object 16), so hitscan hits on the TA shapes are found by hit validation as they were on the hit box. The client builds the same components as the host.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The retail weapon hit box being a query-enabled part that ignores ECC_Pawn and Blocks weapon channels (BP_Objective_Generator_C's BoxCollision, object 16).",
+        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending"
+    },
+    {
       "id": "asset-pack-model-version-match",
       "issues": [
         614

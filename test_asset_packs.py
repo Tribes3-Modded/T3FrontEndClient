@@ -345,8 +345,12 @@ local function report(line) log[#log+1]=line end
 local function component(kind,enabled)
  local self={kind=kind,enabled=enabled,responses={},visible=true}
  function self:GetCollisionEnabled() return self.enabled end
- function self:GetCollisionObjectType() return 6 end
- function self:GetCollisionResponseToChannel(channel) return channel%3 end
+ function self:GetCollisionObjectType() return self.object or self.base_object or 6 end
+ function self:GetCollisionResponseToChannel(channel)
+  if self.responses[channel]~=nil then return self.responses[channel] end
+  if self.base then return tonumber(self.base:sub(channel+1,channel+1)) end
+  return channel%3
+ end
  function self:SetCollisionEnabled(value) self.enabled=value end
  function self:SetCollisionObjectType(value) self.object=value end
  function self:SetCollisionResponseToChannel(channel,value) self.responses[channel]=value end
@@ -369,6 +373,22 @@ local function generator(team,x,y,z)
  -- As UE4SS returns it: a 1-based table of remote params, each read with :get().
  function self:K2_GetComponentsByClass() return {{get=function() return retail end}} end
  function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
+ return self
+end
+-- BP_Objective_Generator_C's parts in the order and with the settings the second Blueshift match logged (Dec 19):
+-- the retail weapon hit box (ignores Pawn), the mesh (QueryAndPhysics, blocks all), an overlay, the defender volume.
+local function real_generator(team,x,y,z)
+ local self=generator(team,x,y,z)
+ local function part(kind,enabled,object,base)
+  local c=component(kind,enabled);c.base_object=object;c.base=base;return c
+ end
+ self.parts={part('BoxCollision',1,16,'00002000022222120002201200222222'),
+             part('ActorMesh',3,0,'22222222022222222022202200222222'),
+             part('OverlayComponent',0,1,'11121111022222111020201200222222'),
+             part('GenerDefenderVolume',1,1,'00100000022222000000000000022222')}
+ function self:K2_GetComponentsByClass()
+  local list={};for i,c in ipairs(self.parts) do list[i]={get=function() return c end} end;return list
+ end
  return self
 end
 local function state(list)
@@ -470,6 +490,29 @@ return log,generators
         log, generators = self.run_lua(self.rows(), self.LAYOUT)
         self.assertEqual(len(generators[1].added), 8)
         self.assertTrue(generators[1].retail.visible)
+
+    def test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator(self):
+        # The second Blueshift match (Dec 19) copied the retail weapon hit box, which ignores the Pawn.
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, generators='{real_generator(1,1000,2000,250)}')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        generator = generators[1]
+        self.assertEqual(len(generator.added), 16)
+        movement = [shape for shape in generator.added.values() if shape.object == 0]
+        weapon = [shape for shape in generator.added.values() if shape.object == 16]
+        self.assertEqual((len(movement), len(weapon)), (8, 8))
+        for shape in movement:
+            self.assertEqual((shape.enabled, shape.responses[2], shape.responses[1], shape.responses[23]), (3, 2, 2, 2))
+        # The third Blueshift match: hitscan hits need the retail weapon hit box's settings on each TA shape.
+        for shape in weapon:
+            self.assertEqual((shape.enabled, shape.responses[2]), (1, 0))
+            self.assertEqual(''.join(str(shape.responses[c]) for c in range(32)), '00002000022222120002201200222222')
+        parts = {part.kind: part for part in generator.parts.values()}
+        self.assertEqual((parts['ActorMesh'].enabled, parts['BoxCollision'].enabled), (0, 0))
+        volume = parts['GenerDefenderVolume']
+        self.assertEqual(volume.enabled, 1)
+        self.assertEqual(''.join(str(volume.GetCollisionResponseToChannel(volume, c)) for c in range(32)),
+                         '00100000000000000000000000000000')
 
     def test_a_model_that_fails_keeps_the_retail_look_and_the_collision(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'

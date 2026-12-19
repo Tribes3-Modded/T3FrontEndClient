@@ -154,14 +154,22 @@ local function pack_placements(rows,roles)
 end
 
 -- Put the pack's shapes on a spawned retail actor (host) or its replicated copy (client).
--- ue = {valid, report, load_class(path)}. The new shape components take the retail collision's own object
--- type, per-channel responses and collision mode, so pawns, projectiles and traces meet them exactly as
--- they met the retail mesh, and hits still land on the retail actor, which keeps damage, health, power and
--- team. Then the retail components stop colliding. A failure before that point leaves the actor fully
--- retail and returns nil and the reason; it never leaves half of each.
+-- ue = {valid, report, load_class(path)}. The new shape components take the object type, per-channel
+-- responses and collision mode of the retail component that blocks the Pawn (the mesh), so pawns,
+-- projectiles and traces meet them as they met the retail mesh, and hits still land on the retail actor,
+-- which keeps damage, health, power and team. When the retail actor has a weapon hit box (a part that ignores
+-- the Pawn and blocks weapon channels), each shape also gets a copy with the hit box's settings, so the host's
+-- hit validation finds the shape as it found the hit box. Then the retail blocking components stop colliding,
+-- and retail volumes that overlap the Pawn keep only their overlaps. An actor with no Pawn-blocking component,
+-- or a failure before that point, leaves the actor fully retail and returns nil and the reason; it never
+-- leaves half of each.
 local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereComponent',
                capsule='/Script/Engine.CapsuleComponent'}
 local CHANNELS=32
+-- Engine enums: ECollisionChannel ECC_Pawn, ECollisionResponse, ECollisionEnabled.
+local ECC_PAWN=2
+local RESPONSE_IGNORE,RESPONSE_OVERLAP,RESPONSE_BLOCK=0,1,2
+local QUERY_ONLY,QUERY_AND_PHYSICS,QUERY_AND_PROBE=1,3,5
 
 -- FIX(asset-pack-generator-collision) #857: native arrays are read through their remote params.
 -- Depends on: UE4SS returning a UFunction's array (K2_GetComponentsByClass) as a 1-based Lua table of remote
@@ -187,12 +195,48 @@ local function apply(ue,actor,shapes)
   local component=native_element(found[i])
   if ue.valid(component) and component:GetCollisionEnabled()~=0 then retail[#retail+1]=component end
  end
- local template=retail[1]
- if not template then return nil,'retail_collision' end
- local object=template:GetCollisionObjectType()
- local enabled=template:GetCollisionEnabled()
- local responses={}
- for channel=0,CHANNELS-1 do responses[channel]=template:GetCollisionResponseToChannel(channel) end
+ if #retail==0 then return nil,'retail_collision' end
+ -- FIX(asset-pack-pawn-blocker) #857: the shapes copy the retail component that stops players.
+ -- Depends on: the retail actor's Pawn-blocking geometry being a query-enabled component that Blocks ECC_Pawn
+ -- (BP_Objective_Generator_C's ActorMesh, QueryAndPhysics), listed after trigger boxes that ignore Pawn
+ -- (BoxCollision, the retail weapon hit box). The second Blueshift match (Dec 19) copied BoxCollision, the first
+ -- colliding component: QueryOnly, Pawn ignored, so players and shots went through the TA boxes.
+ local template=nil
+ for _,component in ipairs(retail) do
+  local mode=component:GetCollisionEnabled()
+  if (mode==QUERY_ONLY or mode==QUERY_AND_PHYSICS or mode==QUERY_AND_PROBE)
+     and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_BLOCK then
+   if template==nil or (mode==QUERY_AND_PHYSICS and template:GetCollisionEnabled()~=QUERY_AND_PHYSICS) then
+    template=component
+   end
+  end
+ end
+ if not template then return nil,'retail_pawn_blocker' end
+ -- FIX(asset-pack-weapon-receiver) #857: each shape also gets a copy of the retail weapon hit box.
+ -- Depends on: the retail actor's weapon hit box being a query-enabled component that ignores ECC_Pawn and Blocks
+ -- weapon channels (BP_Objective_Generator_C's BoxCollision: QueryOnly, object 16), and the host's hit validation
+ -- accepting a predicted hit only when its own trace finds such a component. In the third Blueshift match (Dec 19)
+ -- every Sparrow hit on the TA boxes (object 0, copied from the mesh) was rejected: "traced against nothing",
+ -- BadTraceChannel. Projectiles (Spinfusor, mortar) still did damage through their own explosion.
+ local receiver=nil
+ for _,component in ipairs(retail) do
+  local mode=component:GetCollisionEnabled()
+  if receiver==nil and component~=template and (mode==QUERY_ONLY or mode==QUERY_AND_PHYSICS or mode==QUERY_AND_PROBE)
+     and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_IGNORE then
+   for channel=0,CHANNELS-1 do
+    if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then receiver=component;break end
+   end
+  end
+ end
+ local function profile(source)
+  local responses={}
+  for channel=0,CHANNELS-1 do responses[channel]=source:GetCollisionResponseToChannel(channel) end
+  return {object=source:GetCollisionObjectType(),enabled=source:GetCollisionEnabled(),responses=responses}
+ end
+ -- The movement copy blocks players as the mesh did; the weapon copy takes hits as the hit box did.
+ local profiles={profile(template)}
+ if receiver then profiles[2]=profile(receiver) end
+ local object,enabled=profiles[1].object,profiles[1].enabled
  local made={}
  local function undo(reason)
   for _,component in ipairs(made) do if ue.valid(component) then component:K2_DestroyComponent(actor) end end
@@ -201,23 +245,43 @@ local function apply(ue,actor,shapes)
  for index,shape in ipairs(shapes) do
   local class=ue.load_class(CLASSES[shape.kind])
   if not ue.valid(class) then return undo('class_'..shape.kind) end
-  local component=actor:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
-                                            Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
-  if not ue.valid(component) then return undo('component_'..index) end
-  made[#made+1]=component
-  -- The shapes stay where the source actor stood: retail floor settling never moves them.
-  component:SetAbsolute(true,true,true)
-  component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D={X=1,Y=1,Z=1}},
-                                 false,{},true)
-  if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
-  elseif shape.kind=='sphere' then component:SetSphereRadius(shape.radius,true)
-  else component:SetCapsuleSize(shape.radius,shape.half_height,true) end
-  component:SetCollisionObjectType(object)
-  for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,responses[channel]) end
-  component:SetCollisionEnabled(enabled)
+  for _,settings in ipairs(profiles) do
+   local component=actor:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
+                                             Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+   if not ue.valid(component) then return undo('component_'..index) end
+   made[#made+1]=component
+   -- The shapes stay where the source actor stood: retail floor settling never moves them.
+   component:SetAbsolute(true,true,true)
+   component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D={X=1,Y=1,Z=1}},
+                                  false,{},true)
+   if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
+   elseif shape.kind=='sphere' then component:SetSphereRadius(shape.radius,true)
+   else component:SetCapsuleSize(shape.radius,shape.half_height,true) end
+   component:SetCollisionObjectType(settings.object)
+   for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,settings.responses[channel]) end
+   component:SetCollisionEnabled(settings.enabled)
+  end
  end
- for _,component in ipairs(retail) do component:SetCollisionEnabled(0) end
- ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|object='..tostring(object))
+ -- Retail blocking geometry stops colliding (the mesh and the retail weapon hit box: TA boxes only, DeadManWalking,
+ -- Dec 19). A volume that overlaps the Pawn (GenerDefenderVolume) keeps its overlaps for gameplay, but loses
+ -- every Block, so nothing retail stops a player or a shot before the TA boxes do.
+ local off,kept=0,0
+ for _,component in ipairs(retail) do
+  if component~=template and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_OVERLAP then
+   for channel=0,CHANNELS-1 do
+    if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then
+     component:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE)
+    end
+   end
+   kept=kept+1
+  else
+   component:SetCollisionEnabled(0)
+   off=off+1
+  end
+ end
+ ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
+           '|volumes_kept='..kept..'|object='..tostring(object)..'|mode='..tostring(enabled)..
+           '|weapon_shapes='..(receiver and #shapes or 0)..'|weapon_object='..(receiver and tostring(profiles[2].object) or 'none'))
  return made,nil
 end
 
