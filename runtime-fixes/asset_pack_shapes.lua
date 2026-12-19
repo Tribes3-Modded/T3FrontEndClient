@@ -136,6 +136,23 @@ local function placement_shapes(rows,layout_role,placement,anchor)
  return shapes,nil
 end
 
+-- FIX(asset-pack-needs-placements) #857
+-- Depends on: network.lua and the client passing every base-kit placement's layout role.
+-- How many of a map's placements the packs back, or nil and why. roles lists each placement's layout role
+-- (generator, radar, turret). A map that names packs but places nothing they carry is refused
+-- (no_pack_placements): host and client both refuse it, so it never reaches a match half configured.
+local function pack_placements(rows,roles)
+ if type(rows)~='table' or type(rows.roles)~='table' then return nil,'no_asset_packs' end
+ if type(roles)~='table' then return nil,'no_pack_placements' end
+ local count=0
+ for _,layout_role in ipairs(roles) do
+  local role=LAYOUT_ROLES[layout_role]
+  if role and rows.roles[role] then count=count+1 end
+ end
+ if count==0 then return nil,'no_pack_placements' end
+ return count,nil
+end
+
 -- Put the pack's shapes on a spawned retail actor (host) or its replicated copy (client).
 -- ue = {valid, report, load_class(path)}. The new shape components take the retail collision's own object
 -- type, per-channel responses and collision mode, so pawns, projectiles and traces meet them exactly as
@@ -190,5 +207,5 @@ local function apply(ue,actor,shapes)
 end
 
 return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
-        source_transform=source_transform,anchor_drift=anchor_drift,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
+        source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         MAX_SHAPES=MAX_SHAPES}

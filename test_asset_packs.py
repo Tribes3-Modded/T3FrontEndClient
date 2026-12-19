@@ -128,9 +128,6 @@ class MatchRowsTest(unittest.TestCase):
         with self.assertRaises(AssetPackRefused):
             self.rows('return {}')
 
-    def test_a_pack_map_without_source_placements_is_refused(self):
-        with self.assertRaisesRegex(AssetPackRefused, 'source placements'):
-            self.rows(OBJECTIVES.replace('source_transform=' + PLACEMENT, ''))
 
     def test_a_pack_not_in_the_cache_is_refused(self):
         asset_packs.cache_file(self.root, SHA).write_bytes(b'{}')
@@ -435,6 +432,18 @@ return log,generators
                         lines)
         self.assertEqual(len(generators[1].added), 0)
         self.assertEqual(generators[1].retail.enabled, 3)
+
+    def test_a_pack_map_without_pack_placements_stops_the_game(self):
+        # The host's rule (pack_placements): a pack map must place a role its packs carry.
+        log, generators = self.run_lua(self.rows(), '{{id="r1",role="radar",team=1,anchor_position_cm={0,0,0}}}')
+        lines = list(log.values())
+        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'no_pack_placements' in line
+                            for line in lines), lines)
+        self.assertEqual(len(generators[1].added), 0)
+
+    def test_a_generator_placement_without_source_transform_stops_the_game(self):
+        log, _ = self.run_lua(self.rows(), self.LAYOUT.replace('source_transform=' + PLACEMENT, ''))
+        self.assertTrue(any('placement_invalid=g1 source_transform' in line for line in log.values()))
 
     def test_a_pack_map_without_its_layout_stops_the_game(self):
         log, _ = self.run_lua(self.rows(), 'nil')

@@ -81,7 +81,10 @@ local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,r
 -- A map with asset packs gets the pack's collision on this client's copy of each replicated retail generator,
 -- exactly as the host builds it, so movement prediction agrees. Anything that can't be built stops the game
 -- (RUNTIME_ERROR|asset_pack_...): this client never plays against different collision from the host. The
--- model is optional: it is drawn only for the announced version, and any model failure keeps the retail look.
+-- model is optional per player: it is drawn only for the announced version, and any model failure keeps the
+-- retail look. REQUIRED FOLLOW-UP for #614 (DMW, Dec 19): step 1 is not done until the skeletal TA generator
+-- model, with its damage morphs, is installed and drawn. Only a static mesh is drawn here and nothing installs
+-- a model yet.
 local asset_pack_runtime=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -106,18 +109,20 @@ local asset_pack_runtime=function(env)
     if type(row)=='table' and row.asset_pack_gameplay~=nil then
      local layout=row.asset_pack_layout
      assert(type(layout)=='table' and #layout>0,'layout_missing='..tostring(id))
-     local placed=0
+     -- The host's own rule (network.lua): a pack map must place at least one role its packs carry.
+     local roles={}
+     for index,entry in ipairs(layout) do roles[index]=entry.role end
+     local placed,none=module().pack_placements(row.asset_pack_gameplay,roles)
+     assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,
                                                   entry.anchor_position_cm)
       if made then
        assert(entry.role=='generator','role_unsupported='..tostring(entry.role))
-       placed=placed+1
       else
        assert(reason=='retail_role','placement_invalid='..tostring(entry.id or index)..'|'..tostring(reason))
       end
      end
-     assert(placed>0,'no_pack_placements='..tostring(id))
      report('ASSET_PACK_CLIENT_READY|map='..tostring(id)..'|placements='..placed)
     end
    end
@@ -151,6 +156,7 @@ local asset_pack_runtime=function(env)
  local function draw_model(row,generator,entry,model)
   local role=row.asset_pack_gameplay.roles.generator
   local frame=module().source_transform(entry.source_transform)
+  -- REQUIRED FOLLOW-UP (#614): skeletal models (TA's generator, with damage morphs) are not drawn yet.
   if not frame or model.kind~='static' then return nil,'model_kind' end
   local mesh=env.load_asset(model.mesh)
   if not valid(mesh) then return nil,'model_mesh' end

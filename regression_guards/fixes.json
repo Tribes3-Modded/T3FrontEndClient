@@ -748,6 +748,24 @@
         "test_asset_packs.ClientLuaTest.test_a_map_without_packs_is_untouched"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-needs-placements",
+      "issues": [
+        614
+      ],
+      "summary": "Shared with T3BackEndServer#857: a map that names asset packs but places no role its packs carry is refused by one rule, pack_placements in the shared module; the host refuses to start it and the client stops before joining.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "network.lua and lua/client.lua passing every base-kit placement's layout role to pack_placements."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_a_pack_map_without_pack_placements_stops_the_game"
+      ],
+      "in_game": "pending"
     }
   ]
 }

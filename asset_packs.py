@@ -155,7 +155,9 @@ def installed_model(workspace, pack_id):
     """The version of the cooked model installed for a pack, or None.
 
     The model installer writes ``asset-packs/models/<id>.json`` ({id, version}) once the model's files are
-    verified and staged; nothing installs a model before the first pack is published."""
+    verified and staged. REQUIRED FOLLOW-UP for #614, not optional (DMW, Dec 19): that installer (download
+    from the store, verify, stage under content/Community/AssetPacks/) is not built yet, so this returns None
+    until it is, and every pack actor keeps the retail look."""
     if not isinstance(pack_id, str) or not apc.PACK_ID.fullmatch(pack_id):
         return None
     path = Path(workspace) / CACHE / 'models' / (pack_id + '.json')
@@ -181,7 +183,9 @@ def _model(document, role, asset_root):
             or not mesh.startswith(asset_root.rstrip('/') + '/')):
         return None
     if kind != 'static':
-        return None  # Skeletal models are not drawn yet; the role keeps the retail look.
+        # REQUIRED FOLLOW-UP for #614, not optional (DMW, Dec 19): draw skeletal models, the TA generator with
+        # its damage morphs. Until then the role keeps the retail look.
+        return None
     return {'mesh': mesh, 'kind': kind}
 
 
@@ -199,8 +203,6 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print):
     announced = tuple(row['id'] for row in announcement['packs'])
     if tuple(apc.resolve(None, ids)) != announced:
         raise AssetPackRefused('The host announced different asset packs from the ones this map names.')
-    if 'source_transform' not in objectives_text:
-        raise AssetPackRefused('This map names asset packs but has no source placements. Update the map.')
     packs, documents = [], {}
     for row in announcement['packs']:
         raw = cached(workspace, row)
