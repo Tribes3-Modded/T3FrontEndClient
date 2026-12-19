@@ -18,10 +18,12 @@ class CheckSourceTest(unittest.TestCase):
         self.local, self.peer = self.root / 'local', self.root / 'peer'
         module = b'value = 1\n'
         self.pins = {'shared.py': sha256(module).hexdigest()}
+        source = Path(__file__).parent
+        self.runtime = json.loads((source / 'shared-contracts.json').read_bytes())['map_runtime']
         for checkout in (self.local, self.peer):
             checkout.mkdir()
             # A real set of Lua pairs with tiny, independent protocol manifests.
-            source = Path(__file__).parent
+            shutil.copyfile(source / 'release_contract.py', checkout / 'release_contract.py')
             for folder in ('runtime-fixes', 'host/lua' if (source / 'host/lua').is_dir() else 'lua'):
                 (checkout / folder).mkdir(parents=True)
                 for script in (source / folder).glob('*.lua'):
@@ -33,10 +35,9 @@ class CheckSourceTest(unittest.TestCase):
         self.checker = tools / 'check_source.py'
         shutil.copyfile(Path(__file__).parent / 'tools/check_source.py', self.checker)
 
-    @staticmethod
-    def write_pins(checkout, files):
-        (checkout / 'shared-contracts.json').write_text(json.dumps({'format': 1, 'files': files}),
-                                                        encoding='utf-8')
+    def write_pins(self, checkout, files):
+        contract = {'format': 1, 'files': files, 'map_runtime': self.runtime}
+        (checkout / 'shared-contracts.json').write_text(json.dumps(contract), encoding='utf-8')
 
     def run_checker(self, *args, optimized=False):
         flags = ['-B', '-O'] if optimized else ['-B']
@@ -46,6 +47,39 @@ class CheckSourceTest(unittest.TestCase):
     def test_matching_manifests_and_files_pass(self):
         result = self.run_checker('--peer', str(self.peer))
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_identical_missing_or_incomplete_inventories_never_disable_validation(self):
+        partial = dict(self.runtime)
+        del partial['lua/geometry_runtime.lua']
+        for fields in ({}, {'map_runtime': None}, {'map_runtime': {}}, {'map_runtime': partial}):
+            for checkout in (self.local, self.peer):
+                doc = {'format': 1, 'files': self.pins, **fields}
+                (checkout / 'shared-contracts.json').write_text(json.dumps(doc), encoding='utf-8')
+            for args in ((), ('--peer', str(self.peer))):
+                with self.subTest(fields=fields, paired=bool(args)):
+                    result = self.run_checker(*args, optimized=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('shared map runtime inventory is incomplete', result.stderr)
+
+    def test_missing_peer_inventory_and_one_sided_script_drift_are_rejected(self):
+        path = self.peer / 'shared-contracts.json'
+        path.write_text(json.dumps({'format': 1, 'files': self.pins}), encoding='utf-8')
+        result = self.run_checker('--peer', str(self.peer), optimized=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Paired map runtime pins differ', result.stderr)
+        self.write_pins(self.peer, self.pins)
+        for checkout in (self.local, self.peer):
+            folder = 'host/lua' if (checkout / 'host').is_dir() else 'lua'
+            script = checkout / folder / 'geometry_runtime.lua'
+            original = script.read_bytes()
+            try:
+                script.write_bytes(original + b'-- drift\n')
+                args = ('--peer', str(self.peer)) if checkout == self.peer else ()
+                result = self.run_checker(*args, optimized=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('geometry_runtime.lua differs from the pinned shared map runtime', result.stderr)
+            finally:
+                script.write_bytes(original)
 
     def test_optimized_python_still_validates_local_and_peer_file_hashes(self):
         for checkout, expected in (

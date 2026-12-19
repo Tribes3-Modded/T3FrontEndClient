@@ -531,6 +531,21 @@
         "test_speed_cap_prediction.SpeedCapPredictionTest.test_local_velocity_caps_follow_respawns_and_class_changes"
       ],
       "in_game": "pending: test a capped private lobby, respawn and rejoin an uncapped match in the same Starter"
+    },
+    {
+      "id": "shared-map-inventory",
+      "issues": [589],
+      "summary": "Require current source checks to verify all shared map runtime hashes even if both manifests omit the same inventory.",
+      "code": ["tools/check_source.py"],
+      "depends_on": [
+        "The release contract defines the full map runtime inventory and normalizes packaged bytes for each side.",
+        "Both checked source trees supply matching map_runtime hashes in shared-contracts.json."
+      ],
+      "guards": [
+        "test_check_source.CheckSourceTest.test_identical_missing_or_incomplete_inventories_never_disable_validation",
+        "test_check_source.CheckSourceTest.test_missing_peer_inventory_and_one_sided_script_drift_are_rejected"
+      ],
+      "in_game": "not gameplay: source validation only, with no change to installed files or legacy release handling"
     }
   ]
 }

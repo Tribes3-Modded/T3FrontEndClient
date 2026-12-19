@@ -21,7 +21,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
 - [ ] #579 Fix registry and guard tests so confirmed fixes can't be silently undone
 - [ ] #582 Damaged-settings test reads moving origin/production and fails in full clones
-- [ ] #589 Check Starter gameplay scripts against their runtime copies
+- [x] #589 Check Starter gameplay scripts against their runtime copies
 
 ## Progress log
 
@@ -39,3 +39,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-18: Fix registry (#579, T3BackEndServer#801): Ubuntu Armor tab guard tests (fail on the old armor_supported gate) and a t2-minimap-turrets entry for #327/Tribes3MapTool#57. Branch dev/aoakeley. Source checks only.
 - 2026-12-18: Damaged-settings test (#582) pinned to stable v2026.12.11.017 instead of moving origin/production; full local suite now passes (1247 tests). Branch dev/aoakeley.
 - 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800. On dev/t24085, check four direct Lua mirrors and five embedded modules, including flag release and spectator scripts. Check host copies with --peer. Source checks only.
+- 2026-12-18: Refs #589 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Require a complete map_runtime inventory in current source. Optimized checker rejects missing or null pins and altered Lua. No installed runtime changes.

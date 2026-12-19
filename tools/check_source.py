@@ -117,15 +117,16 @@ def main():
  for root in roots:
   verify_runtime_copies(root)
  print(f'Gameplay Lua copies verified in {len(roots)} checkout(s).')
+ # FIX(shared-map-inventory) #589 (Starter) and #800 (backend)
+ # Depends on: release_contract.map_runtime_payload requires all shared Lua files in current source.
  runtime_pins=contract.get('map_runtime')
  if peer_contract is not None and peer_contract.get('map_runtime')!=runtime_pins:
   raise ValueError('Paired map runtime pins differ.')
- if runtime_pins is not None:
-  sys.path.insert(0,str(ROOT))
-  from release_contract import map_runtime_payload
-  for root in roots:
-   map_runtime_payload(lambda name:(root/name).read_bytes(),runtime_pins,
-                       host=(root/'host'/'lua').is_dir())
-  print(f'{len(runtime_pins)} shared map runtime files verified.')
+ sys.path.insert(0,str(ROOT))
+ from release_contract import map_runtime_payload
+ for root in roots:
+  map_runtime_payload(lambda name:(root/name).read_bytes(),runtime_pins,
+                      host=(root/'host'/'lua').is_dir())
+ print(f'{len(runtime_pins)} shared map runtime files verified.')
  print(f'{count} Python sources parsed; {len(contract["files"])} shared contracts verified; source artifact/credential checks passed.')
 if __name__=='__main__':main()
