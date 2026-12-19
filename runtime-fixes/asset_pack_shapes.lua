@@ -163,13 +163,25 @@ local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereCo
                capsule='/Script/Engine.CapsuleComponent'}
 local CHANNELS=32
 
+-- An element of a native array: the remote param's object, or the value itself when it is no remote param.
+local function native_element(element)
+ if type(element)=='userdata' or type(element)=='table' then
+  local ok,get=pcall(function() return element.get end)
+  if ok and type(get)=='function' then return element:get() end
+ end
+ return element
+end
+
 local function apply(ue,actor,shapes)
  if not ue.valid(actor) or type(shapes)~='table' or #shapes<1 then return nil,'actor' end
  local primitive=ue.load_class('/Script/Engine.PrimitiveComponent')
  local retail={}
+ -- UE4SS returns a UFunction's array as a 1-based Lua table of remote params: each element is read with
+ -- element:get(), as network.lua's component enumeration does. Calling a component method on the param
+ -- itself stopped the first Blueshift match ("attempt to call a nil value (method 'IsValid')", Dec 19).
  local found=actor:K2_GetComponentsByClass(primitive)
  for i=1,#found do
-  local component=found[i]
+  local component=native_element(found[i])
   if ue.valid(component) and component:GetCollisionEnabled()~=0 then retail[#retail+1]=component end
  end
  local template=retail[1]
@@ -208,4 +220,4 @@ end
 
 return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
-        MAX_SHAPES=MAX_SHAPES}
+        MAX_SHAPES=MAX_SHAPES,native_element=native_element}
