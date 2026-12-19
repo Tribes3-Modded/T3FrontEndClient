@@ -168,6 +168,59 @@ class CheckSourceTest(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def _host_peer(self):
+        # Starter CI has no backend checkout. Give its peer the host packaging
+        # shape while keeping the real pinned map scripts and weather composite.
+        from tools.check_source import HOST_FACTORIES, HOST_MIRRORS
+        lua = self.peer / 'host/lua'
+        fixes = self.peer / 'runtime-fixes'
+        shutil.copytree(self.peer / 'lua', lua)
+        shutil.copyfile(fixes / 'snowblind_weather_fingerprint.lua', lua / 'snowblind_weather.lua')
+        for stem in HOST_MIRRORS:
+            path = fixes / (stem + '.lua')
+            if not path.exists():
+                path.write_bytes(b'return true\n')
+            shutil.copyfile(path, lua / path.name)
+        blocks = []
+        # Include the turret pair even when testing a checker that accidentally omitted it.
+        factories = [row for row in HOST_FACTORIES if row[0] != 'base_turrets']
+        factories.append(('base_turrets', 'baseKitTurretFactory', 1))
+        for stem, factory, gap in factories:
+            (fixes / (stem + '.lua')).write_bytes(b'return true\n')
+            blocks.append(f'local {factory}=(function()\nreturn true\n' + '\n' * gap + 'end)()\n')
+        (lua / 'network.lua').write_bytes(''.join(blocks).encode())
+        (fixes / 'edition_2026_turret_pads.lua').write_bytes(b'return true\n')
+        (lua / 'legacy_objective_layouts.lua').write_bytes(b' local pads=(function()\nreturn true\n end)()\n')
+
+    def test_turret_factory_cannot_drift_in_host_or_peer(self):
+        hosts = [self.peer]
+        if (self.local / 'host').exists():
+            hosts.append(self.local)
+        else:
+            self._host_peer()
+        for host in hosts:
+            args = ('--peer', str(host)) if host == self.peer else ()
+            result = self.run_checker(*args, optimized=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            module = host / 'runtime-fixes/base_turrets.lua'
+            script = host / 'host/lua/network.lua'
+            marker = b'local baseKitTurretFactory=(function()\n'
+            self.assertEqual(script.read_bytes().count(marker), 1)
+            for path in (module, script):
+                with self.subTest(host=host.name, file=path.name):
+                    original = path.read_bytes()
+                    try:
+                        if path == module:
+                            path.write_bytes(b'-- drift\n' + original)
+                        else:
+                            path.write_bytes(original.replace(marker, marker + b'-- drift\n', 1))
+                        result = self.run_checker(*args, optimized=True)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('Embedded runtime copy differs:', result.stderr)
+                        self.assertIn('base_turrets.lua', result.stderr)
+                    finally:
+                        path.write_bytes(original)
+
     def test_snowblind_original_is_checked_inside_the_composite(self):
         module = self.peer / 'runtime-fixes/snowblind_weather.lua'
         module.write_bytes(module.read_bytes() + b'-- drift\n')

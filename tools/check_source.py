@@ -31,6 +31,9 @@ STARTER_MIRRORS = COMMON_MIRRORS | {'spectator_client', 'spectator_materials'}
 # Standalone module, factory in the live script, blank lines before its closing
 # delimiter. Only these wrappers are packaging. Compare the entire body as bytes.
 HOST_FACTORIES = (
+    # FIX(host-turret-copies) #607 (Starter) and #800 (backend)
+    # Depends on: both checkers compare the complete turret factory in each host checkout.
+    ('base_turrets', 'baseKitTurretFactory', 1),
     ('flag_return', 'flagReturnFactory', 1),
     ('flag_thrower_guard', 'flagThrowerGuardFactory', 1),
     ('grenade_launcher', 'grenadeLauncherFactory', 0),
