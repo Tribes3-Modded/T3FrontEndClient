@@ -24,7 +24,7 @@ def verify_peer_pins(peer, local_pins):
 
 # Files shipped as standalone scripts as well as in the launcher/host Lua tree.
 # Keep the inventory even for mirrors discovered by name, so a deletion fails.
-COMMON_MIRRORS = {'flag_markers', 'flag_projection'}
+COMMON_MIRRORS = {'flag_markers', 'flag_projection', 'asset_pack_shapes'}
 HOST_MIRRORS = COMMON_MIRRORS | {'energy_regen', 'flag_capture', 'lift_zones'}
 STARTER_MIRRORS = COMMON_MIRRORS | {'spectator_client', 'spectator_materials'}
 

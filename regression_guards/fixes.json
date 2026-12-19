@@ -638,6 +638,134 @@
         "test_check_source.CheckSourceTest.test_turret_factory_cannot_drift_in_host_or_peer"
       ],
       "in_game": "Source validation only. No player-facing change."
+    },
+    {
+      "id": "asset-pack-client-collision",
+      "issues": [
+        614
+      ],
+      "summary": "On a match whose host announces asset packs, the Starter verifies each announced pack.json by SHA-256 (cache, store, then host), builds the host's runtime rows from those bytes, and lua/client.lua puts the same shapes on its copy of each replicated retail generator. Anything it can't verify or build refuses the join or stops the game; it never plays against different collision from the host. A match without assetPacks is untouched.",
+      "code": [
+        "community_game.py",
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "community_transport validating assetPacks on the match target and sending X-T3-Starter-Release.",
+        "The host announcing the exact pack.json it builds collision from and serving it on the lobby file route by SHA-256.",
+        "The Map Tool writing each pack placement's source_transform and anchor_position_cm in editor_layout entries.",
+        "runtime-fixes/asset_pack_shapes.lua staying byte-identical with the host's copy (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_asset_packs.FetchTest.test_the_store_comes_before_the_host_and_fills_the_cache",
+        "test_asset_packs.FetchTest.test_no_source_with_the_announced_bytes_refuses_the_join",
+        "test_asset_packs.MatchRowsTest.test_rows_equal_the_hosts_rows",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join",
+        "test_asset_packs.JoinTest.test_no_announcement_changes_nothing",
+        "test_asset_packs.JoinTest.test_a_client_that_cannot_build_packs_is_refused",
+        "test_asset_packs.DefinitionsTest.test_rows_render_like_the_host",
+        "test_asset_packs.ClientLuaTest.test_the_generator_gets_the_hosts_shapes",
+        "test_asset_packs.ClientLuaTest.test_a_map_without_packs_is_untouched",
+        "test_asset_packs.ClientLuaTest.test_client_template_wires_the_runtime"
+      ],
+      "in_game": "pending: DMW_Blueshift_TA on GS01, walk into and shoot the TA generator boxes; no rubber-banding against them."
+    },
+    {
+      "id": "asset-pack-model-version-match",
+      "issues": [
+        614
+      ],
+      "summary": "The pack model is drawn only when the installed model is exactly the announced pack.json version and a static mesh under the pack's asset root; otherwise, or when it fails to load, the generator keeps the retail look and the same pack collision.",
+      "code": [
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "A model installer recording asset-packs/models/<id>.json with the installed version (not built yet).",
+        "lua/client.lua's draw_model removing what it added and restoring retail visibility on any failure."
+      ],
+      "guards": [
+        "test_asset_packs.ModelVersionTest.test_another_model_version_draws_retail_with_the_same_collision",
+        "test_asset_packs.ModelVersionTest.test_the_announced_version_draws_the_model",
+        "test_asset_packs.ModelVersionTest.test_a_mesh_outside_the_pack_or_a_skeletal_mesh_draws_retail",
+        "test_asset_packs.ClientLuaTest.test_the_model_draws_only_when_announced_and_retail_is_hidden",
+        "test_asset_packs.ClientLuaTest.test_a_model_that_fails_keeps_the_retail_look_and_the_collision"
+      ],
+      "in_game": "pending: no cooked TA-BASE model exists yet."
+    },
+    {
+      "id": "asset-pack-generator-collision",
+      "issues": [
+        614
+      ],
+      "summary": "Shared with T3BackEndServer#857: the shared module turns a pack role's source collision, the placement's source_transform and the map's units per metre into the same world shapes on host and client, and puts them on the retail actor with its own collision settings.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract.runtime_rows writing each role's source_scale, pivot and shapes.",
+        "The Map Tool writing each pack-backed placement's source_transform."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_generator_gets_the_hosts_shapes",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-anchor-drift",
+      "issues": [
+        614
+      ],
+      "summary": "Shared with T3BackEndServer#857: a pack placement whose retail anchor_position_cm is more than ANCHOR_TOLERANCE_CM from its source_transform is refused; on the client that stops the game before it joins.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The Map Tool writing anchor_position_cm and source_transform for the same TA actor.",
+        "lua/client.lua passing the layout entry's anchor_position_cm to placement_shapes."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_anchor_drift_stops_the_game_before_join"
+      ],
+      "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-opt-in-only",
+      "issues": [
+        614
+      ],
+      "summary": "Shared with T3BackEndServer#857: only a map whose objectives.lua names asset_packs uses packs; the <SET>-BASE default stays off.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The Map Tool writing asset_packs only on a map that opts in (DMW_Blueshift_TA in step 1)."
+      ],
+      "guards": [
+        "test_asset_packs.OptInOnlyTest.test_maps_without_asset_packs_get_no_packs",
+        "test_asset_packs.ClientLuaTest.test_a_map_without_packs_is_untouched"
+      ],
+      "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-needs-placements",
+      "issues": [
+        614
+      ],
+      "summary": "Shared with T3BackEndServer#857: a map that names asset packs but places no role its packs carry is refused by one rule, pack_placements in the shared module; the host refuses to start it and the client stops before joining.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "network.lua and lua/client.lua passing every base-kit placement's layout role to pack_placements."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_a_pack_map_without_pack_placements_stops_the_game"
+      ],
+      "in_game": "pending"
     }
   ]
 }

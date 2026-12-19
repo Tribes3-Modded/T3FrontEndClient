@@ -38,6 +38,7 @@ except ImportError:  # Starter updates replace this file but not community_maps.
         return dict(value)
 from map_sync_contract import CATALOG_HEADER, CATALOG_VERSION, SESSION_HEADER, SESSION_VERSION, valid_sha, MINIMAP_HEADER, MINIMAP_VERSION
 from player_names import display_name
+from asset_pack_contract import validated_announcement
 
 MAX_LOBBY_BOTS = 12
 PRIVATE_ADMISSION_HEADER = 'X-T3-Private-Join'
@@ -46,6 +47,9 @@ SETUP_LOBBIES_HEADER = 'X-T3-Setup-Lobbies'
 OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
 WEATHER_HEADER = 'X-T3-Match-Weather'
+# The Starter's release (RELEASE.json), or 'source' for a source build. A host refuses Starters below an
+# asset pack's minClientVersion on maps that use packs (docs/ASSET_PACKS.md, #857); older Starters send none.
+STARTER_RELEASE_HEADER = 'X-T3-Starter-Release'
 
 DEFAULT_LOBBY_RULES = {'flagIndicators': True, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
 MAX_SCORE_LIMIT = 50
@@ -343,6 +347,8 @@ class CommunityClient:
         self.player_id = None
         self._watch_tokens = {}
         self.server_maps = None
+        # Set by the Starter to its release version (or 'source') once it can build asset pack gameplay data.
+        self.starter_release = None
         self.lock = threading.RLock()
 
     address_error = 'Lobby server must use Tailscale IPv4.'
@@ -356,7 +362,8 @@ class CommunityClient:
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',
                 MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
-                WEATHER_HEADER: '1'}
+                WEATHER_HEADER: '1',
+                **({STARTER_RELEASE_HEADER: self.starter_release} if self.starter_release else {})}
 
     def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None, on_sent=None):
         headers = self.request_headers()
@@ -655,6 +662,12 @@ class CommunityClient:
             if type(match['weather']) is not bool:
                 raise CommunityError('Invalid match weather policy.')
             target['weather'] = match['weather']
+        if 'assetPacks' in match:
+            # The exact pack.json files this match plays with (docs/ASSET_PACKS.md, #857).
+            try:
+                target['assetPacks'] = validated_announcement(match['assetPacks'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match asset packs.') from exc
         if 'minimapVisibility' in match:
             if match['minimapVisibility'] not in ('hidden', 'hidden_if_sensorless'):
                 raise CommunityError('Invalid match minimap policy.')

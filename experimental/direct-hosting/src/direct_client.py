@@ -388,6 +388,9 @@ class DirectClient(CommunityClient):
         if self.unlisted:
             d = UnlistedConnection(d)
         self.connection=d;self.access_token=d['access_token'];self.direct_session=secrets.token_hex(16);self.proxies={}
+        # This Starter builds asset pack collision (asset_packs.py, #614), so it says which release it is.
+        from asset_packs import starter_release
+        self.starter_release = starter_release(ROOT)
         self.proximity_supported = False
         self.proximity_enabled = threading.Event()
         self.proximity_settings = proximity_settings

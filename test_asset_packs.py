@@ -1,0 +1,524 @@
+"""Asset pack gameplay data on the client (#614, T3BackEndServer#857 and docs/ASSET_PACKS.md there)."""
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from lupa.lua54 import LuaRuntime
+
+import asset_pack_contract as apc
+import asset_packs
+from asset_packs import AssetPackRefused
+
+ROOT = Path(__file__).resolve().parent
+FIXTURE = ROOT / 'testdata/asset_packs/TA-BASE.fixture.json'
+SHAPES = ROOT / 'runtime-fixes/asset_pack_shapes.lua'
+DATA = FIXTURE.read_bytes()
+SHA = hashlib.sha256(DATA).hexdigest()
+VERSION = json.loads(DATA)['version']
+UNITS = 52.0833
+ANNOUNCEMENT = {'style': 'source_game_default',
+                'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': SHA, 'bytes': len(DATA)}]}
+PLACEMENT = '{position_cm={1000,2000,300},rotation_xyzw={0,0,0,1}}'
+OBJECTIVES = ('return setmetatable({\n asset_packs={"TA-BASE"},\n source_units_per_metre=52.0833,\n'
+              ' editor_layout={layout={entries={{id="g1",role="generator",team=1,anchor_position_cm={1000.5,2000,300},'
+              'source_transform=' + PLACEMENT + '}}}}},{})\n')
+
+
+def workspace_with(root, data=DATA):
+    path = asset_packs.cache_file(root, SHA)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    return path
+
+
+class FetchTest(unittest.TestCase):
+    """The exact announced pack.json: cache, then store, then host; anything else refuses the join."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.log = []
+
+    def fetch(self, *, store=None, host=None):
+        opener = None
+        if store is not None:
+            def opener(request, timeout):
+                self.log.append(('store', request.full_url))
+                if isinstance(store, Exception):
+                    raise store
+                return mock.MagicMock(status=200, read=lambda limit: store[:limit],
+                                      __enter__=lambda s: s, __exit__=lambda *a: False)
+
+        def host_get(sha, size):
+            self.log.append(('host', sha))
+            if isinstance(host, Exception):
+                raise host
+            return host
+        return asset_packs.fetch(ANNOUNCEMENT, self.root, store=('https://store.example', 'v1') if store is not None else None,
+                                 store_open=opener, host_get=host_get if host is not None else None,
+                                 emit=lambda line: None)
+
+    def test_the_cache_is_used_without_any_download(self):
+        workspace_with(self.root)
+        result = self.fetch(store=b'other', host=b'other')
+        self.assertEqual(result['TA-BASE'].read_bytes(), DATA)
+        self.assertEqual(self.log, [])
+
+    def test_the_store_comes_before_the_host_and_fills_the_cache(self):
+        self.fetch(store=DATA, host=DATA)
+        self.assertEqual(self.log, [('store', f'https://store.example/v1/files/{SHA}')])
+        self.assertEqual(asset_packs.cached(self.root, ANNOUNCEMENT['packs'][0]), DATA)
+
+    def test_a_store_copy_with_another_hash_falls_back_to_the_host(self):
+        self.fetch(store=DATA + b' ', host=DATA)
+        self.assertEqual([source for source, _ in self.log], ['store', 'host'])
+        self.assertEqual(asset_packs.cached(self.root, ANNOUNCEMENT['packs'][0]), DATA)
+
+    def test_a_store_failure_falls_back_to_the_host(self):
+        self.fetch(store=OSError('offline'), host=DATA)
+        self.assertEqual([source for source, _ in self.log], ['store', 'host'])
+
+    def test_no_source_with_the_announced_bytes_refuses_the_join(self):
+        changed = DATA.replace(b'2.5', b'3.5')
+        with self.assertRaisesRegex(AssetPackRefused, 'TA-BASE'):
+            self.fetch(store=changed, host=changed)
+        self.assertIsNone(asset_packs.cached(self.root, ANNOUNCEMENT['packs'][0]))
+
+    def test_a_damaged_cache_is_not_used(self):
+        workspace_with(self.root, DATA[:-1] + b' ')
+        with self.assertRaises(AssetPackRefused):
+            self.fetch()
+        self.fetch(host=DATA)
+        self.assertEqual(asset_packs.cached(self.root, ANNOUNCEMENT['packs'][0]), DATA)
+
+    def test_an_invalid_announcement_is_refused(self):
+        with self.assertRaises(apc.AssetPackError):
+            asset_packs.fetch(dict(ANNOUNCEMENT, style='other'), self.root, emit=lambda line: None)
+
+
+class MatchRowsTest(unittest.TestCase):
+    """The client builds exactly the host's runtime rows from the same pack.json bytes."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        workspace_with(self.root)
+
+    def rows(self, objectives=OBJECTIVES, announcement=ANNOUNCEMENT):
+        return asset_packs.match_rows(announcement, objectives, self.root, emit=lambda line: None)
+
+    def test_rows_equal_the_hosts_rows(self):
+        host = apc.runtime_rows([('TA-BASE', VERSION, SHA, json.loads(DATA))], UNITS)
+        result = self.rows()
+        self.assertEqual(result['gameplay'], host)
+        self.assertEqual(apc.lua_value(result['gameplay']), apc.lua_value(host))
+        self.assertEqual(result['models'], {})
+
+    def test_the_map_must_name_the_announced_packs(self):
+        with self.assertRaisesRegex(AssetPackRefused, 'different asset packs'):
+            self.rows(OBJECTIVES.replace('"TA-BASE"', '"TA-BASE","TA-VEH"'))
+        with self.assertRaises(AssetPackRefused):
+            self.rows('return {}')
+
+
+    def test_a_pack_not_in_the_cache_is_refused(self):
+        asset_packs.cache_file(self.root, SHA).write_bytes(b'{}')
+        with self.assertRaises(AssetPackRefused):
+            self.rows()
+
+    def test_a_role_the_client_cannot_build_refuses_the_join(self):
+        document = json.loads(DATA)
+        document['roles']['sensor'] = document['roles']['generator']
+        data = json.dumps(document).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        path = asset_packs.cache_file(self.root, sha)
+        path.write_bytes(data)
+        announcement = {'style': 'source_game_default',
+                        'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
+        with self.assertRaisesRegex(AssetPackRefused, 'sensor'):
+            self.rows(announcement=announcement)
+
+
+class ModelVersionTest(unittest.TestCase):
+    """The model is drawn only from exactly the announced version; the collision never depends on it."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        document = json.loads(DATA)
+        document['roles']['generator']['model'] = {'mesh': '/Game/Community/AssetPacks/TA/BASE/SM_Generator.SM_Generator',
+                                                   'mesh_kind': 'static'}
+        self.data = json.dumps(document).encode()
+        self.row = {'id': 'TA-BASE', 'version': VERSION, 'sha256': hashlib.sha256(self.data).hexdigest(),
+                    'bytes': len(self.data)}
+        path = asset_packs.cache_file(self.root, self.row['sha256'])
+        path.parent.mkdir(parents=True)
+        path.write_bytes(self.data)
+
+    def install(self, version):
+        path = self.root / 'asset-packs/models/TA-BASE.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'id': 'TA-BASE', 'version': version}), encoding='utf-8')
+
+    def rows(self):
+        return asset_packs.match_rows({'style': 'source_game_default', 'packs': [self.row]}, OBJECTIVES, self.root,
+                                      emit=lambda line: None)
+
+    def test_no_installed_model_draws_retail(self):
+        self.assertEqual(self.rows()['models'], {})
+
+    def test_another_model_version_draws_retail_with_the_same_collision(self):
+        self.install('2026.12.18.001')
+        result = self.rows()
+        self.assertEqual(result['models'], {})
+        self.install(VERSION)
+        self.assertEqual(self.rows()['gameplay'], result['gameplay'])
+
+    def test_the_announced_version_draws_the_model(self):
+        self.install(VERSION)
+        self.assertEqual(self.rows()['models'], {'generator': {
+            'mesh': '/Game/Community/AssetPacks/TA/BASE/SM_Generator.SM_Generator', 'kind': 'static',
+            'pack': 'TA-BASE', 'version': VERSION}})
+
+    def test_a_mesh_outside_the_pack_or_a_skeletal_mesh_draws_retail(self):
+        self.install(VERSION)
+        for model in ({'mesh': '/Game/Community/AssetPacks/T2/BASE/SM_G.SM_G', 'mesh_kind': 'static'},
+                      {'mesh': '/Game/Topaz/SM_G.SM_G', 'mesh_kind': 'static'},
+                      {'mesh': '/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G', 'mesh_kind': 'skeletal'}):
+            document = json.loads(self.data)
+            document['roles']['generator']['model'] = model
+            data = json.dumps(document).encode()
+            self.row = dict(self.row, sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+            asset_packs.cache_file(self.root, self.row['sha256']).write_bytes(data)
+            self.assertEqual(self.rows()['models'], {}, model)
+
+
+class StarterReleaseTest(unittest.TestCase):
+    """The Starter says which release it is; a host refuses Starters that send nothing on pack maps."""
+
+    def test_release_source_and_unreadable(self):
+        from release_contract import release_file
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(asset_packs.starter_release(root), 'source')
+            (root / 'RELEASE.json').write_bytes(release_file('test', '2026.12.19.002'))
+            self.assertEqual(asset_packs.starter_release(root), '2026.12.19.002')
+            (root / 'RELEASE.json').write_bytes(b'{')
+            self.assertIsNone(asset_packs.starter_release(root))
+
+    def test_header_is_sent_only_when_set(self):
+        from community_transport import CommunityClient, STARTER_RELEASE_HEADER
+        client = CommunityClient.__new__(CommunityClient)
+        client.starter_release, client.authority = None, 'h:1'
+        self.assertNotIn(STARTER_RELEASE_HEADER, client.request_headers())
+        client.starter_release = '2026.12.19.002'
+        self.assertEqual(client.request_headers()[STARTER_RELEASE_HEADER], '2026.12.19.002')
+
+    def test_the_starters_set_it(self):
+        for name, text in (('desktop_launcher.py', 'lobby.starter_release = starter_release(CLIENT_PACKAGE)'),
+                           ('experimental/direct-hosting/src/direct_client.py',
+                            'self.starter_release = starter_release(ROOT)')):
+            self.assertIn(text, (ROOT / name).read_text(encoding='utf-8'), name)
+
+    def test_the_hosts_refusal_message_reaches_the_player(self):
+        from community_transport import CommunityClient, CommunityError
+        client = CommunityClient.__new__(CommunityClient)
+        client.starter_release, client.token, client.test_source = 'source', None, None
+        client.hostname, client.port, client.server_address, client.context = 'h', 1, '1.1.1.1', None
+        client.origin, client.authority = 'https://h:1', 'h:1'
+        body = json.dumps({'error': 'Update your Starter to join this map.',
+                           'code': 'asset_pack_update_required'}).encode()
+        response = SimpleNamespace(status=409, read=lambda limit: body,
+                                   getheader=lambda name, default='': 'application/json')
+        connection = mock.MagicMock()
+        connection.getresponse.return_value = response
+        with mock.patch('community_transport.PinnedHTTPSConnection', return_value=connection):
+            with self.assertRaisesRegex(CommunityError, 'Update your Starter to join this map.'):
+                client._request('join', {'code': 'ABCDEF', 'name': 'P'})
+
+
+class JoinTest(unittest.TestCase):
+    """A match without assetPacks is untouched; a pack match is fetched first or refused."""
+
+    def game(self, map_sync):
+        from community_game import CommunityGame
+        game = CommunityGame.__new__(CommunityGame)
+        import threading
+        game.lock, game.map_sync = threading.RLock(), map_sync
+        return game
+
+    def test_no_announcement_changes_nothing(self):
+        sync = mock.Mock()
+        self.assertIsNone(self.game(sync)._asset_packs({'map': 'X'}, 'prepared-client-v1'))
+        sync.fetch_asset_packs.assert_not_called()
+
+    def test_a_pack_match_is_fetched_before_launch(self):
+        sync = mock.Mock()
+        self.assertEqual(self.game(sync)._asset_packs({'assetPacks': ANNOUNCEMENT}, 'prepared-client-v1'),
+                         ANNOUNCEMENT)
+        sync.fetch_asset_packs.assert_called_once_with(ANNOUNCEMENT)
+
+    def test_a_client_that_cannot_build_packs_is_refused(self):
+        from community_transport import CommunityError
+        with self.assertRaisesRegex(CommunityError, 'Update the community client'):
+            self.game(None)._asset_packs({'assetPacks': ANNOUNCEMENT}, 'prepared-client-v1')
+        with self.assertRaisesRegex(CommunityError, 'Update the community client'):
+            self.game(mock.Mock())._asset_packs({'assetPacks': ANNOUNCEMENT}, 'verified-child-map-v1')
+        with self.assertRaisesRegex(CommunityError, 'Public CTF'):
+            self.game(mock.Mock())._asset_packs({'assetPacks': ANNOUNCEMENT}, 'prepared-client-v1', public=True)
+
+    def test_the_join_passes_the_announcement_to_the_client(self):
+        source = (ROOT / 'community_game.py').read_text(encoding='utf-8')
+        self.assertIn("argv += ['--asset-packs', json.dumps(asset_packs", source)
+        entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        self.assertIn("asset_packs=asset_pack_announcement(args.asset_packs), workspace=workspace", entry)
+
+    def test_host_route_fetch_is_gzip_and_checked_by_the_caller(self):
+        from map_sync import MapSync
+        sync = MapSync.__new__(MapSync)
+        sync.cancelled = mock.Mock()
+        sync._check_cancelled = lambda: None
+        sync.lobby = mock.Mock(request_headers=lambda: {})
+        packed = gzip.compress(DATA)
+        response = mock.MagicMock(status=200)
+        response.getheader.side_effect = lambda name, default=None: {
+            'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip'}.get(name, default)
+        stream = io.BytesIO(packed)
+        response.read.side_effect = stream.read
+        response.__enter__.return_value = response
+        connection = mock.MagicMock()
+        connection.getresponse.return_value = response
+        sync._connection = lambda: connection
+        self.assertEqual(sync._host_asset_pack(SHA, len(DATA)), DATA)
+        self.assertTrue(connection.request.call_args[0][1].endswith(SHA))
+
+
+class DefinitionsTest(unittest.TestCase):
+    """client_entry renders the selected map's rows exactly as the host renders them."""
+
+    def test_rows_render_like_the_host(self):
+        from client_entry import _asset_pack_calls
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace_with(root)
+            selected = SimpleNamespace(id='DMW_Blueshift_TA')
+            calls = _asset_pack_calls(selected, False, OBJECTIVES.encode(), ANNOUNCEMENT, root)
+        host = apc.lua_value(apc.runtime_rows([('TA-BASE', VERSION, SHA, json.loads(DATA))], UNITS))
+        self.assertEqual(calls, [f'assert(maps["DMW_Blueshift_TA"]).asset_pack_gameplay={host}',
+                                 'assert(maps["DMW_Blueshift_TA"]).asset_pack_models={}'])
+
+    def test_a_pack_match_needs_a_private_verified_map(self):
+        from client_entry import _asset_pack_calls
+        with self.assertRaises(ValueError):
+            _asset_pack_calls(None, False, OBJECTIVES.encode(), ANNOUNCEMENT, Path('.'))
+        with self.assertRaises(ValueError):
+            _asset_pack_calls(SimpleNamespace(id='X'), True, OBJECTIVES.encode(), ANNOUNCEMENT, Path('.'))
+        with self.assertRaisesRegex(ValueError, 'objectives'):
+            _asset_pack_calls(SimpleNamespace(id='X'), False, None, ANNOUNCEMENT, Path('.'))
+
+    def test_an_invalid_command_line_announcement_is_refused(self):
+        from client_entry import asset_pack_announcement
+        self.assertIsNone(asset_pack_announcement(None))
+        self.assertEqual(asset_pack_announcement(json.dumps(ANNOUNCEMENT)), ANNOUNCEMENT)
+        with self.assertRaises(ValueError):
+            asset_pack_announcement('{"style":"source_game_default","packs":[]}')
+
+    def test_without_an_announcement_no_pack_lines_are_written(self):
+        source = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        self.assertIn('    if asset_packs is not None:\n        calls[:0] = _asset_pack_calls(', source)
+        self.assertIn("row.asset_pack_gameplay~=nil and type(layout.entries)=='table'", source)
+
+
+RUNTIME_FAKES = '''
+local log={}
+local function valid(o) return o~=nil and (type(o)~='table' or o.IsValid==nil or o:IsValid()) end
+local function report(line) log[#log+1]=line end
+local function component(kind,enabled)
+ local self={kind=kind,enabled=enabled,responses={},visible=true}
+ function self:GetCollisionEnabled() return self.enabled end
+ function self:GetCollisionObjectType() return 6 end
+ function self:GetCollisionResponseToChannel(channel) return channel%3 end
+ function self:SetCollisionEnabled(value) self.enabled=value end
+ function self:SetCollisionObjectType(value) self.object=value end
+ function self:SetCollisionResponseToChannel(channel,value) self.responses[channel]=value end
+ function self:SetAbsolute() end
+ function self:K2_SetWorldTransform(t) self.transform=t end
+ function self:SetBoxExtent(e) self.extent=e end
+ function self:SetStaticMesh(m) self.mesh=m end
+ function self:IsVisible() return self.visible end
+ function self:SetVisibility(v) self.visible=v end
+ function self:K2_DestroyComponent() self.destroyed=true end
+ return self
+end
+local world={GetAddress=function() return 1 end}
+local function generator(team,x,y,z)
+ local retail=component('mesh',3)
+ local self={retail=retail,added={},r_TeamId=team}
+ function self:GetAddress() return 100+x end
+ function self:GetClass() return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C' end} end
+ function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
+ function self:K2_GetComponentsByClass() return {retail} end
+ function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
+ return self
+end
+local function state(list)
+ local array={}
+ for i,g in ipairs(list) do array[i]={Get=function() return g end} end
+ function array:GetArrayNum() return #list end
+ return {r_Generators=array,GetFullName=function() return 'ValGameState /Game/Maps/Community/B/B.B:GS' end,
+         GetWorld=function() return world end}
+end
+'''
+
+
+class ClientLuaTest(unittest.TestCase):
+    """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
+
+    def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}'):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = source.index('local asset_pack_runtime=function(env)')
+        factory = source[start:source.index('local assetPacks=', start)]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().shapes_file = SHAPES.as_posix()
+        return lua.execute(RUNTIME_FAKES + factory + f'''
+local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
+                       asset_pack_models={models}}}}}
+local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
+ load_asset=function(path) return {{path=path}} end,load_class=function(path) return path end}})
+runtime.check()
+local generators={generators}
+runtime.tick(state(generators))
+runtime.tick(state(generators))
+return log,generators
+''')
+
+    def rows(self):
+        return apc.lua_value(apc.runtime_rows([('TA-BASE', VERSION, SHA, json.loads(DATA))], UNITS))
+
+    LAYOUT = ('{{id="g1",role="generator",team=1,anchor_position_cm={1000.5,2000,300},source_transform=' + PLACEMENT
+              + '},{id="r1",role="radar",team=1,anchor_position_cm={0,0,0}}}')
+
+    def test_the_generator_gets_the_hosts_shapes(self):
+        log, generators = self.run_lua(self.rows(), self.LAYOUT)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_CLIENT_READY|map=B|placements=1', lines)
+        self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=g1') for line in lines), 1)
+        generator = generators[1]
+        self.assertEqual(len(generator.added), 8)
+        self.assertEqual(generator.retail.enabled, 0)
+        # The same world shapes the shared module gives the host for this placement and anchor.
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        module = lua.execute(SHAPES.read_text(encoding='utf-8'))
+        expected, _ = module.placement_shapes(lua.execute('return ' + self.rows()), 'generator',
+                                              lua.execute('return ' + PLACEMENT), lua.execute('return {1000.5,2000,300}'))
+        for index in range(1, 9):
+            made, want = generator.added[index].transform.Translation, expected[index].location
+            self.assertEqual((made.X, made.Y, made.Z), (want.X, want.Y, want.Z))
+
+    def test_anchor_drift_stops_the_game_before_join(self):
+        log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1000.5,2000,300}', '{1100,2000,300}'))
+        lines = list(log.values())
+        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'anchor_drift' in line for line in lines),
+                        lines)
+        self.assertEqual(len(generators[1].added), 0)
+        self.assertEqual(generators[1].retail.enabled, 3)
+
+    def test_a_pack_map_without_pack_placements_stops_the_game(self):
+        # The host's rule (pack_placements): a pack map must place a role its packs carry.
+        log, generators = self.run_lua(self.rows(), '{{id="r1",role="radar",team=1,anchor_position_cm={0,0,0}}}')
+        lines = list(log.values())
+        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'no_pack_placements' in line
+                            for line in lines), lines)
+        self.assertEqual(len(generators[1].added), 0)
+
+    def test_a_generator_placement_without_source_transform_stops_the_game(self):
+        log, _ = self.run_lua(self.rows(), self.LAYOUT.replace('source_transform=' + PLACEMENT, ''))
+        self.assertTrue(any('placement_invalid=g1 source_transform' in line for line in log.values()))
+
+    def test_a_pack_map_without_its_layout_stops_the_game(self):
+        log, _ = self.run_lua(self.rows(), 'nil')
+        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') for line in log.values()))
+
+    def test_an_unmatched_generator_stops_the_game(self):
+        log, _ = self.run_lua(self.rows(), self.LAYOUT, generators='{generator(2,1000,2000,250)}')
+        self.assertTrue(any('generator_unmatched' in line for line in log.values()))
+
+    def test_a_map_without_packs_is_untouched(self):
+        log, generators = self.run_lua('nil', 'nil')
+        self.assertEqual(list(log.values()), [])
+        self.assertEqual(len(generators[1].added), 0)
+
+    def test_the_model_draws_only_when_announced_and_retail_is_hidden(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
+        generator = generators[1]
+        self.assertEqual(len(generator.added), 9)
+        self.assertEqual(generator.added[9].mesh.path, '/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G')
+        self.assertFalse(generator.retail.visible)
+        self.assertTrue(any(line.startswith('ASSET_PACK_MODEL|id=g1') for line in log.values()))
+        log, generators = self.run_lua(self.rows(), self.LAYOUT)
+        self.assertEqual(len(generators[1].added), 8)
+        self.assertTrue(generators[1].retail.visible)
+
+    def test_a_model_that_fails_keeps_the_retail_look_and_the_collision(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
+        lines = list(log.values())
+        self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_RETAIL|pack=TA-BASE') for line in lines), lines)
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')])
+        self.assertEqual(len(generators[1].added), 8)
+        self.assertTrue(generators[1].retail.visible)
+
+    def test_client_template_wires_the_runtime(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn('shapes_path=@@ASSET_PACK_SHAPES@@', source)
+        self.assertIn('assetPacks.check()', source)
+        self.assertIn(' assetPacks.tick(gs)\n', source)
+        entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        self.assertIn("template.replace('@@ASSET_PACK_SHAPES@@'", entry)
+        self.assertIn("failure.startswith('RUNTIME_ERROR|asset_pack_')", entry)
+
+
+class OptInOnlyTest(unittest.TestCase):
+    def test_maps_without_asset_packs_get_no_packs(self):
+        self.assertFalse(apc.DEFAULT_FROM_SOURCE_GAME)
+        self.assertEqual(apc.resolve(None, (), 'ascend'), ())
+        self.assertEqual(apc.requested('return {sound_set="TA"}'), ((), None))
+
+
+class SharedCopyTest(unittest.TestCase):
+    def test_runtime_copies_and_pins(self):
+        raw = SHAPES.read_bytes()
+        self.assertEqual(raw, (ROOT / 'lua/asset_pack_shapes.lua').read_bytes())
+        pins = json.loads((ROOT / 'shared-contracts.json').read_text(encoding='utf-8'))['files']
+        for name in ('asset_pack_contract.py', 'runtime-fixes/asset_pack_shapes.lua',
+                     'testdata/asset_packs/TA-BASE.fixture.json', 'community_transport.py', 'compare_map_packages.py'):
+            self.assertEqual(pins[name], hashlib.sha256((ROOT / name).read_bytes()).hexdigest(), name)
+
+    def test_packaging_carries_the_new_files(self):
+        from tools.build_client_release import RELEASE_FILES
+        from starter_update import ALLOWED
+        for name in ('asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua'):
+            self.assertEqual(RELEASE_FILES[name], name)
+            self.assertIn(name, ALLOWED)
+        desktop = (ROOT / 'build_desktop_client.py').read_text(encoding='utf-8')
+        self.assertIn("'asset_pack_contract.py','asset_packs.py'", desktop)
+        self.assertIn("runtime-fixes/asset_pack_shapes.lua', OUTPUT/'runtime-fixes/asset_pack_shapes.lua'", desktop)
+
+    def test_staged_asset_pack_models_are_not_map_content(self):
+        import compare_map_packages
+        self.assertEqual(compare_map_packages.ASSET_PACK_CONTENT, 'content/community/assetpacks/')
+
+
+if __name__ == '__main__':
+    unittest.main()

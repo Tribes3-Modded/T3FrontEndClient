@@ -1252,6 +1252,38 @@ class MapSync:
             print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
             return None
 
+    def _host_asset_pack(self, sha, length):
+        """One pack.json from the host's lobby file route (gzip, like map files); SHA-256 is checked by the caller."""
+        for attempt in range(4):
+            self._check_cancelled()
+            with closing(self._connection()) as connection:
+                connection.request('GET', FILE_ROUTE + sha, headers=self.lobby.request_headers())
+                with connection.getresponse() as response:
+                    if response.status == 200:
+                        if (response.getheader('Content-Type') != 'application/octet-stream'
+                                or response.getheader('Content-Encoding') != 'gzip'):
+                            raise ValueError('Unexpected asset pack response from the host.')
+                        with gzip.GzipFile(fileobj=response) as stream:
+                            return stream.read(length + 1)
+                    if response.status not in BUSY_STATUSES or attempt == 3:
+                        return None
+                    delay = retry_after(response.getheader('Retry-After'))
+            self.cancelled.wait(delay or attempt + 1)
+        return None
+
+    def fetch_asset_packs(self, announcement):
+        """Cache and verify the exact pack.json files a match announced (#614); CommunityError refuses the join."""
+        from asset_packs import AssetPackRefused, fetch
+
+        with self.store_lock:
+            store = self.pack_store
+        try:
+            return fetch(announcement, self.workspace, store=store, store_open=self.pack_opener or self.store_open,
+                         host_get=self._host_asset_pack if self.lobby is not None else None,
+                         check=self._check_cancelled, emit=lambda line: print(line, flush=True))
+        except (AssetPackRefused, ValueError, OSError) as exc:
+            raise CommunityError(str(exc)) from exc
+
     def prefetch(self, target):
         """Keep only the latest lobby selection when members switch maps."""
         with self.prefetch_lock:

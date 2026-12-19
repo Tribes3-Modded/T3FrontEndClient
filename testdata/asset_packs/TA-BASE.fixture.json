@@ -1,0 +1,254 @@
+{
+  "format": 1,
+  "kind": "asset-pack",
+  "pack": "TA-BASE",
+  "pack_type": "BASE",
+  "set": "TA",
+  "source_game": "ascend",
+  "source_edition": {
+    "name": "TA Parting Gifts 2016",
+    "build": "1.4.2913.0"
+  },
+  "version": "2026.12.19.001",
+  "asset_root": "/Game/Community/AssetPacks/TA/BASE",
+  "builder": {
+    "name": "Tribes3MapTool",
+    "version": "test-fixture",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "sources": [
+    {
+      "name": "TribesGame.u",
+      "sha256": "ec4c0ef52f1f5518220c32fe7400e6f0c95d45dc42e9d379eaba9eaae5e3f642"
+    }
+  ],
+  "roles": {
+    "generator": {
+      "source_classes": [
+        "TrPowerGenerator_BloodEagle",
+        "TrPowerGenerator_DiamondSword"
+      ],
+      "source_mesh": "GEN_BaseGenerator.Models.SKL_STN_BaseGenerator",
+      "source_scale": 2.5,
+      "source_scale_from": "Default__TrPowerGenerator.ObjectiveMesh.Scale",
+      "pivot": {
+        "translation": [
+          0,
+          0,
+          -50
+        ],
+        "source": "Default__TrPowerGenerator.ObjectiveMesh.Translation"
+      },
+      "gameplay": {
+        "collision": [
+          {
+            "kind": "box",
+            "bone": "Root",
+            "centre": [
+              0,
+              0,
+              40
+            ],
+            "half_extent": [
+              30,
+              40,
+              40
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Root.AggGeom.BoxElems[0]"
+          },
+          {
+            "kind": "box",
+            "bone": "Top",
+            "centre": [
+              0,
+              0,
+              95
+            ],
+            "half_extent": [
+              20,
+              25,
+              12
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Top.AggGeom.BoxElems[0]"
+          },
+          {
+            "kind": "box",
+            "bone": "Back",
+            "centre": [
+              -28,
+              0,
+              45
+            ],
+            "half_extent": [
+              6,
+              30,
+              30
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Back.AggGeom.BoxElems[0]"
+          },
+          {
+            "kind": "box",
+            "bone": "Front",
+            "centre": [
+              28,
+              0,
+              45
+            ],
+            "half_extent": [
+              6,
+              30,
+              30
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Front.AggGeom.BoxElems[0]"
+          },
+          {
+            "kind": "box",
+            "bone": "Left",
+            "centre": [
+              0,
+              -38,
+              30
+            ],
+            "half_extent": [
+              20,
+              4,
+              25
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Left.AggGeom.BoxElems[0]"
+          },
+          {
+            "kind": "box",
+            "bone": "Left",
+            "centre": [
+              0,
+              -38,
+              70
+            ],
+            "half_extent": [
+              15,
+              4,
+              12
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Left.AggGeom.BoxElems[1]"
+          },
+          {
+            "kind": "box",
+            "bone": "Right",
+            "centre": [
+              0,
+              38,
+              30
+            ],
+            "half_extent": [
+              20,
+              4,
+              25
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Right.AggGeom.BoxElems[0]"
+          },
+          {
+            "kind": "box",
+            "bone": "Right",
+            "centre": [
+              0,
+              38,
+              70
+            ],
+            "half_extent": [
+              15,
+              4,
+              12
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "source": "PHYS_STN_BaseGenerator.RB_BodySetup_Right.AggGeom.BoxElems[1]"
+          }
+        ]
+      },
+      "model": {
+        "mesh": "/Game/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator",
+        "mesh_kind": "skeletal",
+        "materials": [
+          {
+            "slot": 0,
+            "instance": "/Game/Community/AssetPacks/TA/BASE/Generator/MI_BaseGenerator",
+            "source_material": "GEN_BaseGenerator.Materials.MAT_BaseGenerator",
+            "parameters": [
+              {
+                "name": "EmissiveStart",
+                "value": [
+                  0.4,
+                  0.7,
+                  4,
+                  1
+                ],
+                "source": "MAT_BaseGenerator.VEC_EMIColorStart"
+              }
+            ]
+          }
+        ],
+        "states": {
+          "destroyed": {
+            "effects": [
+              "GEN_BaseGenerator.Effects.P_Smoke"
+            ],
+            "source": "Default__TrPowerGenerator.DestroyedTemplate"
+          },
+          "unpowered": {
+            "open": true,
+            "reason": "fixture"
+          }
+        }
+      }
+    }
+  },
+  "open": [
+    {
+      "role": "generator",
+      "path": "model.states.unpowered",
+      "reason": "fixture: no unpowered look proven"
+    }
+  ],
+  "issues": [],
+  "coverage": {
+    "roles": 1
+  }
+}

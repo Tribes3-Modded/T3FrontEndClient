@@ -17,6 +17,8 @@ from verified_file_cache import digest as verified_digest
 MAPS=LEGACY_MAPS
 # Casefolded, like the walked paths below.
 SOUND_PACK_CONTENT='content/community/soundpacks/'
+# Asset pack models (docs/ASSET_PACKS.md) share the tree the same way and are never map content either.
+ASSET_PACK_CONTENT='content/community/assetpacks/'
 
 
 class CompatibilityError(ValueError): pass
@@ -127,7 +129,7 @@ def inventory(bundle, *, manifest_reader=read_package_manifest, only=None):
     # Sound packs share the cooked content tree but are never map content (docs/SOUND_PACKS.md); the content
     # sync places them and verifies them against sound-packs/<id>/pack.json. Links there are still refused above.
     actual_content={path for path in actual_content
-                    if path in expected_content or not path.startswith(SOUND_PACK_CONTENT)}
+                    if path in expected_content or not path.startswith((SOUND_PACK_CONTENT,ASSET_PACK_CONTENT))}
     if actual_content != expected_content:
         raise CompatibilityError('Staged content differs from the package inventory.')
     if base is None: raise CompatibilityError('Base-game manifest is missing.')
