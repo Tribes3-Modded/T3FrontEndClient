@@ -362,6 +362,7 @@ class CommunityGame:
                     raise CommunityError('The match changed while verifying your map. Please try again.')
                 target = verified
             endpoint = target['endpoint']
+            asset_packs = self._asset_packs(target, startup_contract, public=public_name is not None)
             ident = uuid.uuid4().hex
             argv = [str(self.package / 'python/python.exe'), '-B', '-u', str(self.package / 'client.py'),
                     '--endpoint', endpoint, '--game-dir', str(self.game_source), '--workspace', str(self.workspace)]
@@ -396,6 +397,8 @@ class CommunityGame:
                 argv.append('--no-weather')
             if target.get('minimapVisibility'):
                 argv += ['--minimap-visibility', target['minimapVisibility']]
+            if asset_packs is not None:
+                argv += ['--asset-packs', json.dumps(asset_packs, separators=(',', ':'), sort_keys=True)]
             if 'boundaryWall' in target:
                 argv += ['--boundary-wall', 'block' if target['boundaryWall'] else 'ignore']
             if (target.get('boundary') or {}).get('warn_players') is False:
@@ -551,6 +554,26 @@ class CommunityGame:
             except (CommunityError, OSError, ValueError):
                 pass  # An expired snapshot falls back to stock without interrupting the match.
             stop.wait(1)
+
+    def _asset_packs(self, target, startup_contract, *, public=False):
+        """The match's asset pack announcement once every pack.json is cached and verified, else None (#614).
+
+        A match without ``assetPacks`` is untouched. A pack match this client can't verify is refused: the
+        client never plays against different collision from the host (T3BackEndServer docs/ASSET_PACKS.md)."""
+        # FIX(asset-pack-client-collision) #614
+        # Depends on: community_transport validating assetPacks on the match target, MapSync.fetch_asset_packs
+        # verifying each pack.json by SHA-256, and client_entry building the rows from the same cached bytes.
+        announcement = target.get('assetPacks')
+        if announcement is None:
+            return None
+        if public:
+            raise CommunityError('Public CTF cannot play maps with asset packs yet.')
+        if self.map_sync is None or startup_contract != 'prepared-client-v1':
+            raise CommunityError('Update the community client to join this map.')
+        with self.lock:
+            self.startup_phase = 'checking_maps'
+        self.map_sync.fetch_asset_packs(announcement)
+        return announcement
 
     def _map_revision(self, target):
         args = (target['map'], target['contentHash'])

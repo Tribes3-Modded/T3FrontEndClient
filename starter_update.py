@@ -29,6 +29,8 @@ ALLOWED = frozenset({
     'startup_progress.py', 'startup_timing.py', 'steam_identity.py', 'verified_file_cache.py',
     'lua/client.lua', 'lua/damnation_water.lua', 'lua/spectator_client.lua', 'lua/spectator_materials.lua',
     'runtime-fixes/lift_zones.lua',
+    # community_transport.py imports the asset pack contract; an update carries them together (#614).
+    'asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua',
 })
 UPDATE_CHANNELS = {
     CHANNEL: (BASE_URL, ALLOWED),

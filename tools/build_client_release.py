@@ -94,6 +94,9 @@ RELEASE_FILES = {
     'code_sets.py': 'code_sets.py', 'release_installs.py': 'release_installs.py',
     'release_channel.py': 'release_channel.py',  # the Stable/Beta switch (#154)
     'sound_packs.py': 'sound_packs.py',  # the sound pack downloader (T3BackEndServer#117)
+    # Asset pack collision (#614, T3BackEndServer#857): community_transport imports the contract.
+    'asset_pack_contract.py': 'asset_pack_contract.py', 'asset_packs.py': 'asset_packs.py',
+    'runtime-fixes/asset_pack_shapes.lua': 'runtime-fixes/asset_pack_shapes.lua',
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'player_key_backup.py': 'player_key_backup.py',
     'starter_tls.py': 'starter_tls.py',

@@ -371,6 +371,21 @@ def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_r
     return {'packs': packs, 'maps': overrides}
 
 
+ASSET_PACK_RUNTIME_FAILURE = ("This map's asset pack collision could not be built on your client, so the game "
+                              "was stopped rather than play against different collision from the server.")
+
+
+def asset_pack_announcement(value):
+    """The --asset-packs announcement (JSON from the Starter), validated, or None."""
+    if value is None:
+        return None
+    from asset_pack_contract import AssetPackError, validated_announcement
+    try:
+        return validated_announcement(json.loads(value))
+    except (ValueError, RecursionError, AssetPackError) as exc:
+        raise ValueError('The Starter passed an invalid asset pack announcement.') from exc
+
+
 def write_launcher_script(binary, template):
     from client_preparation import _replace_file
 
@@ -385,8 +400,12 @@ def write_launcher_script(binary, template):
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
                           weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
-                          sound_packs=None, minimap_visibility=None):
-    """Extend the map catalog with descriptors verified during map preparation."""
+                          sound_packs=None, minimap_visibility=None, asset_packs=None, workspace=None):
+    """Extend the map catalog with descriptors verified during map preparation.
+
+    ``asset_packs`` is the match's validated asset pack announcement (#614): the selected map then gets the
+    pack's runtime rows as ``asset_pack_gameplay`` (and ``asset_pack_models`` for a matching model), built
+    from the pack.json files the Starter verified into ``workspace``. Without it nothing changes."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
     from map_sync import cache_path
@@ -412,6 +431,7 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     files = {row['path']: row for row in package['files']}
     downloaded = map_objective_rows(objectives, definitions) if objectives is not None else {}
     adapters = []
+    selected_objectives = None
     for definition in selected_maps:
         name = f'lua/{definition.id}/objectives.lua'
         if definition.native:
@@ -432,6 +452,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
         if len(raw) != row['bytes'] or sha256(raw).hexdigest() != row['sha256']:
             raise ValueError(f'Map-local objectives failed package verification: {name}')
         source = path
+        if selected is not None and definition.id == selected.id:
+            selected_objectives = raw
         # Public CTF can rotate through the catalog after the process starts.
         if not (public and objectives_cache is not None):
             source = run / 'map-descriptors' / definition.id / 'objectives.lua'
@@ -448,6 +470,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
              if map_id not in authored]
     calls.extend(f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
                  for map_id, source in adapters)
+    if asset_packs is not None:
+        calls[:0] = _asset_pack_calls(selected, public, selected_objectives, asset_packs, workspace)
     if weather_off:
         if selected is None or public:
             raise ValueError('The weather override requires a verified private match map.')
@@ -488,6 +512,32 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                       + 'local sound_catalog='+pack_lua(sound_catalog)+'\n'
                       + _MAP_WEATHER_LUA + '\n'.join([*calls, 'return maps', '']), encoding='utf-8')
     return result
+
+
+def _asset_pack_calls(selected, public, objectives, announcement, workspace):
+    """Lua lines giving the selected map its asset pack rows; ValueError refuses the join (#614)."""
+    # FIX(asset-pack-client-collision) #614
+    # Depends on: asset_packs.match_rows building asset_pack_contract.runtime_rows from the pack.json bytes the
+    # host announced, and lua/client.lua building them with runtime-fixes/asset_pack_shapes.lua.
+    from asset_pack_contract import lua_value
+    from asset_packs import AssetPackRefused, match_rows
+
+    if selected is None or public or workspace is None:
+        raise ValueError('Asset packs need a verified private match map.')
+    if objectives is None:
+        raise ValueError('This map uses asset packs, but its objectives were not verified. Update the map.')
+    if not (ROOT / 'runtime-fixes/asset_pack_shapes.lua').is_file():
+        raise ValueError('Update the community client to join this map: its asset pack runtime is missing.')
+    try:
+        rows = match_rows(announcement, objectives.decode('utf-8'), workspace,
+                          emit=lambda line: print(line, flush=True))
+    except UnicodeDecodeError as exc:
+        raise ValueError('This map uses asset packs, but its objectives are not text.') from exc
+    except AssetPackRefused as exc:
+        raise ValueError(str(exc)) from exc
+    key = json.dumps(selected.id)
+    return [f'assert(maps[{key}]).asset_pack_gameplay={lua_value(rows["gameplay"])}',
+            f'assert(maps[{key}]).asset_pack_models={lua_value(rows["models"])}']
 
 
 def _minimap_lua(value):
@@ -720,6 +770,10 @@ local function apply_weather(id,path)
   assert(type(authored.emergency_lighting)=='boolean','emergency_lighting_setting_required')
   row.emergency_lighting=authored.emergency_lighting
  end
+ -- Asset pack collision (#614) is placed from the export's own base-kit entries, as on the host.
+ if export and type(layout)=='table' and row.asset_pack_gameplay~=nil and type(layout.entries)=='table' then
+  row.asset_pack_layout=layout.entries
+ end
  if export and type(layout)=='table' and layout.powered_interiors~=nil then
   row.interior_power={interiors=layout.powered_interiors,groups=layout.power_groups,entries=layout.entries}
  end
@@ -763,6 +817,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--boundary-wall', choices=('block', 'ignore'))
     parser.add_argument('--no-boundary-warning', action='store_true')
     parser.add_argument('--minimap-visibility', choices=('hidden', 'hidden_if_sensorless'), help=argparse.SUPPRESS)
+    parser.add_argument('--asset-packs', help=argparse.SUPPRESS)
     parser.add_argument('--match-id')
     parser.add_argument('--watch-id')
     parser.add_argument('--test-source', choices=ISOLATED_TEST_SOURCES, help=argparse.SUPPRESS)
@@ -1058,7 +1113,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
                                             minimap=prepared.get('map_minimap'),
-                                            sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility)
+                                            sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility,
+                                            asset_packs=asset_pack_announcement(args.asset_packs), workspace=workspace)
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with (nullcontext(retail_join) if retail_join is not None else
           ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
@@ -1089,6 +1145,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if not water_runtime.is_file():
                 raise ValueError('The Damnation water runtime is incomplete. Update the community client.')
             template = template.replace('@@DAMNATION_WATER@@', json.dumps(water_runtime.as_posix(), ensure_ascii=False))
+        if '@@ASSET_PACK_SHAPES@@' in template:
+            # Asset pack collision (#614); write_map_definitions already refused a pack match without it.
+            shapes_runtime = ROOT / 'runtime-fixes/asset_pack_shapes.lua'
+            template = template.replace('@@ASSET_PACK_SHAPES@@', json.dumps(shapes_runtime.as_posix(), ensure_ascii=False)
+                                        if shapes_runtime.is_file() else 'nil')
         if '@@LIFT_ZONES@@' in template:
             # TA conduits (T3BackEndServer#376). A package without the shared module plays without them.
             lift_runtime = ROOT / 'runtime-fixes/lift_zones.lua'
@@ -1170,7 +1231,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                     if not path.is_file():
                         continue
                     data = path.read_text(errors='replace') if path.stat().st_size <= 1048576 else 'RUNTIME_ERROR|Output bound'
-                    if runtime_failure(data.splitlines()):
+                    failure = runtime_failure(data.splitlines())
+                    if failure:
+                        if failure.startswith('RUNTIME_ERROR|asset_pack_'):
+                            # The pack collision could not be built here, so this client must not play (#614).
+                            print('Unable to join: ' + ASSET_PACK_RUNTIME_FAILURE, flush=True)
                         if not (run / 'cancel.json').exists():
                             save(run / 'cancel.json', dict(cancel=True, reason='Client adapter stopped; see events.txt'))
                         return

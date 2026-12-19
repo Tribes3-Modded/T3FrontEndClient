@@ -73,6 +73,166 @@ do
 end
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
 local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,report=report,scope=scope,descriptors=mapDefinitions})
+-- T3_ASSET_PACK_CLIENT_V1
+-- FIX(asset-pack-client-collision) #614 (T3BackEndServer#857)
+-- Depends on: client_entry.py giving the selected map asset_pack_gameplay from the pack.json the host announced
+-- and asset_pack_layout from its own editor_layout entries; runtime-fixes/asset_pack_shapes.lua (shared byte
+-- for byte with the host) turning each placement's source_transform and retail anchor into world shapes.
+-- A map with asset packs gets the pack's collision on this client's copy of each replicated retail generator,
+-- exactly as the host builds it, so movement prediction agrees. Anything that can't be built stops the game
+-- (RUNTIME_ERROR|asset_pack_...): this client never plays against different collision from the host. The
+-- model is optional: it is drawn only for the announced version, and any model failure keeps the retail look.
+local asset_pack_runtime=function(env)
+ local valid,report,descriptors=env.valid,env.report,env.descriptors
+ local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
+ local HORIZONTAL_CM,VERTICAL_CM=425,650
+ local shapes,failed,built,used,world=nil,false,{},{},nil
+ local function fail(reason)
+  failed=true
+  report('RUNTIME_ERROR|asset_pack_'..tostring(reason):gsub('[\r\n|]',' '):sub(1,300))
+ end
+ local function module()
+  if shapes==nil then
+   assert(type(env.shapes_path)=='string','shapes_module_missing')
+   shapes=assert(loadfile(env.shapes_path))()
+  end
+  return shapes
+ end
+ -- Every pack placement of every map with packs must build before the game joins, as the host refuses to
+ -- start a pack map whose placements can't (anchor_drift, a bad source_transform).
+ local function check()
+  local ok,why=pcall(function()
+   for id,row in pairs(descriptors) do
+    if type(row)=='table' and row.asset_pack_gameplay~=nil then
+     local layout=row.asset_pack_layout
+     assert(type(layout)=='table' and #layout>0,'layout_missing='..tostring(id))
+     local placed=0
+     for index,entry in ipairs(layout) do
+      local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,
+                                                  entry.anchor_position_cm)
+      if made then
+       assert(entry.role=='generator','role_unsupported='..tostring(entry.role))
+       placed=placed+1
+      else
+       assert(reason=='retail_role','placement_invalid='..tostring(entry.id or index)..'|'..tostring(reason))
+      end
+     end
+     assert(placed>0,'no_pack_placements='..tostring(id))
+     report('ASSET_PACK_CLIENT_READY|map='..tostring(id)..'|placements='..placed)
+    end
+   end
+  end)
+  if not ok then fail(why) end
+ end
+ local function map_row(gs)
+  local name=gs:GetFullName()
+  if not name:find('/Game/Maps/Community/',1,true) then return nil end
+  for _,row in pairs(descriptors) do
+   if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
+  end
+ end
+ -- The host spawns each generator at its layout anchor on the entry's team; take the nearest unused one.
+ local function entry_for(row,generator)
+  local place,team=generator:K2_GetActorLocation(),generator.r_TeamId
+  local best,nearest
+  for index,entry in ipairs(row.asset_pack_layout) do
+   local p=entry.anchor_position_cm
+   if entry.role=='generator' and entry.team==team and not used[index] and type(p)=='table' then
+    local d=math.sqrt((p[1]-place.X)^2+(p[2]-place.Y)^2)
+    if d<=HORIZONTAL_CM and math.abs(place.Z-p[3])<=VERTICAL_CM and (not nearest or d<nearest) then
+     best,nearest=index,d
+    end
+   end
+  end
+  return best
+ end
+ -- The pack model, for exactly the announced version (client_entry.py writes asset_pack_models only then).
+ -- Any failure removes what was added and keeps the retail look; collision is the pack's either way.
+ local function draw_model(row,generator,entry,model)
+  local role=row.asset_pack_gameplay.roles.generator
+  local frame=module().source_transform(entry.source_transform)
+  if not frame or model.kind~='static' then return nil,'model_kind' end
+  local mesh=env.load_asset(model.mesh)
+  if not valid(mesh) then return nil,'model_mesh' end
+  local primitive=env.load_class('/Script/Engine.PrimitiveComponent')
+  local class=env.load_class('/Script/Engine.StaticMeshComponent')
+  if not valid(primitive) or not valid(class) then return nil,'model_class' end
+  local retail=generator:K2_GetComponentsByClass(primitive)
+  local component=generator:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
+                                                Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+  if not valid(component) then return nil,'model_component' end
+  local hidden={}
+  local ok,why=pcall(function()
+   local size=frame.scale*row.asset_pack_gameplay.cm_per_unit
+   local scale=role.source_scale*size
+   local offset=module().rotate(frame.rotation,{role.pivot[1]*size,role.pivot[2]*size,role.pivot[3]*size})
+   component:SetCollisionEnabled(0)
+   component:SetAbsolute(true,true,true)
+   assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
+   component:K2_SetWorldTransform({Rotation=frame.rotation,Translation={X=frame.position[1]+offset[1],
+     Y=frame.position[2]+offset[2],Z=frame.position[3]+offset[3]},Scale3D={X=scale,Y=scale,Z=scale}},false,{},true)
+   for i=1,#retail do
+    local part=retail[i]
+    if valid(part) and part:IsVisible() then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
+   end
+  end)
+  if not ok then
+   for _,part in ipairs(hidden) do if valid(part) then part:SetVisibility(true,false) end end
+   if valid(component) then component:K2_DestroyComponent(generator) end
+   return nil,'model_'..tostring(why):sub(1,120)
+  end
+  return component
+ end
+ local modelReported=false
+ local function tick(gs)
+  if failed or not valid(gs) then return end
+  local ok,why=pcall(function()
+   local row=map_row(gs)
+   if not row or row.asset_pack_gameplay==nil then return end
+   local current=gs:GetWorld()
+   local key=valid(current) and tostring(current:GetAddress()) or nil
+   if key~=world then world,built,used=key,{},{} end
+   local live=gs.r_Generators
+   local count=live and live:GetArrayNum() or 0
+   for index=1,count do
+    local weak=live[index]
+    local generator=weak and weak:Get()
+    if valid(generator) and generator:GetClass():GetFullName()==GENERATOR then
+     local address=tostring(generator:GetAddress())
+     if not built[address] then
+      local slot=entry_for(row,generator)
+      assert(slot,'generator_unmatched='..address)
+      local entry=row.asset_pack_layout[slot]
+      local made,reason=module().placement_shapes(row.asset_pack_gameplay,'generator',entry.source_transform,
+                                                  entry.anchor_position_cm)
+      assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
+      local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},generator,made)
+      assert(components,'collision_failed='..tostring(entry.id)..'|'..tostring(problem))
+      used[slot],built[address]=true,true
+      report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
+      local model=type(row.asset_pack_models)=='table' and row.asset_pack_models.generator
+      if model then
+       local drawn,missing=draw_model(row,generator,entry,model)
+       if drawn then
+        report('ASSET_PACK_MODEL|id='..tostring(entry.id)..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
+       elseif not modelReported then
+        modelReported=true
+        report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role=generator|reason='..tostring(missing))
+       end
+      end
+     end
+    end
+   end
+  end)
+  if not ok then fail(why) end
+ end
+ return {check=check,tick=tick}
+end
+local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
+ load_asset=load_community_asset,load_class=function(path)
+  local class=StaticFindObject(path);if not valid(class) then class=LoadAsset(path) end;return class
+ end})
+assetPacks.check()
 local configure_base_lighting=(function()
  local current
  local tags
@@ -3391,6 +3551,7 @@ local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
  style_force_fields(gs,pc)
  mirror_field_access(gs,pc)
+ assetPacks.tick(gs)
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)

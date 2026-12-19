@@ -37,6 +37,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #469 Use a verified host sound mirror during store outages
 - [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
 - [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
+- [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
 
 ## Progress log
 
@@ -133,3 +134,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-17: #577 on dev/aoakeley: the client decides a Map Tool export from its objectives data (a verified editor_layout for this map's id, package and world, beside a top-level format=1 export or alone), never from the DraftT2NNN id pattern. Author-key T2 maps such as DMW_Katabatic_T2 and DMW_TWLKatabatic_T2 again get interior_power (emergency lighting), the client turret count and radars, and keep their top-level weather, emergency_lighting and hide_minimap. Hand-built and retail adapters are unchanged. New fixtures, the full client suite and the real v008/v011 Katabatic exports pass; in-game lighting not yet checked.
 - 2026-12-19: Refs #609. Stop predicting a lift refund after travel or loss of possession. Lua tests reproduced the stale refund with the previous observer and verify recovery with a single polling loop. Host policy is unchanged. Native check pending.
 - 2026-12-19: Refs #609 on dev/t24085, PR #610. The old observer failed all four travel and ownership simulations. The fix passed those, eight negative controls and 434 paired tests. Source verified. Dev travel, respawn and jet drain checks remain pending.
+- 2026-12-19: Refs #614. Asset packs step 1, client (branch asset-pack-step1-fe, not pushed): shared asset_pack_contract.py, community_transport.py, compare_map_packages.py and asset_pack_shapes.lua copied from backend #857; Starters send X-T3-Starter-Release; asset_packs.py verifies each announced pack.json by SHA-256 (cache, store, host) and builds the host's runtime rows; lua/client.lua builds the same generator collision on the replicated retail generator or stops the game; model drawn only for the announced version. Unit tests only; no native match, cook or release.

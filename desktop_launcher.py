@@ -5774,6 +5774,9 @@ def main(*, ssl_context=None, on_ready=None):
         parser.error('Lobby hostname, port and server address are required.')
     policy = json.loads((CLIENT_PACKAGE/'connection-policy.json').read_text())
     lobby = CommunityClient(hostname,port,server_address,policy,ssl_context=ssl_context)
+    # This Starter builds asset pack collision (asset_packs.py, #614), so it says which release it is.
+    from asset_packs import starter_release
+    lobby.starter_release = starter_release(CLIENT_PACKAGE)
     sys.path.insert(0,str(CLIENT_PACKAGE/'lib'))
     from client_support import discover_game
     from steam_identity import read_steam_name
