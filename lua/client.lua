@@ -89,7 +89,7 @@ local asset_pack_runtime=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
  local HORIZONTAL_CM,VERTICAL_CM=425,650
- local shapes,failed,built,used,world=nil,false,{},{},nil
+ local shapes,failed,built,used,world,actorsPlaced=nil,false,{},{},nil,false
  local function fail(reason)
   failed=true
   report('RUNTIME_ERROR|asset_pack_'..tostring(reason):gsub('[\r\n|]',' '):sub(1,300))
@@ -112,7 +112,12 @@ local asset_pack_runtime=function(env)
      -- The host's own rule (network.lua): a pack map must place at least one role its packs carry.
      local roles={}
      for index,entry in ipairs(layout) do roles[index]=entry.role end
-     local placed,none=module().pack_placements(row.asset_pack_gameplay,roles)
+     -- FIX(asset-pack-plain-actors) T3BackEndServer#865: the station and pad get plain actors, as on the host.
+     -- Depends on: client_entry.py giving the map's editor_layout pack_actors as asset_pack_actors, and the
+     -- shared asset_pack_shapes pack_actors/place_actor; the host never replicates its own copy.
+     local actors,bad=module().pack_actors(row.asset_pack_gameplay,row.asset_pack_actors)
+     assert(actors,'actors_invalid='..tostring(bad)..'|'..tostring(id))
+     local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)
      assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,
@@ -198,7 +203,19 @@ local asset_pack_runtime=function(env)
    if not row or row.asset_pack_gameplay==nil then return end
    local current=gs:GetWorld()
    local key=valid(current) and tostring(current:GetAddress()) or nil
-   if key~=world then world,built,used=key,{},{} end
+   if key~=world then world,built,used,actorsPlaced=key,{},{},false end
+   -- This client's own plain actors for the station and pad (never replicated), once per world.
+   if not actorsPlaced and row.asset_pack_actors~=nil then
+    actorsPlaced=true
+    local ue={valid=valid,report=report,load_class=env.load_class,spawn=function(transform)
+     return env.spawn_actor(gs,transform)
+    end}
+    for _,packActor in ipairs(row.asset_pack_actors) do
+     local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
+     assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
+     report('ASSET_PACK_PLACEMENT|id='..tostring(packActor.id)..'|kind='..tostring(packActor.role)..'|shapes='..#problem)
+    end
+   end
    local live=gs.r_Generators
    local count=live and live:GetArrayNum() or 0
    for index=1,count do
@@ -238,6 +255,15 @@ end
 local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
  load_asset=load_community_asset,load_class=function(path)
   local class=StaticFindObject(path);if not valid(class) then class=LoadAsset(path) end;return class
+ end,spawn_actor=function(context,transform)
+  local api=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+  local class=StaticFindObject('/Script/Engine.Actor')
+  assert(valid(api) and valid(class),'actor_class_required')
+  local actor=api:BeginDeferredActorSpawnFromClass(context,class,transform,1,nil,0)
+  if not valid(actor) then return nil end
+  local finished=api:FinishSpawningActor(actor,transform,0)
+  assert(valid(finished) and finished:GetAddress()==actor:GetAddress(),'actor_finish_identity')
+  return actor
  end})
 assetPacks.check()
 local configure_base_lighting=(function()

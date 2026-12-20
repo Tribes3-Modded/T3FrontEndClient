@@ -141,7 +141,7 @@ end
 -- How many of a map's placements the packs back, or nil and why. roles lists each placement's layout role
 -- (generator, radar, turret). A map that names packs but places nothing they carry is refused
 -- (no_pack_placements): host and client both refuse it, so it never reaches a match half configured.
-local function pack_placements(rows,roles)
+local function pack_placements(rows,roles,actors)
  if type(rows)~='table' or type(rows.roles)~='table' then return nil,'no_asset_packs' end
  if type(roles)~='table' then return nil,'no_pack_placements' end
  local count=0
@@ -149,6 +149,8 @@ local function pack_placements(rows,roles)
   local role=LAYOUT_ROLES[layout_role]
   if role and rows.roles[role] then count=count+1 end
  end
+ -- Plain pack actors (vehicle station and pad, #865) count too: pack_actors has already checked each one.
+ if type(actors)=='table' then count=count+#actors end
  if count==0 then return nil,'no_pack_placements' end
  return count,nil
 end
@@ -183,6 +185,37 @@ local function native_element(element)
  return element
 end
 
+-- Two components per shape on actor: the first profile's (movement) and the second's (weapon). Each stays where
+-- the source actor stood (absolute). Any failure destroys what it added and returns nil and the reason.
+local function add_copies(ue,actor,shapes,profiles)
+ local made={}
+ local function undo(reason)
+  for _,component in ipairs(made) do if ue.valid(component) then component:K2_DestroyComponent(actor) end end
+  return nil,reason
+ end
+ for index,shape in ipairs(shapes) do
+  local class=ue.load_class(CLASSES[shape.kind])
+  if not ue.valid(class) then return undo('class_'..shape.kind) end
+  for _,settings in ipairs(profiles) do
+   local component=actor:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
+                                             Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+   if not ue.valid(component) then return undo('component_'..index) end
+   made[#made+1]=component
+   -- The shapes stay where the source actor stood: retail floor settling never moves them.
+   component:SetAbsolute(true,true,true)
+   component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D={X=1,Y=1,Z=1}},
+                                  false,{},true)
+   if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
+   elseif shape.kind=='sphere' then component:SetSphereRadius(shape.radius,true)
+   else component:SetCapsuleSize(shape.radius,shape.half_height,true) end
+   component:SetCollisionObjectType(settings.object)
+   for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,settings.responses[channel]) end
+   component:SetCollisionEnabled(settings.enabled)
+  end
+ end
+ return made,nil
+end
+
 local function apply(ue,actor,shapes)
  if not ue.valid(actor) or type(shapes)~='table' or #shapes<1 then return nil,'actor' end
  local primitive=ue.load_class('/Script/Engine.PrimitiveComponent')
@@ -215,7 +248,8 @@ local function apply(ue,actor,shapes)
  -- FIX(asset-pack-weapon-receiver) #857: each shape also gets a copy of the retail weapon hit box.
  -- Depends on: the retail actor's weapon hit box being a query-enabled component that ignores ECC_Pawn and Blocks
  -- weapon channels (BP_Objective_Generator_C's BoxCollision: QueryOnly, object 16), and the host's hit validation
- -- accepting a predicted hit only when its own trace finds such a component. In the third Blueshift match (Dec 19)
+ -- accepting a predicted hit only when its own trace finds such a component; and the movement copy keeping the mesh's
+-- Block on channel 1 (WorldDynamic: the disc's physical projectile) and channel 23 (the fusion mortar). In the third Blueshift match (Dec 19)
  -- every Sparrow hit on the TA boxes (object 0, copied from the mesh) was rejected: "traced against nothing",
  -- BadTraceChannel. Projectiles (Spinfusor, mortar) still did damage through their own explosion.
  local receiver=nil
@@ -238,31 +272,8 @@ local function apply(ue,actor,shapes)
  -- The movement copy blocks players as the mesh did; the weapon copy takes hits as the hit box did.
  local profiles={profile(template),profile(receiver)}
  local object,enabled=profiles[1].object,profiles[1].enabled
- local made={}
- local function undo(reason)
-  for _,component in ipairs(made) do if ue.valid(component) then component:K2_DestroyComponent(actor) end end
-  return nil,reason
- end
- for index,shape in ipairs(shapes) do
-  local class=ue.load_class(CLASSES[shape.kind])
-  if not ue.valid(class) then return undo('class_'..shape.kind) end
-  for _,settings in ipairs(profiles) do
-   local component=actor:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
-                                             Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
-   if not ue.valid(component) then return undo('component_'..index) end
-   made[#made+1]=component
-   -- The shapes stay where the source actor stood: retail floor settling never moves them.
-   component:SetAbsolute(true,true,true)
-   component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D={X=1,Y=1,Z=1}},
-                                  false,{},true)
-   if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
-   elseif shape.kind=='sphere' then component:SetSphereRadius(shape.radius,true)
-   else component:SetCapsuleSize(shape.radius,shape.half_height,true) end
-   component:SetCollisionObjectType(settings.object)
-   for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,settings.responses[channel]) end
-   component:SetCollisionEnabled(settings.enabled)
-  end
- end
+ local made,failure=add_copies(ue,actor,shapes,profiles)
+ if not made then return nil,failure end
  -- Retail blocking geometry stops colliding (the mesh and the retail weapon hit box: TA boxes only, DeadManWalking,
  -- Dec 19). A volume that overlaps the Pawn (GenerDefenderVolume) keeps its overlaps for gameplay, but loses
  -- every Block, so nothing retail stops a player or a shot before the TA boxes do.
@@ -286,6 +297,76 @@ local function apply(ue,actor,shapes)
  return made,nil
 end
 
+-- FIX(asset-pack-plain-actors) #865
+-- Depends on: the generator's measured collision (BP_Objective_Generator_C, second Blueshift match, Dec 19): ActorMesh
+-- QueryAndPhysics, object 0, the movement copy; BoxCollision QueryOnly, object 16, the weapon copy the host's hit
+-- validation finds (asset-pack-weapon-receiver); and the Map Tool writing each pack actor's source_transform.
+-- TA's vehicle station and pad have no retail actor (retail TRIBES 3 has none, #369), so each gets a plain actor
+-- that carries only the pack's shapes, each shape with a movement copy and a weapon copy set to the generator's
+-- measured values (DeadManWalking, Dec 19: decision 1a). Nothing on it takes damage, power or team yet; purchase
+-- and spawn come later (#372). Host and client each build their own: the actor is never replicated.
+local ACTOR_ROLES={vehicle_station='vehicle_pad',vehicle_pad='vehicle_station'}  -- each role and the one it links
+local MAX_ACTORS=16
+local function measured(object,enabled,base)
+ local responses={}
+ for channel=0,CHANNELS-1 do responses[channel]=tonumber(base:sub(channel+1,channel+1)) end
+ return {object=object,enabled=enabled,responses=responses}
+end
+local MEASURED={measured(0,QUERY_AND_PHYSICS,'22222222022222222022202200222222'),   -- ActorMesh
+                measured(16,QUERY_ONLY,'00002000022222120002201200222222')}       -- BoxCollision
+
+-- A map's pack actors (editor_layout pack_actors), checked against its rows: the count, or nil and why. Each is
+-- {id, role, team, source_transform, linked}: a station and its pad name each other and share a team.
+local function pack_actors(rows,actors)
+ if actors==nil then return 0,nil end
+ if type(rows)~='table' or type(rows.roles)~='table' then return nil,'actors_without_asset_packs' end
+ if type(actors)~='table' or #actors<1 or #actors>MAX_ACTORS then return nil,'actors' end
+ for key in pairs(actors) do
+  if math.type(key)~='integer' or key<1 or key>#actors then return nil,'actors' end
+ end
+ local byId={}
+ for index,actor in ipairs(actors) do
+  if type(actor)~='table' or type(actor.id)~='string' or not actor.id:match('^[%w_:-]+$') or #actor.id>64
+     or byId[actor.id] or not ACTOR_ROLES[actor.role] or (actor.team~=1 and actor.team~=2) then
+   return nil,'actor_'..index
+  end
+  if not rows.roles[actor.role] then return nil,'actor_role_missing='..actor.role end
+  byId[actor.id]=actor
+ end
+ for index,actor in ipairs(actors) do
+  local other=byId[actor.linked]
+  if not other or other.linked~=actor.id or other.role~=ACTOR_ROLES[actor.role] or other.team~=actor.team then
+   return nil,'actor_link_'..index
+  end
+  local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
+  if not shapes then return nil,'actor_'..index..'_'..tostring(why) end
+ end
+ return #actors,nil
+end
+
+-- Spawn one pack actor and give it its shapes. ue = {valid, report, load_class(path), spawn(transform)}, spawn
+-- returning a finished, unreplicated plain actor. Returns the actor and its components, or nil and why; on
+-- failure nothing is left in the world.
+local function place_actor(ue,rows,actor)
+ local role=type(rows)=='table' and type(rows.roles)=='table' and type(actor)=='table' and rows.roles[actor.role]
+ if not role or not ACTOR_ROLES[actor.role] then return nil,'actor_role' end
+ local shapes,why=world_shapes(role,actor.source_transform,rows.cm_per_unit)
+ if not shapes then return nil,why end
+ local frame=source_transform(actor.source_transform)
+ local p=frame.position
+ local spawned=ue.spawn({Rotation=frame.rotation,Translation={X=p[1],Y=p[2],Z=p[3]},Scale3D={X=1,Y=1,Z=1}})
+ if not ue.valid(spawned) then return nil,'actor_spawn' end
+ local made,failure=add_copies(ue,spawned,shapes,MEASURED)
+ if not made then
+  spawned:K2_DestroyActor()
+  return nil,failure
+ end
+ ue.report('ASSET_PACK_ACTOR|id='..actor.id..'|role='..actor.role..'|team='..actor.team..'|shapes='..#made..
+           '|object='..MEASURED[1].object..'|weapon_object='..MEASURED[2].object)
+ return spawned,made
+end
+
 return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
-        MAX_SHAPES=MAX_SHAPES,native_element=native_element}
+        MAX_SHAPES=MAX_SHAPES,native_element=native_element,
+        pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED}

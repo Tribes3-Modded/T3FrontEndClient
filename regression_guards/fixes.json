@@ -704,13 +704,38 @@
       ],
       "depends_on": [
         "The retail weapon hit box being a query-enabled part that ignores ECC_Pawn and Blocks weapon channels (BP_Objective_Generator_C's BoxCollision, object 16).",
-        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin)."
+        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "The movement copy keeping the mesh's Block on channel 1 (WorldDynamic: the disc's physical projectile) and channel 23 (the fusion mortar)."
       ],
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator",
         "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-plain-actors",
+      "issues": [
+        614
+      ],
+      "summary": "TA's vehicle station and pad (no retail actor) get this client's own unreplicated plain actor per editor_layout pack_actors entry, built by the shared asset_pack_shapes exactly as the host builds its copy: a movement and a weapon copy per shape with the generator's measured values. Bad pack actors stop the game (T3BackEndServer#865, DeadManWalking decision 1a).",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "client_entry.py giving the map's pack_actors as asset_pack_actors.",
+        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "The Map Tool writing pack_actors (not written yet)."
+      ],
+      "guards": [
+        "test_asset_packs.PlainActorClientTest.test_the_station_and_pad_get_plain_actors_once_per_world",
+        "test_asset_packs.PlainActorClientTest.test_bad_pack_actors_stop_the_game",
+        "test_asset_packs.PlainActorClientTest.test_the_entry_passes_the_layouts_pack_actors",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending: no map writes pack_actors yet"
     },
     {
       "id": "asset-pack-model-version-match",
@@ -808,6 +833,29 @@
         "test_asset_packs.ClientLuaTest.test_a_pack_map_without_pack_placements_stops_the_game"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-cylinder-carried",
+      "issues": [
+        616,
+        620
+      ],
+      "summary": "The client's copy of the shared contract carries a cylinder (TA's CylinderComponent) as a shape kind no runtime builds yet: on a role with a retail actor it keeps the role retail; on vehicle_station and vehicle_pad it is left out and their other shapes are built, as on the host. The shared fixture keeps TA's exact bone names (T3BackEndServer#859, #866).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "RUNTIME_SHAPE_KINDS leaving cylinder out; NO_RETAIL_ROLES naming only vehicle_station and vehicle_pad."
+      ],
+      "guards": [
+        "test_asset_packs.CylinderContractTest.test_a_cylinder_is_a_contract_shape_that_no_runtime_builds_yet",
+        "test_asset_packs.CylinderContractTest.test_a_station_of_only_a_cylinder_builds_nothing",
+        "test_asset_packs.CylinderContractTest.test_the_shared_fixture_keeps_tas_bone_names",
+        "test_asset_packs.VehicleStationRowsTest.test_the_station_rows_are_its_boxes_without_the_cylinder",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending: no cylinder is built in a match yet"
     },
     {
       "id": "registry-coverage-ci",
