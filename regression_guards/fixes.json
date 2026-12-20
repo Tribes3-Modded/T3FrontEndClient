@@ -881,6 +881,26 @@
         "test_check_registry_coverage.CoverageRuleTest.test_the_workflow_reads_the_description_through_the_api_not_the_event"
       ],
       "in_game": "Not gameplay: CI only. Verified when this pull request's own check passes on GitHub."
+    },
+    {
+      "id": "asset-pack-client-roles",
+      "issues": [
+        627
+      ],
+      "summary": "The Starter accepts the roles its Lua builds: the generator and the plain station and pad actors (NO_RETAIL_ROLES). It refused every map whose TA-BASE carried the station and pad.",
+      "code": [
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "lua/asset_pack_shapes.lua pack_actors/place_actor building the station and pad (#626).",
+        "asset_pack_contract.NO_RETAIL_ROLES naming exactly vehicle_station and vehicle_pad."
+      ],
+      "guards": [
+        "test_asset_packs.ClientRolesTest.test_the_station_and_pad_do_not_refuse_the_join",
+        "test_asset_packs.ClientRolesTest.test_every_role_the_client_lua_places_is_accepted",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join"
+      ],
+      "in_game": "pending: join DMW_Blueshift_TA 2026.12.20.002 on GameServer01 with the fixed Starter."
     }
   ]
 }
