@@ -26,7 +26,7 @@ return function(env,choices,factory)
    env.report('VEHICLE_PEER|'..id..'|'..s)
   end
   return factory({valid=valid,scope=scope,host=env.host,choice=choice,id=id,prefix=prefix,
-                  load=env.load,report=report})
+                  load=env.load,report=report,pc=env.pc,player=env.player})
  end
  if env.host then
   return {publisher=function(role)
@@ -45,6 +45,35 @@ return function(env,choices,factory)
   scope()
   assert(valid(w) and (not world or same(w,world)),'vehicle world changed')
   world=w
+ end
+ -- A seat receipt can only describe our existing autonomous pawn. It
+ -- never possesses a vehicle or admits a passenger or another client.
+ local receipt,localRow,highWater=nil,nil,0
+ local function owns(r)
+  local pc,p,ps=env.pc,r.pawn,r.state
+  return env.player==true and valid(pc) and valid(ps) and same(pc.PlayerState,ps)
+      and ps.r_TeamId==r.team and ps.r_bDead==false and not ps.bIsSpectator and not ps.bOnlySpectator
+      and same(pc:GetWorld(),world) and same(ps:GetWorld(),world) and pc:IsLocalPlayerController()
+      and not pc:HasAuthority() and same(pc.Pawn,p) and same(pc.AcknowledgedPawn,p)
+      and same(ps.PawnPrivate,p) and same(p.Controller,pc) and same(p.PlayerState,ps)
+      and same(p:GetWorld(),world) and p.bReplicates==true and not p:HasAuthority()
+      and p:GetClass():GetFullName()=='Class /Script/Engine.Character' and p:GetLocalRole()==2
+      and same(p.RootComponent,p.CapsuleComponent) and not valid(p.RootComponent:GetAttachParent())
+ end
+ local function pilot(pc,p,id,team,role,deadline)
+  scope()
+  if not same(pc,env.pc) or not byRole[role] or (team~=1 and team~=2)
+     or math.type(id)~='integer' or id<=highWater or id>99999999 then return end
+  local r={pawn=p,state=pc.PlayerState,id=id,team=team,role=role,deadline=deadline}
+  if not owns(r) then return end
+  receipt,highWater=r,id
+  return true
+ end
+ local function discard()
+  if localRow then
+   assert(localRow.model.release(),'local_vehicle_cleanup')
+   localRow=nil
+  end
  end
  local function inspect(a)
   if not (valid(a) and a.bReplicates==true and not a:HasAuthority() and same(a:GetWorld(),world)
@@ -81,7 +110,7 @@ return function(env,choices,factory)
    local child=children[i]
    if valid(child) and same(child:GetAttachParent(),p.RootComponent) then
     local a=child:GetOwner()
-    if valid(a) and same(a.RootComponent,child)
+    if valid(a) and not (localRow and same(a,localRow.actor)) and same(a.RootComponent,child)
        and a:GetClass():GetFullName()=='Class /Script/Engine.SkeletalMeshActor' then
      visit(a)
      if not same(a:GetOwner(),p) then reason='owner_pending'
@@ -92,7 +121,7 @@ return function(env,choices,factory)
   end
   return p,reason
  end
- local function refresh()
+ local function refresh(now)
   scope()
   assert(valid(world),'missing vehicle world')
   local found,ids,pawns,failed={},{},{},{}
@@ -137,6 +166,36 @@ return function(env,choices,factory)
     end
    end
   end
+  -- Prefer a real attachment, including one arriving after possession.
+  -- Never add a second visual over an incomplete or ambiguous one.
+  local r=receipt
+  if r then
+   -- The acknowledged pawn and assets may settle on later frames. A
+   -- transient failure must not spend the only receipt. Retry only for
+   -- this exact live seat, within its original order's binding window.
+   local retry=not localRow and r.deadline and now and now<r.deadline and valid(env.pc)
+      and same(env.pc.Pawn,r.pawn) and same(env.pc.PlayerState,r.state)
+      and r.state.r_TeamId==r.team and r.state.r_bDead==false
+      and not r.state.bIsSpectator and not r.state.bOnlySpectator
+   if (not retry and not owns(r)) or records[r.id] or ids[r.id] or pawns[r.pawn:GetAddress()]
+      or (not localRow and r.deadline and (not now or now>=r.deadline)) then
+    receipt,r=nil,nil
+   end
+  end
+  if localRow and (localRow~=r or reason~='no_visual' or not valid(localRow.actor)) then discard() end
+  if r and same(pilot,r.pawn) and reason=='no_visual' then
+   if not localRow and owns(r) and (not r.retryAt or now>=r.retryAt) then
+    r.model=make(byRole[r.role],r.id)
+    local actor,why=r.model.localPilot(r.pawn,r.team)
+    if valid(actor) then
+     r.actor,r.pilotPose,localRow=actor,r.model.pilotPose,r
+    else
+     if not r.retryAt then env.report('VEHICLE_PEER_ERROR|'..r.id..'|'..tostring(why):sub(1,160)) end
+     if r.deadline and now then r.retryAt=now+.5 else receipt=nil end
+    end
+   end
+   if localRow then visible[r.id],byPawn[pilot:GetAddress()]=r,r end
+  end
   if pilot and byPawn[pilot:GetAddress()] then reason=nil end
   local key=pilot and pilot:GetAddress()
   if reason and (lastPilot~=key or lastReason~=reason) then
@@ -154,11 +213,13 @@ return function(env,choices,factory)
   -- An attachment can change between scans. Let only a fresh, unambiguous
   -- scan readmit that pawn. Never return the stale row or stop the fleet.
   if same(r.pawn,p) and same(p:GetWorld(),world) and valid(r.actor)
-      and p.bReplicates==true and r.actor.bReplicates==true then
+      and p.bReplicates==true and ((r~=localRow and r.actor.bReplicates==true)
+        or (r==localRow and r.actor.bReplicates==false and owns(r))) then
    local ok,c=pcall(r.model.find,p,r.actor)
    if ok and same(c,r.actor.RootComponent) and r.model.team()==r.team then return r,c end
   end
   byPawn[key]=nil
  end
- return {prepare=prepare,refresh=refresh,lookup=lookup}
+ return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,
+         close=function() receipt=nil;discard();visible,byPawn={},{} end}
 end

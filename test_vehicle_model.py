@@ -1,0 +1,269 @@
+"""Visual publication and the seat-confirmed local pilot model (#258, backend #890)."""
+from pathlib import Path
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+
+MODEL = Path(__file__).resolve().parent / 'runtime-fixes/vehicle_model.lua'
+FIXTURE = """
+function object(name)
+ local o={name=name}
+ function o:GetAddress() return self end
+ function o:GetFullName() return self.name end
+ function o:GetWorld() return self.world or world end
+ function o:HasAuthority() return self.authority==true end
+ return o
+end
+function FName(name) return {ToString=function() return name end} end
+local cls=object('Class /Script/Engine.SkeletalMeshActor')
+local base='/Game/Community/AssetPacks/TA/VEH/Test/'
+local assets={}
+function StaticFindObject(path)
+ if path=='/Script/Engine.SkeletalMeshActor' then return cls end
+ local kind=path==base..'Ship.Ship' and 'SkeletalMesh ' or 'MaterialInstanceConstant '
+ assets[path]=assets[path] or object(kind..path)
+ return assets[path]
+end
+world,pc,ps,p,sys=object(),object(),object(),object(),object()
+function sys:IsStandalone() return self.solo==true end
+function sys:IsServer() return self.server==true end
+function pc:IsLocalPlayerController() return not self.remote end
+pc.PlayerState,pc.Pawn,pc.AcknowledgedPawn=ps,p,p
+ps.PawnPrivate,ps.r_TeamId,ps.r_bDead=p,2,false
+p.PlayerState,p.Controller,p.bReplicates=ps,pc,true
+p.RootComponent=object()
+p.CapsuleComponent=p.RootComponent
+function p.RootComponent:GetOwner() return p end
+function p.RootComponent:GetAttachParent() return self.parent end
+function p:GetClass() return object('Class /Script/Engine.Character') end
+function p:GetLocalRole() return self.role or 2 end
+function p:K2_GetActorLocation() return {X=10,Y=20,Z=30} end
+function world:SpawnActor(class,at,r)
+ assert(class==cls and at.X==10 and at.Y==20 and at.Z==30)
+ local a,c=object('SkeletalMeshActor /Engine/Transient.Ship'),object()
+ last=a
+ a.authority,a.bReplicates,a.bReplicateMovement,a.bOnlyRelevantToOwner=true,false,false,false
+ a.SkeletalMeshComponent,a.RootComponent=c,c
+ function a:GetClass() return cls end
+ function a:SetOwner(o) self.owner=o end
+ function a:GetOwner() return self.owner end
+ function a:GetAttachParentActor() return c.parent and c.parent:GetOwner() end
+ function a:GetActorEnableCollision() return self.collision end
+ function a:SetActorEnableCollision(value) self.collision=value end
+ function a:K2_DestroyActor() assert(not self.dead);self.dead=true end
+ function a:SetReplicates(value)
+  assert(self.bAlwaysRelevant and self.bOnlyRelevantToOwner==false)
+  self.bReplicates=value
+ end
+ function a:SetReplicateMovement(value) self.bReplicateMovement=value end
+ function a:ForceNetUpdate() self.forced=true end
+ function c:K2_AttachToComponent(anchor,socket)
+  if fault=='attach' then return false end
+  self.parent,self.socket=anchor,socket
+  return true
+ end
+ function c:GetAttachParent() return self.parent end
+ function c:GetAttachSocketName() return self.socket end
+ function c:K2_SetRelativeLocation(v) self.RelativeLocation=v end
+ function c:K2_SetRelativeRotation(v) self.RelativeRotation=v end
+ function c:SetRelativeScale3D(v) self.RelativeScale3D=v end
+ function c:GetCollisionEnabled() return self.collision end
+ function c:SetCollisionEnabled(value) self.collision=value end
+ function c:GetSkeletalMeshAsset() return self.mesh end
+ function c:SetSkeletalMeshAsset(v) self.mesh=v end
+ function c:GetMaterial(i) return self.paint end
+ function c:SetMaterial(i,v) if fault~='paint' then self.paint=v end end
+ function c:SetVisibility(shown,children) assert(shown and not children);self.shown=shown end
+ return a
+end
+env={id=3,host=false,player=true,pc=pc,prefix='TA_VEH_046ff924_',
+     scope=function() return sys end,valid=function(o) return o and not o.dead end,report=function() end,
+     choice={spec={role='scout_flier',mesh=base..'Ship',paints={base..'Paint'},scale=1.92},
+             seats={Seat_Driver={name='Seat_Driver'}}}}
+"""
+
+
+class VehicleModelTests(unittest.TestCase):
+    def setUp(self):
+        lua = LuaRuntime()
+        lua.execute(FIXTURE)
+        lua.globals().model = lua.execute(MODEL.read_text(encoding='utf-8'))(lua.globals().env)
+        self.run_lua = lua.execute
+
+    def fleet(self):
+        self.run_lua("""
+            env.rows={packs={{id='TA-VEH',sha256='046ff924'..string.rep('e',56)}}}
+            actors={}
+            function FindAllOf() return actors end
+            fleet=dofile('runtime-fixes/vehicle_fleet.lua')(env,{env.choice},dofile('runtime-fixes/vehicle_model.lua'))
+            fleet.prepare(world)
+            function receive() return fleet.pilot(pc,p,3,2,'scout_flier') end
+            function addReplica(id)
+             local a=world:SpawnActor(StaticFindObject('/Script/Engine.SkeletalMeshActor'),p:K2_GetActorLocation())
+             local c=a.RootComponent
+             a.authority,a.bReplicates,a.owner=false,true,p
+             c.parent,c.socket=p.RootComponent,FName(env.prefix..'scout_flier_T2_I'..id)
+             c.RelativeLocation,c.RelativeRotation,c.RelativeScale3D={X=0,Y=0,Z=0},{Pitch=0,Yaw=-90,Roll=0},{X=1.92,Y=1.92,Z=1.92}
+             table.insert(actors,a)
+             return a
+            end
+        """)
+
+    def test_confirmed_pilot_yields_to_late_replica(self):
+        self.fleet()
+        self.run_lua("""
+            fleet.refresh()
+            assert(not last and not fleet.lookup(p))
+            p.RootComponent.parent=object()
+            assert(not receive())
+            p.RootComponent.parent=nil
+            pc.AcknowledgedPawn=object()
+            assert(not receive())
+            pc.AcknowledgedPawn=p
+            assert(not fleet.pilot(pc,p,3,1,'scout_flier') and receive())
+            fleet.refresh()
+            local visual=last
+            assert(fleet.lookup(p).actor==visual and not visual.bReplicates)
+            local bank={Pitch=20,Yaw=-90,Roll=0}
+            fleet.lookup(p).pilotPose(p,bank)
+            assert(visual.RootComponent.RelativeRotation==bank)
+            function visual.RootComponent:GetOwner() return visual end
+            p.RootComponent.AttachChildren={visual.RootComponent,GetArrayNum=function() return 1 end}
+            actors={visual}
+            fleet.refresh()
+            assert(fleet.lookup(p).actor==visual and not visual.dead)
+            local real=addReplica(3)
+            fleet.refresh()
+            assert(visual.dead and fleet.lookup(p).actor==real and not receive())
+            assert(not fleet.lookup(p).pilotPose)
+            fleet.close()
+            assert(not real.dead and not fleet.lookup(p))
+        """)
+
+    def test_pilot_retries_transient_fit_within_original_deadline(self):
+        self.fleet()
+        self.run_lua("""
+            assert(fleet.pilot(pc,p,3,2,'scout_flier',14))
+            pc.AcknowledgedPawn=nil
+            fleet.refresh(1)
+            assert(not last)
+            pc.AcknowledgedPawn=p
+            fault='paint'
+            fleet.refresh(2)
+            local failed=last
+            assert(failed.dead and not fleet.lookup(p))
+            fault=nil
+            fleet.refresh(2.25)
+            assert(last==failed)
+            fleet.refresh(2.5)
+            assert(last~=failed and fleet.lookup(p).id==3)
+            fleet.refresh(15)
+            assert(fleet.lookup(p).id==3)
+            fleet.close()
+            assert(last.dead)
+        """)
+        self.fleet()
+        self.run_lua("""
+            assert(fleet.pilot(pc,p,4,2,'scout_flier',6))
+            fault='attach'
+            fleet.refresh(5.6)
+            local failed=last
+            fault=nil
+            fleet.refresh(6.2)
+            assert(failed.dead and last==failed and not fleet.lookup(p))
+        """)
+
+    def test_no_reuse_after_pawn_loss_or_ambiguous_replication(self):
+        self.fleet()
+        self.run_lua("""
+            assert(receive())
+            fleet.refresh()
+            local visual=last
+            pc.Pawn=object()
+            assert(not fleet.lookup(p))
+            fleet.refresh()
+            pc.Pawn=p
+            assert(visual.dead and not receive())
+            fleet.refresh()
+            assert(not fleet.lookup(p) and last==visual)
+            local x,y=addReplica(4),addReplica(4)
+            assert(fleet.pilot(pc,p,4,2,'scout_flier'))
+            fleet.refresh()
+            assert(not fleet.lookup(p) and not x.dead and not y.dead and last==y)
+            actors={}
+            fleet.refresh()
+            assert(not fleet.lookup(p) and last==y)
+        """)
+
+    def test_local_pilot_requires_live_possession(self):
+        self.run_lua("""
+            assert(not model.localPilot(p,1))
+            local function reject(obj,key,value)
+                local prior=obj[key]
+                obj[key]=value
+                assert(not model.localPilot(p,2),key)
+                obj[key]=prior
+            end
+            reject(env,'id',0)
+            reject(env,'player',false)
+            reject(sys,'solo',true)
+            reject(sys,'server',true)
+            reject(pc,'authority',true)
+            reject(pc,'remote',true)
+            reject(pc,'Pawn',object())
+            reject(pc,'AcknowledgedPawn',object())
+            reject(ps,'PawnPrivate',object())
+            reject(ps,'r_bDead',true)
+            reject(ps,'bOnlySpectator',true)
+            reject(p,'PlayerState',object())
+            reject(p,'Controller',object())
+            reject(p,'world',object())
+            reject(p,'bReplicates',false)
+            reject(p,'role',1)
+            assert(last==nil)
+        """)
+
+    def test_local_pilot_fits_and_releases_after_pawn_loss(self):
+        self.run_lua("""
+            local a=assert(model.localPilot(p,2))
+            assert(a==last and a.owner==p and not a.bReplicates and not a.bReplicateMovement)
+            local c=a.RootComponent
+            assert(c.parent==p.RootComponent and c.socket:ToString()=='TA_VEH_046ff924_scout_flier_T2_I3')
+            assert(c.RelativeScale3D.X==1.92 and c.RelativeRotation.Yaw==-90)
+            assert(c.mesh and c.paint and c.shown and a.collision==false and c.collision==0)
+            assert(model.find(p,a)==c and model.team()==2 and not model.accepts(world,a,p))
+            assert(not model.localPilot(p,2) and last==a)
+            pc.Pawn=object()
+            assert(not model.find(p,a))
+            p.dead=true
+            a.owner,c.parent=nil,nil
+            assert(model.release() and a.dead and not model.team())
+        """)
+
+    def test_failed_fit_and_foreign_cleanup(self):
+        self.run_lua("""
+            for _,failure in ipairs({'attach','paint'}) do
+                fault=failure
+                assert(not model.localPilot(p,2) and last.dead and not model.team())
+            end
+            fault=nil
+            local a=assert(model.localPilot(p,2))
+            a.bReplicates=true
+            assert(not model.release() and not a.dead)
+            a.bReplicates=false
+            a.owner=object()
+            assert(not model.release() and not a.dead)
+            a.owner=p
+            assert(model.release() and a.dead)
+        """)
+
+    def test_host_relevance_before_replication(self):
+        self.run_lua("""
+            env.host,sys.server,p.authority=true,true,true
+            model.prepare(world)
+            assert(not model.localPilot(p,2))
+            model.publish(p,2)
+            assert(last.bReplicates and last.bReplicateMovement and last.forced and not last.RootComponent.mesh)
+            assert(model.release() and last.dead)
+        """)

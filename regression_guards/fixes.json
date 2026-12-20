@@ -1103,7 +1103,7 @@
       "issues": [
         258
       ],
-      "summary": "Return displaced ground vehicles to the checked station transform and resolve attached Shrike visuals before driving.",
+      "summary": "Spawn ground vehicles at the checked pad without a stock capsule offset. Bind the driver to the occupied instance even if the visual is late.",
       "code": [
         "runtime-fixes/vehicle_spawn.lua",
         "runtime-fixes/vehicle_fleet.lua",
@@ -1111,18 +1111,27 @@
         "runtime-fixes/vehicle_client.lua",
         "runtime-fixes/vehicle_controls.lua",
         "runtime-fixes/vehicle_driver.lua",
-        "runtime-fixes/vehicle_view.lua"
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_station.lua"
       ],
       "depends_on": [
         "Clear the actual vehicle hull before publication. Require the pack marker, owner and unique pawn pairing.",
-        "The Shrike points along mesh +Y and the flight camera uses Unreal pitch."
+        "The Shrike points along mesh +Y and the flight camera uses Unreal pitch.",
+        "Only the confirmed owner of the exact replicated autonomous pawn may fit a local visual while replication catches up."
       ],
       "guards": [
         "test_shrike_binding.AttachedShrike.test_pending_owner_and_duplicate_guard",
         "test_vehicle_client.VehicleClientTests.test_shrike_mouse_turn_dive_and_pullout",
-        "test_shrike_flight.ShrikeFlight.test_dive_recovery_and_coast"
+        "test_shrike_flight.ShrikeFlight.test_dive_recovery_and_coast",
+        "test_vehicle_client.VehicleClientTests.test_driver_receipt_needs_fresh_matching_order_and_possession",
+        "test_vehicle_client.VehicleClientTests.test_driver_receipt_expires_on_denial_timeout_or_replacement",
+        "test_vehicle_model.VehicleModelTests.test_local_pilot_requires_live_possession",
+        "test_vehicle_model.VehicleModelTests.test_confirmed_pilot_yields_to_late_replica",
+        "test_vehicle_model.VehicleModelTests.test_no_reuse_after_pawn_loss_or_ambiguous_replication",
+        "test_vehicle_model.VehicleModelTests.test_host_relevance_before_replication",
+        "test_vehicle_model.VehicleModelTests.test_pilot_retries_transient_fit_within_original_deadline"
       ],
-      "in_game": "Offline Katabatic flight exercised with scripted inputs. Private BlueShift boarding, driver binding and observed pose pending."
+      "in_game": "BlueShift .004 offline kit on 2026-12-20. All three spawned on the linked pad, took local control, moved and restored infantry under scripted inputs. Check initial binding past 15 seconds, late models, observer visibility and exit in a paired match."
     },
     {
       "id": "asset-pack-scenery-animation",
