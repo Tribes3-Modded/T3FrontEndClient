@@ -1160,6 +1160,25 @@
         "test_vehicle_client.VehicleClientTests.test_the_pad_spin_belongs_to_the_animation_player_not_the_lamps"
       ],
       "in_game": "pending: needs the cooked AnimSequences (Tribes3MapTool#419) and a native check"
+    },
+    {
+      "id": "vehicle-stations-off-keep-pads",
+      "issues": [
+        644
+      ],
+      "summary": "With \"Enable vehicle stations\" off, TA's vehicle station and pad stay drawn and solid, as TA left them: TA had only per-vehicle limits and no switch that hides a station or pad. DeadManWalking chose to keep TA's behaviour (Dec 20). The client places their plain actors and draws their models whatever the setting.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles (asset-pack-plain-actors).",
+        "asset_pack_shapes pack_actors and place_actor never reading gameplay.vehicles."
+      ],
+      "guards": [
+        "test_asset_packs.PlainActorClientTest.test_stations_off_keep_tas_station_and_pad_drawn_and_solid",
+        "test_asset_packs.PlainActorClientTest.test_the_station_and_pad_actors_never_read_the_vehicle_setting"
+      ],
+      "in_game": "TA behaviour confirmed from TA's own classes (no station or pad hide switch). Seen on stable with stations off (the #644 report)."
     }
   ]
 }

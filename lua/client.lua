@@ -342,6 +342,11 @@ local asset_pack_runtime=function(env)
       if packActor.role=='vehicle_pad' then vehiclePads[packActor.id]=actor end
      end
      report('ASSET_PACK_PLACEMENT|id='..tostring(packActor.id)..'|kind='..tostring(packActor.role)..'|shapes='..#problem)
+     -- FIX(vehicle-stations-off-keep-pads) #644: with "Enable vehicle stations" off, TA's station and pad stay
+     -- drawn and solid, as TA left them (TA had only per-vehicle limits, no station or pad hide switch; DeadManWalking
+     -- chose to keep that, Dec 20). Their plain actor and its collision above, and this model, never test the setting.
+     -- Depends on: the host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles
+     -- (asset-pack-plain-actors), and asset_pack_shapes.pack_actors never reading gameplay.vehicles.
      if not row.asset_pack_gameplay.vehicles then
       show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false)
      end

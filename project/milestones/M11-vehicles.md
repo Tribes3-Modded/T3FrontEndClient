@@ -18,6 +18,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 
 - [ ] #258 Starter vehicle client, controls and presentation
 - [ ] #638 Asset pack animation player: TA station and pad first
+- [x] #644 Vehicle station and pad stay drawn and solid with stations off (TA behaviour kept)
 
 ## Progress log
 
@@ -42,3 +43,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-20: Restored the chase camera once after a brief PlayerState interruption on the same ride. All pilots and the Beowulf gunner need a fresh health update and trigger release. Tested camera takeover, seat loss and firing in fixtures.
 - 2026-12-20: #638 on dev/aoakeley: vehicle_anim.lua plays TA's station and pad sequences for every viewer (station touch cylinder, pad order and T3VehicleBoardV1 boarding, spin on a poseable copy) after the #633 pose check and a pack pose check, else the static model; the BaseRotate spin left vehicle_lights.lua. Lua tests and revert proofs pass; nothing native yet, needs the cooked AnimSequences (Tribes3MapTool#419) and the animated TA-BASE pin (T3BackEndServer#889).
 - 2026-12-20: Starter #258 on issue-258-shrike-flight pairs with backend #890. Added mouse steering, velocity-based thrust, banked chase camera and attached-visual lookup. Offline tests cover dive recovery, input gating and duplicate replicas. Private BlueShift and physical mouse checks pending.
+- 2026-12-20: #644: DeadManWalking kept TA's behaviour, so the station and pad stay drawn and solid with vehicle stations off (TA has no hide switch). A guard and dependency guard were added (vehicle-stations-off-keep-pads), with no behaviour change. Branch guard-644 (dev/aoakeley after #645). Revert proof done; not verified in game beyond the #644 report.

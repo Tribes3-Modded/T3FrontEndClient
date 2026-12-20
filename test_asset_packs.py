@@ -789,6 +789,32 @@ class PlainActorClientTest(unittest.TestCase):
         actors = self.lua.globals().spawned
         return [actors[i].added[len(actors[i].added)] for i in range(1, len(actors) + 1)]
 
+    def test_stations_off_keep_tas_station_and_pad_drawn_and_solid(self):
+        # Guard for vehicle-stations-off-keep-pads (#644): with "Enable vehicle stations" off the map carries no
+        # gameplay.vehicles, and TA's station and pad still get their solid plain actors and draw their models.
+        rows = apc.runtime_rows([('TA-BASE', VERSION, SHA, json.loads(DATA))], UNITS)
+        self.assertNotIn('vehicles', rows)
+        self.assertNotIn('vehicles=', self.station_rows())
+        log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))], lines)
+        for actor, role in (('s1', 'vehicle_station'), ('p1', 'vehicle_pad')):
+            self.assertIn(f'ASSET_PACK_ACTOR|id={actor}|role={role}|team=1|shapes=4|object=0|weapon_object=16', lines)
+            self.assertIn(f'ASSET_PACK_MODEL|id={actor}|role={role}|pack=TA-BASE|version=v', lines)
+
+    def test_the_station_and_pad_actors_never_read_the_vehicle_setting(self):
+        # Dependency guard for vehicle-stations-off-keep-pads (#644): placing the plain actors never tests
+        # gameplay.vehicles, so turning stations off cannot hide or un-solid them.
+        source = (Path(__file__).resolve().parent / 'runtime-fixes/asset_pack_shapes.lua').read_text(encoding='utf-8')
+        for name in ('pack_actors', 'place_actor'):
+            start = source.index(f'local function {name}(')
+            body = source[start:source.index('\nend\n', start)]
+            self.assertNotIn('vehicles', body, name)
+        client = (Path(__file__).resolve().parent / 'lua/client.lua').read_text(encoding='utf-8')
+        block = client[client.index("This client's own plain actors"):client.index('FIX(vehicle-stations-off-keep-pads)')]
+        self.assertIn('module().place_actor(ue,row.asset_pack_gameplay,packActor)', block)
+        self.assertLess(block.index('place_actor'), block.index('if row.asset_pack_gameplay.vehicles then'))
+
     def test_corrected_terminal_stays_inside_its_render_bounds(self):
         for version in ('2026.12.19.002', '2026.12.19.003'):
             with self.subTest(version=version):
