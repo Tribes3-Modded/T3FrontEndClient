@@ -8,7 +8,7 @@ from unittest.mock import Mock, call
 
 from lupa.lua54 import LuaRuntime
 
-from client_entry import T2_EXIT_START_TIMES, write_map_definitions
+from client_entry import T2_EXIT_START_TIMES, TA_VEHICLE_SOUNDS, write_map_definitions
 from community_maps import MapDefinition
 from map_soundtracks import REMOTE_TRACKS, _play_soundtracks, fetch_track
 from tools.build_starter_update import soundtrack_entry
@@ -200,6 +200,95 @@ class MapMusicTests(unittest.TestCase):
                          [SOURCE+f'{name}.{name}' for name in ('Override', 'Selected')])
         self.assertAlmostEqual(result.music_candidates[1].volume, 0.4)
         self.assertAlmostEqual(result.music_candidates[2].pitch, 0.9)
+
+    def test_ta_vehicles_without_liquids_require_exact_inventory_and_keep_author_bindings(self):
+        descriptor = (DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')).replace(
+            'sound_set="T2"', 'sound_set="TA"')
+        files = [self.row(f'lua/{MAP.id}/objectives.lua', descriptor.encode())]
+        prefix = '/Game/Community/SoundPacks/TA/ENV/'
+        waves = [{'asset': prefix + suffix, 'object_path': suffix.replace('/SW_', '/').replace('/', '.')}
+                 for suffix in TA_VEHICLE_SOUNDS.values()]
+        broken = 'vehicle.assault_tank.engine'
+        next(w for w in waves if w['asset'] == prefix + TA_VEHICLE_SOUNDS[broken])['object_path'] = 'other'
+        custom = 'vehicle.scout_flier.boost'
+        pack = {'format': 1, 'kind': 'pack', 'set': 'TA', 'pack': 'TA-ENV', 'pack_type': 'ENV',
+                'waves': [None, {'asset': []}, *waves], 'bindings': {custom: {'asset': SOURCE+'PackBoost'}}}
+        override = {'format': 1, 'kind': 'map-override', 'set': 'TA', 'map_id': MAP.id,
+                    'bindings': {custom: {'asset': SOURCE+'MapBoost'}}}
+        files.append(self.row(f'sound-packs/maps/{MAP.id}/override.json', json.dumps(override).encode()))
+        name = 'sound-packs/TA-ENV/pack.json'
+        raw = json.dumps(pack).encode()
+        (self.run/name).parent.mkdir(parents=True)
+        (self.run/name).write_bytes(raw)
+        downloaded = [{'path': name, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}]
+        path = write_map_definitions(self.root, self.run, {MAP.id: MAP}, MAP, {'files': files},
+                                     sound_packs=downloaded)
+        result = LuaRuntime().execute(path.read_text(encoding='utf-8'))[MAP.id]
+        self.assertEqual(result.sound_set, 'TA')
+        self.assertEqual(len(TA_VEHICLE_SOUNDS), 17)
+        self.assertIsNone(result.resolve_sound(broken))
+        for key, suffix in TA_VEHICLE_SOUNDS.items():
+            if key not in (broken, custom):
+                self.assertEqual(result.resolve_sound(key)[1].asset, prefix + suffix + '.' + suffix.split('/')[-1])
+        self.assertEqual([item.asset for item in result.resolve_sound(custom).values()],
+                         [SOURCE+'MapBoost.MapBoost', SOURCE+'PackBoost.PackBoost'])
+
+    def test_staged_t2_vehicle_audio_only_fills_missing_ta_vehicle_set(self):
+        from unittest.mock import patch
+        variant = 'vehicle.scout_flier.engine'
+        custom = 'vehicle.assault_tank.boost'
+        folder = '/Game/Community/SoundPacks/T2/ENV/Vehicles/'
+        def wave(name, looping):
+            return dict(asset=folder+'SW_'+name, object_path='audio/fx/vehicles/'+name+'.wav',
+                        properties={'looping': looping})
+
+        staged = {'format': 1, 'kind': 'pack', 'set': 'T2', 'pack': 'T2-ENV', 'pack_type': 'ENV',
+                  'waves': [None, wave('outrider_engine', True), wave('shrike_engine', True),
+                            wave('tank_engine', False), wave('outrider_boost', False),
+                            dict(wave('shrike_boost', False), object_path='other'), wave('tank_boost', False),
+                            wave('mount', False), wave('mount_dis', False), wave('shrike_blaster', False)],
+                  'bindings': {'liquid.water.enter': {'asset': SOURCE+'Water'}}}
+        name = 'sound-packs/T2-ENV/pack.json'
+        pack = self.row(name, json.dumps(staged).encode())
+        override = {'format': 1, 'kind': 'map-override', 'set': 'TA', 'map_id': MAP.id,
+                    'bindings': {custom: {'asset': SOURCE+'Preferred'}}}
+        custom_row = self.row(f'sound-packs/maps/{MAP.id}/override.json', json.dumps(override).encode())
+        ta = {'format': 1, 'kind': 'pack', 'set': 'TA', 'pack': 'TA-ENV', 'pack_type': 'ENV',
+              'bindings': {variant: {'asset': SOURCE+'Authored'}}}
+        ta_row = self.row('sound-packs/TA-ENV/pack.json', json.dumps(ta).encode())
+        def generate(label, items, vehicle=True, choice='TA'):
+            run = self.run/label
+            run.mkdir()
+            text = (DESCRIPTOR % (MAP.package, f'{MAP.package}.{MAP.level}:', 'music.match')).replace(
+                'sound_set="T2"', f'sound_set="{choice}"')
+            files = [self.row(f'lua/{MAP.id}/objectives.lua', text.encode()), *items]
+            rows = {'gameplay': {'vehicles': {'scout_flier': {}}} if vehicle else {}, 'models': {}}
+            with patch('asset_packs.match_rows', return_value=rows):
+                path = write_map_definitions(self.root, run, {MAP.id: MAP}, MAP, {'files': files},
+                                             asset_packs={}, workspace=self.root)
+            return LuaRuntime().execute(path.read_text('utf-8'))[MAP.id]
+
+        row = generate('fallback', [pack, custom_row])
+        self.assertIsNone(row.sound_set)
+        self.assertIsNone(row.resolve_sound(variant))
+        self.assertIsNone(row.resolve_sound('liquid.water.enter'))
+        self.assertIsNone(row.resolve_vehicle_sound('liquid.water.enter'))
+        self.assertEqual(row.resolve_vehicle_sound(custom)[1].asset, SOURCE+'Preferred.Preferred')
+        for key, sound in ((variant, 'shrike_engine'), ('vehicle.grav_cycle.engine', 'outrider_engine'),
+                           ('vehicle.grav_cycle.boost', 'outrider_boost'), ('ui.vehicle.enter', 'mount'),
+                           ('ui.vehicle.exit', 'mount_dis'), ('vehicle.scout_flier.fire', 'shrike_blaster')):
+            self.assertEqual(row.resolve_vehicle_sound(key)[1].asset, folder+f'SW_{sound}.SW_{sound}')
+        self.assertIsNone(row.resolve_vehicle_sound('vehicle.assault_tank.engine'))
+        self.assertIsNone(row.resolve_vehicle_sound('vehicle.scout_flier.boost'))
+        self.assertIsNone(generate('disabled', [pack], vehicle=False).resolve_vehicle_sound)
+        self.assertIsNone(generate('no-pack', []).resolve_vehicle_sound)
+        self.assertIsNone(generate('tampered', [dict(pack, sha256='0'*64)]).resolve_vehicle_sound)
+        preferred = generate('both', [pack, ta_row])
+        self.assertIsNone(preferred.resolve_vehicle_sound)
+        self.assertEqual(preferred.resolve_sound(variant)[1].asset, SOURCE+'Authored.Authored')
+        t2 = generate('t2', [pack], choice='T2')
+        self.assertIsNone(t2.resolve_vehicle_sound)
+        self.assertEqual(t2.resolve_sound(variant)[1].asset, folder+'SW_shrike_engine.SW_shrike_engine')
 
     def test_downloaded_packs_beside_the_session_select_the_maps_set(self):
         """Packs the Starter downloaded (#117) are staged as run/sound-packs/<id>/pack.json, not in the package."""

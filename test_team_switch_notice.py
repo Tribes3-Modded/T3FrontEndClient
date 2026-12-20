@@ -89,11 +89,12 @@ class TeamSwitchNoticeTest(unittest.TestCase):
          end
          function FText(text)return text end
          function FName(name)return name end
-         local function start(enabled)
+         local function start(enabled,crewHealth,stationReply,vehicleShape,visualsOnly,vehicleSpawn,vehicleWreck,vehiclePad,vehicleShot)
           local service=factory({valid=function(o)return o~=nil end,scope=function()end,
-            now=function()return now end,boundary_warnings=enabled,
+            now=function()return now end,boundary_warnings=enabled,crewHealth=crewHealth,stationReply=stationReply,vehicleShape=vehicleShape,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,
+            vehiclePad=vehiclePad,vehicleShot=vehicleShot,
             report=function(event)reports[#reports+1]=event end})
-          service(pc,pc.PlayerState)
+          service(pc,pc.PlayerState,visualsOnly)
           return service
          end
          local first,second=contract.events[1],contract.events[2]
@@ -102,6 +103,78 @@ class TeamSwitchNoticeTest(unittest.TestCase):
          assert(#reports==0,reports[1])
         end
         """)(self.factory, self.fixture)
+
+    def test_spectator_shape_notifications_leave_other_hooks_dormant(self):
+        self.exercise(r"""
+         local seen={}
+         local function reject() error('crew-only event') end
+         start(true,reject,reject,function(owner,text)
+          assert(owner==pc)
+          seen[#seen+1]=text
+         end,true,function(owner,id)
+          assert(owner==pc and id=='42')
+          seen.spawn=id
+         end,function(owner,id)
+          assert(owner==pc and id=='42')
+          seen.wreck=id
+         end,function(owner,id)
+          assert(owner==pc and id=='west:pad')
+          seen.pad=id
+         end,function(owner,shot)
+          assert(owner==pc and shot=='42|1|3|4|5|6|7|8')
+          seen.shot=shot
+         end)
+         receive('bad','T3VehicleShotV1',remote)
+         receive('42|1|3|4|5|6|7|8','T3VehicleShotV1')
+         assert(seen.shot=='42|1|3|4|5|6|7|8')
+         receive('east','T3VehiclePadV1',remote)
+         receive('west:pad','T3VehiclePadV1')
+         assert(seen.pad=='west:pad')
+         receive('43','T3VehicleWreckV1',remote)
+         receive('42','T3VehicleWreckV1')
+         assert(seen.wreck=='42')
+         receive('43','T3VehicleSpawnV1',remote)
+         receive('42','T3VehicleSpawnV1')
+         assert(seen.spawn=='42')
+         receive('42|1|40|0|0|0','T3VehicleShapeV1',remote)
+         receive('42|1|400|1000','T3VehicleHullV1')
+         receive('grav_cycle|ready','T3VehicleStationV1')
+         receive('42|2|40|10|0|0','T3VehicleShapeV1')
+         assert(#seen==1 and seen[1]=='42|2|40|10|0|0' and not timer)
+        """)
+
+    def test_vehicle_station_messages_do_not_cross_controllers_or_health_channel(self):
+        self.exercise(r"""
+         local seen={}
+         start(false,function()error('leaked into HP')end,function(owner,text)
+          assert(owner==pc)
+          seen[#seen+1]=text
+         end)
+         receive('scout_flier|power','T3VehicleStationV1',remote)
+         receive('scout_flier|power','T3VehicleStationV2')
+         receive('scout_flier|ready','T3VehicleStationV1')
+         assert(#seen==1 and seen[1]=='scout_flier|ready' and not timer)
+        """)
+
+    def test_crew_health_uses_shared_local_hook_even_with_warnings_off(self):
+        self.exercise(r"""
+         local seen={}
+         start(false,function(owner,text)
+          assert(owner==pc)
+          seen[#seen+1]=text
+         end)
+         local tag='T3VehicleHullV1'
+         receive('91|0|1500|1500',tag,remote)
+         receive('91|0|1500|1500','T3VehicleHullV2')
+         pc.PlayerState.GetWorld=function()return other end
+         receive('91|0|1500|1500',tag)
+         pc.PlayerState.GetWorld=function()return world end
+         receive('91|1|1200|1500',tag)
+         receive({ToString=function()return '91|2|700|1500' end},tag:lower())
+         assert(#seen==2 and seen[1]=='91|1|1200|1500' and seen[2]=='91|2|700|1500' and not timer)
+         receive(first.payload);tick()
+         assert(news()==first.text and #seen==2)
+        """)
 
     def test_confirmed_moves_without_boundary_markers_or_a_living_pawn(self):
         self.exercise(r"""

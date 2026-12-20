@@ -155,6 +155,42 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('100.80.168.96:18819', argv)
         self.assertEqual(json.loads(argv[argv.index('--speed-caps')+1]), caps)
 
+    def test_vehicle_pins_replace_ordinary_preparation_even_on_the_same_map_revision(self):
+        from unittest.mock import Mock
+        from vehicle_assets import BASE_PACK, PACK
+
+        game = self.game
+        (game.package/'package-manifest.json').write_text('{"startup_contract":"prepared-client-v1"}')
+        run = game.workspace/'client-0123456789ab'
+        run.mkdir()
+        packs = dict(style='source_game_default', packs=[BASE_PACK, PACK])
+        target = dict(self.lobby.match_target(), assetPacks=packs)
+        self.lobby.match_target = lambda: target.copy()
+        self.lobby.vehicle_sender = lambda target: lambda *args: True
+        game.map_sync = Mock()
+        game.map_sync.revision_for.return_value = 'r'
+        game.preparation_revision = 'r'
+        game.preparation_status = 'ready'
+        game.preparation_descriptor = {'path': str(run/'old.json'), 'sha256': '0'*64}
+        game._retire_payload = Mock()
+        game._run = Mock()
+        seen = []
+
+        def prepare(argv, _):
+            seen.append((game.map_sync.fetch_asset_packs.call_count, argv))
+            game.preparation_descriptor = {'path': str(run/'prepared.json'), 'sha256': 'a'*64}
+            game.preparation_status = 'ready'
+
+        game._prepare = prepare
+        self.assertEqual(game.start(), 'starting')
+        game.thread.join(3)
+        game.map_sync.fetch_asset_packs.assert_called_once_with(packs)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], 1)
+        for argv in (seen[0][1], game._run.call_args.args[0]):
+            self.assertEqual(json.loads(argv[argv.index('--asset-packs')+1]), packs)
+        self.assertIn(str(run/'prepared.json'), game._run.call_args.args[0])
+
     def test_speed_cap_change_during_verification_never_starts_game(self):
         target = self.lobby.match_target()
         changed = dict(target, speedCaps={'light': 210, 'medium': 0, 'heavy': 135})

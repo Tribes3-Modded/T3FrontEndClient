@@ -15,8 +15,8 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from direct_update_contract import LINUX_INDEX
-from starter_update import (CHANNEL, DIRECT_CHANNEL, INDEX, LINUX_CHANNEL, LINUX_CHUNK_BYTES,
-                            MAX_FILE, UPDATE_CHANNELS, decode_index, encoded, sha)
+from starter_update import (ASSET_PACK_FILES, CHANNEL, DIRECT_CHANNEL, INDEX, LINUX_CHANNEL, LINUX_CHUNK_BYTES,
+                            MAX_FILE, TA_MOVEMENT_FILES, UPDATE_CHANNELS, VEHICLE_FILES, decode_index, encoded, sha)
 
 
 def client_entry_payload(raw, root):
@@ -100,6 +100,18 @@ def launcher_icon(root):
 def with_launcher_carriers(paths):
     """A launcher update also carries its artwork modules; unchanged ones are not downloaded again."""
     return set(paths) | set(LAUNCHER_CARRIERS) if 'desktop_launcher.py' in paths else set(paths)
+
+
+def with_match_runtime(paths, channel):
+    """Keep station input, pack verification and the in-game adapters at the same revision."""
+    dependencies = {'client.py', 'community_game.py', 'community_transport.py', 'desktop_launcher.py',
+                    'map_sync.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua',
+                    *TA_MOVEMENT_FILES, *ASSET_PACK_FILES, *VEHICLE_FILES}
+    if channel in (DIRECT_CHANNEL, LINUX_CHANNEL):
+        dependencies.add('direct_client.py')
+    if channel == LINUX_CHANNEL:
+        dependencies.update(('ubuntu_starter.py', 'ubuntu_join_worker.py'))
+    return set(paths) | dependencies if dependencies.intersection(paths) else set(paths)
 
 
 def bundled_armor_viewport(raw, root):
@@ -303,17 +315,7 @@ def main():
         previous = decode_index(raw, channel=args.channel, now=issued)
         paths.update(previous['files'])
         revision = previous['revision'] + 1
-    match_runtime_dependencies = {'client.py', 'community_game.py', 'community_transport.py',
-                                  'desktop_launcher.py', 'map_sync.py', 'player_profile.py', 'runtime_health.py', 'lua/client.lua'}
-    if args.channel in (DIRECT_CHANNEL, LINUX_CHANNEL):
-        match_runtime_dependencies.add('direct_client.py')
-    if linux:
-        match_runtime_dependencies.update(('ubuntu_starter.py', 'ubuntu_join_worker.py'))
-    if paths & match_runtime_dependencies:
-        paths.update(match_runtime_dependencies)
-    if paths & {'client.py', 'lua/client.lua'}:
-        paths.update(('client.py', 'lua/client.lua'))
-    paths = with_launcher_carriers(paths)
+    paths = with_launcher_carriers(with_match_runtime(paths, args.channel))
     if not paths or not paths <= UPDATE_CHANNELS[args.channel][1]:
         raise ValueError('Select existing supported Starter package files.')
     files, payloads = {}, {}

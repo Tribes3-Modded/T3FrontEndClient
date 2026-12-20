@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.verify_player_release import map_catalog,safe_name
+from starter_update import ASSET_PACK_FILES, TA_MOVEMENT_FILES, VEHICLE_FILES
 SOURCE_MEMBERS={name:name for name in (
  'server_access.py','server_access_contract.py',
  'desktop_launcher.py','boundary_controls.py','community_transport.py','community_game.py','client_preparation.py',
@@ -16,10 +17,9 @@ SOURCE_MEMBERS={name:name for name in (
  'lib/owned_native_session.py','lib/dynamic_destination.py',
  'lua/client.lua','lua/spectator_client.lua','lua/spectator_materials.lua')}
 SOURCE_MEMBERS['client.py']='client_entry.py'
-NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','store_transfer.py','starter_update.py','starter_update_signing.py',
-                    'runtime-fixes/projectile_inheritance.lua'}
 NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','store_transfer.py','starter_update.py','starter_update_signing.py','map_soundtracks.py',
-                    'starter_tls.py','third_party/certifi/ca-bundle.crt','third_party/certifi/LICENSE'}
+                    'starter_tls.py','third_party/certifi/ca-bundle.crt','third_party/certifi/LICENSE',
+                    'runtime-fixes/projectile_inheritance.lua', *TA_MOVEMENT_FILES, *ASSET_PACK_FILES, *VEHICLE_FILES}
 SOURCE_MEMBERS.update({name:name for name in NEW_SOURCE_MEMBERS})
 
 def encoded(value):return (json.dumps(value,indent=2)+'\n').encode()

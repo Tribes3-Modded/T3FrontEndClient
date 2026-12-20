@@ -698,6 +698,60 @@ class DirectClient(CommunityClient):
             self.direct_session = secrets.token_hex(16)
             self.public_transport_state = None
 
+    def vehicle_sender(self, target):
+        """Bind to one player's local proxy. Never send a prior game's action under new credentials."""
+        from copy import copy
+        from vehicle_actions import valid_action, valid_id
+        match = target.get('matchId')
+        with self.lock:
+            if (not valid_id(match) or target.get('role', 'player') != 'player'
+                    or not any(p['id'] == 'TA-VEH' for p in target.get('assetPacks', {}).get('packs', ()))
+                    or len(self.proxies) != 1):
+                return None
+            key, proxy = next(iter(self.proxies.items()))
+            grant = proxy.grant.get('id')
+            if (not valid_id(grant) or key != (match, grant) or proxy.grant.get('matchId') != match
+                    or target.get('endpoint') != '127.0.0.1:' + str(proxy.port)
+                    or getattr(proxy, 'vehicle_session', None) != self.direct_session):
+                return None
+            # _request reads its session and authorization headers at send time.
+            # Pin those attributes without holding the lobby lock over network I/O.
+            bound = copy(self)
+
+        def send(action, instance):
+            if not valid_action(action, instance):
+                return False
+            firing = action == 'fire'
+            started = time.monotonic()
+            with self.lock:
+                if (self.proxies.get(key) is not proxy or self.direct_session != bound.direct_session
+                        or proxy.vehicle_session != bound.direct_session or proxy.stop.is_set()
+                        or proxy.clock() >= proxy.deadline or proxy.grant.get('id') != grant
+                        or proxy.grant.get('matchId') != match):
+                    return False
+                if firing:
+                    if proxy.vehicle_fire_seq >= 2147483647 or time.monotonic() - started > .25:
+                        return None
+                    proxy.vehicle_fire_seq += 1
+                    seq = proxy.vehicle_fire_seq
+                else:
+                    if proxy.vehicle_seq >= 2147483647:
+                        return False
+                    proxy.vehicle_seq += 1
+                    seq = proxy.vehicle_seq
+            try:
+                route = 'vehicle-fire' if firing else 'vehicle-action'
+                response = bound._request(route, dict(matchId=match, grant=grant, action=action,
+                                                     instance=instance, seq=seq), use_lobby_token=False)
+            except CommunityError:
+                # Acceptance is uncertain. Never retry the action or echo a server error.
+                return None
+            if isinstance(response, dict) and set(response) == {'accepted'} and response['accepted'] is True:
+                return True
+            return None
+
+        return send
+
     def enroll(self, group):
         response=self._request(ENROLL_ROUTE.removeprefix('/api/'),{
             'host_id':group['host_id'], 'enrollment_token':group['enrollment_token'],
@@ -759,7 +813,14 @@ class DirectClient(CommunityClient):
                 try:proxy=UdpClient(address,grant)
                 except (TypeError,ValueError,OSError)as exc:raise CommunityError('UDP match admission could not be opened.')from exc
                 proxy.community_host = remote
+                proxy.vehicle_seq = 0
+                proxy.vehicle_fire_seq = 0
                 self.proxies[key]=proxy
+            # Only a directly admitted player can submit a vehicle action on this host.
+            enabled = (not spectator and not public and not remote and not proxy.community_host
+                       and match.get('role', 'player') == 'player'
+                       and any(p['id'] == 'TA-VEH' for p in target.get('assetPacks', {}).get('packs', ())))
+            proxy.vehicle_session = self.direct_session if enabled else None
             return dict(target,endpoint='127.0.0.1:'+str(proxy.port))
 
     def close(self):

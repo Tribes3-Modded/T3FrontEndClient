@@ -1,0 +1,374 @@
+-- TA-VEH ground (#879 backend, #258 Starter). Only for opted-in paired matches.
+return function(env,rangeOnly)
+ local sys,world,valid=env.sys,env.world,env.valid
+ local line='/Script/Engine.KismetSystemLibrary:LineTraceMultiForObjects'
+ local box='/Script/Engine.KismetSystemLibrary:BoxTraceMultiForObjects'
+ local clear={R=0,G=0,B=0,A=0}
+ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ local function here(o) return valid(o) and same(o:GetWorld(),world) end
+ local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
+ local function xyz(v) return v and finite(v.X) and finite(v.Y) and finite(v.Z) end
+ -- Project the real, rotated boxes onto the selected horizontal exit axis.
+ -- For entry, measure distance to their surfaces, not to a large tank's pivot.
+ local function hull(car,boxes,origin,right,from)
+  if not xyz(origin) or not xyz(from) or
+     (from.X-origin.X)^2+(from.Y-origin.Y)^2+(from.Z-origin.Z)^2>1000^2 then return end
+  local nearest,best,leftEdge,rightEdge=nil,math.huge,0,0
+  assert(#boxes>=1 and #boxes<=64,'invalid station hull')
+  for i=1,#boxes do
+   local c,e=boxes[i].component,boxes[i].extent
+   assert(here(c) and same(c:GetOwner(),car) and c:GetCollisionEnabled()==1
+       and xyz(e) and e.X>0 and e.Y>0 and e.Z>0,'invalid station box')
+   local p,r=c:K2_GetComponentLocation(),c:K2_GetComponentRotation()
+   assert(xyz(p) and finite(r.Pitch) and finite(r.Yaw) and finite(r.Roll),'invalid station box pose')
+   local x,y,z=p.X-origin.X,p.Y-origin.Y,p.Z-origin.Z
+   assert(x*x+y*y+z*z<=1000^2,'detached station box')
+   local side=x*right.X+y*right.Y
+   local pitch,yaw,roll=math.rad(r.Pitch),math.rad(r.Yaw),math.rad(r.Roll)
+   local cp,sp=math.cos(pitch),math.sin(pitch)
+   local cy,sy=math.cos(yaw),math.sin(yaw)
+   local cr,sr=math.cos(roll),math.sin(roll)
+   local span,dx,dy,dz=0,from.X-p.X,from.Y-p.Y,from.Z-p.Z
+   local function axis(a,b,d,extent)
+    assert(extent<=1000,'oversized station box')
+    span=span+math.abs(a*right.X+b*right.Y)*extent
+    local projection=math.max(-extent,math.min(extent,dx*a+dy*b+dz*d))
+    dx,dy,dz=dx-a*projection,dy-b*projection,dz-d*projection
+   end
+   -- Unreal FRotator basis, including the replicated hover pitch and roll.
+   axis(cp*cy,cp*sy,sp,e.X)
+   axis(sr*sp*cy-cr*sy,sr*sp*sy+cr*cy,-sr*cp,e.Y)
+   axis(-cr*sp*cy-sr*sy,-cr*sp*sy+sr*cy,cr*cp,e.Z)
+   leftEdge,rightEdge=math.max(leftEdge,span-side),math.max(rightEdge,span+side)
+   local horizontal=dx*dx+dy*dy
+   if horizontal<=240^2 and math.abs(dz)<=240 and horizontal+dz*dz<best then
+    nearest,best={X=p.X,Y=p.Y,Z=p.Z},horizontal+dz*dz
+   end
+  end
+  return nearest,leftEdge,rightEdge,best
+ end
+ -- F8 needs the same surface test before the player has a seat. Do not
+ -- register trace hooks or perform native access sweeps to draw a hint.
+ if rangeOnly then
+  assert(env.replica,'replica required for boarding hint')
+  local noExit={X=0,Y=0}
+  return function(car,boxes,at,from)
+   local target,_,_,gap=hull(car,boxes,at,noExit,from)
+   if target then return gap end
+  end
+ end
+ env.scope()
+ assert(valid(sys) and valid(world),'ground probe unavailable')
+ env.signature(line,{{'WorldContextObject','ObjectProperty',0},{'Start','StructProperty',8},
+  {'End','StructProperty',32},{'ObjectTypes','ArrayProperty',56},{'bTraceComplex','BoolProperty',72},
+  {'ActorsToIgnore','ArrayProperty',80},{'DrawDebugType','ByteProperty',96},{'OutHits','ArrayProperty',104},
+  {'bIgnoreSelf','BoolProperty',120},{'TraceColor','StructProperty',124},{'TraceHitColor','StructProperty',140},
+  {'DrawTime','FloatProperty',156},{'ReturnValue','BoolProperty',160}})
+ env.signature(box,{{'WorldContextObject','ObjectProperty',0},{'Start','StructProperty',8},
+  {'End','StructProperty',32},{'HalfSize','StructProperty',56},{'Orientation','StructProperty',80},
+  {'ObjectTypes','ArrayProperty',104},{'bTraceComplex','BoolProperty',120},{'ActorsToIgnore','ArrayProperty',128},
+  {'DrawDebugType','ByteProperty',144},{'OutHits','ArrayProperty',152},{'bIgnoreSelf','BoolProperty',168},
+  {'TraceColor','StructProperty',172},{'TraceHitColor','StructProperty',188},{'DrawTime','FloatProperty',204},
+  {'ReturnValue','BoolProperty',208}})
+ local primitive='/Script/Engine.PrimitiveComponent:'
+ env.signature(primitive..'GetCollisionObjectType',{{'ReturnValue','ByteProperty',0}})
+ env.signature(primitive..'GetCollisionEnabled',{{'ReturnValue','ByteProperty',0}})
+ env.signature(primitive..'GetCollisionResponseToChannel',{{'Channel','ByteProperty',0},{'ReturnValue','ByteProperty',1}})
+ local pending,closed,reported,blocked
+ local function unavailable(reason)
+  if not reported and env.report then
+   reported=true
+   env.report('GROUND|trace_unavailable|'..tostring(reason):sub(1,240))
+  end
+ end
+ -- Object queries report even overlap-only objects as blocking. Inspect all hits
+ -- in native trace order so those objects neither stop a box nor hide the floor.
+ local function blocks(c,channel,shot)
+  local kind=here(c) and c:GetCollisionObjectType()
+  assert(kind==0 or kind==1 or kind==2 or (shot and (kind==5 or kind==6 or kind==7)),'invalid vehicle hit')
+  local mode=c:GetCollisionEnabled()
+  local response=c:GetCollisionResponseToChannel(channel)
+  assert(response==0 or response==1 or response==2,'unknown collision response')
+  assert(mode==0 or mode==1 or mode==2 or mode==3 or mode==4 or mode==5,'unknown collision mode')
+  if response==2 and (mode==1 or mode==3 or mode==5) then return c end
+ end
+ -- A shot uses the physical projectile response (WorldDynamic, channel 1).
+ -- Keep the first solid surface regardless of team or whether it can take
+ -- damage. Never retain a hit, weak pointer or borrowed ImpactPoint.
+ local function contact(q,hit)
+  local c=hit.Component and hit.Component:Get()
+  if valid(c) then
+   if not blocks(c,1,true) then return end
+   assert(not same(c:GetOwner(),q.pawn),'ignored hull returned')
+  end
+  local p=hit.ImpactPoint
+  q.block=true
+  if not xyz(p) then q.opaque=true;return end
+  local r=q.ray
+  local x,y,z=p.X-r.from.X,p.Y-r.from.Y,p.Z-r.from.Z
+  local t=(x*r.x+y*r.y+z*r.z)/r.length2
+  assert(t>=0 and t<=1 and (x-r.x*t)^2+(y-r.y*t)^2+(z-r.z*t)^2<=1,'off-segment hit')
+  if q.first then
+   assert(t>=q.first,'unsorted shot contacts')
+   if (t-q.first)^2*r.length2<=.01 and not same(q.component,c) then q.component=nil end
+   return
+  end
+  q.first,q.point=t,{X=p.X,Y=p.Y,Z=p.Z}
+  if valid(c) and hit.bBlockingHit==true and hit.bStartPenetrating==false and t>0 then q.component=c end
+ end
+ -- Read borrowed TArray/FHitResult values only inside their native post hook.
+ local function sample(q,context,returned,caller,output)
+  if not same(context:get(),sys) or not same(caller:get(),q.pawn) then return end
+  assert(not q.seen,'duplicate callback')
+  q.seen=true
+  local hits=output:get()
+  local count=hits:GetArrayNum()
+  assert(math.type(count)=='integer' and count>=0 and count<=256,'invalid trace count')
+  q.found=count>0
+  -- Some kit builds omit the post-hook return. Always check the direct return.
+  if returned then
+   local value=returned:get()
+   assert(value==nil or value==q.found,'trace callback mismatch')
+  end
+  if count==0 then return end
+  local seen=0
+  hits:ForEach(function(_,item)
+   seen=seen+1
+   if q.ray then contact(q,item:get());return end
+   if q.camera then
+    -- ECC_Camera. A multi-object trace can report overlap-only scenery
+    -- first. Copy just the nearest blocking fraction inside the callback.
+    local hit=item:get()
+    if blocks(hit.Component:Get(),4) then
+     local t=hit.bStartPenetrating and 0 or hit.Time
+     assert(finite(t) and t>=0 and t<=1,'invalid camera hit')
+     q.closest=math.min(q.closest or 1,t)
+    end
+    return
+   end
+   if q.block then return end
+   local hit=item:get()
+   local c=blocks(hit.Component:Get(),q.channel)
+   if not c then return end
+   q.block=true
+   if q.path==box then
+    if not blocked then q.name=c:GetFullName() end
+   elseif hit.bBlockingHit==true and hit.bStartPenetrating==false then
+    local z,n=hit.ImpactPoint.Z,hit.ImpactNormal.Z
+    if finite(z) and finite(n) and n>=.65 and n<=1 then q.z,q.n=z,n end
+   end
+  end)
+  assert(seen==count,'incomplete trace array')
+ end
+ local function hook(path,index)
+  local pre,post=RegisterHook(path,function()end,function(context,returned,caller,...)
+   local q=pending
+   if q and q.path==path then
+    local output=select(index-1,...)
+    local ok,why=pcall(sample,q,context,returned,caller,output)
+    if not ok then q.reason=why end
+   end
+  end)
+  assert(type(pre)=='number' and type(post)=='number','ground hook unavailable')
+  return function() UnregisterHook(path,pre,post) end
+ end
+ local removeLine=hook(line,8)
+ local installed,removeBox=pcall(hook,box,10)
+ if not installed then removeLine();error(removeBox) end
+ local function trace(path,pawn,detail,...)
+  assert(not closed and not pending and valid(sys) and here(pawn),'invalid trace context')
+  local capsule=pawn.CapsuleComponent
+  assert(here(capsule) and same(capsule:GetOwner(),pawn),'invalid pawn capsule')
+  local channel=capsule:GetCollisionObjectType()
+  assert(finite(channel) and channel%1==0 and channel>=0 and channel<32,'invalid capsule channel')
+  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail}
+  local call=path==line and sys.LineTraceMultiForObjects or sys.BoxTraceMultiForObjects
+  pending=q
+  local ok,found=pcall(call,sys,pawn,...)
+  pending=nil
+  assert(ok,found)
+  assert(not closed and q.seen and not q.reason and found==q.found,q.reason or 'unconfirmed trace')
+  return q
+ end
+ -- The host identifies the occupied vehicle. Only ignore its own actor.
+ -- false = clear, true = blocked (component optional), nil = unconfirmed.
+ local function cast(car,from,to)
+  if closed or pending then return nil end
+  local ok,q=pcall(function()
+   env.scope()
+   if not (here(car) and car:HasAuthority() and car:GetActorEnableCollision()
+        and xyz(from) and xyz(to)) then return end
+   local capsule=car.CapsuleComponent
+   if not (same(capsule,car.RootComponent) and same(capsule:GetOwner(),car)
+        and capsule:GetCollisionEnabled()==0 and capsule:GetCollisionObjectType()==2) then return end
+   local ray={from=from,x=to.X-from.X,y=to.Y-from.Y,z=to.Z-from.Z}
+   ray.length2=ray.x^2+ray.y^2+ray.z^2
+   if not (finite(ray.length2) and ray.length2>0) then return end
+   -- WorldStatic, WorldDynamic, Pawn (including TA hull boxes), PhysicsBody,
+   -- Vehicle and Destructible. Object query indices differ from channel IDs.
+   local result=trace(line,car,ray,from,to,{0,1,2,3,4,5},true,{car},0,{},true,clear,clear,0)
+   if not (here(car) and car:HasAuthority() and car:GetActorEnableCollision()
+        and same(capsule,car.CapsuleComponent) and same(capsule,car.RootComponent)) then return end
+   if result.component and not here(result.component) then result.component=nil end
+   return result
+  end)
+  if not ok then unavailable(q);return nil end
+  if not q then return nil end
+  if not q.block then return false end
+  if q.opaque then return true end
+  return true,q.component,q.point
+ end
+ local function floor(pawn,x,y,topZ,bottomZ)
+  if closed or pending then return nil end
+  env.scope()
+  if not (finite(x) and finite(y) and finite(topZ) and finite(bottomZ) and topZ>bottomZ) then return nil end
+  local ok,q=pcall(trace,line,pawn,nil,{X=x,Y=y,Z=topZ},{X=x,Y=y,Z=bottomZ},
+                     {0},true,{pawn},0,{},true,clear,clear,0)
+  if not ok then unavailable(q);return nil end
+  if q.z and q.z>=bottomZ and q.z<=topZ then return q.z,q.n end
+  return nil
+ end
+ -- Box traces do not rotate. Sweep a series of short chords at their
+ -- midpoint orientation, expanding for the farthest corner's turn and
+ -- the offset centre's arc. A level box needs no extra pad clearance.
+ local function turningBox(pivot,p,r,e,step)
+  local x,y=p.X-pivot.X,p.Y-pivot.Y
+  local angle=math.rad(step)
+  local extra=math.sqrt(e.X^2+e.Y^2+e.Z^2)*math.abs(angle)/2
+             +math.sqrt(x*x+y*y)*angle^2/8
+  local up=math.cos(math.rad(r.Pitch))*math.cos(math.rad(r.Roll))
+  local extent={X=e.X+extra,Y=e.Y+extra,Z=e.Z+extra*math.sqrt(math.max(0,1-up*up))}
+  return extent,function(i,finish)
+   local c,s=math.cos(angle*i),math.sin(angle*i)
+   finish.X=finish.X+(c-1)*x-s*y
+   finish.Y=finish.Y+s*x+(c-1)*y
+   return {Pitch=r.Pitch,Yaw=r.Yaw+step*(i-.5),Roll=r.Roll}
+  end
+ end
+ local function sweep(pawn,original,boxes,delta,occupancy)
+  if closed or pending then return true,1 end
+  env.scope()
+  local index=1
+  local ok,hit=pcall(function()
+   assert(here(original) and xyz(delta) and #boxes>0 and #boxes<=64,'invalid sweep')
+   local yaw=delta.yaw or 0
+   assert(finite(yaw) and math.abs(yaw)<=180,'invalid sweep yaw')
+   local steps=math.max(1,math.min(16,math.ceil(math.abs(yaw)/2)))
+   local pivot
+   if yaw~=0 then
+    pivot=pawn:K2_GetActorLocation()
+    assert(xyz(pivot),'invalid turn pivot')
+   end
+   local types=(occupancy or pivot) and {0,1,2} or {0,1}
+   local ignore={pawn,original}
+   if pivot and not occupancy and env.replica and env.turnCrew and same(pawn,original) then
+    local read,crew=pcall(env.turnCrew,pawn)
+    if read and crew then
+     for _,actor in ipairs(crew) do ignore[#ignore+1]=actor end
+    end
+   end
+   for i=1,#boxes do
+    index=i
+    local c,e=boxes[i].component,boxes[i].extent
+    assert(here(c) and same(c:GetOwner(),pawn) and xyz(e) and e.X>0 and e.Y>0 and e.Z>0,'invalid box')
+    local p,r=c:K2_GetComponentLocation(),c:K2_GetComponentRotation()
+    assert(xyz(p) and finite(r.Pitch) and finite(r.Yaw) and finite(r.Roll),'invalid box pose')
+    local start,turn=p
+    if pivot then e,turn=turningBox(pivot,p,r,e,yaw/steps) end
+    for j=1,steps do
+     local t=j/steps
+     local dest={X=p.X+delta.X*t,Y=p.Y+delta.Y*t,Z=p.Z+delta.Z*t}
+     local orientation=turn and turn(j,dest) or r
+     assert(xyz(dest),'invalid sweep endpoint')
+     local q=trace(box,pawn,nil,start,dest,e,orientation,types,true,ignore,0,{},true,clear,clear,0)
+     if q.block then
+      if not blocked and env.report then
+       blocked=true
+       env.report('GROUND|blocked|box='..i..'|component='..q.name)
+      end
+      return true
+     end
+     start=dest
+    end
+   end
+   return false
+  end)
+  if not ok then unavailable(hit);return true,index end
+  if hit then return true,index end
+  return false
+ end
+ -- An occupied vehicle stays collidable. Only this query ignores it and
+ -- the boarding/riding infantry. The caller still owns the native fit check.
+ local function access(car,original,boxes,boarding,destroyed)
+  if closed or pending or type(boarding)~='boolean' then return nil end
+  local ok,result=pcall(function()
+   env.scope()
+   if not (here(car) and here(original) and not same(car,original)) then return end
+   local cap=original.CapsuleComponent
+   local function alive()
+    if not (not closed and here(car) and car:HasAuthority() and here(original) and original:HasAuthority()
+       and car:GetActorEnableCollision() and original.bInitialized==true
+       and (not boarding or original:GetActorEnableCollision())
+       and here(cap) and same(cap:GetOwner(),original) and same(cap,original.RootComponent)
+       and same(cap,original.CapsuleComponent)) then return false end
+    local health=original:GetHealth()
+    return finite(health) and health>0
+   end
+   if not alive() then return end
+   local radius,half=cap:GetScaledCapsuleRadius(),cap:GetScaledCapsuleHalfHeight()
+   local at,yaw=car:K2_GetActorLocation(),car:K2_GetActorRotation().Yaw
+   if not (finite(radius) and finite(half) and radius>0 and radius<=150 and half>=radius
+       and half<=250 and xyz(at) and finite(yaw)) then return end
+   local right={X=-math.sin(math.rad(yaw)),Y=math.cos(math.rad(yaw))}
+   local from=at
+   if boarding then from=original:K2_GetActorLocation() end
+   local target,leftEdge,rightEdge=hull(car,boxes,at,right,from)
+   local upright={Pitch=0,Yaw=0,Roll=0}
+   local function clearPath(a,b,extent)
+    return alive() and not trace(box,original,nil,a,b,extent,upright,{0,1,2},true,{original,car},0,{},true,clear,clear,0).block
+   end
+   if boarding then
+    if target and clearPath(from,target,{X=radius,Y=radius,Z=half*.75}) and alive() then return true end
+    return
+   end
+   local start={X=at.X,Y=at.Y,Z=at.Z+half+8}
+   local extent={X=radius+2,Y=radius+2,Z=half+4}
+   local function exits(axis,negative,positive)
+    for _,d in ipairs({positive+radius+24,-negative-radius-24}) do
+     if math.abs(d)<=800 then
+      local pos={X=at.X+axis.X*d,Y=at.Y+axis.Y*d,Z=start.Z}
+      local overhead={X=pos.X,Y=pos.Y,Z=pos.Z+20}
+      if clearPath(start,pos,extent) and clearPath(pos,overhead,extent) and alive() then return pos end
+     end
+    end
+   end
+   local side=exits(right,leftEdge,rightEdge)
+   if side or destroyed~=true or not alive() then return side end
+   -- A wreck cannot steer clear of a narrow passage. Sweep fore and aft
+   -- with the same capsule clearance and headroom as the normal flanks.
+   local forward={X=right.Y,Y=-right.X}
+   local _,rear,front=hull(car,boxes,at,forward,from)
+   return exits(forward,rear,front)
+  end)
+  if not ok then unavailable(result);return nil end
+  return result
+ end
+ -- Local view only. Reuse the guarded native hook without sweeping
+ -- riders as world geometry or consuming a movement collision.
+ local function probe(car,from,to)
+  env.scope()
+  assert(not closed and not pending and here(car) and car:HasAuthority()==false
+         and xyz(from) and xyz(to),'invalid camera query')
+  local q=trace(box,car,true,from,to,{X=14,Y=14,Z=14},{Pitch=0,Yaw=0,Roll=0},
+                {0,1},true,{car},0,{},true,clear,clear,0)
+  return q.closest or 1
+ end
+ local function close()
+  if closed then return end
+  closed,pending=true,nil
+  local ok,why=pcall(removeLine)
+  removeBox()
+  assert(ok,why)
+ end
+ return floor,close,sweep,access,cast,env.replica and probe or nil
+end

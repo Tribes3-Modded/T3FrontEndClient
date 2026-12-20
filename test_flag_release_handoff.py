@@ -18,6 +18,7 @@ class FlagReleaseHandoffTests(unittest.TestCase):
         # world and controller. The other HUD, sound and map services are stubs.
         LuaRuntime().execute("""
             local function noop() end
+            local assetPacks={reset=noop,vehicles=function()return false end} -- non-vehicle map
             local function valid(o) return o ~= nil end
             local function same_object(a,b) return a == b end
             local function report(value) assert(not value:find('HANDOFF_UNAVAILABLE'),value) end

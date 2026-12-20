@@ -21,6 +21,15 @@ DIRECT_CHANNEL = 'windows-direct-r12-v1'
 LINUX_CHANNEL = 'linux-direct-v1'
 BASE_URL = 'https://github.com/T24085/T3FrontEndClient/releases/download/starter-updates-v1/'
 INDEX = 'starter-update.json'
+# Explicit client inventory for TA-VEH (#258). Host logic and cooked assets stay out of Starter.
+VEHICLE_FILES = (
+    'vehicle_assets.py', 'vehicle_actions.py', 'vehicle_bind.py',
+    *(f'runtime-fixes/vehicle_{name}.lua' for name in (
+        'audio', 'client', 'controls', 'debris', 'driver', 'fleet', 'ground', 'hover', 'hud', 'lights', 'model', 'mounts', 'nozzles',
+        'runtime', 'scenery', 'shot', 'spawn', 'station', 'view')),
+)
+ASSET_PACK_FILES = ('asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua')
+TA_MOVEMENT_FILES = ('runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua')
 ALLOWED = frozenset({
     'bulk_asset_cache.py', 'bulk_verification_receipts.py', 'client.py', 'client_bootstrap.py',
     'boundary_controls.py', 'client_preparation.py', 'community_game.py', 'community_transport.py', 'desktop_launcher.py',
@@ -28,9 +37,9 @@ ALLOWED = frozenset({
     'runtime_health.py', 'server_access.py', 'server_access_contract.py', 'startup_paths.py',
     'startup_progress.py', 'startup_timing.py', 'steam_identity.py', 'verified_file_cache.py',
     'lua/client.lua', 'lua/damnation_water.lua', 'lua/spectator_client.lua', 'lua/spectator_materials.lua',
-    'runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua',
+    *TA_MOVEMENT_FILES,
     # community_transport.py imports the asset pack contract; an update carries them together (#614).
-    'asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua',
+    *ASSET_PACK_FILES, *VEHICLE_FILES,
 })
 UPDATE_CHANNELS = {
     CHANNEL: (BASE_URL, ALLOWED),

@@ -60,6 +60,7 @@ class CommunityGame:
         self.error = None
         self.run = None
         self.current_artifacts = None
+        self.vehicle_actions = None
         self.thread = None
         self.stop_requested = False
         self.scoreboard_return = False
@@ -75,6 +76,7 @@ class CommunityGame:
         self.preparation_descriptor = None
         self.preparation_stop_requested = False
         self.preparation_revision = None
+        self.preparation_vehicle_packs = None
         self.role = 'player'
         self.public_round = None
         self.public_connect_deadline = None
@@ -119,7 +121,7 @@ class CommunityGame:
         path=self.package/'package-manifest.json'
         return json.loads(path.read_text(encoding='utf-8')).get('startup_contract') if path.is_file() else None
 
-    def prepare(self, *, for_start=False, revision=None):
+    def prepare(self, *, for_start=False, revision=None, vehicle_packs=None):
         """Prepare files only; no match endpoint, profile or native game yet."""
         if self._startup_contract() != 'prepared-client-v1': return False
         with self.lock:
@@ -140,10 +142,13 @@ class CommunityGame:
             self.preparation_descriptor=None
             self.preparation_stop_requested=False
             self.preparation_revision=revision
+            self.preparation_vehicle_packs=vehicle_packs
             argv=[str(self.package/'python/python.exe'),'-B','-u',str(self.package/'client.py'),
                   '--prepare-only','--game-dir',str(self.game_source),'--workspace',str(self.workspace)]
             if revision is not None:
                 argv += ['--map-revision', revision]
+            if vehicle_packs is not None:
+                argv += ['--asset-packs', json.dumps(vehicle_packs, separators=(',', ':'), sort_keys=True)]
             if getattr(self.retail_session, 'stable', None) is not None:
                 # The menu's game is running from the kept game folder; this match only adds its maps (#394).
                 argv.append('--menu-open')
@@ -206,9 +211,11 @@ class CommunityGame:
             # A locked or unsafe payload remains available to the offline cleanup tool.
             print(f'CLIENT_STORAGE_CLEANUP_DEFERRED|{exc}', flush=True)
 
-    def _prepared_for_join(self, revision=None):
+    def _prepared_for_join(self, revision=None, *, vehicle_packs=None):
         with self.lock:
-            stale = self.preparation_revision != revision
+            # Background preparation may have staged an older, optional TA-BASE
+            # model before we knew which station cook the player would join.
+            stale = self.preparation_revision != revision or self.preparation_vehicle_packs != vehicle_packs
             previous = self.preparation_thread if stale else None
             if stale:
                 self._cancel_preparation()
@@ -219,7 +226,7 @@ class CommunityGame:
                 return None
             if stale and self.preparation_status != 'quarantined':
                 self.preparation_status = 'idle'
-            if not self.prepare(for_start=True, revision=revision):
+            if not self.prepare(for_start=True, revision=revision, vehicle_packs=vehicle_packs):
                 raise CommunityError(self.preparation_error or 'Client preparation is unavailable.')
         with self.lock:thread=self.preparation_thread
         if thread:thread.join()
@@ -254,6 +261,7 @@ class CommunityGame:
             self.watch_id, self.match_id = watch_id, None
             self.status, self.error, self.run = 'starting', None, None
             self.current_artifacts, self.thread = None, None
+            self.vehicle_actions = None
             self.stop_requested = False
             self.scoreboard_return = False
             self.failure_reason, self.cancellation_written = None, False
@@ -304,13 +312,18 @@ class CommunityGame:
             if public_name is not None and target.get('phase') == 'idle' and not self.stop_requested:
                 reserve_public()
                 public_reserved = True
+            vehicle_packs = None
             if startup_contract=='prepared-client-v1':
                 revision = None
                 if self.map_sync is not None:
                     with self.lock:self.startup_phase='checking_maps'
                     revision = self._map_revision(target)
+                if (public_name is None and pug_target is None
+                        and any(row['id']=='TA-VEH' for row in (target.get('assetPacks') or {}).get('packs', ()))):
+                    vehicle_packs = self._asset_packs(target, startup_contract)
                 with self.lock:self.startup_phase='preparing_client'
-                prepared=self._prepared_for_join(revision)
+                prepared=(self._prepared_for_join(revision, vehicle_packs=vehicle_packs)
+                          if vehicle_packs else self._prepared_for_join(revision))
                 if prepared is None:
                     with self.lock:self.status='stopped'
                     self._release_watch()
@@ -362,7 +375,7 @@ class CommunityGame:
                     raise CommunityError('The match changed while verifying your map. Please try again.')
                 target = verified
             endpoint = target['endpoint']
-            asset_packs = self._asset_packs(target, startup_contract, public=public_name is not None)
+            asset_packs = vehicle_packs or self._asset_packs(target, startup_contract, public=public_name is not None)
             ident = uuid.uuid4().hex
             argv = [str(self.package / 'python/python.exe'), '-B', '-u', str(self.package / 'client.py'),
                     '--endpoint', endpoint, '--game-dir', str(self.game_source), '--workspace', str(self.workspace)]
@@ -411,6 +424,16 @@ class CommunityGame:
                 argv += ['--prepared',prepared['path'],'--prepared-sha256',prepared['sha256']]
             if self.lobby.test_source:
                 argv += ['--headless', '--test-source', self.lobby.test_source]
+            relay = None
+            if (self.role != 'spectator' and asset_packs is not None
+                    and any(pack['id'] == 'TA-VEH' for pack in asset_packs['packs'])):
+                bind = getattr(self.lobby, 'vehicle_sender', None)
+                sender = bind(target) if bind and self.role == 'player' and pug_target is None else None
+                if sender is None or prepared is None:
+                    raise CommunityError('This vehicle map requires a private match on the primary Direct host.')
+                from vehicle_actions import VehicleActions
+                run = staged_session(self.workspace, Path(prepared['path']).parent, package=self.package)
+                relay = VehicleActions(run, sender)
             with self.lock:
                 if self.stop_requested:
                     self.status = 'stopped'
@@ -421,6 +444,7 @@ class CommunityGame:
                     artifacts = self.artifacts / ident
                     artifacts.mkdir(exist_ok=False)
                     self.current_artifacts = artifacts
+                    self.vehicle_actions = relay
                     self.startup_phase = 'launching_client'
                     self.thread = threading.Thread(target=self._run, args=(argv, artifacts), name='community-client-' + ident[:8], daemon=False)
                     self.thread.start()
@@ -604,6 +628,17 @@ class CommunityGame:
         try:
             owner = artifacts / 'owner'
             env = dict(os.environ, T3_CLIENT_DESKTOP_EXECUTION=str(owner/'execution.json'))
+            relay = self.vehicle_actions
+            if relay is not None:
+                def active():
+                    with self.lock:
+                        return (not stop_finishes.is_set() and not self.stop_requested
+                                and self.vehicle_actions is relay and self.current_artifacts == artifacts
+                                and self.status == 'playing' and self.role == 'player'
+                                and self.watch_id is None and self.run == relay.run)
+
+                threading.Thread(target=relay.watch, args=(stop_finishes, active),
+                                 name='match-vehicle-actions', daemon=True).start()
             if '--studio-library' in argv:
                 from skin_session import start_studio
                 from player_profile import weapon_skin_choices
@@ -684,6 +719,9 @@ class CommunityGame:
                 self.status, self.error = 'quarantined', 'Client ownership or cleanup failed: ' + repr(exc)
         finally:
             stop_finishes.set()
+            with self.lock:
+                if self.current_artifacts == artifacts:
+                    self.vehicle_actions = None
             self._retire_payload(retire)
         # A native Job with unknown cleanup keeps its watcher grant and ownership.
         try:

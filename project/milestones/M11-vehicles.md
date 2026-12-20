@@ -1,0 +1,41 @@
+# M11: Vehicles (client side)
+
+- Status: in progress
+- Updated: 2026-12-20
+- Target: not set
+- Repos: client, backend
+
+## Goal
+
+Players see replicated vehicles, request one at a friendly terminal and drive it in a private match.
+
+## Done when
+
+- [ ] A player can board, steer and leave safely with a second player observing the same craft.
+- [ ] The HUD, sounds, spawn effects and moving parts are verified in game.
+
+## Issues
+
+- [ ] #258 Starter vehicle client, controls and presentation
+
+## Progress log
+
+- 2026-12-20: Local #258 and T3BackEndServer#879 candidate. Verified 124 files from the two published packs and exercised both teams and all three vehicles with simulated native objects. Native visuals and handling, the Beowulf asset correction, full combat feedback, effects and audio remain open.
+- 2026-12-20: Integrated #631 cache and staging. Checked a fresh 124-file mount and reuse of a 185-file prepared stage. Tested driver binding loss and a separate observer with simulated actors.
+- 2026-12-20: Verified F8 passenger boarding, separate chase cameras, speed readout and crew exits in offline paired simulations on both teams. Native seat positions and camera require a playtest.
+- 2026-12-20: Added private station replies and confirmed crew hull health. Tested lost player state, exact model rebind, stale notices and both occupied seats offline. Verify native HUD and timing in a paired match.
+- 2026-12-20: Added stale pack retirement for vehicle joins, pilot input at frame cadence, turn clearance, a one-shot deployment cue and directional Grav Cycle morphs. Checked both message arrival orders and spectator isolation offline. Verify actual visuals and controls in the private trial.
+- 2026-12-20: Added two local charge lights and optional vehicle sounds. Checked 17 bindings against the TA-ENV descriptor and 51 manifest entries. Normal sync skips this unreleased pack. Tested movement without audio, override selection, pilot boost, wreck notices and light cleanup offline. Native playback and lighting need a playtest.
+- 2026-12-20: Added an optional lobby station switch on supported private CTF maps. Checked map changes, permissions, the launcher size budget and host/Starter catalog parity on unchanged BlueShift 2026.12.20.004. Native play remains pending.
+- 2026-12-20: Applied the #633 reference pose checks to station and pad scenery. Added Shrike rear engine motion with a hidden pose test and recovery if updates stall. Verified spectator, pilot and static fallback paths offline. Rendered handling remains pending.
+- 2026-12-20: Verified the Beowulf repair against source geometry and matched host attachment IDs under two pack digests offline. Added optional resident retail cues when a map has no matching sound. Rendered visuals and actual playback still need a private match.
+- 2026-12-20: Added brief noncolliding wreck effects on confirmed hull loss. Verified separate skinned parts across 41,134 source triangles. Corrected socket reads to component space for the Shrike nozzles and debris. Checked message order, pose failure, teardown and update inventories offline. Rendered effects still need a playtest.
+- 2026-12-20: Added left mouse fire, projected barrel guide, separate trigger delivery and observer shot cues. Simulated drivers on both pads, gunner, menu, exit, replay and cleanup checks passed. Actual input, effects and playback need a native match.
+- 2026-12-20: Rebuilt .001 Beowulf surface tangents. Verified positions, normals, both UV sets and all 24,474 triangles against an independent cook. Checked fresh and prepared clients, ordinary joins and the two-material wreck. Native lighting remains pending.
+- 2026-12-20: Verified TA-BASE .002 station and pad render copies against all 36,504 source triangle corners. Exercised full-pack staging with purchases enabled and disabled, terminal visibility bounds, rider visibility and hidden bone refresh. Native visuals remain pending.
+- 2026-12-20: Tested first possession after walking and falling restarts on all five seats. The local turn sweep excludes only attached riders and the passenger proxy. Verify actual movement, camera and exits with two players.
+- 2026-12-20: Tested wall and ceiling clearance on five seats, temporary probe failure and switching to another camera attached to the same hull. Check the view against actual map geometry in game.
+- 2026-12-20: Attached weapon sounds at the firing hull and used already staged T2-ENV vehicle sounds on TA vehicle maps missing TA-ENV. Checked map and pack precedence, disabled stations, malformed metadata and lost replicas. Native listening is pending.
+- 2026-12-20: Matched F8 hints to the oriented host hull range on both passenger vehicles. A destroyed vehicle accepts exit keys while steering and thrust stay disabled. Native two-player checks remain pending.
+- 2026-12-20: Added #879 centre ring motion with hidden joint validation, static fallback and per-order cancellation. Verified teardown and stale events in fixtures. Native visual review is pending.
+- 2026-12-20: Restored the chase camera once after a brief PlayerState interruption on the same ride. All pilots and the Beowulf gunner need a fresh health update and trigger release. Tested camera takeover, seat loss and firing in fixtures.

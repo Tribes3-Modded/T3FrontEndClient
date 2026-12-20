@@ -18,6 +18,7 @@ class StartupAudioTest(unittest.TestCase):
                               SOURCE.index('local function refresh_ctf_score_bar(')]
         sound = SOURCE[SOURCE.index('local apply_saved_sound_settings='):SOURCE.index('local update_match_music=')]
         perimeter = SOURCE[SOURCE.index('local configurePerimeter='):SOURCE.index('local missionBoundaryWarnings=true')]
+        packs = SOURCE[SOURCE.index('local asset_pack_runtime=function(env)'):SOURCE.index('local assetPacks=asset_pack_runtime(')]
         tick = SOURCE[SOURCE.index('local function client_tick('):SOURCE.index('\nlocal schedule\n')]
         tick = (tick.replace('@@SPECTATOR_RUNTIME@@', '"spectator fixture"')
                 .replace('@@SPECTATOR_MATERIAL_RUNTIME@@', '"materials fixture"'))
@@ -117,6 +118,25 @@ local configure_weather, configure_base_lighting, configure_water = noop, noop, 
 local configure_draft_interior_lighting, configure_force_field_colors = noop, noop
 local spectatorRuntime = {tick=noop}
 local sys = {IsStandalone=function() return true end}
+local assetPacks
+local fleet={starts=0,stops=0}
+do
+    local function loadfile(path)
+        if path=='fixture/shapes.lua' then return function()return {} end end
+        assert(path=='fixture/vehicle_runtime.lua')
+        return function()return function(env)
+            assert(env.pc==pc and env.gs==gs and env.live() and not fleet.owner)
+            fleet.starts,fleet.owner=fleet.starts+1,pc
+            return {stop=function()
+                assert(fleet.owner==env.pc)
+                fleet.stops,fleet.owner=fleet.stops+1,nil
+            end}
+        end end
+    end
+''' + packs + '''
+    local fixture={world='VehicleFixture',asset_pack_gameplay={vehicles={}}}
+    assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors={fixture},shapes_path='fixture/shapes.lua'})
+end
 ''' + match + '\n' + score_bar + server_label + sound + '\n' + perimeter + tick + '''
 return {
     tick=function() client_tick(sys) end,
@@ -130,10 +150,45 @@ return {
         observations.master=1
     end,
     spectator_ready=function() pc.PlayerState=object(world) end,
+    fleet=fleet,
+    vehicle_map=function() gs.GetFullName=function()return '/Game/Maps/Community/VehicleFixture' end end,
+    lose_state=function() pc.PlayerState=nil end,
+    foreign_state=function() pc.PlayerState=object(bootstrap:GetWorld()) end,
+    lose_controller=function() pc.IsValid=function()return false end end,
+    replace_controller=function() pc=controller(world) end,
     lagging_controller=function() pc.GetWorld=function() return bootstrap:GetWorld() end end,
     observed=observations
 }
 ''')
+
+    def test_vehicle_late_join_keeps_the_fleet_only_for_the_same_controller(self):
+        runtime = self.runtime
+        runtime.vehicle_map()
+        runtime.tick()  # enter the match
+
+        def expect(starts, stops):
+            runtime.tick()
+            self.assertEqual((runtime.fleet.starts, runtime.fleet.stops), (starts, stops))
+            self.assertFalse(any(e.startswith('RUNTIME_ERROR') for e in runtime.observed.events.values()))
+
+        expect(0, 0)
+        runtime.spectator_ready()
+        expect(1, 0)
+        runtime.lose_state()
+        expect(1, 0)
+        runtime.spectator_ready()
+        expect(1, 0)
+        runtime.replace_controller()
+        expect(1, 1)
+        runtime.spectator_ready()
+        expect(2, 1)
+        runtime.lose_controller()
+        expect(2, 2)
+        runtime.replace_controller()
+        runtime.foreign_state()
+        expect(2, 2)
+        runtime.spectator_ready()
+        expect(3, 2)
 
     def test_applies_before_travel_and_again_on_join_before_player_state_or_pawn(self):
         runtime = self.runtime

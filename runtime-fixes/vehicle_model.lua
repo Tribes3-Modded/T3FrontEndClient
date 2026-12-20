@@ -1,0 +1,209 @@
+-- TA-VEH model (#879 backend, #258 Starter). Only for opted-in paired matches.
+-- UE 5.3 FRepAttachment carries its name and relative transform. A capsule
+-- uses its own transform for a named attachment. Only the viewer loads art.
+return function(env)
+ local valid,scope=env.valid,env.scope
+ local spec=env.choice.spec
+ assert(env.choice.seats.Seat_Driver and env.choice.seats.Seat_Driver.name=='Seat_Driver',
+        'missing_driver_socket')
+ local className='Class /Script/Engine.SkeletalMeshActor'
+ local zero={X=0,Y=0,Z=0}
+ local asset,materials,actor,world,team
+ local function anchor(t)
+  return env.prefix..spec.role..'_T'..t..(env.id and '_I'..env.id or '')
+ end
+ local function attachment(c)
+  local name=c:GetAttachSocketName():ToString():lower()
+  for t=1,2 do if name==anchor(t):lower() then return t end end
+ end
+ local function same(a,b)
+  return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
+ end
+ local function craft(pawn)
+  return valid(pawn) and pawn:GetClass():GetFullName()=='Class /Script/Engine.Character'
+   and same(pawn:GetWorld(),world)
+ end
+ local function load(package,kind)
+  assert(package:match('^/Game/Community/AssetPacks/TA/VEH/[%w_]+/[%w_]+$'),'foreign_vehicle_asset')
+  local path=package..'.'..package:match('([^/]+)$')
+  local obj=StaticFindObject(path)
+  if not valid(obj) then obj=env.load(path) end
+  assert(valid(obj) and obj:GetFullName()==kind..' '..path,'vehicle_asset_missing '..path)
+  return obj
+ end
+ local function prepare(w)
+  scope()
+  assert(valid(w) and (not world or same(w,world)),'vehicle_world_changed')
+  world=w
+  if env.host or asset then return end
+  local mesh=load(spec.mesh,'SkeletalMesh')
+  assert(#spec.paints>=1 and #spec.paints<=2,'bad_paint_count')
+  materials={}
+  for i,name in ipairs(spec.paints) do materials[i]=load(name,'MaterialInstanceConstant') end
+  asset=mesh
+ end
+ local function linked(a,pawn)
+  return valid(a) and same(a:GetWorld(),world) and a:GetClass():GetFullName()==className
+   and same(a:GetOwner(),pawn) and same(a:GetAttachParentActor(),pawn)
+   and same(a.RootComponent,a.SkeletalMeshComponent)
+   and same(a.RootComponent:GetAttachParent(),pawn.RootComponent)
+   and not valid(a.ReplicatedMesh) and not valid(a.ReplicatedMaterial0) and not valid(a.ReplicatedMaterial1)
+   and attachment(a.RootComponent)~=nil and (not team or attachment(a.RootComponent)==team)
+ end
+ local function aligned(r)
+  local limit=spec.role=='scout_flier' and .99 or 32
+  return math.abs(r.Pitch)<=limit and math.abs(r.Roll)<=limit and math.abs((r.Yaw+270)%360-180)<1
+ end
+ local function oriented(c)
+  local scale=c.RelativeScale3D
+  for _,axis in ipairs({'X','Y','Z'}) do
+   if math.abs(scale[axis]-spec.scale)>.015 or math.abs(c.RelativeLocation[axis])>1 then return false end
+  end
+  local r=c.RelativeRotation
+  -- Replicated rotations can encode -10 degrees as 350.
+  return aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180})
+ end
+ local function ready(a)
+  local c=a.SkeletalMeshComponent
+  if not oriented(c) then return false end
+  if env.host then return not valid(c:GetSkeletalMeshAsset()) end
+  if not same(c:GetSkeletalMeshAsset(),asset) then return false end
+  for i,mat in ipairs(materials) do
+   if not same(c:GetMaterial(i-1),mat) then return false end
+  end
+  return true
+ end
+ local function tilt(pawn,r)
+  scope()
+  assert(env.host and (spec.role=='assault_tank' or spec.role=='grav_cycle')
+         and craft(pawn) and pawn:HasAuthority() and linked(actor,pawn) and actor:HasAuthority()
+         and aligned(r),'invalid_vehicle_tilt')
+  actor.RootComponent:K2_SetRelativeRotation(r,false,{},true)
+  assert(ready(actor),'vehicle_tilt_failed')
+ end
+ local function publish(pawn,t)
+  scope()
+  assert(env.host and craft(pawn) and pawn:HasAuthority() and pawn.bReplicates
+         and not actor and (t==1 or t==2),'invalid_vehicle_publisher')
+  local cls=StaticFindObject('/Script/Engine.SkeletalMeshActor')
+  assert(valid(cls) and cls:GetFullName()==className,'vehicle_visual_class')
+  local a=world:SpawnActor(cls,pawn:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
+  assert(valid(a) and same(a:GetWorld(),world) and a:HasAuthority(),'vehicle_visual_spawn')
+  actor,team=a,t
+  a:SetActorEnableCollision(false)
+  a:SetOwner(pawn)
+  local c=a.SkeletalMeshComponent
+  assert(same(c,a.RootComponent) and not a:GetActorEnableCollision(),'vehicle_visual_root')
+  c:SetCollisionEnabled(0)
+  -- Attach to the network-addressable capsule, never a host-only added component.
+  assert(c:K2_AttachToComponent(pawn.RootComponent,FName(anchor(t)),2,2,2,false),'vehicle_visual_attach')
+  c:K2_SetRelativeLocation(zero,false,{},true)
+  c:K2_SetRelativeRotation({Pitch=0,Yaw=-90,Roll=0},false,{},true)
+  c:SetRelativeScale3D({X=spec.scale,Y=spec.scale,Z=spec.scale})
+  assert(not a:GetActorEnableCollision() and c:GetCollisionEnabled()==0 and linked(a,pawn) and ready(a),
+         'vehicle_publish_failed')
+  a:SetReplicateMovement(true)
+  a:SetReplicates(true)
+  a:ForceNetUpdate()
+  assert(a.bReplicates and a.bReplicateMovement and linked(a,pawn) and ready(a)
+         and c:GetCollisionEnabled()==0,'vehicle_publish_failed')
+  env.report('VEHICLE_MODEL|host|'..spec.role..'|published')
+ end
+ local function candidate(a,pawn)
+  if not (valid(a) and not a:HasAuthority() and craft(pawn) and not pawn:HasAuthority()
+     and linked(a,pawn) and oriented(a.RootComponent)) then return false end
+  local c=a.RootComponent
+  if not valid(c:GetSkeletalMeshAsset()) then return true end
+  -- A controller replacement can recreate the local fleet in the same
+  -- world. Reuse only an exact, already-fitted non-colliding replica.
+  if a:GetActorEnableCollision()~=false or c:GetCollisionEnabled()~=0 then return false end
+  return pcall(prepare,world) and ready(a)
+ end
+ local function find(pawn,only)
+  scope()
+  assert(not env.host and craft(pawn) and not pawn:HasAuthority() and valid(asset),'bad_vehicle_observer')
+  if actor then
+   assert(valid(actor) and (not only or same(only,actor)) and not actor:HasAuthority() and linked(actor,pawn)
+          and ready(actor) and not actor:GetActorEnableCollision()
+          and actor.RootComponent:GetCollisionEnabled()==0,'vehicle_visual_lost')
+   return actor.RootComponent
+  end
+  -- Owner, attachment and assets can arrive in different network frames.
+  local match
+  for _,a in ipairs(only and {only} or FindAllOf('SkeletalMeshActor') or {}) do
+   if candidate(a,pawn) then
+    assert(not match,'ambiguous_vehicle_visual')
+    match=a
+   end
+  end
+  if not match then return end
+  -- No model or material references need to resolve on the headless host.
+  local c=match.RootComponent
+  local fitting=not valid(c:GetSkeletalMeshAsset())
+  if fitting then
+   match:SetActorEnableCollision(false)
+   c:SetCollisionEnabled(0)
+   assert(not match:GetActorEnableCollision() and c:GetCollisionEnabled()==0,'client_visual_collision')
+   c:SetSkeletalMeshAsset(asset)
+   for i,mat in ipairs(materials) do c:SetMaterial(i-1,mat) end
+  end
+  assert(ready(match) and c:GetCollisionEnabled()==0,'client_vehicle_material_failed')
+  -- Seat bones still drive attached riders when a local overlay hides the mesh.
+  -- Keep the engine default on builds without this property. Never force a
+  -- reference pose over morphs, reveal children, or unhide a reused source.
+  pcall(function() c.VisibilityBasedAnimTickOption=0 end) -- AlwaysTickPoseAndRefreshBones
+  if fitting then c:SetVisibility(true,false) end
+  actor,team=match,attachment(c)
+  env.report('VEHICLE_MODEL|client|'..spec.role..'|bound')
+  return match.RootComponent
+ end
+ local function release()
+  scope()
+  if env.host then
+   if not actor then return true end
+   if valid(actor) then
+    assert(same(actor:GetWorld(),world) and actor:HasAuthority() and actor:GetClass():GetFullName()==className,
+           'vehicle_visual_foreign')
+    actor:K2_DestroyActor()
+   end
+  else
+   -- Only observe destruction of the replicated actor. Never destroy it locally.
+   assert(actor,'vehicle_never_bound')
+   if valid(actor) then return false end
+  end
+  actor,team=nil,nil
+  env.report('VEHICLE_MODEL|'..(env.host and 'host' or 'client')..'|'..spec.role..'|removed')
+  return true
+ end
+ return {prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,
+         accepts=function(w,a,pawn)
+          scope()
+          assert(not env.host and valid(w) and (not world or same(w,world)),'invalid_vehicle_observer')
+          world=w
+          return candidate(a,pawn)
+         end,
+         passengerAnchor=function(p)
+          scope()
+          local name=({grav_cycle='Seat_Rear',assault_tank='Seat_Top'})[spec.role]
+          local seat=name and env.choice.seats[name]
+          assert(seat and seat.name==name and seat.bone=='Passenger','unknown_passenger_seat')
+          assert(craft(p) and linked(actor,p) and actor:HasAuthority()==env.host
+             and p:HasAuthority()==env.host and ready(actor),'invalid_passenger_parent')
+          for i=1,3 do
+           assert(math.abs(seat.location[i])<=250 and math.abs(seat.rotation[i])<=180,
+              'invalid_passenger_offset')
+          end
+          return actor.RootComponent,seat
+         end,
+         driverAnchor=function(p)
+          scope()
+          assert(env.host and craft(p) and linked(actor,p) and actor:HasAuthority(),'invalid_driver_parent')
+          local seat=env.choice.seats.Seat_Driver
+          assert(seat.name=='Seat_Driver' and seat.bone=='Driver','unknown_driver_seat')
+          for i=1,3 do
+           assert(seat.location[i]==0 and seat.rotation[i]==0,'driver_socket_offset_changed')
+          end
+          return actor.RootComponent,seat
+         end,
+         team=function()return team end,seat=env.choice.seats.Seat_Driver}
+end

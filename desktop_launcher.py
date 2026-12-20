@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from client_support import save as save_json
 from community_game import CommunityGame
+from vehicle_actions import StationToggle, lobby_station_vehicles
 from startup_paths import installation_options, local_directory
 from player_names import display_name
 from community_transport import (
@@ -1631,8 +1632,9 @@ class Desktop:
         self.weather_choice.pack(fill='x')
         self.weather_choice.bind('<<ComboboxSelected>>', self.change_weather)
 
+        self.stations = StationToggle(self, environment, checkbox, lobby_setup_leader)
         self.boundary_row = tk.Frame(environment, bg=PANEL)
-        self.boundary_row.grid(row=2, column=0, sticky='ew', pady=(8, 0))
+        self.boundary_row.grid(row=3, column=0, sticky='ew', pady=(8, 0))
         self.label(self.boundary_row, 'Boundary mode', 9, bg=PANEL).pack(anchor='w', pady=(0, 3))
         self.boundary_choice = ttk.Combobox(self.boundary_row, width=25, state='disabled')
         self.boundary_choice.pack(fill='x')
@@ -1649,7 +1651,7 @@ class Desktop:
             (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
             (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row)),
-            (environment, (self.weather_row, self.boundary_row)),
+            (environment, (self.weather_row, self.stations.widget, self.boundary_row)),
         )
         footer = tk.Frame(window, bg=BG)
         footer.pack(fill='x', pady=(4, 0))
@@ -3049,8 +3051,11 @@ class Desktop:
         if operation in ('rules', 'spectators'):
             self.mutator_feedback.set('')
         stop_target = owned_lobby_match(self.room) if operation == 'stop' else None
+        station_room = self.room if operation == 'rules' and 'stationVehicles' in data else None
 
         def work():
+            if station_room is not None:
+                self.stations.check_selection(station_room)
             # A lobby refresh can report cleanup before a queued click is sent.
             if operation == 'start' and (start_wait := match_start_wait_message(self.room)):
                 raise CommunityError(start_wait)
@@ -3514,6 +3519,8 @@ class Desktop:
         lock = access.get('locked')
         spectators = access.get('allowSpectators')
         access_actions = []
+        if reset and lobby_station_vehicles(room) is True:
+            access_actions.append(('rules', {'stationVehicles': False}))
         if (reset and caps.get(LOBBY_LOCK_RULES_ENABLED) is True
                 and type(room.get('locked')) is bool and lock != room['locked']):
             access_actions.append(('rules', {'locked': lock}))
@@ -3639,6 +3646,7 @@ class Desktop:
         self.call_action('rules', speedCaps=values)
 
     def render_match_rules(self, room, editable):
+        self.stations.render(room, editable)
         default = room.get('weatherDefault') if room else None
         override = room.get('weather') if room else None
         if type(default) is bool and (override is None or type(override) is bool):

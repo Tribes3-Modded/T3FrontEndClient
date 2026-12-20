@@ -9,7 +9,8 @@ import subprocess
 import zipfile
 from community_maps import declared_maps, options
 from build_dynamic_client import require_spectator_runtime, copy_spectator_runtime
-from tools.build_starter_update import bundled_client_entry
+from starter_update import VEHICLE_FILES
+from tools.build_starter_update import bundled_client_entry, source_payload
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / 'dynamic-client-development'
@@ -98,6 +99,14 @@ shell.Run command, 1, False
     return {name+'.vbs':script, name+'.bat':batch}
 
 
+def copy_vehicle_runtime(output):
+    # Pair the adapter with the files it loads even for a pre-station dynamic client.
+    for name in ('lua/client.lua', *VEHICLE_FILES):
+        destination = output / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(source_payload(ROOT, name))
+
+
 def main():
     global SOURCE, OUTPUT
     parser = argparse.ArgumentParser(description=__doc__)
@@ -176,6 +185,7 @@ def main():
     shutil.copyfile(ROOT/'runtime-fixes/lift_zones.lua', OUTPUT/'runtime-fixes/lift_zones.lua')
     shutil.copyfile(ROOT/'runtime-fixes/launchers.lua', OUTPUT/'runtime-fixes/launchers.lua')
     shutil.copyfile(ROOT/'runtime-fixes/asset_pack_shapes.lua', OUTPUT/'runtime-fixes/asset_pack_shapes.lua')
+    copy_vehicle_runtime(OUTPUT)
     shutil.copyfile(ROOT/'map_soundtracks.py', OUTPUT/'map_soundtracks.py')
     copy_spectator_runtime(manifest, OUTPUT)
     shutil.copyfile(ROOT/'player_profile.py', OUTPUT/'player_profile.py')

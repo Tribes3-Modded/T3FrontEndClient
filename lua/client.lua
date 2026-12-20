@@ -90,7 +90,14 @@ local asset_pack_runtime=function(env)
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced=nil,false,{},{},nil,false
+ local vehicles,owner,vehicleState
+ local vehiclePads,padMeshes={},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
+ local function reset()
+  if vehicles and vehicles.stop then vehicles.stop() end
+  vehicles,owner,vehicleState=nil,nil,nil
+ end
+ local function directory()return assert(env.shapes_path:match('^(.*/)'),'vehicle_runtime_directory') end
  local function fail(reason)
   failed=true
   report('RUNTIME_ERROR|asset_pack_'..tostring(reason):gsub('[\r\n|]',' '):sub(1,300))
@@ -118,6 +125,7 @@ local asset_pack_runtime=function(env)
      -- shared asset_pack_shapes pack_actors/place_actor; the host never replicates its own copy.
      local actors,bad=module().pack_actors(row.asset_pack_gameplay,row.asset_pack_actors)
      assert(actors,'actors_invalid='..tostring(bad)..'|'..tostring(id))
+     assert(not row.asset_pack_gameplay.vehicles or actors>0,'vehicle_station_pair_required')
      local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)
      assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
@@ -228,11 +236,28 @@ local asset_pack_runtime=function(env)
    local name=component:GetBoneName(index)
    local want,have=component:GetRefPoseTransform(index),component:GetSocketTransform(name,3)  -- RTS_ParentBoneSpace
    local a,b=want.Translation,have.Translation
-   cm=math.max(cm,math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2))
+   local distance=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)
    local q,r=want.Rotation,have.Rotation
-   turn=math.max(turn,1-math.abs(q.X*r.X+q.Y*r.Y+q.Z*r.Z+q.W*r.W))
+   local angle=math.abs(1-math.abs(q.X*r.X+q.Y*r.Y+q.Z*r.Z+q.W*r.W))
+   -- math.max can silently discard a NaN and mark corrupt bones as a match.
+   assert(distance<math.huge and angle<math.huge,'pose_nonfinite')
+   cm,turn=math.max(cm,distance),math.max(turn,angle)
   end
   return cm,turn,count
+ end
+ local function await_pose(component,actor,retail,id,role,model,gameplay)
+  -- The corrected terminal extends to Y=-52.29. The original .002 box
+  -- ends at -30.38 (centre 28.05, half-size 58.43). Expand only its
+  -- visibility bounds, never the host or local movement collision.
+  if role=='vehicle_station' and model.pack=='TA-BASE' then
+   for _,pack in ipairs(gameplay.packs or {}) do
+    if pack.id=='TA-BASE' and pack.version=='2026.12.19.002' then
+     pcall(function() component:SetBoundsScale(1.4) end)
+     break
+    end
+   end
+  end
+  posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0}
  end
  -- Show each pending skeletal model once its pose matches, or remove it (retail look) when it never does.
  local function check_pose()
@@ -253,6 +278,7 @@ local asset_pack_runtime=function(env)
       if valid(part) and part:IsVisible() then part:SetVisibility(false,false) end
      end
      item.component:SetVisibility(true,false)
+     if item.role=='vehicle_pad' then padMeshes[item.id]=item.component end
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
      if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
@@ -270,7 +296,7 @@ local asset_pack_runtime=function(env)
   local drawn,missing,retail=draw_model(row,owner,roleName,placement,model,hide_retail)
   if drawn then
    if model.kind=='skeletal' then
-    posing[#posing+1]={component=drawn,owner=owner,retail=retail,id=id,role=roleName,model=model,ticks=0}
+    await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay)
    end
    report('ASSET_PACK_MODEL|id='..tostring(id)..'|role='..roleName..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
   elseif not modelReported[roleName] then
@@ -278,14 +304,17 @@ local asset_pack_runtime=function(env)
    report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|reason='..tostring(missing))
   end
  end
- local function tick(gs)
+ local function tick(gs,pc)
   if failed or not valid(gs) then return end
   local ok,why=pcall(function()
    local row=map_row(gs)
    if not row or row.asset_pack_gameplay==nil then return end
    local current=gs:GetWorld()
    local key=valid(current) and tostring(current:GetAddress()) or nil
-   if key~=world then world,built,used,actorsPlaced,posing=key,{},{},false,{} end
+   if key~=world then
+    reset()
+    world,built,used,actorsPlaced,vehiclePads,padMeshes,posing=key,{},{},false,{},{},{}
+   end
    check_pose()
    -- This client's own plain actors for the station and pad (never replicated), once per world.
    if not actorsPlaced and row.asset_pack_actors~=nil then
@@ -296,8 +325,41 @@ local asset_pack_runtime=function(env)
     for _,packActor in ipairs(row.asset_pack_actors) do
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
+     if row.asset_pack_gameplay.vehicles then
+      local draw=assert(loadfile(directory()..'vehicle_scenery.lua'))()
+      local mesh=draw({valid=valid,report=report,load=env.load_asset,rows=row.asset_pack_gameplay,
+                       shapes=module()},actor,packActor)
+      -- The plain actor owns collision and pad effects even if the decorative mesh fails.
+      if mesh then
+       await_pose(mesh,actor,{},packActor.id,packActor.role,
+                  row.asset_pack_gameplay.roles[packActor.role],row.asset_pack_gameplay)
+      end
+      if packActor.role=='vehicle_pad' then vehiclePads[packActor.id]=actor end
+     end
      report('ASSET_PACK_PLACEMENT|id='..tostring(packActor.id)..'|kind='..tostring(packActor.role)..'|shapes='..#problem)
-     show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false)
+     if not row.asset_pack_gameplay.vehicles then
+      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false)
+     end
+    end
+   end
+   if row.asset_pack_gameplay.vehicles and valid(pc) and pc:IsLocalPlayerController() then
+    if vehicles and (not valid(owner) or owner:GetAddress()~=pc:GetAddress()
+       or not valid(vehicleState) or vehicleState:GetAddress()~=gs:GetAddress()) then reset() end
+    -- Startup immediately scans replicated models. Wait for this controller's
+    -- state before binding the existing fleet, including on a late join.
+    if not vehicles and valid(pc.PlayerState) then
+     owner,vehicleState=pc,gs
+     local start=assert(loadfile(directory()..'vehicle_runtime.lua'))()
+     vehicles=start({world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+      report=report,directory=directory(),shapes=module(),rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
+      load=env.load_asset,resolveSound=row.resolve_vehicle_sound or row.resolve_sound,
+      pads=vehiclePads,padMeshes=padMeshes,player=SPECTATOR_ROLE=='player',
+      infantry=function(p)
+       local cls=StaticFindObject('/Script/Valhalla.ValCharacter')
+       return valid(cls) and p:IsA(cls)
+      end,
+      live=function()return not stopped and valid(pc) and valid(pc:GetWorld())
+                       and pc:GetWorld():GetAddress()==current:GetAddress() end})
     end
    end
    local live=gs.r_Generators
@@ -325,7 +387,37 @@ local asset_pack_runtime=function(env)
   end)
   if not ok then fail(why) end
  end
- return {check=check,tick=tick}
+ local function optIn(gs)
+  if not valid(gs) then return false end
+  local row=map_row(gs)
+  return row and row.asset_pack_gameplay and row.asset_pack_gameplay.vehicles~=nil
+ end
+ local function crewHull(pc,pawn)
+  if vehicles and vehicles.hull then return vehicles.hull(pc,pawn) end
+ end
+ local function vehiclePad(pc,text)
+  if vehicles and vehicles.pad then vehicles.pad(pc,text) end
+ end
+ local function vehicleShot(pc,text)
+  if vehicles and vehicles.shot then vehicles.shot(pc,text) end
+ end
+ local function vehicleWreck(pc,text)
+  if vehicles and vehicles.wreck then vehicles.wreck(pc,text) end
+ end
+ local function vehicleSpawn(pc,text)
+  if vehicles and vehicles.spawned then vehicles.spawned(pc,text) end
+ end
+ local function vehicleShape(pc,text)
+  if vehicles and vehicles.shape then vehicles.shape(pc,text) end
+ end
+ local function crewHealth(pc,text)
+  if vehicles and vehicles.health then vehicles.health(pc,text) end
+ end
+ local function stationReply(pc,text)
+  if vehicles and vehicles.stationReply then vehicles.stationReply(pc,text) end
+ end
+ return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
+         vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleShape=vehicleShape,stationReply=stationReply}
 end
 local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
  load_asset=load_community_asset,load_class=function(path)
@@ -3714,7 +3806,9 @@ local function observe_markers(pc,ps,gs)
  bind_blink_movement(pc)
  style_force_fields(gs,pc)
  mirror_field_access(gs,pc)
- assetPacks.tick(gs)
+ if not assetPacks.vehicles(gs) then
+  assetPacks.tick(gs)
+ end
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
  inputService(pc,ps)
@@ -3928,7 +4022,13 @@ return function(env)
   local root=actor.RootComponent
   return valid(root) and root:IsA(zone.primitive) and same(root:GetOwner(),actor) and root:GetCollisionObjectType()==6
  end
- local function boundary_actor(zone,world,pawn)
+ local function boundary_actor(zone,world,pawn,pc)
+  -- The TA driver and passenger are Engine.Character pawns, not wheeled
+  -- vehicles. Sample the same verified hull as the host for either seat.
+  if env.crewHull then
+   local ok,car=pcall(env.crewHull,pc,pawn)
+   if ok and valid(car) and same(car:GetWorld(),world) then return car,'vehicle' end
+  end
   if not zone.audience then return pawn end
   if pawn:IsA(zone.character) then
    local parent=pawn:GetAttachParentActor()
@@ -4040,7 +4140,7 @@ return function(env)
     if row.character then row.notice,row.grace=nil,nil end
     row.character,row.entered=pawn,nil
    end
-   local actor,audience=boundary_actor(zone,row.world,pawn)
+   local actor,audience=boundary_actor(zone,row.world,pawn,pc)
    local at=actor and point(actor)
    local inside=at and contains(zone,at)
    if inside then row.entered=true end
@@ -4096,6 +4196,24 @@ return function(env)
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
+      local visual=tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
+                   or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1'
+      if row.visualsOnly and not visual then return end
+      if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
+       local receive=env.crewHealth
+       if tag=='t3vehiclestationv1' then receive=env.stationReply end
+       if tag=='t3vehicleshapev1' then receive=env.vehicleShape end
+       if tag=='t3vehiclespawnv1' then receive=env.vehicleSpawn end
+       if tag=='t3vehiclewreckv1' then receive=env.vehicleWreck end
+       if tag=='t3vehiclepadv1' then receive=env.vehiclePad end
+       if tag=='t3vehicleshotv1' then receive=env.vehicleShot end
+       if receive and same(row.ps:GetWorld(),row.world) then
+        local text=message:get()
+        if type(text)~='string' then text=text:ToString() end
+        receive(pc,text)
+       end
+       return
+      end
       if tag=='t3teamswitch' then
        if same(row.ps:GetWorld(),row.world) then team_switch(row,message) end
        return
@@ -4151,19 +4269,19 @@ return function(env)
   assert(type(handle)=='number','boundary_warning_timer_required')
   row.scheduled=true
  end
- return function(pc,ps)
+ return function(pc,ps,visualsOnly)
   if not valid(pc) or not valid(ps) or not pc:IsLocalPlayerController() or not same(pc.PlayerState,ps)then return end
   local world=pc:GetWorld()
   if not valid(world)then return end
-  if state and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
+  if state and state.visualsOnly==visualsOnly and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
   local sequence=state and same(state.world,world) and state.sequence or 0
   clear_team(state)
   detach(state)
-  state={pc=pc,ps=ps,world=world,sequence=sequence}
+  state={pc=pc,ps=ps,world=world,sequence=sequence,visualsOnly=visualsOnly}
   local ok,why=pcall(function()
    scope()
    hook_notices()
-   if env.boundary_warnings==false then return end
+   if visualsOnly or env.boundary_warnings==false then return end
    local read,zone=pcall(read_zone,world)
    if read then state.zone=zone
    else report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(zone):sub(1,300))end
@@ -4175,7 +4293,10 @@ return function(env)
  end
 end
 -- END SHARED mission_boundary_warning.lua
-end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings})
+end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
+ crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
+ vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,
+ stationReply=assetPacks.stationReply})
 local function community_radar_group(descriptor)
  local package=descriptor and descriptor.package
  return type(package)=='string' and package:match('^/Game/Maps/Community/([^/]+)/') or nil
@@ -6979,7 +7100,8 @@ local thirdPersonSki=(function()
 end)()
 
 local function client_tick(sys)
-    local function suspend_match_services()
+    local function suspend_match_services(keepFleet)
+        if not keepFleet then assetPacks.reset() end
         observe_lift_zones(nil,nil)
         observe_launchers(nil,nil)
         configure_water(nil,nil)
@@ -7021,10 +7143,20 @@ local function client_tick(sys)
     local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then return suspend_match_services() end
     local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then return suspend_match_services() end
     local world=pc:GetWorld()
-    local pawnReady=SPECTATOR_ROLE=="player" and valid(pc.Pawn) and pc.Pawn.bInitialized==true
+    local vehicleMap=same_object(world,gs:GetWorld()) and assetPacks.vehicles(gs)
+    if vehicleMap then
+        if valid(pc.PlayerState) and not same_object(pc.PlayerState:GetWorld(),world) then return suspend_match_services() end
+        assetPacks.tick(gs,pc)
+    end
+    -- Engine.Character has no ValCharacter initialization or loadout fields.
+    -- Possession can arrive before its visual, so do not depend on a bound mesh.
+    local driving=vehicleMap and valid(pc.Pawn) and pc.Pawn:GetClass():GetFullName()=='Class /Script/Engine.Character'
+    local pawnReady=SPECTATOR_ROLE=="player" and not driving and valid(pc.Pawn) and pc.Pawn.bInitialized==true
     local sessionReady=pawnReady or (SPECTATOR_ROLE=="spectator" and valid(pc.PlayerState))
     if same_object(world,gs:GetWorld()) then apply_saved_sound_settings(world,pc,sessionReady) end
-    if not valid(pc.PlayerState) then return suspend_match_services() end
+    -- A short PlayerState gap disarms both seats in vehicle_client. Keep
+    -- the verified peer meshes while the same local controller is present.
+    if not valid(pc.PlayerState) then return suspend_match_services(vehicleMap) end
     if pawnReady then
         observe_lift_zones(pc,gs)
         observe_launchers(pc,gs)
@@ -7052,6 +7184,7 @@ local function client_tick(sys)
     end
     local ps=pc.PlayerState
     if SPECTATOR_ROLE=="spectator" then
+        if vehicleMap then reconcile_score_bar('notices',function() refresh_match_notices(pc,ps,true) end) end
         if not spectatorRuntime then spectatorRuntime=assert(loadfile(@@SPECTATOR_RUNTIME@@))()({valid=valid,scope=scope,signature=signature,report=report,lease_id=SPECTATOR_LEASE,watch_id=SPECTATOR_WATCH,material_factory=assert(loadfile(@@SPECTATOR_MATERIAL_RUNTIME@@))()})end
         spectatorRuntime.tick(pc,ps,gs);return
     end
@@ -7110,8 +7243,10 @@ local function client_tick(sys)
         local ok,why=pcall(configure_shock_lance)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
     end
-    ensure_flag_release_handoff(gs,pc)
-    inheritanceSetting(pc)
+    if not driving then
+        ensure_flag_release_handoff(gs,pc)
+        inheritanceSetting(pc)
+    end
     if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
     if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
     local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end

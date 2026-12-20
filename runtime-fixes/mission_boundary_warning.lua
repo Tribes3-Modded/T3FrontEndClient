@@ -138,7 +138,13 @@ return function(env)
   local root=actor.RootComponent
   return valid(root) and root:IsA(zone.primitive) and same(root:GetOwner(),actor) and root:GetCollisionObjectType()==6
  end
- local function boundary_actor(zone,world,pawn)
+ local function boundary_actor(zone,world,pawn,pc)
+  -- The TA driver and passenger are Engine.Character pawns, not wheeled
+  -- vehicles. Sample the same verified hull as the host for either seat.
+  if env.crewHull then
+   local ok,car=pcall(env.crewHull,pc,pawn)
+   if ok and valid(car) and same(car:GetWorld(),world) then return car,'vehicle' end
+  end
   if not zone.audience then return pawn end
   if pawn:IsA(zone.character) then
    local parent=pawn:GetAttachParentActor()
@@ -250,7 +256,7 @@ return function(env)
     if row.character then row.notice,row.grace=nil,nil end
     row.character,row.entered=pawn,nil
    end
-   local actor,audience=boundary_actor(zone,row.world,pawn)
+   local actor,audience=boundary_actor(zone,row.world,pawn,pc)
    local at=actor and point(actor)
    local inside=at and contains(zone,at)
    if inside then row.entered=true end
@@ -306,6 +312,24 @@ return function(env)
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
+      local visual=tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
+                   or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1'
+      if row.visualsOnly and not visual then return end
+      if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
+       local receive=env.crewHealth
+       if tag=='t3vehiclestationv1' then receive=env.stationReply end
+       if tag=='t3vehicleshapev1' then receive=env.vehicleShape end
+       if tag=='t3vehiclespawnv1' then receive=env.vehicleSpawn end
+       if tag=='t3vehiclewreckv1' then receive=env.vehicleWreck end
+       if tag=='t3vehiclepadv1' then receive=env.vehiclePad end
+       if tag=='t3vehicleshotv1' then receive=env.vehicleShot end
+       if receive and same(row.ps:GetWorld(),row.world) then
+        local text=message:get()
+        if type(text)~='string' then text=text:ToString() end
+        receive(pc,text)
+       end
+       return
+      end
       if tag=='t3teamswitch' then
        if same(row.ps:GetWorld(),row.world) then team_switch(row,message) end
        return
@@ -361,19 +385,19 @@ return function(env)
   assert(type(handle)=='number','boundary_warning_timer_required')
   row.scheduled=true
  end
- return function(pc,ps)
+ return function(pc,ps,visualsOnly)
   if not valid(pc) or not valid(ps) or not pc:IsLocalPlayerController() or not same(pc.PlayerState,ps)then return end
   local world=pc:GetWorld()
   if not valid(world)then return end
-  if state and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
+  if state and state.visualsOnly==visualsOnly and same(state.pc,pc) and same(state.ps,ps) and same(state.world,world)then return end
   local sequence=state and same(state.world,world) and state.sequence or 0
   clear_team(state)
   detach(state)
-  state={pc=pc,ps=ps,world=world,sequence=sequence}
+  state={pc=pc,ps=ps,world=world,sequence=sequence,visualsOnly=visualsOnly}
   local ok,why=pcall(function()
    scope()
    hook_notices()
-   if env.boundary_warnings==false then return end
+   if visualsOnly or env.boundary_warnings==false then return end
    local read,zone=pcall(read_zone,world)
    if read then state.zone=zone
    else report('MISSION_BOUNDARY_WARNING_UNAVAILABLE|'..tostring(zone):sub(1,300))end
