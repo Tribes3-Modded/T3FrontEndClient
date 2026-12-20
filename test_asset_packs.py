@@ -406,7 +406,7 @@ end
 class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
-    def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}'):
+    def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
@@ -414,9 +414,17 @@ class ClientLuaTest(unittest.TestCase):
         lua.globals().shapes_file = SHAPES.as_posix()
         return lua.execute(RUNTIME_FAKES + factory + f'''
 local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
-                       asset_pack_models={models}}}}}
+                       asset_pack_models={models},asset_pack_actors={actors}}}}}
+spawned={{}}
 local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
- load_asset=function(path) return {{path=path}} end,load_class=function(path) return path end}})
+ load_asset=function(path) return {{path=path}} end,load_class=function(path) return path end,
+ spawn_actor=function(context,transform)
+  local made={{added={{}},transform=transform}}
+  function made:AddComponentByClass(class) local c=component(class,0);self.added[#self.added+1]=c;return c end
+  function made:K2_DestroyActor() self.destroyed=true end
+  spawned[#spawned+1]=made
+  return made
+ end}})
 runtime.check()
 local generators={generators}
 runtime.tick(state(generators))
@@ -561,6 +569,40 @@ class VehicleStationRowsTest(unittest.TestCase):
         # A role with a retail actor still stays retail when it holds a cylinder.
         document['roles']['generator']['gameplay']['collision'].append(station['gameplay']['collision'][1])
         self.assertIn('generator', apc.runtime_rows([('TA-BASE', VERSION, SHA, document)], UNITS)['retail'])
+
+
+class PlainActorClientTest(unittest.TestCase):
+    """T3BackEndServer#865: this client builds its own plain actors for TA's station and pad, as the host does."""
+    run_lua = ClientLuaTest.run_lua
+
+    def station_rows(self):
+        document = json.loads(DATA)
+        station = json.loads(json.dumps(document['roles']['generator']))
+        station['gameplay']['collision'] = station['gameplay']['collision'][:2]
+        document['roles'].update(vehicle_station=station, vehicle_pad=json.loads(json.dumps(station)))
+        return apc.lua_value(apc.runtime_rows([('TA-BASE', VERSION, SHA, document)], UNITS))
+
+    ACTORS = ('{{id="s1",role="vehicle_station",team=1,linked="p1",source_transform=' + PLACEMENT + '},'
+              '{id="p1",role="vehicle_pad",team=1,linked="s1",source_transform=' + PLACEMENT + '}}')
+
+    def test_the_station_and_pad_get_plain_actors_once_per_world(self):
+        log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_CLIENT_READY|map=B|placements=3', lines)
+        self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=s1|kind=vehicle_station|shapes=4')
+                             for line in lines), 1)  # two ticks, one actor
+        self.assertIn('ASSET_PACK_ACTOR|id=p1|role=vehicle_pad|team=1|shapes=4|object=0|weapon_object=16', lines)
+
+    def test_bad_pack_actors_stop_the_game(self):
+        broken = self.ACTORS.replace('linked="s1"', 'linked="s9"')
+        log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=broken)
+        self.assertTrue(any(line.startswith('RUNTIME_ERROR|asset_pack_') and 'actors_invalid=actor_link_1' in line
+                            for line in log.values()), list(log.values()))
+
+    def test_the_entry_passes_the_layouts_pack_actors(self):
+        entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        self.assertIn('row.asset_pack_actors=layout.pack_actors', entry)
 
 
 class SharedCopyTest(unittest.TestCase):

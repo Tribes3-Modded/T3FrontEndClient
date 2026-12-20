@@ -704,13 +704,38 @@
       ],
       "depends_on": [
         "The retail weapon hit box being a query-enabled part that ignores ECC_Pawn and Blocks weapon channels (BP_Objective_Generator_C's BoxCollision, object 16).",
-        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin)."
+        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "The movement copy keeping the mesh's Block on channel 1 (WorldDynamic: the disc's physical projectile) and channel 23 (the fusion mortar)."
       ],
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator",
         "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-plain-actors",
+      "issues": [
+        614
+      ],
+      "summary": "TA's vehicle station and pad (no retail actor) get this client's own unreplicated plain actor per editor_layout pack_actors entry, built by the shared asset_pack_shapes exactly as the host builds its copy: a movement and a weapon copy per shape with the generator's measured values. Bad pack actors stop the game (T3BackEndServer#865, DeadManWalking decision 1a).",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "client_entry.py giving the map's pack_actors as asset_pack_actors.",
+        "The shared file staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "The Map Tool writing pack_actors (not written yet)."
+      ],
+      "guards": [
+        "test_asset_packs.PlainActorClientTest.test_the_station_and_pad_get_plain_actors_once_per_world",
+        "test_asset_packs.PlainActorClientTest.test_bad_pack_actors_stop_the_game",
+        "test_asset_packs.PlainActorClientTest.test_the_entry_passes_the_layouts_pack_actors",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending: no map writes pack_actors yet"
     },
     {
       "id": "asset-pack-model-version-match",

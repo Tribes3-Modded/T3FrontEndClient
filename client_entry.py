@@ -773,6 +773,8 @@ local function apply_weather(id,path)
  -- Asset pack collision (#614) is placed from the export's own base-kit entries, as on the host.
  if export and type(layout)=='table' and row.asset_pack_gameplay~=nil and type(layout.entries)=='table' then
   row.asset_pack_layout=layout.entries
+  -- Plain pack actors (TA vehicle station and pad, T3BackEndServer#865), built here as on the host.
+  row.asset_pack_actors=layout.pack_actors
  end
  if export and type(layout)=='table' and layout.powered_interiors~=nil then
   row.interior_power={interiors=layout.powered_interiors,groups=layout.power_groups,entries=layout.entries}
