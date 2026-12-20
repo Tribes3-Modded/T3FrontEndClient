@@ -156,21 +156,26 @@ local asset_pack_runtime=function(env)
   end
   return best
  end
- -- The pack model, for exactly the announced version (client_entry.py writes asset_pack_models only then).
- -- Any failure removes what was added and keeps the retail look; collision is the pack's either way.
- local function draw_model(row,generator,entry,model)
-  local role=row.asset_pack_gameplay.roles.generator
-  local frame=module().source_transform(entry.source_transform)
-  -- REQUIRED FOLLOW-UP (#614): skeletal models (TA's generator, with damage morphs) are not drawn yet.
-  if not frame or model.kind~='static' then return nil,'model_kind' end
+ -- The pack model, for exactly the announced version that this session's game holds (client_entry.py writes
+ -- asset_pack_models only then). Any failure removes what was added and keeps the retail look; collision is the
+ -- pack's either way. hide_retail hides the owner's retail parts (the generator); the plain station and pad
+ -- actors have none.
+ -- FIX(asset-pack-skeletal-models) #614
+ -- Depends on: asset_packs._model giving the object path and kind, SkeletalMeshComponent:SetSkeletalMeshAsset
+ -- (as the champion weapon overlay uses it), and the model collision off: the pack's shapes stay the collision.
+ local MODEL_CLASSES={static='/Script/Engine.StaticMeshComponent',skeletal='/Script/Engine.SkeletalMeshComponent'}
+ local function draw_model(row,owner,roleName,placement,model,hide_retail)
+  local role=row.asset_pack_gameplay.roles[roleName]
+  local frame=role and module().source_transform(placement)
+  if not frame or not MODEL_CLASSES[model.kind] then return nil,'model_kind' end
   local mesh=env.load_asset(model.mesh)
   if not valid(mesh) then return nil,'model_mesh' end
   local primitive=env.load_class('/Script/Engine.PrimitiveComponent')
-  local class=env.load_class('/Script/Engine.StaticMeshComponent')
+  local class=env.load_class(MODEL_CLASSES[model.kind])
   if not valid(primitive) or not valid(class) then return nil,'model_class' end
-  local retail=generator:K2_GetComponentsByClass(primitive)
-  local component=generator:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
-                                                Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
+  local retail=hide_retail and owner:K2_GetComponentsByClass(primitive) or {}
+  local component=owner:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
+                                            Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}},false)
   if not valid(component) then return nil,'model_component' end
   local hidden={}
   local ok,why=pcall(function()
@@ -179,7 +184,13 @@ local asset_pack_runtime=function(env)
    local offset=module().rotate(frame.rotation,{role.pivot[1]*size,role.pivot[2]*size,role.pivot[3]*size})
    component:SetCollisionEnabled(0)
    component:SetAbsolute(true,true,true)
-   assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
+   if model.kind=='skeletal' then
+    component:SetSkeletalMeshAsset(mesh)
+    local shown=component.SkeletalMesh  -- read back as the champion weapon overlay does
+    assert(valid(shown) and shown:GetAddress()==mesh:GetAddress(),'model_set_mesh')
+   else
+    assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
+   end
    component:K2_SetWorldTransform({Rotation=frame.rotation,Translation={X=frame.position[1]+offset[1],
      Y=frame.position[2]+offset[2],Z=frame.position[3]+offset[3]},Scale3D={X=scale,Y=scale,Z=scale}},false,{},true)
    -- UE4SS returns this array as remote params; read each with :get() (asset_pack_shapes.native_element).
@@ -190,12 +201,24 @@ local asset_pack_runtime=function(env)
   end)
   if not ok then
    for _,part in ipairs(hidden) do if valid(part) then part:SetVisibility(true,false) end end
-   if valid(component) then component:K2_DestroyComponent(generator) end
+   if valid(component) then component:K2_DestroyComponent(owner) end
    return nil,'model_'..tostring(why):sub(1,120)
   end
   return component
  end
- local modelReported=false
+ local modelReported={}
+ -- Draw a role's model, reporting it per actor, or the retail fallback once per pack and role.
+ local function show_model(row,owner,id,roleName,placement,hide_retail)
+  local model=type(row.asset_pack_models)=='table' and row.asset_pack_models[roleName]
+  if not model then return end
+  local drawn,missing=draw_model(row,owner,roleName,placement,model,hide_retail)
+  if drawn then
+   report('ASSET_PACK_MODEL|id='..tostring(id)..'|role='..roleName..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
+  elseif not modelReported[roleName] then
+   modelReported[roleName]=true
+   report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role='..roleName..'|reason='..tostring(missing))
+  end
+ end
  local function tick(gs)
   if failed or not valid(gs) then return end
   local ok,why=pcall(function()
@@ -214,6 +237,7 @@ local asset_pack_runtime=function(env)
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
      report('ASSET_PACK_PLACEMENT|id='..tostring(packActor.id)..'|kind='..tostring(packActor.role)..'|shapes='..#problem)
+     show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false)
     end
    end
    local live=gs.r_Generators
@@ -234,16 +258,7 @@ local asset_pack_runtime=function(env)
       assert(components,'collision_failed='..tostring(entry.id)..'|'..tostring(problem))
       used[slot],built[address]=true,true
       report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
-      local model=type(row.asset_pack_models)=='table' and row.asset_pack_models.generator
-      if model then
-       local drawn,missing=draw_model(row,generator,entry,model)
-       if drawn then
-        report('ASSET_PACK_MODEL|id='..tostring(entry.id)..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
-       elseif not modelReported then
-        modelReported=true
-        report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(model.pack)..'|role=generator|reason='..tostring(missing))
-       end
-      end
+      show_model(row,generator,entry.id,'generator',entry.source_transform,true)
      end
     end
    end

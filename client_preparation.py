@@ -605,7 +605,7 @@ def _stage_executable(source, target, original_sha, patches, stable):
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
           objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=(),
-          objective_copies=False,additive=False):
+          objective_copies=False,additive=False,asset_pack_models=((),{})):
  """Stage the verified inventory while the caller owns any stable slot.
 
  additive=True is for a match prepared while the in-game menu runs its game from the slot
@@ -725,6 +725,32 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
     raise ValueError('Prepared sound pack descriptor differs: '+name)
    staged_packs.append(dict(item))
   else:raise ValueError('Unexpected sound pack file: '+name)
+ # Installed asset pack models (#614): cooked files beside the game content, as sound packs. The descriptor records
+ # each staged pack version, and the client draws a model only when that is the announced version.
+ # FIX(asset-pack-model-version-match) #614
+ # Depends on: asset_packs.staged_model_rows naming only content/Community/AssetPacks/ files, and client_entry passing
+ # this record's asset_pack_models to asset_packs.match_rows as staged.
+ model_rows,model_versions=asset_pack_models
+ staged_models,by_pack={},{}
+ for item,cached in model_rows:
+  parts=item['path'].split('/')
+  if len(parts)<6 or parts[:3]!=['content','Community','AssetPacks']:raise ValueError('Unexpected asset pack file: '+item['path'])
+  by_pack.setdefault(parts[3]+'-'+parts[4],[]).append((item,cached))
+ for pack,items in sorted(by_pack.items()):
+  if pack not in model_versions:continue
+  planned=[]
+  for item,cached in items:
+   src=_member(workspace,Path(cached).resolve(strict=True).relative_to(workspace).as_posix())
+   dst=game/'Topaz/Content'/_relative(item['path'][len('content/'):])
+   planned.append((src,dst,item['sha256'],item['bytes'],None))
+  keys={os.path.normcase(str(job[1])) for job in planned}
+  if keys&taken or len(keys)!=len(planned):
+   emit('ASSET_PACK_MODEL_NOT_STAGED|id='+pack+'|reason=a model file would displace another file')
+   continue  # that pack draws retail; the join goes on
+  taken|=keys
+  jobs.extend(planned)
+  staged_models[pack]=model_versions[pack]
+  emit('ASSET_PACK_MODEL_STAGED|id='+pack+'|version='+model_versions[pack]+'|files='+str(len(planned)))
  exe=game/EXECUTABLE
  required=[*(() if additive else (exe,)),*[job[1] for job in jobs],*[job[1] for job in runtimes]]
  wanted={os.path.normcase(str(path)) for path in required}
@@ -787,6 +813,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  if objectives_downloaded:record['map_objectives']=map_objectives
  if minimap is not None:record['map_minimap']=minimap
  if staged_packs:record['sound_packs']=staged_packs
+ record['asset_pack_models']=staged_models
  if stable:
   record['stable_game']=str(game)
   record['generation']=uuid.uuid4().hex

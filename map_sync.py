@@ -1216,6 +1216,7 @@ class MapSync:
                     if receipt is None or receipt['revision'] != revision or receipt['manifestHash'] != manifest_hash:
                         self.cleanup_requested.set()
                     self.sync_sound_packs(map_id, rows, sources)
+                    self.prefetch_asset_pack_models(map_id, rows, sources)
                 self.status = 'Map ready.'
                 return revision
             except (OSError, ValueError, TypeError, KeyError, EOFError, http.client.HTTPException, zlib.error) as exc:
@@ -1252,6 +1253,74 @@ class MapSync:
             print(f'SOUND_PACK_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {exc}', flush=True)
             return None
 
+    def prefetch_asset_pack_models(self, map_id, rows, sources):
+        """Start installing the cooked models of the packs a map names, at the channel index's version (#614).
+
+        It only starts background threads: the map sync and the join never wait for a model."""
+        # FIX(asset-pack-model-never-blocks) #614
+        # Depends on: asset_packs.install_in_background returning at once; the index listing each released pack.
+        name = f'lua/{map_id}/objectives.lua'
+        row = rows.get(name)
+        with self.store_lock:
+            store = self.pack_store
+        if row is None or store is None:
+            return []
+        try:
+            import asset_pack_contract as apc
+            from asset_packs import MAX_INDEX, _read_document, index_model, install_in_background
+            from sound_packs import INDEX_CHANNELS
+            path = self.session_path(row['sha256'] + '.asset') if sources[name] is None else self.package / sources[name]
+            with path.open('rb') as stream:
+                raw = stream.read(row['bytes'] + 1)
+            if len(raw) != row['bytes'] or sha256_bytes(raw) != row['sha256']:
+                raise ValueError('The cached map objectives changed.')
+            ids, _ = apc.requested(raw.decode('utf-8'))
+            if not ids:
+                return []
+            channel, version = self._content_release()
+            opener = self.pack_opener or self.store_open
+        except Exception as exc:  # noqa: BLE001 - a model failure only means the retail look
+            print(f'ASSET_PACK_MODEL_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {str(exc)[:200]}', flush=True)
+            return []
+
+        def run():  # the index read is a network call too: it runs off the sync and join path
+            try:
+                index = _read_document(store, opener, f'index/{INDEX_CHANNELS[channel]}.json', MAX_INDEX)
+                for pack_id in ids:
+                    found = index_model(index, pack_id, version)
+                    if found is None:
+                        print(f'ASSET_PACK_MODEL_UNAVAILABLE|id={pack_id}|reason=not in the {channel} index',
+                              flush=True)
+                        continue
+                    install_in_background(self.workspace, pack_id, found[0], store=store, opener=opener,
+                                          manifest_sha256=found[1], emit=lambda line: print(line, flush=True))
+            except Exception as exc:  # noqa: BLE001 - a model failure only means the retail look
+                print(f'ASSET_PACK_MODEL_UNAVAILABLE|map={map_id}|reason={type(exc).__name__}: {str(exc)[:200]}',
+                      flush=True)
+        thread = threading.Thread(target=run, name='asset-pack-model-index', daemon=True)
+        thread.start()
+        return [thread]
+
+    def install_announced_models(self, announcement):
+        """Start installing the model of each announced pack at exactly its announced version; never waits."""
+        from asset_packs import install_in_background
+
+        with self.store_lock:
+            store = self.pack_store
+        started = []
+        for row in announcement.get('packs', ()) if store is not None else ():
+            try:
+                thread = install_in_background(self.workspace, row['id'], row['version'], store=store,
+                                               opener=self.pack_opener or self.store_open,
+                                               pack_json={'sha256': row['sha256'], 'bytes': row['bytes']},
+                                               emit=lambda line: print(line, flush=True))
+            except Exception as exc:  # noqa: BLE001 - a model failure only means the retail look
+                print(f'ASSET_PACK_MODEL_UNAVAILABLE|id={row.get("id")}|reason={type(exc).__name__}', flush=True)
+                continue
+            if thread is not None:
+                started.append(thread)
+        return started
+
     def _host_asset_pack(self, sha, length):
         """One pack.json from the host's lobby file route (gzip, like map files); SHA-256 is checked by the caller."""
         for attempt in range(4):
@@ -1278,11 +1347,13 @@ class MapSync:
         with self.store_lock:
             store = self.pack_store
         try:
-            return fetch(announcement, self.workspace, store=store, store_open=self.pack_opener or self.store_open,
-                         host_get=self._host_asset_pack if self.lobby is not None else None,
-                         check=self._check_cancelled, emit=lambda line: print(line, flush=True))
+            result = fetch(announcement, self.workspace, store=store, store_open=self.pack_opener or self.store_open,
+                           host_get=self._host_asset_pack if self.lobby is not None else None,
+                           check=self._check_cancelled, emit=lambda line: print(line, flush=True))
         except (AssetPackRefused, ValueError, OSError) as exc:
             raise CommunityError(str(exc)) from exc
+        self.install_announced_models(announcement)  # beside the join, never in front of it
+        return result
 
     def prefetch(self, target):
         """Keep only the latest lobby selection when members switch maps."""

@@ -8,7 +8,9 @@ comes from that file, so the client must build it from the same bytes as the hos
   (``files/<sha256>``), then the host's lobby file route, and checks its size and SHA-256;
 * builds the runtime rows the client Lua builds collision from (``asset_pack_contract.runtime_rows``) at the
   map's ``source_units_per_metre`` (``asset_pack_contract.requested`` on the map's objectives.lua);
-* notes, per pack, whether the cooked model for exactly the announced version is installed.
+* notes, per pack, whether the cooked model for exactly the announced version is installed and staged;
+* installs a pack's cooked model files (``install_model``): its store manifest at exactly one version, every
+  model file checked by SHA-256, the record written last. It runs beside a join, never in front of one.
 
 Any problem with the gameplay data refuses the join (``AssetPackRefused``): the client never plays against
 different collision from the host. The model is optional: without it, or with another version, the actor
@@ -19,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
 import uuid
 
 import asset_pack_contract as apc
@@ -33,8 +36,20 @@ TIMEOUT = 15
 # and asset_pack_contract.NO_RETAIL_ROLES naming exactly those roles. A role outside this set refuses the join.
 CLIENT_ROLES = frozenset({'generator'}) | apc.NO_RETAIL_ROLES
 MAX_OBJECTIVES = 8 * 1024 * 1024
-MODEL_RECORD = 4096
+MODEL_RECORD = 1024 * 1024
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')
+# A pack's package path, as pack.json names its meshes (asset_root/<folder>/<asset>), without the object name.
+PACKAGE_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}')
+MODEL_CONTENT = 'content/Community/AssetPacks/'
+MODEL_FILE = re.compile(r'content/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/'
+                        r'(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}/){0,8}[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}'
+                        r'\.(?:uasset|uexp|ubulk|uptnl)')
+MAX_MANIFEST = 16 * 1024 * 1024
+MAX_INDEX = 4 * 1024 * 1024
+MAX_MODEL_FILES = 4000
+MAX_MODEL_FILE = 256 * 1024 * 1024
+MAX_MODEL_BYTES = 2 * 1024 ** 3
+CHUNK = 128 * 1024
 REFUSED = 'This match uses asset pack {pack} {version}, and its gameplay data could not be verified ({reason}). Try joining again.'
 
 
@@ -154,13 +169,8 @@ def fetch(announcement, workspace, *, store=None, store_open=None, host_get=None
     return result
 
 
-def installed_model(workspace, pack_id):
-    """The version of the cooked model installed for a pack, or None.
-
-    The model installer writes ``asset-packs/models/<id>.json`` ({id, version}) once the model's files are
-    verified and staged. REQUIRED FOLLOW-UP for #614, not optional (DMW, Dec 19): that installer (download
-    from the store, verify, stage under content/Community/AssetPacks/) is not built yet, so this returns None
-    until it is, and every pack actor keeps the retail look."""
+def _model_record(workspace, pack_id):
+    """The installed model record ({id, version, files}) for a pack, or None."""
     if not isinstance(pack_id, str) or not apc.PACK_ID.fullmatch(pack_id):
         return None
     path = Path(workspace) / CACHE / 'models' / (pack_id + '.json')
@@ -172,32 +182,314 @@ def installed_model(workspace, pack_id):
     if (not isinstance(record, dict) or record.get('id') != pack_id or not isinstance(record.get('version'), str)
             or not apc.VERSION.fullmatch(record['version'])):
         return None
-    return record['version']
+    return record
+
+
+def installed_model(workspace, pack_id):
+    """The version of the cooked model installed for a pack, or None.
+
+    ``install_model`` writes ``asset-packs/models/<id>.json`` ({id, version, files}) once every model file is
+    verified and cached."""
+    record = _model_record(workspace, pack_id)
+    return record['version'] if record is not None else None
+
+
+def model_content_file(workspace, sha):
+    if not isinstance(sha, str) or not apc.SHA256.fullmatch(sha):
+        raise ModelUnavailable('Invalid model file hash.')
+    return Path(workspace) / CACHE / 'content' / sha
+
+
+class ModelUnavailable(ValueError):
+    """A pack's model can't be installed now; its actors draw retail and play goes on."""
+
+
+def _pack_folder(pack_id):
+    game, kind = apc.PACK_ID.fullmatch(pack_id).group(1, 2)
+    return f'{MODEL_CONTENT}{game}/{kind}/'
+
+
+def model_rows(manifest, pack_id, version, *, pack_json=None):
+    """The model files of a pack's store manifest at exactly ``version``: [{path, sha256, bytes}].
+
+    ``pack_json`` ({sha256, bytes}), when given, must be the manifest's pack.json: that ties the manifest to the
+    pack.json the host announced. Raises ModelUnavailable on anything unexpected."""
+    if (not isinstance(manifest, dict) or manifest.get('kind') != 'assetpack' or manifest.get('id') != pack_id
+            or manifest.get('version') != version or not isinstance(manifest.get('files'), list)
+            or not 1 <= len(manifest['files']) <= MAX_MODEL_FILES):
+        raise ModelUnavailable('The store manifest is not this pack version.')
+    folder, rows, seen, total, own = _pack_folder(pack_id), [], set(), 0, None
+    for item in manifest['files']:
+        if (not isinstance(item, dict) or not isinstance(item.get('path'), str)
+                or not isinstance(item.get('sha256'), str) or not apc.SHA256.fullmatch(item['sha256'])
+                or type(item.get('bytes')) is not int or not 0 <= item['bytes'] <= MAX_MODEL_FILE):
+            raise ModelUnavailable('The store manifest has an invalid file.')
+        key = item['path'].casefold()
+        if key in seen:
+            raise ModelUnavailable('The store manifest repeats a file.')
+        seen.add(key)
+        if item['path'] == 'pack.json':
+            own = item
+        elif item['path'].startswith(MODEL_CONTENT):
+            if not MODEL_FILE.fullmatch(item['path']) or not item['path'].startswith(folder):
+                raise ModelUnavailable('The store manifest has a model file outside its pack.')
+            total += item['bytes']
+            rows.append({'path': item['path'], 'sha256': item['sha256'], 'bytes': item['bytes']})
+    if pack_json is not None and (own is None or own['sha256'] != pack_json['sha256']
+                                  or own['bytes'] != pack_json['bytes']):
+        raise ModelUnavailable('The store manifest is not the announced pack.json.')
+    if not rows or total > MAX_MODEL_BYTES:
+        raise ModelUnavailable('The store manifest has no model files.')
+    return sorted(rows, key=lambda row: row['path'])
+
+
+def _get(store, opener, key, limit):
+    import urllib.request
+    base, prefix = store
+    url = f'{base}/{prefix.strip("/") + "/" if prefix else ""}{key}'
+    request = urllib.request.Request(url, headers={'User-Agent': AGENT})
+    return opener(request, timeout=TIMEOUT), url, limit
+
+
+def _read_document(store, opener, key, limit):
+    response, url, limit = _get(store, opener, key, limit)
+    with response:
+        if response.status != 200:
+            raise ModelUnavailable(f'{key}: HTTP {response.status}')
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ModelUnavailable(f'{key} is too large.')
+    return raw
+
+
+def _atomic(path, write):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
+    try:
+        with temporary.open('xb') as stream:
+            write(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _cached_model_file(workspace, row):
+    path = model_content_file(workspace, row['sha256'])
+    try:
+        return (path.is_file() and not path.is_symlink() and path.stat().st_size == row['bytes']
+                and _sha256_file(path) == row['sha256'])
+    except OSError:
+        return False
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        while chunk := stream.read(CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _download_model_file(workspace, store, opener, row, check):
+    response, url, _ = _get(store, opener, 'files/' + row['sha256'], row['bytes'])
+    digest, size = hashlib.sha256(), 0
+
+    def write(stream):
+        nonlocal size
+        with response:
+            if response.status != 200:
+                raise ModelUnavailable(f'{row["path"]}: HTTP {response.status}')
+            while True:
+                if check is not None:
+                    check()
+                chunk = response.read(min(CHUNK, row['bytes'] + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > row['bytes']:
+                    raise ModelUnavailable(f'{row["path"]} is larger than its manifest says.')
+                digest.update(chunk)
+                stream.write(chunk)
+        if size != row['bytes'] or digest.hexdigest() != row['sha256']:
+            raise ModelUnavailable(f'{row["path"]} does not match its manifest.')
+    _atomic(model_content_file(workspace, row['sha256']), write)
+
+
+def install_model(workspace, pack_id, version, *, store, opener, pack_json=None, manifest_sha256=None, check=None,
+                  emit=print):
+    """Install a pack's cooked model at exactly ``version``; returns the version, or raises ModelUnavailable.
+
+    The manifest is ``assetpacks/<id>/<version>.json`` on the content store. It is tied to what the match
+    plays with by ``pack_json`` (the announced pack.json: its SHA-256 and size must be the manifest's own
+    pack.json) or ``manifest_sha256`` (the channel index's hash of the manifest). Each model file is checked
+    against the manifest and cached under asset-packs/content/<sha256>; the record is written last, so a
+    failure leaves the previous model in place."""
+    # FIX(asset-pack-model-install) #614
+    # Depends on: the store layout assetpacks/<id>/<version>.json and files/<sha256> (T3BackEndServer
+    # docs/ASSET_PACKS.md "Store layout"), and the manifest naming pack.json and content/Community/AssetPacks/ files.
+    if not isinstance(pack_id, str) or not apc.PACK_ID.fullmatch(pack_id) or not isinstance(version, str) \
+            or not apc.VERSION.fullmatch(version):
+        raise ModelUnavailable('Invalid pack id or version.')
+    if pack_json is None and manifest_sha256 is None:
+        raise ModelUnavailable('Nothing ties the store manifest to this match.')
+    if store is None or opener is None:
+        raise ModelUnavailable('No content store.')
+    raw = _read_document(store, opener, f'assetpacks/{pack_id}/{version}.json', MAX_MANIFEST)
+    if manifest_sha256 is not None and hashlib.sha256(raw).hexdigest() != manifest_sha256:
+        raise ModelUnavailable('The store manifest does not match the index.')
+    try:
+        manifest = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ModelUnavailable('The store manifest is not JSON.') from exc
+    rows = model_rows(manifest, pack_id, version, pack_json=pack_json)
+    fetched = 0
+    for row in rows:
+        if check is not None:
+            check()
+        if _cached_model_file(workspace, row):
+            continue
+        _download_model_file(workspace, store, opener, row, check)
+        fetched += 1
+    record = json.dumps({'id': pack_id, 'version': version, 'files': rows}, sort_keys=True).encode()
+    if len(record) > MODEL_RECORD:
+        raise ModelUnavailable('The model record is too large.')
+    _atomic(Path(workspace) / CACHE / 'models' / (pack_id + '.json'), lambda stream: stream.write(record))
+    emit(f'ASSET_PACK_MODEL_INSTALLED|id={pack_id}|version={version}|files={len(rows)}|downloaded={fetched}')
+    return version
+
+
+def staged_model_rows(workspace):
+    """Installed model files to stage, as (row, cached path) pairs, and {pack id: version}.
+
+    Only a pack whose every model file is cached with the record's size is staged; the stage copy checks each
+    file's SHA-256 again."""
+    folder = Path(workspace) / CACHE / 'models'
+    rows, versions = [], {}
+    try:
+        names = sorted(path.name for path in folder.glob('*.json')) if folder.is_dir() else []
+    except OSError:
+        return [], {}
+    for name in names:
+        pack_id = name[:-len('.json')]
+        found = _complete_model(workspace, pack_id)
+        if found is None:
+            continue
+        rows.extend(found[1])
+        versions[pack_id] = found[0]
+    return rows, versions
+
+
+def _complete_model(workspace, pack_id):
+    """(version, [(row, cached path)]) when every file of the installed model is cached, else None."""
+    record = _model_record(workspace, pack_id)
+    if record is None:
+        return None
+    try:
+        files = model_rows({'kind': 'assetpack', 'id': pack_id, 'version': record['version'],
+                            'files': record.get('files')}, pack_id, record['version'])
+        paths = [model_content_file(workspace, row['sha256']) for row in files]
+        if not all(path.is_file() and not path.is_symlink() and path.stat().st_size == row['bytes']
+                   for path, row in zip(paths, files)):
+            return None
+    except (ModelUnavailable, OSError):
+        return None
+    return record['version'], list(zip(files, paths))
+
+
+_INSTALLING = set()
+_INSTALL_LOCK = threading.Lock()
+
+
+def install_in_background(workspace, pack_id, version, *, emit=print, **kwargs):
+    """Start ``install_model`` on a daemon thread and return at once (None when it already runs or is installed).
+
+    A join never waits for a model ("Fallback"): until it is installed and staged, the pack draws retail."""
+    # FIX(asset-pack-model-never-blocks) #614
+    # Depends on: nothing on the join path joining this thread; match_rows drawing only the staged version.
+    complete = _complete_model(workspace, pack_id)
+    if complete is not None and complete[0] == version:
+        return None  # a record whose files went missing is installed again
+    key = (str(Path(workspace)), pack_id, version)
+    with _INSTALL_LOCK:
+        if key in _INSTALLING:
+            return None
+        _INSTALLING.add(key)
+
+    def run():
+        try:
+            install_model(workspace, pack_id, version, emit=emit, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - a model failure only means the retail look
+            emit(f'ASSET_PACK_MODEL_UNAVAILABLE|id={pack_id}|version={version}|reason={type(exc).__name__}: '
+                 f'{str(exc)[:200]}')
+        finally:
+            with _INSTALL_LOCK:
+                _INSTALLING.discard(key)
+    thread = threading.Thread(target=run, name=f'asset-pack-model-{pack_id}', daemon=True)
+    thread.start()
+    return thread
+
+
+def index_model(index_raw, pack_id, channel_version=None):
+    """(version, manifestSha256) of a released pack in a channel index document, or None."""
+    try:
+        index = json.loads(index_raw)
+    except (ValueError, RecursionError, TypeError):
+        return None
+    items = index.get('items') if isinstance(index, dict) else None
+    for item in items if isinstance(items, list) else ():
+        if (isinstance(item, dict) and item.get('kind') == 'assetpack' and item.get('id') == pack_id
+                and item.get('released') is True and isinstance(item.get('version'), str)
+                and apc.VERSION.fullmatch(item['version']) and isinstance(item.get('manifestSha256'), str)
+                and apc.SHA256.fullmatch(item['manifestSha256'])):
+            least = item.get('minClientVersion')
+            if (least is not None and channel_version is not None and apc.VERSION.fullmatch(channel_version)
+                    and channel_version < least):
+                return None
+            return item['version'], item['manifestSha256']
+    return None
+
+
+MODEL_KINDS = ('static', 'skeletal')
+
+
+def object_path(mesh):
+    """The object path the engine loads for a pack mesh: pack.json names the package (``.../SK_STN_Vehicle``),
+    the engine loads ``.../SK_STN_Vehicle.SK_STN_Vehicle``. None for anything outside the pack paths."""
+    if not isinstance(mesh, str):
+        return None
+    if ASSET_PATH.fullmatch(mesh):
+        return mesh
+    if PACKAGE_PATH.fullmatch(mesh) and '.' not in mesh:
+        return f'{mesh}.{mesh.rsplit("/", 1)[1]}'
+    return None
 
 
 def _model(document, role, asset_root):
-    """{mesh, kind} for a role's static model under the pack's asset root, else None (retail look)."""
+    """{mesh, kind} for a role's model under the pack's asset root, else None (retail look)."""
+    # FIX(asset-pack-skeletal-models) #614
+    # Depends on: pack.json naming each model's package path and mesh_kind; lua/client.lua draw_model drawing a
+    # skeletal kind with SkeletalMeshComponent.SetSkeletalMeshAsset. Static pose only: no animation or damage morphs.
     entry = document.get('roles', {}).get(role)
     model = entry.get('model') if isinstance(entry, dict) else None
     if not isinstance(model, dict):
         return None
-    mesh, kind = model.get('mesh'), model.get('mesh_kind')
-    if (not isinstance(mesh, str) or not ASSET_PATH.fullmatch(mesh) or not isinstance(asset_root, str)
-            or not mesh.startswith(asset_root.rstrip('/') + '/')):
+    mesh, kind = object_path(model.get('mesh')), model.get('mesh_kind')
+    if mesh is None or not isinstance(asset_root, str) or not mesh.startswith(asset_root.rstrip('/') + '/'):
         return None
-    if kind != 'static':
-        # REQUIRED FOLLOW-UP for #614, not optional (DMW, Dec 19): draw skeletal models, the TA generator with
-        # its damage morphs. Until then the role keeps the retail look.
+    if kind not in MODEL_KINDS:
         return None
     return {'mesh': mesh, 'kind': kind}
 
 
-def match_rows(announcement, objectives_text, workspace, *, emit=print):
+def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=None):
     """{gameplay, models} for the selected map, from the cached pack.json files ``fetch`` verified.
 
     ``gameplay`` is ``asset_pack_contract.runtime_rows``; ``models`` maps a role to the model to draw, only for a
-    pack whose installed model is exactly the announced version. Raises AssetPackRefused on anything that would
-    leave this client with different collision from the host."""
+    pack whose model is exactly the announced version. ``staged`` ({pack id: version}) is what the session's
+    game folder holds (client_preparation.stage); without it the installed record counts. Raises
+    AssetPackRefused on anything that would leave this client with different collision from the host."""
     try:
         announcement = apc.validated_announcement(announcement)
         ids, units = apc.requested(objectives_text)
@@ -226,12 +518,13 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print):
         raise AssetPackRefused('Update your Starter to join this map: it cannot build '
                                + ', '.join(unsupported) + ' collision yet.')
     # FIX(asset-pack-model-version-match) #614
-    # Depends on: installed_model reading the version the model installer recorded, and the host announcing the
-    # exact pack.json version it plays with. Any other version, or a skeletal model, keeps the retail look.
+    # Depends on: the staged version (client_preparation.stage) or installed_model reading the version the model
+    # installer recorded, and the host announcing the exact pack.json version it plays with. Any other version
+    # keeps the retail look.
     models = {}
     for role, row in sorted(gameplay['roles'].items()):
         pack = next(item for item in announcement['packs'] if item['id'] == row['pack'])
-        installed = installed_model(workspace, pack['id'])
+        installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])
         model = _model(documents[pack['id']], role, documents[pack['id']].get('asset_root'))
         if installed == pack['version'] and model is not None:
             models[role] = dict(model, pack=pack['id'], version=pack['version'])

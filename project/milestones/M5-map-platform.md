@@ -38,6 +38,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
 - [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
 - [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
+- [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
 - [ ] #627 Starter refuses maps with the TA vehicle station and pad (CLIENT_ROLES)
 
 ## Progress log
@@ -147,3 +148,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-19: Dec 19: client mirror of the plain pack actors for TA's vehicle station and pad (T3BackEndServer#865): built from asset_pack_actors once per world, as the host builds its copy. test_asset_packs passes; nothing deployed.
 - 2026-12-19: Dec 19: registry guard for the client's shared-contract copy (#621, PRs #616 #620): asset-pack-cylinder-carried with 5 guards; each fails with the change undone.
 - 2026-12-20: #627 (dev/aoakeley): the Starter refused maps whose TA-BASE carries the vehicle station and pad (CLIENT_ROLES was generator-only though #626's Lua builds them). CLIENT_ROLES now adds NO_RETAIL_ROLES; registry asset-pack-client-roles with 3 guards (revert-proved). Not yet verified in game.
+- 2026-12-20: Refs #614, #629. Client models (dev/aoakeley PR into test): the Starter installs a pack's cooked models from the store at exactly the announced version (hash-checked, in the background, never in front of a join), stages them with the session and draws the skeletal TA-BASE models on the generator and on the plain vehicle station and pad actors. Source checks and guard revert proofs only; not yet seen in game. Still open under #614: the generator damage morphs and animation (static pose only).

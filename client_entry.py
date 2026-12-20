@@ -340,6 +340,24 @@ def installed_sound_packs(workspace, package):
     return rows
 
 
+def installed_asset_pack_models(workspace):
+    """Installed asset pack models to stage (#614): (rows, {pack id: version}); none on any problem."""
+    try:
+        from asset_packs import staged_model_rows
+        return staged_model_rows(workspace)
+    except Exception as exc:  # noqa: BLE001 - a model problem only means the retail look
+        print(f'Installed asset pack models unavailable. {exc}', flush=True)
+        return [], {}
+
+
+def staged_asset_pack_models(prepared):
+    """{pack id: version} the prepared game holds; {} for anything else, so nothing unstaged is drawn."""
+    staged = prepared.get('asset_pack_models') if isinstance(prepared, dict) else None
+    if not isinstance(staged, dict):
+        return {}
+    return {key: value for key, value in staged.items() if isinstance(key, str) and isinstance(value, str)}
+
+
 def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_root=None):
     """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``)."""
     downloaded = {row['path']: row for row in downloaded or ()
@@ -400,12 +418,14 @@ def write_launcher_script(binary, template):
 
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
                           weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
-                          sound_packs=None, minimap_visibility=None, asset_packs=None, workspace=None):
+                          sound_packs=None, minimap_visibility=None, asset_packs=None, workspace=None,
+                          asset_pack_models=None):
     """Extend the map catalog with descriptors verified during map preparation.
 
     ``asset_packs`` is the match's validated asset pack announcement (#614): the selected map then gets the
     pack's runtime rows as ``asset_pack_gameplay`` (and ``asset_pack_models`` for a matching model), built
-    from the pack.json files the Starter verified into ``workspace``. Without it nothing changes."""
+    from the pack.json files the Starter verified into ``workspace``. ``asset_pack_models`` ({pack id: version})
+    is what the prepared game holds; a model is drawn only for that version. Without it nothing changes."""
     from hashlib import sha256
     from community_maps import BY_ID, lua_map_definitions
     from map_sync import cache_path
@@ -471,7 +491,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     calls.extend(f'load_weather({json.dumps(map_id)}, {json.dumps(source.as_posix(), ensure_ascii=False)})'
                  for map_id, source in adapters)
     if asset_packs is not None:
-        calls[:0] = _asset_pack_calls(selected, public, selected_objectives, asset_packs, workspace)
+        calls[:0] = _asset_pack_calls(selected, public, selected_objectives, asset_packs, workspace,
+                                      asset_pack_models)
     if weather_off:
         if selected is None or public:
             raise ValueError('The weather override requires a verified private match map.')
@@ -514,7 +535,7 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
     return result
 
 
-def _asset_pack_calls(selected, public, objectives, announcement, workspace):
+def _asset_pack_calls(selected, public, objectives, announcement, workspace, staged=None):
     """Lua lines giving the selected map its asset pack rows; ValueError refuses the join (#614)."""
     # FIX(asset-pack-client-collision) #614
     # Depends on: asset_packs.match_rows building asset_pack_contract.runtime_rows from the pack.json bytes the
@@ -530,7 +551,7 @@ def _asset_pack_calls(selected, public, objectives, announcement, workspace):
         raise ValueError('Update the community client to join this map: its asset pack runtime is missing.')
     try:
         rows = match_rows(announcement, objectives.decode('utf-8'), workspace,
-                          emit=lambda line: print(line, flush=True))
+                          emit=lambda line: print(line, flush=True), staged=staged if staged is not None else {})
     except UnicodeDecodeError as exc:
         raise ValueError('This map uses asset packs, but its objectives are not text.') from exc
     except AssetPackRefused as exc:
@@ -1062,7 +1083,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
-                             sound_packs=installed_sound_packs(workspace, package), additive=additive)
+                             sound_packs=installed_sound_packs(workspace, package), additive=additive,
+                             asset_pack_models=installed_asset_pack_models(workspace))
             if menu_open and stable is not None:
                 # Anything unexpected while adding maps to the menu's running game must not cost the player the
                 # match: prepare a folder of its own, which the menu links the maps from, as before #394.
@@ -1116,7 +1138,8 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
                                             minimap=prepared.get('map_minimap'),
                                             sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility,
-                                            asset_packs=asset_pack_announcement(args.asset_packs), workspace=workspace)
+                                            asset_packs=asset_pack_announcement(args.asset_packs), workspace=workspace,
+                                            asset_pack_models=staged_asset_pack_models(prepared))
     diagnostic_profile = bool(args.headless or args.test_source or args.seconds is not None)
     with (nullcontext(retail_join) if retail_join is not None else
           ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
