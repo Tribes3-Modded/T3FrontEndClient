@@ -1099,6 +1099,32 @@
       "in_game": "Not gameplay: CLI tooling only. Verified by byte-level LF guard test on Windows."
     },
     {
+      "id": "vehicle-pad-and-binding",
+      "issues": [
+        258
+      ],
+      "summary": "Return displaced ground vehicles to the checked station transform and resolve attached Shrike visuals before driving.",
+      "code": [
+        "runtime-fixes/vehicle_spawn.lua",
+        "runtime-fixes/vehicle_fleet.lua",
+        "runtime-fixes/vehicle_model.lua",
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "Clear the actual vehicle hull before publication. Require the pack marker, owner and unique pawn pairing.",
+        "The Shrike points along mesh +Y and the flight camera uses Unreal pitch."
+      ],
+      "guards": [
+        "test_shrike_binding.AttachedShrike.test_pending_owner_and_duplicate_guard",
+        "test_vehicle_client.VehicleClientTests.test_shrike_mouse_turn_dive_and_pullout",
+        "test_shrike_flight.ShrikeFlight.test_dive_recovery_and_coast"
+      ],
+      "in_game": "Offline Katabatic flight exercised with scripted inputs. Private BlueShift boarding, driver binding and observed pose pending."
+    },
+    {
       "id": "asset-pack-scenery-animation",
       "issues": [638],
       "summary": "The client's copy of the shared contract carries the station and pad scenery rows' animation (rest pose, sequences, triggers, spins, the station's own touch cylinder), or leaves it out when anything is missing, so the static model stays (T3BackEndServer#889).",

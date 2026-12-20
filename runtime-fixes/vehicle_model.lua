@@ -1,6 +1,8 @@
 -- TA-VEH model (#879 backend, #258 Starter). Only for opted-in paired matches.
 -- UE 5.3 FRepAttachment carries its name and relative transform. A capsule
 -- uses its own transform for a named attachment. Only the viewer loads art.
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env)
  local valid,scope=env.valid,env.scope
  local spec=env.choice.spec
@@ -51,7 +53,18 @@ return function(env)
    and attachment(a.RootComponent)~=nil and (not team or attachment(a.RootComponent)==team)
  end
  local function aligned(r)
-  local limit=spec.role=='scout_flier' and .99 or 32
+  if spec.role=='scout_flier' then
+   -- Validate the actual +Y forward axis. Pitch and bank together change
+   -- all three Euler components, including yaw. Allow network quantization.
+   local a,y,t=math.rad(r.Pitch),math.rad(r.Yaw),math.rad(r.Roll)
+   local sa,ca,sy,cy=math.sin(a),math.cos(a),math.sin(y),math.cos(y)
+   local st,ct=math.sin(t),math.cos(t)
+   local forward=st*sa*cy-ct*sy
+   local side=st*sa*sy+ct*cy
+   return forward>=math.cos(math.rad(72.1)) and math.abs(side)<.018
+      and -ca*sy>=math.cos(math.rad(52.1)) and ct*ca>0
+  end
+  local limit=32
   return math.abs(r.Pitch)<=limit and math.abs(r.Roll)<=limit and math.abs((r.Yaw+270)%360-180)<1
  end
  local function oriented(c)
@@ -75,7 +88,7 @@ return function(env)
  end
  local function tilt(pawn,r)
   scope()
-  assert(env.host and (spec.role=='assault_tank' or spec.role=='grav_cycle')
+  assert(env.host and (spec.role=='assault_tank' or spec.role=='grav_cycle' or spec.role=='scout_flier')
          and craft(pawn) and pawn:HasAuthority() and linked(actor,pawn) and actor:HasAuthority()
          and aligned(r),'invalid_vehicle_tilt')
   actor.RootComponent:K2_SetRelativeRotation(r,false,{},true)

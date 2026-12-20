@@ -9,6 +9,8 @@ local function transform(p,q)
  return {Translation=p,Rotation=q,Scale3D={X=1,Y=1,Z=1}}
 end
 
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env)
  local valid,world,owned=env.valid,env.world,{}
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
@@ -167,15 +169,42 @@ return function(env)
   owned[key]={pawn=pawn,name=pawn:GetFullName()}
   local ok,why=pcall(function()
    local at=pawn:K2_GetActorLocation()
-   assert((p.X-at.X)^2+(p.Y-at.Y)^2+(p.Z-at.Z)^2<=1,'vehicle pad blocked')
+   -- #890. SpawnActor may depenetrate a stock Character capsule before
+   -- the station can replace it with the vehicle's actual collision boxes.
+   local dx,dy,dz=at.X-p.X,at.Y-p.Y,at.Z-p.Z
+   local shift=dx*dx+dy*dy+dz*dz
+   assert(shift>=0 and shift<math.huge,'invalid spawn position')
+   if env.report and shift>1 then
+    -- Diagnostics must not change boarding on builds without the getters.
+    local ok,description=pcall(function()
+     local root=pawn.RootComponent
+     local name=root:GetClass():GetFullName()
+     if not same(root,pawn.CapsuleComponent) then return name end
+     return ('%s|radius_cm=%.2f|half_height_cm=%.2f'):format(
+       name,root:GetScaledCapsuleRadius(),root:GetScaledCapsuleHalfHeight())
+    end)
+    env.report(('VEHICLE_SPAWN_ROOT|%s|dx=%.2f|dy=%.2f|dz=%.2f|%s'):format(
+      role,dx,dy,dz,ok and description or 'bounds_unavailable'))
+   end
+   if shift>1 then
+    local delta=('dx=%.2f|dy=%.2f|dz=%.2f'):format(dx,dy,dz)
+    assert(env.paired and role~='scout_flier' and shift<=200^2,
+           'vehicle pad blocked: spawn displacement '..delta)
+   end
    local angle=pawn:K2_GetActorRotation()
    for _,axis in ipairs({'Pitch','Yaw','Roll'}) do
     assert(math.abs((angle[axis]-r[axis]+180)%360-180)<.1,'vehicle rotation shifted')
    end
    build(pawn,record,shapes,{})
    if env.paired then
-    -- The station supplies the final transform. Never search or add lift here.
-    assert(env.pad_clear(pawn,record.boxes)==true,'vehicle pad blocked')
+    -- Never choose another pad or add lift. Move only our new empty pawn
+    -- after the capsule is off, then test its actual hull before publishing.
+    if shift>1 then
+     assert(empty(pawn) and pawn:K2_SetActorLocation(p,false,{},true),'pad correction refused')
+     local final=pawn:K2_GetActorLocation()
+     assert((p.X-final.X)^2+(p.Y-final.Y)^2+(p.Z-final.Z)^2<=1,'pad correction missed')
+    end
+    assert(env.pad_clear(pawn,record.boxes)==true,'vehicle pad blocked: hull overlap')
     local model=assert(env.model_for(role),'vehicle presentation unavailable')
     assert(model.team()==nil,'vehicle attachment already assigned')
     model.prepare(world)

@@ -1,5 +1,7 @@
 -- Player actions go through the Starter's existing signed-in Direct session.
 -- The host derives the player, station, power and team from the current match.
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env)
  local valid,world,pc=env.valid,env.world,env.pc
  local view=env.station(world)
@@ -368,7 +370,7 @@ return function(env)
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     text=status..'\n'..(passenger and 'Home or Backspace to exit' or
        ('W/S thrust    A/D turn    Shift boost    %s    Home exit'):format(
-         row.role=='scout_flier' and 'Space/Ctrl climb/dive' or 'Auto hover'))
+         row.role=='scout_flier' and 'Mouse steer    Space/Ctrl climb/dive' or 'Auto hover'))
     if showFire then text=text..'    LMB fire' end
    end
   end

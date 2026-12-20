@@ -1,5 +1,7 @@
 -- TA-VEH driver (#879 backend, #258 Starter). Only for opted-in paired matches.
 -- The caller owns focus, station bindings, probes and any request to leave a seat.
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env,world,view,floor,sweep)
  local valid=env.valid
  local session,closed
@@ -29,13 +31,13 @@ return function(env,world,view,floor,sweep)
   env.signature('/Script/Engine.Controller:SetControlRotation',{{'NewRotation','StructProperty',0}})
   env.signature('/Script/Engine.Pawn:AddMovementInput',{{'WorldDirection','StructProperty',0},
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
-  local read,step=env.controlsFactory(pc)
+  local read,step,mouse,accelerate=env.controlsFactory(pc)
   local hover
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
   end
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
-          role=row.role,team=row.team,read=read,step=step,hover=hover,last=now,
+          role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,
           yaw=row.pawn:K2_GetActorRotation().Yaw}
  end
  local function matches(s,pc,row)
@@ -56,7 +58,13 @@ return function(env,world,view,floor,sweep)
   local s=session
   local dt=math.min(now-s.last,.1)
   s.last=now
-  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn)
+  local dx,dy=0,0
+  if not s.hover and s.mouse and dt>0 then
+   local ok,x,y=pcall(s.mouse)
+   if ok and finite(x) and finite(y) then dx,dy=x,y
+   elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
+  end
+  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy)
   local pawn=s.pawn
   if command.action then
    session=nil
@@ -74,9 +82,7 @@ return function(env,world,view,floor,sweep)
    -- The query hull belongs to this viewer. The replicated visual belongs to the server.
    s.body:K2_SetRelativeRotation(tilt,false,{},true)
   else
-   local d=command.direction
-   local speed=command.boost and 8200 or 5200
-   a={X=2*(d.X*speed-v.X),Y=2*(d.Y*speed-v.Y),Z=2*(d.Z*speed-v.Z)}
+   a=s.accelerate(command,v)
   end
   -- Saturate once so the predicted sweep matches the direction and magnitude submitted.
   local magnitude=math.sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z)
@@ -104,6 +110,7 @@ return function(env,world,view,floor,sweep)
    return
   end
   s.blocked=false
+  if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=0})
   if magnitude>0 then pawn:AddMovementInput(input,1,false) end
