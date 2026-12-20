@@ -35,7 +35,7 @@ return function(env)
  local serial={}
  local keys={{'F5','grav_cycle','Grav Cycle'},{'F6','assault_tank','Beowulf'},{'F7','scout_flier','Shrike'}}
  local titles={}
- for _,k in ipairs(keys) do k.key={KeyName=FName(k[1])};titles[k[2]]=k[3] end
+ for i,k in ipairs(keys) do k.index=i;k.key={KeyName=FName(k[1])};titles[k[2]]=k[3] end
  local board,home,back={KeyName=FName('F8')},{KeyName=FName('Home')},{KeyName=FName('BackSpace')}
  local armed,boardArmed,exitArmed,waiting,hint,due=false,nil,false,0,nil,0
  local taps=false
@@ -62,7 +62,7 @@ return function(env)
   blocked='Deployment failed    •    Check the pad and try again',
   entry='Boarding failed    •    Try again at the terminal'
  }
- local order
+ local order,showingPicker
  local function stationReply(controller,text)
   if not order or not same(controller,pc) or not same(order.pawn,pc.Pawn)
      or not admitted() or not same(order.state,pc.PlayerState) or order.team~=pc.PlayerState.r_TeamId
@@ -107,7 +107,9 @@ return function(env)
      env.report('VEHICLE_ACTION|board|'..car.id)
      waiting,hint=now+1,'Boarding '..titles[car.role]
     elseif selection and station and armed==station then
-     order={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=selection[2],at=now}
+     order={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=selection[2],
+           station=station,focus=selection.index,at=now}
+    due=0
      env.report('VEHICLE_ACTION|'..selection[2]..'|0')
      waiting,hint=now+4,'Requesting '..selection[3]..'    •    Stay at the terminal'
     end
@@ -115,10 +117,18 @@ return function(env)
    armed,boardArmed=false,nil
   end
   if not station and not car then return end
-  if now<waiting then return hint end
+  if now<waiting then
+   if order and station==order.station then return hint,{focus=order.focus,message=hint} end
+   -- Denials and passenger requests keep the concise HUD without an active bay.
+   return hint
+  end
   local prompt=station and 'Vehicle station\nF5  Grav Cycle     F6  Beowulf     F7  Shrike'
-  if car then return (prompt and prompt..'     ' or '')..'F8  Board '..titles[car.role] end
-  return prompt
+  -- FIX(vehicle-picker-fallback) #258
+  -- Depends on: retaining the text prompt and the passenger action when both are in range.
+  local boardHint=car and 'F8  Board '..titles[car.role]
+  if not station then return boardHint end
+  if boardHint then prompt=prompt..'     '..boardHint end
+  return prompt,{message='Press a vehicle key to deploy'..(boardHint and '    •    '..boardHint or '')}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
  local closed,lastTick,history,reading,expires=false,0,{},nil,0
@@ -347,10 +357,10 @@ return function(env)
    riderState,riderId=nil,nil
    sound('seat','exit')
   end
-  local text
+  local text,picker
   if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint=nil,0,nil end
   if ok and not row and env.infantry(pc.Pawn) and pc.Pawn.bInitialized==true then
-   text=onFoot(now,pc.Pawn)
+   text,picker=onFoot(now,pc.Pawn)
   else
    armed,boardArmed=false,nil
   end
@@ -374,7 +384,11 @@ return function(env)
     if showFire then text=text..'    LMB fire' end
    end
   end
-  if now>=due then hud(text);due=now+.10 end
+  if now>=due or (not picker and showingPicker) then
+   hud(text,picker,now)
+   showingPicker=picker~=nil
+   due=now+(picker and .05 or .10)
+  end
   if guide then
    guide(showFire and row or nil,not not passenger,ray,row and serial[row.id] or 0,now)
   end

@@ -12,6 +12,19 @@ return function(env)
  local function same(a,b)
   return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
  end
+ -- FIX(vehicle-picker-fallback) #258
+ -- Depends on: station actions remaining independent of optional artwork and widget construction.
+ local picker,pickerFailed
+ local function present(state,now)
+  if pickerFailed then return false end
+  if not state then
+   if picker and picker.visible then picker.hide();picker.visible=false end
+   return false
+  end
+  if not picker then picker=assert(loadfile(env.directory..'vehicle_picker.lua'))()(env) end
+  picker.visible=picker.show(overlay,panel,state.focus,now,state.message)
+  return picker.visible
+ end
  local dot,slot,nextAim
  local function hide()
   local old=dot
@@ -19,6 +32,7 @@ return function(env)
   if valid(old) and same(old:GetParent(),panel) then old:RemoveFromParent() end
  end
  local function detach()
+  pcall(present,nil)
   pcall(hide)
   local old,canvas=label,panel
   label,panel,overlay,lastText=nil,nil,nil,nil
@@ -73,7 +87,7 @@ return function(env)
   slot:SetZOrder(10)
   return true
  end
- local function draw(text)
+ local function draw(text,state,now)
   env.scope()
   if not text then detach();return true end
   if not (valid(pc) and pc:IsLocalPlayerController() and same(pc:GetWorld(),world)) then return false end
@@ -81,13 +95,21 @@ return function(env)
    detach()
    if not attach() then return false end
   end
+  local ok,shown=pcall(present,state,now)
+  if not ok then
+   if picker then pcall(picker.close) end
+   picker,pickerFailed=nil,true
+   mark('picker_unavailable')
+  elseif shown then
+   text=''
+  end
   if text~=lastText then label:SetText(FText(text));lastText=text end
   return true
  end
- local function update(text)
+ local function update(text,state,now)
   if released then return false end
   if retry>0 then retry=retry-1;return false end
-  local ok,shown=pcall(draw,text)
+  local ok,shown=pcall(draw,text,state,now)
   if ok and shown then return true end
   -- HUD teardown and respawn are normal. Avoid scanning all widgets every tick.
   pcall(detach)
@@ -145,6 +167,7 @@ return function(env)
   if released then return end
   released=true
   pcall(detach)
+  if picker then pcall(picker.close);picker=nil end
  end
  return update,release,guide
 end

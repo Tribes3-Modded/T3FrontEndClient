@@ -968,6 +968,60 @@ class VehicleClientTests(unittest.TestCase):
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0', 'VEHICLE_ACTION|assault_tank|0',
                                           'VEHICLE_ACTION|scout_flier|0'])
 
+    def test_picker_focus_matches_authorised_order_and_closes_on_control_loss(self):
+        run = self.start("""
+            modules.picker=function(ctx)
+             assert(ctx==env)
+             return {
+              show=function(widget,canvas,index,at,note)
+               assert(widget:GetOwningPlayer()==pc and canvas==label.parent and type(at)=='number')
+               focus,message,displayed=index,note,true
+               return true
+              end,
+              hide=function() displayed=false end,
+              close=function() disposed=true end,
+             }
+            end
+        """)
+        run("""
+            assert(displayed and not focus and label.text=='')
+            local car=crewVehicle(65,'grav_cycle')
+            tick();assert(message:find('F8  Board Grav Cycle'))
+            tick({F5=true,F7=true});assert(not focus and #actions==0)
+            tick();tick({F7=true})
+            assert(focus==3 and message:find('Requesting Shrike') and label.text=='')
+            service.stationReply(pc,'scout_flier|deploy')
+            tick();assert(focus==3 and message:find('Deploying Shrike'))
+            service.stationReply(pc,'scout_flier|power')
+            tick();assert(not displayed and label.text:find('Restore base power'))
+            tick(nil,3);assert(displayed and not focus)
+            pc.bShowMouseCursor=true;tick();assert(not displayed and not label.parent)
+            pc.bShowMouseCursor=false;tick({F6=true});assert(not focus and #actions==1)
+            tick();tick({F6=true});assert(focus==2)
+            p.pos.X=4200;tick();assert(not displayed)
+            p.pos.X=-1210;tick(nil,5);assert(displayed and not focus)
+            tick({F5=true});assert(focus==1)
+            possess(vehicle(73,'grav_cycle'));tick();assert(not displayed and label.text:find('Driver'))
+            service.stop();assert(disposed)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|scout_flier|0', 'VEHICLE_ACTION|assault_tank|0',
+                                          'VEHICLE_ACTION|grav_cycle|0'])
+
+    def test_picker_setup_failure_leaves_station_input_and_text_working(self):
+        run = self.start("""
+            attempts=0
+            modules.picker=function()
+             return {show=function() attempts=attempts+1;error('import failed') end,
+                     close=function() disposed=true end}
+            end
+        """)
+        run("""
+            assert(label.text:find('F7  Shrike') and disposed)
+            tick();tick({F5=true});assert(label.text:find('Requesting Grav Cycle'))
+            tick(nil,5);assert(label.text:find('F5  Grav Cycle') and attempts==1)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0'])
+
     def test_team_world_and_vertical_distance_before_arming(self):
         run = self.start('p.pos={X=0,Y=0,Z=0}')
         run("""

@@ -1162,6 +1162,22 @@
       "in_game": "pending: needs the cooked AnimSequences (Tribes3MapTool#419) and a native check"
     },
     {
+      "id": "vehicle-picker-fallback",
+      "issues": [258],
+      "summary": "A missing station texture or an unsupported widget must not disable the keyboard prompt or block vehicle input. F8 remains visible next to the station choices.",
+      "code": ["runtime-fixes/vehicle_client.lua", "runtime-fixes/vehicle_hud.lua"],
+      "depends_on": [
+        "The HUD accepting a fallback prompt separately from the optional picker state.",
+        "Only the local player's HUD creating and removing its own picker."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_picker_setup_failure_leaves_station_input_and_text_working",
+        "test_vehicle_client.VehicleClientTests.test_picker_focus_matches_authorised_order_and_closes_on_control_loss",
+        "test_vehicle_picker.VehiclePickerTests.test_reparented_tree_is_left_with_its_new_owner"
+      ],
+      "in_game": "Pending a matched private station purchase and a passenger boarding check."
+    },
+    {
       "id": "vehicle-stations-off-keep-pads",
       "issues": [
         644
