@@ -24,6 +24,7 @@ return function(env)
  end
  local sound=cosmetic(true,'audio')
  local lights=cosmetic(env.pads,'lights')
+ local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
  local ray=assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env)
@@ -196,9 +197,17 @@ return function(env)
   local id,sign,serial=text:match('^([%w_:-]+)|([+-])([1-9]%d*)$')
   if id and #id<=64 and #serial<=8 then
    lights('begin',id,lastTick,tonumber(serial),sign=='-')
+   anim('pad',id,tonumber(serial),sign=='-',lastTick)
   elseif #text<=64 and text:match('^[%w_:-]+$') then
    lights('begin',text,lastTick) -- hosts predating order cancellation
+   anim('pad',text,nil,false,lastTick)
   end
+ end
+ -- The host's <pad>|<charge> when that order's driver boards (T3BackEndServer#889): TA folds the pad.
+ local function board(controller,text)
+  if not localViewer(controller) or type(text)~='string' or #text>74 then return end
+  local id,serial=text:match('^([%w_:-]+)|([1-9]%d*)$')
+  if id and #id<=64 and #serial<=8 then anim('board',id,tonumber(serial),lastTick) end
  end
  local function wreck(controller,text)
   if localViewer(controller) and type(text)=='string' and #text<=8 and text:match('^[1-9]%d*$') then
@@ -373,6 +382,7 @@ return function(env)
   sound('tick',now,driving and boost and row)
   fx('tick',now)
   lights('tick',now)
+  anim('tick',now)
   debris('tick',now)
   nozzles('tick',now)
   return driving
@@ -384,6 +394,6 @@ return function(env)
   local row=view.driverRow(pc) or view.passengerRow(pc)
   if row then return row.pawn end
  end
- return {tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,stationReply=stationReply,shot=shot,
-         close=function() closed=true;order=nil;pending={};sound('close');lights('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
+ return {tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,board=board,stationReply=stationReply,shot=shot,
+         close=function() closed=true;order=nil;pending={};sound('close');lights('close');anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
 end

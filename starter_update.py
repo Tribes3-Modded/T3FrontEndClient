@@ -25,7 +25,7 @@ INDEX = 'starter-update.json'
 VEHICLE_FILES = (
     'vehicle_assets.py', 'vehicle_actions.py', 'vehicle_bind.py',
     *(f'runtime-fixes/vehicle_{name}.lua' for name in (
-        'audio', 'client', 'controls', 'debris', 'driver', 'fleet', 'ground', 'hover', 'hud', 'lights', 'model', 'mounts', 'nozzles',
+        'audio', 'client', 'controls', 'debris', 'driver', 'fleet', 'ground', 'hover', 'hud', 'lights', 'anim', 'model', 'mounts', 'nozzles',
         'runtime', 'scenery', 'shot', 'spawn', 'station', 'view')),
 )
 ASSET_PACK_FILES = ('asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua')

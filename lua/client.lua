@@ -91,7 +91,7 @@ local asset_pack_runtime=function(env)
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced=nil,false,{},{},nil,false
  local vehicles,owner,vehicleState
- local vehiclePads,padMeshes={},{}
+ local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
@@ -197,7 +197,8 @@ local asset_pack_runtime=function(env)
     -- FIX(asset-pack-skeletal-ref-pose) #633
     -- Depends on: SkinnedMeshComponent:SetSkinnedAssetAndUpdate(mesh,true) reinitialising the pose, and the pose
     -- check below (GetNumBones, GetBoneName, GetRefPoseTransform, GetSocketTransform in parent bone space). No
-    -- animation or leader pose ever evaluates this component's pose; bound without a pose reset its parts drew
+    -- animation evaluates this component's pose before that check passes (vehicle_anim.lua starts only on a
+    -- checked, shown station or pad, #638, and falls back to this pose); bound without a pose reset its parts drew
     -- scattered (Blueshift, Dec 20). Retail TRIBES 3 has no SetForceRefPose (a plain C++ call, absent from
     -- TribesRivals.exe; calling it removed every model, Dec 20). The exe does carry the reflected bForceRefpose
     -- flag, set here only as a hint: a failed write never removes a model. The check alone decides.
@@ -281,6 +282,7 @@ local asset_pack_runtime=function(env)
      end
      item.component:SetVisibility(true,false)
      if item.role=='vehicle_pad' then padMeshes[item.id]=item.component end
+     if item.scenery then sceneryMeshes[item.id]=item.component end
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
      if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
@@ -315,7 +317,7 @@ local asset_pack_runtime=function(env)
    local key=valid(current) and tostring(current:GetAddress()) or nil
    if key~=world then
     reset()
-    world,built,used,actorsPlaced,vehiclePads,padMeshes,posing=key,{},{},false,{},{},{}
+    world,built,used,actorsPlaced,vehiclePads,padMeshes,sceneryMeshes,posing=key,{},{},false,{},{},{},{}
    end
    check_pose()
    -- This client's own plain actors for the station and pad (never replicated), once per world.
@@ -335,6 +337,7 @@ local asset_pack_runtime=function(env)
       if mesh then
        await_pose(mesh,actor,{},packActor.id,packActor.role,
                   row.asset_pack_gameplay.roles[packActor.role],row.asset_pack_gameplay)
+       posing[#posing].scenery=true
       end
       if packActor.role=='vehicle_pad' then vehiclePads[packActor.id]=actor end
      end
@@ -355,7 +358,7 @@ local asset_pack_runtime=function(env)
      vehicles=start({world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
       report=report,directory=directory(),shapes=module(),rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
       load=env.load_asset,resolveSound=row.resolve_vehicle_sound or row.resolve_sound,
-      pads=vehiclePads,padMeshes=padMeshes,player=SPECTATOR_ROLE=='player',
+      pads=vehiclePads,padMeshes=padMeshes,sceneryMeshes=sceneryMeshes,player=SPECTATOR_ROLE=='player',
       infantry=function(p)
        local cls=StaticFindObject('/Script/Valhalla.ValCharacter')
        return valid(cls) and p:IsA(cls)
@@ -403,6 +406,9 @@ local asset_pack_runtime=function(env)
  local function vehicleShot(pc,text)
   if vehicles and vehicles.shot then vehicles.shot(pc,text) end
  end
+ local function vehicleBoard(pc,text)
+  if vehicles and vehicles.board then vehicles.board(pc,text) end
+ end
  local function vehicleWreck(pc,text)
   if vehicles and vehicles.wreck then vehicles.wreck(pc,text) end
  end
@@ -419,7 +425,7 @@ local asset_pack_runtime=function(env)
   if vehicles and vehicles.stationReply then vehicles.stationReply(pc,text) end
  end
  return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
-         vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleShape=vehicleShape,stationReply=stationReply}
+         vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply}
 end
 local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
  load_asset=load_community_asset,load_class=function(path)
@@ -4199,7 +4205,7 @@ return function(env)
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
-                   or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1'
+                   or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth
@@ -4208,6 +4214,7 @@ return function(env)
        if tag=='t3vehiclespawnv1' then receive=env.vehicleSpawn end
        if tag=='t3vehiclewreckv1' then receive=env.vehicleWreck end
        if tag=='t3vehiclepadv1' then receive=env.vehiclePad end
+       if tag=='t3vehicleboardv1' then receive=env.vehicleBoard end
        if tag=='t3vehicleshotv1' then receive=env.vehicleShot end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
@@ -4297,7 +4304,7 @@ end
 -- END SHARED mission_boundary_warning.lua
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
- vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,
+ vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
  stationReply=assetPacks.stationReply})
 local function community_radar_group(descriptor)
  local package=descriptor and descriptor.package

@@ -680,6 +680,38 @@ class VehicleStationRowsTest(unittest.TestCase):
         self.assertIn('generator', apc.runtime_rows([('TA-BASE', VERSION, SHA, document)], UNITS)['retail'])
 
 
+class SceneryAnimationTest(unittest.TestCase):
+    """#638 (T3BackEndServer#889): the scenery row carries what vehicle_anim.lua plays, or nothing."""
+
+    def entry(self):
+        folder = '/Game/Community/AssetPacks/TA/BASE/VehicleStation'
+        pose = [[0.0, 0.0, 0.0], [0.0, 0.0, 40.0]]
+        return {'gameplay': {'collision': [
+                    {'kind': 'cylinder', 'centre': [0, 0, 10], 'radius': 60, 'half_height': 5, 'rotation': [0, 0, 0]}]},
+                'model': {'animation': {
+                    'bones': ['Root', 'Arm'],
+                    'sequences': [{'name': name, 'asset': f'{folder}/A_STN_Vehicle_{name}', 'length': 0.7,
+                                   'poses': {'first': pose}} for name in ('IdleClosed', 'Deploy', 'Collapse')],
+                    'states': {'rest': 'IdleClosed'},
+                    'triggers': [{'event': 'use_enter', 'play': 'Deploy'}, {'event': 'use_leave', 'play': 'Collapse'}]}}}
+
+    def test_the_station_row_carries_its_rest_pose_triggers_and_touch_cylinder(self):
+        # FIX(asset-pack-scenery-animation) guard (#638).
+        spec = apc._scenery_animation(self.entry())
+        self.assertEqual((spec['rest'], spec['rest_pose'][1]), ('IdleClosed', [0.0, 0.0, 40.0]))
+        self.assertEqual(spec['use'], {'centre': [0, 0, 10], 'radius': 60, 'half_height': 5})
+        self.assertEqual([row['event'] for row in spec['triggers']], ['use_enter', 'use_leave'])
+        self.assertEqual(spec['spins'], [])
+
+    def test_a_broken_animation_is_left_out(self):
+        entry = self.entry()
+        entry['model']['animation']['states']['rest'] = 'Missing'
+        self.assertIsNone(apc._scenery_animation(entry))
+        entry = self.entry()
+        entry['gameplay']['collision'] = []
+        self.assertIsNone(apc._scenery_animation(entry))
+
+
 class CylinderContractTest(unittest.TestCase):
     """T3FrontEndClient#616 and #620 (T3BackEndServer#859, #866): the client's contract copy carries cylinders."""
 

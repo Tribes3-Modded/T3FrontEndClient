@@ -1056,8 +1056,8 @@
         "test_vehicle_client.VehicleClientTests.test_passenger_health_checks_identity_at_receipt_and_forgets_display_on_exit",
         "test_vehicle_client.VehicleClientTests.test_f8_skips_unavailable_seats_and_never_boards_a_changed_target",
         "test_vehicle_client.VehicleClientTests.test_pad_cancellation_is_scoped_to_one_order_and_linked_pad",
-        "test_vehicle_client.VehicleClientTests.test_pad_ring_rotates_only_after_hidden_pose_and_stops_on_cancel_timeout_or_close",
-        "test_vehicle_client.VehicleClientTests.test_pad_rotation_failure_keeps_pad_and_lights",
+        "test_vehicle_client.VehicleClientTests.test_the_pad_spin_belongs_to_the_animation_player_not_the_lamps",
+        "test_vehicle_anim.VehicleAnimationTests.test_close_returns_the_pad_to_its_own_mesh",
         "test_vehicle_client.VehicleClientTests.test_f8_matches_rotated_host_hull_and_vertical_limits",
         "test_vehicle_client.VehicleClientTests.test_f8_uses_nearest_valid_surface_without_enabling_remote_or_invalid_boxes",
         "test_vehicle_client.VehicleClientTests.test_destroyed_driver_cannot_predict_thrust_or_turn_while_exit_retries",
@@ -1123,6 +1123,43 @@
         "test_shrike_flight.ShrikeFlight.test_dive_recovery_and_coast"
       ],
       "in_game": "Offline Katabatic flight exercised with scripted inputs. Private BlueShift boarding, driver binding and observed pose pending."
+    },
+    {
+      "id": "asset-pack-scenery-animation",
+      "issues": [638],
+      "summary": "The client's copy of the shared contract carries the station and pad scenery rows' animation (rest pose, sequences, triggers, spins, the station's own touch cylinder), or leaves it out when anything is missing, so the static model stays (T3BackEndServer#889).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "vehicle_anim.lua reading spec.animation."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_the_station_row_carries_its_rest_pose_triggers_and_touch_cylinder",
+        "test_asset_packs.SceneryAnimationTest.test_a_broken_animation_is_left_out"
+      ],
+      "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
+    },
+    {
+      "id": "vehicle-scenery-animation",
+      "issues": [638],
+      "summary": "TA's station and pad play their own sequences for every viewer: the rest sequence starts only after the #633 reference pose check, and its pose must match the pack's before any trigger plays. A teammate in the station's own touch cylinder deploys it and leaving collapses it; an order deploys and spins the pad and collapses the station; boarding (T3VehicleBoardV1) folds the pad and spins it down. The spin is the player's alone, on a poseable copy; vehicle_lights only lights the pad. Any failure leaves the static checked model.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "client.lua passing sceneryMeshes only after the #633 reference pose check (asset-pack-skeletal-ref-pose).",
+        "The scenery row's animation (asset-pack-scenery-animation); the host's T3VehiclePadV1 and T3VehicleBoardV1."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_rest_plays_after_the_pose_matches_the_pack",
+        "test_vehicle_anim.VehicleAnimationTests.test_station_deploys_for_a_teammate_in_its_own_cylinder_and_collapses_when_they_leave",
+        "test_vehicle_anim.VehicleAnimationTests.test_pad_order_deploys_and_spins_and_boarding_folds_and_spins_down",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_wrong_pose_or_missing_sequence_leaves_the_static_checked_model",
+        "test_vehicle_client.VehicleClientTests.test_the_pad_spin_belongs_to_the_animation_player_not_the_lamps"
+      ],
+      "in_game": "pending: needs the cooked AnimSequences (Tribes3MapTool#419) and a native check"
     }
   ]
 }
