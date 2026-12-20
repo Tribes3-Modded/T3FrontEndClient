@@ -425,10 +425,15 @@ local asset_pack_runtime=function(env)
                                                   entry.anchor_position_cm)
       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},generator,made)
-      assert(components,'collision_failed='..tostring(entry.id)..'|'..tostring(problem))
       used[slot],built[address]=true,true
-      report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
-      show_model(row,generator,entry.id,'generator',entry.source_transform,true)
+      if components then
+       report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
+       show_model(row,generator,entry.id,'generator',entry.source_transform,true)
+      else
+       -- FIX(asset-pack-object-fallback) T3BackEndServer#903: one object stays retail (look and collision) and is
+       -- logged, as on the host; the other pack objects are still built. Depends on: apply leaving it fully retail.
+       report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=generator|reason='..tostring(problem))
+      end
      end
     end
    end
@@ -462,10 +467,15 @@ local asset_pack_runtime=function(env)
                                                    entry.anchor_position_cm)
        assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
        local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},turret,made)
-       assert(components,'collision_failed='..tostring(entry.id)..'|'..tostring(problem))
        used[slot],built[address]=true,true
-       report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
-       show_model(row,turret,entry.id,'base_turret',entry.source_transform,true)
+       if components then
+        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
+        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true)
+       else
+        -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
+        -- Depends on: apply leaving the turret fully retail.
+        report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=turret|reason='..tostring(problem))
+       end
       end
      end
     end

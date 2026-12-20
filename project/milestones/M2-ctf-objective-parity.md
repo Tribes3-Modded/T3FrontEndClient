@@ -81,3 +81,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-20: #648/#872: client builds a shots-only pack role (TA's vehicle pad) as a weapon hit box only; local branch pad-shots-only-client, follow-up PR after #653. Not checked in game.
 - 2026-12-20: T3BackEndServer#872: station cook re-pinned to TA-BASE 2026.12.20.001 as published (manifest 1a0cf192, gated to .008); render repair and bounds key follow it. Not checked in game.
 - 2026-12-20: T3BackEndServer#872: asset_pack_contract.py copies the backend's FIX(ta-base-station-repin) comment at TA_STATION_PACK (#657, with T3BackEndServer#898); comment only, pin unchanged. Not checked in game.
+- 2026-12-20: T3BackEndServer#903: shared asset_pack_shapes.lua takes the turret's not-yet-on hit box; client.lua keeps one failed generator or turret retail and logs it instead of stopping. Not checked in game.

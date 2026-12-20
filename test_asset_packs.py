@@ -554,6 +554,21 @@ return log,generators
                 at = made.transform.Translation
                 self.assertEqual((at.X, at.Y, at.Z), (want.X, want.Y, want.Z))
 
+    def test_one_object_without_a_hit_box_stays_retail_and_the_rest_still_builds(self):
+        # Guard for asset-pack-object-fallback (T3BackEndServer#903): no RUNTIME_ERROR, the generator keeps its
+        # retail collision and look, and the client logs the fallback as the host does.
+        broken = ('{(function() local g=generator(1,1000,2000,250); g.hitbox.enabled=0; g.hitbox.base_object=0;'
+                  ' return g end)()}')
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, generators=broken)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_COLLISION_FALLBACK|id=g1|kind=generator|reason=retail_weapon_receiver', lines)
+        self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_PLACEMENT|id=g1')])
+        generator = generators[1]
+        self.assertEqual((len(generator.added), generator.retail.enabled), (0, 3))
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertNotIn("'collision_failed='", source)
+
     def test_anchor_drift_stops_the_game_before_join(self):
         log, generators = self.run_lua(self.rows(), self.LAYOUT.replace('{1000.5,2000,300}', '{1100,2000,300}'))
         lines = list(log.values())
