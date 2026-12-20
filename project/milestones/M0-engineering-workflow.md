@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-19
+- Updated: 2026-12-20
 - Target: not set
 - Repos: client, backend
 
@@ -48,3 +48,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-19: Refs #611 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Check multiline map predicates, normalized IDs and prefix or suffix tuples. Permit catalog values and comments. Verified 19 focused tests in each checkout. Source checks only, no gameplay change.
 - 2026-12-19: Dec 19: CI check tools/check_registry_coverage.py fails PRs into test that change code without a regression_guards/fixes.json entry or a 'Guards: none needed - <reason>' line (#622, dev/aoakeley; backend T3BackEndServer#869). Unit tests pass locally; CI result on the PR.
 - 2026-12-19: Dec 19: #625 (dev/aoakeley): the registry coverage check reads the PR description, labels and head repo from the pulls API with pull-requests: read, never the workflow body. 14 unit tests pass locally; CI on the PR.
+- 2026-12-20: Refs Tribes3-Modded/T3BackEndServer#873 (dev/prof1xavier). Updated tools/project_milestones.py rewrite() to pass newline='\n' so milestone edits write LF on every platform including Windows. Added cross-platform byte-level LF guard in test_project_milestones.py and registered milestone-tool-lf in regression_guards/fixes.json. Unit tests and source checks pass on Windows.

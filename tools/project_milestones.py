@@ -189,7 +189,9 @@ def set_status(text, status, today=None):
 
 
 def rewrite(m, change):
-    m.path.write_text(change(m.path.read_text(encoding='utf-8')), encoding='utf-8')
+    # FIX(milestone-tool-lf) Tribes3-Modded/T3BackEndServer#873
+    # Depends on: Path.write_text(..., newline='\n') writing LF bytes on every platform, including Windows.
+    m.path.write_text(change(m.path.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
     print(f'Updated {m.path.relative_to(ROOT)}')
 
 
