@@ -23,6 +23,10 @@ jobs:
       - run: python -m unittest discover -s . -p "test_*.py" -v
   commit-messages:
     # Every commit added by a push or pull request must explain what changed and why.
+    # The registry coverage check reads the pull request (description, labels, head) from the API.
+    permissions:
+      contents: read
+      pull-requests: read
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,6 +1,7 @@
 """Guards for tools/check_registry_coverage.py (registry-coverage-ci, T3BackEndServer#869)."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -93,6 +94,10 @@ class CoverageRuleTest(unittest.TestCase):
         self.assertIn("if: github.event_name == 'pull_request' && github.base_ref == 'test'", step)
         self.assertIn('REGISTRY_READ_TOKEN: ${{ github.token }}', step)
         self.assertIn('--pr "', step)
+        # A private repository's pulls API needs read access to pull requests (HTTP 403 without it).
+        before = text.split('- name: Check code changes carry regression guards', 1)[0]
+        job = before[[m.start() for m in re.finditer(r'\n  [a-z-]+:\n', before)][-1]:]
+        self.assertIn('    permissions:\n      contents: read\n      pull-requests: read\n', job)
 
 
 class GitDiffTest(unittest.TestCase):
