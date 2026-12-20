@@ -56,19 +56,17 @@ jobs:
             python tools/check_commit_message.py --range "$BEFORE..$AFTER"
           fi
       # Every pull request into test that changes code registers its fix in regression_guards/fixes.json, or says
-      # "Guards: none needed - <reason>" (T3BackEndServer#869, AGENTS.md "Protect confirmed fixes"). Needs full
-      # history; the description goes through the environment, never inline. Only a same-repository head counts as a
-      # promotion.
+      # "Guards: none needed - <reason>" (#622, T3BackEndServer#869, AGENTS.md "Protect confirmed fixes"). Needs full history. The
+      # script reads the description, labels and head branch from the API, so the description never enters this file.
       - name: Check code changes carry regression guards
         if: github.event_name == 'pull_request' && github.base_ref == 'test'
         shell: bash
         env:
+          REGISTRY_READ_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref || '' }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: python tools/check_registry_coverage.py --base "$PR_BASE" --head "$PR_HEAD"
+        run: python tools/check_registry_coverage.py --base "$PR_BASE" --head "$PR_HEAD" --pr "$PR_NUMBER"
       - name: Check the project milestones were kept current
         # A branch whose commits name a milestone must update that milestone's file.
         shell: bash

@@ -76,6 +76,24 @@ class CoverageRuleTest(unittest.TestCase):
         self.assertFalse(coverage.evaluate(['server.py'], OLD, OLD, head_ref='dev/someone').ok)
         self.assertTrue(coverage.evaluate(['server.py'], OLD, OLD, labels=['bug', 'no-guards-needed']).ok)
 
+    def test_pull_request_details_come_from_the_api_and_a_fork_head_is_no_promotion(self):
+        pr = {'body': 'Guards: none needed - data only', 'labels': [{'name': 'no-guards-needed'}],
+              'head': {'ref': 'test', 'repo': {'full_name': 'Tribes3-Modded/Repo'}}}
+        self.assertEqual(coverage.pull_request_details(pr, 'tribes3-modded/repo'),
+                         ('Guards: none needed - data only', 'test', ['no-guards-needed']))
+        fork = dict(pr, body=None, labels=[], head={'ref': 'test', 'repo': {'full_name': 'someone/Repo'}})
+        self.assertEqual(coverage.pull_request_details(fork, 'Tribes3-Modded/Repo'), ('', '', []))
+        deleted = dict(pr, head={'ref': 'production', 'repo': None})
+        self.assertEqual(coverage.pull_request_details(deleted, 'Tribes3-Modded/Repo')[1], '')
+
+    def test_the_workflow_reads_the_description_through_the_api_not_the_event(self):
+        text = (Path(__file__).resolve().parent / '.github/workflows/checks.yml').read_text(encoding='utf-8')
+        self.assertNotIn('github.event.pull_request.body', text)
+        step = text.split('- name: Check code changes carry regression guards', 1)[1].split('\n      - ', 1)[0]
+        self.assertIn("if: github.event_name == 'pull_request' && github.base_ref == 'test'", step)
+        self.assertIn('REGISTRY_READ_TOKEN: ${{ github.token }}', step)
+        self.assertIn('--pr "', step)
+
 
 class GitDiffTest(unittest.TestCase):
     """End to end against a scratch repository, the way CI calls it."""
