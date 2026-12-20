@@ -1482,6 +1482,51 @@
         "test_vehicle_anim.VehicleAnimationTests.test_pad_order_deploys_and_spins_and_boarding_folds_and_spins_down"
       ],
       "in_game": "pending: on a test host, stations rest closed, deploy on entry and pads deploy and spin on an order (no ASSET_PACK_ANIM_STATIC)."
+    },
+    {
+      "id": "menu-vehicle-toggle-same-bytes",
+      "issues": [
+        663
+      ],
+      "summary": "An installed TA-VEH is staged into a match with or without vehicles, so its tank always takes the corrected render copy. A vehicles-off match then leaves the same SK_VEH_Beowulf.uexp bytes in the menu's game that a vehicles-on match needs. Before, vehicles-off staged the published bytes, and the vehicles-on join on the same map stopped with 'a different revision of an open map asset' (Blueshift, Dec 20). A render copy that cannot be made leaves TA-VEH out of a vehicles-off match.",
+      "code": [
+        "vehicle_assets.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "client_preparation.stage staging every installed asset pack named in asset_pack_models, whatever the lobby's vehicle setting.",
+        "client_entry calling vehicle_assets.compatible_models whenever TA-BASE or TA-VEH is installed."
+      ],
+      "guards": [
+        "test_vehicle_assets.VehicleAssetsTests.test_vehicles_off_and_on_stage_the_same_installed_tank_bytes"
+      ],
+      "in_game": "pending: Blueshift on GS01, vehicles off then on in one Starter session."
+    },
+    {
+      "id": "menu-stale-community-files",
+      "issues": [
+        663
+      ],
+      "summary": "Once the menu's last match has returned home (RetailSession.join holds the lock, no travel is running and the game was not stopped), a community file with other bytes is replaced in the menu's game instead of refused, in client_preparation.stage (additive, replace_stale) and in RetailSession.mount_match. A file the game still holds open raises OpenAssetLocked: the menu closes its game, stages the kept game again and starts it again, and the player joins from home without restarting the Starter. While a match is running, and for a join from another process, the old refusal stays.",
+      "code": [
+        "client_preparation.py",
+        "phoenix_retail_start.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "phoenix_retail_menu.lua writing RETURNED only once the game is standalone on its home world again (the last match's map unloaded).",
+        "run_owned_job ending the game with status cancelled_by_owner_request when the run's cancel file is written."
+      ],
+      "guards": [
+        "test_client_preparation.OneKeptGame.test_a_vehicles_off_then_vehicles_on_match_on_one_map_joins_in_one_session",
+        "test_client_preparation.OneKeptGame.test_a_stale_file_is_still_refused_unless_the_menu_says_its_last_match_is_over",
+        "test_client_preparation.OneKeptGame.test_a_stale_file_the_game_still_holds_open_asks_for_a_game_restart",
+        "test_menu_stale_files.MenuStaleFiles.test_a_running_match_still_refuses_a_changed_file",
+        "test_menu_stale_files.MenuStaleFiles.test_a_vehicles_off_then_vehicles_on_match_replaces_the_tank_after_the_first_match",
+        "test_menu_stale_files.MenuStaleFiles.test_a_file_the_game_holds_open_restarts_the_game_and_the_player_joins_again",
+        "test_unreal_starter.MenuGameFolder.test_a_game_closed_to_free_a_stale_match_file_starts_again_without_restarting_the_starter"
+      ],
+      "in_game": "pending: a changed match after a finished one on GS01; the locked-file relaunch is not yet seen in game."
     }
   ]
 }

@@ -227,6 +227,27 @@ class VehicleAssetsTests(unittest.TestCase):
             self.fail('borrowed uncorrected art from an old game')
         self.assertEqual(dest.read_bytes(), b'tank')
 
+    def test_vehicles_off_and_on_stage_the_same_installed_tank_bytes(self):
+        # #663: a vehicles-off match left the published tank in the menu's game; vehicles-on then needed the render
+        # copy, and the join stopped with "a different revision of an open map asset" (Blueshift, Dec 20).
+        fix = self.bind_fixture()
+        asset_packs.install_model(self.root, 'TA-VEH', vehicles.VERSION,
+                                  store=('https://store.example', 'test'), opener=self.open,
+                                  manifest_sha256=digest(self.manifest)['sha256'], emit=lambda _: None)
+        self.fetch()
+        installed = asset_packs.staged_model_rows(self.root)
+        off = vehicles.compatible_models(None, self.root, installed)
+        on = vehicles.compatible_models(self.announcement, self.root, installed)
+        self.assertEqual(off, on)
+        self.assertIn('TA-VEH', off[1])
+        tank = [row for row, _ in off[0] if row['path'].endswith(vehicles.vehicle_bind.TANK.mesh)]
+        self.assertEqual([row['sha256'] for row in tank], [digest(b'hull')['sha256']])
+        fix.assert_called_once()  # the render copy is cached and reused
+        # Optional art: a render copy that cannot be made drops TA-VEH from a vehicles-off match instead.
+        (self.root / asset_packs.CACHE / 'content' / digest(b'tank')['sha256']).write_bytes(b'xxxx')
+        dropped = vehicles.compatible_models(None, self.root, installed)
+        self.assertNotIn('TA-VEH', dropped[1])
+
     def add_station(self):
         descriptor = b'base'
         base = dict(vehicles.BASE_PACK, **digest(descriptor))

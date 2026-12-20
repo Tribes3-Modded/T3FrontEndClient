@@ -118,9 +118,13 @@ def compatible_models(announcement, workspace, installed):
 
     # A terminal and pad can be drawn even when purchases are off. Prepare
     # their exact render copies in that case too, including warm starts.
+    # FIX(menu-vehicle-toggle-same-bytes) #663
+    # Depends on: client_preparation staging every installed pack in versions, whatever the lobby's vehicle setting.
+    # An installed TA-VEH is staged either way, so its tank always takes the render copy: a vehicles-off match
+    # then leaves the same bytes in the menu's game that a vehicles-on match needs (Blueshift, Dec 20).
     for cook in (VEHICLE, STATION):
         pack = cook.pack['id']
-        if versions.get(pack) != cook.pack['version'] or (cook is VEHICLE and cook not in required):
+        if versions.get(pack) != cook.pack['version']:
             continue
         layouts = {f'content/{cook.namespace}/{item.mesh}': item for item in _layouts(cook)}
         if not layouts:

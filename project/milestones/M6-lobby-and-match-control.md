@@ -72,6 +72,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #566 Display confirmed team changes on the in-game HUD (host + client)
 - [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
 - [ ] #649 Join fails: 'client Job reported more than one session' after menu-game fallback
+- [ ] #663 Changing lobby settings after a match needs a Starter restart (different revision of an open map asset)
 
 ## Progress log
 
@@ -249,3 +250,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-19: Refs #604 and Tribes3-Modded/T3BackEndServer#791 on dev/t24085. Show waiting display names in the shared Ranked PUG panel. Verified 37 local host responses in Tk including voting and count-only fallback. No live rollout.
 - 2026-12-19: Refs #566 and Tribes3-Modded/T3BackEndServer#19. Show short team changes on the local HUD, including maps without boundary markers. Lua tests cover travel, respawn and safety warnings. Native match pending.
 - 2026-12-20: #649 on dev/aoakeley: a CLIENT_MENU_FALLBACK line now withdraws the session the menu stage announced before it fell back, so the Starter takes the fallback folder instead of refusing the join with 'more than one session'. Guard tests cover the real fallback-after-announce path and fail when the fix is reverted. Not verified in game: the GameServer01 lobby restart with vehicle stations is pending.
+- 2026-12-20: #663 on dev/aoakeley: cause found on DMW's PC (Blueshift, test .010). TA-VEH is installed there, so the vehicles-off match also staged it, with the tank mesh's published bytes; vehicles-on needs the render copy, so that join found another revision of SK_VEH_Beowulf.uexp in the menu's game. The tank now takes the render copy either way. Once the menu's last match is back home, a changed community file is replaced; a file the game still holds open makes the Starter close and restart the home game itself. A running match still refuses. Targeted tests and guards pass and fail without the fixes. Not verified in game.
