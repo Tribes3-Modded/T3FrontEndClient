@@ -20,6 +20,7 @@ Client changes reach players only through reviewed, explained commits and verifi
 - [ ] #121 Starter r95 regression: features from unmerged branches missing (skins, Phoenix artwork, map queue, lobby codes, Steam lookup, retail import, armor viewer)
 - [ ] #159 Bake the Phoenix Rising icon set into the Starter, host and Map Tool builds
 - [ ] #579 Fix registry and guard tests so confirmed fixes can't be silently undone
+- [ ] #622 CI: fail PRs into test that change code without regression guards
 - [ ] #582 Damaged-settings test reads moving origin/production and fails in full clones
 - [x] #589 Check Starter gameplay scripts against their runtime copies
 - [x] #607 Check both host turret copies during Starter peer validation
@@ -45,3 +46,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-19: Refs #602 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Guard named map comparisons, author prefixes, TV and literal membership. Verified Starter source and catalog controls. No gameplay changes.
 - 2026-12-19: Refs #607 and Tribes3-Modded/T3BackEndServer#800 item 8 on dev/t24085. Check the host turret factory during paired validation. Cover one-sided edits with optimized Python. No client runtime changes.
 - 2026-12-19: Refs #611 and Tribes3-Modded/T3BackEndServer#800 on dev/t24085. Check multiline map predicates, normalized IDs and prefix or suffix tuples. Permit catalog values and comments. Verified 19 focused tests in each checkout. Source checks only, no gameplay change.
+- 2026-12-19: Dec 19: CI check tools/check_registry_coverage.py fails PRs into test that change code without a regression_guards/fixes.json entry or a 'Guards: none needed - <reason>' line (#622, dev/aoakeley; backend T3BackEndServer#869). Unit tests pass locally; CI result on the PR.

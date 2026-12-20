@@ -185,6 +185,7 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 3. **Guard it.** A guard test fails if the fix is removed or its dependency changes. Also test the dependency itself: `test_map_id_gates.py` fails on new code keyed on map ids or names such as `^DraftT2`, which is what #577 depended on without saying so. Decide from the map's own data instead.
 4. **Before a broad change**, meaning one switch that affects many classes, maps or systems, run `python tools/check_fix_registry.py depends <term>`. List the fixes it finds in the pull request, keep their guards passing, and add them to the in-game checks for that release.
 5. **Never delete a `FIX(...)` comment or registry entry to make CI pass.** If a fix really is replaced, the pull request says what replaced it, and the entry and guards move to the new code.
+6. **Every pull request into `test` that changes code registers it** in `regression_guards/fixes.json` (a new or changed entry whose `code` names a changed file), or says why not with a `Guards: none needed - <reason>` line in its description. `tools/check_registry_coverage.py` enforces it in CI (DeadManWalking, Dec 19; T3BackEndServer#869). Promotions and release or refresh pull requests labelled `no-guards-needed` are exempt.
 
 `python tools/check_fix_registry.py` runs in CI and in the unit tests. It fails when a registered fix's comment, `Depends on:` line or guard test is missing, or when a `FIX(...)` comment has no entry. T3BackEndServer has the same registry and checker; keep the two checkers in step.
 
