@@ -1397,6 +1397,25 @@ class VehicleClientTests(unittest.TestCase):
             assert(delay==16 and pc.Pawn==proxy)
         """)
 
+    def test_shrike_mouse_turn_dive_and_pullout(self):
+        run = self.start()
+        run("""
+            local v=vehicle(84,'scout_flier');possess(v)
+            local mx,my=0,0
+            function pc:GetInputAnalogKeyState(key)
+             return key.KeyName=='MouseX' and mx or my
+            end
+            tick();tick()
+            mx,my=10,-18
+            for i=1,10 do tick({W=true},.02) end
+            assert(v.input.Z<0 and pc.rotation.Yaw>0)
+            assert(camera.RootComponent.rot.Roll>0 and camera.RootComponent.rot.Pitch<-12)
+            mx,my=0,22
+            for i=1,22 do tick({W=true},.02) end
+            assert(v.input.Z>0 and camera.RootComponent.rot.Pitch>-12)
+            service.stop()
+        """)
+
     def test_shrike_controls_current_instance_only_and_cleanup_restores_view(self):
         run = self.start()
         run("""

@@ -1,5 +1,7 @@
 -- TA-VEH fleet (#879 backend, #258 Starter). Only for opted-in paired matches.
 -- A role or team is never sufficient to select a pilot's vehicle.
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env,choices,factory)
  local valid,scope=env.valid,env.scope
  -- Both sides use the same verified gameplay descriptor. The short name
@@ -63,6 +65,33 @@ return function(env,choices,factory)
    return {model=model,pawn=p,actor=a,role=role,team=tonumber(t),id=id}
   end
  end
+ -- Possession and actor enumeration can land in different frames (#890).
+ -- A child is just a candidate. Never infer ownership from proximity or role.
+ local lastPilot,lastReason
+ local function attached(visit)
+  local p=valid(env.pc) and env.pc.Pawn
+  if not (valid(p) and same(p:GetWorld(),world) and not p:HasAuthority()
+      and p:GetClass():GetFullName()=='Class /Script/Engine.Character'
+      and valid(p.RootComponent)) then return end
+  local children=p.RootComponent.AttachChildren
+  local n=children and children:GetArrayNum() or 0
+  if n<0 or n>64 then return p,'child_count' end
+  local reason='no_visual'
+  for i=1,n do
+   local child=children[i]
+   if valid(child) and same(child:GetAttachParent(),p.RootComponent) then
+    local a=child:GetOwner()
+    if valid(a) and same(a.RootComponent,child)
+       and a:GetClass():GetFullName()=='Class /Script/Engine.SkeletalMeshActor' then
+     visit(a)
+     if not same(a:GetOwner(),p) then reason='owner_pending'
+     elseif not child:GetAttachSocketName():ToString():lower():match(pattern) then reason='marker_pending'
+     else reason='model_pending' end
+    end
+   end
+  end
+  return p,reason
+ end
  local function refresh()
   scope()
   assert(valid(world),'missing vehicle world')
@@ -76,7 +105,10 @@ return function(env,choices,factory)
   end
   -- Count complete attachments before changing anything. A duplicate can
   -- quarantine its own identity but must never hide a different craft.
-  for _,a in ipairs(FindAllOf('SkeletalMeshActor') or {}) do
+  local seen={}
+  local function visit(a)
+   if not valid(a) or seen[a:GetAddress()] then return end
+   seen[a:GetAddress()]=true
    local r=inspect(a)
    if r then
     local k=r.pawn:GetAddress()
@@ -85,6 +117,9 @@ return function(env,choices,factory)
     found[#found+1]=r
    end
   end
+  for _,a in ipairs(FindAllOf('SkeletalMeshActor') or {}) do visit(a) end
+  local ok,pilot,reason=pcall(attached,visit)
+  if not ok then pilot=nil;reason='probe_error' end
   for _,r in ipairs(found) do
    local k=r.pawn:GetAddress()
    if ids[r.id]==1 and pawns[k]==1 and (not records[r.id] or records[r.id]==r) then
@@ -102,6 +137,12 @@ return function(env,choices,factory)
     end
    end
   end
+  if pilot and byPawn[pilot:GetAddress()] then reason=nil end
+  local key=pilot and pilot:GetAddress()
+  if reason and (lastPilot~=key or lastReason~=reason) then
+   env.report('VEHICLE_BIND_WAIT|'..reason)
+  end
+  lastPilot,lastReason=key,reason
   warnings=failed
   return visible
  end
