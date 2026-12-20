@@ -1198,6 +1198,50 @@
         "test_client_preparation.OneKeptGame.test_only_a_menu_fallback_withdraws_an_announced_session"
       ],
       "in_game": "pending: with the Starter's menu game open, restart a GameServer01 private lobby with vehicle stations turned on and join; expect no 'more than one session' error."
+    },
+    {
+      "id": "turret-model-aim",
+      "issues": [
+        648
+      ],
+      "summary": "The TA base turret model aims and kicks as TA did: TA's LookAt rows (pack model.aim) turn its bones toward the retail turret's replicated actor yaw and RemoteViewPitch byte, within TA's 40 degree pitch limit, and its recoil rows play on every GameplayCue.Shoot.Fire the turret's ability system component multicasts.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/turret_anim.lua",
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "The #633 reference pose check passing before the aim binds.",
+        "model.aim from Tribes3MapTool#427, validated by the backend (asset-pack-aim-contract).",
+        "Pawn.RemoteViewPitch and the actor yaw carrying the retail turret's aim, and GameplayCue.Shoot.Fire reaching every client (probes 1 and 2, Dec 20)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretAimTest.test_the_yaw_bone_turns_to_the_actor_yaw",
+        "test_turret_anim.TurretAimTest.test_the_pitch_bone_stops_at_tas_limit",
+        "test_turret_anim.TurretWiringTest.test_client_binds_the_turret_model_and_routes_the_fire_cue",
+        "test_turret_anim.TurretModelRowTest.test_a_turret_model_row_carries_tas_aim"
+      ],
+      "in_game": "pending: needs turret gameplay in the contract (T3BackEndServer#872), a TA-BASE with model.aim, and a native check"
+    },
+    {
+      "id": "asset-pack-turret-collision",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#872: each replicated retail BP_Topaz_BaseTurret gets the pack's turret collision and TA model on this client, matched to its layout entry by team and nearest anchor as the generator is, once the contract builds base_turret gameplay.",
+      "code": [
+        "lua/client.lua",
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.role_gameplay building base_turret rows (T3BackEndServer#872).",
+        "The host's base kit spawning each BP_Topaz_BaseTurret at its layout anchor on its entry's team."
+      ],
+      "guards": [
+        "test_turret_anim.TurretModelRowTest.test_the_client_builds_base_turrets"
+      ],
+      "gap": "No native test yet: the turret's retail collision components (the pawn blocker and weapon hit box apply() copies) are unprobed; a probe needs a go.",
+      "in_game": "pending: T3BackEndServer#872"
     }
   ]
 }

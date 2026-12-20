@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-18
+- Updated: 2026-12-20
 - Target: not set
 - Repos: client, backend
 
@@ -35,6 +35,8 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #534 Dropped flag icon disappears mid-flight on Map Tool maps
 - [ ] #545 Map Tool stands show the away diamond at match start and after a rejoin
 - [ ] #584 Guard the client flag handoff and radar together with host death drops
+- [ ] #640 Turrets: follow live aim, recoil and state poses with TA's controls
+- [ ] #648 Draw TA's base turret on retail turrets: model, live aim, fire and impact effects
 
 ## Progress log
 
@@ -72,3 +74,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-15: Refs #554 and #545. Seed the widget holder cache for client-created stands and refresh on binding, team and holder changes. Regression fixture covers late team, widget replacement and callback retry. Native TA and T2 comparisons pending.
 - 2026-12-16: Refs Tribes3-Modded/T3BackEndServer#740. Ease the local thrower flag mesh into the replicated path over 120 ms without delaying pickup collision. Test moving throws, immediate catches, native pose overrides and cleanup. Live verification pending.
 - 2026-12-18: dev/t24085 #584 registers the flag release and loose icon guards. The player tick installed both hooks once per world across two simulated matches. All 62 focused checks passed. Native throws and moving carrier deaths with T3BackEndServer#796 remain unverified.
+- 2026-12-20: TA base turret client work (#648, T3BackEndServer#872) on dev/aoakeley. Each replicated BP_Topaz_BaseTurret gets pack collision and the TA model, which aims from the actor yaw and RemoteViewPitch within TA's limits and recoils on GameplayCue.Shoot.Fire (runtime-fixes/turret_anim.lua). Offline tests and a revert proof only. Inactive until the contract builds turret gameplay; not verified in game.
