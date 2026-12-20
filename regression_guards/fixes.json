@@ -987,13 +987,13 @@
         633,
         614
       ],
-      "summary": "Every skeletal pack model (generator, vehicle station, vehicle pad) is drawn in its forced reference pose: draw_model sets SetForceRefPose and AlwaysTickPoseAndRefreshBones, keeps the model hidden and the retail look untouched, and shows it only once each bone's evaluated pose (GetSocketTransform in parent bone space) matches the mesh's own GetRefPoseTransform. A pose that never matches, or cannot be read, removes the model. Without a forced pose, the un-animated component drew the station and pad scattered (Blueshift, Dec 20).",
+      "summary": "Every skeletal pack model (generator, vehicle station, vehicle pad) is drawn in its forced reference pose: draw_model (and vehicle_scenery.lua) binds the mesh with SetSkinnedAssetAndUpdate(mesh, true) to reset the pose, sets AlwaysTickPoseAndRefreshBones and, as a guarded hint only, the reflected bForceRefpose flag, keeps the model hidden and the retail look untouched, and shows it only once each bone's evaluated pose (GetSocketTransform in parent bone space) matches the mesh's own GetRefPoseTransform. A pose that never matches, or cannot be read, removes the model. Without a forced pose, the un-animated component drew the station and pad scattered (Blueshift, Dec 20). Retail has no SetForceRefPose (a plain C++ call, absent from TribesRivals.exe): calling it errored and every skeletal model fell back to retail, leaving the vehicle pad invisible (GS01 test .004/.005, Dec 20).",
       "code": [
         "lua/client.lua",
         "runtime-fixes/vehicle_scenery.lua"
       ],
       "depends_on": [
-        "SkinnedMeshComponent SetForceRefPose, GetNumBones, GetBoneName, GetRefPoseTransform and SceneComponent GetSocketTransform (RTS_ParentBoneSpace = 3) in the retail game.",
+        "SkinnedMeshComponent SetSkinnedAssetAndUpdate (bReinitPose), GetNumBones, GetBoneName, GetRefPoseTransform and SceneComponent GetSocketTransform (RTS_ParentBoneSpace = 3) in the retail game (each name present in TribesRivals.exe; SetForceRefPose is not and must never be called).",
         "The asset pack runtime tick running from observe_markers so the pending pose check advances."
       ],
       "guards": [
@@ -1001,10 +1001,14 @@
         "test_asset_packs.PlainActorClientTest.test_an_exploded_pose_is_never_shown",
         "test_asset_packs.PlainActorClientTest.test_a_model_stays_hidden_until_its_pose_is_checked",
         "test_asset_packs.PlainActorClientTest.test_a_pose_that_cannot_be_read_is_never_shown",
+  "test_asset_packs.PlainActorClientTest.test_models_draw_on_retail_without_set_force_ref_pose",
+  "test_asset_packs.PlainActorClientTest.test_a_reference_pose_without_any_hint_is_still_shown",
+  "test_asset_packs.PlainActorClientTest.test_no_runtime_calls_set_force_ref_pose",
         "test_vehicle_scenery.VehicleSceneryTests.test_station_and_pad_wait_for_reference_pose",
-        "test_vehicle_scenery.VehicleSceneryTests.test_bad_pose_removes_only_scenery"
+        "test_vehicle_scenery.VehicleSceneryTests.test_bad_pose_removes_only_scenery",
+  "test_vehicle_scenery.VehicleSceneryTests.test_pose_flag_is_optional_but_readback_is_required"
       ],
-      "in_game": "pending: Blueshift on GS01 drew the station and pad exploded before this fix (Dec 20); next test release shows ASSET_PACK_MODEL_POSE lines."
+      "in_game": "pending: Blueshift on GS01 drew the station and pad exploded before this fix (Dec 20); test .004/.005 removed every model on the missing SetForceRefPose call (Dec 20); next test release shows ASSET_PACK_MODEL_POSE lines."
     },
     {
       "id": "ta-launchers",

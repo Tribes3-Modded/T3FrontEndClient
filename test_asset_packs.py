@@ -430,9 +430,13 @@ local function component(kind,enabled)
  function self:SetBoxExtent(e) self.extent=e end
  function self:SetStaticMesh(m) self.mesh=m end
  function self:SetSkeletalMeshAsset(m) self.mesh=m;self.SkeletalMesh=m end
- -- A skeletal pose: three bones whose evaluated pose is the reference pose only when it is forced (POSE='ref'),
- -- and scattered otherwise, as an un-animated component drew on Blueshift (#633).
- function self:SetForceRefPose(v) self.forced=v end
+ -- As retail TRIBES 3: SetSkinnedAssetAndUpdate and the reflected bForceRefpose flag, but no SetForceRefPose
+ -- (absent from TribesRivals.exe; calling it removed every model on GS01, #633). FLAG='missing' makes the flag
+ -- write fail as an unknown property would.
+ function self:SetSkinnedAssetAndUpdate(m,reinit) self.mesh=m;self.SkeletalMesh=m;self.reinit=reinit end
+ if FLAG=='missing' then
+  setmetatable(self,{__newindex=function(t,k,v) if k=='bForceRefpose' then error('no_property') end rawset(t,k,v) end})
+ end
  function self:SetBoundsScale(v) self.boundsScale=v end
  function self:GetNumBones() return self.mesh and 3 or 0 end
  function self:GetBoneName(i) return 'bone'..i end
@@ -441,7 +445,9 @@ local function component(kind,enabled)
  function self:GetSocketTransform(name,space)
   assert(space==3,'parent_bone_space')
   local i=tonumber(name:match('%d+'))
-  if self.forced and POSE=='ref' then return pose(i) end
+  -- POSE='ref': the reference pose only once bound with a pose reset; 'free': the reference pose with no hint;
+  -- otherwise scattered, as an un-animated component drew on Blueshift (#633).
+  if (self.reinit and POSE=='ref') or POSE=='free' then return pose(i) end
   return {Translation={X=10*i,Y=300*i,Z=-200},Rotation={X=0.7071,Y=0,Z=0,W=0.7071}}
  end
  function self:IsVisible() return self.visible end
@@ -493,13 +499,14 @@ class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
     def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
-                ticks=4, pose='ref'):
+                ticks=4, pose='ref', flag='ok'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.globals().shapes_file = SHAPES.as_posix()
         lua.globals().POSE = pose
+        lua.globals().FLAG = flag
         self.lua = lua
         return lua.execute(RUNTIME_FAKES + factory + f'''
 local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
@@ -773,8 +780,10 @@ class PlainActorClientTest(unittest.TestCase):
             self.assertIn(f'ASSET_PACK_MODEL_POSE|id={ident}|role={role}|ok=1|bones=3|worst_cm=0.000|worst_turn=0.000000',
                           lines)
         for model in self.models_of():
-            self.assertEqual((model.kind, model.forced, model.visible, model.VisibilityBasedAnimTickOption),
-                             ('/Script/Engine.SkeletalMeshComponent', True, True, 0))
+            self.assertEqual((model.kind, model.reinit, model.bForceRefpose, model.visible,
+                              model.VisibilityBasedAnimTickOption),
+                             ('/Script/Engine.SkeletalMeshComponent', True, True, True, 0))
+            self.assertIsNone(model.SetForceRefPose)  # the retail stub, as TribesRivals.exe has it
         self.assertFalse(generators[1].retail.visible)
 
     def test_an_exploded_pose_is_never_shown(self):
@@ -792,6 +801,38 @@ class PlainActorClientTest(unittest.TestCase):
             self.assertTrue(model.destroyed)
             self.assertFalse(model.visible)
         self.assertTrue(generators[1].retail.visible)
+
+    def test_models_draw_on_retail_without_set_force_ref_pose(self):
+        # Guard for asset-pack-skeletal-ref-pose (#633): retail has no SetForceRefPose. Calling it errored and
+        # every skeletal model fell back to retail (GS01, Dec 20); a failed bForceRefpose write never removes one.
+        for flag in ('ok', 'missing'):
+            with self.subTest(flag=flag):
+                log, generators = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS,
+                                               models=self.MODELS, flag=flag)
+                lines = list(log.values())
+                self.assertFalse([line for line in lines
+                                  if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))], lines)
+                for ident, role in (('s1', 'vehicle_station'), ('p1', 'vehicle_pad'), ('g1', 'generator')):
+                    self.assertIn(f'ASSET_PACK_MODEL_POSE|id={ident}|role={role}|ok=1|bones=3|worst_cm=0.000'
+                                  '|worst_turn=0.000000', lines)
+                for model in self.models_of():
+                    self.assertTrue(model.visible and model.reinit)
+                    self.assertIsNone(model.SetForceRefPose)
+                self.assertFalse(generators[1].retail.visible)
+
+    def test_a_reference_pose_without_any_hint_is_still_shown(self):
+        # The check, not the hint, decides: a pose that is already right is drawn.
+        log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS,
+                              pose='free', flag='missing')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))])
+        for model in self.models_of():
+            self.assertTrue(model.visible)
+
+    def test_no_runtime_calls_set_force_ref_pose(self):
+        # Guard for asset-pack-skeletal-ref-pose (#633): the retail exe has no such function.
+        for path in (ROOT / 'lua/client.lua', ROOT / 'runtime-fixes/vehicle_scenery.lua'):
+            self.assertNotIn('SetForceRefPose(', path.read_text(encoding='utf-8'), path.name)
 
     def test_a_model_stays_hidden_until_its_pose_is_checked(self):
         log, generators = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS,

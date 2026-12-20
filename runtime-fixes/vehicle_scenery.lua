@@ -45,11 +45,10 @@ return function(env,actor,placement)
   -- Depends on: client.lua keeping its delayed pose check for vehicle-only scenery.
   -- The same pose guard as ordinary pack models (#633). client.lua checks
   -- every bone before revealing this component, while it ticks hidden.
+  -- Retail has no SetForceRefPose; bind with a pose reset as client.lua does. Pose readback remains mandatory.
   component.VisibilityBasedAnimTickOption=0
-  local function force_pose() component:SetForceRefPose(true) end
-  pcall(force_pose) -- some builds omit the hint. Pose readback remains mandatory.
-  component:SetSkeletalMeshAsset(mesh)
-  pcall(force_pose)
+  pcall(function() component.bForceRefpose=true end)
+  component:SetSkinnedAssetAndUpdate(mesh,true)
   assert(same(mesh,component:GetSkeletalMeshAsset()),'scenery_mesh')
   for i,mat in ipairs(materials) do
    component:SetMaterial(i-1,mat)
