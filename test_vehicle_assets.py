@@ -88,6 +88,25 @@ class VehicleVersionTests(unittest.TestCase):
         self.assertEqual(vehicles._layouts(vehicles.STATION), (bind.TERMINAL, bind.PAD))
         self.assertEqual(vehicles._layouts(vehicles.VEHICLE), (bind.TANK,))
 
+    def test_the_published_ta_base_manifest_is_the_pinned_station_cook(self):
+        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.20.001 (T3BackEndServer#872)
+        # passes the station inventory, and its terminal and pad meshes are the bytes the render repair expects.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.20.001-manifest.json').read_bytes()
+        self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
+                         (vehicles.STATION.manifest['bytes'], vehicles.STATION.manifest['sha256']))
+        rows = vehicles._inventory(raw, vehicles.STATION)
+        self.assertEqual(len(rows), 72)
+        layouts = vehicles._layouts(vehicles.STATION)
+        bind = vehicles.vehicle_bind
+        self.assertEqual(layouts, (bind.TERMINAL, bind.PAD))
+        for layout in layouts:
+            self.assertEqual(rows[layout.mesh]['sha256'], layout.source_sha)
+
+    def test_ta_base_role_folders_outside_the_station_are_skipped_by_name(self):
+        # Guard for ta-base-station-repin: only the named other roles are skipped; an unknown folder still refuses.
+        self.assertEqual(vehicles.BASE_OTHER_ROLES,
+                         ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/'))
+
     def test_published_cook_and_gameplay_descriptors_use_the_same_release(self):
         for cook, gameplay in ((vehicles.VEHICLE, asset_pack_contract.TA_VEHICLE_PACK),
                                (vehicles.STATION, asset_pack_contract.TA_STATION_PACK)):

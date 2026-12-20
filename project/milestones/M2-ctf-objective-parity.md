@@ -79,3 +79,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-20: flag_stand (T3BackEndServer#872): the client accepts TA-BASE flag stand rows (CLIENT_ROLES) and places none, matching the host; shared contract copy updated. Offline only.
 - 2026-12-20: #648/#872: flag_stand removed from CLIENT_ROLES; a TA flag stand has no collision, so no row to refuse (DMW Dec 20, stand is no obstacle); #653. Not checked in game.
 - 2026-12-20: #648/#872: client builds a shots-only pack role (TA's vehicle pad) as a weapon hit box only; local branch pad-shots-only-client, follow-up PR after #653. Not checked in game.
+- 2026-12-20: T3BackEndServer#872: station cook re-pinned to TA-BASE 2026.12.20.001 as published (manifest 1a0cf192, gated to .008); render repair and bounds key follow it. Not checked in game.

@@ -27,9 +27,14 @@ PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 90275,
         'sha256': '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f'}
 MANIFEST = {'bytes': 17005, 'sha256': '8b8101c7f1295379f70e7913d210b1925e3b08922af408136b8e36e9203331c4'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.19.002', 'bytes': 71365,
-             'sha256': '1c6d29fbc6cb73e7c8407bb5cfe014536a1888dc5e2e7bbbb9d08c0913f31574'}
-BASE_MANIFEST = {'bytes': 32940, 'sha256': 'c108eadcc6bd295880a23d0a4641c2d6da6bc32118728ed511780b95d92e5107'}
+# TA-BASE 2026.12.20.001 (T3BackEndServer#872): its store manifest as published, gated to .008.
+BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.20.001', 'bytes': 350825,
+             'sha256': 'ffe096f4fe1c98db4535926d9960b595c69daddaf97df7ece7b19a6a3b543f40'}
+BASE_MANIFEST = {'bytes': 58781, 'sha256': '1a0cf19233f35d282ac4a99dc6e2636be3d4a9f6c69ad0b8cbd88840151a688f'}
+# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.20.001 as published; its other
+# role folders are skipped by name, and an unknown folder still refuses the cook.
+# Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
+BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/')
 COOKED = re.compile(r'([A-Za-z0-9_]+)/(Textures/)?[A-Za-z0-9_]+\.(uasset|uexp|ubulk)')
 
 
@@ -53,7 +58,7 @@ class _Cook:
 
 VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike'), 64, 52209291)
 STATION = _Cook(BASE_PACK, BASE_MANIFEST, 'Community/AssetPacks/TA/BASE',
-                ('VehiclePad', 'VehicleStation'), 60, 29514868)
+                ('VehiclePad', 'VehicleStation'), 72, 29620209)
 
 
 def _required(announcement, workspace):
@@ -79,7 +84,7 @@ def _required(announcement, workspace):
 def _layouts(cook):
     if cook is VEHICLE and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.19.001', vehicle_bind.PACK_SHA):
         return (vehicle_bind.TANK,)
-    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.19.002', vehicle_bind.BASE_SHA):
+    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.001', vehicle_bind.BASE_SHA):
         return vehicle_bind.TERMINAL, vehicle_bind.PAD
     return ()
 
@@ -112,7 +117,7 @@ def compatible_models(announcement, workspace, installed):
             versions = {key: value for key, value in versions.items() if key != pack}
 
     # A terminal and pad can be drawn even when purchases are off. Prepare
-    # their exact .002 render copies in that case too, including warm starts.
+    # their exact render copies in that case too, including warm starts.
     for cook in (VEHICLE, STATION):
         pack = cook.pack['id']
         if versions.get(pack) != cook.pack['version'] or (cook is VEHICLE and cook not in required):
@@ -149,7 +154,7 @@ def _inventory(raw, cook):
         if name.startswith('source/'):
             continue  # Editor sources are never downloaded or mounted.
         relative = name.removeprefix('content/' + cook.namespace + '/')
-        if cook.pack['id'] == 'TA-BASE' and relative.startswith(('Generator/', 'Sensor/')):
+        if cook.pack['id'] == 'TA-BASE' and relative.startswith(BASE_OTHER_ROLES):
             continue
         match = COOKED.fullmatch(relative)
         if (name == relative or not match or match[1] not in cook.folders or relative.casefold() in seen
