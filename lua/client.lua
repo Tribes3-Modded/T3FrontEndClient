@@ -90,6 +90,7 @@ local asset_pack_runtime=function(env)
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced=nil,false,{},{},nil,false
+ local posing={}  -- skeletal models drawn hidden until their pose is checked
  local function fail(reason)
   failed=true
   report('RUNTIME_ERROR|asset_pack_'..tostring(reason):gsub('[\r\n|]',' '):sub(1,300))
@@ -185,16 +186,26 @@ local asset_pack_runtime=function(env)
    component:SetCollisionEnabled(0)
    component:SetAbsolute(true,true,true)
    if model.kind=='skeletal' then
+    -- FIX(asset-pack-skeletal-ref-pose) #633
+    -- Depends on: SkinnedMeshComponent:SetForceRefPose and the pose check below (GetNumBones, GetBoneName,
+    -- GetRefPoseTransform, GetSocketTransform in parent bone space). No animation or leader pose ever evaluates
+    -- this component's pose; without the forced reference pose its parts drew scattered (Blueshift, Dec 20).
+    -- It stays hidden, retail untouched, until the pose matches the mesh's own reference pose.
+    component.VisibilityBasedAnimTickOption=0  -- AlwaysTickPoseAndRefreshBones: refresh while hidden
+    component:SetVisibility(false,false)
+    component:SetForceRefPose(true)
     component:SetSkeletalMeshAsset(mesh)
     local shown=component.SkeletalMesh  -- read back as the champion weapon overlay does
     assert(valid(shown) and shown:GetAddress()==mesh:GetAddress(),'model_set_mesh')
+    component:SetForceRefPose(true)
    else
     assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
    end
    component:K2_SetWorldTransform({Rotation=frame.rotation,Translation={X=frame.position[1]+offset[1],
      Y=frame.position[2]+offset[2],Z=frame.position[3]+offset[3]},Scale3D={X=scale,Y=scale,Z=scale}},false,{},true)
    -- UE4SS returns this array as remote params; read each with :get() (asset_pack_shapes.native_element).
-   for i=1,#retail do
+   -- A skeletal model hides retail only once its pose is checked (check_pose).
+   for i=1,model.kind=='skeletal' and 0 or #retail do
     local part=module().native_element(retail[i])
     if valid(part) and part:IsVisible() then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
    end
@@ -204,15 +215,63 @@ local asset_pack_runtime=function(env)
    if valid(component) then component:K2_DestroyComponent(owner) end
    return nil,'model_'..tostring(why):sub(1,120)
   end
-  return component
+  return component,nil,retail
+ end
+ -- The worst bone difference between the component's evaluated pose and the mesh's own reference pose:
+ -- (translation cm, rotation 1-|dot|, bones). An exploded draw shows here before anyone sees it.
+ local POSE_CM,POSE_TURN,POSE_TICKS=0.5,1e-3,40
+ local function pose_error(component)
+  local count=component:GetNumBones()
+  assert(type(count)=='number' and count>0,'pose_no_bones')
+  local cm,turn=0,0
+  for index=0,count-1 do
+   local name=component:GetBoneName(index)
+   local want,have=component:GetRefPoseTransform(index),component:GetSocketTransform(name,3)  -- RTS_ParentBoneSpace
+   local a,b=want.Translation,have.Translation
+   cm=math.max(cm,math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2))
+   local q,r=want.Rotation,have.Rotation
+   turn=math.max(turn,1-math.abs(q.X*r.X+q.Y*r.Y+q.Z*r.Z+q.W*r.W))
+  end
+  return cm,turn,count
+ end
+ -- Show each pending skeletal model once its pose matches, or remove it (retail look) when it never does.
+ local function check_pose()
+  for index=#posing,1,-1 do
+   local item=posing[index]
+   item.ticks=item.ticks+1
+   local alive=valid(item.component) and valid(item.owner)
+   local ok,cm,turn,bones=false,nil,nil,nil
+   if alive and item.ticks>=2 then ok,cm,turn,bones=pcall(pose_error,item.component) end
+   local good=ok and cm<=POSE_CM and turn<=POSE_TURN
+   if not alive or good or item.ticks>=POSE_TICKS or (item.ticks>=2 and not ok) then
+    table.remove(posing,index)
+    local detail=ok and ('|bones='..bones..'|worst_cm='..string.format('%.3f',cm)..'|worst_turn='..string.format('%.6f',turn))
+                 or ('|reason='..tostring(cm):gsub('[\r\n|]',' '):sub(1,120))
+    if good then
+     for i=1,#item.retail do
+      local part=module().native_element(item.retail[i])
+      if valid(part) and part:IsVisible() then part:SetVisibility(false,false) end
+     end
+     item.component:SetVisibility(true,false)
+     report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
+    else
+     if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
+     report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=0'..(alive and detail or '|reason=gone'))
+     report('ASSET_PACK_MODEL_RETAIL|pack='..tostring(item.model.pack)..'|role='..item.role..'|reason=model_pose')
+    end
+   end
+  end
  end
  local modelReported={}
  -- Draw a role's model, reporting it per actor, or the retail fallback once per pack and role.
  local function show_model(row,owner,id,roleName,placement,hide_retail)
   local model=type(row.asset_pack_models)=='table' and row.asset_pack_models[roleName]
   if not model then return end
-  local drawn,missing=draw_model(row,owner,roleName,placement,model,hide_retail)
+  local drawn,missing,retail=draw_model(row,owner,roleName,placement,model,hide_retail)
   if drawn then
+   if model.kind=='skeletal' then
+    posing[#posing+1]={component=drawn,owner=owner,retail=retail,id=id,role=roleName,model=model,ticks=0}
+   end
    report('ASSET_PACK_MODEL|id='..tostring(id)..'|role='..roleName..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
   elseif not modelReported[roleName] then
    modelReported[roleName]=true
@@ -226,7 +285,8 @@ local asset_pack_runtime=function(env)
    if not row or row.asset_pack_gameplay==nil then return end
    local current=gs:GetWorld()
    local key=valid(current) and tostring(current:GetAddress()) or nil
-   if key~=world then world,built,used,actorsPlaced=key,{},{},false end
+   if key~=world then world,built,used,actorsPlaced,posing=key,{},{},false,{} end
+   check_pose()
    -- This client's own plain actors for the station and pad (never replicated), once per world.
    if not actorsPlaced and row.asset_pack_actors~=nil then
     actorsPlaced=true

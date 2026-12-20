@@ -419,6 +419,19 @@ local function component(kind,enabled)
  function self:SetBoxExtent(e) self.extent=e end
  function self:SetStaticMesh(m) self.mesh=m end
  function self:SetSkeletalMeshAsset(m) self.mesh=m;self.SkeletalMesh=m end
+ -- A skeletal pose: three bones whose evaluated pose is the reference pose only when it is forced (POSE='ref'),
+ -- and scattered otherwise, as an un-animated component drew on Blueshift (#633).
+ function self:SetForceRefPose(v) self.forced=v end
+ function self:GetNumBones() return self.mesh and 3 or 0 end
+ function self:GetBoneName(i) return 'bone'..i end
+ local function pose(i) return {Translation={X=10*i,Y=0,Z=5},Rotation={X=0,Y=0,Z=0,W=1}} end
+ function self:GetRefPoseTransform(i) assert(POSE~='unreadable','no_ref_pose') return pose(i) end
+ function self:GetSocketTransform(name,space)
+  assert(space==3,'parent_bone_space')
+  local i=tonumber(name:match('%d+'))
+  if self.forced and POSE=='ref' then return pose(i) end
+  return {Translation={X=10*i,Y=300*i,Z=-200},Rotation={X=0.7071,Y=0,Z=0,W=0.7071}}
+ end
  function self:IsVisible() return self.visible end
  function self:SetVisibility(v) self.visible=v end
  function self:K2_DestroyComponent() self.destroyed=true end
@@ -467,12 +480,15 @@ end
 class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
-    def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil'):
+    def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
+                ticks=4, pose='ref'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.globals().shapes_file = SHAPES.as_posix()
+        lua.globals().POSE = pose
+        self.lua = lua
         return lua.execute(RUNTIME_FAKES + factory + f'''
 local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
                        asset_pack_models={models},asset_pack_actors={actors}}}}}
@@ -489,8 +505,7 @@ local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descrip
  end}})
 runtime.check()
 local generators={generators}
-runtime.tick(state(generators))
-runtime.tick(state(generators))
+for _=1,{ticks} do runtime.tick(state(generators)) end
 return log,generators
 ''')
 
@@ -710,6 +725,68 @@ class PlainActorClientTest(unittest.TestCase):
         self.assertIn('ASSET_PACK_MODEL|id=p1|role=vehicle_pad|pack=TA-BASE|version=v', lines)
         meshes = [line for line in lines if line.startswith('ASSET_PACK_MODEL|')]
         self.assertEqual(len(meshes), 2)  # two ticks, one model per actor
+
+    MODELS = ('{vehicle_station={mesh="/Game/Community/AssetPacks/TA/BASE/VehicleStation/SK_STN_Vehicle.SK_STN_Vehicle",'
+              'kind="skeletal",pack="TA-BASE",version="v"},'
+              'vehicle_pad={mesh="/Game/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.SK_STN_VehicleSpawner",'
+              'kind="skeletal",pack="TA-BASE",version="v"},'
+              'generator={mesh="/Game/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator.SK_STN_BaseGenerator",'
+              'kind="skeletal",pack="TA-BASE",version="v"}}')
+
+    def models_of(self):
+        """The skeletal model component on each plain actor (the last one added)."""
+        actors = self.lua.globals().spawned
+        return [actors[i].added[len(actors[i].added)] for i in range(1, len(actors) + 1)]
+
+    def test_skeletal_models_draw_in_their_forced_reference_pose(self):
+        # Guard for asset-pack-skeletal-ref-pose (#633): every skeletal pack model is drawn in its reference pose.
+        log, generators = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))], lines)
+        for ident, role in (('s1', 'vehicle_station'), ('p1', 'vehicle_pad'), ('g1', 'generator')):
+            self.assertIn(f'ASSET_PACK_MODEL_POSE|id={ident}|role={role}|ok=1|bones=3|worst_cm=0.000|worst_turn=0.000000',
+                          lines)
+        for model in self.models_of():
+            self.assertEqual((model.kind, model.forced, model.visible, model.VisibilityBasedAnimTickOption),
+                             ('/Script/Engine.SkeletalMeshComponent', True, True, 0))
+        self.assertFalse(generators[1].retail.visible)
+
+    def test_an_exploded_pose_is_never_shown(self):
+        # Guard for asset-pack-skeletal-ref-pose (#633): a pose that is not the reference pose (Blueshift's scattered
+        # station and pad) removes the model; the generator keeps its retail look, the station and pad their shapes.
+        log, generators = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS,
+                                       ticks=45, pose='exploded')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        for ident, role in (('s1', 'vehicle_station'), ('p1', 'vehicle_pad'), ('g1', 'generator')):
+            self.assertTrue([line for line in lines if line.startswith(
+                f'ASSET_PACK_MODEL_POSE|id={ident}|role={role}|ok=0|bones=3|worst_cm=')], lines)
+            self.assertIn(f'ASSET_PACK_MODEL_RETAIL|pack=TA-BASE|role={role}|reason=model_pose', lines)
+        for model in self.models_of():
+            self.assertTrue(model.destroyed)
+            self.assertFalse(model.visible)
+        self.assertTrue(generators[1].retail.visible)
+
+    def test_a_model_stays_hidden_until_its_pose_is_checked(self):
+        log, generators = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS,
+                                       ticks=2)
+        self.assertFalse([line for line in log.values() if line.startswith('ASSET_PACK_MODEL_POSE')])
+        for model in self.models_of():
+            self.assertFalse(model.visible)
+        self.assertTrue(generators[1].retail.visible)
+
+    def test_a_pose_that_cannot_be_read_is_never_shown(self):
+        # A game without the pose functions draws no model rather than an unchecked one.
+        log, generators = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS,
+                                       ticks=4, pose='unreadable')
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        for ident, role in (('s1', 'vehicle_station'), ('p1', 'vehicle_pad'), ('g1', 'generator')):
+            self.assertTrue([line for line in lines if line.startswith(
+                f'ASSET_PACK_MODEL_POSE|id={ident}|role={role}|ok=0|reason=') and 'no_ref_pose' in line], lines)
+        for model in self.models_of():
+            self.assertTrue(model.destroyed)
+        self.assertTrue(generators[1].retail.visible)
 
     def test_without_a_model_the_station_and_pad_keep_only_their_shapes(self):
         log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS)
