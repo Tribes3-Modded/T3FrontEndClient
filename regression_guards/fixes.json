@@ -1025,6 +1025,21 @@
         "test_launchers.LauncherRuntimeTest.test_module_ships_in_every_client_package"
       ],
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
+    },
+    {
+      "id": "milestone-tool-lf",
+      "issues": [],
+      "summary": "tools/project_milestones.py rewrite() writes LF line endings on every platform (newline='\\n') so running log/issue/status on Windows does not rewrite milestone files with CRLF (mirrors Tribes3-Modded/T3BackEndServer#873).",
+      "code": [
+        "tools/project_milestones.py"
+      ],
+      "depends_on": [
+        "Path.write_text(..., newline='\\n') writing LF bytes on every platform, including Windows."
+      ],
+      "guards": [
+        "test_project_milestones.SyncGitHub.test_rewrite_writes_lf_on_every_platform"
+      ],
+      "in_game": "Not gameplay: CLI tooling only. Verified by byte-level LF guard test on Windows."
     }
   ]
 }
