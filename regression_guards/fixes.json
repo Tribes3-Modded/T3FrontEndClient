@@ -740,24 +740,31 @@
     {
       "id": "asset-pack-model-version-match",
       "issues": [
-        614
+        614,
+        629
       ],
-      "summary": "The pack model is drawn only when the installed model is exactly the announced pack.json version and a static mesh under the pack's asset root; otherwise, or when it fails to load, the generator keeps the retail look and the same pack collision.",
+      "summary": "The pack model is drawn only for exactly the announced pack.json version, and only from what this session's game holds: client_preparation.stage records each staged pack version in the prepared descriptor and match_rows draws a role's model only when that is the announced version. Otherwise, or when it fails to load, the actor keeps the retail look (the station and pad draw nothing) and the same pack collision.",
       "code": [
-        "asset_packs.py"
+        "asset_packs.py",
+        "client_preparation.py"
       ],
       "depends_on": [
-        "A model installer recording asset-packs/models/<id>.json with the installed version (not built yet).",
+        "asset_packs.install_model recording asset-packs/models/<id>.json with the installed version and staged_model_rows staging only complete packs.",
+        "client_entry passing the prepared descriptor's asset_pack_models to match_rows as staged ({} when absent).",
         "lua/client.lua's draw_model removing what it added and restoring retail visibility on any failure."
       ],
       "guards": [
         "test_asset_packs.ModelVersionTest.test_another_model_version_draws_retail_with_the_same_collision",
         "test_asset_packs.ModelVersionTest.test_the_announced_version_draws_the_model",
-        "test_asset_packs.ModelVersionTest.test_a_mesh_outside_the_pack_or_a_skeletal_mesh_draws_retail",
+        "test_asset_packs.ModelVersionTest.test_only_the_staged_version_draws",
+        "test_asset_packs.ModelVersionTest.test_a_mesh_outside_the_pack_or_of_an_unknown_kind_draws_retail",
         "test_asset_packs.ClientLuaTest.test_the_model_draws_only_when_announced_and_retail_is_hidden",
-        "test_asset_packs.ClientLuaTest.test_a_model_that_fails_keeps_the_retail_look_and_the_collision"
+        "test_asset_packs.ClientLuaTest.test_a_model_that_fails_keeps_the_retail_look_and_the_collision",
+        "test_client_preparation.ClientPreparationTest.test_installed_asset_pack_models_are_staged_and_their_versions_recorded",
+        "test_client_preparation.ClientPreparationTest.test_an_asset_pack_model_never_fails_the_stage",
+        "test_asset_pack_models.StagedModelsTest.test_the_entry_draws_only_what_the_prepared_game_holds"
       ],
-      "in_game": "pending: no cooked TA-BASE model exists yet."
+      "in_game": "pending: TA-BASE 2026.12.19.002 is on the test store; first native check on Blueshift .002 (Dec 20)."
     },
     {
       "id": "asset-pack-generator-collision",
@@ -901,6 +908,78 @@
         "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join"
       ],
       "in_game": "pending: join DMW_Blueshift_TA 2026.12.20.002 on GameServer01 with the fixed Starter."
+    },
+    {
+      "id": "asset-pack-model-install",
+      "issues": [
+        614,
+        629
+      ],
+      "summary": "The Starter installs a pack's cooked model from the content store at exactly one version: assetpacks/<id>/<version>.json tied to the match by the announced pack.json (or the channel index's manifest hash), only content/Community/AssetPacks/<SET>/<KIND>/ cooked files of that pack, each checked by size and SHA-256 and cached under asset-packs/content/<sha256>, and the record asset-packs/models/<id>.json written last.",
+      "code": [
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "The store layout assetpacks/<id>/<version>.json and files/<sha256> (T3BackEndServer docs/ASSET_PACKS.md, Store layout).",
+        "The manifest naming pack.json and the pack's content/Community/AssetPacks/ files."
+      ],
+      "guards": [
+        "test_asset_pack_models.InstallModelTest.test_the_announced_version_is_installed_and_recorded",
+        "test_asset_pack_models.InstallModelTest.test_a_manifest_that_is_not_the_announced_pack_json_is_refused",
+        "test_asset_pack_models.InstallModelTest.test_the_index_hash_must_match_the_manifest",
+        "test_asset_pack_models.InstallModelTest.test_another_version_in_the_manifest_is_refused",
+        "test_asset_pack_models.InstallModelTest.test_files_outside_the_pack_are_refused",
+        "test_asset_pack_models.InstallModelTest.test_a_file_with_other_bytes_is_refused_and_the_old_model_stays",
+        "test_asset_pack_models.InstallModelTest.test_an_incomplete_cache_is_not_staged"
+      ],
+      "in_game": "pending: first install of TA-BASE 2026.12.19.002 on a test Starter (Dec 20)."
+    },
+    {
+      "id": "asset-pack-model-never-blocks",
+      "issues": [
+        614,
+        629
+      ],
+      "summary": "The model download never delays a join (docs/ASSET_PACKS.md, Fallback): the join's pack fetch and the lobby map sync only start daemon threads (the index read included); until the model is installed and staged the pack draws retail.",
+      "code": [
+        "asset_packs.py",
+        "map_sync.py"
+      ],
+      "depends_on": [
+        "Nothing on the join or map-sync path joining an install thread.",
+        "match_rows drawing only the staged version."
+      ],
+      "guards": [
+        "test_asset_pack_models.NeverBlocksTest.test_install_in_background_returns_at_once",
+        "test_asset_pack_models.NeverBlocksTest.test_a_model_whose_files_went_missing_is_installed_again",
+        "test_asset_pack_models.NeverBlocksTest.test_the_join_fetch_does_not_wait_for_the_model",
+        "test_asset_pack_models.NeverBlocksTest.test_the_map_sync_prefetch_reads_the_index_off_the_sync_path",
+        "test_asset_pack_models.NeverBlocksTest.test_the_index_respects_the_starters_version"
+      ],
+      "in_game": "pending: first join of Blueshift .002 with no model installed (Dec 20)."
+    },
+    {
+      "id": "asset-pack-skeletal-models",
+      "issues": [
+        614,
+        629
+      ],
+      "summary": "Skeletal pack models are drawn (every TA-BASE 2026.12.19.002 model is skeletal): pack.json names each mesh by package path and the client loads its object path; draw_model adds a SkeletalMeshComponent (SetSkeletalMeshAsset, collision off, static pose) on the generator, hiding its retail parts, and on the plain vehicle station and pad actors, which have no retail look.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "pack.json model.mesh as the package path and model.mesh_kind static or skeletal.",
+        "SkeletalMeshComponent:SetSkeletalMeshAsset and the SkeletalMesh read-back, as the champion weapon overlay uses them."
+      ],
+      "guards": [
+        "test_asset_packs.ModelVersionTest.test_a_skeletal_model_named_by_package_draws_by_its_object_path",
+        "test_asset_packs.ClientLuaTest.test_the_skeletal_generator_model_draws_and_hides_retail",
+        "test_asset_packs.PlainActorClientTest.test_the_station_and_pad_draw_their_skeletal_models",
+        "test_asset_packs.PlainActorClientTest.test_without_a_model_the_station_and_pad_keep_only_their_shapes"
+      ],
+      "in_game": "pending: Blueshift .002 on GS01 shows no station or pad model (Dec 20); first native check after this lands."
     }
   ]
 }

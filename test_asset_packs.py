@@ -219,11 +219,41 @@ class ModelVersionTest(unittest.TestCase):
             'mesh': '/Game/Community/AssetPacks/TA/BASE/SM_Generator.SM_Generator', 'kind': 'static',
             'pack': 'TA-BASE', 'version': VERSION}})
 
-    def test_a_mesh_outside_the_pack_or_a_skeletal_mesh_draws_retail(self):
+    def set_model(self, model):
+        document = json.loads(self.data)
+        document['roles']['generator']['model'] = model
+        data = json.dumps(document).encode()
+        self.row = dict(self.row, sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+        asset_packs.cache_file(self.root, self.row['sha256']).write_bytes(data)
+
+    def test_a_skeletal_model_named_by_package_draws_by_its_object_path(self):
+        # Guard for asset-pack-skeletal-models: TA-BASE 2026.12.19.002 names every model this way.
+        self.install(VERSION)
+        self.set_model({'mesh': '/Game/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator',
+                        'mesh_kind': 'skeletal'})
+        self.assertEqual(self.rows()['models'], {'generator': {
+            'mesh': '/Game/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator.SK_STN_BaseGenerator',
+            'kind': 'skeletal', 'pack': 'TA-BASE', 'version': VERSION}})
+
+    def test_only_the_staged_version_draws(self):
+        # Guard for asset-pack-model-version-match: installed but not in this session's game draws retail.
+        self.install(VERSION)
+        self.assertEqual(asset_packs.match_rows({'style': 'source_game_default', 'packs': [self.row]}, OBJECTIVES,
+                                                self.root, emit=lambda line: None, staged={})['models'], {})
+        self.assertEqual(asset_packs.match_rows({'style': 'source_game_default', 'packs': [self.row]}, OBJECTIVES,
+                                                self.root, emit=lambda line: None,
+                                                staged={'TA-BASE': '2026.12.18.001'})['models'], {})
+        self.assertIn('generator', asset_packs.match_rows({'style': 'source_game_default', 'packs': [self.row]},
+                                                          OBJECTIVES, self.root, emit=lambda line: None,
+                                                          staged={'TA-BASE': VERSION})['models'])
+
+    def test_a_mesh_outside_the_pack_or_of_an_unknown_kind_draws_retail(self):
         self.install(VERSION)
         for model in ({'mesh': '/Game/Community/AssetPacks/T2/BASE/SM_G.SM_G', 'mesh_kind': 'static'},
                       {'mesh': '/Game/Topaz/SM_G.SM_G', 'mesh_kind': 'static'},
-                      {'mesh': '/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G', 'mesh_kind': 'skeletal'}):
+                      {'mesh': '/Game/Topaz/SK_G', 'mesh_kind': 'skeletal'},
+                      {'mesh': '/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G', 'mesh_kind': 'morph'},
+                      {'mesh': '/Game/Community/AssetPacks/TA/BASE/../SK_G', 'mesh_kind': 'skeletal'}):
             document = json.loads(self.data)
             document['roles']['generator']['model'] = model
             data = json.dumps(document).encode()
@@ -388,6 +418,7 @@ local function component(kind,enabled)
  function self:K2_SetWorldTransform(t) self.transform=t end
  function self:SetBoxExtent(e) self.extent=e end
  function self:SetStaticMesh(m) self.mesh=m end
+ function self:SetSkeletalMeshAsset(m) self.mesh=m;self.SkeletalMesh=m end
  function self:IsVisible() return self.visible end
  function self:SetVisibility(v) self.visible=v end
  function self:K2_DestroyComponent() self.destroyed=true end
@@ -447,7 +478,8 @@ local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay=
                        asset_pack_models={models},asset_pack_actors={actors}}}}}
 spawned={{}}
 local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descriptors,shapes_path=shapes_file,
- load_asset=function(path) return {{path=path}} end,load_class=function(path) return path end,
+ load_asset=function(path) if path:find('Missing',1,true) then return nil end
+  return {{path=path,GetAddress=function() return path end}} end,load_class=function(path) return path end,
  spawn_actor=function(context,transform)
   local made={{added={{}},transform=transform}}
   function made:AddComponentByClass(class) local c=component(class,0);self.added[#self.added+1]=c;return c end
@@ -556,8 +588,21 @@ return log,generators
         self.assertEqual(''.join(str(volume.GetCollisionResponseToChannel(volume, c)) for c in range(32)),
                          '00100000000000000000000000000000')
 
-    def test_a_model_that_fails_keeps_the_retail_look_and_the_collision(self):
+    def test_the_skeletal_generator_model_draws_and_hides_retail(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))], lines)
+        generator = generators[1]
+        self.assertEqual(len(generator.added), 17)
+        model = generator.added[17]
+        self.assertEqual((model.kind, model.mesh.path, model.enabled),
+                         ('/Script/Engine.SkeletalMeshComponent', '/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G', 0))
+        self.assertFalse(generator.retail.visible)
+        self.assertIn('ASSET_PACK_MODEL|id=g1|role=generator|pack=TA-BASE|version=v', lines)
+
+    def test_a_model_that_fails_keeps_the_retail_look_and_the_collision(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_Missing.SK_Missing",kind="skeletal",pack="TA-BASE",version="v"}}'
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
         lines = list(log.values())
         self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_RETAIL|pack=TA-BASE') for line in lines), lines)
@@ -651,6 +696,24 @@ class PlainActorClientTest(unittest.TestCase):
         self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=s1|kind=vehicle_station|shapes=4')
                              for line in lines), 1)  # two ticks, one actor
         self.assertIn('ASSET_PACK_ACTOR|id=p1|role=vehicle_pad|team=1|shapes=4|object=0|weapon_object=16', lines)
+
+    def test_the_station_and_pad_draw_their_skeletal_models(self):
+        # Guard for asset-pack-skeletal-models: the plain actors have no retail look, so without this they draw nothing.
+        models = ('{vehicle_station={mesh="/Game/Community/AssetPacks/TA/BASE/VehicleStation/SK_STN_Vehicle.SK_STN_Vehicle",'
+                  'kind="skeletal",pack="TA-BASE",version="v"},'
+                  'vehicle_pad={mesh="/Game/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.SK_STN_VehicleSpawner",'
+                  'kind="skeletal",pack="TA-BASE",version="v"}}')
+        log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS, models=models)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))], lines)
+        self.assertIn('ASSET_PACK_MODEL|id=s1|role=vehicle_station|pack=TA-BASE|version=v', lines)
+        self.assertIn('ASSET_PACK_MODEL|id=p1|role=vehicle_pad|pack=TA-BASE|version=v', lines)
+        meshes = [line for line in lines if line.startswith('ASSET_PACK_MODEL|')]
+        self.assertEqual(len(meshes), 2)  # two ticks, one model per actor
+
+    def test_without_a_model_the_station_and_pad_keep_only_their_shapes(self):
+        log, _ = self.run_lua(self.station_rows(), ClientLuaTest.LAYOUT, actors=self.ACTORS)
+        self.assertFalse([line for line in log.values() if line.startswith('ASSET_PACK_MODEL')])
 
     def test_bad_pack_actors_stop_the_game(self):
         broken = self.ACTORS.replace('linked="s1"', 'linked="s9"')

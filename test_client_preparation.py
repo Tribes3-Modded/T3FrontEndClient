@@ -72,6 +72,27 @@ class ClientPreparationTest(unittest.TestCase):
   self.assertEqual(record['sound_packs'],[rows[0][0]])
   with self.assertRaisesRegex(ValueError,'Unexpected sound pack file'):
    self.prepare(sound_packs=[rows[2]])
+ def test_installed_asset_pack_models_are_staged_and_their_versions_recorded(self):
+  # Guard for asset-pack-model-version-match (#614): the descriptor names what the prepared game holds.
+  import asset_packs
+  rows=[]
+  for name,raw in (('content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uasset',b'pad-mesh'),
+                   ('content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uexp',b'pad-body')):
+   row={'path':name,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+   path=asset_packs.model_content_file(self.workspace,row['sha256']);path.parent.mkdir(parents=True,exist_ok=True)
+   path.write_bytes(raw);rows.append((row,path))
+  record=self.claim(self.prepare(asset_pack_models=(rows,{'TA-BASE':'2026.12.19.002'})));run=Path(record['run'])
+  self.assertEqual((run/'game/Topaz/Content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uasset').read_bytes(),b'pad-mesh')
+  self.assertEqual(record['asset_pack_models'],{'TA-BASE':'2026.12.19.002'})
+  self.assertEqual(self.claim(self.prepare())['asset_pack_models'],{})
+ def test_an_asset_pack_model_never_fails_the_stage(self):
+  # A model file that would displace another file skips that pack's model (retail look); the join goes on.
+  row={'path':'content/Community/AssetPacks/TA/BASE/x.uasset','bytes':3,'sha256':hashlib.sha256(b'abc').hexdigest()}
+  import asset_packs
+  path=asset_packs.model_content_file(self.workspace,row['sha256']);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'abc')
+  record=self.claim(self.prepare(asset_pack_models=([(row,path),(row,path)],{'TA-BASE':'2026.12.19.002'})))
+  self.assertEqual(record['asset_pack_models'],{})
+  self.assertFalse((Path(record['run'])/'game/Topaz/Content/Community/AssetPacks').exists())
  def copy_join_runtime(self):
   root = Path(client_entry.__file__).resolve().parent
   self.package_manifest['build_id'] = 'prepared-join-fixture'
