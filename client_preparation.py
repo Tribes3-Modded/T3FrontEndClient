@@ -944,8 +944,19 @@ def remove_per_run_games(workspace, emit=print):
 
 
 def logged_stage(lines):
-    """Return the one explicit run announced by an owned launch or preparer."""
-    runs = {line[len('Session: '):] for line in lines if line.startswith('Session: ')}
+    """Return the one explicit run announced by an owned launch or preparer.
+
+    A CLIENT_MENU_FALLBACK line withdraws every session announced before it: the menu stage announced the
+    open menu's folder, gave up, and the run then prepares (and announces) a folder of its own."""
+    # FIX(menu-fallback-one-session) #649
+    # Depends on: client_entry.menu_fallback printing CLIENT_MENU_FALLBACK| before the fallback stage announces
+    # its own Session: line, and every fallback going through menu_fallback.
+    runs = set()
+    for line in lines:
+        if line.startswith('CLIENT_MENU_FALLBACK|'):
+            runs.clear()
+        elif line.startswith('Session: '):
+            runs.add(line[len('Session: '):])
     if len(runs) > 1:
         raise ValueError('The client Job reported more than one session.')
     return Path(runs.pop()) if runs else None

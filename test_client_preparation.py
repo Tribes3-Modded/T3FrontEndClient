@@ -997,6 +997,39 @@ class OneKeptGame(unittest.TestCase):
         self.assertNotIn('stable_game', record)
         self.assertEqual((run / 'game/Topaz/Content/Maps/map.uasset').read_bytes(), b'cooked-map')
 
+    def test_a_menu_stage_that_falls_back_after_announcing_its_session_reports_only_the_fallback_session(self):
+        # #649: the menu stage announces the open menu's folder, then finds an open map at another revision.
+        from client_preparation import logged_stage
+        kept = self.menu_session()
+        (kept.game / self.ARENA).parent.mkdir(parents=True)
+        (kept.game / self.ARENA).write_bytes(b'another revision, open in the game')
+        original_stage = client_preparation.stage
+
+        def stage_with_this_match_map(*args, **kwargs):
+            if kwargs.get('additive'):
+                kwargs['map_overlay'] = self.match_maps()
+            return original_stage(*args, **kwargs)
+
+        with patch.object(client_preparation, 'stage', stage_with_this_match_map):
+            descriptor, = self.run_client('--menu-open')
+        run = Path(descriptor['path']).parent
+        self.assertRegex(run.name, '^client-[0-9a-f]{12}$')
+        announced = [line for line in self.output if line.startswith('Session: ')]
+        self.assertEqual(announced, ['Session: ' + str(kept.lobby), 'Session: ' + str(run)])
+        self.assertIn('different revision of an open map asset. Restart Starter before joining.', self.fallback_reason())
+        # The Starter takes the session the run really used, and checks it against the descriptor.
+        self.assertEqual(logged_stage(self.output), run)
+        self.assertEqual((kept.game / self.ARENA).read_bytes(), b'another revision, open in the game')
+
+    def test_only_a_menu_fallback_withdraws_an_announced_session(self):
+        from client_preparation import logged_stage
+        self.assertEqual(logged_stage(['Session: a', 'CLIENT_MENU_FALLBACK|why', 'Session: b']), Path('b'))
+        self.assertIsNone(logged_stage(['Session: a', 'CLIENT_MENU_FALLBACK|why']))
+        with self.assertRaisesRegex(ValueError, 'more than one session'):
+            logged_stage(['Session: a', 'Session: b'])
+        with self.assertRaisesRegex(ValueError, 'more than one session'):
+            logged_stage(['CLIENT_MENU_FALLBACK|why', 'Session: a', 'Session: b'])
+
     def test_the_menu_mode_with_no_menu_holding_the_game_also_prepares_a_folder_of_its_own(self):
         with lock_stable_game(self.package, self.source, self.workspace) as kept:
             self.stage(kept)
