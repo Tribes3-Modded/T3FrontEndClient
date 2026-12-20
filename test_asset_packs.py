@@ -544,6 +544,25 @@ class OptInOnlyTest(unittest.TestCase):
         self.assertEqual(apc.requested('return {sound_set="TA"}'), ((), None))
 
 
+class VehicleStationRowsTest(unittest.TestCase):
+    """T3BackEndServer#865: the client builds the same rows as the host for TA's vehicle station."""
+
+    def test_the_station_rows_are_its_boxes_without_the_cylinder(self):
+        document = json.loads(DATA)
+        station = json.loads(json.dumps(document['roles']['generator']))
+        station['gameplay'] = {'collision': [
+            {'kind': 'box', 'centre': [4.0611, 1.8511, 6.8567], 'rotation': [0, 180, 90],
+             'half_extent': [50.5449, 6.3878, 54.1376], 'source': 'PHYS_Station.RB_BodySetup_0.AggGeom.BoxElems[0]'},
+            {'kind': 'cylinder', 'centre': [0, 0, 10], 'radius': 60, 'half_height': 5, 'rotation': [0, 0, 0],
+             'source': 'Default__TrVehicleStation.CollisionCylinder'}]}
+        document['roles']['vehicle_station'] = station
+        rows = apc.runtime_rows([('TA-BASE', VERSION, SHA, document)], UNITS)
+        self.assertEqual([row['kind'] for row in rows['roles']['vehicle_station']['shapes']], ['box'])
+        # A role with a retail actor still stays retail when it holds a cylinder.
+        document['roles']['generator']['gameplay']['collision'].append(station['gameplay']['collision'][1])
+        self.assertIn('generator', apc.runtime_rows([('TA-BASE', VERSION, SHA, document)], UNITS)['retail'])
+
+
 class SharedCopyTest(unittest.TestCase):
     def test_runtime_copies_and_pins(self):
         raw = SHAPES.read_bytes()

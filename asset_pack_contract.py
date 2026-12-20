@@ -29,6 +29,10 @@ TURRET_ROLES = frozenset({'base_turret', 'sentry_turret'})
 SHAPE_KINDS = ('box', 'capsule', 'cylinder', 'sphere', 'convex')
 # Shapes host and client can build at runtime today. A role with any other shape stays retail.
 RUNTIME_SHAPE_KINDS = frozenset({'box', 'capsule', 'sphere'})
+# Roles retail TRIBES 3 has no actor for: the host places a plain actor that carries only the pack's shapes
+# (DeadManWalking, Dec 19, #865). With no retail collision to fall back on, a cylinder on these roles is carried
+# in pack.json but not built at runtime; the role's other shapes are. Elsewhere a cylinder keeps the role retail.
+NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
 # The one value of asset_style today ("The style setting").
 STYLES = ('source_game_default',)
 DEFAULT_STYLE = 'source_game_default'
@@ -204,6 +208,10 @@ def role_gameplay(role, entry):
     shapes = entry['gameplay'].get('collision')
     if not isinstance(shapes, list) or not 1 <= len(shapes) <= MAX_SHAPES_PER_ROLE:
         return None, 'no collision shapes'
+    if role in NO_RETAIL_ROLES:
+        shapes = [shape for shape in shapes if not (isinstance(shape, dict) and shape.get('kind') == 'cylinder')]
+        if not shapes:
+            return None, 'no collision shapes'
     rows = [_shape(shape) for shape in shapes]
     if any(row is None for row in rows):
         return None, 'a collision shape cannot be built at runtime'
