@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -145,6 +146,35 @@ class MatchRowsTest(unittest.TestCase):
                         'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
         with self.assertRaisesRegex(AssetPackRefused, 'sensor'):
             self.rows(announcement=announcement)
+
+
+class ClientRolesTest(unittest.TestCase):
+    """#627: a map whose pack carries the vehicle station and pad can be joined; the client builds them (#626)."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        workspace_with(self.root)
+
+    def test_the_station_and_pad_do_not_refuse_the_join(self):
+        document = json.loads(DATA)
+        station = json.loads(json.dumps(document['roles']['generator']))
+        station['gameplay']['collision'] = station['gameplay']['collision'][:2]
+        document['roles'].update(vehicle_station=station, vehicle_pad=json.loads(json.dumps(station)))
+        data = json.dumps(document).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        asset_packs.cache_file(self.root, sha).write_bytes(data)
+        announcement = {'style': 'source_game_default',
+                        'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
+        result = asset_packs.match_rows(announcement, OBJECTIVES, self.root, emit=lambda line: None)
+        self.assertTrue({'vehicle_station', 'vehicle_pad'} <= set(result['gameplay']['roles']))
+
+    def test_every_role_the_client_lua_places_is_accepted(self):
+        self.assertTrue(apc.NO_RETAIL_ROLES <= asset_packs.CLIENT_ROLES)
+        lua = (ROOT / 'lua/asset_pack_shapes.lua').read_text(encoding='utf-8')
+        actor_roles = set(re.findall(r'(\w+)=', re.search(r'local ACTOR_ROLES=\{([^}]*)\}', lua).group(1)))
+        self.assertTrue(actor_roles and actor_roles <= asset_packs.CLIENT_ROLES, actor_roles)
 
 
 class ModelVersionTest(unittest.TestCase):

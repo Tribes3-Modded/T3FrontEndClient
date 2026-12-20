@@ -28,7 +28,10 @@ AGENT = 'T3-Community-Starter/asset-packs'  # r2.dev refuses Python's default Us
 TIMEOUT = 15
 # Roles the client can build on its copy of the retail actor today (step 1: the TA generator). A pack role the
 # host would build and the client can't refuses the join, rather than playing with different collision.
-CLIENT_ROLES = frozenset({'generator'})
+# FIX(asset-pack-client-roles) #627
+# Depends on: lua/asset_pack_shapes.lua pack_actors/place_actor building the plain station and pad actors (#626),
+# and asset_pack_contract.NO_RETAIL_ROLES naming exactly those roles. A role outside this set refuses the join.
+CLIENT_ROLES = frozenset({'generator'}) | apc.NO_RETAIL_ROLES
 MAX_OBJECTIVES = 8 * 1024 * 1024
 MODEL_RECORD = 4096
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')
