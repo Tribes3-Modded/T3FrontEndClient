@@ -11,14 +11,16 @@ line in its description:
 Exempt: promotions (head branch ``test`` or ``production``) and release or refresh pull requests labelled
 ``no-guards-needed``. The same file runs in T3BackEndServer, T3FrontEndClient, Tribes3MapTool and T3ServerGroup.
 
-    python tools/check_registry_coverage.py --base <sha> --head <sha> [--head-ref <branch>] [--labels a,b]
+    python tools/check_registry_coverage.py --base <sha> --head <sha> --pr <number>
 
-The description comes from --body-file or the PR_BODY environment variable; --head-ref and --labels fall back to
-PR_HEAD_REF and PR_LABELS (comma separated), so CI never puts the description on a command line.
+With --pr it reads the pull request's description, labels and head branch from the GitHub API (in CI with the
+run's read-only token in REGISTRY_READ_TOKEN, locally with gh), so the description never passes through the
+workflow file or a command line. Without --pr, give --head-ref, --labels and --body-file by hand.
 """
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -101,8 +103,8 @@ class Result:
 
 
 # FIX(registry-coverage-ci) T3BackEndServer#869: pull requests into test that change code must register guards.
-# Depends on: CI passing the PR base and head commits, head branch, labels and description (PR_BODY) on the
-# pull_request event with full history, and the registry's "code" lists naming repository paths.
+# Depends on: CI passing the PR base and head commits and number on the pull_request event with full history, the
+# pulls API giving the description, labels and head repository, and the registry's "code" lists naming paths.
 def evaluate(changed, old_registry, new_registry, body='', head_ref='', labels=()):
     """Decide the check from the changed paths, the registry before and after, and the PR's details."""
     if head_ref in PROMOTION_HEADS:
@@ -172,25 +174,60 @@ def explain(result):
     return '\n'.join(lines)
 
 
+def read_pull_request(repo, number):
+    """The pull request from the GitHub API: in CI with the run's token, locally with gh."""
+    endpoint = f'repos/{repo}/pulls/{int(number)}'
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return json.loads(subprocess.run(['gh', 'api', endpoint], capture_output=True, timeout=30, check=True).stdout)
+    headers = {'User-Agent': 'Tribes3-Modded-registry-coverage', 'Accept': 'application/vnd.github+json'}
+    token = os.environ.get('REGISTRY_READ_TOKEN')
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    connection = http.client.HTTPSConnection('api.github.com', timeout=20)
+    try:
+        connection.request('GET', '/' + endpoint, headers=headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f'Cannot read {endpoint} (HTTP {response.status}).')
+        return json.loads(response.read())
+    finally:
+        connection.close()
+
+
+def pull_request_details(pr, repo):
+    """(description, head branch, labels). Only a head in this repository can be a promotion."""
+    head = pr.get('head') or {}
+    same_repo = ((head.get('repo') or {}).get('full_name') or '').lower() == repo.lower()
+    labels = [label.get('name', '') for label in pr.get('labels') or [] if isinstance(label, dict)]
+    return pr.get('body') or '', head.get('ref', '') if same_repo else '', labels
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--base', required=True, help='The pull request base commit.')
     parser.add_argument('--head', required=True, help='The pull request head commit.')
-    parser.add_argument('--head-ref', default=os.environ.get('PR_HEAD_REF', ''), help='The head branch name.')
-    parser.add_argument('--labels', default=os.environ.get('PR_LABELS', ''), help='Comma-separated PR labels.')
-    parser.add_argument('--body-file', help='A file holding the pull request description (default: PR_BODY).')
+    parser.add_argument('--pr', type=int, help='Read the description, labels and head branch from this pull request.')
+    parser.add_argument('--repo', default=os.environ.get('GITHUB_REPOSITORY', ''), help='owner/name for --pr.')
+    parser.add_argument('--head-ref', default='', help='The head branch name (without --pr).')
+    parser.add_argument('--labels', default='', help='Comma-separated pull request labels (without --pr).')
+    parser.add_argument('--body-file', help='A file holding the pull request description (without --pr).')
     args = parser.parse_args(argv)
-    body = Path(args.body_file).read_text(encoding='utf-8') if args.body_file else os.environ.get('PR_BODY', '')
+    if args.pr:
+        if not args.repo:
+            parser.error('--pr needs --repo or GITHUB_REPOSITORY.')
+        body, head_ref, labels = pull_request_details(read_pull_request(args.repo, args.pr), args.repo)
+    else:
+        body = Path(args.body_file).read_text(encoding='utf-8') if args.body_file else ''
+        head_ref, labels = args.head_ref, [x for x in args.labels.split(',') if x]
     base = git(ROOT, 'merge-base', args.base, args.head).strip()
     try:
         result = evaluate(changed_files(ROOT, base, args.head), registry_at(ROOT, base), registry_at(ROOT, args.head),
-                          body=body, head_ref=args.head_ref, labels=[x for x in args.labels.split(',') if x])
+                          body=body, head_ref=head_ref, labels=labels)
     except json.JSONDecodeError as error:
         print(f'error: {REGISTRY} is not valid JSON at the head commit: {error}', file=sys.stderr)
         return 1
     print(explain(result), file=sys.stdout if result.ok else sys.stderr)
     return 0 if result.ok else 1
-
 
 if __name__ == '__main__':
     sys.exit(main())
