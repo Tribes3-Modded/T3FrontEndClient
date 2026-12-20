@@ -1240,8 +1240,66 @@
       "guards": [
         "test_turret_anim.TurretModelRowTest.test_the_client_builds_base_turrets"
       ],
-      "gap": "No native test yet: the turret's retail collision components (the pawn blocker and weapon hit box apply() copies) are unprobed; a probe needs a go.",
+      "gap": "No native match yet with turret collision; the P1 match (Dec 20) measured the parts apply() copies (the root capsule and the skeletal mesh).",
       "in_game": "pending: T3BackEndServer#872"
+    },
+    {
+      "id": "asset-pack-turret-cylinder",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#872: this client builds TA's base turret CollisionCylinder as the host does, from retail's /Engine/BasicShapes/Cylinder mesh scaled to the shape, collision only and never drawn; only base_turret builds a cylinder.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "asset_pack_contract.py",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copies (shared-contracts.json, T3BackEndServer asset-pack-turret-cylinder).",
+        "Retail shipping /Engine/BasicShapes/Cylinder with one simple convex element, 100 cm across and tall (P1 match, Dec 20)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_the_base_turret_builds_its_cylinder_and_the_client_accepts_it",
+        "test_turret_anim.TurretCollisionClientTest.test_the_cylinder_is_the_hidden_engine_cylinder"
+      ],
+      "in_game": "pending: T3BackEndServer#872 native match"
+    },
+    {
+      "id": "asset-pack-movement-root",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#872: the replicated turret's root Character capsule keeps only its WorldStatic response when the pack shapes go on, as on the host, so prediction agrees and no player or shot meets the retail 2.7 m capsule.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copy (T3BackEndServer asset-pack-movement-root).",
+        "BP_Topaz_BaseTurret_C being a Character whose root is its CollisionCylinder capsule (P1 match, Dec 20)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_the_retail_capsule_keeps_only_its_floor"
+      ],
+      "in_game": "pending: T3BackEndServer#872 native match"
+    },
+    {
+      "id": "turret-team-wait",
+      "issues": [
+        648
+      ],
+      "summary": "A replicated base turret is matched to its layout entry only once its team reads 1 or 2 (GetTeamId, else its PlayerState r_TeamId); before that it waits for a later pass instead of stopping the match as unmatched.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The P1 match (Dec 20): GetTeamId() read -1 on turrets 15 s after load.",
+        "asset_pack_runtime running its placement pass again until every turret is built."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_a_turret_waits_for_its_team"
+      ],
+      "in_game": "pending: T3BackEndServer#872 native match"
     }
   ]
 }

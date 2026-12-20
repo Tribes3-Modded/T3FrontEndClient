@@ -1,4 +1,5 @@
 """TA base turret aim and recoil on the pack model (#648, T3BackEndServer#872): the real turret_anim.lua math."""
+import json
 import math
 from pathlib import Path
 import unittest
@@ -125,8 +126,113 @@ class TurretModelRowTest(unittest.TestCase):
         import asset_packs
         self.assertIn('base_turret', asset_packs.CLIENT_ROLES)
         text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        self.assertIn("entry_for(row,turret,'turret',turret:GetTeamId())", text)
+        self.assertIn("entry_for(row,turret,'turret',team)", text)
         self.assertIn("CLIENT_LAYOUT_ROLES={generator=true,turret=true}", text)
+
+
+def turret_rows():
+    """The fixture plus TA's heavy turret collision as the Map Tool writes it (TA-BASE, Dec 20)."""
+    import asset_pack_contract as apc
+    document = json.loads((ROOT / 'testdata/asset_packs/TA-BASE.fixture.json').read_bytes())
+    document['roles']['base_turret'] = {'source_scale': 3.25, 'pivot': {'translation': [0, 0, 0]}, 'gameplay': {
+        'collision': [
+            {'kind': 'box', 'centre': [0, 0, 13.75], 'half_extent': [18.37, 20.18, 15.15], 'rotation': [0, 0, 0],
+             'source': 'PhysicsAsset R_WEP_root'},
+            {'kind': 'cylinder', 'centre': [0, 0, 15.38], 'radius': 18.46, 'half_height': 15.38,
+             'rotation': [0, 0, 0], 'source': 'Default__TrDeployable_BaseTurret.CollisionCylinder'}]}}
+    document['roles']['sentry_turret'] = json.loads(json.dumps(document['roles']['base_turret']))
+    return apc.runtime_rows([('TA-BASE', document['version'], 'a' * 64, document)], 52.0833)
+
+
+# BP_Topaz_BaseTurret_C as the P1 match logged it on the client (Dec 20): the root capsule and the skeletal mesh.
+TURRET_MOCK = """
+local classes={}
+local function component(kind,enabled,object,base)
+ local self={kind=kind,enabled=enabled,base_object=object,base=base,responses={}}
+ function self:GetCollisionEnabled() return self.enabled end
+ function self:GetCollisionObjectType() return self.object or self.base_object end
+ function self:GetCollisionResponseToChannel(c)
+  if self.responses[c]~=nil then return self.responses[c] end
+  return tonumber(self.base:sub(c+1,c+1))
+ end
+ function self:SetCollisionEnabled(v) self.enabled=v end
+ function self:SetCollisionObjectType(v) self.object=v end
+ function self:SetCollisionResponseToChannel(c,v) self.responses[c]=v end
+ function self:SetAbsolute() end
+ function self:K2_SetWorldTransform(t) self.transform=t end
+ function self:SetBoxExtent(e) self.extent=e end
+ function self:SetVisibility(v) self.visible=v end
+ function self:SetHiddenInGame(h) self.hidden_in_game=h end
+ function self:SetCastShadow(s) self.shadow=s end
+ function self:SetStaticMesh(m) self.mesh=m;return true end
+ function self:IsA(class) return class=='/Script/Engine.CapsuleComponent' and self.kind=='CollisionCylinder' end
+ function self:K2_DestroyComponent() self.destroyed=true end
+ return self
+end
+local turret={added={}}
+turret.parts={component('CollisionCylinder',3,2,'22222222022222002022002100222222'),
+              component('CharacterMesh0',1,16,'00002000022222120002201200222222')}
+function turret:K2_GetComponentsByClass()
+ local list={};for i,c in ipairs(self.parts) do list[i]={get=function() return c end} end;return list
+end
+function turret:K2_GetRootComponent() return self.parts[1] end
+function turret:AddComponentByClass(class)
+ local made=component(class,0,0,'00000000000000000000000000000000');self.added[#self.added+1]=made;return made
+end
+local ue={valid=function(v) return v~=nil end,report=function() end,load_class=function(path) return path end}
+return turret,ue
+"""
+
+
+class TurretCollisionClientTest(unittest.TestCase):
+    """The client builds TA's base turret collision as the host does (T3BackEndServer#872)."""
+
+    def test_the_base_turret_builds_its_cylinder_and_the_client_accepts_it(self):
+        # FIX(asset-pack-turret-cylinder) guard: base_turret is built with its cylinder; sentry_turret stays retail.
+        import asset_packs
+        rows = turret_rows()
+        self.assertEqual([s['kind'] for s in rows['roles']['base_turret']['shapes']], ['box', 'cylinder'])
+        self.assertEqual(rows['retail']['sentry_turret'], 'turret gameplay is not built yet')
+        self.assertTrue(set(rows['roles']) <= asset_packs.CLIENT_ROLES)
+
+    def apply(self):
+        import asset_pack_contract as apc
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        api = lua.execute((ROOT / 'runtime-fixes/asset_pack_shapes.lua').read_text(encoding='utf-8'))
+        turret, ue = lua.execute(TURRET_MOCK)
+        rows = lua.execute('return ' + apc.lua_value(turret_rows()))
+        placement = lua.execute('return {position_cm={0,0,0},rotation_xyzw={0,0,0,1}}')
+        made, why = api.placement_shapes(rows, 'turret', placement, lua.execute('return {0,0,0}'))
+        self.assertIsNone(why)
+        components, problem = api.apply(ue, turret, made)
+        self.assertIsNone(problem)
+        return turret, components
+
+    def test_the_cylinder_is_the_hidden_engine_cylinder(self):
+        turret, components = self.apply()
+        cylinders = [c for c in components.values() if c.kind == '/Script/Engine.StaticMeshComponent']
+        self.assertEqual(len(cylinders), 2)
+        for cylinder in cylinders:
+            self.assertEqual(cylinder.mesh, '/Engine/BasicShapes/Cylinder.Cylinder')
+            self.assertEqual((cylinder.visible, cylinder.hidden_in_game), (False, True))
+
+    def test_the_retail_capsule_keeps_only_its_floor(self):
+        # FIX(asset-pack-movement-root) guard: the turret's movement still finds the floor.
+        turret, _ = self.apply()
+        capsule = turret.parts[1]
+        self.assertEqual(capsule.enabled, 3)
+        self.assertEqual(''.join(str(capsule.GetCollisionResponseToChannel(capsule, c)) for c in range(32)),
+                         '2' + '0' * 31)
+
+    def test_a_turret_waits_for_its_team(self):
+        # FIX(turret-team-wait) guard: no turret is matched before its team reads 1 or 2 (P1 saw -1 at 15 s).
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        loop = text[text.index("for _,turret in ipairs(FindAllOf('BP_Topaz_BaseTurret_C')"):]
+        loop = loop[:loop.index("show_model(row,turret")]
+        self.assertIn("if team~=1 and team~=2 then pcall(function() team=turret.PlayerState.r_TeamId end) end", loop)
+        self.assertIn("if not built[address] and (team==1 or team==2) then", loop)
+        self.assertIn("entry_for(row,turret,'turret',team)", loop)
+        self.assertNotIn("turret:GetTeamId())", loop)
 
 
 if __name__ == '__main__':

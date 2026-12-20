@@ -13,7 +13,7 @@
 -- and every client turn the same rows into the same world shapes here, so movement prediction agrees.
 local MAX_SHAPES=64
 local LIMIT=2000000
-local KINDS={box=true,sphere=true,capsule=true}
+local KINDS={box=true,sphere=true,capsule=true,cylinder=true}
 local DEGREES=math.pi/180
 
 local function finite(value,limit)
@@ -68,7 +68,9 @@ end
 
 -- World shapes (cm, Unreal axes) for one role at one placement, or nil and the reason. Each shape is
 -- {kind, location={X,Y,Z}, rotation={X,Y,Z,W}} and extent={X,Y,Z} (box), radius (sphere, capsule) and
--- half_height (capsule; Unreal's half height includes the caps, as UE3's sphyl length plus radius).
+-- half_height (capsule; Unreal's half height includes the caps, as UE3's sphyl length plus radius; cylinder: centre
+-- to each flat end, as UE3's CylinderComponent CollisionHeight). asset_pack_contract builds a cylinder only for
+-- the roles it names (CYLINDER_ROLES).
 local function world_shapes(role,placement,cm_per_unit)
  if type(role)~='table' or not finite(cm_per_unit) or cm_per_unit<=0 then return nil,'role' end
  if not finite(role.source_scale) or role.source_scale<=0 or not vector(role.pivot) then return nil,'role' end
@@ -97,6 +99,9 @@ local function world_shapes(role,placement,cm_per_unit)
    row.radius=shape.radius*mesh
    if shape.kind=='capsule' then
     if not finite(shape.half_height) or shape.half_height<shape.radius then return nil,'shape_'..index end
+    row.half_height=shape.half_height*mesh
+   elseif shape.kind=='cylinder' then
+    if not finite(shape.half_height) or shape.half_height<=0 then return nil,'shape_'..index end
     row.half_height=shape.half_height*mesh
    end
   end
@@ -166,7 +171,13 @@ end
 -- box, or a failure before that point, leaves the actor fully retail and returns nil and the reason; it never
 -- leaves half of each.
 local CLASSES={box='/Script/Engine.BoxComponent',sphere='/Script/Engine.SphereComponent',
-               capsule='/Script/Engine.CapsuleComponent'}
+               capsule='/Script/Engine.CapsuleComponent',cylinder='/Script/Engine.StaticMeshComponent'}
+-- FIX(asset-pack-turret-cylinder) #872: UE5 has no cylinder primitive, so a cylinder is the engine's own cylinder
+-- mesh, scaled to the shape and never drawn: its one simple convex element is the collision.
+-- Depends on: retail TRIBES 3 shipping /Engine/BasicShapes/Cylinder with one convex element, centred, 100 cm across
+-- and 100 cm tall (P1 match, Dec 20, host and client), and the default trace flag (simple collision for queries).
+local CYLINDER_MESH='/Engine/BasicShapes/Cylinder.Cylinder'
+local CYLINDER_HALF_CM=50
 local CHANNELS=32
 -- Engine enums: ECollisionChannel ECC_Pawn, ECollisionResponse, ECollisionEnabled.
 local ECC_PAWN=2
@@ -203,11 +214,22 @@ local function add_copies(ue,actor,shapes,profiles)
    made[#made+1]=component
    -- The shapes stay where the source actor stood: retail floor settling never moves them.
    component:SetAbsolute(true,true,true)
-   component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D={X=1,Y=1,Z=1}},
+   local scale={X=1,Y=1,Z=1}
+   if shape.kind=='cylinder' then
+    local cylinder=ue.load_class(CYLINDER_MESH)
+    if not ue.valid(cylinder) then return undo('cylinder_mesh') end
+    -- Collision only: hidden before it is given its mesh, so it is never drawn for a frame.
+    component:SetVisibility(false,false)
+    component:SetHiddenInGame(true,false)
+    component:SetCastShadow(false)
+    if component:SetStaticMesh(cylinder)==false then return undo('cylinder_mesh_'..index) end
+    scale={X=shape.radius/CYLINDER_HALF_CM,Y=shape.radius/CYLINDER_HALF_CM,Z=shape.half_height/CYLINDER_HALF_CM}
+   end
+   component:K2_SetWorldTransform({Rotation=shape.rotation,Translation=shape.location,Scale3D=scale},
                                   false,{},true)
    if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
    elseif shape.kind=='sphere' then component:SetSphereRadius(shape.radius,true)
-   else component:SetCapsuleSize(shape.radius,shape.half_height,true) end
+   elseif shape.kind=='capsule' then component:SetCapsuleSize(shape.radius,shape.half_height,true) end
    component:SetCollisionObjectType(settings.object)
    for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,settings.responses[channel]) end
    component:SetCollisionEnabled(settings.enabled)
@@ -277,9 +299,25 @@ local function apply(ue,actor,shapes)
  -- Retail blocking geometry stops colliding (the mesh and the retail weapon hit box: TA boxes only, DeadManWalking,
  -- Dec 19). A volume that overlaps the Pawn (GenerDefenderVolume) keeps its overlaps for gameplay, but loses
  -- every Block, so nothing retail stops a player or a shot before the TA boxes do.
- local off,kept=0,0
+ -- FIX(asset-pack-movement-root) #872: a Character's root capsule keeps only its floor.
+ -- Depends on: retail BP_Topaz_BaseTurret being a Character whose CharacterMovement moves its root CollisionCylinder
+ -- (capsule radius 135, half height 135, QueryAndPhysics, object Pawn, blocks the Pawn: P1 match, Dec 20), and the
+ -- host grounding turrets on that capsule (character_contact in network.lua). Turned off, the turret's movement
+ -- would sweep through the floor. It keeps its WorldStatic response and ignores every other channel, so no player,
+ -- shot or trace meets the retail 2.7 m capsule: only the TA shapes block.
+ local root=nil
+ pcall(function() root=actor:K2_GetRootComponent() end)
+ local capsuleClass=ue.load_class(CLASSES.capsule)
+ local off,kept,floor=0,0,0
  for _,component in ipairs(retail) do
-  if component~=template and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_OVERLAP then
+  local movementRoot=false
+  if root~=nil and ue.valid(capsuleClass) then
+   pcall(function() movementRoot=component==root and component:IsA(capsuleClass) end)
+  end
+  if movementRoot then
+   for channel=1,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE) end
+   floor=floor+1
+  elseif component~=template and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_OVERLAP then
    for channel=0,CHANNELS-1 do
     if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then
      component:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE)
@@ -292,7 +330,7 @@ local function apply(ue,actor,shapes)
   end
  end
  ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
-           '|volumes_kept='..kept..'|object='..tostring(object)..'|mode='..tostring(enabled)..
+           '|volumes_kept='..kept..'|floor_kept='..floor..'|object='..tostring(object)..'|mode='..tostring(enabled)..
            '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[2].object))
  return made,nil
 end
