@@ -92,7 +92,7 @@ local asset_pack_runtime=function(env)
  -- Layout roles this client builds pack collision on (the host's base kit places both on retail actors).
  local CLIENT_LAYOUT_ROLES={generator=true,turret=true}
  local HORIZONTAL_CM,VERTICAL_CM=425,650
- local shapes,failed,built,used,world,actorsPlaced=nil,false,{},{},nil,false
+ local shapes,failed,built,used,world,actorsPlaced,teamWait=nil,false,{},{},nil,false,{}
  local vehicles,owner,vehicleState
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
@@ -348,7 +348,7 @@ local asset_pack_runtime=function(env)
    local key=valid(current) and tostring(current:GetAddress()) or nil
    if key~=world then
     reset()
-    world,built,used,actorsPlaced,vehiclePads,padMeshes,sceneryMeshes,posing=key,{},{},false,{},{},{},{}
+    world,built,used,actorsPlaced,vehiclePads,padMeshes,sceneryMeshes,posing,teamWait=key,{},{},false,{},{},{},{},{}
    end
    check_pose()
    if turrets then
@@ -441,8 +441,19 @@ local asset_pack_runtime=function(env)
      if valid(turret) and valid(turret:GetWorld()) and turret:GetWorld():GetAddress()==current:GetAddress()
         and turret:GetClass():GetFullName()==TURRET then
       local address=tostring(turret:GetAddress())
-      if not built[address] then
-       local slot=entry_for(row,turret,'turret',turret:GetTeamId())
+      -- FIX(turret-team-wait) T3BackEndServer#872: a turret is matched only once its team is set.
+      -- Depends on: the retail turret reporting its team through GetTeamId() or its PlayerState's r_TeamId; the P1
+      -- match (Dec 20) saw GetTeamId() -1 on turrets 15 s after load. Until it reads 1 or 2 the turret waits for a
+      -- later pass: matching it to no team's layout entry would stop the match (turret_unmatched).
+      local team=-1
+      pcall(function() team=turret:GetTeamId() end)
+      if team~=1 and team~=2 then pcall(function() team=turret.PlayerState.r_TeamId end) end
+      if not built[address] and team~=1 and team~=2 and not teamWait[address] then
+       teamWait[address]=true
+       report('ASSET_PACK_TURRET_TEAM_WAIT|turret='..address)
+      end
+      if not built[address] and (team==1 or team==2) then
+       local slot=entry_for(row,turret,'turret',team)
        assert(slot,'turret_unmatched='..address)
        local entry=row.asset_pack_layout[slot]
        local made,reason=module().placement_shapes(row.asset_pack_gameplay,'turret',entry.source_transform,
