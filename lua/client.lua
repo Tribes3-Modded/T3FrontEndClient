@@ -434,7 +434,9 @@ local asset_pack_runtime=function(env)
    -- collision and TA model, as the generator does, once the pack carries turret gameplay.
    -- Depends on: asset_pack_contract.role_gameplay building base_turret rows; the host's base kit spawning each
    -- BP_Topaz_BaseTurret at its layout entry's anchor on that entry's team; LAYOUT_ROLES turret=base_turret.
-   if row.asset_pack_gameplay.roles.base_turret then
+   -- A map with packs but no role rows (vehicles only) has no turret pass: test_startup_audio late join (#652 CI).
+   local packRoles=row.asset_pack_gameplay.roles
+   if type(packRoles)=='table' and packRoles.base_turret then
     for _,turret in ipairs(FindAllOf('BP_Topaz_BaseTurret_C') or {}) do
      if valid(turret) and valid(turret:GetWorld()) and turret:GetWorld():GetAddress()==current:GetAddress()
         and turret:GetClass():GetFullName()==TURRET then
