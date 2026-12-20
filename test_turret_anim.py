@@ -238,5 +238,28 @@ class TurretCollisionClientTest(unittest.TestCase):
         self.assertNotIn("turret:GetTeamId())", loop)
 
 
+class FlagStandClientTest(unittest.TestCase):
+    """FIX(asset-pack-flag-stand-unplaced): the client accepts TA-BASE's flag stand rows and places none."""
+
+    def test_a_pack_with_flag_stand_rows_is_accepted(self):
+        import asset_pack_contract as apc
+        import asset_packs
+        document = json.loads((ROOT / 'testdata/asset_packs/TA-BASE.fixture.json').read_bytes())
+        document['roles']['flag_stand'] = {'source_scale': 1.0, 'pivot': {'translation': [0, 0, 0]}, 'gameplay': {
+            'collision': [{'kind': 'box', 'centre': [0, 0, 10], 'half_extent': [60, 60, 10],
+                           'rotation': [0, 0, 0], 'source': 'PhysicsAsset'}]}}
+        rows = apc.runtime_rows([('TA-BASE', document['version'], 'a' * 64, document)], 52.0833)
+        self.assertIn('flag_stand', rows['roles'])
+        self.assertTrue(set(rows['roles']) <= asset_packs.CLIENT_ROLES)
+
+    def test_nothing_places_a_flag_stand(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        api = lua.execute((ROOT / 'runtime-fixes/asset_pack_shapes.lua').read_text(encoding='utf-8'))
+        self.assertNotIn('flag_stand', list(api.LAYOUT_ROLES.values()))
+        self.assertNotIn('flag_stand', list(api.ACTOR_ROLES.keys()))
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertNotIn("'flag_stand'", text)  # no pack role by that name; retail stand code is separate
+
+
 if __name__ == '__main__':
     unittest.main()

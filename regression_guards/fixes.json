@@ -1300,6 +1300,24 @@
         "test_turret_anim.TurretCollisionClientTest.test_a_turret_waits_for_its_team"
       ],
       "in_game": "pending: T3BackEndServer#872 native match"
+    },
+    {
+      "id": "asset-pack-flag-stand-unplaced",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#872: the client accepts TA-BASE's flag stand rows (DeadManWalking, Dec 20: use the TA one) and places none, as the host; retail flag stands keep their own collision and the stand perk fix.",
+      "code": [
+        "asset_packs.py"
+      ],
+      "depends_on": [
+        "asset_pack_shapes naming no flag_stand layout role or pack actor (the host's asset-pack-flag-stand-unplaced)."
+      ],
+      "guards": [
+        "test_turret_anim.FlagStandClientTest.test_a_pack_with_flag_stand_rows_is_accepted",
+        "test_turret_anim.FlagStandClientTest.test_nothing_places_a_flag_stand"
+      ],
+      "in_game": "Not placed in game; needs TA-BASE 2026.12.20.001 on the test store."
     }
   ]
 }

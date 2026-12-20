@@ -44,6 +44,13 @@ NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
 # cylinder; the sensor, flag stand and flag keep a cylinder role retail until each is checked against its own
 # retail actor. The sentry turret has no retail actor built from a pack yet, and stays retail.
 CYLINDER_ROLES = frozenset({'base_turret'})
+# FIX(asset-pack-flag-stand-unplaced) #872
+# Depends on: asset_pack_shapes LAYOUT_ROLES (generator, radar, turret) and ACTOR_ROLES (vehicle station and pad)
+# naming no flag stand, so no host or client ever puts a pack shape on a retail flag stand.
+# A TA flag stand's boxes are built like any role (DeadManWalking, Dec 20: "there are no flag stands in any of our
+# TA maps, so we might as well use the TA one"), and the client accepts the row, but nothing places it: retail flag
+# stands keep their own collision, capture box and the Heavy Defense stand perk with its exploit fix
+# (flag-stand-perk-recovery, #821). Placing TA flag-stand collision is a separate change that touches those fixes.
 BUILT_TURRET_ROLES = frozenset({'base_turret'})
 DEFAULT_STYLE = 'source_game_default'
 STATION_STYLE = 'ta_station_vehicles'

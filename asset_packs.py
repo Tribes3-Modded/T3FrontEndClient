@@ -37,7 +37,9 @@ TIMEOUT = 15
 # FIX(asset-pack-turret-collision) T3BackEndServer#872: the base turret joins the generator once the contract
 # builds its gameplay rows; lua/client.lua builds its collision on each replicated BP_Topaz_BaseTurret.
 # Depends on: asset_pack_contract.role_gameplay returning base_turret rows (until then it stays in "retail").
-CLIENT_ROLES = frozenset({'generator', 'base_turret'}) | apc.NO_RETAIL_ROLES
+# FIX(asset-pack-flag-stand-unplaced) T3BackEndServer#872: TA's flag stand rows are accepted, never placed.
+# Depends on: asset_pack_shapes naming no flag_stand layout role or pack actor, so retail stands keep their collision.
+CLIENT_ROLES = frozenset({'generator', 'base_turret', 'flag_stand'}) | apc.NO_RETAIL_ROLES
 MAX_OBJECTIVES = 8 * 1024 * 1024
 MODEL_RECORD = 1024 * 1024
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')
