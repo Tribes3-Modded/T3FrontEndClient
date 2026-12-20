@@ -749,99 +749,17 @@ class VehicleClientTests(unittest.TestCase):
             env.shapes.rotate=function(rot,vec) assert(rot.W==1);return vec end
         """ + extra)
 
-    def rotating_pad(self, fault=''):
-        return self.start_pads("""
-            local cls,old,add=object(),StaticFindObject,west.AddComponentByClass
-            cls.name='Class /Script/Engine.PoseableMeshComponent'
-            function StaticFindObject(key)
-             if key=='/Script/Engine.PoseableMeshComponent' then return cls end
-             return old(key)
-            end
-            local function rest()
-             return {Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}}
-            end
-            source=object();source.visible=true;source.bReplicates=false
-            env.padMeshes={a=source}
-            asset=object();mats={[0]=object(),object()}
-            asset.name='SkeletalMesh /Game/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.SK_STN_VehicleSpawner'
-            function source:GetSkeletalMeshAsset() return asset end
-            function source:IsVisible() return self.visible end
-            function source:SetVisibility(v,propagate) assert(propagate==false);self.visible=v end
-            function source:GetOwner() return west end
-            function source:GetNumBones() return 112 end
-            function source:GetCollisionEnabled() return 0 end
-            function source:GetMaterial(i) return mats[i] end
-            function source:GetBoneName(i) return i==111 and 'BaseRotate' or 'bone'..i end
-            function source:GetRefPoseTransform(i) assert(i>=0 and i<112);return rest() end
-            function west:AddComponentByClass(kind,manual,tr,defer)
-             if kind~=cls then return add(self,kind,manual,tr,defer) end
-             assert(manual and not defer)
-             local p=object();copy=p;p.refs=0;p.bReplicates=false;p.mats={}
-             p.GetOwner,p.GetNumBones,p.SetVisibility=source.GetOwner,source.GetNumBones,source.SetVisibility
-             function p:SetCollisionEnabled(mode) assert(mode==0);self.mode=mode end
-             function p:GetCollisionEnabled() return self.mode end
-             function p:K2_AttachToComponent(parent,key,x,y,z,weld)
-              assert(parent==source and key=='None' and x==2 and y==2 and z==2 and not weld)
-              self.parent=parent;return true
-             end
-             function p:GetAttachParent() return self.parent end
-             function p:SetSkinnedAssetAndUpdate(mesh,init) assert(init and not self.visible);self.mesh=mesh end
-             function p:GetSkinnedAsset() return self.mesh end
-             function p:SetMaterial(i,m) assert(m==mats[i]);self.mats[i]=m end
-             function p:GetMaterial(i) if fault~='material' then return self.mats[i] end end
-             function p:GetBoneIndex(key)
-              if key=='BaseRotate' then return fault=='joint' and -1 or 111 end
-              return tonumber(key:match('^bone(%d+)$'))
-             end
-             function p:GetSocketTransform(key,space)
-              local t=rest()
-              if space==3 then
-               self.refs=self.refs+1
-               if fault=='pose' and key=='bone87' then t.Translation.Z=25 end
-               return t
-              end
-              assert(space==2 and key=='BaseRotate')
-              return (fault~='stalled' and self.target) or t
-             end
-             function p:SetBoneTransformByName(key,target,space)
-              assert(space==1 and key=='BaseRotate' and target.Translation.Z==0 and target.Scale3D.X==1)
-              self.target=target
-             end
-             function p:K2_DestroyComponent(owner) assert(owner==west and not self.visible);self.dead=true end
-             return p
-            end
-            fault='""" + fault + """'
-        """)
-
-    def test_pad_ring_rotates_only_after_hidden_pose_and_stops_on_cancel_timeout_or_close(self):
-        run = self.rotating_pad()
+    def test_the_pad_spin_belongs_to_the_animation_player_not_the_lamps(self):
+        # vehicle-scenery-animation (#638): one owner for BaseRotate; vehicle_lights only lights the pad.
+        lights = (RUNTIME / 'vehicle_lights.lua').read_text(encoding='utf-8')
+        for word in ('PoseableMeshComponent', 'SetBoneTransformByName', 'padMeshes', 'BaseRotate', 'SetVisibility'):
+            self.assertNotIn(word, lights)
+        run = self.start_pads("env.padMeshes={a=object()}")
         run("""
-            service.pad(pc,'a|+1');service.pad(pc,'b|+2')
-            tick({},.05);assert(source.visible and copy and not copy.visible)
-            tick({},.05);assert(source.visible and not copy.visible and copy.refs==112 and copy.target)
-            tick({},.05);assert(not source.visible and copy.visible and copy.mats[1]==mats[1])
-            tick({},1.10);assert(math.abs(copy.target.Rotation.Z-1)<1e-5 and math.abs(copy.target.Rotation.W)<1e-5)
-            assert(copy.target.Rotation.X==0 and copy.target.Rotation.Y==0)
-            service.pad(pc,'a|-1');assert(source.visible and copy.dead and not east[1].dead)
-            service.pad(pc,'a|+3');tick();service.pad(pc,'a|-3');assert(source.visible and copy.dead)
-            service.pad(pc,'a|+4');tick({},.05);tick({},.05);tick({},.05)
-            assert(not source.visible and copy.visible);tick({},2.5);assert(source.visible and copy.dead)
-            service.pad(pc,'a|+5');tick({},.05);tick({},.05);tick({},.05)
-            assert(not source.visible);service.stop();assert(source.visible and copy.dead and #actions==0)
+            service.pad(pc,'a|+1');tick({},.05);tick({},.5)
+            assert(#west==2 and west[1].power>0 and not table.concat(events):find('LIGHTS_UNAVAILABLE'))
+            service.stop();assert(west[1].dead and west[2].dead)
         """)
-
-    def test_pad_rotation_failure_keeps_pad_and_lights(self):
-        for fault in ('material', 'joint', 'pose', 'stalled', 'lost'):
-            with self.subTest(fault=fault):
-                run = self.rotating_pad(fault)
-                run("""
-                    service.pad(pc,'a|+1');tick({},.05);tick({},.05);tick({},.05)
-                    if fault=='lost' then assert(copy.visible);copy.parent=nil else assert(source.visible) end
-                    tick({},.5)
-                    assert(copy.dead and source.visible and #west==2 and west[1].power>0)
-                    assert(not table.concat(events):find('LIGHTS_UNAVAILABLE') and #actions==0)
-                    service.stop();assert(west[2].dead and source.visible)
-                """)
 
     def test_pad_cancellation_is_scoped_to_one_order_and_linked_pad(self):
         run = self.start_pads()

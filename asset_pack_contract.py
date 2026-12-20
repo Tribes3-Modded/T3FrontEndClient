@@ -327,6 +327,39 @@ VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 
 
+def _scenery_animation(entry):
+    """The client player's part of a station or pad's model.animation (#889, T3FrontEndClient#638), or None.
+
+    Animation is art: anything missing or malformed leaves the static model, never the vehicles off."""
+    # FIX(asset-pack-scenery-animation) #889: the station and pad play TA's own sequences for every viewer.
+    # Depends on: validate_asset_pack.check_animation having checked model.animation before publishing.
+    try:
+        animation = entry['model']['animation']
+        rest = animation['states']['rest']
+        sequences = {row['name']: row for row in animation['sequences']}
+        triggers = [dict(event=row['event'], play=row['play'], **({'spin': row['spin']} if 'spin' in row else {}))
+                    for row in animation['triggers']]
+        played = {rest, *(row['play'] for row in triggers)}
+        out = dict(bones=list(animation['bones']), rest=rest, rest_pose=sequences[rest]['poses']['first'],
+                   sequences=[dict(name=name, asset=sequences[name]['asset'], length=float(sequences[name]['length']),
+                                   rate=float(sequences[name].get('rate', 1.0))) for name in sorted(played)],
+                   triggers=triggers,
+                   spins=[dict(bone=row['bone'], axis=list(row['axis']), degrees_per_second=row['degrees_per_second'],
+                               spin_up=row['spin_up'], spin_down=row['spin_down'])
+                          for row in animation.get('controls', ()) if row.get('kind') == 'spin'])
+        if any(row['event'] in ('use_enter', 'use_leave') for row in triggers):
+            # TA's own touch cylinder starts and ends a station's use; the host builds no collision from it.
+            use = next(shape for shape in entry['gameplay']['collision'] if shape.get('kind') == 'cylinder')
+            out['use'] = dict(centre=list(use['centre']), radius=use['radius'], half_height=use['half_height'])
+        if (len(out['rest_pose']) != len(out['bones']) or not all(vector(row) for row in out['rest_pose'])
+                or not all(vector(row['axis']) for row in out['spins'])):
+            return None
+        lua_value(out)
+        return out
+    except (TypeError, ValueError, AttributeError, KeyError, StopIteration, AssetPackError):
+        return None
+
+
 def _vehicle_options(packs, rows):
     docs = {i: (v, sha, d) for i, v, sha, d in packs}
     if docs.get('TA-VEH', ())[:2] != TA_VEHICLE_PACK:
@@ -348,6 +381,9 @@ def _vehicle_options(packs, rows):
             spec = dict(role=role, mesh=model['mesh'], scale=row['source_scale'] * rows['cm_per_unit'],
                         paints=[item['instance'] for item in paints])
             if role not in VEHICLE_SEATS:
+                animation = _scenery_animation(docs[ident][2]['roles'][role])
+                if animation is not None:
+                    spec['animation'] = animation
                 scenery[role] = spec
                 continue
             sockets = {v['name']: v for v in model['sockets']}

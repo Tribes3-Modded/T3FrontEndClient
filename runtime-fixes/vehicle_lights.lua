@@ -15,116 +15,11 @@ return function(env)
   local w=actor:GetWorld()
   return valid(w) and valid(world) and w:GetAddress()==world:GetAddress()
  end
- -- The .002 pad has no motion clip. BaseRotate is a rigid centre ring
- -- with no child joints. Keep the collision and the #633 reference mesh
- -- intact. Animate a local copy only after a hidden round-trip check.
- local path='/Game/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.SK_STN_VehicleSpawner'
- local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
- local function restore(cue)
-  local t=cue.ring
-  if not t then return end
-  cue.ring=nil
-  pcall(function()
-   if t.hidden and valid(t.source) and same(t.source:GetOwner(),t.owner)
-    and same(t.source:GetSkeletalMeshAsset(),t.mesh) then t.source:SetVisibility(true,false) end
-  end)
-  pcall(function()
-   if valid(t.pose) and same(t.pose:GetOwner(),t.owner) then
-    t.pose:SetVisibility(false,false)
-    t.pose:K2_DestroyComponent(t.owner)
-   end
-  end)
- end
- local function build(t)
-  local c=t.source
-  assert(same(c:GetOwner(),t.owner) and c.bReplicates==false and c:IsVisible()
-   and c:GetCollisionEnabled()==0 and c:GetNumBones()==112,'pad_source')
-  t.mesh=c:GetSkeletalMeshAsset()
-  assert(valid(t.mesh) and t.mesh:GetFullName()=='SkeletalMesh '..path,'pad_asset')
-  local cls=StaticFindObject('/Script/Engine.PoseableMeshComponent')
-  assert(valid(cls) and cls:GetFullName()=='Class /Script/Engine.PoseableMeshComponent','pad_class')
-  local p=t.owner:AddComponentByClass(cls,true,{Translation={X=0,Y=0,Z=0},
-    Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
-  t.pose=p
-  assert(valid(p) and same(p:GetOwner(),t.owner) and p.bReplicates==false,'pad_component')
-  p:SetVisibility(false,false)
-  p:SetCollisionEnabled(0)
-  p.VisibilityBasedAnimTickOption=0
-  assert(p:K2_AttachToComponent(c,FName('None'),2,2,2,false),'pad_attach')
-  p:SetSkinnedAssetAndUpdate(t.mesh,true)
-  for i=0,1 do
-   local material=c:GetMaterial(i)
-   assert(valid(material),'pad_material')
-   p:SetMaterial(i,material)
-   assert(same(p:GetMaterial(i),material),'pad_material')
-  end
-  assert(p:GetNumBones()==112 and p:GetCollisionEnabled()==0,'pad_setup')
- end
- local function matches(a,b)
-  for _,k in ipairs({'X','Y','Z'}) do
-   if not (math.abs(a.Translation[k]-b.Translation[k])<=.5
-       and math.abs(a.Scale3D[k]-b.Scale3D[k])<=.001) then return false end
-  end
-  local q,r=a.Rotation,b.Rotation
-  return math.abs(1-math.abs(q.X*r.X+q.Y*r.Y+q.Z*r.Z+q.W*r.W))<=.0001
- end
- local function turn(t,angle)
-  local q,c,s=t.rest,math.cos(angle/2),math.sin(angle/2)
-  local target={Translation=t.origin,Scale3D=t.scale,Rotation={
-   X=c*q.X-s*q.Y,Y=s*q.X+c*q.Y,Z=c*q.Z+s*q.W,W=c*q.W-s*q.Z}}
-  t.pose:SetBoneTransformByName(t.name,target,1) -- EBoneSpaces::ComponentSpace
-  return target
- end
- local function rotate(cue,id,u)
-  local t=cue.ring
-  if not t then
-   local source=env.padMeshes and env.padMeshes[id]
-   if not source or u>.25 then return end
-   t={source=source,owner=cue.pad.owner,deadline=u+.12}
-   cue.ring=t
-   build(t)
-   return
-  end
-  local c,p=t.source,t.pose
-  assert(same(c,env.padMeshes[id]) and same(c:GetOwner(),t.owner) and same(c:GetSkeletalMeshAsset(),t.mesh)
-   and valid(p) and same(p:GetAttachParent(),c) and same(p:GetSkinnedAsset(),t.mesh)
-   and p:GetCollisionEnabled()==0 and p.bReplicates==false,'pad_changed')
-  if not t.rest then
-   for i=0,111 do
-    local name=c:GetBoneName(i)
-    if p:GetBoneIndex(name)~=i or not matches(c:GetRefPoseTransform(i),p:GetSocketTransform(name,3)) then
-     assert(u<t.deadline,'pad_bind')
-     return
-    end
-   end
-   t.name=FName('BaseRotate')
-   assert(p:GetBoneIndex(t.name)>=0,'pad_joint')
-   local a=p:GetSocketTransform(t.name,2) -- RTS_Component
-   local v,q,k=a.Translation,a.Rotation,a.Scale3D
-   assert(v.X^2+v.Y^2+v.Z^2<.25,'pad_pivot')
-   t.origin,t.scale={X=v.X,Y=v.Y,Z=v.Z},{X=k.X,Y=k.Y,Z=k.Z}
-   t.rest={X=q.X,Y=q.Y,Z=q.Z,W=q.W}
-   t.probe=turn(t,math.rad(8))
-   return
-  end
-  if not t.hidden then
-   if not matches(t.probe,p:GetSocketTransform(t.name,2)) then
-    assert(u<t.deadline,'pad_stalled')
-    return
-   end
-   assert(c:IsVisible(),'pad_hidden')
-   t.hidden=true
-   c:SetVisibility(false,false)
-   p:SetVisibility(true,false)
-   env.report('VEHICLE_PAD_ROTATION|id='..id)
-  end
-  turn(t,2*math.pi*u*u*(3-2*u))
- end
+ -- The pad's own spin is TA's, played by vehicle_anim.lua (#638); these are only the lamps.
  local function remove(id)
   local cue=running[id]
   if not cue then return end
   running[id]=nil
-  restore(cue)
   for _,lamp in ipairs(cue.lamps) do
    pcall(function()
     if valid(lamp) then
@@ -190,15 +85,6 @@ return function(env)
    if u>=1 or u<0 or not here(cue.pad.owner) then remove(id)
    elseif not cue.due or now>=cue.due then
     cue.due=now+1/30
-    if not cue.static then
-     local ok,why=pcall(rotate,cue,id,u)
-     if not ok then
-      restore(cue)
-      cue.static=true
-      local reason=tostring(why):match('(pad_%w+)$') or 'unavailable'
-      env.report('VEHICLE_PAD_STATIC|id='..id..'|reason='..reason)
-     end
-    end
     update(cue,u)
    end
   end

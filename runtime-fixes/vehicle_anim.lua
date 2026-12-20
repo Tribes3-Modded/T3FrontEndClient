@@ -1,0 +1,252 @@
+-- TA's own station and pad animation, played 1:1 for every viewer (#638, T3BackEndServer#889).
+-- Local-only: never moves an actor, collision shape or replicated vehicle. Animation is art: any failure
+-- leaves the static model that client.lua already checked against the mesh's reference pose.
+-- FIX(vehicle-scenery-animation) #638
+-- Depends on: client.lua passing sceneryMeshes only after the #633 reference pose check; the scenery row's
+-- animation (asset_pack_contract._scenery_animation); the host's T3VehiclePadV1 and T3VehicleBoardV1.
+return function(env)
+ local valid,rows=env.valid,env.rows
+ local scenery=rows.vehicles and rows.vehicles.scenery or {}
+ local SINGLE_NODE,COMPONENT_SPACE,RTS_COMPONENT=1,1,2
+ local POSE_UNITS,POSE_TICKS,BOARD_WAIT,USE_EVERY=1.0,40,15,.1
+ local items,stations,order={},{},{}
+ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ for _,p in ipairs(env.actors) do
+  local spec=scenery[p.role] and scenery[p.role].animation
+  if spec then
+   local item={id=p.id,role=p.role,team=p.team,spec=spec,placement=p,inside=false}
+   items[p.id]=item
+   order[#order+1]=item
+   if p.role=='vehicle_station' then stations[p.linked or false]=item end
+  end
+ end
+ local function report(item,tag,extra)
+  env.report(tag..'|id='..tostring(item.id)..'|role='..item.role..(extra or ''))
+ end
+ local function load(path)
+  local full=path..'.'..assert(path:match('([^/]+)$'),'anim_path')
+  local obj=StaticFindObject(full)
+  if not valid(obj) then obj=env.load(full) end
+  assert(valid(obj) and obj:GetFullName()=='AnimSequence '..full,'anim_asset='..path)
+  return obj
+ end
+ local function play(item,name,now)
+  local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
+  local c=item.source
+  c:SetAnimationMode(SINGLE_NODE)
+  c:SetAnimation(anim.asset)
+  c:SetPlayRate(anim.rate)
+  c:SetPosition(0,false)
+  c:Play(false)
+  item.playing,item.started=name,now
+ end
+ -- The poseable copy that carries TA's spin controls on top of the played sequence.
+ local function dropSpin(item)
+  local p=item.pose
+  item.pose,item.spinning=nil,false
+  pcall(function() if valid(item.source) then item.source:SetVisibility(true,false) end end)
+  pcall(function() if valid(p) then p:SetVisibility(false,false);p:K2_DestroyComponent(item.owner) end end)
+ end
+ -- Back to the static, checked reference pose.
+ local function static(item,reason)
+  if item.dead then return end
+  item.dead=true
+  dropSpin(item)
+  pcall(function()
+   local c=item.source
+   if not valid(c) then return end
+   c:Stop()
+   c:SetAnimation(nil)
+   pcall(function() c.bForceRefpose=true end)
+   c:SetSkinnedAssetAndUpdate(c:GetSkeletalMeshAsset(),true)
+  end)
+  report(item,'ASSET_PACK_ANIM_STATIC','|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
+ end
+ local function bind(item,c,now)
+  item.source,item.owner=c,c:GetOwner()
+  assert(valid(item.owner) and item.owner.bReplicates==false and c:GetCollisionEnabled()==0,'anim_owner')
+  item.anims={}
+  for _,row in ipairs(item.spec.sequences) do
+   item.anims[row.name]={asset=load(row.asset),length=row.length,rate=row.rate}
+  end
+  pcall(function() c.bForceRefpose=false end)
+  play(item,item.spec.rest,now)
+  item.checks=0
+ end
+ -- The played rest pose must match the pack's own (component space, source units) before anything moves.
+ local function pose_error(item)
+  local worst,where=0,nil
+  for index,bone in ipairs(item.spec.bones) do
+   local have=item.source:GetSocketTransform(FName(bone),RTS_COMPONENT).Translation
+   local want=item.spec.rest_pose[index]
+   local d=math.sqrt((have.X-want[1])^2+(have.Y-want[2])^2+(have.Z-want[3])^2)
+   assert(d<math.huge,'anim_pose_nonfinite')
+   if d>worst then worst,where=d,bone end
+  end
+  return worst,where
+ end
+ local function buildSpin(item)
+  local c=item.source
+  local class=StaticFindObject('/Script/Engine.PoseableMeshComponent')
+  assert(valid(class) and class:GetFullName()=='Class /Script/Engine.PoseableMeshComponent','spin_class')
+  local p=item.owner:AddComponentByClass(class,true,{Translation={X=0,Y=0,Z=0},
+    Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}},false)
+  item.pose=p
+  assert(valid(p) and same(p:GetOwner(),item.owner),'spin_component')
+  p:SetVisibility(false,false)
+  p:SetCollisionEnabled(0)
+  p.VisibilityBasedAnimTickOption=0
+  assert(p:K2_AttachToComponent(c,FName('None'),2,2,2,false),'spin_attach')
+  p:SetSkinnedAssetAndUpdate(c:GetSkeletalMeshAsset(),true)
+  for i=0,c:GetNumMaterials()-1 do
+   local material=c:GetMaterial(i)
+   if valid(material) then p:SetMaterial(i,material) end
+  end
+  item.speed,item.target,item.angle={}, {}, {}
+  for i in ipairs(item.spec.spins) do item.speed[i],item.target[i],item.angle[i]=0,0,0 end
+ end
+ -- Rotation about the bone's own axis (bone space, as TA's spin control turns it).
+ local function spun(q,axis,angle)
+  local s,c=math.sin(angle/2),math.cos(angle/2)
+  local x,y,z,w=axis[1]*s,axis[2]*s,axis[3]*s,c
+  return {X=q.W*x+q.X*w+q.Y*z-q.Z*y,Y=q.W*y-q.X*z+q.Y*w+q.Z*x,
+          Z=q.W*z+q.X*y-q.Y*x+q.Z*w,W=q.W*w-q.X*x-q.Y*y-q.Z*z}
+ end
+ local function spin(item,dt)
+  local p,c=item.pose,item.source
+  p:CopyPoseFromSkeletalComponent(c)
+  if not item.spinning then
+   -- Show the copy only once it matches the played pose.
+   for _,bone in ipairs(item.spec.bones) do
+    local a,b=c:GetSocketTransform(FName(bone),RTS_COMPONENT).Translation,p:GetSocketTransform(FName(bone),RTS_COMPONENT).Translation
+    if (a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2>POSE_UNITS^2 then
+     item.copyTicks=(item.copyTicks or 0)+1
+     assert(item.copyTicks<POSE_TICKS,'spin_copy')
+     return
+    end
+   end
+   item.spinning=true
+   c:SetVisibility(false,false)
+   p:SetVisibility(true,false)
+   report(item,'ASSET_PACK_ANIM_SPIN')
+  end
+  for i,row in ipairs(item.spec.spins) do
+   local speed,target=item.speed[i],item.target[i]
+   if speed<target then speed=math.min(target,speed+row.degrees_per_second*dt/math.max(row.spin_up,1e-3))
+   else speed=math.max(target,speed-row.degrees_per_second*dt/math.max(row.spin_down,1e-3)) end
+   item.speed[i]=speed
+   item.angle[i]=(item.angle[i]+math.rad(speed)*dt)%(2*math.pi)
+   local name=FName(row.bone)
+   local t=p:GetBoneTransformByName(name,COMPONENT_SPACE)
+   p:SetBoneTransformByName(name,{Translation=t.Translation,Scale3D=t.Scale3D,
+     Rotation=spun(t.Rotation,row.axis,item.angle[i])},COMPONENT_SPACE)
+  end
+ end
+ local function fire(item,event,now)
+  if not item.source or item.dead or item.checks~=nil then return end
+  for _,row in ipairs(item.spec.triggers) do
+   if row.event==event then
+    play(item,row.play,now)
+    if row.spin~=nil and item.target then
+     for i,spinRow in ipairs(item.spec.spins) do item.target[i]=row.spin and spinRow.degrees_per_second or 0 end
+    end
+    report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play)
+   end
+  end
+  -- A pad whose driver never boards still folds, as the host ends that order.
+  item.waiting=event=='request' and item.role=='vehicle_pad' and now+BOARD_WAIT or nil
+ end
+ local function guarded(item,fn,...)
+  local ok,why=pcall(fn,...)
+  if not ok then static(item,why) end
+ end
+ -- A team member touching the station's own cylinder (TA's Touch) starts its use; leaving ends it.
+ local function occupied(item,gs)
+  local use=item.spec.use
+  if not item.frame then
+   item.frame=assert(env.shapes.source_transform(item.placement.source_transform),'use_frame')
+   local unit=item.frame.scale*rows.cm_per_unit
+   local d=env.shapes.rotate(item.frame.rotation,{use.centre[1]*unit,use.centre[2]*unit,use.centre[3]*unit})
+   local p=item.frame.position
+   item.use={X=p[1]+d[1],Y=p[2]+d[2],Z=p[3]+d[3],radius=use.radius*unit,half=use.half_height*unit}
+  end
+  local at,inside=item.use,false
+  gs.PlayerArray:ForEach(function(_,element)
+   if inside then return end
+   local ps=element:get()
+   if not valid(ps) or ps.r_TeamId~=item.team or ps.bOnlySpectator or ps.r_bDead then return end
+   local pawn=ps:GetPawn()
+   local capsule=valid(pawn) and pawn.CapsuleComponent
+   if not valid(capsule) then return end
+   local pos=pawn:K2_GetActorLocation()
+   local reach=at.radius+capsule:GetScaledCapsuleRadius()
+   inside=(pos.X-at.X)^2+(pos.Y-at.Y)^2<=reach^2
+          and math.abs(pos.Z-at.Z)<=at.half+capsule:GetScaledCapsuleHalfHeight()
+  end)
+  return inside
+ end
+ local function tick(now)
+  for _,item in ipairs(order) do
+   if not item.dead then
+    local dt=math.min(math.max(now-(item.last or now),0),.1)
+    item.last=now
+    if not item.source then
+     local c=env.sceneryMeshes[item.id]
+     if valid(c) and c:IsVisible() then guarded(item,bind,item,c,now) end
+    elseif not valid(item.source) or not valid(item.owner) then
+     item.dead=true
+    elseif item.checks then
+     item.checks=item.checks+1
+     if item.checks>=2 then
+      local ok,worst,bone=pcall(pose_error,item)
+      if ok and worst<=POSE_UNITS then
+       item.checks=nil
+       report(item,'ASSET_PACK_ANIM_READY','|worst='..string.format('%.3f',worst))
+       if #item.spec.spins>0 then guarded(item,buildSpin,item) end
+      elseif not ok or item.checks>=POSE_TICKS then
+       static(item,ok and ('anim_pose|bone='..tostring(bone)..'|worst='..string.format('%.3f',worst)) or worst)
+      end
+     end
+    else
+     if item.pose then
+      local ok,why=pcall(spin,item,dt)
+      if not ok then dropSpin(item);report(item,'ASSET_PACK_ANIM_SPIN_STATIC','|reason='..tostring(why):sub(1,120)) end
+     end
+     if item.spec.use and env.gs and now>=(item.useDue or 0) then
+      item.useDue=now+USE_EVERY
+      local ok,inside=pcall(occupied,item,env.gs)
+      if ok and inside~=item.inside then
+       item.inside=inside
+       guarded(item,fire,item,inside and 'use_enter' or 'use_leave',now)
+      end
+     end
+     if item.waiting and now>=item.waiting then guarded(item,fire,item,'boarded',now) end
+    end
+   end
+  end
+ end
+ local function pad(id,serial,cancel,now)
+  local item=items[id]
+  if item then
+   if serial and item.serial and serial<item.serial then return end
+   item.serial=serial or item.serial
+   -- TA has no cancelled order: a cancelled pad folds as when its driver boards.
+   if not cancel then guarded(item,fire,item,'request',now)
+   elseif item.waiting then guarded(item,fire,item,'boarded',now) end
+  end
+  local station=not cancel and stations[id]
+  if station then guarded(station,fire,station,'request',now) end
+ end
+ local function board(id,serial,now)
+  local item=items[id]
+  if not item or (item.serial and serial~=item.serial) then return end
+  guarded(item,fire,item,'boarded',now)
+ end
+ local function close()
+  for _,item in ipairs(order) do
+   if item.pose then dropSpin(item) end
+   item.dead=true
+  end
+ end
+ return {tick=tick,pad=pad,board=board,close=close}
+end

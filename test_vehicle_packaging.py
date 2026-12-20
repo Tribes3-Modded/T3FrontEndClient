@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent
 MOVEMENT = {'runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua'}
 EXPECTED = {'vehicle_actions.py', 'vehicle_assets.py', 'vehicle_bind.py'} | {
     f'runtime-fixes/vehicle_{name}.lua'
-    for name in 'audio client controls debris driver fleet ground hover hud lights model mounts nozzles runtime scenery shot spawn station view'.split()
+    for name in 'anim audio client controls debris driver fleet ground hover hud lights model mounts nozzles runtime scenery shot spawn station view'.split()
 }
 
 
