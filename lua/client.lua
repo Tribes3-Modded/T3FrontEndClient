@@ -195,17 +195,19 @@ local asset_pack_runtime=function(env)
    component:SetAbsolute(true,true,true)
    if model.kind=='skeletal' then
     -- FIX(asset-pack-skeletal-ref-pose) #633
-    -- Depends on: SkinnedMeshComponent:SetForceRefPose and the pose check below (GetNumBones, GetBoneName,
-    -- GetRefPoseTransform, GetSocketTransform in parent bone space). No animation or leader pose ever evaluates
-    -- this component's pose; without the forced reference pose its parts drew scattered (Blueshift, Dec 20).
+    -- Depends on: SkinnedMeshComponent:SetSkinnedAssetAndUpdate(mesh,true) reinitialising the pose, and the pose
+    -- check below (GetNumBones, GetBoneName, GetRefPoseTransform, GetSocketTransform in parent bone space). No
+    -- animation or leader pose ever evaluates this component's pose; bound without a pose reset its parts drew
+    -- scattered (Blueshift, Dec 20). Retail TRIBES 3 has no SetForceRefPose (a plain C++ call, absent from
+    -- TribesRivals.exe; calling it removed every model, Dec 20). The exe does carry the reflected bForceRefpose
+    -- flag, set here only as a hint: a failed write never removes a model. The check alone decides.
     -- It stays hidden, retail untouched, until the pose matches the mesh's own reference pose.
     component.VisibilityBasedAnimTickOption=0  -- AlwaysTickPoseAndRefreshBones: refresh while hidden
     component:SetVisibility(false,false)
-    component:SetForceRefPose(true)
-    component:SetSkeletalMeshAsset(mesh)
+    pcall(function() component.bForceRefpose=true end)
+    component:SetSkinnedAssetAndUpdate(mesh,true)  -- bReinitPose, as the vehicle debris and lights bind theirs
     local shown=component.SkeletalMesh  -- read back as the champion weapon overlay does
     assert(valid(shown) and shown:GetAddress()==mesh:GetAddress(),'model_set_mesh')
-    component:SetForceRefPose(true)
    else
     assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
    end

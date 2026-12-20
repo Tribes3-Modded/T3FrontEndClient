@@ -36,12 +36,14 @@ function actor:AddComponentByClass(cls,manual,t,defer)
   assert(children==false)
   self.visible,self.everShown=v,self.everShown or v
  end
- if not noForce then
-  function c:SetForceRefPose(v) assert(v and self.visible==false);self.forced=true end
+ -- As retail TRIBES 3: no SetForceRefPose (absent from TribesRivals.exe, #633), the reflected bForceRefpose
+ -- flag (noFlag makes its write fail) and SetSkinnedAssetAndUpdate with a pose reset.
+ if noFlag then
+  setmetatable(c,{__newindex=function(t,k,v) if k=='bForceRefpose' then error('no_property') end rawset(t,k,v) end})
  end
- function c:SetSkeletalMeshAsset(asset)
-  assert(self.collision==0 and self.visible==false and (noForce or self.forced))
-  self.mesh,self.forced=asset,false -- binding may reset the pose hint
+ function c:SetSkinnedAssetAndUpdate(asset,reinit)
+  assert(self.collision==0 and self.visible==false and self.VisibilityBasedAnimTickOption==0)
+  self.mesh,self.reinit=asset,reinit
  end
  function c:GetNumBones() return 3 end
  function c:GetBoneName(i) return 'bone_'..i end
@@ -117,7 +119,8 @@ class VehicleSceneryTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.run_lua("""
                 local c=assert(draw(env,actor,placement))
-                assert(c==added and c.absolute and not c.visible and c.collision==0 and c.forced)
+                assert(c==added and c.absolute and not c.visible and c.collision==0 and c.reinit and c.bForceRefpose)
+                assert(c.SetForceRefPose==nil)
                 assert(#loaded==3 and c.mesh==loaded[1] and c.materials[0]==loaded[2] and c.materials[1]==loaded[3])
                 local t=c.transform
                 local y=placement.role=='vehicle_pad' and 200 or 325
@@ -171,7 +174,7 @@ class VehicleSceneryTests(unittest.TestCase):
                 self.run_ticks("""
                 pose='exploded'
                 tick(6)
-                assert(added.forced and not added.everShown and not added.dead)
+                assert(added.reinit and not added.everShown and not added.dead)
                 assert(not fleet.padMeshes[placement.id])
                 pose='ref'
                 tick(4)
@@ -190,9 +193,10 @@ class VehicleSceneryTests(unittest.TestCase):
                 assert(logs[#logs-1]:find('ASSET_PACK_MODEL_POSE|id=test|role=vehicle_pad|ok=0',1,true))
                 """, 'vehicle_pad')
 
-    def test_force_hint_is_optional_but_readback_is_required(self):
+    def test_pose_flag_is_optional_but_readback_is_required(self):
+        # Guard for asset-pack-skeletal-ref-pose (#633): a failed bForceRefpose write never removes the art.
         self.run_ticks("""
-        noForce=true
+        noFlag=true
         pose='tilted'
         tick(4)
         assert(not added.everShown and not added.dead)
