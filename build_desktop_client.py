@@ -174,6 +174,7 @@ def main():
     projectile_runtime.parent.mkdir(exist_ok=True)
     shutil.copyfile(ROOT/'runtime-fixes/projectile_inheritance.lua', projectile_runtime)
     shutil.copyfile(ROOT/'runtime-fixes/lift_zones.lua', OUTPUT/'runtime-fixes/lift_zones.lua')
+    shutil.copyfile(ROOT/'runtime-fixes/launchers.lua', OUTPUT/'runtime-fixes/launchers.lua')
     shutil.copyfile(ROOT/'runtime-fixes/asset_pack_shapes.lua', OUTPUT/'runtime-fixes/asset_pack_shapes.lua')
     shutil.copyfile(ROOT/'map_soundtracks.py', OUTPUT/'map_soundtracks.py')
     copy_spectator_runtime(manifest, OUTPUT)

@@ -2934,6 +2934,61 @@ local function update_flag_markers(pc,ps,gs)
  markerService(pc,ps,gs)
 end
 
+-- TA launchers (T3BackEndServer#883, Tribes3MapTool#398): the host sets the velocity of a player who touches a
+-- map's launcher; the same shared module launches the local pawn at once so it does not snap back.
+-- FIX(ta-launchers) #630
+-- Depends on: one local controller, pawn and game state in the same world, as for lift zones. Passing nil rows
+-- removes the old pawn from the shared service's delayed poll.
+local observe_launchers=(function()
+ local path,service,failed=@@LAUNCHERS@@,nil,false
+ local owner
+ local function clear()
+  if owner then
+   service(owner.pawn,nil)
+   owner=nil
+  end
+ end
+ local function owns(pc,pawn,gs,world)
+  return not stopped and valid(pc) and valid(gs) and valid(pawn) and pawn.bInitialized
+   and pc:IsLocalPlayerController() and not pc:HasAuthority() and not gs:HasAuthority() and not pawn:HasAuthority()
+   and same_object(pc.Pawn,pawn) and same_object(pawn.Controller,pc)
+   and same_object(world,pc:GetWorld()) and same_object(world,gs:GetWorld()) and same_object(world,pawn:GetWorld())
+ end
+ local function poll_scope()
+  scope()
+  -- Possession can change between the one-second observations.
+  if owner and not owns(owner.pc,owner.pawn,owner.gs,owner.world) then clear() end
+ end
+ local function observe(pc,gs)
+  if not valid(pc) then clear();return end
+  local pawn,world=pc.Pawn,pc:GetWorld()
+  if not owns(pc,pawn,gs,world) then clear();return end
+  local name,rows=gs:GetFullName()
+  if name:find('/Game/Maps/Community/',1,true) then
+   for _,row in pairs(mapDefinitions) do
+    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then rows=row.launchers;break end
+   end
+  end
+  if not rows then clear();return end
+  if owner and not (same_object(owner.pawn,pawn) and same_object(owner.pc,pc)
+      and same_object(owner.gs,gs) and same_object(owner.world,world)) then clear() end
+  if not service then
+   service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=poll_scope,side='client'})
+  end
+  owner={pc=pc,pawn=pawn,gs=gs,world=world}
+  service(pawn,rows)
+ end
+ return function(pc,gs)
+  if path==nil or failed then return end
+  local ok,why=pcall(observe,pc,gs)
+  if not ok then
+   failed=true
+   pcall(clear)
+   report('LAUNCHERS_UNAVAILABLE|'..tostring(why):sub(1,400))
+  end
+ end
+end)()
+
 -- TA conduits (T3BackEndServer#376): the host refunds jet energy inside a map's lift_zones; the same shared
 -- module refunds the local pawn's predicted energy so the bar does not dip and snap back.
 -- FIX(lift-zone-ownership) #609
@@ -6866,6 +6921,7 @@ end)()
 local function client_tick(sys)
     local function suspend_match_services()
         observe_lift_zones(nil,nil)
+        observe_launchers(nil,nil)
         configure_water(nil,nil)
         update_match_music(nil,nil)
         refresh_match_server_label(nil,nil)
@@ -6879,6 +6935,7 @@ local function client_tick(sys)
     end
     if not joined then
         observe_lift_zones(nil,nil)
+        observe_launchers(nil,nil)
         update_match_music(nil,nil)
         local modes=FindAllOf("TopGameMode_Topaz") or {};if #modes~=1 or not valid(modes[1]) then return end
         local gm=modes[1]
@@ -6910,8 +6967,10 @@ local function client_tick(sys)
     if not valid(pc.PlayerState) then return suspend_match_services() end
     if pawnReady then
         observe_lift_zones(pc,gs)
+        observe_launchers(pc,gs)
     else
         observe_lift_zones(nil,nil)
+        observe_launchers(nil,nil)
     end
     reconcile_score_bar('server_label',function()
         if same_object(world,gs:GetWorld()) then refresh_match_server_label(pc,world)

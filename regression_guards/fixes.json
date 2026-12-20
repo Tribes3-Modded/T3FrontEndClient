@@ -980,6 +980,29 @@
         "test_asset_packs.PlainActorClientTest.test_without_a_model_the_station_and_pad_keep_only_their_shapes"
       ],
       "in_game": "pending: Blueshift .002 on GS01 shows no station or pad model (Dec 20); first native check after this lands."
+    },
+    {
+      "id": "ta-launchers",
+      "issues": [
+        630
+      ],
+      "summary": "A converted TA map's launchers (T3BackEndServer#883, Tribes3MapTool#398) launch the local pawn as the host does, so a launch does not snap back. Blueshift is the reference; launches scale by distance only.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The shared runtime-fixes/launchers.lua, pinned in shared-contracts.json and identical to the backend's.",
+        "objectives.lua `launchers` reaching the map row in client_entry.py.",
+        "The client tick observing the local pawn and detaching on travel and missing state, as for lift zones."
+      ],
+      "guards": [
+        "test_launchers.LauncherCatalogTest.test_factory_adapter_metadata_with_only_launchers",
+        "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_launched_through_a_gate",
+        "test_launchers.LauncherRuntimeTest.test_stale_world_and_maps_without_launchers_do_not_launch",
+        "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn",
+        "test_launchers.LauncherRuntimeTest.test_module_ships_in_every_client_package"
+      ],
+      "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     }
   ]
 }

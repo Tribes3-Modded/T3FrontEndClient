@@ -214,6 +214,7 @@ local function noop() end
 local configure_water,update_match_music,refresh_match_server_label=noop,noop,noop
 local configure_geometry,configure_community_lighting,configure_stock_clouds=noop,noop,noop
 local apply_saved_sound_settings=noop
+local observe_launchers=noop
 local joined,externalTravel,SPECTATOR_ROLE=true,true,'player'
 local active,controllers
 local function state() return active end
