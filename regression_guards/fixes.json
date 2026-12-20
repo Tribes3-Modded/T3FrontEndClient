@@ -1335,6 +1335,25 @@
         "test_turret_anim.FlagStandClientTest.test_nothing_places_a_flag_stand"
       ],
       "in_game": "Not checked in game; needs the rebuilt TA-BASE 2026.12.20.001 on the test store."
+    },
+    {
+      "id": "asset-pack-shots-only-role",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#872: a pack role whose TA class blocks shots but not players (the vehicle pad; DeadManWalking, Dec 20) carries players False, and both client copies of asset_pack_shapes build only its weapon copy, as the host does. Players stand on the map's SM_STN_VehicleSpawner_Base.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's asset-pack-shots-only-role and the Map Tool writing gameplay.blocks from TA's flags."
+      ],
+      "guards": [
+        "test_turret_anim.PadShotsOnlyClientTest.test_the_row_and_both_lua_copies_carry_players_false"
+      ],
+      "in_game": "Not checked in game; needs the rebuilt TA-BASE 2026.12.20.001."
     }
   ]
 }

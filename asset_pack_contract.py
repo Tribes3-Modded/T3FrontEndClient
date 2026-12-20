@@ -341,7 +341,16 @@ def role_gameplay(role, entry):
     rows = [_shape(shape, role) for shape in shapes]
     if any(row is None for row in rows):
         return None, 'a collision shape cannot be built at runtime'
-    return {'source_scale': scale, 'pivot': list(pivot['translation']), 'shapes': rows}, None
+    row = {'source_scale': scale, 'pivot': list(pivot['translation']), 'shapes': rows}
+    # FIX(asset-pack-shots-only-role) #872: a role whose TA class blocks shots but not players (the vehicle pad;
+    # DeadManWalking, Dec 20: "the animated parts were likely non collision. I meant the missing base") carries
+    # players False, and asset_pack_shapes builds only its weapon copy. Players stand on the map's own pad base.
+    # Depends on: the Map Tool writing gameplay.blocks from TA's flags (asset-pack-class-collision); a pack without
+    # it keeps both copies, as before.
+    blocks = entry['gameplay'].get('blocks')
+    if isinstance(blocks, dict) and blocks.get('players') is False:
+        row['players'] = False
+    return row, None
 
 
 # Only this verified pair defines a playable fleet. An unrelated vehicle pack

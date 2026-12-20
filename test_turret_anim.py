@@ -262,5 +262,37 @@ class FlagStandClientTest(unittest.TestCase):
         self.assertNotIn("'flag_stand'", text)  # no pack role by that name; retail stand code is separate
 
 
+class PadShotsOnlyClientTest(unittest.TestCase):
+    """FIX(asset-pack-shots-only-role) T3BackEndServer#872: a role TA blocks only shots with (the vehicle pad) is
+    built on the client as a weapon hit box only, as on the host."""
+
+    def rows(self, blocks):
+        import asset_pack_contract as apc
+        document = json.loads((ROOT / 'testdata/asset_packs/TA-BASE.fixture.json').read_bytes())
+        document['roles']['generator']['gameplay']['blocks'] = blocks
+        return apc.runtime_rows([('TA-BASE', document['version'], 'a' * 64, document)], 52.0833)
+
+    def test_the_row_and_both_lua_copies_carry_players_false(self):
+        rows = self.rows({'players': False, 'shots': True})
+        self.assertIs(rows['roles']['generator']['players'], False)
+        self.assertNotIn('players', self.rows({'players': True, 'shots': True})['roles']['generator'])
+        for path in ('runtime-fixes/asset_pack_shapes.lua', 'lua/asset_pack_shapes.lua'):
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            api = lua.execute((ROOT / path).read_text(encoding='utf-8'))
+            def table(value):
+                if isinstance(value, dict):
+                    return lua.table_from({key: table(item) for key, item in value.items()})
+                if isinstance(value, list):
+                    return lua.table_from([table(item) for item in value])
+                return value
+            table = table(rows['roles']['generator'])
+            placement = lua.execute('return {position_cm={0,0,0},rotation_xyzw={0,0,0,1}}')
+            shapes, why = api.world_shapes(table, placement, 1.0)
+            self.assertIsNone(why, path)
+            self.assertIs(shapes.players, False, path)
+            self.assertIn('if shapes.players==false then profiles={profiles[#profiles]} end',
+                          (ROOT / path).read_text(encoding='utf-8'))
+
+
 if __name__ == '__main__':
     unittest.main()
