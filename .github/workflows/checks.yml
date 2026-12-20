@@ -1,5 +1,10 @@
 name: Source checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+    # edited/labeled/unlabeled: the registry coverage check reads the description and labels.
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -50,6 +55,20 @@ jobs:
           else
             python tools/check_commit_message.py --range "$BEFORE..$AFTER"
           fi
+      # Every pull request into test that changes code registers its fix in regression_guards/fixes.json, or says
+      # "Guards: none needed - <reason>" (T3BackEndServer#869, AGENTS.md "Protect confirmed fixes"). Needs full
+      # history; the description goes through the environment, never inline. Only a same-repository head counts as a
+      # promotion.
+      - name: Check code changes carry regression guards
+        if: github.event_name == 'pull_request' && github.base_ref == 'test'
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref || '' }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python tools/check_registry_coverage.py --base "$PR_BASE" --head "$PR_HEAD"
       - name: Check the project milestones were kept current
         # A branch whose commits name a milestone must update that milestone's file.
         shell: bash

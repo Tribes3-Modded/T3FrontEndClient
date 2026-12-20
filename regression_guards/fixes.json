@@ -808,6 +808,29 @@
         "test_asset_packs.ClientLuaTest.test_a_pack_map_without_pack_placements_stops_the_game"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "registry-coverage-ci",
+      "issues": [
+        622
+      ],
+      "summary": "Fail a pull request into test that changes code but adds or changes no regression_guards/fixes.json entry covering it, unless its description says 'Guards: none needed - <reason>' or it is a promotion or labelled no-guards-needed.",
+      "code": [
+        "tools/check_registry_coverage.py"
+      ],
+      "depends_on": [
+        "The Source checks workflow running the check on pull_request events whose base is test, with full history and the PR body, head branch and labels passed through the environment.",
+        "The registry's code lists naming repository paths."
+      ],
+      "guards": [
+        "test_check_registry_coverage.CoverageRuleTest.test_code_without_a_registry_entry_fails_and_lists_the_files",
+        "test_check_registry_coverage.CoverageRuleTest.test_code_with_an_entry_covering_it_passes",
+        "test_check_registry_coverage.CoverageRuleTest.test_docs_tests_and_lists_only_pass",
+        "test_check_registry_coverage.CoverageRuleTest.test_a_guards_line_with_a_reason_passes",
+        "test_check_registry_coverage.CoverageRuleTest.test_promotion_heads_and_the_release_label_are_exempt",
+        "test_check_registry_coverage.GitDiffTest.test_code_only_fails_and_code_with_its_entry_passes"
+      ],
+      "in_game": "Not gameplay: CI only. Verified when this pull request's own check passes on GitHub."
     }
   ]
 }

@@ -1,0 +1,196 @@
+"""Fail a pull request into test that changes code but registers no fix for it (DeadManWalking, Dec 19).
+
+Confirmed fixes kept being undone by later changes (#800), so each repository records its fixes in
+regression_guards/fixes.json and tools/check_fix_registry.py keeps that record true. This check makes sure the
+record grows with the code: every pull request into ``test`` that changes code either adds or changes a registry
+entry whose ``code`` (or ``files``) list covers at least one changed code file, or says why it needs none with a
+line in its description:
+
+    Guards: none needed - <reason>
+
+Exempt: promotions (head branch ``test`` or ``production``) and release or refresh pull requests labelled
+``no-guards-needed``. The same file runs in T3BackEndServer, T3FrontEndClient, Tribes3MapTool and T3ServerGroup.
+
+    python tools/check_registry_coverage.py --base <sha> --head <sha> [--head-ref <branch>] [--labels a,b]
+
+The description comes from --body-file or the PR_BODY environment variable; --head-ref and --labels fall back to
+PR_HEAD_REF and PR_LABELS (comma separated), so CI never puts the description on a command line.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = 'regression_guards/fixes.json'
+PROMOTION_HEADS = {'test', 'production'}
+EXEMPT_LABEL = 'no-guards-needed'
+CODE_SUFFIXES = {
+    '.py', '.pyw', '.lua', '.ps1', '.sh', '.bat', '.cmd', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx',
+    '.c', '.cpp', '.h', '.hpp', '.cs',
+}
+# Folders that never hold shipped code: docs, plans, CI and harness config, test data.
+NOT_CODE_DIRS = {
+    'docs', 'project', '.github', '.claude', '.cursor', '.gemini', '.githooks', 'regression_guards',
+    'examples', 'testdata', 'test-fixtures', 'fixtures', 'tests', 'third-party-notices',
+}
+# Lists and contracts that change by release or review, not by a code fix.
+NOT_CODE_FILES = {
+    'store-maps.json', 'shared-contracts.json', 'source-revisions.json', 'starting_quips.json',
+    'servers/server-group.json', 'servers/server-group-test.json',
+}
+# Registry fields that only record status; editing them alone does not register a change.
+STATUS_FIELDS = {'in_game', 'issues'}
+GUARDS_LINE = re.compile(r'^\s*Guards:\s*none needed\s*[-\u2013\u2014:]\s*(\S.*?)\s*$', re.IGNORECASE | re.MULTILINE)
+
+
+def is_code(name):
+    """True when a changed path is code or runtime JSON the game, host or tool reads."""
+    path = PurePosixPath(name.replace('\\', '/'))
+    text = path.as_posix()
+    if text in NOT_CODE_FILES or path.name in NOT_CODE_FILES:
+        return False
+    if any(part in NOT_CODE_DIRS for part in path.parts[:-1]):
+        return False
+    stem = path.stem.lower()
+    if stem.startswith('test_') or stem.endswith('_test') or stem.endswith('_fixture') or '.fixture' in path.name:
+        return False
+    suffix = path.suffix.lower()
+    return suffix in CODE_SUFFIXES or suffix == '.json'
+
+
+def entry_files(entry):
+    return {str(name).replace('\\', '/') for name in (entry.get('code') or entry.get('files') or [])}
+
+
+def touched_entries(old, new):
+    """Registry entries the change adds, or edits beyond their status fields."""
+    before = {entry.get('id'): entry for entry in (old or {}).get('fixes', []) if isinstance(entry, dict)}
+    rows = []
+    for entry in (new or {}).get('fixes', []):
+        if not isinstance(entry, dict):
+            continue
+        previous = before.get(entry.get('id'))
+        if previous is None:
+            rows.append(entry)
+            continue
+        keys = (set(entry) | set(previous)) - STATUS_FIELDS
+        if any(entry.get(key) != previous.get(key) for key in keys):
+            rows.append(entry)
+    return rows
+
+
+def guards_reason(body):
+    match = GUARDS_LINE.search(body or '')
+    return match.group(1) if match else ''
+
+
+@dataclass
+class Result:
+    ok: bool
+    reason: str
+    unguarded: list = field(default_factory=list)
+    stale: list = field(default_factory=list)
+    covered: list = field(default_factory=list)
+
+
+# FIX(registry-coverage-ci) T3BackEndServer#869: pull requests into test that change code must register guards.
+# Depends on: CI passing the PR base and head commits, head branch, labels and description (PR_BODY) on the
+# pull_request event with full history, and the registry's "code" lists naming repository paths.
+def evaluate(changed, old_registry, new_registry, body='', head_ref='', labels=()):
+    """Decide the check from the changed paths, the registry before and after, and the PR's details."""
+    if head_ref in PROMOTION_HEADS:
+        return Result(True, f'Promotion from {head_ref}: exempt.')
+    if EXEMPT_LABEL in {label.strip() for label in labels}:
+        return Result(True, f'Labelled {EXEMPT_LABEL}: exempt.')
+    code = sorted({name.replace('\\', '/') for name in changed if is_code(name)})
+    if not code:
+        return Result(True, 'No code changed.')
+    reason = guards_reason(body)
+    if reason:
+        return Result(True, f'The description says no guard is needed: {reason}', unguarded=code)
+    touched = touched_entries(old_registry, new_registry)
+    covered = sorted({name for entry in touched for name in entry_files(entry)} & set(code))
+    unguarded = [name for name in code if name not in covered]
+    stale = [entry.get('id', '?') for entry in touched if not entry_files(entry) & set(code)]
+    if not touched:
+        return Result(False, f'Code changed but {REGISTRY} has no new or changed entry.', unguarded=unguarded)
+    if stale:
+        return Result(False, 'These new or changed entries cover none of the changed code files: '
+                      + ', '.join(stale) + '.', unguarded=unguarded, stale=stale, covered=covered)
+    return Result(True, 'Registered: ' + ', '.join(entry.get('id', '?') for entry in touched) + '.',
+                  unguarded=unguarded, covered=covered)
+
+
+def git(root, *args):
+    # Windows can drop empty Git config values from a patched environment; pass a full copy.
+    return subprocess.run(['git', *args], cwd=root, env=os.environ.copy(), capture_output=True, check=True,
+                          text=True, encoding='utf-8').stdout
+
+
+def changed_files(root, base, head):
+    """Paths the pull request adds or changes (git diff base...head); deleted files carry no fix."""
+    return [line for line in git(root, 'diff', '--name-only', '--diff-filter=ACMRT', f'{base}...{head}').splitlines()
+            if line]
+
+
+def registry_at(root, rev):
+    try:
+        text = git(root, 'show', f'{rev}:{REGISTRY}')
+    except subprocess.CalledProcessError:
+        return {}
+    return json.loads(text)
+
+
+def explain(result):
+    lines = [result.reason]
+    if result.covered:
+        lines.append('Covered by the registry: ' + ', '.join(result.covered))
+    if not result.ok:
+        lines.append('')
+        lines.append('This pull request into test changes code without a regression guard entry.')
+        if result.unguarded:
+            lines.append('Unguarded code files:')
+            lines.extend(f'  - {name}' for name in result.unguarded)
+        lines += [
+            '',
+            'To fix it, do one of these:',
+            f'  1. Add or update an entry in {REGISTRY} whose "code" list names the file(s) the fix is in, with',
+            '     its FIX(<id>) comment, Depends on: line and guard test (AGENTS.md, "Protect confirmed fixes").',
+            '  2. If the change needs no guard, add this line to the pull request description, then save it:',
+            '     Guards: none needed - <reason>',
+            f'Release and refresh pull requests may carry the {EXEMPT_LABEL} label instead.',
+        ]
+    elif result.unguarded and not result.reason.startswith('The description'):
+        lines.append('Not covered by an entry (allowed): ' + ', '.join(result.unguarded))
+    return '\n'.join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--base', required=True, help='The pull request base commit.')
+    parser.add_argument('--head', required=True, help='The pull request head commit.')
+    parser.add_argument('--head-ref', default=os.environ.get('PR_HEAD_REF', ''), help='The head branch name.')
+    parser.add_argument('--labels', default=os.environ.get('PR_LABELS', ''), help='Comma-separated PR labels.')
+    parser.add_argument('--body-file', help='A file holding the pull request description (default: PR_BODY).')
+    args = parser.parse_args(argv)
+    body = Path(args.body_file).read_text(encoding='utf-8') if args.body_file else os.environ.get('PR_BODY', '')
+    base = git(ROOT, 'merge-base', args.base, args.head).strip()
+    try:
+        result = evaluate(changed_files(ROOT, base, args.head), registry_at(ROOT, base), registry_at(ROOT, args.head),
+                          body=body, head_ref=args.head_ref, labels=[x for x in args.labels.split(',') if x])
+    except json.JSONDecodeError as error:
+        print(f'error: {REGISTRY} is not valid JSON at the head commit: {error}', file=sys.stderr)
+        return 1
+    print(explain(result), file=sys.stdout if result.ok else sys.stderr)
+    return 0 if result.ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
