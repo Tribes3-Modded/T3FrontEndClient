@@ -16,6 +16,18 @@ During play, approach your team's powered terminal without the flag.
 Release the function keys, press one key, then stay at the terminal
 for about four seconds. A blocked pad or loss of power cancels boarding.
 
+The holographic picker displays three rotating vehicle previews in the
+match HUD. The bay turns amber when you request it. Read the message
+below the controls for host feedback. A highlight only means a request
+was made. Board a nearby teammate with F8 when that option appears.
+Walking away, opening a menu or taking a seat clears the picker. If the
+artwork cannot be displayed the keyboard prompt remains available.
+
+The five picker PNGs are rendered UI artwork. The three 5 by 5 sheets
+hold 25 views each. The deck and selection strip use a 1600 by 900
+reference layout. All five ship in the Starter vehicle inventory. The
+Direct builder needs its paired picker allowlist before packaging.
+
 | Control | Action |
 | --- | --- |
 | F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
