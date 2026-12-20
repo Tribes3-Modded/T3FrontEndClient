@@ -21,9 +21,10 @@ for about four seconds. A blocked pad or loss of power cancels boarding.
 | F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
 | F8 | Board a teammate's Grav Cycle or Beowulf |
 | W / S | Forward / reverse |
+| Mouse | Shrike yaw and pitch. Bank follows turns. |
 | A / D | Turn |
 | Left Shift | Boost forward |
-| Space / Ctrl | Shrike climb / dive |
+| Space / Ctrl | Add vertical thrust up / down |
 | Left mouse | Fire the mounted gun when the hint appears |
 | Home or Backspace | Exit |
 

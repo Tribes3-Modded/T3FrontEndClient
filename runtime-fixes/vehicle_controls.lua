@@ -1,8 +1,30 @@
--- TA-VEH controls (#879 backend, #258 Starter). Only for opted-in paired matches.
+-- Private Direct vehicle controls (#258)
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(pc)
  local keys={}
  for _,name in ipairs({'W','S','A','D','SpaceBar','LeftControl','RightControl','LeftShift','Home','BackSpace'}) do
   keys[name]={KeyName=FName(name)}
+ end
+ local mouseX,mouseY={KeyName=FName('MouseX')},{KeyName=FName('MouseY')}
+ local function mouse()
+  return pc:GetInputAnalogKeyState(mouseX),pc:GetInputAnalogKeyState(mouseY)
+ end
+ local nose,target,steer=0,0,0
+ local function clamp(x,m) return math.max(-m,math.min(m,x)) end
+ -- Steering changes the nose first. Resolve thrust and slip against actual
+ -- velocity so reversing a turn never rotates the existing momentum instantly.
+ local function accelerate(c,v)
+  local f=c.forward
+  local along=v.X*f.X+v.Y*f.Y+v.Z*f.Z
+  local speed=c.thrust>0 and (c.boost and 8200 or 5200) or -2500
+  local drive=c.thrust==0 and -along*.13 or clamp((speed-along)*1.6, c.boost and 3250 or 2750)
+  local grip=c.thrust==0 and .44 or 1.45
+  local pull=math.max(0,math.min(1,along/3000))
+  drive=drive-980*f.Z*pull
+  return {X=f.X*drive-(v.X-along*f.X)*grip,
+          Y=f.Y*drive-(v.Y-along*f.Y)*grip,
+          Z=f.Z*drive-(v.Z-along*f.Z)*grip+3250*c.climb}
  end
  local armed=false
  local previous={}
@@ -16,7 +38,7 @@ return function(pc)
   end
   return down
  end
- local function step(down,enabled,dt,heading,hoverTurn)
+ local function step(down,enabled,dt,heading,hoverTurn,dx,dy)
   local neutral=true
   for _,value in pairs(down) do if value then neutral=false;break end end
   if not enabled then armed=false elseif neutral then armed=true end
@@ -26,13 +48,30 @@ return function(pc)
   local toggle=held('Home') and not previous.Home
   previous=down
   if toggle or finish then
-   armed=false;lift,bank=0,0
+   armed=false;lift,bank=0,0;nose,target,steer=0,0,0
    return {action=finish and 'end' or 'toggle'}
   end
   dt=math.min(0.1,math.max(0,dt))
   local turn=axis('D','A')
   local thrust=axis('W','S')
   local climb=(held('SpaceBar') and 1 or 0)-((held('LeftControl') or held('RightControl')) and 1 or 0)
+  if not hoverTurn and dx~=nil then
+   if not armed then dx,dy,steer,target=0,0,0,nose end
+   if dt>0 then
+    steer=clamp(steer+clamp(dx,140)*.16,55)
+    target=clamp(target+clamp(dy,140)*.145,72)
+   end
+   local rate=clamp(steer*(1-math.exp(-dt*14)),165*dt)
+   steer=steer-rate
+   local delta=clamp(rate+turn*92*dt,180*dt)
+   heading=(heading+delta+180)%360-180
+   nose=nose+clamp((target-nose)*(1-math.exp(-dt*10)),130*dt)
+   bank=bank+(clamp(delta/math.max(dt,.001)*.43,52)-bank)*(1-math.exp(-dt*6))
+   local y,p=math.rad(heading),math.rad(nose)
+   local f={X=math.cos(y)*math.cos(p),Y=math.sin(y)*math.cos(p),Z=math.sin(p)}
+   return {armed=armed,heading=heading,bank=bank,pitch=nose,thrust=thrust,climb=climb,
+           forward=f,boost=held('LeftShift') and thrust>0,moving=thrust~=0 or climb~=0}
+  end
   if hoverTurn then climb=0 end
   heading=(heading+turn*dt*(hoverTurn or 100)+180)%360-180
   local yaw=math.rad(heading)
@@ -44,5 +83,5 @@ return function(pc)
           direction={X=thrust*math.cos(yaw)/mag,Y=thrust*math.sin(yaw)/mag,Z=climb/mag},
           moving=thrust~=0 or climb~=0}
  end
- return read,step
+ return read,step,mouse,accelerate
 end

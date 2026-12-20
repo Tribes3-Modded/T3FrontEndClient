@@ -1,4 +1,6 @@
 -- TA-VEH view (#879 backend, #258 Starter). Only for opted-in paired matches.
+-- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+-- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env,world,view,probe)
  local valid=env.valid
  local active,attempted,closed,resume
@@ -80,8 +82,20 @@ return function(env,world,view,probe)
       and same(s.car,r.pawn) and same(s.root,r.pawn.RootComponent)
       and same(s.camera.RootComponent:GetAttachParent(),s.root)
  end
+ function view.flight(pc,r,pitch,bank)
+  if r.role~='scout_flier' or not view.chaseActive(pc,r) then return end
+  local boom=env.boomFor[r.role]
+  local x,z=boom.position.X,boom.position.Z
+  local angle=math.rad(pitch)
+  active.boom={X=x*math.cos(angle)-z*math.sin(angle),Z=x*math.sin(angle)+z*math.cos(angle)}
+  if not probe then
+   active.camera.RootComponent:K2_SetRelativeLocation({X=active.boom.X,Y=0,Z=active.boom.Z},false,{},true)
+  end
+  active.camera.RootComponent:K2_SetRelativeRotation(
+    {Pitch=boom.pitch+pitch,Yaw=0,Roll=bank*.22},false,{},true)
+ end
  local function clearance(s,now)
-  local boom=env.boomFor[s.role].position
+  local boom=s.boom or env.boomFor[s.role].position
   local at=s.car:K2_GetActorLocation()
   local yaw=math.rad(s.car:K2_GetActorRotation().Yaw)
   local function cast(x,z)
@@ -95,7 +109,7 @@ return function(env,world,view,probe)
   -- a wall only if the higher placement is clear of overhangs too.
   if s.fraction and now>=s.time then t=math.min(t,s.fraction+(now-s.time)*5) end
   local x,z=boom.X*t,boom.Z*t
-  if t<1 and cast(x,boom.Z)==1 then z=boom.Z end
+  if t<1 and boom.Z>0 and cast(x,boom.Z)==1 then z=boom.Z end
   return t,x,z
  end
  local function adjust(pc,p,r,now)
