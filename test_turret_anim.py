@@ -127,6 +127,9 @@ class TurretModelRowTest(unittest.TestCase):
         text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn("entry_for(row,turret,'turret',turret:GetTeamId())", text)
         self.assertIn("CLIENT_LAYOUT_ROLES={generator=true,turret=true}", text)
+        # Every other pack-built layout role (radar and anything new) still stops the client (role_unsupported).
+        self.assertIn("assert(CLIENT_LAYOUT_ROLES[entry.role],'role_unsupported='..tostring(entry.role))", text)
+        self.assertIn("if type(packRoles)=='table' and packRoles.base_turret then", text)
 
 
 if __name__ == '__main__':
