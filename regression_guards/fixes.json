@@ -1306,18 +1306,19 @@
       "issues": [
         648
       ],
-      "summary": "T3BackEndServer#872: the client accepts TA-BASE's flag stand rows (DeadManWalking, Dec 20: use the TA one) and places none, as the host; retail flag stands keep their own collision and the stand perk fix.",
+      "summary": "T3BackEndServer#872: a flag stand is no obstacle (DeadManWalking, Dec 20). TA's TrCTFBase blocks nothing, so the TA-BASE builder writes no flag stand collision, the contract makes no row, and flag_stand never joins CLIENT_ROLES. Nothing places one; retail stands keep the stand perk fix.",
       "code": [
         "asset_packs.py"
       ],
       "depends_on": [
-        "asset_pack_shapes naming no flag_stand layout role or pack actor (the host's asset-pack-flag-stand-unplaced)."
+        "asset_pack_shapes naming no flag_stand layout role or pack actor (the host's asset-pack-flag-stand-unplaced).",
+        "role_gameplay returning no row for a role with no collision shapes."
       ],
       "guards": [
-        "test_turret_anim.FlagStandClientTest.test_a_pack_with_flag_stand_rows_is_accepted",
+        "test_turret_anim.FlagStandClientTest.test_a_flag_stand_without_collision_needs_no_client_role",
         "test_turret_anim.FlagStandClientTest.test_nothing_places_a_flag_stand"
       ],
-      "in_game": "Not placed in game; needs TA-BASE 2026.12.20.001 on the test store."
+      "in_game": "Not checked in game; needs the rebuilt TA-BASE 2026.12.20.001 on the test store."
     }
   ]
 }

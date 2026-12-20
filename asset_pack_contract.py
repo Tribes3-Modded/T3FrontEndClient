@@ -47,10 +47,11 @@ CYLINDER_ROLES = frozenset({'base_turret'})
 # FIX(asset-pack-flag-stand-unplaced) #872
 # Depends on: asset_pack_shapes LAYOUT_ROLES (generator, radar, turret) and ACTOR_ROLES (vehicle station and pad)
 # naming no flag stand, so no host or client ever puts a pack shape on a retail flag stand.
-# A TA flag stand's boxes are built like any role (DeadManWalking, Dec 20: "there are no flag stands in any of our
-# TA maps, so we might as well use the TA one"), and the client accepts the row, but nothing places it: retail flag
-# stands keep their own collision, capture box and the Heavy Defense stand perk with its exploit fix
-# (flag-stand-perk-recovery, #821). Placing TA flag-stand collision is a separate change that touches those fixes.
+# A flag stand is a visual marker with no player collision (DeadManWalking, Dec 20: "the only obstacle should be a
+# deployable or the HD with body block"). TA agrees: no component on TrCTFBase blocks, so the pack builder writes
+# no gameplay.collision for it, role_gameplay returns no row, and the client never has a flag_stand role to refuse.
+# Nothing places one either: retail flag stands keep their capture box and the Heavy Defense stand perk with its
+# exploit fix (flag-stand-perk-recovery, #821).
 BUILT_TURRET_ROLES = frozenset({'base_turret'})
 DEFAULT_STYLE = 'source_game_default'
 STATION_STYLE = 'ta_station_vehicles'
