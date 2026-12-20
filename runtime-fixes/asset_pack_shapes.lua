@@ -279,13 +279,33 @@ local function apply(ue,actor,shapes)
 -- Block on channel 1 (WorldDynamic: the disc's physical projectile) and channel 23 (the fusion mortar). In the third Blueshift match (Dec 19)
  -- every Sparrow hit on the TA boxes (object 0, copied from the mesh) was rejected: "traced against nothing",
  -- BadTraceChannel. Projectiles (Spinfusor, mortar) still did damage through their own explosion.
+ local function hit_box(component)
+  if component==template or component:GetCollisionResponseToChannel(ECC_PAWN)~=RESPONSE_IGNORE then return false end
+  for channel=0,CHANNELS-1 do
+   if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then return true end
+  end
+  return false
+ end
  local receiver=nil
  for _,component in ipairs(retail) do
   local mode=component:GetCollisionEnabled()
-  if receiver==nil and component~=template and (mode==QUERY_ONLY or mode==QUERY_AND_PHYSICS or mode==QUERY_AND_PROBE)
-     and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_IGNORE then
-   for channel=0,CHANNELS-1 do
-    if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then receiver=component;break end
+  if receiver==nil and (mode==QUERY_ONLY or mode==QUERY_AND_PHYSICS or mode==QUERY_AND_PROBE) and hit_box(component) then
+   receiver=component
+  end
+ end
+ -- FIX(asset-pack-turret-receiver) #903: a hit box the game has not switched on yet is still the weapon hit box.
+ -- Depends on: the retail base turret's hit box being CharacterMesh0 (object 16, profile CharacterMesh, Pawn
+ -- ignored, the generator BoxCollision's responses): QueryOnly 15 s into the P1 match (Dec 20), but its collision
+ -- still off when the host places the turret right after its pre-spawn (Blueshift on the test server, Dec 21; Arx
+ -- Novena on the test server, Dec 15). A component with collision off and object WorldStatic (0) is the
+ -- NoCollision preset, never a hit box. The weapon copy is QueryOnly, as the retail hit box is once switched on.
+ local waiting=false
+ if receiver==nil then
+  for i=1,#found do
+   local component=native_element(found[i])
+   if ue.valid(component) and component:GetCollisionEnabled()==0 and component:GetCollisionObjectType()~=0
+      and hit_box(component) then
+    receiver=component;waiting=true;break
    end
   end
  end
@@ -298,6 +318,7 @@ local function apply(ue,actor,shapes)
  end
  -- The movement copy blocks players as the mesh did; the weapon copy takes hits as the hit box did.
  local profiles={profile(template),profile(receiver)}
+ if waiting then profiles[2].enabled=QUERY_ONLY end
  local object,enabled=profiles[1].object,profiles[1].enabled
  local made,failure=add_copies(ue,actor,shapes,profiles)
  if not made then return nil,failure end
@@ -334,9 +355,18 @@ local function apply(ue,actor,shapes)
    off=off+1
   end
  end
+ -- The waiting hit box takes no hit once the game switches it on: only the TA shapes do (asset-pack-turret-receiver).
+ if waiting then
+  for channel=0,CHANNELS-1 do
+   if receiver:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then
+    receiver:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE)
+   end
+  end
+ end
  ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
            '|volumes_kept='..kept..'|floor_kept='..floor..'|object='..tostring(object)..'|mode='..tostring(enabled)..
-           '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[2].object))
+           '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[2].object)..
+           '|weapon_waiting='..(waiting and 1 or 0))
  return made,nil
 end
 

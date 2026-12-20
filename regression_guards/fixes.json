@@ -1385,6 +1385,42 @@
         "test_asset_packs.PlainActorClientTest.test_corrected_terminal_stays_inside_its_render_bounds"
       ],
       "in_game": "pending: TA-BASE 2026.12.20.001 is on the test store gated to 2026.12.20.008; first check on a .008 Starter with Blueshift."
+    },
+    {
+      "id": "asset-pack-turret-receiver",
+      "issues": [
+        648
+      ],
+      "summary": "The shared asset_pack_shapes.lua (T3BackEndServer#903) takes a retail hit box the game has not switched on yet as the weapon receiver: the base turret's CharacterMesh0 still has collision off when the turret is placed, which stopped Blueshift at setup on .008. The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer's asset-pack-turret-receiver guards on the same module (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_one_object_without_a_hit_box_stays_retail_and_the_rest_still_builds"
+      ],
+      "gap": "The receiver rule's own tests live with the module in T3BackEndServer (test_asset_pack_shapes.TurretTest); the client pins the same bytes.",
+      "in_game": "pending: Blueshift v005 on a test host with T3BackEndServer#903's fix."
+    },
+    {
+      "id": "asset-pack-object-fallback",
+      "issues": [
+        648
+      ],
+      "summary": "A pack generator or turret whose collision can't be built on the client stays retail (collision and look) and is logged (ASSET_PACK_COLLISION_FALLBACK), as on the host (T3BackEndServer#903); the other pack objects are still built. Before, the client's asset pack runtime stopped with a RUNTIME_ERROR.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "asset_pack_shapes.apply leaving the actor fully retail on every failure."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_one_object_without_a_hit_box_stays_retail_and_the_rest_still_builds"
+      ],
+      "in_game": "pending: a client on a test host logs ASSET_PACK_COLLISION_FALLBACK instead of stopping when one object fails."
     }
   ]
 }
