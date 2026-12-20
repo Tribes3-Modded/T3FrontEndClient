@@ -37,6 +37,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #584 Guard the client flag handoff and radar together with host death drops
 - [ ] #640 Turrets: follow live aim, recoil and state poses with TA's controls
 - [ ] #648 Draw TA's base turret on retail turrets: model, live aim, fire and impact effects
+- [ ] #660 Client release lacks turret_anim.lua; players dropped from TA-BASE maps
 
 ## Progress log
 
@@ -82,3 +83,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-20: T3BackEndServer#872: station cook re-pinned to TA-BASE 2026.12.20.001 as published (manifest 1a0cf192, gated to .008); render repair and bounds key follow it. Not checked in game.
 - 2026-12-20: T3BackEndServer#872: asset_pack_contract.py copies the backend's FIX(ta-base-station-repin) comment at TA_STATION_PACK (#657, with T3BackEndServer#898); comment only, pin unchanged. Not checked in game.
 - 2026-12-20: T3BackEndServer#903: shared asset_pack_shapes.lua takes the turret's not-yet-on hit box; client.lua keeps one failed generator or turret retail and logs it instead of stopping. Not checked in game.
+- 2026-12-20: #660: client releases now carry runtime-fixes/turret_anim.lua; a derived list of the match Lua's runtime files guards every release builder and the release build refuses a package without one; a missing turret animation logs ASSET_PACK_TURRET_ANIM|ok=0 and keeps the model still instead of sending the player home. dev/aoakeley; offline tests and revert proofs only, not verified in game.

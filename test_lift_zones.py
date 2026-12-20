@@ -249,7 +249,9 @@ activate(first)
         self.assertIn("template.replace('@@LIFT_ZONES@@'", entry)
 
     def test_module_ships_in_every_client_package(self):
-        for name in ('tools/build_client_release.py', 'build_desktop_client.py', 'starter_update.py'):
+        import build_desktop_client  # copies the tuple it builds from (#660)
+        self.assertIn('runtime-fixes/lift_zones.lua', build_desktop_client.MATCH_RUNTIME)
+        for name in ('tools/build_client_release.py', 'starter_update.py'):
             self.assertIn("'runtime-fixes/lift_zones.lua'", (ROOT / name).read_text(encoding='utf-8'), name)
 
 

@@ -9,7 +9,8 @@ import subprocess
 import zipfile
 from community_maps import declared_maps, options
 from build_dynamic_client import require_spectator_runtime, copy_spectator_runtime
-from starter_update import VEHICLE_FILES
+from starter_update import ASSET_PACK_FILES, TA_MOVEMENT_FILES, VEHICLE_FILES
+from tools.match_runtime_files import RELEASE_ONLY
 from tools.build_starter_update import bundled_client_entry, source_payload
 
 ROOT = Path(__file__).resolve().parent
@@ -99,6 +100,12 @@ shell.Run command, 1, False
     return {name+'.vbs':script, name+'.bat':batch}
 
 
+# FIX(release-match-runtime-files) #660: the match runtime files besides the vehicle ones (copy_vehicle_runtime).
+# Depends on: tools/match_runtime_files.required, which the guard compares with this tuple.
+MATCH_RUNTIME = ('runtime-fixes/projectile_inheritance.lua', *TA_MOVEMENT_FILES,
+                 *(name for name in ASSET_PACK_FILES if name.startswith('runtime-fixes/')), *RELEASE_ONLY)
+
+
 def copy_vehicle_runtime(output):
     # Pair the adapter with the files it loads even for a pre-station dynamic client.
     for name in ('lua/client.lua', *VEHICLE_FILES):
@@ -179,12 +186,9 @@ def main():
     # stale generated CLI from its otherwise verified content source.
     (OUTPUT/'client.py').write_bytes(bundled_client_entry((ROOT/'client_entry.py').read_bytes(),
                                                          (ROOT/'lua/weather.lua').read_bytes()))
-    projectile_runtime = OUTPUT/'runtime-fixes/projectile_inheritance.lua'
-    projectile_runtime.parent.mkdir(exist_ok=True)
-    shutil.copyfile(ROOT/'runtime-fixes/projectile_inheritance.lua', projectile_runtime)
-    shutil.copyfile(ROOT/'runtime-fixes/lift_zones.lua', OUTPUT/'runtime-fixes/lift_zones.lua')
-    shutil.copyfile(ROOT/'runtime-fixes/launchers.lua', OUTPUT/'runtime-fixes/launchers.lua')
-    shutil.copyfile(ROOT/'runtime-fixes/asset_pack_shapes.lua', OUTPUT/'runtime-fixes/asset_pack_shapes.lua')
+    (OUTPUT/'runtime-fixes').mkdir(exist_ok=True)
+    for name in MATCH_RUNTIME:
+        shutil.copyfile(ROOT/name, OUTPUT/name)
     copy_vehicle_runtime(OUTPUT)
     shutil.copyfile(ROOT/'map_soundtracks.py', OUTPUT/'map_soundtracks.py')
     copy_spectator_runtime(manifest, OUTPUT)

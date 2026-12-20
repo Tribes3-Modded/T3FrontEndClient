@@ -960,7 +960,8 @@ class SharedCopyTest(unittest.TestCase):
             self.assertIn(name, ALLOWED)
         desktop = (ROOT / 'build_desktop_client.py').read_text(encoding='utf-8')
         self.assertIn("'asset_pack_contract.py','asset_packs.py'", desktop)
-        self.assertIn("runtime-fixes/asset_pack_shapes.lua', OUTPUT/'runtime-fixes/asset_pack_shapes.lua'", desktop)
+        import build_desktop_client  # copies the tuple it builds from (#660)
+        self.assertIn('runtime-fixes/asset_pack_shapes.lua', build_desktop_client.MATCH_RUNTIME)
 
     def test_staged_asset_pack_models_are_not_map_content(self):
         import compare_map_packages

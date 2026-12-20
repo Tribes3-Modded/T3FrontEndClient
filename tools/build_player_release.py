@@ -5,6 +5,9 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.verify_player_release import map_catalog,safe_name
+# FIX(release-match-runtime-files) #660: the player release carries the release-only match runtime files too.
+# Depends on: tools/match_runtime_files.RELEASE_ONLY naming them.
+from tools.match_runtime_files import RELEASE_ONLY
 from starter_update import ASSET_PACK_FILES, TA_MOVEMENT_FILES, VEHICLE_FILES
 SOURCE_MEMBERS={name:name for name in (
  'server_access.py','server_access_contract.py',
@@ -19,7 +22,7 @@ SOURCE_MEMBERS={name:name for name in (
 SOURCE_MEMBERS['client.py']='client_entry.py'
 NEW_SOURCE_MEMBERS={'map_sync.py','map_sync_contract.py','store_transfer.py','starter_update.py','starter_update_signing.py','map_soundtracks.py',
                     'starter_tls.py','third_party/certifi/ca-bundle.crt','third_party/certifi/LICENSE',
-                    'runtime-fixes/projectile_inheritance.lua', *TA_MOVEMENT_FILES, *ASSET_PACK_FILES, *VEHICLE_FILES}
+                    'runtime-fixes/projectile_inheritance.lua', *TA_MOVEMENT_FILES, *ASSET_PACK_FILES, *VEHICLE_FILES, *RELEASE_ONLY}
 SOURCE_MEMBERS.update({name:name for name in NEW_SOURCE_MEMBERS})
 
 def encoded(value):return (json.dumps(value,indent=2)+'\n').encode()

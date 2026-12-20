@@ -119,11 +119,23 @@ local asset_pack_runtime=function(env)
  -- NetMulticast_InvokeGameplayCueExecuted_WithParams (probe 2, Dec 20); the component's owner being the turret.
  local FIRE_CUE='GameplayCue.Shoot.Fire'
  local FIRE_RPC='/Script/GameplayAbilities.AbilitySystemComponent:NetMulticast_InvokeGameplayCueExecuted_WithParams'
+ -- FIX(turret-anim-optional) #660: a turret_anim.lua that won't load leaves the TA turret model still (no aim or
+ -- recoil), logged once; it never ends the player's match (a .009 client without the file was sent home).
+ -- Depends on: turrets staying a table of bind/tick/stop/fired, and RUNTIME_ERROR lines ending the client match.
+ local STILL_TURRETS={bind=function()end,tick=function()end,stop=function()end,fired=function()end}
  local function turret_aim()
   if not turrets then
-   local start=assert(loadfile(directory()..'turret_anim.lua'))()
-   turrets=start({valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
-                  rotate=module().rotate})
+   local ok,start=pcall(function() return assert(loadfile(directory()..'turret_anim.lua'))() end)
+   if ok then
+    ok,start=pcall(start,{valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
+                          rotate=module().rotate})
+   end
+   if not ok then
+    report('ASSET_PACK_TURRET_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
+    turrets=STILL_TURRETS
+    return turrets
+   end
+   turrets=start
   end
   if not turretHooked then
    turretHooked=true
