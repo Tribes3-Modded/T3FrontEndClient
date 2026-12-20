@@ -331,6 +331,31 @@ class ClientPreparationTest(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'expired'):self.claim(descriptor,clock=lambda:float('inf'))
  def stable(self):
   return lock_stable_game(self.package,self.source,self.workspace)
+ def test_vehicle_join_retires_stale_pad_copy_without_changing_optional_cache(self):
+  import asset_packs
+  import vehicle_assets as vehicles
+  raw=b'old pad mesh'
+  row=dict(path='content/Community/AssetPacks/TA/BASE/VehiclePad/Mesh.uasset',
+           bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+  cache=asset_packs.model_content_file(self.workspace,row['sha256'])
+  cache.parent.mkdir(parents=True,exist_ok=True)
+  cache.write_bytes(raw)
+  models=([(row,cache)],{'TA-BASE':'2026.12.19.001'})
+  announcement=dict(style='source_game_default',packs=[vehicles.BASE_PACK,vehicles.PACK])
+  with self.stable() as stable:
+   before=self.prepare(stable=stable,asset_pack_models=models)
+   pad=stable.game/'Topaz/Content'/vehicles.STATION.namespace/'VehiclePad'
+   self.assertEqual((pad/'Mesh.uasset').read_bytes(),raw)
+   with patch.object(asset_packs,'cached',return_value=b'verified fixture'):
+    selected=vehicles.compatible_models(announcement,self.workspace,models)
+   fresh=self.prepare(stable=stable,asset_pack_models=selected)
+   self.assertNotEqual(before['sha256'],fresh['sha256'])
+   self.assertEqual(self.claim(fresh,stable=stable)['asset_pack_models'],{})
+   self.assertEqual(list(pad.iterdir()),[])
+   self.assertEqual(cache.read_bytes(),raw)
+   ordinary=self.prepare(stable=stable,asset_pack_models=models)
+   self.assertEqual(self.claim(ordinary,stable=stable)['asset_pack_models'],models[1])
+   self.assertEqual((pad/'Mesh.uasset').read_bytes(),raw)
  def test_damaged_ready_is_rebuilt_once_on_the_same_install(self):
   with self.stable() as stable:
    self.prepare(stable=stable)

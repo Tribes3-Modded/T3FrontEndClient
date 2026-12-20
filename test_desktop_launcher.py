@@ -81,7 +81,8 @@ class MutatorLobby(FakeLobby):
             if rules.get('botCount', old['botCount']) + len(self.room['players']) > self.capacity:
                 raise CommunityError(f'Players and bots must fit within the {self.capacity} match slots.')
             rules_update = {**old, **rules}
-            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked', 'speedCaps')
+            fields = ('weather', 'boundary', 'matchLimits', 'waitForAllPlayers', 'locked', 'speedCaps',
+                      'stationVehicles')
             self.room = {**self.room, 'rules': rules_update,
                          **{key: settings[key] for key in fields if key in settings}}
             return self.room
@@ -2554,6 +2555,61 @@ class DesktopTest(unittest.TestCase):
             for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
                 app.restore_lobby_mutators(dict(app.room, matchMode=mode))
                 self.assertEqual(apply.call_args.args[1].get('matchLimits'), limits)
+
+    def test_vehicle_station_toggle_is_per_map_and_resets_outside_presets(self):
+        from desktop_launcher import lobby_rule_snapshot
+
+        lobby = MutatorLobby(speedCapsEnabled=True)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        app.render(room)
+        toggle = app.stations.widget
+        self.assertFalse(toggle.winfo_manager())
+        room['stationVehicles'] = False
+        app.render(room)
+        self.assertEqual(toggle.winfo_manager(), 'grid')
+        self.assertEqual(toggle.cget('state'), 'normal')
+        self.assertFalse(app.stations.enabled.get())
+        self.assertLess(app.weather_row.grid_info()['row'], toggle.grid_info()['row'])
+        self.assertLess(toggle.grid_info()['row'], app.boundary_row.grid_info()['row'])
+        self.assertTrue(app.speed_caps_row.winfo_manager())
+        toggle.invoke()
+        self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is True)
+        self.assertIn(('rules', {'stationVehicles': True}), lobby.calls)
+        self.assertNotIn('stationVehicles', lobby_rule_snapshot(app.room, app.caps))
+        self.assertFalse(app.lobby_rules_path.exists())
+        app.reset_lobby_mutators()
+        self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is False)
+        self.assertFalse(app.stations.enabled.get())
+        self.assertEqual([call[1] for call in lobby.calls if call[0] == 'rules'],
+                         [{'stationVehicles': True}, {'stationVehicles': False}])
+
+    def test_vehicle_station_toggle_handles_stale_nonleader_and_unsupported_rooms(self):
+        lobby = MutatorLobby()
+        app = self.new_mutator_starter(lobby)
+        room = dict(lobby.create('One'), stationVehicles=True)
+        toggle = app.stations.widget
+        with patch.object(app, 'call_action') as call:
+            for locked in (dict(room, playerId='guest'), dict(room, phase='ready')):
+                app.render(locked)
+                self.assertTrue(app.stations.enabled.get())
+                self.assertEqual(toggle.cget('state'), 'disabled')
+                app.stations.change()
+            for unavailable in (lobby.room, dict(room, stationVehicles=1), dict(room, matchMode='tdm')):
+                app.render(unavailable)
+                self.assertFalse(toggle.winfo_manager())
+                self.assertFalse(app.stations.enabled.get())
+                app.stations.change()
+            call.assert_not_called()
+
+        app.render(room)
+        with patch.object(app, 'run_async') as queue:
+            toggle.invoke()
+            work, _done = queue.call_args.args
+            app.room = dict(room, map='Other')
+            with self.assertRaisesRegex(CommunityError, 'selected map'):
+                work()
+        self.assertFalse(any(op[0] == 'rules' for op in lobby.calls))
 
     def test_speed_caps_apply_only_valid_edits_from_the_setup_leader(self):
         from desktop_launcher import lobby_rule_snapshot

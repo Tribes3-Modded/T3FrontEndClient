@@ -1,0 +1,1634 @@
+"""Offline TA-VEH player runtime. Fake native actors, replication and clock, real station tick."""
+from pathlib import Path
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+from asset_pack_contract import TA_VEHICLE_PACK
+
+
+RUNTIME = Path(__file__).resolve().parent / 'runtime-fixes'
+MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
+FIXTURE = r"""
+function object()
+ local o={}
+ function o:GetAddress() return self end
+ function o:GetWorld() return self.world or world end
+ function o:HasAuthority() return self.authority==true end
+ function o:GetFullName() return self.name or '/Engine/Transient.fixture' end
+ function o:GetParent() return self.parent end
+ return o
+end
+world,gs,sys,clock,pc,ps,p=object(),object(),object(),object(),object(),object(),object()
+function sys:IsServer() return false end
+function sys:IsStandalone() return false end
+now,live,keys,events,actions=0,true,{},{},{}
+function clock:GetTimeSeconds(w) assert(w==world);return now end
+function clock:IsGamePaused() return false end
+function ExecuteInGameThreadWithDelay(ms,fn)
+ assert((ms==16 or ms==1) and scheduled==nil);delay=ms;scheduled=fn;return 1
+end
+function tick(down,dt)
+ keys=down or {};now=now+(dt or .2)
+ local run=assert(scheduled,'scheduled tick missing');scheduled=nil;run()
+end
+function report(message)
+ events[#events+1]=message
+ if message:match('^VEHICLE_ACTION|') then actions[#actions+1]=message end
+end
+function FName(key) return key end
+function FText(text) return text end
+ps.r_TeamId,ps.r_bDead=2,false
+pc.Pawn,pc.PlayerState,pc.target=p,ps,p
+p.bInitialized,p.PlayerState,p.Controller=true,ps,pc
+p.pos={X=-1210,Y=9000,Z=210}
+function p:K2_GetActorLocation() return self.pos end
+function pc:IsLocalPlayerController() return not self.remote end
+function pc:IsMoveInputIgnored() return self.ignoreMove end
+function pc:IsLookInputIgnored() return self.ignoreLook end
+function pc:IsInputKeyDown(key) return keys[key.KeyName]==true end
+function pc:WasInputKeyJustPressed(key) return false end
+function pc:SetControlRotation(rot) self.rotation=rot end
+function pc:GetViewTarget() return self.target end
+function pc:SetViewTargetWithBlend(a) self.target=a end
+
+-- A foreign overlay is discovered before the local player's. Only the latter can be used.
+local overlay,foreign,panel,canvas,textClass,cameraClass=object(),object(),object(),object(),object(),object()
+cameraClass.name='Class /Script/Engine.CameraActor'
+local types={['/Script/Engine.Default__KismetSystemLibrary']=sys,['/Script/Engine.Default__GameplayStatics']=clock,
+ ['/Script/UMG.CanvasPanel']=canvas,['/Script/UMG.TextBlock']=textClass,['/Script/Engine.CameraActor']=cameraClass}
+function StaticFindObject(path) return assert(types[path],path) end
+function FindAllOf(name) assert(name=='UI_Game_Overlays_C');return noHud and {} or {foreign,overlay} end
+function overlay:GetOwningPlayer() return pc end
+function foreign:GetOwningPlayer() return object() end
+overlay.Flags=object();overlay.Flags.parent=panel;foreign.Flags=overlay.Flags
+function panel:IsA(cls) return cls==canvas end
+function panel:AddChildToCanvas(widget)
+ assert(widget==label);widget.parent=self
+ local slot=object()
+ for _,k in ipairs({'SetAnchors','SetAlignment','SetAutoSize','SetPosition','SetZOrder'}) do
+  slot[k]=function()end
+ end
+ return slot
+end
+function StaticConstructObject(cls,owner)
+ assert(cls==textClass and owner==overlay and (not label or not label.parent))
+ label=object();label.Font={}
+ for _,k in ipairs({'SetJustification','SetFont','SetColorAndOpacity','SetShadowColorAndOpacity','SetShadowOffset'}) do
+  label[k]=function()end
+ end
+ function label:SetVisibility(v) assert(v==4) end
+ function label:SetText(text) self.text=text end
+ function label:RemoveFromParent() self.parent=nil end
+ return label
+end
+function world:SpawnActor(cls)
+ assert(cls==cameraClass)
+ local c=object();camera=c;c.RootComponent=object();c.CameraComponent=object()
+ function c:SetActorEnableCollision(value) assert(not value) end
+ function c.RootComponent:K2_AttachToComponent(parent) self.parent=parent;return true end
+ function c.RootComponent:GetAttachParent() return self.parent end
+ function c.RootComponent:K2_SetRelativeLocation(loc) self.loc=loc end
+ function c.RootComponent:K2_SetRelativeRotation(rot) self.rot=rot end
+ function c.CameraComponent:SetFieldOfView(fov) self.fov=fov end
+ function c:K2_DestroyActor() assert(not self.dead);self.dead=true end
+ return c
+end
+
+-- Simulate two replicated vehicles without a game, asset loader, physics scene or network.
+visible,drops,groundReleased={},0,0
+function vehicle(id,role)
+ local a,v=object(),object()
+ a.RootComponent=object();a.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+ function a:GetOwner() return v end
+ v.PlayerState,v.Controller,v.CharacterMovement,v.RootComponent=ps,pc,object(),object()
+ v.CharacterMovement.MovementMode=5
+ function v:K2_GetActorRotation() return {Yaw=self.yaw or 0} end
+ function v.CharacterMovement:StopMovementImmediately() self.stopped=true end
+ function v:K2_GetActorLocation() return {X=100,Y=200,Z=130} end
+ function v:GetVelocity() return {X=0,Y=0,Z=0} end
+ function v:AddMovementInput(d,scale,force) assert(scale==1 and not force);self.input=d end
+ visible[id]={id=id,team=2,pawn=v,actor=a,role=role}
+ return v
+end
+function possess(v) pc.Pawn,pc.target=v,v end
+function crewVehicle(id,role)
+ local hull=vehicle(id,role)
+ hull.PlayerState,hull.Controller=object(),object()
+ hull.PlayerState.r_TeamId=2
+ hull.pos={X=p.pos.X,Y=p.pos.Y,Z=p.pos.Z}
+ function hull:K2_GetActorLocation() return self.pos end
+ function hull:GetVelocity() return {X=0,Y=self.speed or 0,Z=0} end
+ local row=visible[id]
+ row.actor.RootComponent.AttachChildren={GetArrayNum=function(self)return #self end}
+ row.model={passengerAnchor=function(v) assert(v==hull);return row.actor.RootComponent end}
+ return hull
+end
+function ride(id)
+ local row=visible[id]
+ local seat,root=object(),object()
+ seat.PlayerState,seat.Controller,seat.bReplicates=ps,pc,true
+ seat.RootComponent,seat.CapsuleComponent,seat.CharacterMovement=root,root,object()
+ seat.CharacterMovement.MovementMode=0
+ function seat:GetClass() return {GetFullName=function()return 'Class /Script/Engine.Character' end} end
+ function seat:GetAttachParentActor() return row.actor end
+ root.parent,root.socket=row.actor.RootComponent,'Passenger'
+ function root:GetAttachParent() return self.parent end
+ function root:GetAttachSocketName() return {ToString=function()return self.socket end} end
+ root.parent.AttachChildren[1]=root
+ possess(seat)
+ return seat
+end
+modules.model=function()end
+modules.fleet=function()
+ return {prepare=function(w) assert(w==world) end,refresh=function() return visible end,
+   lookup=function(v)
+    for _,row in pairs(visible) do if row.pawn==v then return row,row.actor.RootComponent end end
+   end}
+end
+modules.spawn=function(ctx)
+ assert(ctx.replica)
+ return {bind_replica=function(v)
+  local body=object()
+  function body:K2_SetRelativeRotation(rot) self.rot=rot end
+  local hull={body=body,boxes={}}
+  for i,b in ipairs(v.parts or {{extent={X=60,Y=50,Z=40}}}) do
+   local box=object()
+   function box:GetOwner()return b.owner or v end
+   function box:GetCollisionEnabled()return 1 end
+   function box:K2_GetComponentLocation()
+    local pos=v:K2_GetActorLocation()
+    return {X=pos.X+(b.x or 0),Y=pos.Y+(b.y or 0),Z=pos.Z+(b.z or 0)}
+   end
+   function box:K2_GetComponentRotation()return {Pitch=b.pitch or 0,Yaw=b.yaw or 0,Roll=b.roll or 0} end
+   hull.boxes[i]={component=box,extent=b.extent}
+  end
+  return hull
+ end,unbind_replica=function() drops=drops+1;return true end}
+end
+local groundFactory=modules.ground
+modules.ground=function(ctx,rangeOnly)
+ if rangeOnly then return groundFactory(ctx,true) end
+ return function()return 0 end,function()groundReleased=groundReleased+1 end,
+        function(a,b,boxes,delta)
+         assert(a==pc.Pawn and b==pc.Pawn)
+         checkedDelta=delta
+         return wall==true
+        end
+end
+function loadfile(path)
+ local key=assert(path:match('^fixture/vehicle_([a-z]+)%.lua$'))
+ return function()return assert(modules[key],key)end
+end
+env={infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
+ player=true,live=function()return live end,scope=function()return sys end,report=report,signature=function()end,
+ directory='fixture/',rows={cm_per_unit=1.92,vehicles={choices={}}},
+ shapes={pack_actors=function()return 4 end,source_transform=function(frame)return frame end},
+ actors={{id='west',team=1,linked='a',role='vehicle_station',source_transform={position_cm={0,0,0}}},
+         {id='b',team=2,linked='east',role='vehicle_pad',source_transform={}},
+         {id='east',team=2,linked='b',role='vehicle_station',source_transform={position_cm={-1210,9000,210}}},
+         {id='a',team=1,linked='west',role='vehicle_pad',source_transform={}}}}
+"""
+
+
+NOZZLE_FIXTURE = r"""
+-- Roll 180 on the mirrored side. A world rotation on the wrong axis or
+-- reusing the previously animated transforms would break the readback.
+srv=vehicle(4,'scout_flier')
+vehicle(5,'assault_tank');vehicle(6,'grav_cycle')
+local a=visible[4].actor
+source=a.RootComponent
+source.visible=true
+local cls,mesh,mat=object(),object(),object()
+cls.name='Class /Script/Engine.PoseableMeshComponent'
+mesh.name='SkeletalMesh /Game/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike.SK_VEH_Shrike'
+local find=StaticFindObject
+function StaticFindObject(path)
+ if path=='/Script/Engine.PoseableMeshComponent' then if not noClass then return cls end;return end
+ return find(path)
+end
+changes,created,vertical=0,0,0
+function srv:GetVelocity()return {X=0,Y=0,Z=vertical} end
+function source:IsVisible() return self.visible end
+function source:SetVisibility(v,kids) assert(not kids);self.visible=v end
+function source:GetMaterial(i) assert(i==0);return mat end
+function source:GetSkeletalMeshAsset() if wrongMesh then return object() end;return mesh end
+function source:GetNumBones() return 24 end
+function source:GetBoneName(i) return i==7 and 'L_rearEngine' or i==9 and 'R_rearEngine' or 'part'..i end
+local function rest(name)
+ local mirror=name=='R_rearEngine'
+ return {Translation={X=mirror and -30 or 30,Y=-123,Z=70},
+         Rotation={X=mirror and 1 or 0,Y=0,Z=0,W=mirror and 0 or 1},Scale3D={X=1,Y=1,Z=1}}
+end
+function source:GetRefPoseTransform(i) return rest(self:GetBoneName(i)) end
+function ready()
+ local count=0
+ for _,msg in ipairs(events) do if msg=='VEHICLE_NOZZLES_READY|id=4' then count=count+1 end end
+ return count
+end
+function near(a,b) assert(math.abs(a-b)<.001,tostring(a)..' vs '..tostring(b)) end
+function angle(name)
+ local rotation=pose.values[name].Rotation
+ local q=rest(name).Rotation
+ return math.deg(2*math.atan(q.W*rotation.X-q.X*rotation.W,q.W*rotation.W+q.X*rotation.X))
+end
+function a:AddComponentByClass(klass,manual,transform,defer)
+ assert(klass==cls and manual and not defer)
+ created=created+1
+ pose=object()
+ pose.bReplicates=false
+ pose.values={}
+ function pose:GetOwner() return a end
+ function pose:SetVisibility(v,kids) assert(not kids);self.visible=v end
+ function pose:IsVisible() return self.visible end
+ function pose:SetCollisionEnabled(n) self.collision=n end
+ function pose:GetCollisionEnabled() return self.collision end
+ function pose:K2_AttachToComponent(parent,name,l,r,s,w)
+  assert(parent==source and name=='None' and l==2 and r==2 and s==2 and not w)
+  self.parent=parent;return true
+ end
+ function pose:GetAttachParent() return self.parent end
+ function pose:SetSkinnedAssetAndUpdate(o,reset)
+  assert(not self.visible and self.collision==0 and reset and o==mesh)
+  self.mesh=o
+ end
+ function pose:GetSkinnedAsset() return self.mesh end
+ function pose:GetNumBones() return 24 end
+ function pose:SetMaterial(i,m) assert(i==0 and m==mat);self.paint=m end
+ function pose:GetMaterial(i) assert(i==0);return self.paint end
+ function pose:GetBoneIndex(name)
+  if missingBone and name=='L_rearEngine' then return -1 end
+  for i=0,23 do if source:GetBoneName(i)==name then return i end end
+  return -1
+ end
+ function pose:GetSocketTransform(name,space)
+  if space==3 then
+   local r=rest(name)
+   if badRef and name=='part23' then r.Translation.Y=-700 end
+   return r
+  end
+  if space==1 then
+   local t=rest(name)
+   t.Translation.X=72;t.Translation.Y=400
+   return t
+  end
+  assert(space==2)
+  return self.values[name] or rest(name)
+ end
+ if not noSetter then
+  function pose:SetBoneTransformByName(name,t,space)
+   assert(not self.dead and space==1 and (name=='L_rearEngine' or name=='R_rearEngine'))
+   near(t.Translation.X,rest(name).Translation.X);near(t.Translation.Y,-123);near(t.Translation.Z,70)
+   changes=changes+1
+   if not ignored and (not stuck or changes<=2) then self.values[name]=t end
+  end
+ end
+ function pose:K2_DestroyComponent(owner) assert(owner==a and not self.dead);self.dead=true end
+ return pose
+end
+"""
+
+
+WEAPON_FIXTURE = """
+env.rows.packs={{id='TA-BASE'},{id='TA-VEH',sha256='@digest@'}}
+held={LeftMouseButton=true}
+function clock:IsGamePaused(w) assert(w==world);return self.paused==true end
+modules.shot=function(e,view)
+ assert(e==env and view.replica)
+ return {shot=function(text,at) shots=(shots or 0)+1;lastShot=text;shotTime=at end,
+         tick=function(at) lastFrame=at end,close=function() shotClosed=true end}
+end
+function mount(id,role,passenger)
+ if passenger then crewVehicle(id,role);ride(id) else possess(vehicle(id,role)) end
+ tick(held)
+ service.health(pc,id..'|0|900|900')
+end
+""".replace('@digest@', TA_VEHICLE_PACK[1])
+
+
+# UE 5.3 restarts a locally possessed Character at its own default movement
+# mode. The normal replicated movement-mode field is simulated-proxy only.
+RESTART_FIXTURE = r"""
+writes=0
+function restart(role,passenger,mode)
+ if passenger then car=crewVehicle(53,role);seat=ride(53);goal=0
+ else car=vehicle(53,role);seat=car;possess(car);goal=5 end
+ local root,move=seat.RootComponent,seat.CharacterMovement
+ seat.bReplicates,seat.role,seat.CapsuleComponent=true,2,root
+ pc.AcknowledgedPawn,ps.PawnPrivate=seat,seat
+ move.owner=seat
+ function move:GetOwner() return self.owner end
+ function root:GetOwner() return seat end
+ function seat:GetClass()
+  return {GetFullName=function() return self.foreign and 'Class /Script/Valhalla.ValCharacter'
+                                   or 'Class /Script/Engine.Character' end}
+ end
+ function seat:GetLocalRole() return self.role end
+ move.MovementMode,move.DefaultLandMovementMode=mode,1
+ function move:SetMovementMode(value,custom)
+  writes=writes+1
+  assert(value==goal and custom==0)
+  if explode then error('native rejected') end
+  if not refuse then self.MovementMode=value end
+ end
+end
+"""
+
+
+CAMERA_FIXTURE = """
+local ground=modules.ground
+probes={}
+external=object()
+modules.ground=function(ctx)
+ local floor,remove,sweep=ground(ctx)
+ local function probe(car,from,to)
+  assert(car==visible[13].pawn)
+  local p=car:K2_GetActorLocation()
+  assert(from.X==p.X and from.Y==p.Y and from.Z==p.Z)
+  local x,y,z=to.X-from.X,to.Y-from.Y,to.Z-from.Z
+  heading=math.deg(math.atan(y,x))
+  lastHull=car
+  probes[#probes+1]=to
+  if fault=='missing' then error('no probe') end
+  if fault=='reentrant' then pc.target=external end
+  local d=math.sqrt(x*x+y*y)
+  local t=1
+  if wallAt and d>wallAt then t=math.min(t,wallAt/d) end
+  if roofAt and z>roofAt then t=math.min(t,roofAt/z) end
+  return t
+ end
+ return floor,remove,sweep,nil,nil,probe
+end
+"""
+
+
+class VehicleClientTests(unittest.TestCase):
+    def start(self, setup=''):
+        lua = LuaRuntime()
+        lua.globals().modules = lua.table()
+        for name in MODULES:
+            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text(encoding='utf-8'))
+        lua.execute(FIXTURE)
+        lua.execute(setup)
+        lua.execute('service=modules.runtime(env)')
+        self.lua = lua
+        self.addCleanup(self.assert_healthy, lua)
+        return lua.execute
+
+    def assert_healthy(self, lua):
+        failures = [line for line in lua.globals().events.values()
+                    if line.startswith(('VEHICLE_UNAVAILABLE|', 'VEHICLE_VIEW_ERROR|', 'VEHICLE_NOZZLES_UNAVAILABLE|',
+                                        'VEHICLE_LIGHTS_UNAVAILABLE|', 'VEHICLE_DEBRIS_UNAVAILABLE|'))]
+        self.assertEqual(failures, [])
+
+    def actions(self):
+        return list(self.lua.globals().actions.values())
+
+    def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
+        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
+            with self.subTest(role=role):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"mount(26,'{role}')")
+                run("""
+                    tick(held);assert(label.text:find('LMB fire') and #actions==0)
+                    tick();tick(held);assert(#actions==1)
+                    tick(held,.6);tick();tick(held,.59);assert(#actions==1)
+                    tick(held,.02);assert(#actions==2)
+                    tick(held,2);assert(#actions==3)
+                    tick({LeftMouseButton=true,Home=true},1.5)
+                    tick();tick(held,1.5)
+                """)
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|26'] * 3 + ['VEHICLE_ACTION|exit|26'])
+
+    def test_only_tank_passenger_can_fire_and_cannot_steer(self):
+        for role in ('assault_tank', 'grav_cycle'):
+            with self.subTest(role=role):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"mount(4,'{role}',true)")
+                run("""
+                    tick(held);assert(#actions==0)
+                    assert((label.text:find('LMB fire')~=nil)==(visible[4].role=='assault_tank'))
+                    tick();tick({W=true,D=true,LeftMouseButton=true})
+                    assert(not visible[4].pawn.input and not pc.rotation)
+                    tick({BackSpace=true,LeftMouseButton=true},2)
+                """)
+                shots = ['VEHICLE_ACTION|fire|4'] if role == 'assault_tank' else []
+                self.assertEqual(self.actions(), shots + ['VEHICLE_ACTION|exit|4'])
+
+    def test_fire_needs_fresh_hull_confirmation_and_does_not_follow_replacement(self):
+        run = self.start(WEAPON_FIXTURE)
+        run("""
+            possess(vehicle(1,'scout_flier'));tick()
+            service.health(pc,'2|0|900|900');tick();tick(held)
+            assert(#actions==0 and not label.text:find('LMB fire'))
+            service.health(pc,'1|0|900|900');tick()
+            tick(held,12);assert(#actions==0 and not label.text:find('LMB fire'))
+            service.health(pc,'1|0|900|900');tick(held);assert(#actions==0)
+            tick();tick(held)
+            service.health(pc,'1|1|0|900');tick();tick(held,1.5)
+            assert(#actions==1 and not label.text:find('LMB fire'))
+            mount(2,'grav_cycle');tick(held);assert(#actions==1)
+            tick();tick(held);assert(#actions==2)
+            visible[2]=nil;tick(held,2)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|1', 'VEHICLE_ACTION|fire|2'])
+
+    def test_chase_and_fire_recover_only_after_same_seat_and_fresh_health(self):
+        for role, gunner in (('grav_cycle', False), ('scout_flier', False),
+                             ('assault_tank', False), ('assault_tank', True)):
+            for missing in ('pc', 'pc.Pawn'):
+                with self.subTest(role=role, gunner=gunner, missing=missing):
+                    run = self.start(WEAPON_FIXTURE)
+                    run(f"mount(77,'{role}',{str(gunner).lower()}); tick()")
+                    run(f"missing={missing};missing.PlayerState=nil")
+                    run("""
+                        local first=camera
+                        tick(held);assert(first.dead and not label.parent and #actions==0)
+                        -- Native fallback returns to the possessed pawn after camera destruction.
+                        pc.target=pc.Pawn;missing.PlayerState=ps
+                        tick(held)
+                        assert(camera~=first and not camera.dead and pc.target==camera)
+                        tick();tick(held);assert(#actions==0 and not label.text:find('LMB fire'))
+                        service.health(pc,'77|1|900|900');tick(held)
+                        assert(#actions==0 and label.text:find('LMB fire'))
+                        tick();tick(held);service.stop();assert(camera.dead)
+                    """)
+                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|77'])
+
+    def test_lost_state_never_reclaims_foreign_view_or_changed_seat(self):
+        for event in ('pc.target=object()', 'pc.remote=true', 'ps.r_bDead=true',
+                      'ps.bOnlySpectator=true', 'ps.r_TeamId=1', 'pc.Pawn.Controller=object()',
+                      'pc.Pawn.RootComponent.socket="Other"', 'pc.AcknowledgedPawn=p',
+                      'pc.PlayerState=object()', 'tick(held,2)', 'pc.bShowMouseCursor=true'):
+            with self.subTest(event=event):
+                run = self.start(WEAPON_FIXTURE)
+                run("""
+                    mount(77,'assault_tank',true);tick()
+                    first=camera;pc.PlayerState=nil;tick(held)
+                    pc.target=pc.Pawn;pc.PlayerState=ps
+                """)
+                run(event)
+                run("""
+                    tick(held);assert(first.dead and camera==first)
+                    pc.target=pc.Pawn;pc.remote=false;ps.r_bDead=false;ps.bOnlySpectator=false
+                    ps.r_TeamId=2;pc.PlayerState=ps;pc.Pawn.Controller=pc;pc.bShowMouseCursor=false
+                    pc.Pawn.RootComponent.socket='Passenger';pc.AcknowledgedPawn=pc.Pawn
+                    tick();service.health(pc,'77|1|900|900');tick();tick(held)
+                    assert(camera==first and pc.target==pc.Pawn and #actions==0)
+                """)
+
+    def test_another_camera_on_the_same_hull_cannot_arm_the_gun(self):
+        for passenger in (True, False):
+            with self.subTest(passenger=passenger):
+                run = self.start(WEAPON_FIXTURE)
+                run("mount(13,'assault_tank'," + str(passenger).lower() + ")")
+                run("""
+                    tick();assert(label.text:find('LMB fire'))
+                    local original=camera
+                    local other=object()
+                    other.RootComponent=object()
+                    function other.RootComponent:GetAttachParent()return visible[13].pawn.RootComponent end
+                    pc.target=other
+                    tick(held);tick();tick(held,2)
+                    assert(original.dead and pc.target==other and not label.text:find('LMB fire'))
+                    assert(#actions==0)
+                    service.stop();assert(pc.target==other)
+                """)
+
+    def test_camera_clears_walls_and_ceilings_and_returns_to_the_same_view(self):
+        for role, dist, height in (('grav_cycle', 590, 240), ('assault_tank', 1400, 620),
+                                   ('scout_flier', 1150, 345)):
+            for passenger in (True, False):
+                if passenger and role == 'scout_flier':
+                    continue
+                with self.subTest(role=role, passenger=passenger):
+                    run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
+                    run(f"rear,height={dist},{height};mount(13,'{role}',{str(passenger).lower()})")
+                    run("""
+                        local lens=camera.RootComponent
+                        assert(lens.loc.X==-rear and lens.loc.Z==height)
+                        local car=visible[13].pawn
+                        -- Yaw 90 aims down world Y. View clearance uses the
+                        -- driven hull even while the viewer owns a passenger proxy.
+                        car.yaw=90
+                        wallAt=rear*.55
+                        tick();assert(lastHull==car and math.abs(heading+90)<.001)
+                        assert(-lens.loc.X<=wallAt and -lens.loc.X>wallAt-8 and lens.loc.Z==height)
+                        local close=lens.loc.X
+                        wallAt=nil;tick({},.016)
+                        assert(lens.loc.X<close and lens.loc.X>-rear)
+                        for i=1,24 do tick({},.016) end
+                        assert(lens.loc.X==-rear and lens.loc.Z==height)
+                        roofAt=height*.6
+                        tick();assert(lens.loc.Z<=roofAt and lens.loc.Z>roofAt-8)
+                        assert(lens.loc.X>-rear and lens.loc.X<0 and pc.target==camera)
+                        tick(held);assert(#actions==1 and actions[1]=='VEHICLE_ACTION|fire|13'
+                             or car~=pc.Pawn and visible[13].role=='grav_cycle' and #actions==0)
+                        assert(#probes>0)
+                        service.stop();assert(camera.dead)
+                    """)
+
+    def test_missing_camera_probe_and_reentrant_view_change_leave_controls_available(self):
+        for fault in ('missing', 'reentrant'):
+            with self.subTest(fault=fault):
+                run = self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
+                run("""
+                    mount(13,'scout_flier',false);tick()
+                """)
+                run("fault='" + fault + "'")
+                run("""
+                    wallAt=400
+                    initial=camera.RootComponent.loc
+                    tick({W=true});tick({W=true})
+                    assert(visible[13].pawn.input.X>0 and camera.RootComponent.loc==initial)
+                    if fault=='reentrant' then
+                     assert(pc.target==external and camera.dead)
+                     tick(held);assert(#actions==0)
+                    else
+                     assert(camera and not camera.dead and pc.target==camera)
+                     fault=nil;tick()
+                     assert(camera.RootComponent.loc.X>=-400)
+                    end
+                    service.stop()
+                """)
+
+    def test_menu_pause_and_lost_input_disarm_until_release(self):
+        for flag in ('clock.paused', 'pc.bShowMouseCursor', 'pc.ignoreMove', 'pc.ignoreLook'):
+            with self.subTest(flag=flag):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"""
+                    mount(13,'grav_cycle');tick()
+                    {flag}=true;tick(held)
+                    {flag}=false;tick(held);assert(#actions==0)
+                    tick();tick(held)
+                """)
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|13'])
+
+    def test_watching_or_losing_active_seat_disables_fire(self):
+        for state in ('env.player=false', 'ps.r_bDead=true', 'ps.bIsSpectator=true',
+                      'ps.bOnlySpectator=true', 'pc.target=object()', 'pc.AcknowledgedPawn=p',
+                      'pc.PlayerState=nil', 'visible[4].team=1', 'pc.remote=true'):
+            with self.subTest(state=state):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"mount(4,'scout_flier');tick();{state};tick(held);tick();tick(held)")
+                self.assertEqual(self.actions(), [])
+
+    def test_fire_requires_full_pack_digest_and_unique_vehicle_pack(self):
+        for change in ('env.rows.packs=nil', 'env.rows.packs[3]=env.rows.packs[2]',
+                       "env.rows.packs[2].sha256='046ff924'..string.rep('0',56)"):
+            with self.subTest(change=change):
+                run = self.start(WEAPON_FIXTURE + change)
+                run("""
+                    mount(5,'scout_flier');tick();tick({LeftMouseButton=true,W=true})
+                    assert(pc.Pawn.input and not label.text:find('LMB fire'))
+                    service.shot(pc,'5|1|0|0|0|100|100|100');assert(not shots)
+                """)
+                self.assertEqual(self.actions(), [])
+
+    def test_shot_effect_receipt_only_reaches_local_viewer_and_stops_with_service(self):
+        run = self.start(WEAPON_FIXTURE + 'env.player=false')
+        run("""
+            tick();assert(lastFrame==now)
+            local message='1|1|0|0|1|3|5|8'
+            service.shot(object(),message);service.shot(pc,string.rep('1',89))
+            service.shot(pc,nil);service.shot(pc,'');assert(not shots)
+            service.shot(pc,message);assert(shots==1 and lastShot==message and shotTime==now)
+            service.stop();service.shot(pc,message);assert(shots==1 and shotClosed)
+        """)
+        self.assertEqual(self.actions(), [])
+
+    def test_shrike_rear_engines_move_only_after_readback_and_return_to_rest(self):
+        run = self.start(NOZZLE_FIXTURE)
+        run("""
+            assert(pose and not pose.visible and source.visible and pose.collision==0)
+            tick();assert(not pose.visible and source.visible)
+            tick();assert(not pose.visible and source.visible)
+            tick();assert(pose.visible and not source.visible and visible[4].actor.RootComponent==source)
+            assert(ready()==1 and changes==4)
+            local driver=srv
+            vertical=5200
+            for i=1,12 do tick() end
+            near(angle('L_rearEngine'),16);near(angle('R_rearEngine'),16)
+            vertical=-2900
+            for i=1,10 do tick() end
+            near(angle('L_rearEngine'),-16);near(angle('R_rearEngine'),-16)
+            vertical=0
+            for i=1,10 do tick() end
+            near(angle('L_rearEngine'),0);near(angle('R_rearEngine'),0)
+            assert(not driver.input and pc.Pawn==p and #actions==0)
+            local seen=changes;tick();tick();assert(seen==changes)
+            visible[4]=nil;tick()
+            assert(pose.dead and source.visible and not pose.visible)
+        """)
+
+    def test_shrike_keeps_original_on_bad_pose_missing_api_or_readback_failure(self):
+        for state in ('badRef', 'missingBone', 'wrongMesh', 'noSetter', 'ignored', 'stuck', 'noClass'):
+            with self.subTest(failure=state):
+                run = self.start(NOZZLE_FIXTURE + state + '=true')
+                run("""
+                    for i=1,12 do tick() end
+                    assert(ready()==0 and source.visible and (not pose or pose.dead))
+                    assert(#actions==0 and created<=1 and not srv.input)
+                    local failures=0
+                    for _,msg in ipairs(events) do
+                     if msg:match('^VEHICLE_NOZZLES_STATIC|id=4|') then failures=failures+1 end
+                    end
+                    assert(failures==1)
+                """)
+
+    def test_shrike_delayed_motion_recovers_and_persistent_failure_restores_original(self):
+        run = self.start(NOZZLE_FIXTURE + 'possess(srv)')
+        run("""
+            for i=1,3 do tick({},.05) end
+            assert(ready()==1 and pose.visible)
+            vertical=5000;tick({},.05)
+            local good=pose.values;pose.values={}
+            local before=changes
+            tick({},.05);tick({},.05)
+            assert(pose.visible and not source.visible and changes==before)
+            pose.values=good;tick({},.05)
+            assert(changes>before and pose.visible)
+            ignored=true;vertical=-5000
+            for i=1,18 do tick({W=true},.05) end
+            assert(source.visible and pose.dead and created==1 and srv.input and pc.Pawn==srv)
+        """)
+
+    def test_nozzle_fault_preserves_pilot_control_and_removes_only_its_visual(self):
+        run = self.start(NOZZLE_FIXTURE + 'possess(srv)')
+        run("""
+            tick();tick();tick()
+            assert(ready()==1 and pose.visible)
+            pose.SetBoneTransformByName=nil;vertical=500
+            tick({W=true})
+            assert(pose.dead and source.visible and srv.input and pc.Pawn==srv)
+            assert(not srv.dead and not visible[4].actor.dead and not source.dead)
+            tick({W=true})
+            assert(srv.input and delay==1 and created==1)
+        """)
+
+    def test_spectator_sees_remote_thrust_and_shutdown_restores_source_without_seat(self):
+        run = self.start(NOZZLE_FIXTURE + 'env.player=false;visible[4].team=1')
+        run("""
+            tick();tick();tick();vertical=2500
+            tick({W=true,F7=true})
+            assert(angle('L_rearEngine')>1 and pose.visible)
+            assert(not camera and not srv.input and #actions==0)
+            service.stop()
+            assert(pose.dead and not pose.visible and source.visible)
+        """)
+
+    def test_spawn_effect_waits_for_matching_replica_expires_and_never_uses_the_source_component(self):
+        run = self.start()
+        run("""
+            local library,source,asset=object(),object(),object()
+            function source:GetOwner()return p end
+            function source:GetClass()return {GetFullName=function() return 'Class /Script/Niagara.NiagaraComponent' end} end
+            function source:GetAsset()return asset end
+            function asset:GetClass()return {GetFullName=function() return 'Class /Script/Niagara.NiagaraSystem' end} end
+            p.JetpackNiagaraStart=source
+            local find,spawns,stops=StaticFindObject,0,0
+            function StaticFindObject(path)
+             if path=='/Script/Niagara.Default__NiagaraFunctionLibrary' then return library end
+             return find(path)
+            end
+            function library:SpawnSystemAtLocation(w,fx,pos,r,scale,destroy,start,pool,cull)
+             assert(w==world and fx==asset and pos.X==100 and r.Yaw==0 and scale.Z==1)
+             assert(destroy and start and pool==0 and cull)
+             spawns=spawns+1
+             local c=object()
+             function c:Deactivate()stops=stops+1 end
+             return c
+            end
+            vehicle(1,'scout_flier');tick()
+            service.spawned(object(),'1')
+            service.spawned(pc,'01');service.spawned(pc,'1|asset')
+            service.spawned(pc,'2');tick();assert(spawns==0)
+            vehicle(2,'grav_cycle');tick();assert(spawns==1)
+            service.spawned(pc,'2');tick();assert(spawns==1)
+            service.spawned(pc,'3');tick({},1.3)
+            vehicle(3,'scout_flier');tick()
+            assert(spawns==1 and stops==1)
+            service.spawned(pc,'1');tick()
+            assert(spawns==2 and stops==1)
+            service.stop();assert(stops==2)
+        """)
+
+    def start_pads(self, extra=''):
+        return self.start("""
+            env.player=false;ps.bOnlySpectator=true
+            local find,cls=StaticFindObject,object()
+            cls.name='Class /Script/Engine.PointLightComponent'
+            function StaticFindObject(path)
+             if path=='/Script/Engine.PointLightComponent' then return cls end
+             return find(path)
+            end
+            local function pad()
+             local a=object()
+             a.bReplicates=false
+             function a:AddComponentByClass(kind,manual,tr,defer)
+              assert(kind==cls and manual and not defer)
+              local c=object()
+              function c:SetLightColor(value,srgb) self.tint=value;assert(not srgb) end
+              function c:SetCastShadows(enable) assert(not enable) end
+              function c:SetMobility(m) assert(m==2) end
+              function c:SetAttenuationRadius(r) self.radius=r end
+              function c:K2_SetWorldLocation(p,sweep,_,teleport) self.pos=p;assert(not sweep and teleport) end
+              function c:SetIntensity(v) self.power=v end
+              function c:K2_DestroyComponent(owner) assert(owner==a);self.dead=true end
+              table.insert(a,c);return c
+             end
+             return a
+            end
+            west,east=pad(),pad()
+            env.pads={a=west,b=east}
+            for _,place in ipairs(env.actors) do
+             if place.role=='vehicle_pad' then
+              place.source_transform={position={500,-260,100},rotation={W=1},scale=place.team}
+             end
+            end
+            env.shapes.rotate=function(rot,vec) assert(rot.W==1);return vec end
+        """ + extra)
+
+    def rotating_pad(self, fault=''):
+        return self.start_pads("""
+            local cls,old,add=object(),StaticFindObject,west.AddComponentByClass
+            cls.name='Class /Script/Engine.PoseableMeshComponent'
+            function StaticFindObject(key)
+             if key=='/Script/Engine.PoseableMeshComponent' then return cls end
+             return old(key)
+            end
+            local function rest()
+             return {Translation={X=0,Y=0,Z=0},Rotation={X=0,Y=0,Z=0,W=1},Scale3D={X=1,Y=1,Z=1}}
+            end
+            source=object();source.visible=true;source.bReplicates=false
+            env.padMeshes={a=source}
+            asset=object();mats={[0]=object(),object()}
+            asset.name='SkeletalMesh /Game/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.SK_STN_VehicleSpawner'
+            function source:GetSkeletalMeshAsset() return asset end
+            function source:IsVisible() return self.visible end
+            function source:SetVisibility(v,propagate) assert(propagate==false);self.visible=v end
+            function source:GetOwner() return west end
+            function source:GetNumBones() return 112 end
+            function source:GetCollisionEnabled() return 0 end
+            function source:GetMaterial(i) return mats[i] end
+            function source:GetBoneName(i) return i==111 and 'BaseRotate' or 'bone'..i end
+            function source:GetRefPoseTransform(i) assert(i>=0 and i<112);return rest() end
+            function west:AddComponentByClass(kind,manual,tr,defer)
+             if kind~=cls then return add(self,kind,manual,tr,defer) end
+             assert(manual and not defer)
+             local p=object();copy=p;p.refs=0;p.bReplicates=false;p.mats={}
+             p.GetOwner,p.GetNumBones,p.SetVisibility=source.GetOwner,source.GetNumBones,source.SetVisibility
+             function p:SetCollisionEnabled(mode) assert(mode==0);self.mode=mode end
+             function p:GetCollisionEnabled() return self.mode end
+             function p:K2_AttachToComponent(parent,key,x,y,z,weld)
+              assert(parent==source and key=='None' and x==2 and y==2 and z==2 and not weld)
+              self.parent=parent;return true
+             end
+             function p:GetAttachParent() return self.parent end
+             function p:SetSkinnedAssetAndUpdate(mesh,init) assert(init and not self.visible);self.mesh=mesh end
+             function p:GetSkinnedAsset() return self.mesh end
+             function p:SetMaterial(i,m) assert(m==mats[i]);self.mats[i]=m end
+             function p:GetMaterial(i) if fault~='material' then return self.mats[i] end end
+             function p:GetBoneIndex(key)
+              if key=='BaseRotate' then return fault=='joint' and -1 or 111 end
+              return tonumber(key:match('^bone(%d+)$'))
+             end
+             function p:GetSocketTransform(key,space)
+              local t=rest()
+              if space==3 then
+               self.refs=self.refs+1
+               if fault=='pose' and key=='bone87' then t.Translation.Z=25 end
+               return t
+              end
+              assert(space==2 and key=='BaseRotate')
+              return (fault~='stalled' and self.target) or t
+             end
+             function p:SetBoneTransformByName(key,target,space)
+              assert(space==1 and key=='BaseRotate' and target.Translation.Z==0 and target.Scale3D.X==1)
+              self.target=target
+             end
+             function p:K2_DestroyComponent(owner) assert(owner==west and not self.visible);self.dead=true end
+             return p
+            end
+            fault='""" + fault + """'
+        """)
+
+    def test_pad_ring_rotates_only_after_hidden_pose_and_stops_on_cancel_timeout_or_close(self):
+        run = self.rotating_pad()
+        run("""
+            service.pad(pc,'a|+1');service.pad(pc,'b|+2')
+            tick({},.05);assert(source.visible and copy and not copy.visible)
+            tick({},.05);assert(source.visible and not copy.visible and copy.refs==112 and copy.target)
+            tick({},.05);assert(not source.visible and copy.visible and copy.mats[1]==mats[1])
+            tick({},1.10);assert(math.abs(copy.target.Rotation.Z-1)<1e-5 and math.abs(copy.target.Rotation.W)<1e-5)
+            assert(copy.target.Rotation.X==0 and copy.target.Rotation.Y==0)
+            service.pad(pc,'a|-1');assert(source.visible and copy.dead and not east[1].dead)
+            service.pad(pc,'a|+3');tick();service.pad(pc,'a|-3');assert(source.visible and copy.dead)
+            service.pad(pc,'a|+4');tick({},.05);tick({},.05);tick({},.05)
+            assert(not source.visible and copy.visible);tick({},2.5);assert(source.visible and copy.dead)
+            service.pad(pc,'a|+5');tick({},.05);tick({},.05);tick({},.05)
+            assert(not source.visible);service.stop();assert(source.visible and copy.dead and #actions==0)
+        """)
+
+    def test_pad_rotation_failure_keeps_pad_and_lights(self):
+        for fault in ('material', 'joint', 'pose', 'stalled', 'lost'):
+            with self.subTest(fault=fault):
+                run = self.rotating_pad(fault)
+                run("""
+                    service.pad(pc,'a|+1');tick({},.05);tick({},.05);tick({},.05)
+                    if fault=='lost' then assert(copy.visible);copy.parent=nil else assert(source.visible) end
+                    tick({},.5)
+                    assert(copy.dead and source.visible and #west==2 and west[1].power>0)
+                    assert(not table.concat(events):find('LIGHTS_UNAVAILABLE') and #actions==0)
+                    service.stop();assert(west[2].dead and source.visible)
+                """)
+
+    def test_pad_cancellation_is_scoped_to_one_order_and_linked_pad(self):
+        run = self.start_pads()
+        run("""
+            for _,bad in ipairs({'a|+0','a|+02','a|-0','a|+123456789','a|+1.2','a| +1',
+                                'west|+1','a|+1|b','a|+1x','a||+1'}) do service.pad(pc,bad) end
+            tick();assert(#west==0 and #east==0)
+            service.pad(pc,'a|+1');service.pad(pc,'b|+2');tick()
+            assert(#west==2 and #east==2)
+            service.pad(object(),'a|-1');tick();assert(not west[1].dead)
+            service.pad(pc,'a|-1');tick()
+            assert(west[1].dead and west[2].dead and not east[1].dead)
+            service.pad(pc,'a|+1');service.pad(pc,'a');tick();assert(#west==2)
+            service.pad(pc,'a|-4');service.pad(pc,'a|+4');tick();assert(#west==2)
+            service.pad(pc,'a|+6');tick();assert(#west==4)
+            service.pad(pc,'a|-4');service.pad(pc,'a|+6');tick()
+            assert(not west[4].dead and #west==4)
+            service.pad(pc,'a|+8');tick()
+            assert(west[4].dead and #west==6 and not east[2].dead)
+            tick({},3);service.pad(pc,'a|+8');tick()
+            assert(#west==6 and west[6].dead and east[2].dead)
+        """)
+
+    def test_deploy_lights_follow_local_pad_transform_across_teams_and_expire(self):
+        run = self.start_pads()
+        run("""
+            service.pad(object(),'a');service.pad(pc,'west');service.pad(pc,'a|b');tick()
+            assert(#west==0 and #east==0)
+            service.pad(pc,'a');service.pad(pc,'b');tick()
+            local x=west[1].pos.X
+            assert(#west==2 and #east==2 and west[1].tint.B==1 and east[1].tint.R==1)
+            assert(math.abs(x+west[2].pos.X-1000)<.001 and east[1].radius==2*west[1].radius)
+            assert(west[1].power>0)
+            service.pad(pc,'a');tick({},1.8)
+            assert(west[1].pos.X~=x and #west==2)
+            tick({},.55)
+            assert(west[1].dead and west[2].dead and east[1].dead and east[2].dead)
+            west.bReplicates=true;service.pad(pc,'a');service.pad(pc,'b');tick()
+            assert(#west==2 and #east==4 and not east[4].dead)
+            service.stop();assert(east[3].dead and east[4].dead)
+        """)
+
+    def test_grav_cycle_shape_only_on_live_matching_replica_including_spectators(self):
+        run = self.start("env.player=false;ps.bOnlySpectator=true;vehicle(17,'grav_cycle');vehicle(18,'assault_tank')")
+        run("""
+            local c=visible[17].actor.RootComponent
+            local count,morphs=0,{}
+            function c:SetMorphTarget(name,n,remove)
+             assert(remove and n>=0 and n<=1)
+             count=count+1;morphs[name]=n
+            end
+            function c:GetMorphTarget(name) return morphs[name] end
+            local data='17|3|30|10|0|100'
+            service.shape(object(),data)
+            pc.remote=true;service.shape(pc,data);pc.remote=false
+            for _,bad in ipairs({'17|0|30|10|0|100','17|1|30|10|0|101','17|1|30|10|0|00',
+                                 '18|1|30|10|0|100','19|1|30|10|0|100',data..'|0'}) do
+             service.shape(pc,bad)
+            end
+            assert(not visible[18].shapeFailed and count==0)
+            service.shape(pc,data)
+            assert(count==4 and morphs.SKL_VEH_GravCycle_Front==.30 and morphs.SKL_VEH_GravCycle_Back==.1)
+            assert(morphs.SKL_VEH_GravCycle_Left==0 and morphs.SKL_VEH_GravCycle_Right==1)
+            service.shape(pc,data)
+            service.shape(pc,'17|3|0|0|0|0')
+            service.shape(pc,'17|1|0|0|0|0')
+            assert(count==4 and not camera and #actions==0)
+            visible[17]=nil
+            service.shape(pc,'17|4|0|0|0|0')
+            assert(count==4)
+            tick();service.stop()
+            service.shape(pc,data);assert(count==4)
+        """)
+
+    def test_missing_morph_api_does_not_disable_driver(self):
+        run = self.start("possess(vehicle(42,'grav_cycle'))")
+        run("""
+            service.shape(pc,'42|1|20|30|40|10')
+            assert(visible[42].shapeFailed)
+            tick({W=true});assert(camera and pc.Pawn.input)
+        """)
+
+    def test_fleet_quarantines_only_the_lost_attachment_between_scans(self):
+        lua = LuaRuntime()
+        lua.globals().modules = lua.table()
+        lua.execute(FIXTURE)
+        for name in ('fleet', 'model'):
+            lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+        lua.execute("""
+            local base='/Game/Community/AssetPacks/TA/VEH/Test/'
+            local tag='046ff924'
+            local function pack(value) return {id='TA-VEH',sha256=value..string.rep('0',56)} end
+            env.rows.packs={{id='TA-BASE',sha256=string.rep('b',64)},pack(tag)}
+            local choice={spec={role='scout_flier',mesh=base..'Ship',paints={base..'Paint'},scale=1},
+                          seats={Seat_Driver={name='Seat_Driver'}}}
+            local loaded={}
+            function StaticFindObject(path)
+             if loaded[path] then return loaded[path] end
+             local asset=object()
+             loaded[path]=asset
+             asset.name=(path==base..'Ship.Ship' and 'SkeletalMesh ' or 'MaterialInstanceConstant ')..path
+             return asset
+            end
+            local actors={}
+            function FindAllOf(name) assert(name=='SkeletalMeshActor');return actors end
+            local function replica(id)
+             local pawn=vehicle(id,'scout_flier')
+             local a=visible[id].actor
+             local c=a.RootComponent
+             actors[#actors+1]=a
+             a.SkeletalMeshComponent,a.bReplicates,pawn.bReplicates=c,true,true
+             function pawn:GetClass() return {GetFullName=function()return 'Class /Script/Engine.Character' end} end
+             function a:GetClass() return {GetFullName=function()return 'Class /Script/Engine.SkeletalMeshActor' end} end
+             function a:GetAttachParentActor() return pawn end
+             function a:GetActorEnableCollision() return self.collision end
+             function a:SetActorEnableCollision(value) self.collision=value end
+             c.parent=pawn.RootComponent
+             c.RelativeScale3D,c.RelativeLocation={X=1,Y=1,Z=1},{X=0,Y=0,Z=0}
+             function c:GetAttachParent() return self.parent end
+             function c:GetAttachSocketName()
+              return {ToString=function() return 'TA_VEH_'..tag..'_scout_flier_T2_I'..id end}
+             end
+             function c:GetCollisionEnabled() return self.collision end
+             function c:SetCollisionEnabled(value) self.collision=value end
+             function c:GetSkeletalMeshAsset() return self.mesh end
+             function c:SetSkeletalMeshAsset(value) self.mesh=value end
+             function c:GetMaterial(i) return self.paint end
+             function c:SetMaterial(i,value) self.paint=value end
+             function c:SetVisibility(value,children)
+              assert(value==true and children==false,'vehicle must not reveal attached riders')
+              self.shown=value
+             end
+             function c:SetForceRefPose() self.forced=true end
+             return pawn,c
+            end
+            local one,c=replica(1)
+            local two,legacy=replica(2)
+            setmetatable(legacy,{__newindex=function(t,k,v)
+             if k=='VisibilityBasedAnimTickOption' then error('unavailable tick policy') end
+             rawset(t,k,v)
+            end})
+            local fleet=modules.fleet(env,{choice},modules.model)
+            fleet.prepare(world);fleet.refresh()
+            local row,component=fleet.lookup(one)
+            assert(row.id==1 and component==c and fleet.lookup(two).id==2)
+            assert(c.shown and legacy.shown and not c.forced and not legacy.forced)
+            assert(c.VisibilityBasedAnimTickOption==0 and legacy.VisibilityBasedAnimTickOption==nil)
+            c.parent=two.RootComponent
+            assert(not fleet.lookup(one) and fleet.lookup(two).id==2)
+            c.parent=one.RootComponent
+            assert(not fleet.lookup(one),'must wait for a new unique attachment scan')
+            fleet.refresh();assert(fleet.lookup(one)==row)
+            local original=c.mesh
+            c.mesh=object()
+            assert(not fleet.lookup(one) and fleet.lookup(two).id==2)
+            fleet.refresh();assert(not fleet.lookup(one) and c.mesh~=original)
+            c.mesh=original
+            fleet.refresh();assert(fleet.lookup(one)==row and fleet.lookup(two).id==2)
+            -- Controller replacement must recover the existing replica
+            -- without rewriting an already fitted mesh or hijacking a foreign one.
+            function c:SetSkeletalMeshAsset() error('mesh rewritten') end
+            function c:SetMaterial() error('paint rewritten') end
+            -- An existing overlay owns visibility, but the hidden source still drives seats.
+            c.shown,c.VisibilityBasedAnimTickOption=false,3
+            local fresh=modules.fleet(env,{choice},modules.model)
+            fresh.prepare(world)
+            local paint=c.paint
+            c.mesh=object()
+            fresh.refresh();assert(not fresh.lookup(one) and fresh.lookup(two).id==2)
+            c.mesh,c.paint=original,object()
+            fresh.refresh();assert(not fresh.lookup(one))
+            c.paint,c.collision=paint,1
+            fresh.refresh();assert(not fresh.lookup(one))
+            assert(not c.shown and c.VisibilityBasedAnimTickOption==3)
+            c.collision=0
+            fresh.refresh();assert(fresh.lookup(one).id==1 and fresh.lookup(one)~=row)
+            assert(not c.shown and c.VisibilityBasedAnimTickOption==0 and not c.forced)
+            -- Simulate a verified replacement cook. The old tag is never
+            -- accepted for the new descriptor, even on the same actor.
+            env.rows.packs={pack('abc12345')}
+            local updated=modules.fleet(env,{choice},modules.model)
+            updated.prepare(world);updated.refresh()
+            assert(not updated.lookup(one) and not updated.lookup(two))
+            tag='abc12345'
+            updated.refresh()
+            assert(updated.lookup(one).id==1 and updated.lookup(two).id==2)
+            assert(not fresh.lookup(one))
+            for _,bad in ipairs({{}, {pack('bad')}, {pack('abc%1234')}, {pack(tag),pack(tag)}}) do
+             env.rows.packs=bad
+             assert(not pcall(modules.fleet,env,{choice},modules.model))
+            end
+        """)
+
+    def test_choices_require_neutral_and_ignore_chords_holds_and_cooldown(self):
+        run = self.start('keys.F5=true')
+        run("""
+            assert(label.text:find('F5  Grav Cycle') and label.text:find('F6  Beowulf') and label.text:find('F7  Shrike'))
+            tick({F5=true});tick();tick({F6=true,F7=true});tick({F6=true})
+            assert(#actions==0)
+            tick();tick({F5=true});assert(label.text:find('Requesting Grav Cycle'))
+            tick();tick({F6=true});tick({F6=true},5)
+            assert(#actions==1)
+            tick();tick({F6=true});assert(label.text:find('Requesting Beowulf'))
+            tick({F6=true},5);tick();tick({F7=true});assert(label.text:find('Requesting Shrike'))
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0', 'VEHICLE_ACTION|assault_tank|0',
+                                          'VEHICLE_ACTION|scout_flier|0'])
+
+    def test_team_world_and_vertical_distance_before_arming(self):
+        run = self.start('p.pos={X=0,Y=0,Z=0}')
+        run("""
+            assert(not label);tick({F6=true})
+            p.pos={X=-1210,Y=9000,Z=661};tick();tick({F6=true})
+            p.pos.Z=660;tick({F6=true});assert(label.parent and #actions==0)
+            p.world=object();tick();tick({F6=true});assert(not label.parent)
+            p.world=nil;tick();tick({F7=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|scout_flier|0'])
+
+    def test_f8_needs_fresh_edge_for_visible_seat_and_preserves_station_keys(self):
+        run = self.start()
+        run("""
+            local car=crewVehicle(65,'grav_cycle')
+            tick({F8=true});assert(#actions==0)
+            assert(label.text:find('F8  Board Grav Cycle') and label.text:find('F5  Grav Cycle'))
+            tick();tick({F8=true,F7=true});tick({F8=true})
+            tick();pc.bShowMouseCursor=true;tick({F8=true})
+            pc.bShowMouseCursor=false;tick({F8=true});assert(#actions==0)
+            tick();tick({F8=true});tick({F8=true},5);assert(#actions==1)
+            tick();tick({F6=true});assert(#actions==2)
+            p.pos.X=4200;car.pos.X=4200;tick(nil,5)
+            assert(label.text:find('F8  Board') and not label.text:find('F5'))
+            tick({F8=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|65', 'VEHICLE_ACTION|assault_tank|0',
+                                          'VEHICLE_ACTION|board|65'])
+
+    def test_station_progress_and_denial_follow_only_the_current_order(self):
+        run = self.start()
+        run("""
+            service.stationReply(pc,'scout_flier|ready')
+            tick();tick({F7=true})
+            service.stationReply(object(),'scout_flier|power')
+            service.stationReply(pc,'scout_flier|foreign')
+            service.stationReply(pc,'grav_cycle|flag')
+            tick();assert(label.text:find('Requesting Shrike'))
+            service.stationReply(pc,'scout_flier|deploy')
+            tick();assert(label.text:find('Deploying Shrike'))
+            service.stationReply(pc,'scout_flier|ready')
+            service.stationReply(pc,'scout_flier|deploy')
+            tick();assert(label.text:find('Boarding shortly'))
+            service.stationReply(pc,'scout_flier|power')
+            service.stationReply(pc,'scout_flier|ready')
+            tick();assert(label.text:find('Restore base power'))
+            tick(nil,3);assert(label.text:find('Vehicle station'))
+            tick({F5=true});possess(vehicle(73,'grav_cycle'));tick()
+            service.stationReply(pc,'grav_cycle|limit')
+            tick();assert(label.text:find('Driver') and not label.text:find('limit'))
+        """)
+
+    def test_driver_health_is_canonical_fresh_and_terminal(self):
+        run = self.start()
+        run(r"""
+            local v=vehicle(91,'scout_flier');possess(v)
+            local function send(s)service.health(pc,s)end
+            send('91|9|1|1500');tick()
+            service.health(object(),'91|9|2|1500')
+            for _,s in ipairs({'','0|1|1|5','92|9|1|1500','091|9|1|1500','91|09|1|1500',
+                 '91|9|01|1500','91|9|1|01500','91|9|1|1500\n','91|9|1|1500|','91|9|1|1500\0',
+                 '91|+9|1|1500','91|9|-1|1500','91|9|0.5|1500','91|9|11|10','91|9|0|0',
+                 '91|9|2|100001','91|100000000|1|1500','91|99999999999999999999|1|5'}) do send(s) end
+            tick();assert(not label.text:find('Hull'))
+            send('91|0|1500|1500');tick()
+            assert(label.text:find('Hull 1500/1500') and label.text:find('Driver') and label.text:find('Home exit'))
+            send('91|3|700|1500');send('91|2|1000|1500');send('91|3|0|1500');send('91|4|250|1000')
+            tick(nil,7);assert(label.text:find('Hull 700/1500'))
+            send('91|3|700|1500');tick(nil,7);assert(label.text:find('Hull 700/1500'))
+            send('91|2|500|1500');tick(nil,6);assert(not label.text:find('Hull'))
+            send('91|3|700|1500');tick();assert(label.text:find('Hull 700/1500'))
+            send('91|4|0|1500');send('91|5|10|1500');tick(nil,.01)
+            assert(label.text:find('Hull destroyed'))
+            tick(nil,3);send('91|6|1500|1500');tick();assert(not label.text:find('Hull'))
+            assert(not actions[1])
+        """)
+
+    def test_passenger_health_checks_identity_at_receipt_and_forgets_display_on_exit(self):
+        run = self.start()
+        run("""
+            local car=crewVehicle(634,'assault_tank')
+            local seat=ride(634);tick()
+            local function forged()service.health(pc,'634|9|0|3000')end
+            for _,pair in ipairs({{env,'player'},{ps,'bIsSpectator'},{ps,'bOnlySpectator'},{ps,'r_bDead'},
+                                 {pc,'remote'},{pc,'authority'}}) do
+             local t,key=pair[1],pair[2];local was=t[key];t[key]=not was;forged();t[key]=was
+            end
+            ps.r_TeamId=1;forged();ps.r_TeamId=2
+            pc.AcknowledgedPawn=p;forged();pc.AcknowledgedPawn=seat
+            seat.RootComponent.socket='Other';forged();seat.RootComponent.socket='Passenger'
+            local replacement=object();replacement.r_TeamId,replacement.r_bDead=2,false
+            pc.PlayerState,seat.PlayerState=replacement,replacement;forged();pc.PlayerState,seat.PlayerState=ps,ps
+            service.health(pc,'634|2|2010|3000');tick()
+            assert(label.text:find('Passenger') and label.text:find('Hull 2010/3000') and label.text:find('Backspace'))
+            possess(p);forged();tick(nil,.01);assert(not label.text:find('Hull'))
+            pc.AcknowledgedPawn=seat;possess(seat);tick();service.health(pc,'634|1|3000|3000');tick()
+            assert(label.text:find('Passenger') and not label.text:find('Hull'))
+            service.health(pc,'634|3|1990|3000');tick();assert(label.text:find('Hull 1990/3000'))
+            pc.AcknowledgedPawn=nil;possess(vehicle(99999999,'grav_cycle'));tick(nil,.01)
+            assert(not label.parent or not label.text:find('Hull'))
+            tick();forged();assert(label.text:find('Driver') and not label.text:find('Hull'))
+            service.health(pc,'99999999|99999999|100000|100000');tick()
+            assert(label.text:find('Hull 100000/100000'))
+            service.stop();forged();assert(not label.parent and not actions[1])
+        """)
+
+    def test_passenger_ack_speed_camera_and_exit_without_driver_input(self):
+        run = self.start()
+        run("""
+            local car=crewVehicle(634,'assault_tank')
+            local seat=ride(634);car.speed=2500
+            pc.AcknowledgedPawn=p;tick();assert(not camera and not label.parent)
+            assert(not service.hull(pc,seat))
+            pc.AcknowledgedPawn=seat;tick({Home=true})
+            assert(service.hull(pc,seat)==car and not service.hull(pc,p) and not service.hull(nil,seat))
+            assert(pc.target==camera and camera.RootComponent.parent==car.RootComponent)
+            assert(label.text:find('Passenger') and label.text:find('90 km/h') and not label.text:find('thrust'))
+            tick({Home=true});tick({W=true,D=true,F8=true},.4)
+            assert(not car.input and not pc.rotation and #actions==0)
+            pc.ignoreLook=true;tick({BackSpace=true},5);assert(not label.parent)
+            pc.ignoreLook=false;tick({BackSpace=true});assert(#actions==0)
+            tick();tick({BackSpace=true});tick({BackSpace=true});assert(#actions==1)
+            service.stop();assert(camera.dead and pc.target==seat and not label.parent)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|634'])
+        self.assertEqual([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_BOUND|')],
+                         ['VEHICLE_BOUND|634'] * 3)
+
+    def test_f8_matches_rotated_host_hull_and_vertical_limits(self):
+        # Same 90 degree pose as VehicleGroundTests. An infantry pawn at
+        # the rear can reach the box while further from its pivot than 710 cm.
+        for x, y, z, allowed in ((0, 705, 410, True), (0, 705, 411, False),
+                                  (0, 706, 170, False), (521, 0, 0, False),
+                                  (520, 0, 0, True), (0, 705, 170, True)):
+            with self.subTest(offset=(x, y, z)):
+                run = self.start('p.pos={X=15000,Y=0,Z=0}')
+                run("""
+                    v=crewVehicle(63,'assault_tank')
+                    v.parts={{extent={X=465,Y=280,Z=120},z=50,yaw=90}}
+                """)
+                run(f"p.pos={{X=15000+({x}),Y={y},Z={z}}};tick();tick({{F8=true}})")
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|63'] if allowed else [])
+
+    def test_f8_uses_nearest_valid_surface_without_enabling_remote_or_invalid_boxes(self):
+        run = self.start('p.pos={X=15000,Y=0,Z=0}')
+        run("""
+            local a=crewVehicle(11,'grav_cycle');a.pos.Y=140
+            local b=crewVehicle(12,'assault_tank');b.pos.X=15650
+            b.parts={{extent={X=10,Y=10,Z=10}},{x=-420,extent={X=160,Y=30,Z=50}}}
+            local c=crewVehicle(13,'assault_tank');c.pos.X=16001
+            c.parts={{x=-980,extent={X=160,Y=40,Z=50}}}
+            local bad=crewVehicle(14,'grav_cycle')
+            bad.parts={{owner=object(),extent={X=60,Y=20,Z=10}}}
+            tick();assert(label.text:find('Board Beowulf'));tick({F8=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|12'])
+
+    def test_destroyed_driver_cannot_predict_thrust_or_turn_while_exit_retries(self):
+        for role in ('scout_flier', 'grav_cycle', 'assault_tank'):
+            with self.subTest(role=role):
+                run = self.start()
+                run(f"v=vehicle(91,'{role}');possess(v);tick()")
+                run("""
+                    service.health(pc,'91|1|0|1500')
+                    pc.rotation,v.input,checkedDelta=nil,nil,nil
+                    for _,dt in ipairs({.05,3}) do
+                     tick({W=true,D=true,LeftShift=true},dt)
+                     assert(not v.input and not pc.rotation and not checkedDelta)
+                    end
+                    tick();tick({Home=true})
+                    possess(vehicle(92,'scout_flier'));tick();tick({W=true,D=true},.05)
+                    assert(pc.Pawn.input and pc.rotation.Yaw>0)
+                """)
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|91'])
+
+    def test_f8_skips_unavailable_seats_and_never_boards_a_changed_target(self):
+        run = self.start('p.pos={X=15000,Y=0,Z=0}')
+        run("""
+            crewVehicle(1,'scout_flier')
+            local enemy=crewVehicle(2,'grav_cycle');enemy.PlayerState.r_TeamId=1
+            local fast=crewVehicle(3,'grav_cycle');fast.speed=401
+            crewVehicle(4,'assault_tank');ride(4);possess(p)
+            tick();tick({F8=true});assert(not label and #actions==0)
+            local first=crewVehicle(5,'grav_cycle');first.pos.X=15050
+            tick();assert(label.text:find('F8  Board Grav Cycle'))
+            crewVehicle(6,'assault_tank');tick({F8=true})
+            assert(#actions==0 and label.text:find('F8  Board Beowulf'))
+            tick();tick({F8=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|6'])
+
+    def test_owner_restart_recovers_walk_or_fall_for_every_seat(self):
+        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
+            for passenger in (False, True):
+                if passenger and role == 'scout_flier':
+                    continue
+                for mode in (1, 3):
+                    with self.subTest(role=role, passenger=passenger, mode=mode):
+                        run = self.start(RESTART_FIXTURE)
+                        run(f"restart('{role}', {str(passenger).lower()}, {mode})")
+                        run("""
+                            pc.AcknowledgedPawn=p;tick();assert(not camera and writes==0)
+                            pc.AcknowledgedPawn=seat;tick()
+                            assert(writes==1 and seat.CharacterMovement.MovementMode==goal)
+                            assert(pc.target==camera and service.hull(pc,seat)==car)
+                            assert(table.concat(events,' '):find('VEHICLE_BOUND|53',1,true))
+                            tick();tick({W=true})
+                            if goal==0 then assert(not car.input and not seat.input)
+                            else assert(car.input and car.input.X>0) end
+                            for i=1,40 do tick({},.5) end
+                            assert(writes==1 and label.parent and pc.target==camera)
+                            tick({Home=true});assert(actions[1]=='VEHICLE_ACTION|exit|53')
+                            service.stop();assert(camera.dead)
+                        """)
+
+    def test_owner_restart_requires_confirmed_local_possession_and_matching_fleet(self):
+        for passenger in (True, False):
+            for fault in ('seat.role=1', 'pc.remote=true', 'ps.r_bDead=true', 'ps.bOnlySpectator=true',
+                          'env.player=false', 'pc.AcknowledgedPawn=nil', 'ps.PawnPrivate=p',
+                          'seat.Controller=object()', 'visible[53].team=1', 'visible[53]=nil',
+                          'seat.foreign=true', 'seat.CharacterMovement.MovementMode=4',
+                          'seat.CharacterMovement.MovementMode=6', 'seat.CharacterMovement.owner=p',
+                          'seat.CapsuleComponent=object()', 'seat.bReplicates=false'):
+                with self.subTest(passenger=passenger, fault=fault):
+                    run = self.start(RESTART_FIXTURE)
+                    run("restart('assault_tank'," + str(passenger).lower() + ",3);" + fault)
+                    run("tick();tick();assert(writes==0 and not camera and not car.input);service.stop()")
+        for fault in ("seat.RootComponent.socket='Other'", "seat.RootComponent.parent=object()",
+                      "visible[53].model.passengerAnchor=function()return object()end"):
+            run = self.start(RESTART_FIXTURE)
+            run("restart('grav_cycle',true,1);" + fault)
+            run("tick();tick();assert(writes==0 and not camera and not car.input);service.stop()")
+
+    def test_already_bound_occupants_never_need_restart_apis(self):
+        for passenger in (False, True):
+            run = self.start(RESTART_FIXTURE)
+            run("restart('grav_cycle'," + str(passenger).lower() + ",1)")
+            run('''
+                seat.GetLocalRole=nil
+                seat.CharacterMovement.MovementMode=goal
+                tick();assert(pc.target==camera and service.hull(pc,seat)==car)
+                seat.CharacterMovement.MovementMode=3
+                tick();tick()
+                assert(writes==0 and not service.hull(pc,seat))
+                assert(not table.concat(events,','):find('VEHICLE_RESTART'))
+                service.stop()
+            ''')
+
+    def test_owner_restart_never_fights_later_correction_or_retries_broken_native_call(self):
+        for fault in ('', 'refuse=true', 'explode=true'):
+            run = self.start(RESTART_FIXTURE + fault)
+            run("""
+                restart('scout_flier',false,3);tick()
+                assert(writes==1)
+                seat.CharacterMovement.MovementMode=3
+                for i=1,20 do tick({W=true}) end
+                assert(writes==1 and not car.input and not service.hull(pc,seat))
+                assert(not camera or camera.dead)
+                refuse,explode=false,false
+                possess(p);tick()
+                restart('grav_cycle',true,1);tick()
+                assert(writes==2 and service.hull(pc,seat)==car)
+                service.stop()
+            """)
+
+    def test_passenger_waits_for_replicated_movement_and_keeps_ride_past_timeout(self):
+        run = self.start()
+        run("""
+            local car=crewVehicle(85,'grav_cycle')
+            local seat=ride(85)
+            pc.AcknowledgedPawn=seat
+            seat.CharacterMovement.MovementMode=1
+            tick();tick({Home=true,W=true},.2)
+            assert(not service.hull(pc,seat) and not camera and #actions==0)
+            assert(#events==0 or not table.concat(events,' '):find('VEHICLE_BOUND'))
+            seat.CharacterMovement.MovementMode=0
+            tick({Home=true});tick()
+            assert(service.hull(pc,seat)==car and pc.target==camera and label.text:find('Passenger'))
+            local original=camera
+            for i=1,41 do tick({W=true,D=true},.5) end
+            assert(camera==original and pc.target==original and not car.input and #actions==0)
+            tick({BackSpace=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|85'])
+        self.assertEqual([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_BOUND|')],
+                         ['VEHICLE_BOUND|85'] * 6)
+
+    def test_passenger_attachment_loss_does_not_retake_view_or_exit_another_ride(self):
+        run = self.start()
+        run("""
+            local car=crewVehicle(51,'grav_cycle')
+            local seat=ride(51);tick();assert(camera and pc.target==camera)
+            local first=camera
+            seat.RootComponent.socket='Other';tick({Home=true})
+            assert(first.dead and pc.target==seat and not label.parent)
+            seat.RootComponent.socket='Passenger';tick({Home=true})
+            assert(camera==first and pc.target==seat and #actions==0)
+            local other=crewVehicle(52,'assault_tank')
+            local second=ride(52);tick({Home=true});assert(#actions==0)
+            assert(camera~=first and camera.RootComponent.parent==other.RootComponent)
+            tick();tick({Home=true});tick({Home=true})
+            local external=object();pc.target=external;tick()
+            assert(camera.dead and pc.target==external)
+            tick();service.stop();assert(pc.target==external)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|52'])
+
+    def test_spectators_dead_unfocused_and_nonlocal_players_never_purchase(self):
+        run = self.start()
+        run("""
+            for _,pair in ipairs({{env,'player'},{ps,'bIsSpectator'},{ps,'bOnlySpectator'},{ps,'r_bDead'},
+                {pc,'remote'},{pc,'authority'},{pc,'bShowMouseCursor'},{pc,'ignoreMove'},{pc,'ignoreLook'},
+                {p,'bInitialized'}}) do
+             local t,key=pair[1],pair[2];local previous=t[key]
+             tick();t[key]=not previous;tick({F5=true},5);assert(not label.parent,key)
+             t[key]=previous;tick({F5=true});assert(#actions==0,key)
+            end
+            tick();tick({F5=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0'])
+
+    def test_only_focused_pilot_uses_frame_cadence_without_duplicate_input(self):
+        run = self.start()
+        run("""
+            assert(delay==16)
+            local v=vehicle(5,'scout_flier')
+            local count=0
+            function v:AddMovementInput(d,k,forced)
+             assert(d.X>0 and k==1 and not forced)
+             count=count+1
+            end
+            possess(v);tick();assert(delay==1)
+            -- A high-refresh game thread consumes input on the next frame.
+            for frame=1,165 do
+             assert(delay<1000/165)
+             tick({W=true},1/165)
+             tick({W=true},0)
+             assert(count==frame)
+            end
+            pc.ignoreMove=true;tick({W=true})
+            assert(delay==16 and count==165)
+            pc.ignoreMove=false;tick();assert(delay==1)
+            possess(p);tick();assert(delay==16)
+            crewVehicle(6,'grav_cycle');local proxy=ride(6);tick()
+            assert(delay==16 and pc.Pawn==proxy)
+        """)
+
+    def test_shrike_controls_current_instance_only_and_cleanup_restores_view(self):
+        run = self.start()
+        run("""
+            local other=vehicle(7,'scout_flier')
+            local v=vehicle(84,'scout_flier');possess(v)
+            tick({W=true,Home=true});assert(not v.input and #actions==0)
+            assert(pc.target==camera and camera.RootComponent.parent==v.RootComponent)
+            assert(service.hull(pc,v)==v and not service.hull(pc,other))
+            assert(label.text:find('Shrike') and label.text:find('climb/dive'))
+            tick();tick({W=true,SpaceBar=true,F5=true});assert(v.input.X>0 and v.input.Z>0 and not other.input)
+            pc.ignoreMove=true;tick({Home=true});assert(not label.parent)
+            pc.ignoreMove=false;tick({Home=true});assert(#actions==0)
+            tick();tick({Home=true});tick({Home=true});assert(#actions==1)
+            live=false;tick();service.stop()
+            assert(not scheduled and not label.parent and camera.dead and pc.target==v)
+            assert(drops==2 and groundReleased==1)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|84'])
+
+    def test_spectator_and_unacknowledged_pilot_cannot_move_or_exit(self):
+        run = self.start('env.player=false;ps.bIsSpectator=true')
+        run("""
+            local v=vehicle(73,'scout_flier');possess(v)
+            tick();tick({W=true});tick({Home=true})
+            assert(not camera and not label and not v.input and #actions==0)
+            env.player=true;ps.bIsSpectator=false;pc.AcknowledgedPawn=p
+            tick();tick({W=true});tick({BackSpace=true})
+            assert(not camera and (not label or not label.parent) and not v.input and #actions==0)
+            pc.AcknowledgedPawn=v
+            tick({BackSpace=true});assert(camera and pc.target==camera and #actions==0)
+            tick();tick({BackSpace=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|73'])
+
+    def test_temporary_player_state_loss_disarms_the_seat_without_dropping_peer_meshes(self):
+        run = self.start()
+        run("""
+            local v=vehicle(91,'scout_flier');possess(v);tick()
+            service.health(pc,'91|0|1500|1500');tick()
+            assert(label.text:find('Hull 1500/1500'))
+            pc.PlayerState=nil;tick({W=true,Home=true})
+            assert(not label.parent and not service.hull(pc,v) and drops==0)
+            pc.PlayerState=ps;ps.world=object();tick({W=true,Home=true})
+            assert(not label.parent and not service.hull(pc,v) and drops==0)
+            ps.world=nil;tick()
+            assert(service.hull(pc,v)==v and label.parent and not label.text:find('Hull'))
+            service.health(pc,'91|1|900|1500');tick()
+            assert(label.text:find('Hull 900/1500') and drops==0 and #actions==0)
+        """)
+
+    def test_control_confirmation_requires_a_bound_pilot_and_survives_menu(self):
+        run = self.start()
+        run("""
+            local function count()
+             local n=0
+             for _,e in ipairs(events) do if e:match('^VEHICLE_BOUND') then
+              assert(e=='VEHICLE_BOUND|91');n=n+1
+             end end
+             return n
+            end
+            local v=vehicle(91,'scout_flier');possess(v)
+            pc.AcknowledgedPawn=p;tick();assert(count()==0)
+            pc.AcknowledgedPawn=v;v.CharacterMovement.MovementMode=3;tick();assert(count()==0)
+            v.CharacterMovement.MovementMode=5;tick();tick();assert(count()==1)
+            pc.bShowMouseCursor=true;tick({Home=true},5);assert(count()==2 and #actions==0)
+            visible[91]=nil;tick(nil,6);assert(count()==2)
+            pc.bShowMouseCursor=false;tick(nil,6);assert(count()==2)
+        """)
+
+    def test_spectator_role_precedes_replicated_flags_during_possession(self):
+        run = self.start('env.player=false')
+        run("""
+            local v=vehicle(55,'scout_flier');possess(v)
+            tick();tick({W=true});tick({Home=true})
+            assert(not label and not v.input and #actions==0)
+            assert(not camera and pc.target==v,'spectator role must block camera before PlayerState flags arrive')
+        """)
+
+    def test_dead_player_with_stale_possession_cannot_acquire_vehicle_camera(self):
+        run = self.start('ps.r_bDead=true')
+        run("""
+            local v=vehicle(61,'scout_flier');possess(v)
+            tick();tick({W=true});tick({Home=true})
+            assert(not label and not v.input and #actions==0)
+            assert(not camera and pc.target==v,'dead player must not acquire a camera')
+        """)
+
+    def test_opposing_vehicle_does_not_show_driver_hud_or_take_input(self):
+        run = self.start('ps.r_TeamId=1')
+        run("""
+            local v=vehicle(35,'scout_flier');possess(v)
+            tick();tick({W=true});tick({Home=true})
+            assert(not camera and not v.input and #actions==0)
+            assert(not label,'opposing replica showed driver HUD')
+        """)
+
+    def test_local_turn_ignores_only_the_current_hulls_attached_crew(self):
+        # The host disables parked bodies' collision, but bActorEnableCollision
+        # isn't a replicated property. Run the real pilot and hull sweep with
+        # synthetic overlap results that honour the native ignore list.
+        run = self.start("""
+            local boxHook
+            function RegisterHook(path,before,after)
+             if path:find('BoxTrace') then boxHook=after end
+             return 1,2
+            end
+            function UnregisterHook() end
+            local function ref(x)return {get=function()return x end}end
+            function sys:BoxTraceMultiForObjects(who,a,b,e,r,types,complex,ignore)
+             assert(who==car and complex)
+             ignored={}
+             for _,v in ipairs(ignore) do ignored[v]=true end
+             local rows={}
+             for _,v in ipairs(obstacles) do
+              if not ignored[v] and (v==wall or types[3]==2) then rows[#rows+1]=v.RootComponent end
+             end
+             local hits={GetArrayNum=function()return #rows end}
+             function hits:ForEach(fn)
+              for i,c in ipairs(rows) do fn(i,ref({Component={Get=function()return c end}})) end
+             end
+             boxHook(ref(sys),ref(#rows>0),ref(who),nil,nil,nil,nil,nil,nil,nil,nil,ref(hits))
+             return #rows>0
+            end
+            modules.ground=function(ctx)
+             local _,remove,sweep=realGround(ctx)
+             return function()return 0 end,remove,sweep
+            end
+            local bind=modules.spawn
+            modules.spawn=function(ctx)
+             local service=bind(ctx)
+             local raw=service.bind_replica
+             function service.bind_replica(p)
+              local r=raw(p)
+              local box=object()
+              function box:GetOwner()return p end
+              function box:K2_GetComponentRotation()return {Pitch=0,Yaw=0,Roll=0} end
+              function box:K2_GetComponentLocation()return p:K2_GetActorLocation()end
+              r.boxes={{component=box,extent={X=70,Y=70,Z=40}}}
+              return r
+             end
+             return service
+            end
+        """)
+        self.lua.globals().realGround = self.lua.execute((RUNTIME / 'vehicle_ground.lua').read_text('utf8'))
+        run("""
+            car=vehicle(61,'assault_tank');possess(car)
+            car.CapsuleComponent=car.RootComponent
+            function car.RootComponent:GetOwner()return car end
+            function car.RootComponent:GetCollisionObjectType()return 2 end
+            local model=visible[61].actor
+            local root=model.RootComponent
+            root.AttachChildren={GetArrayNum=function(self)return #self end}
+            env.infantry=function(v)return v==p or v.foot==true end
+            function body(socket,foot)
+             local v,c=object(),object()
+             v.RootComponent,v.CapsuleComponent,v.bReplicates,v.foot=c,c,true,foot
+             function v:GetClass()return {GetFullName=function()return 'Class /Script/Engine.Character' end}end
+             function v:GetAttachParentActor()return model end
+             c.parent,c.socket=root,socket
+             function c:GetOwner()return v end
+             function c:GetAttachParent()return self.parent end
+             function c:GetAttachSocketName()return {ToString=function()return self.socket end}end
+             function c:GetCollisionObjectType()return v==wall and 0 or 2 end
+             function c:GetCollisionEnabled()return 1 end
+             function c:GetCollisionResponseToChannel(ch)assert(ch==2);return 2 end
+             if socket then table.insert(root.AttachChildren,c) end
+             return v
+            end
+            pilot,passenger,proxy=body('Driver',true),body('Passenger',true),body('Passenger',false)
+            wall,other=body(nil,false),body(nil,true)
+            obstacles={pilot,passenger,proxy}
+            tick();tick({D=true},.04)
+            assert(not car.CharacterMovement.stopped and pc.rotation.Yaw>0,table.concat(events,','))
+            assert(ignored[pilot] and ignored[passenger] and ignored[proxy] and ignored[car])
+            function blocked(v)
+             car.CharacterMovement.stopped=false
+             obstacles={pilot,passenger,proxy,v}
+             tick({A=true},.06)
+             assert(car.CharacterMovement.stopped and not ignored[v])
+            end
+            blocked(wall);blocked(other)
+            -- A stale child on a different hull, or a new player at the
+            -- same location, must immediately obstruct our next turn.
+            passenger.RootComponent.parent=object();blocked(passenger)
+            passenger.RootComponent.parent=root
+            proxy.RootComponent.socket='Other';blocked(proxy)
+            proxy.RootComponent.socket='Passenger'
+            pilot.Controller=object();blocked(pilot)
+            assert(not table.concat(events,','):find('trace_unavailable',1,true))
+            service.stop()
+        """)
+
+    def test_stationary_tank_turn_checks_wall_before_yaw_and_can_reverse(self):
+        run = self.start()
+        run("""
+            local tank=vehicle(300,'assault_tank');possess(tank)
+            tank.yaw=179;tick()
+            wall=true;tick({D=true},.05)
+            assert(math.abs(checkedDelta.yaw-2.9)<.0001 and tank.CharacterMovement.stopped)
+            assert(pc.rotation.Yaw==179)
+            wall=false;tick({A=true},.05)
+            assert(math.abs(checkedDelta.yaw+2.9)<.0001 and math.abs(pc.rotation.Yaw-176.1)<.0001)
+            -- Server corrected the previous turn. Do not accumulate the denied heading.
+            tank.yaw=179;wall=true;tick({A=true},.05)
+            assert(pc.rotation.Yaw==179)
+            wall=false;tick({D=true},.05)
+            assert(math.abs(checkedDelta.yaw-2.9)<.0001)
+            tick({BackSpace=true})
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|300'])
+
+    def test_tank_hover_backspace_exit_and_external_camera_survives_close(self):
+        run = self.start()
+        run("""
+            local tank=vehicle(301,'assault_tank');possess(tank)
+            tick();tick({W=true,SpaceBar=true});assert(tank.input.X>0)
+            assert(label.text:find('Beowulf') and label.text:find('Auto hover'))
+            local external=object();pc.target=external;tick();assert(camera.dead)
+            tick({BackSpace=true});tick({BackSpace=true})
+            service.stop();tick();assert(not scheduled and pc.target==external and not label.parent)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|301'])
+
+    def test_missing_hud_recovers_without_losing_input_or_duplicate_labels(self):
+        run = self.start('noHud=true')
+        run("""
+            tick({F7=true});assert(not label)
+            noHud=false
+            for i=1,22 do tick() end
+            assert(label and label.parent);local first=label
+            tick();assert(label==first)
+            service.stop();service.stop();tick()
+            assert(not first.parent and not scheduled)
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|scout_flier|0'])

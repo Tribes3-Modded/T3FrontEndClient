@@ -1,0 +1,92 @@
+-- One fleet per owned network world on maps carrying the verified TA station and vehicle pair.
+return function(env)
+ local rows,world,valid=env.rows,env.world,env.valid
+ local choices=assert(rows.vehicles).choices
+ local function module(name)
+  return assert(loadfile(env.directory..'vehicle_'..name..'.lua'))()
+ end
+ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ local worldName=world:GetFullName()
+ function env.worldMatches(w)
+  return same(w,world) and w:GetFullName()==worldName and valid(env.gs)
+      and same(env.gs:GetWorld(),world) and env.gs:HasAuthority()==env.host
+ end
+ assert(env.worldMatches(world) and env.scope():IsServer(world)==env.host,'vehicle network world required')
+ local shapes=env.shapes or assert(loadfile(env.directory..'asset_pack_shapes.lua'))()
+ env.shapes=shapes
+ assert(assert(shapes.pack_actors(rows,env.actors))>0,'missing vehicle station pair')
+ local byId={}
+ for _,row in ipairs(env.actors) do byId[row.id]=row end
+ local terminals={}
+ for _,row in ipairs(env.actors) do
+  if row.role=='vehicle_station' then
+   local pad=byId[row.linked]
+   terminals[#terminals+1]={team=row.team,id=row.id,position=row.source_transform.position_cm,
+             pad=pad,frame=assert(shapes.source_transform(pad.source_transform))}
+  end
+ end
+ function env.nearby(p,team)
+  if not valid(p) or not same(p:GetWorld(),world) then return end
+  local pos=p:K2_GetActorLocation()
+  local best,limit=nil,450^2
+  for _,t in ipairs(terminals) do
+   if t.team==team then
+    local at=t.position
+    local distance=(pos.X-at[1])^2+(pos.Y-at[2])^2+(pos.Z-at[3])^2
+    if distance<=limit then best,limit=t,distance end
+   end
+  end
+  return best
+ end
+ env.fleet=module('fleet')(env,choices,module('model'))
+ env.spawnFactory,env.groundFactory,env.hoverFactory=module('spawn'),module('ground'),module('hover')
+ if env.host then
+  env.seatFactory,env.poseFactory=module('seat'),module('pose')
+ else
+  env.controlsFactory,env.driverFactory,env.viewFactory=module('controls'),module('driver'),module('view')
+  env.hud=module('hud')
+  local scale=rows.cm_per_unit/1.92
+  local function boom(x,z,pitch) return {position={X=x*scale,Y=0,Z=z*scale},pitch=pitch} end
+  env.boomFor={grav_cycle=boom(-590,240,-14),assault_tank=boom(-1400,620,-16),scout_flier=boom(-1150,345,-12)}
+ end
+ env.station=module('station')(env)
+ local service=module(env.host and 'host' or 'client')(env)
+ local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+ local running,closed,retries=true,false,0
+ local function close()
+  if closed then return true end
+  running=false
+  local ok,done,reason=pcall(service.close)
+  if ok and done~=false then closed=true;return true end
+  if retries==0 then env.report('VEHICLE_CLEANUP_PENDING|'..tostring(reason or done):sub(1,140)) end
+  if env.host and retries<12 and env.worldMatches(world) then
+   retries=retries+1
+   ExecuteInGameThreadWithDelay(100,close)
+  else
+   env.report('VEHICLE_CLEANUP_INCOMPLETE')
+  end
+  return false
+ end
+ local function schedule()
+  local ok,why=pcall(function()
+   if not running then return end
+   env.scope()
+   if not env.worldMatches(world) or not env.live() then close();return end
+   local now=clock:GetTimeSeconds(world)
+   assert(type(now)=='number' and now>=0 and now<math.huge,'vehicle clock unavailable')
+   -- Movement input is consumed once per frame. A 16 ms timer skips
+   -- frames at high refresh rates, leaving the pilot braking under thrust.
+   -- Keep the fleet scan and HUD throttled inside the viewer.
+   local pilot=service.tick(now)
+   local interval=env.host and 40 or (pilot and 1 or 16)
+   assert(type(ExecuteInGameThreadWithDelay(interval,schedule))=='number','vehicle timer unavailable')
+  end)
+  if not ok then
+   pcall(close)
+   env.report('VEHICLE_UNAVAILABLE|'..tostring(why):sub(1,180))
+  end
+ end
+ schedule()
+ service.stop=close
+ return service
+end

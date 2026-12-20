@@ -161,6 +161,60 @@ def apply_t2_exit_start_times(bindings, files):
                 binding['start_time'] = start_time
 
 
+# TA-ENV 2026.11.29.001 lists these waves without canonical vehicle events.
+# Require both identifiers from the verified descriptor. An author's binding
+# (including a deliberately empty one) takes precedence over this bridge.
+TA_VEHICLE_SOUNDS = {
+    'ui.vehicle.request': 'AUD_UI_VehicleStation/Use_Station/SW_AUD_ENV_VehicleSpawnStation_1',
+    'ui.vehicle.denied': 'AUD_UI_VehicleStation/Vehicle_Access/SW_AUD_UI_AccessVehicleStation_Denied',
+    'vehicle.grav_cycle.wake': 'AUD_VEH_GravBike/Buildup/SW_AUD_VEH_GravBike_3P_BuildUp',
+    'vehicle.grav_cycle.engine': 'AUD_VEH_GravBike/Engine_LP/SW_AUD_VEH_GravBike_Engine_LP_Idle',
+    'vehicle.grav_cycle.engine.fast': 'AUD_VEH_GravBike/Engine_LP/SW_AUD_VEH_GravBike_Engine_LP_Fast',
+    'vehicle.grav_cycle.boost': 'AUD_VEH_GravBike/Speed_Boost/SW_AUD_VEH_GravBike_3P_SpeedBoost',
+    'vehicle.grav_cycle.explode': 'AUD_VEH_GravBike/Explosion/SW_AUD_VEH_GravBike_Explosion_1',
+    'vehicle.assault_tank.wake': 'AUD_VEH_Beowulf/Buildup/SW_AUD_VEH_Beowulf_Engine_BuildUp_1',
+    'vehicle.assault_tank.engine': 'AUD_VEH_Beowulf/Engine_LP/SW_AUD_VEH_Beowulf_Engine_Idle_LP_1',
+    'vehicle.assault_tank.engine.fast': 'AUD_VEH_Beowulf/Engine_LP/SW_AUD_VEH_Beowulf_Engine_Fast_LP_1',
+    'vehicle.assault_tank.boost': 'AUD_VEH_Beowulf/Speed_Boost/SW_AUD_VEH_Beowulf_SpeedBoost_1',
+    'vehicle.assault_tank.explode': 'AUD_VEH_Beowulf/Vehicle_Explosion/SW_AUD_VEH_Beowulf_Explosion_1',
+    'vehicle.scout_flier.wake': 'AUD_VEH_Shrike/Buildup/SW_AUD_VEH_Shrike_Engine_BuildUp_1',
+    'vehicle.scout_flier.engine': 'AUD_VEH_Shrike/Engine_LP/SW_AUD_VEH_Shrike_Engine_LP_Idle',
+    'vehicle.scout_flier.engine.fast': 'AUD_VEH_Shrike/Engine_LP/SW_AUD_VEH_Shrike_Engine_LP_Fast',
+    'vehicle.scout_flier.boost': 'AUD_VEH_Shrike/Jet_Boost/SW_AUD_VEH_Shrike_JetBoost_4',
+    'vehicle.scout_flier.explode': 'AUD_VEH_Shrike/Explosion/SW_AUD_VEH_Shrike_VehicleExplosion_1',
+}
+
+
+def apply_ta_vehicle_sounds(bindings, document):
+    waves = document.get('waves')
+    if not isinstance(waves, list):
+        return
+    listed = {(w.get('object_path'), w.get('asset')) for w in waves
+              if isinstance(w, dict) and isinstance(w.get('object_path'), str) and isinstance(w.get('asset'), str)}
+    for event, suffix in TA_VEHICLE_SOUNDS.items():
+        asset = '/Game/Community/SoundPacks/TA/ENV/' + suffix
+        source = suffix.replace('/SW_', '/').replace('/', '.')
+        if event not in document.get('bindings', {}) and (source, asset) in listed:
+            bindings[event] = {'asset': pack_asset_path(asset)}
+
+
+def apply_t2_vehicle_sounds(bindings, document, waves):
+    """Match only the T2-ENV vehicle cues with known source, cooked name and loop mode."""
+    names = {'ui.vehicle.enter': 'mount', 'ui.vehicle.exit': 'mount_dis',
+             'vehicle.scout_flier.fire': 'shrike_blaster'}
+    for role, source in (('grav_cycle', 'outrider'), ('assault_tank', 'tank'), ('scout_flier', 'shrike')):
+        for action in ('engine', 'boost'):
+            names[f'vehicle.{role}.{action}'] = f'{source}_{action}'
+    for event, stem in names.items():
+        if event in document.get('bindings', {}):
+            continue
+        asset = f'/Game/Community/SoundPacks/T2/ENV/Vehicles/SW_{stem}'
+        if any(isinstance(w, dict) and w.get('object_path') == f'audio/fx/vehicles/{stem}.wav'
+               and w.get('asset') == asset and isinstance(w.get('properties'), dict)
+               and w['properties'].get('looping') is event.endswith('.engine') for w in waves):
+            bindings[event] = {'asset': pack_asset_path(asset)}
+
+
 def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None):
     from hashlib import sha256
 
@@ -220,11 +274,14 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
                     and any(weights) and all(options)):
                 bindings[event_id] = {**controls, 'choices': [{'asset': asset, 'weight': weight}
                                       for asset, weight in zip(options, weights) if weight > 0]}
+    if kind == 'pack' and sound_set == 'TA' and pack_type == 'ENV':
+        apply_ta_vehicle_sounds(bindings, document)
     if kind == 'pack' and sound_set == 'T2' and pack_type == 'ENV':
         apply_t2_exit_start_times(bindings, files)
         # The first T2-ENV release lists these sounds in its wave inventory without canonical bindings.
         waves = document.get('waves')
         if isinstance(waves, list):
+            apply_t2_vehicle_sounds(bindings, document, waves)
             sounds = [('armor.jet.underwater', 'thrust_uw', True),
                       ('armor.underwater.bubbles', 'bubbletrail2', True),
                       ('armor.underwater.breath', 'breath_uw', True),
@@ -655,6 +712,17 @@ local function apply_pack(id, authored)
  if #environmental_layers>0 then
   row.resolve_sound=function(event, variation) return pack_candidates(environmental_layers,event,variation) end
  end
+ -- TA-ENV may not be published yet. A verified, already staged T2-ENV
+ -- can supply vehicle audio only. Leave the map's other sound layers alone.
+ local backup=name=='TA' and not environmental and row.asset_pack_gameplay
+              and row.asset_pack_gameplay.vehicles and sound_catalog.packs.T2
+ if backup and backup.ENV then
+  local fallback={{backup.ENV}}
+  row.resolve_vehicle_sound=function(event)
+   if type(event)~='string' or not (event:match('^vehicle%.') or event:match('^ui%.vehicle%.')) then return end
+   return pack_candidates(environmental_layers,event) or pack_candidates(fallback,event)
+  end
+ end
  row.ambient_sounds=override and override.ambients
  row.music_route=route
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
@@ -1082,11 +1150,17 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         startup_progress('staging_game')
         with startup.phase('client-preparation'):
             def staged(slot, additive):
+                asset_pack_models=installed_asset_pack_models(workspace)
+                announcement = asset_pack_announcement(args.asset_packs)
+                if ('TA-BASE' in asset_pack_models[1] or
+                        (announcement and any(row['id'] == 'TA-VEH' for row in announcement['packs']))):
+                    from vehicle_assets import compatible_models
+                    asset_pack_models = compatible_models(announcement, workspace, asset_pack_models)
                 return stage(ROOT,source,workspace,package,manifest,identities,verification,catalog=catalog,map_overlay=map_overlay,
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
                              sound_packs=installed_sound_packs(workspace, package), additive=additive,
-                             asset_pack_models=installed_asset_pack_models(workspace))
+                             asset_pack_models=asset_pack_models)
             if menu_open and stable is not None:
                 # Anything unexpected while adding maps to the menu's running game must not cost the player the
                 # match: prepare a folder of its own, which the menu links the maps from, as before #394.
@@ -1147,6 +1221,12 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
           ProfileSession(mode=MODE, workspaces=(workspace, source.parent / 'TRIBES3 Client Sessions'),
                          diagnostic=diagnostic_profile, source_game=source, package_root=ROOT,
                          bootstrap_map=selected_bootstrap)) as player_profile, ExitStack() as resources:
+        if args.asset_packs:
+            announcement = asset_pack_announcement(args.asset_packs)
+            if announcement and any(row['id'] == 'TA-VEH' for row in announcement['packs']):
+                from vehicle_assets import staged as staged_vehicles
+                resources.enter_context(staged_vehicles(announcement, workspace, game,
+                                                       prepared=staged_asset_pack_models(prepared)))
         template = apply_match_weapon_choices(template, args, game, resources)
         print('Joining TRIBES 3 Community Server at ' + destination, flush=True)
         print('Session: ' + str(run), flush=True)

@@ -1,0 +1,189 @@
+-- TA-VEH view (#879 backend, #258 Starter). Only for opted-in paired matches.
+return function(env,world,view,probe)
+ local valid=env.valid
+ local active,attempted,closed,resume
+ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ local function here(a) return valid(a) and same(a:GetWorld(),world) end
+ -- FIX(vehicle-driver-view) #258
+ -- Depends on: The Starter role being known before replicated player flags, plus live possession and team checks.
+ local function possessed(pc)
+  if env.host or not env.player or not here(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
+  local p,ps=pc.Pawn,pc.PlayerState
+  if here(p) and here(ps) and not p:HasAuthority() and same(p.Controller,pc) and same(p.PlayerState,ps)
+     and ps.r_bDead==false and not ps.bIsSpectator and not ps.bOnlySpectator then return p end
+ end
+ local function current(pc,p)
+  local r,c=view.lookup(p)
+  if not r and view.passengerRow then
+   -- The possessed proxy is the view to restore. Follow only its verified hull.
+   local seat=view.passengerRow(pc)
+   if not seat or same(p,seat.pawn) then return end
+   r,c=view.lookup(seat.pawn)
+   if r~=seat then return end
+  elseif not r or not same(p,r.pawn) then return end
+  local car=r.pawn
+  if here(car) and not car:HasAuthority() and valid(car.RootComponent)
+     and r.id and env.boomFor[r.role] and here(r.actor)
+     and same(c,r.actor.RootComponent) and same(r.actor:GetOwner(),car)
+     and (r.team==1 or r.team==2) and r.team==pc.PlayerState.r_TeamId
+     and r.hull and valid(r.hull.body) and #r.hull.boxes>0
+     and valid(car.CharacterMovement) and car.CharacterMovement.MovementMode==5 then return r end
+ end
+ local function release()
+  local s=active
+  active=nil
+  if not s or not here(s.camera) then return end
+  -- Only restore our own view. A death camera, menu or manual switch wins.
+  local ok,why=pcall(function()
+   local p=possessed(s.pc)
+   if p and same(s.pc.PlayerState,s.ps) and same(s.pc:GetViewTarget(),s.camera) then
+    s.pc:SetViewTargetWithBlend(p,0,0,0,false)
+   end
+  end)
+  s.camera:K2_DestroyActor()
+  if not ok then env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160)) end
+ end
+ local function open(pc,p,r)
+  env.signature('/Script/Engine.PlayerController:SetViewTargetWithBlend',{{'NewViewTarget','ObjectProperty',0},
+   {'BlendTime','FloatProperty',8},{'BlendFunc','ByteProperty',12},{'BlendExp','FloatProperty',16},
+   {'bLockOutgoing','BoolProperty',20}})
+  env.signature('/Script/Engine.SceneComponent:K2_AttachToComponent',{{'Parent','ObjectProperty',0},
+   {'SocketName','NameProperty',8},{'LocationRule','EnumProperty',16},{'RotationRule','EnumProperty',17},
+   {'ScaleRule','EnumProperty',18},{'bWeldSimulatedBodies','BoolProperty',19},{'ReturnValue','BoolProperty',20}})
+  local cls=StaticFindObject('/Script/Engine.CameraActor')
+  assert(valid(cls) and cls:GetFullName()=='Class /Script/Engine.CameraActor','no_chase_camera')
+  local boom=env.boomFor[r.role]
+  active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r.actor,id=r.id,team=r.team,role=r.role,
+          car=r.pawn,root=r.pawn.RootComponent}
+  local camera=world:SpawnActor(cls,r.pawn:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
+  active.camera=camera
+  assert(here(camera),'bad_chase_camera')
+  camera:SetActorEnableCollision(false)
+  -- The displayed mesh has its own basis and banking. Follow the pilot's yaw instead.
+  local root=camera.RootComponent
+  assert(root:K2_AttachToComponent(active.root,FName('None'),2,2,2,false),'chase_camera_attach')
+  root:K2_SetRelativeLocation(boom.position,false,{},true)
+  root:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=0,Roll=0},false,{},true)
+  camera.CameraComponent:SetFieldOfView(84)
+  assert(same(possessed(pc),p) and same(pc:GetViewTarget(),p) and current(pc,p)==r,'occupant_changed')
+  pc:SetViewTargetWithBlend(camera,0,0,0,false)
+  assert(same(pc:GetViewTarget(),camera),'chase_camera_rejected')
+  env.report('VEHICLE_VIEW|bound|'..r.id)
+ end
+ -- Only this ride's exact view can authorize fire. Another camera may
+ -- share its parent, for example while a spectator view takes over.
+ function view.chaseActive(pc,r)
+  local s=active
+  return s and r and same(s.pc,pc) and same(s.ps,pc.PlayerState) and same(s.pawn,pc.Pawn)
+      and s.id==r.id and s.team==r.team and s.role==r.role and same(s.actor,r.actor)
+      and here(s.camera) and same(pc:GetViewTarget(),s.camera)
+      and same(s.car,r.pawn) and same(s.root,r.pawn.RootComponent)
+      and same(s.camera.RootComponent:GetAttachParent(),s.root)
+ end
+ local function clearance(s,now)
+  local boom=env.boomFor[s.role].position
+  local at=s.car:K2_GetActorLocation()
+  local yaw=math.rad(s.car:K2_GetActorRotation().Yaw)
+  local function cast(x,z)
+   local t=probe(s.car,at,{X=at.X+math.cos(yaw)*x,Y=at.Y+math.sin(yaw)*x,Z=at.Z+z})
+   assert(type(t)=='number' and t>=0 and t<=1,'bad view clearance')
+   return t
+  end
+  local t=cast(boom.X,boom.Z)
+  if t<1 then t=math.max(0,t-3/math.sqrt(boom.X^2+boom.Z^2)) end
+  -- Pull in immediately, ease out in 200 ms. Retain full height at
+  -- a wall only if the higher placement is clear of overhangs too.
+  if s.fraction and now>=s.time then t=math.min(t,s.fraction+(now-s.time)*5) end
+  local x,z=boom.X*t,boom.Z*t
+  if t<1 and cast(x,boom.Z)==1 then z=boom.Z end
+  return t,x,z
+ end
+ local function adjust(pc,p,r,now)
+  if not probe or not active then return end
+  local s=active
+  local ok,t,x,z=pcall(clearance,s,now)
+  if active~=s then return end
+  if not (view.chaseActive(pc,r) and same(possessed(pc),p) and current(pc,p)==r) then return release() end
+  if not ok then
+   if not s.warned then
+    s.warned=true
+    env.report('VEHICLE_VIEW_PROBE_SKIPPED|'..tostring(t):sub(1,120))
+   end
+   return
+  end
+  local boom=env.boomFor[s.role].position
+  if (s.x or boom.X)~=x or (s.z or boom.Z)~=z then
+   s.camera.RootComponent:K2_SetRelativeLocation({X=x,Y=0,Z=z},false,{},true)
+  end
+  s.fraction,s.time,s.x,s.z=t,now,x,z
+ end
+ -- A brief PlayerState reference gap destroys our camera and disarms
+ -- the gun. Allow one rebind only on the same ride when the engine has
+ -- returned to the seat pawn. Losing possession or another view wins.
+ local function stateGap(s,pc)
+  if not (env.player and same(pc,s.pc) and here(pc) and pc:IsLocalPlayerController()
+    and not pc:HasAuthority() and here(s.pawn) and same(pc.Pawn,s.pawn)
+    and same(s.pawn.Controller,pc) and not s.pawn:HasAuthority() and here(s.ps)
+    and s.ps.r_bDead==false and not s.ps.bIsSpectator and not s.ps.bOnlySpectator
+    and s.ps.r_TeamId==s.team) then return false end
+  local a,b=pc.PlayerState,s.pawn.PlayerState
+  return (not valid(a) and same(b,s.ps)) or (not valid(b) and same(a,s.ps))
+ end
+ local function update(pc,now)
+  local p=possessed(pc)
+  local prior=resume
+  resume=nil
+  if not p then
+   if active and stateGap(active,pc) and here(active.camera) and same(pc:GetViewTarget(),active.camera) then
+    active.lostAt=now
+    resume=active
+   elseif prior and stateGap(prior,pc) and now>=prior.lostAt and now-prior.lostAt<=1 then
+    local target=pc:GetViewTarget()
+    if not valid(target) or same(target,prior.pawn) then resume=prior end
+   end
+   return release()
+  end
+  if not same(p,attempted) then attempted=nil;prior=nil end
+  if not active and attempted and not prior then return end
+  local r=current(pc,p)
+  if prior and not (r and now>=prior.lostAt and now-prior.lostAt<=1
+     and same(prior.pc,pc) and same(prior.ps,pc.PlayerState) and same(prior.pawn,p)
+     and prior.id==r.id and prior.role==r.role and prior.team==r.team
+     and same(prior.actor,r.actor) and same(prior.car,r.pawn)
+     and same(prior.root,r.pawn.RootComponent)) then return end
+  local s=active
+  if s then
+   if not view.chaseActive(pc,r) then return release() end
+   return adjust(pc,p,r,now)
+  end
+  -- Possession may be ahead of the client's replicated acknowledgement.
+  -- Do not consume the single chase-camera attempt against the old pawn.
+  local known,ack=pcall(function()return pc.AcknowledgedPawn end)
+  if known and ack~=nil and not same(ack,p) then return end
+  if not r or pc.bShowMouseCursor or pc:IsMoveInputIgnored() or pc:IsLookInputIgnored() then return end
+  local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+  if not valid(clock) or clock:IsGamePaused(world) then return end
+  env.signature('/Script/Engine.Controller:GetViewTarget',{{'ReturnValue','ObjectProperty',0}})
+  if not same(pc:GetViewTarget(),p) then return end
+  attempted=p
+  open(pc,p,r)
+  adjust(pc,p,r,now)
+ end
+ local function tick(pc,now)
+  if closed then return end
+  env.scope()
+  local ok,why=pcall(update,pc,now)
+  if not ok then
+   release()
+   resume=nil
+   env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
+  end
+ end
+ local function close()
+  if closed then return end
+  env.scope()
+  closed,resume=true,nil
+  release()
+ end
+ return {tick=tick,close=close}
+end

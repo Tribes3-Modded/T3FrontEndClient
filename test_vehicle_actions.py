@@ -1,0 +1,364 @@
+"""Offline player -> owned events -> Direct session fixtures. No game, sockets or devices."""
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+from community_transport import CommunityError, decode_match_rule_preset
+from vehicle_actions import VehicleActions
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'experimental/direct-hosting/src'))
+from direct_client import DirectClient, DirectGame
+
+READY = b'REMOTE_PAWN_READY|role=client\n'
+
+
+class VehicleEventsTest(unittest.TestCase):
+    def setUp(self):
+        self.run_dir = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.file = self.run_dir / 'events.txt'
+        self.send = Mock(return_value=True)
+
+    def append(self, data):
+        with self.file.open('ab') as stream:
+            stream.write(data)
+
+    def test_only_complete_anchored_current_player_actions_in_order(self):
+        self.append(READY + b'VEHICLE_ACTION|grav_cycle|0\nVEHICLE_')
+        reader = VehicleActions(self.run_dir, self.send)
+        self.append(b'ACTION|exit|42\nVEHICLE_ACTION|grav_cycle|0\n' + READY +
+                    b'prefix|VEHICLE_ACTION|grav_cycle|0\nVEHICLE_ACTION|grav_cycle|0|junk\n'
+                    b'VEHICLE_ACTION|exit|0\nVEHICLE_ACTION|exit|100000000\nVEHICLE_ACTION|exit|01\n'
+                    b'VEHICLE_ACTION|assault_tank|1\nVEHICLE_ACTION|unknown|0\n'
+                    b'VEHICLE_ACTION|scout_flier|0\r\nVEHICLE_ACTION|exit|99999999')
+        reader.poll(lambda: True)
+        self.send.assert_called_once_with('scout_flier', 0)
+        self.append(b'\nVEHICLE_ACTION|assault_tank|0\n')
+        reader.poll(lambda: True)
+        reader.poll(lambda: True)
+        self.assertEqual(self.send.call_args_list, [call('scout_flier', 0), call('exit', 99999999),
+                                                    call('assault_tank', 0)])
+
+    def test_driver_confirmations_share_the_current_grant_and_exact_instance_only(self):
+        reader = VehicleActions(self.run_dir, self.send)
+        self.append(b'VEHICLE_BOUND|5\n' + READY + b'VEHICLE_BOUND|42\r\nVEHICLE_BOUND|0\n'
+                    b'VEHICLE_BOUND|01\nVEHICLE_BOUND|123456789\nVEHICLE_ACTION|bound|42\n'
+                    b'VEHICLE_BOUND|42|bad\nVEHICLE_ACTION|exit|42\n')
+        reader.poll(lambda: True)
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('exit', 42)])
+
+    def test_fire_requires_exact_current_binding_and_ignores_stale_or_malformed_lines(self):
+        focus = self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_ACTION|fire|42\nVEHICLE_BOUND|42\n'
+                    b'VEHICLE_ACTION|fire|43\nVEHICLE_ACTION|fire|0\nVEHICLE_ACTION|fire|042\n'
+                    b'VEHICLE_ACTION|fire|42|location\nVEHICLE_ACTION|fire|42')
+        relay.poll(lambda: True)
+        self.assertIsNone(relay.shot)
+        self.append(b'\nVEHICLE_ACTION|fire|42\r\n')
+        self.assertTrue(relay.poll(lambda: True))
+        relay.shot.join(2)
+        focus.assert_called_once_with(self.run_dir)
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('fire', 42)])
+        self.append(b'VEHICLE_ACTION|fire|42\nRECONNECTING_TO_FIXED_SERVER\n' + READY +
+                    b'VEHICLE_ACTION|fire|42\nVEHICLE_BOUND|8\nVEHICLE_ACTION|fire|8\nVEHICLE_ACTION|exit|8\n')
+        relay.poll(lambda: True)
+        self.assertEqual(self.send.call_args_list[2:], [call('bound', 8), call('exit', 8)])
+
+    def test_suspended_reader_drops_aged_shots_including_partial_lines(self):
+        clock = self.enterContext(patch('vehicle_actions.time', SimpleNamespace(monotonic=Mock(return_value=10))))
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|42\nVEHICLE_ACTION|fire|42\nVEHICLE_ACTION|fire|4')
+        clock.monotonic.return_value = 12
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.append(b'2\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.send.assert_called_once_with('bound', 42)
+        self.append(b'VEHICLE_ACTION|fire|42\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.send.assert_called_with('fire', 42)
+
+    def test_slow_fire_never_queues_or_blocks_a_bound_and_exit(self):
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        entered, done = threading.Event(), threading.Event()
+        def send(action, instance):
+            if action == 'fire':
+                entered.set()
+                done.wait(3)
+            return True
+        self.send.side_effect = send
+        relay = VehicleActions(self.run_dir, self.send)
+        try:
+            self.append(READY + b'VEHICLE_BOUND|12\nVEHICLE_ACTION|fire|12\n')
+            relay.poll(lambda: True)
+            self.assertTrue(entered.wait(1))
+            self.append(b'VEHICLE_ACTION|fire|12\n')
+            relay.poll(lambda: True)
+            self.append(b'VEHICLE_BOUND|12\nVEHICLE_ACTION|exit|12\n')
+            self.assertTrue(relay.poll(lambda: True))
+            self.assertTrue(relay.shot.is_alive())
+            self.assertEqual(self.send.call_args_list, [call('bound', 12), call('fire', 12),
+                                                        call('bound', 12), call('exit', 12)])
+        finally:
+            done.set()
+            if relay.shot:
+                relay.shot.join(2)
+
+    def test_fire_thread_start_failure_does_not_stop_seat_commands(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|42\nVEHICLE_ACTION|fire|42\n')
+        with patch('vehicle_actions.threading.Thread.start', side_effect=RuntimeError('out of resources')):
+            self.assertTrue(relay.poll(lambda: True))
+        self.append(b'VEHICLE_ACTION|exit|42\n')
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('exit', 42)])
+
+    def test_background_or_unavailable_owned_window_drops_shot_only(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        focus = self.enterContext(patch('direct_client.OwnedGameFocus'))
+        self.enterContext(patch('vehicle_actions.os', SimpleNamespace(name='nt', fstat=os.fstat)))
+        focus.return_value.focused.return_value = False
+        self.append(READY + b'VEHICLE_BOUND|16\nVEHICLE_ACTION|fire|16\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        focus.assert_called_once_with(self.run_dir)
+        focus.return_value.close.assert_called_once_with()
+        focus.side_effect = OSError('missing process')
+        self.append(b'VEHICLE_ACTION|fire|16\n')
+        relay.poll(lambda: True)
+        relay.shot.join(2)
+        self.append(b'VEHICLE_ACTION|exit|16\n')
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertEqual(self.send.call_args_list, [call('bound', 16), call('exit', 16)])
+
+    def test_reconnect_discards_pending_actions_and_rebind_skips_history(self):
+        reader = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_ACTION|grav_cycle|0\nRECONNECTING_TO_FIXED_SERVER\n'
+                    b'VEHICLE_ACTION|exit|42\nJOIN_REQUESTED\n' + READY + b'VEHICLE_ACTION|exit|1\n')
+        reader.poll(lambda: True)
+        reader = VehicleActions(self.run_dir, self.send)
+        self.append(b'VEHICLE_ACTION|grav_cycle|0\n' + READY + b'POST_MATCH_SCOREBOARD_VISIBLE\n'
+                    b'VEHICLE_ACTION|grav_cycle|0\n')
+        self.assertFalse(reader.poll(lambda: True))
+        self.send.assert_called_once_with('exit', 1)
+
+    def test_stop_between_actions_and_reject_changed_file(self):
+        reader = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_ACTION|grav_cycle|0\nVEHICLE_ACTION|exit|3\n')
+        self.assertFalse(reader.poll(Mock(side_effect=[True, False])))
+        self.send.assert_called_once_with('grav_cycle', 0)
+        other = self.run_dir / 'other'
+        other.write_bytes(self.file.read_bytes() + READY + b'VEHICLE_ACTION|exit|2\n')
+        other.replace(self.file)
+        with self.assertRaises(ValueError):
+            reader.poll(lambda: True)
+        reader = VehicleActions(self.run_dir, self.send)
+        self.file.write_bytes(b'')
+        with self.assertRaises(ValueError):
+            reader.poll(lambda: True)
+        self.file.write_bytes(b'x' * (1048576 + 1))
+        with self.assertRaises(ValueError):
+            VehicleActions(self.run_dir, self.send)
+
+
+class DirectVehicleTest(unittest.TestCase):
+    def setUp(self):
+        self.connection = self.enterContext(patch('community_transport.PinnedHTTPSConnection'))
+        self.http = self.connection.return_value
+        self.response = self.http.getresponse.return_value
+        self.response.status = 200
+        self.response.getheader.return_value = 'application/json'
+        self.response.read.return_value = b'{"accepted":true}'
+        connection = dict(format=1, hostname='localhost', public_address='127.0.0.1',
+                          https_port=18443, first_udp_port=18000, last_udp_port=18004, access_token='x'*43)
+        self.client = DirectClient(connection, test_source='127.0.0.2')
+        self.addCleanup(self.client.close)
+        grant = dict(matchId='a'*32, id='b'*32, key='f'*64, port=18004)
+        self.proxy = SimpleNamespace(port=20500, grant=grant, close=Mock(), stop=threading.Event(),
+                                     clock=lambda: 1, deadline=100)
+        self.enterContext(patch('direct_client.UdpClient', return_value=self.proxy))
+        pack = dict(id='TA-VEH', version='2026.12.19.001', sha256='1'*64, bytes=100)
+        self.match = dict(id=grant['matchId'], map='Stonehenge', contentHash='e'*64, address='127.0.0.1',
+                          port=18004, udpGrant=grant, assetPacks=dict(style='source_game_default', packs=[pack]))
+
+    def target(self, **options):
+        return self.client._validated_target(self.match, self.match['map'], **options)
+
+    def test_station_rule_only_accepts_standalone_booleans_on_the_wire(self):
+        self.client.code, self.client.player_id = 'ABC234', 'one'
+        room = {'code': self.client.code, 'playerId': self.client.player_id}
+        for enabled in (True, False):
+            self.response.read.return_value = json.dumps({'room': dict(room, stationVehicles=enabled)}).encode()
+            self.assertIs(self.client.action('rules', stationVehicles=enabled)['stationVehicles'], enabled)
+            request = self.http.request.call_args
+            self.assertEqual(request.args, ('POST', '/api/rules'))
+            self.assertEqual(json.loads(request.kwargs['body']), {'code': self.client.code, 'stationVehicles': enabled})
+        self.http.request.reset_mock()
+        for invalid in (None, 0, 1, 'false', [], {}):
+            with self.assertRaises(CommunityError):
+                self.client.action('rules', stationVehicles=invalid)
+        with self.assertRaises(CommunityError):
+            self.client.action('rules', stationVehicles=True, locked=True)
+        with self.assertRaises(CommunityError):
+            self.client.action('map', stationVehicles=False)
+        self.http.request.assert_not_called()
+        with self.assertRaises(ValueError):
+            decode_match_rule_preset(b'{"version":1,"stationVehicles":true}')
+        for invalid in (None, 0, 1, 'false', [], {}):
+            self.response.read.return_value = json.dumps({'room': dict(room, stationVehicles=invalid)}).encode()
+            with self.assertRaisesRegex(CommunityError, 'vehicle station'):
+                self.client.action('state')
+        self.response.read.return_value = json.dumps({'room': room}).encode()
+        self.assertEqual(self.client.action('state'), room)
+
+    def test_private_grant_and_session_bound_only_to_vehicle_player(self):
+        packs = self.match.pop('assetPacks')
+        self.assertIsNone(self.client.vehicle_sender(self.target()))
+        self.match['assetPacks'] = packs
+        self.assertIsNone(self.client.vehicle_sender(self.target(public=True)))
+        self.match['role'] = 'spectator'
+        self.assertIsNone(self.client.vehicle_sender(self.target(spectator=True)))
+        self.match['role'] = 'player'
+        target = self.target()
+        self.assertNotIn('udpGrant', target)
+        self.assertIsNone(self.client.vehicle_sender(dict(target, endpoint='127.0.0.1:1')))
+        self.assertIsNone(self.client.vehicle_sender(dict(target, matchId='c'*32)))
+        self.assertIsNone(self.client.vehicle_sender(dict(target, assetPacks={})))
+        send = self.client.vehicle_sender(target)
+        self.assertFalse(send('exit', True))
+        self.client.begin_game_attempt()
+        self.assertFalse(send('grav_cycle', 0))
+        self.http.request.assert_not_called()
+
+    def test_community_host_or_revoked_opt_in_cannot_use_local_admission(self):
+        self.match['communityHost'] = True
+        self.assertIsNone(self.client.vehicle_sender(self.target()))
+        self.client.begin_game_attempt()
+        self.match.pop('communityHost')
+        send = self.client.vehicle_sender(self.target())
+        self.match.pop('assetPacks')
+        self.target()
+        self.assertFalse(send('assault_tank', 0))
+        self.http.request.assert_not_called()
+
+    def test_post_is_private_and_monotonic_even_after_lost_response(self):
+        send = self.client.vehicle_sender(self.target())
+        self.http.request.side_effect = [OSError('interrupted'), None, None]
+        self.assertIsNone(send('grav_cycle', 0))
+        self.response.read.return_value = b'{"accepted":1}'
+        self.assertIsNone(send('assault_tank', 0))
+        self.response.read.return_value = b'{"accepted":true}'
+        self.assertTrue(self.client.vehicle_sender(self.target())('exit', 42))
+        self.assertEqual(self.http.request.call_count, 3)
+        for i, (action, instance) in enumerate([('grav_cycle', 0), ('assault_tank', 0), ('exit', 42)], 1):
+            request = self.http.request.call_args_list[i-1]
+            self.assertEqual(request.args, ('POST', '/api/vehicle-action'))
+            self.assertEqual(json.loads(request.kwargs['body']),
+                             dict(matchId='a'*32, grant='b'*32, action=action, instance=instance, seq=i))
+            headers = request.kwargs['headers']
+            self.assertEqual(headers['Authorization'], 'Bearer ' + 'x'*43)
+            self.assertEqual(headers['X-Direct-Session'], self.client.direct_session)
+            self.assertNotIn('X-Lobby-Token', headers)
+
+    def test_board_event_requires_an_exact_instance_and_uses_the_existing_player_grant(self):
+        send = self.client.vehicle_sender(self.target())
+        for invalid in (0, True, -1, 1.0, '1', 100000000):
+            self.assertFalse(send('board', invalid))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        relay = VehicleActions(root, send)
+        events = root / 'events.txt'
+        events.write_bytes(b'VEHICLE_ACTION|board|8\n' + READY +
+                           b'VEHICLE_ACTION|board|0\nVEHICLE_ACTION|board|01\nVEHICLE_ACTION|board|100000000\n'
+                           b'VEHICLE_ACTION|board|1|extra\nVEHICLE_ACTION|board|42')
+        self.assertTrue(relay.poll(lambda: True))
+        self.http.request.assert_not_called()
+        with events.open('ab') as stream:
+            stream.write(b'\r\nVEHICLE_ACTION|exit|42\n')
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertEqual([json.loads(request.kwargs['body']) for request in self.http.request.call_args_list],
+                         [dict(matchId='a'*32, grant='b'*32, action=action, instance=42, seq=i)
+                          for i, action in enumerate(('board', 'exit'), 1)])
+
+    def test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity(self):
+        send = self.client.vehicle_sender(self.target())
+        for wrong in (0, True, -1, 100000000):
+            self.assertFalse(send('fire', wrong))
+        self.assertTrue(send('bound', 42))
+        self.assertTrue(send('fire', 42))
+        self.assertTrue(self.client.vehicle_sender(self.target())('fire', 42))
+        self.assertTrue(send('exit', 42))
+        packets = [('bound', 1), ('fire', 1), ('fire', 2), ('exit', 2)]
+        for i, (action, seq) in enumerate(packets):
+            request = self.http.request.call_args_list[i]
+            self.assertEqual(request.args, ('POST', '/api/vehicle-fire' if action == 'fire' else '/api/vehicle-action'))
+            connection = self.connection.call_args_list[i]
+            self.assertEqual(connection.kwargs['timeout'], .75 if action == 'fire' else 10)
+            self.assertEqual(json.loads(request.kwargs['body']),
+                             dict(matchId='a'*32, grant='b'*32, action=action, instance=42, seq=seq))
+            self.assertEqual(request.kwargs['headers']['X-Direct-Session'], self.client.direct_session)
+            self.assertNotIn('X-Lobby-Token', request.kwargs['headers'])
+        self.proxy.vehicle_fire_seq = 2147483647
+        self.assertIsNone(send('fire', 42))
+        self.assertTrue(send('bound', 15))
+        self.client.begin_game_attempt()
+        self.assertFalse(send('fire', 42))
+        self.assertEqual(self.http.request.call_count, 5)
+
+    def test_expired_grant_or_exhausted_sequence_cannot_send(self):
+        send = self.client.vehicle_sender(self.target())
+        self.proxy.vehicle_seq = 2147483646
+        self.assertTrue(send('exit', 1))
+        self.assertFalse(send('exit', 1))
+        self.proxy.vehicle_seq = 0
+        self.proxy.deadline = 1
+        self.assertFalse(send('scout_flier', 0))
+        self.http.request.assert_called_once()
+
+    def test_owned_direct_game_dispatches_without_voice_and_cleans_up(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        package, source = root/'package', root/'source'
+        (package/'lib').mkdir(parents=True)
+        (package/'lib/owned_native_session.py').write_text('')
+        (package/'package-manifest.json').write_text('{"startup_contract":"prepared-client-v1"}')
+        source.mkdir()
+        game = DirectGame(self.client, package, source, root/'workspace', root/'artifacts', map_sync=Mock())
+        run = game.workspace / 'client-0123456789ab'
+        run.mkdir()
+        self.client.match_target = self.target
+        self.client.proximity_enabled.clear()
+        game._prepared_for_join = Mock(return_value={'path':str(run/'prepared.json'), 'sha256':'f'*64})
+        game._retire_payload = Mock()
+        game._weapon_options = Mock()
+        sent = threading.Event()
+        self.http.request.side_effect = lambda *a, **kw: sent.set()
+
+        def fake_owner(argv, package, env, owner, **options):
+            owner.mkdir()
+            (owner/'stdout.log').write_text('Session: ' + str(run) + '\n')
+            (run/'events.txt').write_bytes(READY + b'VEHICLE_ACTION|grav_cycle|0\n')
+            game.snapshot()
+            sent.wait(2)
+            with game.lock:
+                game.stop_requested = True
+            return dict(status='cancelled_by_owner_request')
+
+        game.owner.run_owned_job = Mock(side_effect=fake_owner)
+        with patch('community_game.empty_client_job', return_value=True):
+            game.start()
+            game.thread.join(4)
+        self.assertEqual(game.status, 'stopped', game.error)
+        self.assertIsNone(game.vehicle_actions)
+        self.http.request.assert_called_once()
+        self.assertEqual(json.loads(self.http.request.call_args.kwargs['body'])['action'], 'grav_cycle')
+        args = game.owner.run_owned_job.call_args.args[0]
+        self.assertFalse(any('b'*32 in arg or self.client.direct_session in arg for arg in args))

@@ -111,7 +111,11 @@ class MissionBoundaryWarningTest(unittest.TestCase):
           pawn.point={X=x,Y=y,Z=z}
           local fn=assert(timer,reports[#reports]);timer=nil;fn()
          end
-         local service=factory({valid=function(value)return value~=nil end,scope=function()end,
+         local riderPC,hull
+         local function crewHull(owner,controlled)
+          if owner==riderPC and controlled==riderPC.Pawn then return hull end
+         end
+         local service=factory({valid=function(value)return value~=nil end,scope=function()end,crewHull=crewHull,
                                 report=function(event)reports[#reports+1]=event end,now=function()return stamp end})
          service(pc,ps)
          at(-5,0,0);at(5,0,0) -- Touching the notch edge is legal.
@@ -251,12 +255,27 @@ class MissionBoundaryWarningTest(unittest.TestCase):
          vehicle.point.Z=11;at(0,0,0)
          assert(current and plays==9)
 
+         -- A passenger's proxy is stationary while the actual hover tank
+         -- crosses the boundary. An old hull in another world cannot warn.
+         pawn.mount=nil
+         riderPC=change_controller('Passenger')
+         riderPC.Pawn=spectator
+         hull=object('Stale',foreign);at(0,0,0)
+         assert(not current and plays==9)
+         hull=object('TA hover tank',world)
+         hull.point={X=0,Y=0,Z=0};at(0,0,11)
+         assert(not current and plays==9)
+         hull.point.Z=11;at(0,0,0)
+         assert(current and plays==10)
+         hull=nil;at(0,0,0)
+         assert(not current and plays==10)
+
          cue.tags.T3MissionWarningWarnFoot=true
          local flagPC=change_controller('Flag PC')
          assert(reports[#reports]:find('invalid_boundary_warning_audience',1,true))
          notice(flagPC,'T3FlagBoundaryDrop')
          at(0,0,11)
-         assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==9)
+         assert(current=='FLAG DROPPED AT THE MISSION BOUNDARY' and plays==10)
 
          cue.tags.T3MissionWarningFilteredCue=nil
          cue.tags.T3MissionWarningCue=true

@@ -52,7 +52,7 @@ from release_contract import (CHANNELS, RELEASE_FILE, map_runtime_payload, parse
 from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
 from phoenix_retail_package import read_archive as read_retail_menu  # noqa: E402
 from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
-from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS  # noqa: E402
+from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS, VEHICLE_FILES  # noqa: E402
 from store_address import fallback_open  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
 
@@ -97,6 +97,7 @@ RELEASE_FILES = {
     # Asset pack collision (#614, T3BackEndServer#857): community_transport imports the contract.
     'asset_pack_contract.py': 'asset_pack_contract.py', 'asset_packs.py': 'asset_packs.py',
     'runtime-fixes/asset_pack_shapes.lua': 'runtime-fixes/asset_pack_shapes.lua',
+    **{name: name for name in VEHICLE_FILES},  # present even when the pinned base predates stations
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'player_key_backup.py': 'player_key_backup.py',
     'starter_tls.py': 'starter_tls.py',
@@ -404,7 +405,7 @@ def compose(base_top, base_client, channel, version, source_sha, base_sha, serve
             files[name] = source_payload(ROOT, name)
             replaced.add(name)
     for name, source in RELEASE_FILES.items():
-        files[name] = (ROOT / source).read_bytes()
+        files[name] = source_payload(ROOT, source) if name in VEHICLE_FILES else (ROOT / source).read_bytes()
         replaced.add(name)
     # Every other Python module of the base: the checkout's revision, never the base's (#427).
     for name in sorted(set(files) - replaced):

@@ -1350,6 +1350,10 @@ class MapSync:
             result = fetch(announcement, self.workspace, store=store, store_open=self.pack_opener or self.store_open,
                            host_get=self._host_asset_pack if self.lobby is not None else None,
                            check=self._check_cancelled, emit=lambda line: print(line, flush=True))
+            if any(row['id'] == 'TA-VEH' for row in announcement['packs']):
+                import vehicle_assets
+                vehicle_assets.fetch(announcement, self.workspace, store=store, store_open=self.pack_opener or self.store_open,
+                                     check=self._check_cancelled, emit=lambda line: print(line, flush=True))
         except (AssetPackRefused, ValueError, OSError) as exc:
             raise CommunityError(str(exc)) from exc
         self.install_announced_models(announcement)  # beside the join, never in front of it

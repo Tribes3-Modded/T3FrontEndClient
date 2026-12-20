@@ -1,3 +1,195 @@
+# Vehicle trial in private Direct matches (#258, backend #879)
+
+Use matching Starter and primary Direct host builds. In a private Capture
+the Flag lobby on BlueShift 2026.12.20.004, the leader can open **Lobby
+mutators > Map and environment** and check **Enable vehicle stations**
+before starting. BlueShift already has the two linked pairs. The host
+must have TA-BASE 2026.12.19.002 and TA-VEH 2026.12.19.001 synced.
+
+This switch appears on eligible TA-BASE maps with linked stations and
+pads. It defaults off and clears on map or mode changes. It is excluded
+from saved presets. Maps published with both packs already use them.
+Leave installed maps unchanged. The standalone Local Play bundle has
+no store-synced vehicle map.
+
+During play, approach your team's powered terminal without the flag.
+Release the function keys, press one key, then stay at the terminal
+for about four seconds. A blocked pad or loss of power cancels boarding.
+
+| Control | Action |
+| --- | --- |
+| F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
+| F8 | Board a teammate's Grav Cycle or Beowulf |
+| W / S | Forward / reverse |
+| A / D | Turn |
+| Left Shift | Boost forward |
+| Space / Ctrl | Shrike climb / dive |
+| Left mouse | Fire the mounted gun when the hint appears |
+| Home or Backspace | Exit |
+
+Release the controls once after boarding or returning from a menu.
+The Grav Cycle and Beowulf hover automatically. They have one passenger
+seat each. The Shrike is pilot only. To ride along, approach the free
+seat without a flag and have the driver slow to 14 km/h or less. Press
+F8 when prompted. Each occupant gets a chase camera, seat label and speed
+display. Only the driver steers. Spectators can see the craft.
+
+The F8 hint measures from the nearest rotated hull box, including the
+overhang at the rear. The allowed gap is 2.4 m horizontally and 2.4 m
+vertically. The host still checks occupancy, team and an unobstructed
+path. At zero hull health, thrust and turning stop even if a blocked
+exit keeps the crew in the vehicle. Exit keys remain active.
+
+Home or Backspace lets a passenger leave independently. Leave room on
+either side of the hull. If the driver exits first, the host unloads
+the passenger before removing the vehicle.
+
+For TA-VEH .001, release the left mouse button after seating. When the
+hull reading arrives and **LMB fire** appears, hold to fire every 1.4
+seconds. Steer the hull to aim. The small gold plus marks the next
+barrel's direction at 120 m. Close targets may be offset. The Shrike and
+Grav Cycle alternate barrels. The Beowulf driver fires the main gun and
+the top passenger can fire a separate forward gun. The Grav Cycle rear
+seat is unarmed. Mounted shots damage enemy vehicle hulls only.
+
+The chase camera moves in at walls and lowers under overhangs. It eases
+back when clear. A failed camera query keeps the last position and
+retries. Check for `VEHICLE_VIEW_PROBE_SKIPPED` if the view clips through
+scenery. Switching to another camera on the same hull disarms the gun.
+If a PlayerState reference drops briefly, the Starter can restore the
+chase camera once within one second on the same seat, after the engine
+returns the view to its pawn. Firing needs a fresh hull reading and a
+trigger release. An intervening camera or seat change cancels recovery.
+
+A shot needs the local chase camera and active controls. A menu, expired
+health reading or lost seat disables the trigger. The Starter discards
+stale shots and sends exits independently. On Windows it checks the
+foreground game process. Current observers see the host's shot path as
+a light pulse with a third-person bolt trail if resident. The map's fire
+sound can fall back to a short resident Light Spinfusor sound. Confirm
+both effects in game. A missing cosmetic asset must leave controls usable.
+
+The Starter checks for a walking or falling restart on an acknowledged,
+locally owned seat. It applies the host's initial mode once, flying for
+the driver or stationary for the passenger. A `VEHICLE_RESTART` line
+records a correction. If it cannot verify the API, it reports
+`VEHICLE_RESTART_UNAVAILABLE` and keeps the normal host recovery deadline.
+A turn check ignores only the current hull's attached crew. Detached
+players, obstacles and other craft still block turns.
+
+The Starter checks 64 cooked vehicle files and 60 pad and terminal
+files. It shares the regular pack downloader's cache. If the prepared
+game already contains the exact files, they stay in place. Otherwise
+the client mounts only the missing pack folders for the private match.
+No preview ZIP or manual install is needed.
+
+The host supplies each vehicle's identity. The Starter confirms the
+occupant's seat every five seconds, including while a menu is open
+after boarding. If the vehicle never appears or the client loses it for
+15 seconds, the host attempts a safe exit. An obstructed exit retries
+until there is room.
+
+The prompt shows deployment and boarding progress. If a request fails,
+check for a flag, base power, pad clearance, team limits and cooldown.
+The driver and passenger see their current hull health alongside speed.
+A missing health reading clears after 12 seconds. A destroyed vehicle
+stops while the host looks for a clear way out. Give trapped riders room.
+
+When the optional model cache still contains an older station pack, a
+vehicle join prepares the announced versions even for an unchanged map.
+The previous cache remains usable on other maps. If an open menu holds
+conflicting files, exit the menu session before retrying.
+
+The pilot polls movement every game frame while focused. Observers,
+passengers and players on foot keep the regular interval. A blocked
+turn leaves the last clear heading available for a reverse turn.
+
+On deployment the Starter waits up to 1.25 seconds for the exact replicated
+vehicle. When a local infantry model exposes its jet ignition effect, the
+Starter plays a separate one-shot effect at the new craft. Late joins do
+not replay deployment. Front, back, left and right hits drive the published
+Grav Cycle damage shapes. These cues do not change collision or health.
+
+The client waits for the local player state before starting the fleet.
+On controller replacement it can recover an already fitted replica with
+the same attachment, mesh, materials, transform and collision state.
+
+A purchase starts two team-coloured lights on the linked pad. They circle
+the piston ring and converge over 2.5 seconds. The .002 pad has no source
+animation clip. A local copy turns the centre ring once after all 112
+joints and a hidden test rotation pass. A failed check keeps the static
+mesh and lights. The actor and its collision stay fixed. A cancelled
+order restores the mesh immediately, even for observers. Late messages
+cannot cancel another purchase. Older hosts can send the pad ID alone.
+
+Vehicle audio follows the map's environmental sound selection. The
+Starter checks map overrides first. For TA-ENV it can also match 17
+station and vehicle events by the exact wave asset and source name.
+The December 20 test index marks TA-ENV as unreleased, so normal sync
+skips it. If a vehicle match requests TA audio and TA-ENV is missing,
+the Starter can use an already staged T2-ENV pack for vehicles only.
+It uses the Outrider engine and boost for the Grav Cycle, the tank for
+the Beowulf and the Shrike for the Shrike. It also recognizes the mount,
+dismount and Shrike blaster cues. The map's own choices take priority.
+No extra download is requested. Other map sounds and music stay as authored.
+
+A mounted shot starts at the reported muzzle and follows the firing hull.
+Missing station, boarding, exit and weapon cues can use short retail sounds
+already in memory. A silent client can still use the vehicles. Continuous
+engine sounds require a compatible environmental sound pack.
+
+When a compatible sound pack is available, test with two clients. Listen
+for startup only on deployment, idle and fast engines as the craft moves,
+boost while driving and a single explosion on destruction. A clean exit
+should stop the engine without an explosion. A late join should hear
+the running engines without repeating the station sounds.
+
+Native rendering, handling, audio and health delivery are pending.
+Check the charge lights, ignition effect and Grav Cycle deformation
+on a second screen. Both tank guns currently follow the hull.
+
+The original .001 tank and .002 terminal and pad have displaced parts
+in the cooked vertices, even with the correct reference pose. For those
+exact exports, `vehicle_bind.py` corrects the positions and rebuilds
+texture tangents in separately verified render copies. The tank uses this
+only in vehicle games. Installed .002 station models also use it with
+purchases off. The Starter leaves publisher files, gameplay digests,
+seat transforms and collision intact. No manual downloads are needed.
+
+The terminal's corrected edge reaches Y = -52.29 model units. Its original
+visibility box ends at -30.38. The Starter enlarges that component's
+drawing bounds by 40 percent. Check both edges from a distance. All 3,322
+terminal triangles and 8,846 pad triangles match the source geometry
+offline. The separate runtime pose check still runs before they appear.
+A hidden vehicle mesh keeps refreshing seat bones when supported, and
+showing it leaves its attached riders' visibility alone.
+
+Offline comparison against a corrected UE 5.3 cook matched all 24,474
+oriented triangles, both UV sets and surface normals. Check the turret,
+side engines and material lighting in motion, including the mirrored panels.
+When moving to a corrected pack, retire its pinned layout and retest
+the paired host and Starter pins, gun mounts and fresh and warm joins.
+
+On a fatal hit or a vehicle destruction boundary the host sends one
+wreck notice. After the replicated hull leaves, a local copy breaks up
+for less than a second. Its pieces have no collision. A blocked ejection
+keeps the original vehicle in place. Expect only a flash in that case.
+Normal exits play no wreck effect.
+Check the result on a second screen well away from the purchase pad.
+
+The station and pad models start hidden. The Starter checks each bone
+against its reference pose before displaying the model. A rejected mesh
+leaves collision and the station service in place.
+
+For the Shrike, have an observer watch both rear engines during climb,
+level flight and descent. Their exhaust should angle down, return to
+neutral and angle up respectively. The front pair stays fixed to avoid
+the hull. The client tests the rear joints on a hidden local mesh first.
+Look for VEHICLE_NOZZLES_READY in client diagnostics. If the pose cannot
+be verified or stops responding, VEHICLE_NOZZLES_STATIC reports the
+fallback. The seat anchor stays on the original model and the pawn keeps
+its own hull collision.
+
 # Private lobby speed caps (#599)
 
 During setup, the lobby leader can open **Lobby mutators → Gameplay** and

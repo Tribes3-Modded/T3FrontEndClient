@@ -493,10 +493,11 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
     try:
         announcement = apc.validated_announcement(announcement)
         ids, units = apc.requested(objectives_text)
+        selected = apc.resolve(announcement['style'], ids, objectives_text=objectives_text)
     except apc.AssetPackError as exc:
         raise AssetPackRefused(f'This match announced asset packs the map does not name correctly ({exc}).') from exc
     announced = tuple(row['id'] for row in announcement['packs'])
-    if tuple(apc.resolve(None, ids)) != announced:
+    if selected != announced:
         raise AssetPackRefused('The host announced different asset packs from the ones this map names.')
     packs, documents = [], {}
     for row in announcement['packs']:
@@ -513,7 +514,10 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
         gameplay = apc.runtime_rows(packs, units)
     except apc.AssetPackError as exc:
         raise AssetPackRefused(f'This match uses asset packs this Starter cannot read ({exc}).') from exc
-    unsupported = sorted(set(gameplay['roles']) - CLIENT_ROLES)
+    supported = CLIENT_ROLES
+    if gameplay.get('vehicles'):
+        supported = supported.union(apc.VEHICLE_SEATS)
+    unsupported = sorted(set(gameplay['roles']) - supported)
     if unsupported:
         raise AssetPackRefused('Update your Starter to join this map: it cannot build '
                                + ', '.join(unsupported) + ' collision yet.')
@@ -523,6 +527,9 @@ def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=N
     # keeps the retail look.
     models = {}
     for role, row in sorted(gameplay['roles'].items()):
+        if gameplay.get('vehicles') and (role in apc.VEHICLE_SEATS or role in apc.NO_RETAIL_ROLES):
+            emit(f'ASSET_PACK_ROLE|id={row["pack"]}|role={role}|look=station_fleet')
+            continue
         pack = next(item for item in announcement['packs'] if item['id'] == row['pack'])
         installed = staged.get(pack['id']) if staged is not None else installed_model(workspace, pack['id'])
         model = _model(documents[pack['id']], role, documents[pack['id']].get('asset_root'))

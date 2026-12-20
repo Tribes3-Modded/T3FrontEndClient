@@ -130,6 +130,17 @@ class MatchRowsTest(unittest.TestCase):
             self.rows('return {}')
 
 
+    def test_station_override_cannot_add_vehicles_without_an_authored_pair(self):
+        vehicle = {'id': 'TA-VEH', 'version': '2026.12.19.001', 'sha256': 'e' * 64, 'bytes': 100}
+        both = [*ANNOUNCEMENT['packs'], vehicle]
+        with self.assertRaisesRegex(AssetPackRefused, 'linked stations'):
+            self.rows(announcement={'style': apc.STATION_STYLE, 'packs': both})
+        with self.assertRaisesRegex(AssetPackRefused, 'different asset packs'):
+            self.rows(announcement={'style': apc.DEFAULT_STYLE, 'packs': both})
+        for wrong in (both[:1], both[::-1]):
+            with self.assertRaises(apc.AssetPackError):
+                apc.validated_announcement({'style': apc.STATION_STYLE, 'packs': wrong})
+
     def test_a_pack_not_in_the_cache_is_refused(self):
         asset_packs.cache_file(self.root, SHA).write_bytes(b'{}')
         with self.assertRaises(AssetPackRefused):
@@ -422,6 +433,7 @@ local function component(kind,enabled)
  -- A skeletal pose: three bones whose evaluated pose is the reference pose only when it is forced (POSE='ref'),
  -- and scattered otherwise, as an un-animated component drew on Blueshift (#633).
  function self:SetForceRefPose(v) self.forced=v end
+ function self:SetBoundsScale(v) self.boundsScale=v end
  function self:GetNumBones() return self.mesh and 3 or 0 end
  function self:GetBoneName(i) return 'bone'..i end
  local function pose(i) return {Translation={X=10*i,Y=0,Z=5},Rotation={X=0,Y=0,Z=0,W=1}} end
@@ -737,6 +749,20 @@ class PlainActorClientTest(unittest.TestCase):
         """The skeletal model component on each plain actor (the last one added)."""
         actors = self.lua.globals().spawned
         return [actors[i].added[len(actors[i].added)] for i in range(1, len(actors) + 1)]
+
+    def test_corrected_terminal_stays_inside_its_render_bounds(self):
+        for version in ('2026.12.19.002', '2026.12.19.003'):
+            with self.subTest(version=version):
+                rows = self.station_rows().replace(VERSION, version)
+                log, _ = self.run_lua(rows, ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS)
+                self.assertFalse([line for line in log.values() if line.startswith('RUNTIME_ERROR')])
+                station, pad = self.models_of()
+                self.assertIsNone(pad.boundsScale)
+                if version == '2026.12.19.002':
+                    self.assertEqual(station.boundsScale, 1.4)
+                    self.assertLess(28.05 - 58.43 * station.boundsScale, -52.29)
+                else:
+                    self.assertIsNone(station.boundsScale)
 
     def test_skeletal_models_draw_in_their_forced_reference_pose(self):
         # Guard for asset-pack-skeletal-ref-pose (#633): every skeletal pack model is drawn in its reference pose.

@@ -989,7 +989,8 @@
       ],
       "summary": "Every skeletal pack model (generator, vehicle station, vehicle pad) is drawn in its forced reference pose: draw_model sets SetForceRefPose and AlwaysTickPoseAndRefreshBones, keeps the model hidden and the retail look untouched, and shows it only once each bone's evaluated pose (GetSocketTransform in parent bone space) matches the mesh's own GetRefPoseTransform. A pose that never matches, or cannot be read, removes the model. Without a forced pose, the un-animated component drew the station and pad scattered (Blueshift, Dec 20).",
       "code": [
-        "lua/client.lua"
+        "lua/client.lua",
+        "runtime-fixes/vehicle_scenery.lua"
       ],
       "depends_on": [
         "SkinnedMeshComponent SetForceRefPose, GetNumBones, GetBoneName, GetRefPoseTransform and SceneComponent GetSocketTransform (RTS_ParentBoneSpace = 3) in the retail game.",
@@ -999,7 +1000,9 @@
         "test_asset_packs.PlainActorClientTest.test_skeletal_models_draw_in_their_forced_reference_pose",
         "test_asset_packs.PlainActorClientTest.test_an_exploded_pose_is_never_shown",
         "test_asset_packs.PlainActorClientTest.test_a_model_stays_hidden_until_its_pose_is_checked",
-        "test_asset_packs.PlainActorClientTest.test_a_pose_that_cannot_be_read_is_never_shown"
+        "test_asset_packs.PlainActorClientTest.test_a_pose_that_cannot_be_read_is_never_shown",
+        "test_vehicle_scenery.VehicleSceneryTests.test_station_and_pad_wait_for_reference_pose",
+        "test_vehicle_scenery.VehicleSceneryTests.test_bad_pose_removes_only_scenery"
       ],
       "in_game": "pending: Blueshift on GS01 drew the station and pad exploded before this fix (Dec 20); next test release shows ASSET_PACK_MODEL_POSE lines."
     },
@@ -1025,6 +1028,56 @@
         "test_launchers.LauncherRuntimeTest.test_module_ships_in_every_client_package"
       ],
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
+    },
+    {
+      "id": "vehicle-driver-view",
+      "issues": [
+        258
+      ],
+      "summary": "An arriving spectator, dead player or opposing team replica cannot start the driver view or receive driver controls.",
+      "depends_on": [
+        "The Starter role being known before replicated player flags, plus live possession and team checks."
+      ],
+      "guards": [
+        "test_startup_audio.StartupAudioTest.test_vehicle_late_join_keeps_the_fleet_only_for_the_same_controller",
+        "test_vehicle_client.VehicleClientTests.test_fleet_quarantines_only_the_lost_attachment_between_scans",
+        "test_vehicle_client.VehicleClientTests.test_another_camera_on_the_same_hull_cannot_arm_the_gun",
+        "test_vehicle_client.VehicleClientTests.test_chase_and_fire_recover_only_after_same_seat_and_fresh_health",
+        "test_vehicle_client.VehicleClientTests.test_lost_state_never_reclaims_foreign_view_or_changed_seat",
+        "test_vehicle_client.VehicleClientTests.test_camera_clears_walls_and_ceilings_and_returns_to_the_same_view",
+        "test_vehicle_client.VehicleClientTests.test_missing_camera_probe_and_reentrant_view_change_leave_controls_available",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_vehicle_station_messages_do_not_cross_controllers_or_health_channel",
+        "test_vehicle_client.VehicleClientTests.test_station_progress_and_denial_follow_only_the_current_order",
+        "test_vehicle_client.VehicleClientTests.test_driver_health_is_canonical_fresh_and_terminal",
+        "test_vehicle_client.VehicleClientTests.test_passenger_health_checks_identity_at_receipt_and_forgets_display_on_exit",
+        "test_vehicle_client.VehicleClientTests.test_f8_skips_unavailable_seats_and_never_boards_a_changed_target",
+        "test_vehicle_client.VehicleClientTests.test_pad_cancellation_is_scoped_to_one_order_and_linked_pad",
+        "test_vehicle_client.VehicleClientTests.test_pad_ring_rotates_only_after_hidden_pose_and_stops_on_cancel_timeout_or_close",
+        "test_vehicle_client.VehicleClientTests.test_pad_rotation_failure_keeps_pad_and_lights",
+        "test_vehicle_client.VehicleClientTests.test_f8_matches_rotated_host_hull_and_vertical_limits",
+        "test_vehicle_client.VehicleClientTests.test_f8_uses_nearest_valid_surface_without_enabling_remote_or_invalid_boxes",
+        "test_vehicle_client.VehicleClientTests.test_destroyed_driver_cannot_predict_thrust_or_turn_while_exit_retries",
+        "test_vehicle_client.VehicleClientTests.test_passenger_ack_speed_camera_and_exit_without_driver_input",
+        "test_vehicle_client.VehicleClientTests.test_passenger_attachment_loss_does_not_retake_view_or_exit_another_ride",
+        "test_vehicle_client.VehicleClientTests.test_spectator_role_precedes_replicated_flags_during_possession",
+        "test_vehicle_client.VehicleClientTests.test_dead_player_with_stale_possession_cannot_acquire_vehicle_camera",
+        "test_vehicle_client.VehicleClientTests.test_opposing_vehicle_does_not_show_driver_hud_or_take_input",
+        "test_vehicle_client.VehicleClientTests.test_control_confirmation_requires_a_bound_pilot_and_survives_menu",
+        "test_vehicle_client.VehicleClientTests.test_spectator_and_unacknowledged_pilot_cannot_move_or_exit",
+        "test_vehicle_client.VehicleClientTests.test_stationary_tank_turn_checks_wall_before_yaw_and_can_reverse",
+        "test_vehicle_client.VehicleClientTests.test_only_focused_pilot_uses_frame_cadence_without_duplicate_input",
+        "test_vehicle_client.VehicleClientTests.test_spawn_effect_waits_for_matching_replica_expires_and_never_uses_the_source_component",
+        "test_vehicle_client.VehicleClientTests.test_grav_cycle_shape_only_on_live_matching_replica_including_spectators",
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_spectator_shape_notifications_leave_other_hooks_dormant",
+        "test_client_preparation.ClientPreparationTest.test_vehicle_join_retires_stale_pad_copy_without_changing_optional_cache",
+        "test_vehicle_assets.VehicleAssetsTests.test_stale_optional_models_leave_pinned_station_and_vehicle_namespaces_free",
+        "test_vehicle_client.VehicleClientTests.test_shrike_controls_current_instance_only_and_cleanup_restores_view"
+      ],
+      "in_game": "Pending player and spectator view checks during native possession and respawn.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ]
     },
     {
       "id": "milestone-tool-lf",

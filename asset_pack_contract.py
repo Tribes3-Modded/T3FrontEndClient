@@ -36,9 +36,9 @@ RUNTIME_SHAPE_KINDS = frozenset({'box', 'capsule', 'sphere'})
 # (DeadManWalking, Dec 19, #865). With no retail collision to fall back on, a cylinder on these roles is carried
 # in pack.json but not built at runtime; the role's other shapes are. Elsewhere a cylinder keeps the role retail.
 NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
-# The one value of asset_style today ("The style setting").
-STYLES = ('source_game_default',)
 DEFAULT_STYLE = 'source_game_default'
+STATION_STYLE = 'ta_station_vehicles'
+STYLES = (DEFAULT_STYLE, STATION_STYLE)
 # "How a map names its packs": a map with no asset_packs defaults to <SET>-BASE, but not yet.
 # FIX(asset-pack-opt-in-only) #857
 # Depends on: the Map Tool writing asset_packs only on a map that opts in (DMW_Blueshift_TA in step 1).
@@ -99,8 +99,104 @@ def requested(objectives_text):
     return ids, value
 
 
-def resolve(style, map_packs, source_game=None):
+# Only read the literal table emitted by the Map Tool. Never run Lua during
+# lobby polling. The normal Lua checks still validate shapes in both games.
+_STATION_TABLE = re.compile(r'\["pack_actors"\]\s*=\s*\{')
+_LAYOUT_FIELD = re.compile(r'\["layout"\]\s*=\s*\{')
+_LAYOUT_TOKENS = re.compile(r'"(?:[^"\\\r\n]|\\.)*"|[{}"\r\n]|--')
+_STATION_FIELD = re.compile(r'\s*\["([a-z_]+)"\]\s*=\s*')
+_STATION_VALUE = re.compile(r'"[A-Za-z0-9_:-]{1,64}"|[12](?![.\d])|\{[-+.,eE0-9\s]{1,160}\}')
+
+
+def _station_fields(text, start, transform=False):
+    if not text.startswith('{', start):
+        raise ValueError
+    at, fields = start + 1, {}
+    for _ in range(3 if transform else 5):
+        key = _STATION_FIELD.match(text, at)
+        if not key or key[1] in fields:
+            raise ValueError
+        if key[1] == 'source_transform' and not transform:
+            value, at = _station_fields(text, key.end(), True)
+        else:
+            literal = _STATION_VALUE.match(text, key.end())
+            if not literal:
+                raise ValueError
+            at = literal.end()
+            raw = literal[0]
+            value = json.loads('[' + raw[1:-1] + ']' if raw.startswith('{') else raw)
+        fields[key[1]] = value
+        if text.startswith('}', at):
+            return fields, at + 1
+        if not text.startswith(',', at):
+            raise ValueError
+        at += 1
+    raise ValueError
+
+
+def station_pairs(text):
+    """Recognize 1 to 8 reciprocal pairs in a generated editor layout, including asymmetric maps."""
+    if not isinstance(text, str):
+        return False
+    editor = re.search(r'(?m)^[ \t]*editor_layout\s*=\s*\{', text)
+    if not editor:
+        return False
+    layout = _LAYOUT_FIELD.search(text, editor.end())
+    table = _STATION_TABLE.search(text)
+    if (not layout or not table or table.start() < layout.end()
+            or _STATION_TABLE.search(text, table.end()) or _LAYOUT_FIELD.search(text, layout.end())):
+        return False
+    # A stale example after the layout, a nested field or a comment isn't a station.
+    # Generated metadata is a single line, with double-quoted strings.
+    for start, end in ((editor.end(), layout.start()), (layout.end(), table.start())):
+        depth = 0
+        for token in _LAYOUT_TOKENS.finditer(text, start, end):
+            if token[0] == '{':
+                depth += 1
+            elif token[0] == '}':
+                depth -= 1
+                if depth < 0:
+                    return False
+            elif token[0] == '"' or not token[0].startswith('"'):
+                return False
+        if depth:
+            return False
+    actors, at = {}, table.end()
+    try:
+        for _ in range(16):
+            row, at = _station_fields(text, at)
+            name, frame = row['id'], row['source_transform']
+            if (not isinstance(name, str) or name in actors or row['team'] not in (1, 2)
+                    or not isinstance(row['linked'], str) or row['role'] not in ('vehicle_station', 'vehicle_pad')
+                    or not isinstance(frame, dict) or not vector(frame['position_cm'])):
+                return False
+            q, scale = frame['rotation_xyzw'], frame.get('scale', [1, 1, 1])
+            if (not vector(q, 4, 2) or abs(math.hypot(*q)-1) > .001 or not vector(scale, 3, 1000)
+                    or scale[0] <= 0 or any(abs(n-scale[0]) > .000001 for n in scale)):
+                return False
+            actors[name] = row
+            if text.startswith('}', at):
+                break
+            if not text.startswith(',', at):
+                return False
+            at += 1
+        else:
+            return False
+        for name, row in actors.items():
+            peer = actors[row['linked']]
+            if peer['linked'] != name or peer['team'] != row['team'] or peer['role'] == row['role']:
+                return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
+def resolve(style, map_packs, source_game=None, *, objectives_text=None):
     """The pack ids a match plays with: the setting, then the map's packs, then retail (no packs)."""
+    if style == STATION_STYLE:
+        if tuple(map_packs) != ('TA-BASE',) or not station_pairs(objectives_text):
+            raise AssetPackError('Vehicles need a TA base map with linked stations and pads.')
+        return ('TA-BASE', 'TA-VEH')
     if style not in (None, *STYLES):
         return ()
     if map_packs:
@@ -130,6 +226,8 @@ def validated_announcement(value):
         rows.append(dict(row))
     if len({row['id'] for row in rows}) != len(rows):
         raise AssetPackError('Invalid asset pack announcement.')
+    if value['style'] == STATION_STYLE and [row['id'] for row in rows] != ['TA-BASE', 'TA-VEH']:
+        raise AssetPackError('A station override requires both TA packs.')
     return {'style': value['style'], 'packs': rows}
 
 
@@ -221,6 +319,47 @@ def role_gameplay(role, entry):
     return {'source_scale': scale, 'pivot': list(pivot['translation']), 'shapes': rows}, None
 
 
+# Only this verified pair defines a playable fleet. An unrelated vehicle pack
+# cannot acquire another game's hull, input mapping or socket semantics.
+TA_VEHICLE_PACK = ('2026.12.19.001', '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f')
+TA_STATION_PACK = ('2026.12.19.002', '1c6d29fbc6cb73e7c8407bb5cfe014536a1888dc5e2e7bbbb9d08c0913f31574')
+VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
+                 'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
+
+
+def _vehicle_options(packs, rows):
+    docs = {i: (v, sha, d) for i, v, sha, d in packs}
+    if docs.get('TA-VEH', ())[:2] != TA_VEHICLE_PACK:
+        return
+    if docs.get('TA-BASE', ())[:2] != TA_STATION_PACK:
+        raise AssetPackError('TA-VEH needs the matching TA-BASE station and pad.')
+    try:
+        options = []
+        scenery = {}
+        station = docs['TA-BASE'][2]['roles']['vehicle_station']['gameplay']['spawn']
+        offsets = {v['vehicle']: v['location'] for v in station['vehicles']}
+        for role in (*VEHICLE_SEATS, 'vehicle_station', 'vehicle_pad'):
+            ident = 'TA-VEH' if role in VEHICLE_SEATS else 'TA-BASE'
+            row = rows['roles'][role]
+            if row['pack'] != ident:
+                raise AssetPackError('Another asset pack owns a required vehicle role.')
+            model = docs[ident][2]['roles'][role]['model']
+            paints = sorted(model['materials'], key=lambda item: item['slot'])
+            spec = dict(role=role, mesh=model['mesh'], scale=row['source_scale'] * rows['cm_per_unit'],
+                        paints=[item['instance'] for item in paints])
+            if role not in VEHICLE_SEATS:
+                scenery[role] = spec
+                continue
+            sockets = {v['name']: v for v in model['sockets']}
+            seats = {name: {'name': name, 'bone': sockets[name]['bone'],
+                            'location': sockets[name]['location'], 'rotation': sockets[name]['rotation']}
+                     for name in VEHICLE_SEATS[role]}
+            options.append(dict(spec=spec, seats=seats, offset=offsets[role]))
+        rows['vehicles'] = dict(choices=options, scenery=scenery)
+    except (TypeError, ValueError, AttributeError, KeyError) as exc:
+        raise AssetPackError('The TA vehicle and station data are incomplete.') from exc
+
+
 def runtime_rows(packs, units_per_metre):
     """Runtime data for one map: {cm_per_unit, packs, roles, retail}.
 
@@ -229,6 +368,7 @@ def runtime_rows(packs, units_per_metre):
     the reason, so that role stays fully retail for everyone ("Fallback")."""
     if not finite(units_per_metre) or not MIN_UNITS_PER_METRE <= units_per_metre <= MAX_UNITS_PER_METRE:
         raise AssetPackError('source_units_per_metre is out of range.')
+    packs = tuple(packs)
     roles, retail, listed = {}, {}, []
     for ident, version, sha, document in packs:
         if (ident, version) != identity(document) or not isinstance(sha, str) or not SHA256.fullmatch(sha):
@@ -246,7 +386,9 @@ def runtime_rows(packs, units_per_metre):
                 continue
             retail.pop(role, None)
             roles[role] = dict(row, pack=ident)
-    return {'cm_per_unit': 100.0 / units_per_metre, 'packs': listed, 'roles': roles, 'retail': retail}
+    rows = {'cm_per_unit': 100.0 / units_per_metre, 'packs': listed, 'roles': roles, 'retail': retail}
+    _vehicle_options(packs, rows)
+    return rows
 
 
 def lua_value(value):

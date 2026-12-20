@@ -1,0 +1,197 @@
+-- Cosmetics only. The current map's resolver supplies approved SoundPack
+-- choices. Never change a shared wave's loop flag or the movement state.
+return function(env,view)
+ local valid,world,pc=env.valid,env.world,env.pc
+ local game=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+ local present,base=pcall(StaticFindObject,'/Script/Engine.SoundBase')
+ if not present or not valid(game) or not valid(base) then return end
+ local attenuation=StaticFindObject('/Script/Engine.SoundAttenuation')
+ local speeds={grav_cycle=3400,assault_tank=2100,scout_flier=5200}
+ local zero,rotation={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0}
+ local tracks,shots,cache={},{},{}
+ local due,last,closed=0,0,false
+ local function stop(c)
+  pcall(function() if valid(c) then c:Stop() end end)
+ end
+ local function silence(t)
+  stop(t.idle);stop(t.fast);stop(t.boost)
+  t.idle,t.fast,t.boost,t.held=nil,nil,nil,false
+ end
+ local function clear()
+  for _,t in pairs(tracks) do silence(t) end
+  for _,c in ipairs(shots) do stop(c) end
+  tracks,shots={},{}
+ end
+ local function load(path,cls)
+  if path and valid(cls) then
+   local ok,obj=pcall(env.load,path)
+   if ok and valid(obj) and obj:IsA(cls) and obj:GetFullName():match('^[^ ]+ (.+)$')==path then return obj end
+  end
+ end
+ -- On a map without a sound pack the player may already have short
+ -- retail cues resident. Never load extra game assets or start a loop.
+ local cues={
+  ['ui.vehicle.request']='UI/HUD/Visor/Waves/VendingMachine_Interact',
+  ['ui.vehicle.denied']='Abilities/Sentry_Turret/MUI_DENY_SMALL_Angry_Beep_Squeezer',
+  ['ui.vehicle.enter']='Abilities/Team_Portal/Waves/PortalAbility_Activate_UI',
+  ['ui.vehicle.exit']='UI/HUD/Visor/Waves/VendingMachine_Interact',
+  shot='Weapons/Guns/LightSpinfusor/Waves/AUD_WEP_Light_Spinfusor_Fire',
+  wake='Abilities/Buffstation/BuffStation_Place'
+ }
+ local function resident(event)
+  local name=cues[event] or (event:match('^vehicle%.[a-z_]+%.wake$') and cues.wake)
+             or (event:match('^vehicle%.[a-z_]+%.fire$') and cues.shot)
+  if not name then return end
+  local path='/Game/Audio/SFX/'..name..'.'..name:match('([^/]+)$')
+  local wave=StaticFindObject(path)
+  if valid(wave) and wave:IsA(base) and wave:GetFullName()=='SoundWave '..path
+     and wave.bLooping==false and wave.Duration>0 and wave.Duration<=4 then
+   return {sound=wave,volume=.45,pitch=event=='ui.vehicle.exit' and .85 or 1,start=0}
+  end
+ end
+ local function resolve(event)
+  local hit=cache[event]
+  if hit==false or (hit and valid(hit.sound) and (not hit.att or valid(hit.att))) then return hit end
+  cache[event]=false
+  for _,spec in ipairs(env.resolveSound and env.resolveSound(event) or {}) do
+   local wave=load(spec.asset,base)
+   if wave then
+    hit={sound=wave,volume=spec.volume or 1,pitch=spec.pitch or 1,start=spec.start_time or 0,
+         att=load(spec.attenuation,attenuation)}
+    cache[event]=hit
+    return hit
+   end
+  end
+  return false
+ end
+ local function cue(event)
+  local choice=resolve(event)
+  if choice then return choice end
+  local ok,s=pcall(resident,event)
+  if ok then return s end
+ end
+ local function hear(pos)
+  local camera=pc.PlayerCameraManager
+  if not valid(camera) then return 0 end
+  local at=camera:GetCameraLocation()
+  local d=math.sqrt((pos.X-at.X)^2+(pos.Y-at.Y)^2+(pos.Z-at.Z)^2)
+  return math.min(1,math.max(0,(14000-d)/12500))^2
+ end
+ local function remember(c)
+  if valid(c) then
+   if #shots>=16 then stop(table.remove(shots,1)) end
+   shots[#shots+1]=c
+  end
+ end
+ local function effect(event,pos,volume,row)
+  local gain=hear(pos)
+  if gain<=0 then return end
+  local s=cue(event)
+  if not s then return end
+  local level=volume*s.volume*(s.att and 1 or gain)
+  if row then
+   -- The reported muzzle is a world position. KeepWorldPosition (1)
+   -- follows the firing hull from there, even on a passing Shrike.
+   if closed or view.replica(row.id)~=row or not valid(row.pawn) then return end
+   local root=row.pawn.RootComponent
+   if valid(root) then
+    remember(game:SpawnSoundAttached(s.sound,root,FName('None'),pos,rotation,1,
+             true,level,s.pitch,s.start,s.att,nil,true))
+   end
+  else
+   remember(game:SpawnSoundAtLocation(world,s.sound,pos,rotation,level,s.pitch,s.start,s.att,nil,true))
+  end
+ end
+ local function ui(name)
+  if closed then return end
+  local s=cue('ui.vehicle.'..name)
+  if s then remember(game:SpawnSound2D(world,s.sound,s.volume,s.pitch,s.start,nil,false,true)) end
+ end
+ local function station(code)
+  ui(code=='deploy' and 'request' or 'denied')
+ end
+ local function wake(row)
+  if not closed then effect('vehicle.'..row.role..'.wake',row.pawn:K2_GetActorLocation(),.65) end
+ end
+ local function shot(row,at)
+  if not closed then effect('vehicle.'..row.role..'.fire',at,.8,row) end
+ end
+ local function wreck(id)
+  local t=tracks[id]
+  if not t or t.wreck then return end
+  t.wreck=true
+  silence(t)
+  effect(t.prefix..'explode',t.pos,1)
+ end
+ local function attach(root,s,volume,pitch)
+  return game:SpawnSoundAttached(s.sound,root,FName('None'),zero,rotation,0,
+      true,volume,pitch,s.start,s.att,nil,true)
+ end
+ local function engine(t,key,root,s,gain,mix,pitch,now)
+  local c=t[key]
+  if not s or mix<=.01 then
+   if c then stop(c);t[key]=nil end
+   return
+  end
+  local volume=.35*mix*s.volume*(s.att and 1 or gain)
+  if valid(c) and c:IsPlaying() then
+   c:SetVolumeMultiplier(volume)
+   c:SetPitchMultiplier(s.pitch*pitch)
+  elseif now>=(t[key..'Retry'] or 0) then
+   stop(c)
+   t[key..'Retry']=now+1
+   t[key]=attach(root,s,volume,s.pitch*pitch)
+  end
+ end
+ local function sample(row,now,boost)
+  local id,pawn=row.id,row.pawn
+  local addr=pawn:GetAddress()
+  local t=tracks[id]
+  if t and t.address~=addr then silence(t);t=nil end
+  if not t then
+   t={address=addr,prefix='vehicle.'..row.role..'.'}
+   tracks[id]=t
+  end
+  t.at=now
+  if t.wreck then return end
+  local pos=pawn:K2_GetActorLocation()
+  t.pos={X=pos.X,Y=pos.Y,Z=pos.Z}
+  local gain=hear(pos)
+  local root=pawn.RootComponent
+  if gain<=0 or not valid(root) then silence(t);return end
+  local v=pawn:GetVelocity()
+  local speed=math.min(1.5,math.sqrt(v.X^2+v.Y^2+v.Z^2)/speeds[row.role])
+  local mix=math.min(1,math.max(0,(speed-.3)/.5))
+  local idle,fast=resolve(t.prefix..'engine'),resolve(t.prefix..'engine.fast')
+  engine(t,'idle',root,idle,gain,fast and 1-mix or 1,.95+speed*.18,now)
+  engine(t,'fast',root,fast,gain,idle and mix or 1,.85+speed*.2,now)
+  if boost and not t.held and now>=(t.cooldown or 0) then
+   local s=resolve(t.prefix..'boost')
+   if s then
+    stop(t.boost)
+    t.boost=attach(root,s,.55*s.volume*(s.att and 1 or gain),s.pitch)
+    t.cooldown=now+1
+   end
+  elseif not boost and t.held then stop(t.boost);t.boost=nil end
+  t.held=boost
+ end
+ local function tick(now,boosting)
+  if closed then return end
+  if now<last then clear();due=0 end
+  last=now
+  if now<due then return end
+  due=now+.1
+  for i=#shots,1,-1 do if not valid(shots[i]) then table.remove(shots,i) end end
+  if not env.resolveSound then return end
+  view.eachReplica(function(row) sample(row,now,boosting==row) end)
+  for id,t in pairs(tracks) do
+   if t.at~=now then
+    -- Destruction can beat the cosmetic message across actor channels.
+    -- Retain coordinates only, never keep playing a missing engine.
+    silence(t)
+    if now-t.at>=1 then tracks[id]=nil end
+   end
+  end
+ end
+ return {tick=tick,station=station,seat=ui,shot=shot,wake=wake,wreck=wreck,close=function()closed=true;clear() end}
+end

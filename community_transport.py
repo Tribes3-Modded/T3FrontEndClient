@@ -383,7 +383,7 @@ class CommunityClient:
         source = (self.test_source, 0) if self.test_source else None
         # Starting revalidates the whole roster before allocating a match.
         # Give that bounded operation longer than ordinary lobby requests.
-        timeout = 30 if path == 'start' else 10
+        timeout = 30 if path == 'start' else .75 if path == 'vehicle-fire' else 10
         conn = PinnedHTTPSConnection(self.hostname, self.port, self.server_address, context=self.context,
                                      timeout=timeout, source_address=source)
         try:
@@ -411,6 +411,8 @@ class CommunityClient:
                 validated_match_limits(room['matchLimits'])
             if isinstance(room, dict) and 'speedCaps' in room:
                 validated_speed_caps(room['speedCaps'])
+            if isinstance(room, dict) and 'stationVehicles' in room and type(room['stationVehicles']) is not bool:
+                raise CommunityError('Invalid vehicle station setting.')
             return value
         except CommunityError:
             raise
@@ -560,6 +562,9 @@ class CommunityClient:
                 raise CommunityError('No valid lobby action is available.')
             if 'code' in data:
                 raise CommunityError('Invalid lobby action.')
+            if 'stationVehicles' in data and (operation != 'rules' or len(data) != 1
+                                              or type(data['stationVehicles']) is not bool):
+                raise CommunityError('Choose whether to enable vehicle stations.')
             payload = {'code': self.code, **data}
             try:
                 try:

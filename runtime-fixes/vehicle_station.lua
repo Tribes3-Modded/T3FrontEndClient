@@ -1,0 +1,311 @@
+-- TA-VEH station (#879 backend, #258 Starter). Only for opted-in paired matches.
+-- The station authorizes purchases and seat changes and supplies the final transform.
+return function(env)
+ return function(world,clear)
+  local valid,scope=env.valid,env.scope
+  local active,closed={},false
+  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+  local function paired(w)
+   local sys=scope()
+   return not closed and same(w,world) and env.worldMatches(w)
+      and sys:IsStandalone(w)==false and sys:IsServer(w)==env.host
+  end
+  assert(paired(world),'station world required')
+  local ctx={world=world,sys=scope(),scope=scope,valid=valid,paired=paired,replica=not env.host,
+    shapes=env.shapes,rows=env.rows,signature=env.signature,report=env.report,
+    load_class=function(name)return StaticFindObject('/Script/Engine.'..name)end}
+  if env.host then
+   -- No fallback to a simulated clear pad. The caller must verify occupancy
+   -- against the actual deployed pad, players and other craft.
+   assert(type(clear)=='function','missing station clearance check')
+   ctx.model_for=env.fleet.publisher
+   ctx.pad_clear=clear
+  end
+  local service=env.spawnFactory(ctx)
+  local function movement(pawn,role)
+   local m=pawn.CharacterMovement
+   local hover=role~='scout_flier' and env.hoverFactory(role,nil,env.rows.cm_per_unit)
+   pawn.bUseControllerRotationYaw=true
+   m.DefaultLandMovementMode=5
+   m.MaxAcceleration=hover and 7500 or 3250
+   m.BrakingDecelerationFlying=hover and 0 or 1650
+   m.MaxFlySpeed=hover and hover.maxSpeed or 8200
+  end
+  if env.host then
+   local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard=env.seatFactory(env,world,paired,active)
+   local pose=env.poseFactory(env,world,paired,active,ctx)
+   local function board(pc,pawn,id)
+    local car=valid(pawn) and active[pawn:GetAddress()]
+    if not car or car.id~=id or not same(car.pawn,pawn) or car.driver then return nil,'seat unavailable' end
+    -- A player may have stepped onto the pad during the boarding delay.
+    if not clear(pawn,car.hull.boxes) then return nil,'boarding blocked' end
+    return enter(pc,pawn,id)
+   end
+   local function spawn(role,team,pad)
+    local pawn,row=service.spawn(role,team,pad)
+    if not pawn then return nil,row end
+    local ok,why=pcall(movement,pawn,role)
+    if not ok then
+     assert(service.release(pawn))
+     return nil,tostring(why)
+    end
+    row.id=row.model.id
+    active[pawn:GetAddress()]={pawn=pawn,name=pawn:GetFullName(),team=team,id=row.id,role=role,hull=row}
+    return pawn,row
+   end
+   local function release(pawn)
+    if not paired(world) or not valid(pawn) then return nil,'invalid station vehicle' end
+    local key=pawn:GetAddress()
+    if active[key] and (active[key].driver or active[key].passenger) then return nil,'restore crew before release' end
+    local ok,why=service.release(pawn)
+    if ok then active[key]=nil end
+    return ok,why
+   end
+   local function lost(pc,pawn,id)
+    if valid(pawn) or not paired(world) then return false end
+    for key,r in pairs(active) do
+     if r.id==id and rawequal(r.pawn,pawn) then
+      if r.passenger or not evacuate(pc,r) or not service.forget(key,pawn) then return false end
+      active[key]=nil
+      return true
+     end
+    end
+    return false
+   end
+   local function occupied(pawn)
+    local row=valid(pawn) and active[pawn:GetAddress()]
+    return row and same(row.pawn,pawn) and row.driver~=nil or false
+   end
+   return {spawn=spawn,enter=board,leave=leave,release=release,tick=pose.tick,
+       boardPassenger=boardPassenger,passenger=passenger,unboard=unboard,
+       occupied=occupied,abandon=abandon,lost=lost,close=function()
+    for key,r in pairs(active) do
+     if valid(r.pawn) or r.driver or r.passenger then return nil,'release station vehicles before closing' end
+     active[key]=nil
+    end
+    pose.close()
+    closed=true
+    return true
+   end}
+  end
+
+  env.fleet.prepare(world)
+  local driver,camera,removeGround,nextScan
+  local function drop(id)
+   local row=active[id]
+   assert(service.unbind_replica(row.pawn))
+   active[id]=nil
+  end
+  local function refresh()
+   assert(paired(world),'station world changed')
+   local visible=env.fleet.refresh()
+   for id,r in pairs(active) do
+    if visible[id]~=r then drop(id) end
+   end
+   for id,r in pairs(visible) do
+    if not active[id] then
+     r.hull=assert(service.bind_replica(r.pawn,r.role))
+     r.hull.team=r.team
+     active[id]=r
+     local ok,why=pcall(movement,r.pawn,r.role)
+     if not ok then drop(id);error(why) end
+    end
+    -- Mirror the host's visual slope on the local query boxes. Do not
+    -- change replicated pawn transforms or take control of another player.
+    local rot=r.actor.RootComponent.RelativeRotation
+    r.hull.body:K2_SetRelativeRotation({Pitch=rot.Pitch,Yaw=rot.Yaw,Roll=rot.Roll},false,{},true)
+   end
+  end
+  local function lookup(p)
+   assert(paired(world),'station world changed')
+   local row,c=env.fleet.lookup(p)
+   if row and active[row.id]==row then return row,c end
+  end
+  local function close()
+   if closed then return end
+   if driver then driver.close() end
+   if camera then camera.close() end
+   if removeGround then removeGround();removeGround=nil end
+   for id in pairs(active) do drop(id) end
+   closed=true
+  end
+  local view={refresh=refresh,lookup=lookup,close=close}
+  function view.replica(id)
+   local r=not closed and active[id]
+   if r then return lookup(r.pawn) end
+  end
+  function view.eachReplica(fn)
+   for id in pairs(active) do
+    local row=view.replica(id)
+    if row then fn(row) end
+   end
+  end
+  function view.driverRow(pc)
+   if driver then return driver.current(pc) end
+  end
+  -- A passenger owns only a motionless Character. Resolve its exact
+  -- attachment to our current fleet, never a nearby pawn of the same role.
+  local function viewer(pc)
+   if not (env.player and paired(world) and valid(pc) and same(pc:GetWorld(),world)
+       and pc:IsLocalPlayerController() and not pc:HasAuthority()) then return end
+   local p,ps=pc.Pawn,pc.PlayerState
+   if valid(p) and valid(ps) and same(p:GetWorld(),world) and not p:HasAuthority()
+      and same(p.Controller,pc) and same(p.PlayerState,ps) and ps.r_bDead==false
+      and not ps.bIsSpectator and not ps.bOnlySpectator then return p,ps.r_TeamId end
+  end
+  local function secondSeat(r,team)
+   return r.team==team and (r.role=='grav_cycle' or r.role=='assault_tank')
+      and valid(r.pawn) and valid(r.actor) and valid(r.hull.body)
+  end
+  local function passengerFor(p,team,pc)
+   if not p or p.bReplicates~=true or not valid(p.RootComponent)
+      or not same(p.RootComponent,p.CapsuleComponent) or not valid(p.CharacterMovement)
+      or p:GetClass():GetFullName()~='Class /Script/Engine.Character' then return end
+   local parent=p.RootComponent:GetAttachParent()
+   if not valid(parent) or p.RootComponent:GetAttachSocketName():ToString():lower()~='passenger' then return end
+   local known,ack=pcall(function()return pc.AcknowledgedPawn end)
+   if known and ack~=nil and not same(ack,p) then return end
+   for _,r in pairs(active) do
+    if secondSeat(r,team) and same(parent,r.actor.RootComponent) and same(p:GetAttachParentActor(),r.actor)
+       and lookup(r.pawn)==r then
+     local ok,anchor=pcall(r.model.passengerAnchor,r.pawn)
+     if ok and same(parent,anchor) then return r end
+    end
+   end
+  end
+  function view.passengerRow(pc)
+   local p,team=viewer(pc)
+   if p and valid(p.CharacterMovement) and p.CharacterMovement.MovementMode==0 then
+    return passengerFor(p,team,pc)
+   end
+  end
+  -- PawnClientRestart applies the local land default before the first
+  -- fleet scan can run. UE sends ReplicatedMovementMode to simulated
+  -- proxies only. Mirror the host's initial mode once for the acknowledged
+  -- autonomous seat. Never fight an authoritative correction after binding.
+  local initialized,reported
+  local function initializeSeat(pc)
+   if not env.player or not valid(pc) or not valid(pc.Pawn) or same(pc.Pawn,initialized) then return end
+   local p,team=viewer(pc)
+   if not p or not same(pc.AcknowledgedPawn,p) or not same(pc.PlayerState.PawnPrivate,p)
+      or not same(pc.PlayerState:GetWorld(),world) or p.bReplicates~=true
+      or p:GetClass():GetFullName()~='Class /Script/Engine.Character'
+      or not same(p.CapsuleComponent,p.RootComponent) then return end
+   local m=p.CharacterMovement
+   if not valid(m) then return end
+   local r=lookup(p)
+   local mode=r and 5 or 0
+   if not r then r=passengerFor(p,team,pc) end
+   if not r or r.team~=team then return end
+   local prior=m.MovementMode
+   if prior==mode then initialized=p;return end
+   if prior~=1 and prior~=3 then return end -- ordinary walk or fall after restart
+   if p:GetLocalRole()~=2 or not same(p.RootComponent:GetOwner(),p) or not same(m:GetOwner(),p) then return end
+   initialized=p
+   env.signature('/Script/Engine.CharacterMovementComponent:SetMovementMode',
+      {{'NewMovementMode','ByteProperty',0},{'NewCustomMode','ByteProperty',1}})
+   m:SetMovementMode(mode,0)
+   assert(m.MovementMode==mode,'seat movement refused')
+   env.report('VEHICLE_RESTART|id='..r.id..'|from='..prior..'|to='..mode)
+  end
+  -- The server disables collision on the seated infantry bodies and the
+  -- passenger proxy. bActorEnableCollision is local, so a client turning
+  -- its own hull can hit those capsules. Ignore them for that sweep only.
+  function ctx.turnCrew(car)
+   local pilot,team=viewer(env.pc)
+   if not same(pilot,car) then return end
+   local r=lookup(car)
+   if not r or r.team~=team then return end
+   local root=r.actor.RootComponent
+   local children=root.AttachChildren
+   if not children then return end
+   local n=children:GetArrayNum()
+   if n<1 or n>16 then return end
+   local crew={}
+   for i=1,n do
+    local c=children[i]
+    if valid(c) and same(c:GetAttachParent(),root) then
+     local seat=c:GetAttachSocketName():ToString():lower()
+     if seat=='driver' or (seat=='passenger' and secondSeat(r,team)) then
+      local body=c:GetOwner()
+      if valid(body) and not body:HasAuthority() and body.bReplicates==true
+         and same(body:GetWorld(),world) and same(body.RootComponent,c)
+         and same(body:GetAttachParentActor(),r.actor) then
+       local parked=env.infantry(body) and not valid(body.Controller) and not valid(body.PlayerState)
+       local proxy=seat=='passenger' and body:GetClass():GetFullName()=='Class /Script/Engine.Character'
+       if (parked or proxy) and same(body.CapsuleComponent,c) then crew[#crew+1]=body end
+      end
+     end
+    end
+   end
+   if #crew<=3 then return crew end
+  end
+  local function freeSeat(r)
+   local root=r.actor.RootComponent
+   local children=root.AttachChildren
+   local count=children:GetArrayNum()
+   if count<0 or count>16 then return false end
+   for i=1,count do
+    local c=children[i]
+    if valid(c) and c:GetAttachSocketName():ToString():lower()=='passenger' then return false end
+   end
+   return true
+  end
+  -- Rank reachable hulls by surface gap, then pivot distance and id.
+  -- Only the host can authorize a seat and trace the boarding path.
+  local measureSeat
+  function view.nearPassenger(pc)
+   local p,team=viewer(pc)
+   if not p or not env.infantry(p) or not p.bInitialized then return end
+   local pos,best,distance,gap=p:K2_GetActorLocation()
+   for _,r in pairs(active) do
+    if secondSeat(r,team) and valid(r.pawn.PlayerState) and r.pawn.PlayerState.r_TeamId==team
+       and not same(r.pawn.PlayerState,pc.PlayerState) then
+     local at=r.pawn:K2_GetActorLocation()
+     local d=(at.X-pos.X)^2+(at.Y-pos.Y)^2+(at.Z-pos.Z)^2
+     if not measureSeat then measureSeat=env.groundFactory(ctx,true) end
+     local measured,delta=pcall(measureSeat,r.pawn,r.hull.boxes,at,pos)
+     if measured and delta and (not best or delta<gap or (delta==gap and
+         (d<distance or (d==distance and r.id<best.id)))) then
+      local v=r.pawn:GetVelocity()
+      if v.X^2+v.Y^2+v.Z^2<=400^2 and lookup(r.pawn)==r then
+       local ok,free=pcall(freeSeat,r)
+       if ok and free then best,distance,gap=r,d,delta end
+      end
+     end
+    end
+   end
+   return best
+  end
+  function view.tick(pc,now,enabled)
+   assert(paired(world) and type(now)=='number' and now>=0 and now<math.huge,'invalid station tick')
+   if not nextScan or now>=nextScan or now<nextScan-.1 then
+    refresh()
+    -- Unavailable reflection leaves the original read-only binding checks
+    -- and the host recovery deadline intact.
+    local ok,why=pcall(initializeSeat,pc)
+    if not ok and not reported then
+     reported=true
+     env.report('VEHICLE_RESTART_UNAVAILABLE|'..tostring(why):sub(1,120))
+    end
+    nextScan=now+.1
+   end
+   if not driver then
+    if not (valid(pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController()
+            and not pc:HasAuthority() and (lookup(pc.Pawn) or view.passengerRow(pc))) then return end
+    local floor,remove,sweep,_,_,probe=env.groundFactory(ctx)
+    removeGround=remove
+    driver=env.driverFactory(env,world,view,floor,sweep)
+    camera=env.viewFactory(env,world,view,probe)
+   end
+   camera.tick(pc,now)
+   local action,pawn,boost=driver.tick(pc,now,enabled==true)
+   if action=='exit' then
+    local row=lookup(pawn)
+    if row then return action,pawn,row.id end
+   end
+   return nil,nil,nil,boost
+  end
+  return view
+ end
+end

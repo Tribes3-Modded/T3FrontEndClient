@@ -211,6 +211,7 @@ drain(first,0)
         tick = tick.replace('@@SPECTATOR_RUNTIME@@', 'nil').replace('@@SPECTATOR_MATERIAL_RUNTIME@@', 'nil')
         self.run_observer("""
 local function noop() end
+local assetPacks={reset=noop,vehicles=function()return false end} -- non-vehicle map
 local configure_water,update_match_music,refresh_match_server_label=noop,noop,noop
 local configure_geometry,configure_community_lighting,configure_stock_clouds=noop,noop,noop
 local apply_saved_sound_settings=noop
