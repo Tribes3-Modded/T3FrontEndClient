@@ -737,7 +737,7 @@ local function apply_weather(id,path)
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
  elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
-     or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+     or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -746,7 +746,7 @@ local function apply_weather(id,path)
   layout=authored.layout
  else return end
  if draft then
-  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones',
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones','launchers',
                    'force_field_source','force_fields','weather','weather_drawn','emergency_lighting',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
@@ -782,6 +782,8 @@ local function apply_weather(id,path)
  end
  -- TA conduits (T3BackEndServer#376): runtime-fixes/lift_zones.lua validates the rows in game.
  if type(authored.lift_zones)=='table' then row.lift_zones=authored.lift_zones end
+ -- TA launchers (T3BackEndServer#883): runtime-fixes/launchers.lua validates the rows in game.
+ if type(authored.launchers)=='table' then row.launchers=authored.launchers end
  -- Source-game force-field styles (T3BackEndServer#338): client.lua checks each row before drawing it.
  if type(authored.force_field_source)=='string' and type(authored.force_fields)=='table' then
   row.force_field_source=authored.force_field_source
@@ -1180,6 +1182,11 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             lift_runtime = ROOT / 'runtime-fixes/lift_zones.lua'
             template = template.replace('@@LIFT_ZONES@@', json.dumps(lift_runtime.as_posix(), ensure_ascii=False)
                                         if lift_runtime.is_file() and not args.spectate else 'nil')
+        if '@@LAUNCHERS@@' in template:
+            # TA launchers (T3BackEndServer#883). A package without the shared module plays without them.
+            launcher_runtime = ROOT / 'runtime-fixes/launchers.lua'
+            template = template.replace('@@LAUNCHERS@@', json.dumps(launcher_runtime.as_posix(), ensure_ascii=False)
+                                        if launcher_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
         server_label = getattr(args, 'match_server_label', None)
         if (not args.headless and isinstance(server_label, str) and server_label.strip()

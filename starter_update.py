@@ -28,7 +28,7 @@ ALLOWED = frozenset({
     'runtime_health.py', 'server_access.py', 'server_access_contract.py', 'startup_paths.py',
     'startup_progress.py', 'startup_timing.py', 'steam_identity.py', 'verified_file_cache.py',
     'lua/client.lua', 'lua/damnation_water.lua', 'lua/spectator_client.lua', 'lua/spectator_materials.lua',
-    'runtime-fixes/lift_zones.lua',
+    'runtime-fixes/lift_zones.lua', 'runtime-fixes/launchers.lua',
     # community_transport.py imports the asset pack contract; an update carries them together (#614).
     'asset_pack_contract.py', 'asset_packs.py', 'runtime-fixes/asset_pack_shapes.lua',
 })

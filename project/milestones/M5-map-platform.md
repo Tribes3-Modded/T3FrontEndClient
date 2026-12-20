@@ -37,6 +37,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #469 Use a verified host sound mirror during store outages
 - [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
 - [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
+- [ ] #630 Client: TA launchers (flingers) launch the local pawn - shared launchers.lua with the host (backend #883)
 - [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
 - [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
 - [ ] #627 Starter refuses maps with the TA vehicle station and pad (CLIENT_ROLES)
@@ -149,3 +150,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-19: Dec 19: registry guard for the client's shared-contract copy (#621, PRs #616 #620): asset-pack-cylinder-carried with 5 guards; each fails with the change undone.
 - 2026-12-20: #627 (dev/aoakeley): the Starter refused maps whose TA-BASE carries the vehicle station and pad (CLIENT_ROLES was generator-only though #626's Lua builds them). CLIENT_ROLES now adds NO_RETAIL_ROLES; registry asset-pack-client-roles with 3 guards (revert-proved). Not yet verified in game.
 - 2026-12-20: Refs #614, #629. Client models (dev/aoakeley PR into test): the Starter installs a pack's cooked models from the store at exactly the announced version (hash-checked, in the background, never in front of a join), stages them with the session and draws the skeletal TA-BASE models on the generator and on the plain vehicle station and pad actors. Source checks and guard revert proofs only; not yet seen in game. Still open under #614: the generator damage morphs and animation (static pose only).
+- 2026-12-20: #630: client loads the shared launchers.lua (pinned, identical to backend #883) and launches the local pawn through a converted TA map's launchers, scaled by distance only; map rows carry launchers. Branch dev/aoakeley. Targeted tests on Blueshift's rows and 5 guard revert proofs pass; not run in game, Blueshift republish pending.
