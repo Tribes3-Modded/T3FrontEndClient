@@ -982,6 +982,28 @@
       "in_game": "pending: Blueshift .002 on GS01 shows no station or pad model (Dec 20); first native check after this lands."
     },
     {
+      "id": "asset-pack-skeletal-ref-pose",
+      "issues": [
+        633,
+        614
+      ],
+      "summary": "Every skeletal pack model (generator, vehicle station, vehicle pad) is drawn in its forced reference pose: draw_model sets SetForceRefPose and AlwaysTickPoseAndRefreshBones, keeps the model hidden and the retail look untouched, and shows it only once each bone's evaluated pose (GetSocketTransform in parent bone space) matches the mesh's own GetRefPoseTransform. A pose that never matches, or cannot be read, removes the model. Without a forced pose, the un-animated component drew the station and pad scattered (Blueshift, Dec 20).",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "SkinnedMeshComponent SetForceRefPose, GetNumBones, GetBoneName, GetRefPoseTransform and SceneComponent GetSocketTransform (RTS_ParentBoneSpace = 3) in the retail game.",
+        "The asset pack runtime tick running from observe_markers so the pending pose check advances."
+      ],
+      "guards": [
+        "test_asset_packs.PlainActorClientTest.test_skeletal_models_draw_in_their_forced_reference_pose",
+        "test_asset_packs.PlainActorClientTest.test_an_exploded_pose_is_never_shown",
+        "test_asset_packs.PlainActorClientTest.test_a_model_stays_hidden_until_its_pose_is_checked",
+        "test_asset_packs.PlainActorClientTest.test_a_pose_that_cannot_be_read_is_never_shown"
+      ],
+      "in_game": "pending: Blueshift on GS01 drew the station and pad exploded before this fix (Dec 20); next test release shows ASSET_PACK_MODEL_POSE lines."
+    },
+    {
       "id": "ta-launchers",
       "issues": [
         630
