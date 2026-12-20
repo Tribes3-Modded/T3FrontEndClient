@@ -30,12 +30,29 @@ SHAPE_KINDS = ('box', 'capsule', 'cylinder', 'sphere', 'convex')
 # Shapes host and client can build at runtime today. A role with any other shape stays retail.
 RUNTIME_SHAPE_KINDS = frozenset({'box', 'capsule', 'sphere'})
 # FIX(asset-pack-cylinder-carried) #859 #866
-# Depends on: RUNTIME_SHAPE_KINDS leaving cylinder out (no runtime cylinder build yet), and NO_RETAIL_ROLES naming
+# Depends on: RUNTIME_SHAPE_KINDS leaving cylinder out (built only for CYLINDER_ROLES), and NO_RETAIL_ROLES naming
 # only roles retail TRIBES 3 has no actor for (vehicle_station, vehicle_pad).
 # Roles retail TRIBES 3 has no actor for: the host places a plain actor that carries only the pack's shapes
 # (DeadManWalking, Dec 19, #865). With no retail collision to fall back on, a cylinder on these roles is carried
 # in pack.json but not built at runtime; the role's other shapes are. Elsewhere a cylinder keeps the role retail.
 NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
+# FIX(asset-pack-turret-cylinder) #872
+# Depends on: retail TRIBES 3 shipping /Engine/BasicShapes/Cylinder with one simple convex element, 100 cm across
+# and 100 cm tall (P1 match, Dec 20), and asset_pack_shapes.lua building a cylinder from it, collision only.
+# TA's turret collides through its CollisionCylinder (radius 60, height 50), so a base turret builds its cylinder
+# with its boxes: TA 1:1 (DeadManWalking, Dec 20: "yes, engine cylinder"). Only the roles named here build a
+# cylinder; the sensor, flag stand and flag keep a cylinder role retail until each is checked against its own
+# retail actor. The sentry turret has no retail actor built from a pack yet, and stays retail.
+CYLINDER_ROLES = frozenset({'base_turret'})
+# FIX(asset-pack-flag-stand-unplaced) #872
+# Depends on: asset_pack_shapes LAYOUT_ROLES (generator, radar, turret) and ACTOR_ROLES (vehicle station and pad)
+# naming no flag stand, so no host or client ever puts a pack shape on a retail flag stand.
+# A flag stand is a visual marker with no player collision (DeadManWalking, Dec 20: "the only obstacle should be a
+# deployable or the HD with body block"). TA agrees: no component on TrCTFBase blocks, so the pack builder writes
+# no gameplay.collision for it, role_gameplay returns no row, and the client never has a flag_stand role to refuse.
+# Nothing places one either: retail flag stands keep their capture box and the Heavy Defense stand perk with its
+# exploit fix (flag-stand-perk-recovery, #821).
+BUILT_TURRET_ROLES = frozenset({'base_turret'})
 DEFAULT_STYLE = 'source_game_default'
 STATION_STYLE = 'ta_station_vehicles'
 STYLES = (DEFAULT_STYLE, STATION_STYLE)
@@ -267,9 +284,11 @@ def identity(document):
     return ident, version
 
 
-def _shape(shape):
+def _shape(shape, role=None):
     """One runtime shape in source units, mesh space; None when it cannot be built at runtime."""
-    if not isinstance(shape, dict) or shape.get('kind') not in RUNTIME_SHAPE_KINDS:
+    if not isinstance(shape, dict):
+        return None
+    if shape.get('kind') not in RUNTIME_SHAPE_KINDS and not (shape.get('kind') == 'cylinder' and role in CYLINDER_ROLES):
         return None
     rotation = shape.get('rotation', [0, 0, 0])
     if not vector(shape.get('centre')) or not vector(rotation, limit=360):
@@ -284,6 +303,12 @@ def _shape(shape):
         if not finite(shape.get('radius')) or shape['radius'] <= 0:
             return None
         row['radius'] = shape['radius']
+    elif shape['kind'] == 'cylinder':
+        # half_height runs from the centre to each flat end (docs/ASSET_PACKS.md), so it may be below the radius.
+        radius, half = shape.get('radius'), shape.get('half_height')
+        if not finite(radius) or not finite(half) or radius <= 0 or half <= 0:
+            return None
+        row['radius'], row['half_height'] = radius, half
     else:
         radius, half = shape.get('radius'), shape.get('half_height')
         if not finite(radius) or not finite(half) or radius <= 0 or half < radius:
@@ -296,7 +321,7 @@ def role_gameplay(role, entry):
     """(runtime row, None) for a role whose gameplay data host and client can build, else (None, reason)."""
     if role not in ROLES:
         return None, 'unknown role'
-    if role in TURRET_ROLES:
+    if role in TURRET_ROLES and role not in BUILT_TURRET_ROLES:
         return None, 'turret gameplay is not built yet'
     if not isinstance(entry, dict) or not isinstance(entry.get('gameplay'), dict):
         return None, 'no gameplay data'
@@ -313,7 +338,7 @@ def role_gameplay(role, entry):
         shapes = [shape for shape in shapes if not (isinstance(shape, dict) and shape.get('kind') == 'cylinder')]
         if not shapes:
             return None, 'no collision shapes'
-    rows = [_shape(shape) for shape in shapes]
+    rows = [_shape(shape, role) for shape in shapes]
     if any(row is None for row in rows):
         return None, 'a collision shape cannot be built at runtime'
     return {'source_scale': scale, 'pivot': list(pivot['translation']), 'shapes': rows}, None
