@@ -88,14 +88,19 @@ local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,r
 local asset_pack_runtime=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
+ local TURRET='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
+ -- Layout roles this client builds pack collision on (the host's base kit places both on retail actors).
+ local CLIENT_LAYOUT_ROLES={generator=true,turret=true}
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced=nil,false,{},{},nil,false
  local vehicles,owner,vehicleState
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
+ local turrets,turretClock,turretHooked
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
+  if turrets then turrets.stop() end
  end
  local function directory()return assert(env.shapes_path:match('^(.*/)'),'vehicle_runtime_directory') end
  local function fail(reason)
@@ -108,6 +113,28 @@ local asset_pack_runtime=function(env)
    shapes=assert(loadfile(env.shapes_path))()
   end
   return shapes
+ end
+ -- FIX(turret-model-aim) #648: TA's turret aim and recoil on the checked pack model (runtime-fixes/turret_anim.lua).
+ -- Depends on: GameplayCue.Shoot.Fire reaching every client through the turret ability system component's
+ -- NetMulticast_InvokeGameplayCueExecuted_WithParams (probe 2, Dec 20); the component's owner being the turret.
+ local FIRE_CUE='GameplayCue.Shoot.Fire'
+ local FIRE_RPC='/Script/GameplayAbilities.AbilitySystemComponent:NetMulticast_InvokeGameplayCueExecuted_WithParams'
+ local function turret_aim()
+  if not turrets then
+   local start=assert(loadfile(directory()..'turret_anim.lua'))()
+   turrets=start({valid=valid,report=report,rotator_quat=module().rotator_quat,quat_mul=module().quat_mul,
+                  rotate=module().rotate})
+  end
+  if not turretHooked then
+   turretHooked=true
+   local ok,why=pcall(RegisterHook,FIRE_RPC,function(context,tag)
+    pcall(function()
+     if turrets and tag:get().TagName:ToString()==FIRE_CUE then turrets.fired(context:get():GetOwner()) end
+    end)
+   end)
+   if not ok then report('ASSET_PACK_TURRET_FIRE_HOOK|ok=0|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
+  end
+  return turrets
  end
  -- Every pack placement of every map with packs must build before the game joins, as the host refuses to
  -- start a pack map whose placements can't (anchor_drift, a bad source_transform).
@@ -132,7 +159,7 @@ local asset_pack_runtime=function(env)
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,
                                                   entry.anchor_position_cm)
       if made then
-       assert(entry.role=='generator','role_unsupported='..tostring(entry.role))
+       assert(CLIENT_LAYOUT_ROLES[entry.role],'role_unsupported='..tostring(entry.role))
       else
        assert(reason=='retail_role','placement_invalid='..tostring(entry.id or index)..'|'..tostring(reason))
       end
@@ -150,13 +177,14 @@ local asset_pack_runtime=function(env)
    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then return row end
   end
  end
- -- The host spawns each generator at its layout anchor on the entry's team; take the nearest unused one.
- local function entry_for(row,generator)
-  local place,team=generator:K2_GetActorLocation(),generator.r_TeamId
+ -- The host spawns each generator and turret at its layout anchor on the entry's team; take the nearest unused
+ -- one of that layout role.
+ local function entry_for(row,actor,layoutRole,team)
+  local place=actor:K2_GetActorLocation()
   local best,nearest
   for index,entry in ipairs(row.asset_pack_layout) do
    local p=entry.anchor_position_cm
-   if entry.role=='generator' and entry.team==team and not used[index] and type(p)=='table' then
+   if entry.role==layoutRole and entry.team==team and not used[index] and type(p)=='table' then
     local d=math.sqrt((p[1]-place.X)^2+(p[2]-place.Y)^2)
     if d<=HORIZONTAL_CM and math.abs(place.Z-p[3])<=VERTICAL_CM and (not nearest or d<nearest) then
      best,nearest=index,d
@@ -282,6 +310,9 @@ local asset_pack_runtime=function(env)
      end
      item.component:SetVisibility(true,false)
      if item.role=='vehicle_pad' then padMeshes[item.id]=item.component end
+     if item.role=='base_turret' and type(item.model.aim)=='table' then
+      turret_aim().bind(item.id,item.component,item.owner,item.model.aim)
+     end
      if item.scenery then sceneryMeshes[item.id]=item.component end
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
@@ -320,6 +351,11 @@ local asset_pack_runtime=function(env)
     world,built,used,actorsPlaced,vehiclePads,padMeshes,sceneryMeshes,posing=key,{},{},false,{},{},{},{}
    end
    check_pose()
+   if turrets then
+    local now=os.clock()
+    turrets.tick(turretClock and math.min(now-turretClock,0.25) or 0)
+    turretClock=now
+   end
    -- This client's own plain actors for the station and pad (never replicated), once per world.
    if not actorsPlaced and row.asset_pack_actors~=nil then
     actorsPlaced=true
@@ -380,7 +416,7 @@ local asset_pack_runtime=function(env)
     if valid(generator) and generator:GetClass():GetFullName()==GENERATOR then
      local address=tostring(generator:GetAddress())
      if not built[address] then
-      local slot=entry_for(row,generator)
+      local slot=entry_for(row,generator,'generator',generator.r_TeamId)
       assert(slot,'generator_unmatched='..address)
       local entry=row.asset_pack_layout[slot]
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'generator',entry.source_transform,
@@ -391,6 +427,31 @@ local asset_pack_runtime=function(env)
       used[slot],built[address]=true,true
       report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
       show_model(row,generator,entry.id,'generator',entry.source_transform,true)
+     end
+    end
+   end
+   -- FIX(asset-pack-turret-collision) T3BackEndServer#872: each replicated retail base turret gets its pack
+   -- collision and TA model, as the generator does, once the pack carries turret gameplay.
+   -- Depends on: asset_pack_contract.role_gameplay building base_turret rows; the host's base kit spawning each
+   -- BP_Topaz_BaseTurret at its layout entry's anchor on that entry's team; LAYOUT_ROLES turret=base_turret.
+   if row.asset_pack_gameplay.roles.base_turret then
+    for _,turret in ipairs(FindAllOf('BP_Topaz_BaseTurret_C') or {}) do
+     if valid(turret) and valid(turret:GetWorld()) and turret:GetWorld():GetAddress()==current:GetAddress()
+        and turret:GetClass():GetFullName()==TURRET then
+      local address=tostring(turret:GetAddress())
+      if not built[address] then
+       local slot=entry_for(row,turret,'turret',turret:GetTeamId())
+       assert(slot,'turret_unmatched='..address)
+       local entry=row.asset_pack_layout[slot]
+       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'turret',entry.source_transform,
+                                                   entry.anchor_position_cm)
+       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
+       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},turret,made)
+       assert(components,'collision_failed='..tostring(entry.id)..'|'..tostring(problem))
+       used[slot],built[address]=true,true
+       report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
+       show_model(row,turret,entry.id,'base_turret',entry.source_transform,true)
+      end
      end
     end
    end

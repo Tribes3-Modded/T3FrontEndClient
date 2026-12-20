@@ -34,7 +34,10 @@ TIMEOUT = 15
 # FIX(asset-pack-client-roles) #627
 # Depends on: lua/asset_pack_shapes.lua pack_actors/place_actor building the plain station and pad actors (#626),
 # and asset_pack_contract.NO_RETAIL_ROLES naming exactly those roles. A role outside this set refuses the join.
-CLIENT_ROLES = frozenset({'generator'}) | apc.NO_RETAIL_ROLES
+# FIX(asset-pack-turret-collision) T3BackEndServer#872: the base turret joins the generator once the contract
+# builds its gameplay rows; lua/client.lua builds its collision on each replicated BP_Topaz_BaseTurret.
+# Depends on: asset_pack_contract.role_gameplay returning base_turret rows (until then it stays in "retail").
+CLIENT_ROLES = frozenset({'generator', 'base_turret'}) | apc.NO_RETAIL_ROLES
 MAX_OBJECTIVES = 8 * 1024 * 1024
 MODEL_RECORD = 1024 * 1024
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')
@@ -480,7 +483,13 @@ def _model(document, role, asset_root):
         return None
     if kind not in MODEL_KINDS:
         return None
-    return {'mesh': mesh, 'kind': kind}
+    drawn = {'mesh': mesh, 'kind': kind}
+    # FIX(turret-model-aim) #648: a turret model carries TA's aim and recoil controls for runtime-fixes/turret_anim.lua.
+    # Depends on: the backend validator accepting model.aim (asset-pack-aim-contract); a skeletal turret model.
+    aim = model.get('aim')
+    if role in apc.TURRET_ROLES and kind == 'skeletal' and isinstance(aim, dict):
+        drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
+    return drawn
 
 
 def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=None):
