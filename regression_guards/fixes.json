@@ -1462,6 +1462,26 @@
         "test_match_runtime_files.TurretAnimOptionalTest.test_the_real_turret_animation_still_loads"
       ],
       "in_game": "pending: a client without the file stays in the match on a TA base map."
+    },
+    {
+      "id": "vehicle-anim-mode-arguments",
+      "issues": [
+        664,
+        638
+      ],
+      "summary": "vehicle_anim.lua passes SetAnimationMode both parameters (mode, bForceInitAnimScriptInstance). UE4SS needs every UFunction parameter, so the one-argument call was refused and every TA station and pad on .010 went static at the deployed reference pose.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "UE4SS refusing a UFunction call that omits a parameter (no defaults).",
+        "UE 5.3 USkeletalMeshComponent::SetAnimationMode(EAnimationMode, bool)."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_rest_plays_after_the_pose_matches_the_pack",
+        "test_vehicle_anim.VehicleAnimationTests.test_pad_order_deploys_and_spins_and_boarding_folds_and_spins_down"
+      ],
+      "in_game": "pending: on a test host, stations rest closed, deploy on entry and pads deploy and spin on an order (no ASSET_PACK_ANIM_STATIC)."
     }
   ]
 }

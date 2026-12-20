@@ -33,7 +33,10 @@ return function(env)
  local function play(item,name,now)
   local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
   local c=item.source
-  c:SetAnimationMode(SINGLE_NODE)
+  -- FIX(vehicle-anim-mode-arguments) #664: UE 5.3's SetAnimationMode(mode, bForceInitAnimScriptInstance) through
+  -- UE4SS needs every parameter (no defaults); with one, every station and pad went static on .010.
+  -- Depends on: UE4SS refusing a UFunction call that omits a parameter; EAnimationMode 1 = AnimationSingleNode.
+  c:SetAnimationMode(SINGLE_NODE,true)
   c:SetAnimation(anim.asset)
   c:SetPlayRate(anim.rate)
   c:SetPosition(0,false)

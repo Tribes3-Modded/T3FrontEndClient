@@ -53,11 +53,13 @@ function mesh(owner)
  function c:GetCollisionEnabled() return 0 end
  function c:IsVisible() return self.visible end
  function c:SetVisibility(v,propagate) assert(propagate==false);self.visible=v end
- function c:SetAnimationMode(m) assert(m==1);self.mode=m end
+ -- As UE4SS calls UFunctions: every parameter must be given (#664), defaults are not filled in.
+ function c:SetAnimationMode(...) assert(select('#',...)==2,'SetAnimationMode needs 2 arguments')
+  local m,force=...;assert(m==1 and force==true);self.mode=m end
  function c:SetAnimation(a) self.anim=a end
- function c:SetPlayRate(r) assert(r==1) end
- function c:SetPosition(t,fire) assert(t==0 and fire==false);self.time=0 end
- function c:Play(loop) assert(loop==false and self.anim);self.plays[#self.plays+1]=self.anim.name:match('A_[%w_]+$') end
+ function c:SetPlayRate(...) assert(select('#',...)==1);local r=...;assert(r==1) end
+ function c:SetPosition(...) assert(select('#',...)==2);local t,fire=...;assert(t==0 and fire==false);self.time=0 end
+ function c:Play(...) assert(select('#',...)==1);local loop=...;assert(loop==false and self.anim);self.plays[#self.plays+1]=self.anim.name:match('A_[%w_]+$') end
  function c:Stop() self.stopped=true end
  function c:GetSkeletalMeshAsset() return self.asset end
  function c:SetSkinnedAssetAndUpdate(m,reset) assert(m==self.asset and reset);self.rebound=true end
