@@ -1041,6 +1041,10 @@ class MenuGameFolder(unittest.TestCase):
             self.sessions.append(kept)
             started.append((game / REL / 'TribesRivals.exe', artifact))
             (game / 'left-by-the-session.txt').write_text('home map')
+            if len(started) <= getattr(self, 'relaunches', 0):
+                # The menu closed its game to free a file from the last match (#663).
+                (artifact / phoenix_retail_start.RELAUNCH).write_text('{}')
+                return {'status': 'cancelled_by_owner_request', 'exit_code': 1}, False
             return {'status': 'terminal', 'exit_code': 0}, False
 
         @contextmanager
@@ -1092,6 +1096,24 @@ class MenuGameFolder(unittest.TestCase):
         self.assertEqual([path.name for path in self.workspace.iterdir() if path.name.startswith('client-')],
                          ['client-0123456789ab'])
         self.assertEqual(sum(line.startswith('START_TIME|game-files-staged|') for line in self.lines), 2)
+
+    def test_a_game_closed_to_free_a_stale_match_file_starts_again_without_restarting_the_starter(self):
+        # #663: a stale community file was still open, so the menu closed its game; the start goes on by itself.
+        self.relaunches = 1
+        self.start_menu()
+        self.assertEqual(len(self.sessions), 2)
+        self.assertIsNotNone(self.sessions[0])
+        self.assertEqual(self.sessions[0].game, self.sessions[1].game)  # the same kept game and executable
+        self.assertEqual(sum(line.startswith('Session: ') for line in self.lines), 2)  # staged again, game closed
+        self.assertEqual(sum(line.startswith('MENU_RELAUNCH|') for line in self.lines), 1)
+
+    def test_a_game_that_exits_without_a_relaunch_request_still_ends_the_start(self):
+        import phoenix_retail_start
+        self.relaunches = 0
+        self.start_menu()
+        self.assertEqual(len(self.sessions), 1)
+        self.assertFalse(any(line.startswith('MENU_RELAUNCH|') for line in self.lines))
+        self.assertFalse(phoenix_retail_start.relaunched(self.top))
 
     def test_the_player_is_told_once_per_start_why_a_real_copy_of_the_game_is_kept(self):
         from client_preparation import StableGame

@@ -136,6 +136,7 @@ def window_commands(environ=None, *, size=screen_size, emit=print):
     return f',r.SetRes {width}x{height}wf'
 
 
+RELAUNCH = 'relaunch.json'  # in the run folder: the menu closed its game to free a stale community file (#663)
 CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
 
 
@@ -409,12 +410,23 @@ class RetailSession:
         self.game, self.profile, self.exchange, self.expected = game, profile, exchange, expected
         self.lock = Lock()
         self.stopped = Event()
+        self.relaunch = Event()  # set when a stale community file is locked; the menu restarts its game (#663)
+        self.joining = self.travelling = False
 
     def directory(self, _run):
         return self.profile
 
+    def between_matches(self):
+        """True while this menu's own join prepares a match and no match is running in its game (#663).
+
+        join holds the lock, and travel only returns once the game is home again (RETURNED), the last match's
+        map unloaded. A menu game in a folder of its own is never relaunched, so it keeps refusing."""
+        return (self.joining and not self.travelling and self.stable is not None
+                and not self.stopped.is_set() and not self.relaunch.is_set())
+
     def join(self, argv, artifacts):
         from client import main
+        from client_preparation import OpenAssetLocked
         from community_transport import CommunityError
 
         if not self.lock.acquire(blocking=False):
@@ -422,17 +434,26 @@ class RetailSession:
         try:
             self.artifacts = artifacts
             (artifacts / 'owner').mkdir(exist_ok=True)
+            self.joining = True
             return main(argv, retail_join=self)
+        except OpenAssetLocked as exc:
+            # FIX(menu-stale-community-files) #663
+            # Depends on: _start_game's monitor closing the game on relaunch, and start() staging and starting again.
+            self.relaunch.set()
+            raise CommunityError('TRIBES 3 is restarting to load the new match files. '
+                                 'Join again when the home screen is back.') from exc
         finally:
+            self.joining = False
             self.lock.release()
 
     def mount_match(self, prepared_game, files):
+        from client_preparation import STALE_REFUSED, STALE_REPLACEABLE, _replace_open
         from client_support import digest, relative
 
         created = []
         try:
             for name in files:
-                if not name.startswith(('Topaz/Content/Community/', 'Topaz/Content/Maps/Community/')):
+                if not name.startswith(STALE_REPLACEABLE):
                     continue
                 path = relative(name)
                 source, target = prepared_game / path, self.game / path
@@ -440,7 +461,10 @@ class RetailSession:
                     raise ValueError('The staged match escaped the retail game folder.')
                 if target.exists():
                     if not source.samefile(target) and digest(source) != digest(target):
-                        raise ValueError('This match uses a different revision of an open map asset. Restart Starter before joining.')
+                        if not self.between_matches():
+                            raise ValueError(STALE_REFUSED)
+                        # The last match is over: swap in this match's file (a link, as below).
+                        _replace_open(target, lambda temporary, source=source: os.link(source, temporary))
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.link(source, target)
@@ -458,6 +482,7 @@ class RetailSession:
         nonce = self.artifacts.name
         if not re.fullmatch(r'[0-9a-f]{32}', nonce):
             raise ValueError('Invalid retail match identity.')
+        self.travelling = True  # from the request on, a match may be loading in the game
         request = self.exchange / 'match-request.txt'
         cancel = self.exchange / 'match-cancel.txt'
         script = self.exchange / f'match-{nonce}.lua'
@@ -486,6 +511,7 @@ class RetailSession:
                     raise RuntimeError('The retail game could not return home and was closed.')
             return 'stopped'
         finally:
+            self.travelling = False
             for path in (request, cancel, script, state):
                 path.unlink(missing_ok=True)
 
@@ -515,6 +541,10 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
 
     def monitor():
         while not stopped.wait(.2):
+            if session.relaunch.is_set():
+                save(artifact / RELAUNCH, {'reason': 'A file from the last match was still open.'})
+                save(cancel, {'cancel': True, 'reason': 'Restarting to load the new match files.'})
+                return
             if session.stopped.is_set():
                 save(cancel, {'cancel': True, 'reason': 'Retail match travel did not return home.'})
                 return
@@ -544,6 +574,11 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
         stopped.set()
         watcher.join()
     return result, quit_requested.is_set()
+
+
+def relaunched(artifact):
+    """True when this run's game was closed by the menu to free a stale community file (#663)."""
+    return (artifact / RELAUNCH).is_file()
 
 
 def start(root, host, progress=None):
@@ -627,7 +662,6 @@ def start(root, host, progress=None):
             note = copy_note(staging, game, sum(item['bytes'] for item in manifest['files']))
             if note:
                 notice(note)
-            exchange = _stage_home(root, game, artifact, map_package, assets, scene=scene)
             try:
                 imported = apply_queued_retail_import(workspaces=(workspace,))
             except (OSError, ProfileError) as exc:
@@ -636,32 +670,46 @@ def start(root, host, progress=None):
             else:
                 if imported is not None:
                     notice('Retail import complete. Updated: ' + (', '.join(imported) or 'no changes'))
-            with ProfileSession(mode='/Script/Engine.GameModeBase', workspaces=(workspace,), source_game=source,
-                                package_root=root, bootstrap_map=map_package) as player:
-                profile = player.directory(run)
-                restore_slate = retail_slate_override(profile)
-                player.starting_native()
-                native_started = True
-                if progress is not None:
-                    progress['game_started'] = True  # from here a failure is the game's, not the start's
-                start_mark('game-starting')
-                tell('Starting TRIBES 3…')
-                try:
-                    result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,
-                                                         kept, fullscreen_default=player.fullscreen_default)
-                except Exception:
+            while True:
+                exchange = _stage_home(root, game, artifact, map_package, assets, scene=scene)
+                with ProfileSession(mode='/Script/Engine.GameModeBase', workspaces=(workspace,), source_game=source,
+                                    package_root=root, bootstrap_map=map_package) as player:
+                    profile = player.directory(run)
+                    restore_slate = retail_slate_override(profile)
+                    player.starting_native()
+                    native_started = True
+                    if progress is not None:
+                        progress['game_started'] = True  # from here a failure is the game's, not the start's
+                    start_mark('game-starting')
+                    tell('Starting TRIBES 3…')
                     try:
-                        receipt = json.loads((artifact / 'native/execution.json').read_bytes())
-                    except (OSError, ValueError):
-                        receipt = {}
-                    if empty_client_job(receipt):
-                        player.confirm_cleanup(receipt)
-                        cleanup_confirmed = True
-                        restore_slate()
-                    raise
-                player.confirm_cleanup(result)
-                cleanup_confirmed = True
-                restore_slate()
+                        result, quit_requested = _start_game(root, game, map_package, profile, artifact, exchange, host,
+                                                             kept, fullscreen_default=player.fullscreen_default)
+                    except Exception:
+                        try:
+                            receipt = json.loads((artifact / 'native/execution.json').read_bytes())
+                        except (OSError, ValueError):
+                            receipt = {}
+                        if empty_client_job(receipt):
+                            player.confirm_cleanup(receipt)
+                            cleanup_confirmed = True
+                            restore_slate()
+                        raise
+                    player.confirm_cleanup(result)
+                    cleanup_confirmed = True
+                    restore_slate()
+                if not (relaunched(artifact) and kept is not None and not quit_requested
+                        and result['status'] == 'cancelled_by_owner_request'):
+                    break
+                # FIX(menu-stale-community-files) #663: the game closed to free a file from the last match. Stage
+                # the kept game again (nothing runs from it now) and start it again; the player joins from home.
+                # Depends on: _start_game's monitor writing RELAUNCH before the cancel file that ends the game.
+                notice('MENU_RELAUNCH|A file from the last match was still open; TRIBES 3 is starting again.')
+                tell('Restarting TRIBES 3…')
+                artifact = runs / uuid4().hex
+                artifact.mkdir(parents=True)
+                native_started = cleanup_confirmed = False
+                staged(kept)
             if result['status'] == 'cancelled_by_owner_request' and quit_requested:
                 return True
             if result['status'] != 'terminal' or result['exit_code'] != 0:

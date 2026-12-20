@@ -1107,9 +1107,17 @@ def apply_match_weapon_choices(template, args, game, resources):
     return apply_weapon_loadout(template, loadout) if loadout else template
 
 
+def between_matches(retail_join):
+    """True only for the menu's own join while its game is home with no match running (#663).
+
+    A join from another process (--menu-open) cannot see the menu's match, so it keeps refusing stale files."""
+    check = getattr(retail_join, 'between_matches', None)
+    return bool(check is not None and check())
+
+
 def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None,
                     menu_open=False):
-    from client_preparation import CONTRACT, stage, consume
+    from client_preparation import CONTRACT, OpenAssetLocked, stage, consume
 
     if args.prepared:
         if args.rehash or args.check:
@@ -1152,7 +1160,10 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             def staged(slot, additive):
                 asset_pack_models=installed_asset_pack_models(workspace)
                 announcement = asset_pack_announcement(args.asset_packs)
-                if ('TA-BASE' in asset_pack_models[1] or
+                # FIX(menu-vehicle-toggle-same-bytes) #663: an installed TA-VEH is staged with or without vehicles, so
+                # it always goes through the render plan.
+                # Depends on: vehicle_assets.compatible_models giving the tank its render copy whatever the setting.
+                if ({'TA-BASE', 'TA-VEH'} & set(asset_pack_models[1]) or
                         (announcement and any(row['id'] == 'TA-VEH' for row in announcement['packs']))):
                     from vehicle_assets import compatible_models
                     asset_pack_models = compatible_models(announcement, workspace, asset_pack_models)
@@ -1160,12 +1171,17 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                              custom_maps=custom_maps, objectives_downloaded=objectives_downloaded, stable=slot, minimap=minimap,
                              session_map_cache=session_map_cache, emit=lambda line:print(line,flush=True),
                              sound_packs=installed_sound_packs(workspace, package), additive=additive,
-                             asset_pack_models=asset_pack_models)
+                             asset_pack_models=asset_pack_models,
+                             # FIX(menu-stale-community-files) #663
+                             # Depends on: RetailSession.between_matches, true only with no match running.
+                             replace_stale=additive and between_matches(retail_join))
             if menu_open and stable is not None:
                 # Anything unexpected while adding maps to the menu's running game must not cost the player the
                 # match: prepare a folder of its own, which the menu links the maps from, as before #394.
                 try:
                     descriptor=staged(stable, True)
+                except OpenAssetLocked:
+                    raise  # a folder of its own links the same files: only a game restart frees them (#663)
                 except Exception as exc:
                     menu_fallback(exc)
                     descriptor=staged(None, False)

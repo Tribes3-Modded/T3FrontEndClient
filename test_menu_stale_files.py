@@ -1,0 +1,95 @@
+"""The menu's game takes a changed match's community files once its last match is over (#663)."""
+import os
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import time
+import unittest
+from unittest.mock import patch
+
+import phoenix_retail_start as retail
+from client_preparation import OpenAssetLocked, _replace_open
+from community_transport import CommunityError
+
+TANK = 'Topaz/Content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp'
+
+
+class MenuStaleFiles(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.top = Path(temp.name).resolve()
+        self.game, self.prepared = self.top / 'kept/game', self.top / 'client-0123456789ab/game'
+        for game, data in ((self.game, b'tank as published'), (self.prepared, b'tank render copy')):
+            (game / TANK).parent.mkdir(parents=True)
+            (game / TANK).write_bytes(data)
+        self.session = retail.RetailSession(self.game, self.top / 'profile', self.top / 'exchange', 'args')
+        self.session.stable = 'the kept game'
+        (self.top / 'artifacts').mkdir()
+
+    def join(self, during):
+        client = SimpleNamespace(main=lambda argv, retail_join: during(retail_join))
+        with patch.dict(sys.modules, client=client):
+            return self.session.join([], self.top / 'artifacts')
+
+    def test_only_the_menus_own_join_with_no_match_running_counts_as_between_matches(self):
+        self.assertFalse(self.session.between_matches())  # not joining
+        self.assertTrue(self.join(lambda session: session.between_matches()))
+        self.session.travelling = True  # a match is loading or running
+        self.assertFalse(self.join(lambda session: session.between_matches()))
+        self.session.travelling = False
+        self.session.stable = None  # a menu game in a folder of its own is never relaunched
+        self.assertFalse(self.join(lambda session: session.between_matches()))
+        self.session.stable = 'the kept game'
+        self.session.stopped.set()
+        self.assertFalse(self.join(lambda session: session.between_matches()))
+        self.assertFalse(self.session.between_matches())
+
+    def test_a_vehicles_off_then_vehicles_on_match_replaces_the_tank_after_the_first_match(self):
+        self.join(lambda session: session.mount_match(self.prepared, [TANK]))
+        self.assertTrue(os.path.samefile(self.game / TANK, self.prepared / TANK))
+        self.assertEqual((self.game / TANK).read_bytes(), b'tank render copy')
+        self.assertFalse(list((self.game / TANK).parent.glob('.staging-*')))
+
+    def test_a_running_match_still_refuses_a_changed_file(self):
+        self.session.travelling = True
+        with self.assertRaisesRegex(ValueError, 'different revision of an open map asset'):
+            self.join(lambda session: session.mount_match(self.prepared, [TANK]))
+        with self.assertRaisesRegex(ValueError, 'different revision of an open map asset'):
+            self.session.mount_match(self.prepared, [TANK])  # outside a join
+        self.assertEqual((self.game / TANK).read_bytes(), b'tank as published')
+
+    def test_a_file_the_game_holds_open_restarts_the_game_and_the_player_joins_again(self):
+        def locked(_session):
+            _replace_open(self.game / TANK, lambda path: (_ for _ in ()).throw(PermissionError(13, 'in use')))
+
+        with self.assertRaisesRegex(CommunityError, 'restarting'):
+            self.join(locked)
+        self.assertTrue(self.session.relaunch.is_set())
+        self.assertFalse(self.session.between_matches())
+        self.assertEqual((self.game / TANK).read_bytes(), b'tank as published')
+        self.assertTrue(issubclass(OpenAssetLocked, OSError))
+
+    def test_the_monitor_closes_the_game_and_marks_the_run_for_a_relaunch(self):
+        artifact = self.top / 'run'
+        artifact.mkdir()
+
+        def host(run, command, root, env, artifact_path, *, menu_workdir, retail_session):
+            retail_session.relaunch.set()
+            deadline = time.monotonic() + 5
+            while not (artifact_path / retail.CANCEL).exists() and time.monotonic() < deadline:
+                time.sleep(.05)
+            return {'status': 'cancelled_by_owner_request', 'exit_code': 1}
+
+        with patch.object(retail, 'window_commands', return_value=''):
+            result, quit_requested = retail._start_game(self.top, self.game, '/Game/Menu', self.top / 'profile',
+                                                        artifact, self.top / 'exchange', host)
+        self.assertEqual(result['status'], 'cancelled_by_owner_request')
+        self.assertFalse(quit_requested)
+        self.assertTrue(retail.relaunched(artifact))
+        self.assertTrue((artifact / retail.CANCEL).is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()

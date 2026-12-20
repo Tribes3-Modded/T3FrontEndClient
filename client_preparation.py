@@ -538,6 +538,23 @@ def _game_files(game):
     return result
 
 
+STALE_REFUSED='This match uses a different revision of an open map asset. Restart Starter before joining.'
+STALE_REPLACEABLE=('Topaz/Content/Community/','Topaz/Content/Maps/Community/')
+
+
+class OpenAssetLocked(OSError):
+    """A stale community file is still open in the menu's game; only a game restart frees it (#663)."""
+
+
+def _replace_open(target, populate):
+    # The menu's game is home and the last match's map is unloaded, so its community files can be swapped.
+    # Windows refuses to replace a file the game still holds open: then only a game restart frees it.
+    try:
+        _replace_file(target, populate)
+    except PermissionError as exc:
+        raise OpenAssetLocked('The game still has a file from the last match open: '+target.name) from exc
+
+
 def _replace_file(target, populate):
     temporary = target.with_name('.staging-'+uuid.uuid4().hex)
     try:
@@ -605,14 +622,17 @@ def _stage_executable(source, target, original_sha, patches, stable):
 def stage(root,source,workspace,package,original,original_identities,verification,*,catalog,
           emit=print,cache_factory=BulkStageCache,patches=PATCHES,map_overlay=None,custom_maps=None,
           objectives_downloaded=False,stable=None,minimap=None,session_map_cache=False,sound_packs=(),
-          objective_copies=False,additive=False,asset_pack_models=((),{})):
+          objective_copies=False,additive=False,asset_pack_models=((),{}),replace_stale=False):
  """Stage the verified inventory while the caller owns any stable slot.
 
  additive=True is for a match prepared while the in-game menu runs its game from the slot
  (open_menu_game): only the match's map files are added. Nothing is removed, the executable and the
  game's own files are not touched, and a file that is already there must have the same bytes.
+ replace_stale=True (additive only) is for a menu whose last match has returned home: a community file with
+ other bytes is replaced instead of refused, and one the game still holds open raises OpenAssetLocked.
  objective_copies=True keeps downloaded map objectives beside the session, as the menu's home map does."""
  if additive and not stable:raise ValueError('Maps can only be added to the kept game.')
+ if replace_stale and not additive:raise ValueError('Only maps added to the menu\'s game replace stale files.')
  root=Path(root).resolve(strict=True);source=Path(source).resolve(strict=True);workspace=Path(workspace).resolve(strict=True)
  if workspace==source or source in workspace.parents:raise ValueError('Client workspace must be outside the original game.')
  package_path=root/'package-manifest.json'
@@ -776,11 +796,15 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   src,dst,expected,size,source_identity=job
   name=dst.relative_to(game).as_posix()
   if stable and dst.is_file() and prior.get(name)==[expected,list(identity(dst))]:return True
-  if additive and os.path.lexists(dst):
-   if _member(game,name).is_file() and digest(dst)==expected:return True
-   raise ValueError('This match uses a different revision of an open map asset. Restart Starter before joining.')
   def populate(path):
    cache.stage(src,path,expected_sha256=expected,expected_bytes=size,expected_source_identity=source_identity)
+  if additive and os.path.lexists(dst):
+   if _member(game,name).is_file() and digest(dst)==expected:return True
+   if not replace_stale or not name.startswith(STALE_REPLACEABLE):raise ValueError(STALE_REFUSED)
+   # FIX(menu-stale-community-files) #663
+   # Depends on: RetailSession.join passing replace_stale only after the last match returned home (no match running).
+   _replace_open(dst,populate)
+   return False
   if stable:
    dst.parent.mkdir(parents=True,exist_ok=True)
    _replace_file(dst,populate)

@@ -893,6 +893,62 @@ class OneKeptGame(unittest.TestCase):
             self.stage(shared, additive=True, map_overlay=self.match_maps())
         self.assertEqual((kept.game / self.ARENA).read_bytes(), b'another revision, open in the game')
 
+    def asset_pack_rows(self, data):
+        """One installed TA-VEH model file, as client_entry hands it to stage (#663)."""
+        cached = self.workspace / 'asset-packs/content' / hashlib.sha256(data).hexdigest()
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(data)
+        row = {'path': 'content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp', 'bytes': len(data),
+               'sha256': hashlib.sha256(data).hexdigest()}
+        return [(row, str(cached))], {'TA-VEH': '2026.12.19.001'}
+
+    TANK = 'Topaz/Content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp'
+
+    def test_a_vehicles_off_then_vehicles_on_match_on_one_map_joins_in_one_session(self):
+        # #663 (Blueshift, Dec 20): the vehicles-off match left the tank's other bytes in the menu's game.
+        from client_preparation import open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        for data in (b'tank as published', b'tank render copy'):
+            descriptor = self.stage(shared, additive=True, map_overlay=self.match_maps(),
+                                    asset_pack_models=self.asset_pack_rows(data), replace_stale=True)
+            record = consume(self.package, self.source, self.workspace, descriptor['path'], descriptor['sha256'],
+                             stable=shared, additive=True)
+            self.assertEqual((shared.game / self.TANK).read_bytes(), data)
+            self.assertEqual(record['asset_pack_models'], {'TA-VEH': '2026.12.19.001'})
+        self.assertFalse(list((shared.game / self.TANK).parent.glob('.staging-*')))
+
+    def test_a_stale_file_is_still_refused_unless_the_menu_says_its_last_match_is_over(self):
+        from client_preparation import open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank as published'))
+        with self.assertRaisesRegex(ValueError, 'different revision of an open map asset'):
+            self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank render copy'))
+        self.assertEqual((shared.game / self.TANK).read_bytes(), b'tank as published')
+        with self.assertRaisesRegex(ValueError, 'menu'):
+            self.stage(shared, replace_stale=True)  # never for a whole-game stage
+
+    def test_a_stale_file_the_game_still_holds_open_asks_for_a_game_restart(self):
+        import client_preparation as preparation
+        from client_preparation import OpenAssetLocked, open_menu_game
+        self.menu_session()
+        shared = open_menu_game(self.package, self.source, self.workspace)
+        self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank as published'))
+        real_replace = os.replace
+
+        def replace(source, target):
+            if Path(target).name == 'SK_VEH_Beowulf.uexp':
+                raise PermissionError(13, 'in use by TribesRivals.exe')  # Windows: open without delete sharing
+            return real_replace(source, target)
+
+        with (patch.object(preparation.os, 'replace', side_effect=replace),
+              self.assertRaisesRegex(OpenAssetLocked, 'still has a file from the last match open')):
+            self.stage(shared, additive=True, asset_pack_models=self.asset_pack_rows(b'tank render copy'),
+                       replace_stale=True)
+        self.assertEqual((shared.game / self.TANK).read_bytes(), b'tank as published')
+        self.assertFalse(list((shared.game / self.TANK).parent.glob('.staging-*')))
+
     def test_a_match_on_a_map_the_game_ships_adds_nothing_and_still_joins(self):
         from client_preparation import open_menu_game
         self.menu_session()
