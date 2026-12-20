@@ -53,6 +53,7 @@ from phoenix_unreal_start import MENU_EXECUTABLE, MENU_PAK  # noqa: E402
 from phoenix_retail_package import read_archive as read_retail_menu  # noqa: E402
 from release_installs import INSTALL_CHANNEL, INSTALL_RECORD, MAX_FILE, safe_path  # noqa: E402
 from starter_update import DIRECT_CHANNEL, UPDATE_CHANNELS, VEHICLE_FILES  # noqa: E402
+from tools.match_runtime_files import RELEASE_ONLY, missing as missing_runtime  # noqa: E402
 from store_address import fallback_open  # noqa: E402
 from tools.build_starter_update import source_payload  # noqa: E402
 
@@ -98,6 +99,7 @@ RELEASE_FILES = {
     'asset_pack_contract.py': 'asset_pack_contract.py', 'asset_packs.py': 'asset_packs.py',
     'runtime-fixes/asset_pack_shapes.lua': 'runtime-fixes/asset_pack_shapes.lua',
     **{name: name for name in VEHICLE_FILES},  # present even when the pinned base predates stations
+    **{name: name for name in RELEASE_ONLY},  # TA turret aim and recoil (#648); guarded by #660
     'release_contract.py': 'release_contract.py', 'player_identity.py': 'player_identity.py',
     'player_key_backup.py': 'player_key_backup.py',
     'starter_tls.py': 'starter_tls.py',
@@ -519,6 +521,11 @@ def build(base, base_sha, channel, version, source_sha, store, output, server_gr
     files, report = compose(top, client, channel, version, source_sha, base_sha, server_group,
                             unreal_menu=unreal_menu, local_host=local_host, retail_menu=retail_menu,
                             dropped_from_base=dropped)
+    # FIX(release-match-runtime-files) #660: every runtime file the match Lua loads is in the release.
+    # Depends on: tools/match_runtime_files.required finding each load in lua/client.lua and the files it loads.
+    absent = missing_runtime(files)
+    if absent:
+        raise ReleaseError('The release lacks match runtime files: ' + ', '.join(absent))
     output.mkdir(parents=True, exist_ok=False)
     tree = output / 'client'
     for name, raw in files.items():

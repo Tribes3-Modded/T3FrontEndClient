@@ -1421,6 +1421,47 @@
         "test_asset_packs.ClientLuaTest.test_one_object_without_a_hit_box_stays_retail_and_the_rest_still_builds"
       ],
       "in_game": "pending: a client on a test host logs ASSET_PACK_COLLISION_FALLBACK instead of stopping when one object fails."
+    },
+    {
+      "id": "release-match-runtime-files",
+      "issues": [
+        660
+      ],
+      "summary": "Every runtime-fixes file the client's match Lua loads (derived from lua/client.lua and the files it loads, not a hand list) ships in the client release, the player release and the desktop client; the release build refuses a package without one. The .009 client lacked turret_anim.lua and sent players home from Blueshift.",
+      "code": [
+        "tools/build_client_release.py",
+        "tools/build_player_release.py",
+        "build_desktop_client.py"
+      ],
+      "depends_on": [
+        "tools/match_runtime_files.required finding each loadfile(directory()..'x.lua') and env.directory..'x.lua' load, and the dynamic vehicle_ loader."
+      ],
+      "guards": [
+        "test_match_runtime_files.PackagedRuntimeTest.test_the_release_builder_carries_every_one",
+        "test_match_runtime_files.PackagedRuntimeTest.test_the_player_release_and_desktop_client_carry_every_one",
+        "test_match_runtime_files.PackagedRuntimeTest.test_the_update_index_carries_the_rest",
+        "test_match_runtime_files.PackagedRuntimeTest.test_a_new_load_in_client_lua_is_found"
+      ],
+      "in_game": "pending: a .010 test client install has runtime-fixes/turret_anim.lua and Blueshift turrets aim."
+    },
+    {
+      "id": "turret-anim-optional",
+      "issues": [
+        660
+      ],
+      "summary": "A turret_anim.lua that won't load leaves the TA turret model still (no aim or recoil) and logs ASSET_PACK_TURRET_ANIM|ok=0 once, instead of a RUNTIME_ERROR that ends the player's match. Older update-channel installs can lack the file, because a new path in the signed update index makes older Starters refuse it.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "turret_anim.lua's object being a table of bind/tick/stop/fired.",
+        "RUNTIME_ERROR lines ending the client match (runtime_health)."
+      ],
+      "guards": [
+        "test_match_runtime_files.TurretAnimOptionalTest.test_a_missing_turret_animation_leaves_the_turret_still",
+        "test_match_runtime_files.TurretAnimOptionalTest.test_the_real_turret_animation_still_loads"
+      ],
+      "in_game": "pending: a client without the file stays in the match on a TA base map."
     }
   ]
 }
