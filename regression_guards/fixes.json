@@ -1354,6 +1354,28 @@
         "test_turret_anim.PadShotsOnlyClientTest.test_the_row_and_both_lua_copies_carry_players_false"
       ],
       "in_game": "Not checked in game; needs the rebuilt TA-BASE 2026.12.20.001."
+    },
+    {
+      "id": "ta-base-station-repin",
+      "issues": [
+        648
+      ],
+      "summary": "The client's station cook is TA-BASE 2026.12.20.001 exactly as published (pack.json ffe096f4, store manifest 1a0cf192, 72 station files): the vehicle inventory skips the pack's other role folders by name, the terminal and pad render repair still applies to the same mesh bytes, and the terminal's bounds fix follows the new version.",
+      "code": [
+        "vehicle_assets.py",
+        "vehicle_bind.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK naming TA-BASE 2026.12.20.001 with the same pack.json sha256."
+      ],
+      "guards": [
+        "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook",
+        "test_vehicle_assets.VehicleVersionTests.test_ta_base_role_folders_outside_the_station_are_skipped_by_name",
+        "test_vehicle_assets.VehicleVersionTests.test_published_cook_and_gameplay_descriptors_use_the_same_release",
+        "test_asset_packs.PlainActorClientTest.test_corrected_terminal_stays_inside_its_render_bounds"
+      ],
+      "in_game": "pending: TA-BASE 2026.12.20.001 is on the test store gated to 2026.12.20.008; first check on a .008 Starter with Blueshift."
     }
   ]
 }

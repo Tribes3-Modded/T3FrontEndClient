@@ -356,7 +356,9 @@ def role_gameplay(role, entry):
 # Only this verified pair defines a playable fleet. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
 TA_VEHICLE_PACK = ('2026.12.19.001', '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f')
-TA_STATION_PACK = ('2026.12.19.002', '1c6d29fbc6cb73e7c8407bb5cfe014536a1888dc5e2e7bbbb9d08c0913f31574')
+# TA-BASE 2026.12.20.001 (Map Tool 2e4b07a, #872): station and pad animation, turret aim, the base turret, TA's own
+# collision flags (gameplay.blocks; the flag stand drawn only). Its pack.json bytes hash to this sha256.
+TA_STATION_PACK = ('2026.12.20.001', 'ffe096f4fe1c98db4535926d9960b595c69daddaf97df7ece7b19a6a3b543f40')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 
