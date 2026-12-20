@@ -571,6 +571,34 @@ class VehicleStationRowsTest(unittest.TestCase):
         self.assertIn('generator', apc.runtime_rows([('TA-BASE', VERSION, SHA, document)], UNITS)['retail'])
 
 
+class CylinderContractTest(unittest.TestCase):
+    """T3FrontEndClient#616 and #620 (T3BackEndServer#859, #866): the client's contract copy carries cylinders."""
+
+    def document(self, *shapes):
+        document = json.loads(DATA)
+        station = json.loads(json.dumps(document['roles']['generator']))
+        station['gameplay']['collision'] = list(shapes)
+        document['roles']['vehicle_station'] = station
+        return document
+
+    CYLINDER = {'kind': 'cylinder', 'centre': [0, 0, 10], 'radius': 60, 'half_height': 5, 'rotation': [0, 0, 0],
+                'source': 'Default__TrVehicleStation.CollisionCylinder'}
+
+    def test_a_cylinder_is_a_contract_shape_that_no_runtime_builds_yet(self):
+        self.assertIn('cylinder', apc.SHAPE_KINDS)
+        self.assertNotIn('cylinder', apc.RUNTIME_SHAPE_KINDS)
+        self.assertEqual(apc.NO_RETAIL_ROLES, frozenset({'vehicle_station', 'vehicle_pad'}))
+
+    def test_a_station_of_only_a_cylinder_builds_nothing(self):
+        rows = apc.runtime_rows([('TA-BASE', VERSION, SHA, self.document(self.CYLINDER))], UNITS)
+        self.assertNotIn('vehicle_station', rows['roles'])
+
+    def test_the_shared_fixture_keeps_tas_bone_names(self):
+        bones = {shape.get('bone') for shape in json.loads(DATA)['roles']['generator']['gameplay']['collision']}
+        self.assertIn('back', bones)
+        self.assertNotIn('Back', bones)
+
+
 class PlainActorClientTest(unittest.TestCase):
     """T3BackEndServer#865: this client builds its own plain actors for TA's station and pad, as the host does."""
     run_lua = ClientLuaTest.run_lua

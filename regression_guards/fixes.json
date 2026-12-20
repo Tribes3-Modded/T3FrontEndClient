@@ -833,6 +833,29 @@
         "test_asset_packs.ClientLuaTest.test_a_pack_map_without_pack_placements_stops_the_game"
       ],
       "in_game": "pending"
+    },
+    {
+      "id": "asset-pack-cylinder-carried",
+      "issues": [
+        616,
+        620
+      ],
+      "summary": "The client's copy of the shared contract carries a cylinder (TA's CylinderComponent) as a shape kind no runtime builds yet: on a role with a retail actor it keeps the role retail; on vehicle_station and vehicle_pad it is left out and their other shapes are built, as on the host. The shared fixture keeps TA's exact bone names (T3BackEndServer#859, #866).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "RUNTIME_SHAPE_KINDS leaving cylinder out; NO_RETAIL_ROLES naming only vehicle_station and vehicle_pad."
+      ],
+      "guards": [
+        "test_asset_packs.CylinderContractTest.test_a_cylinder_is_a_contract_shape_that_no_runtime_builds_yet",
+        "test_asset_packs.CylinderContractTest.test_a_station_of_only_a_cylinder_builds_nothing",
+        "test_asset_packs.CylinderContractTest.test_the_shared_fixture_keeps_tas_bone_names",
+        "test_asset_packs.VehicleStationRowsTest.test_the_station_rows_are_its_boxes_without_the_cylinder",
+        "test_asset_packs.SharedCopyTest.test_runtime_copies_and_pins"
+      ],
+      "in_game": "pending: no cylinder is built in a match yet"
     }
   ]
 }
