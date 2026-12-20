@@ -10,7 +10,7 @@ return function(env)
         'missing_driver_socket')
  local className='Class /Script/Engine.SkeletalMeshActor'
  local zero={X=0,Y=0,Z=0}
- local asset,materials,actor,world,team
+ local asset,materials,actor,world,team,localVisual
  local function anchor(t)
   return env.prefix..spec.role..'_T'..t..(env.id and '_I'..env.id or '')
  end
@@ -94,14 +94,16 @@ return function(env)
   actor.RootComponent:K2_SetRelativeRotation(r,false,{},true)
   assert(ready(actor),'vehicle_tilt_failed')
  end
- local function publish(pawn,t)
-  scope()
-  assert(env.host and craft(pawn) and pawn:HasAuthority() and pawn.bReplicates
-         and not actor and (t==1 or t==2),'invalid_vehicle_publisher')
+ local function spawnVisual(pawn,t)
   local cls=StaticFindObject('/Script/Engine.SkeletalMeshActor')
   assert(valid(cls) and cls:GetFullName()==className,'vehicle_visual_class')
   local a=world:SpawnActor(cls,pawn:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
   assert(valid(a) and same(a:GetWorld(),world) and a:HasAuthority(),'vehicle_visual_spawn')
+  if not env.host then
+   assert(a.bReplicates==false and a.bReplicateMovement==false
+          and a:GetClass():GetFullName()==className,'vehicle_local_spawn')
+   localVisual={pawn=pawn,address=a:GetAddress(),name=a:GetFullName(),root=a.RootComponent}
+  end
   actor,team=a,t
   a:SetActorEnableCollision(false)
   a:SetOwner(pawn)
@@ -113,13 +115,22 @@ return function(env)
   c:K2_SetRelativeLocation(zero,false,{},true)
   c:K2_SetRelativeRotation({Pitch=0,Yaw=-90,Roll=0},false,{},true)
   c:SetRelativeScale3D({X=spec.scale,Y=spec.scale,Z=spec.scale})
+  return a,c
+ end
+ local function publish(pawn,t)
+  scope()
+  assert(env.host and craft(pawn) and pawn:HasAuthority() and pawn.bReplicates
+         and not actor and (t==1 or t==2),'invalid_vehicle_publisher')
+  local a,c=spawnVisual(pawn,t)
   assert(not a:GetActorEnableCollision() and c:GetCollisionEnabled()==0 and linked(a,pawn) and ready(a),
          'vehicle_publish_failed')
+  -- Set relevance before SetReplicates registers the actor with the net driver.
+  a.bAlwaysRelevant=true
   a:SetReplicateMovement(true)
   a:SetReplicates(true)
   a:ForceNetUpdate()
-  assert(a.bReplicates and a.bReplicateMovement and linked(a,pawn) and ready(a)
-         and c:GetCollisionEnabled()==0,'vehicle_publish_failed')
+  assert(a.bAlwaysRelevant and not a.bOnlyRelevantToOwner and a.bReplicates and a.bReplicateMovement
+         and linked(a,pawn) and ready(a) and c:GetCollisionEnabled()==0,'vehicle_publish_failed')
   env.report('VEHICLE_MODEL|host|'..spec.role..'|published')
  end
  local function candidate(a,pawn)
@@ -132,24 +143,7 @@ return function(env)
   if a:GetActorEnableCollision()~=false or c:GetCollisionEnabled()~=0 then return false end
   return pcall(prepare,world) and ready(a)
  end
- local function find(pawn,only)
-  scope()
-  assert(not env.host and craft(pawn) and not pawn:HasAuthority() and valid(asset),'bad_vehicle_observer')
-  if actor then
-   assert(valid(actor) and (not only or same(only,actor)) and not actor:HasAuthority() and linked(actor,pawn)
-          and ready(actor) and not actor:GetActorEnableCollision()
-          and actor.RootComponent:GetCollisionEnabled()==0,'vehicle_visual_lost')
-   return actor.RootComponent
-  end
-  -- Owner, attachment and assets can arrive in different network frames.
-  local match
-  for _,a in ipairs(only and {only} or FindAllOf('SkeletalMeshActor') or {}) do
-   if candidate(a,pawn) then
-    assert(not match,'ambiguous_vehicle_visual')
-    match=a
-   end
-  end
-  if not match then return end
+ local function fit(match)
   -- No model or material references need to resolve on the headless host.
   local c=match.RootComponent
   local fitting=not valid(c:GetSkeletalMeshAsset())
@@ -166,13 +160,70 @@ return function(env)
   -- reference pose over morphs, reveal children, or unhide a reused source.
   pcall(function() c.VisibilityBasedAnimTickOption=0 end) -- AlwaysTickPoseAndRefreshBones
   if fitting then c:SetVisibility(true,false) end
-  actor,team=match,attachment(c)
+ end
+ -- The fleet checks the host's seat receipt before asking for a local visual.
+ -- Recheck actual possession even between scans. Never promote a local actor to a replica.
+ local function pilot(sys,pawn,t)
+  local pc=env.pc
+  if not (env.host==false and env.player==true and valid(pc) and same(pc:GetWorld(),world)
+      and sys:IsStandalone(pc)==false and sys:IsServer(pc)==false
+      and pc:IsLocalPlayerController() and not pc:HasAuthority()
+      and (t==1 or t==2) and math.type(env.id)=='integer' and env.id>0 and env.id<=99999999
+      and craft(pawn) and pawn.bReplicates==true and not pawn:HasAuthority() and pawn:GetLocalRole()==2
+      and same(pawn.RootComponent,pawn.CapsuleComponent) and same(pawn.RootComponent:GetOwner(),pawn)
+      and same(pc.Pawn,pawn) and same(pc.AcknowledgedPawn,pawn) and same(pawn.Controller,pc)) then return false end
+  local ps=pc.PlayerState
+  return valid(ps) and same(ps:GetWorld(),world) and same(ps,pawn.PlayerState) and same(ps.PawnPrivate,pawn)
+      and ps.r_TeamId==t and ps.r_bDead==false and not ps.bIsSpectator and not ps.bOnlySpectator
+ end
+ local function ownedVisual()
+  return localVisual and valid(actor) and actor:GetAddress()==localVisual.address
+     and actor:GetFullName()==localVisual.name and same(actor:GetWorld(),world)
+     and actor:GetClass():GetFullName()==className and same(actor.RootComponent,localVisual.root)
+     and actor:HasAuthority() and actor.bReplicates==false and actor.bReplicateMovement==false
+ end
+ local function find(pawn,only)
+  local sys=scope()
+  assert(not env.host and craft(pawn) and not pawn:HasAuthority() and valid(asset),'bad_vehicle_observer')
+  if actor then
+   if localVisual then
+    if not (ownedVisual() and same(pawn,localVisual.pawn) and pilot(sys,pawn,team)) then return end
+   else
+    assert(valid(actor) and not actor:HasAuthority(),'vehicle_visual_lost')
+   end
+   assert((not only or same(only,actor)) and linked(actor,pawn)
+          and ready(actor) and not actor:GetActorEnableCollision()
+          and actor.RootComponent:GetCollisionEnabled()==0,'vehicle_visual_lost')
+   return actor.RootComponent
+  end
+  -- Owner, attachment and assets can arrive in different network frames.
+  local match
+  for _,a in ipairs(only and {only} or FindAllOf('SkeletalMeshActor') or {}) do
+   if candidate(a,pawn) then
+    assert(not match,'ambiguous_vehicle_visual')
+    match=a
+   end
+  end
+  if not match then return end
+  fit(match)
+  actor,team=match,attachment(match.RootComponent)
   env.report('VEHICLE_MODEL|client|'..spec.role..'|bound')
   return match.RootComponent
  end
  local function release()
   scope()
-  if env.host then
+  if localVisual then
+   -- The pawn may already be gone. Check the saved actor and root identities
+   -- before cleanup, and leave any foreign or newly replicated actor alone.
+   if valid(actor) then
+    if not ownedVisual() then return false end
+    local owner,parent=actor:GetOwner(),actor:GetAttachParentActor()
+    if (valid(owner) and not same(owner,localVisual.pawn))
+       or (valid(parent) and not same(parent,localVisual.pawn)) then return false end
+    actor:K2_DestroyActor()
+   end
+   localVisual=nil
+  elseif env.host then
    if not actor then return true end
    if valid(actor) then
     assert(same(actor:GetWorld(),world) and actor:HasAuthority() and actor:GetClass():GetFullName()==className,
@@ -188,7 +239,29 @@ return function(env)
   env.report('VEHICLE_MODEL|'..(env.host and 'host' or 'client')..'|'..spec.role..'|removed')
   return true
  end
- return {prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,
+ local function localPilot(pawn,t)
+  if env.host or actor then return end
+  local ok,why=pcall(function()
+   local sys=scope()
+   if not world and valid(env.pc) then world=env.pc:GetWorld() end
+   assert(pilot(sys,pawn,t),'invalid_vehicle_pilot')
+   prepare(world)
+   local a,c=spawnVisual(pawn,t)
+   fit(a)
+   assert(same(find(pawn,a),c),'vehicle_local_fit')
+  end)
+  if not ok then
+   if localVisual then pcall(release) end
+   return nil,why
+  end
+  return actor
+ end
+ local function pilotPose(pawn,rot)
+  if not localVisual or not aligned(rot) then return end
+  local c=find(pawn,actor)
+  if c then c:K2_SetRelativeRotation(rot,false,{},true) end
+ end
+ return {prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
          accepts=function(w,a,pawn)
           scope()
           assert(not env.host and valid(w) and (not world or same(w,world)),'invalid_vehicle_observer')

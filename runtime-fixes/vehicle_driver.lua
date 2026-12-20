@@ -110,6 +110,18 @@ return function(env,world,view,floor,sweep)
    return
   end
   s.blocked=false
+  -- A local pilot mesh has no replicated pose. Match the host's +Y
+  -- mesh basis without writing to a replicated actor or steering the pawn.
+  if row.pilotPose then
+   if not s.hover then
+    local p,b=math.rad(command.pitch),math.rad(command.bank)
+    local sp,cp,sb,cb=math.sin(p),math.cos(p),math.sin(b),math.cos(b)
+    tilt={Pitch=math.deg(math.asin(sb*cp)),Yaw=math.deg(math.atan(-cb,-sb*sp)),
+          Roll=math.deg(math.atan(-sp,cb*cp))}
+    s.body:K2_SetRelativeRotation(tilt,false,{},true)
+   end
+   row.pilotPose(pawn,tilt)
+  end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=0})

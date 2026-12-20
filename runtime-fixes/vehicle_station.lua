@@ -96,9 +96,9 @@ return function(env)
    assert(service.unbind_replica(row.pawn))
    active[id]=nil
   end
-  local function refresh()
+  local function refresh(now)
    assert(paired(world),'station world changed')
-   local visible=env.fleet.refresh()
+   local visible=env.fleet.refresh(now)
    for id,r in pairs(active) do
     if visible[id]~=r then drop(id) end
    end
@@ -127,6 +127,9 @@ return function(env)
    if camera then camera.close() end
    if removeGround then removeGround();removeGround=nil end
    for id in pairs(active) do drop(id) end
+   -- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+   -- Depends on: removing only the pilot visual after unbinding its hull.
+   if env.fleet.close then env.fleet.close() end
    closed=true
   end
   local view={refresh=refresh,lookup=lookup,close=close}
@@ -280,7 +283,7 @@ return function(env)
   function view.tick(pc,now,enabled)
    assert(paired(world) and type(now)=='number' and now>=0 and now<math.huge,'invalid station tick')
    if not nextScan or now>=nextScan or now<nextScan-.1 then
-    refresh()
+    refresh(now)
     -- Unavailable reflection leaves the original read-only binding checks
     -- and the host recovery deadline intact.
     local ok,why=pcall(initializeSeat,pc)

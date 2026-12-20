@@ -968,6 +968,50 @@ class VehicleClientTests(unittest.TestCase):
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|grav_cycle|0', 'VEHICLE_ACTION|assault_tank|0',
                                           'VEHICLE_ACTION|scout_flier|0'])
 
+    def test_driver_receipt_needs_fresh_matching_order_and_possession(self):
+        run = self.start()
+        run("""
+            local seen=0
+            local craft=object()
+            craft.PlayerState,craft.Controller=ps,pc
+            env.fleet.pilot=function(owner,v,id,team,role)
+              assert(owner==pc and v==craft and id==42 and team==2 and role=='scout_flier')
+              seen=seen+1;return true
+            end
+            local text='scout_flier|driver|42|2'
+            possess(craft);service.stationReply(pc,text)
+            possess(p);tick();tick({F7=true});service.stationReply(pc,text)
+            service.stationReply(pc,'scout_flier|ready')
+            possess(craft);tick(nil,4.2)
+            service.stationReply(object(),text)
+            for _,bad in ipairs({'grav_cycle|driver|42|2','scout_flier|driver|42|1',
+                                  'scout_flier|driver|000|2','scout_flier|driver|100000000|2'}) do
+             service.stationReply(pc,bad)
+            end
+            assert(seen==0)
+            service.stationReply(pc,text);service.stationReply(pc,text)
+            assert(seen==1)
+            for _,event in ipairs(events) do assert(not event:match('^VEHICLE_BOUND')) end
+        """)
+
+    def test_driver_receipt_expires_on_denial_timeout_or_replacement(self):
+        for operation in ("service.stationReply(pc,'scout_flier|blocked')", 'tick(nil,19)',
+                          'ps.r_bDead=true;tick();ps.r_bDead=false', 'ps.r_TeamId=1;tick();ps.r_TeamId=2'):
+            with self.subTest(operation=operation):
+                run = self.start()
+                run("""
+                    seen=false
+                    env.fleet.pilot=function() seen=true end
+                    tick();tick({F7=true})
+                """)
+                run(operation)
+                run("""
+                    local craft=object()
+                    craft.PlayerState,craft.Controller=ps,pc
+                    possess(craft);service.stationReply(pc,'scout_flier|driver|42|2')
+                    assert(not seen)
+                """)
+
     def test_picker_focus_matches_authorised_order_and_closes_on_control_loss(self):
         run = self.start("""
             modules.picker=function(ctx)
@@ -1373,6 +1417,8 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start()
         run("""
             local v=vehicle(84,'scout_flier');possess(v)
+            local angle
+            visible[84].pilotPose=function(pawn,rot) assert(pawn==v);angle=rot end
             local mx,my=0,0
             function pc:GetInputAnalogKeyState(key)
              return key.KeyName=='MouseX' and mx or my
@@ -1382,6 +1428,7 @@ class VehicleClientTests(unittest.TestCase):
             for i=1,10 do tick({W=true},.02) end
             assert(v.input.Z<0 and pc.rotation.Yaw>0)
             assert(camera.RootComponent.rot.Roll>0 and camera.RootComponent.rot.Pitch<-12)
+            assert(angle.Pitch>0 and angle.Roll>0 and angle.Yaw~=-90)
             mx,my=0,22
             for i=1,22 do tick({W=true},.02) end
             assert(v.input.Z>0 and camera.RootComponent.rot.Pitch>-12)

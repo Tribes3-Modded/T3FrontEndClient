@@ -4,7 +4,7 @@ Use matching Starter and primary Direct host builds. In a private Capture
 the Flag lobby on BlueShift 2026.12.20.004, the leader can open **Lobby
 mutators > Map and environment** and check **Enable vehicle stations**
 before starting. BlueShift already has the two linked pairs. The host
-must have TA-BASE 2026.12.19.002 and TA-VEH 2026.12.19.001 synced.
+must have TA-BASE 2026.12.20.001 and TA-VEH 2026.12.19.001 synced.
 
 This switch appears on eligible TA-BASE maps with linked stations and
 pads. It defaults off and clears on map or mode changes. It is excluded
@@ -95,6 +95,17 @@ files. It shares the regular pack downloader's cache. If the prepared
 game already contains the exact files, they stay in place. Otherwise
 the client mounts only the missing pack folders for the private match.
 No preview ZIP or manual install is needed.
+
+For backend #890 and Starter #258, the host spawns ground vehicles
+at the linked pad without letting Unreal shift the stock infantry
+capsule. The vehicle hull must still clear the pad before deployment
+and boarding. Once the host verifies possession it sends the pilot
+the vehicle type, instance and team until the first seat confirmation.
+If the model is late, the Starter can fit a temporary mesh to the
+pilot's acknowledged vehicle pawn. This only works for a recent order
+from that player's terminal. A replicated model replaces the local one.
+Older builds still use the ordinary replicated model. Update both sides
+to get the full fix.
 
 The host supplies each vehicle's identity. The Starter confirms the
 occupant's seat every five seconds, including while a menu is open

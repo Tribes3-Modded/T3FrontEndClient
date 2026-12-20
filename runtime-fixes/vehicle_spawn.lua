@@ -162,12 +162,29 @@ return function(env)
   if env.paired then
    assert(type(env.model_for)=='function' and type(env.pad_clear)=='function','vehicle station dependencies missing')
   end
-  local pawn=world:SpawnActor(class,p,r)
+  local pawn,api,pose
+  if role=='grav_cycle' or role=='assault_tank' then
+   -- FIX(vehicle-pad-and-binding) backend #890, Starter #258
+   -- Depends on: AlwaysSpawn skips stock capsule adjustment. The station
+   -- still sweeps every TA hull box before publishing and before boarding.
+   api=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+   assert(valid(api) and api:GetFullName()=='GameplayStatics /Script/Engine.Default__GameplayStatics',
+          'vehicle gameplay statics unavailable')
+   pose=transform(p,env.shapes.rotator_quat({r.Pitch,r.Yaw,r.Roll}))
+   pawn=api:BeginDeferredActorSpawnFromClass(world,class,pose,1,nil,0)
+  else
+   pawn=world:SpawnActor(class,p,r)
+  end
   assert(empty(pawn) and same(pawn:GetClass(),class),'invalid vehicle spawn')
   local key=pawn:GetAddress()
   assert(not owned[key],'vehicle already owned')
   owned[key]={pawn=pawn,name=pawn:GetFullName()}
   local ok,why=pcall(function()
+   if api then
+    local finished=api:FinishSpawningActor(pawn,pose,0)
+    assert(same(finished,pawn) and empty(pawn) and same(pawn:GetClass(),class),
+           'vehicle finish identity mismatch')
+   end
    local at=pawn:K2_GetActorLocation()
    -- #890. SpawnActor may depenetrate a stock Character capsule before
    -- the station can replace it with the vehicle's actual collision boxes.
@@ -217,7 +234,10 @@ return function(env)
     record.model=model
    end
   end)
-  if not ok then release(pawn);error(why) end
+  if not ok then
+   if valid(pawn) then release(pawn) else forget(key,pawn) end
+   error(why)
+  end
   return pawn,record
  end
  local function checked(fn,...)

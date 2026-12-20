@@ -62,11 +62,23 @@ return function(env)
   blocked='Deployment failed    •    Check the pad and try again',
   entry='Boarding failed    •    Try again at the terminal'
  }
- local order,showingPicker
+ local closed,lastTick=false,0
+ local order,showingPicker,request
  local function stationReply(controller,text)
-  if not order or not same(controller,pc) or not same(order.pawn,pc.Pawn)
-     or not admitted() or not same(order.state,pc.PlayerState) or order.team~=pc.PlayerState.r_TeamId
-     or type(text)~='string' or #text>32 then return end
+  if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  -- Keep the order identity across the change of pawn. Only a recent
+  -- local request followed by real possession can accept this notice.
+  local role,id,team=text:match('^([a-z_]+)|driver|([1-9]%d*)|([12])$')
+  if role then
+   if request and role==request.role and #id<=8 and tonumber(team)==request.team
+      and lastTick<request.untilTime and admitted() and same(request.state,pc.PlayerState)
+      and pc.PlayerState.r_TeamId==request.team and not same(request.pawn,pc.Pawn)
+      and not env.infantry(pc.Pawn) and env.fleet and env.fleet.pilot
+      and env.fleet.pilot(pc,pc.Pawn,tonumber(id),request.team,role,request.untilTime) then request=nil end
+   return
+  end
+  if not order or not same(order.pawn,pc.Pawn) or not admitted()
+     or not same(order.state,pc.PlayerState) or order.team~=pc.PlayerState.r_TeamId then return end
   local role,code=text:match('^([a-z_]+)|([a-z]+)$')
   if role~=order.role then return end
   if code=='deploy' and not order.ready then
@@ -76,6 +88,7 @@ return function(env)
    order.ready=true
    hint=titles[role]..' on pad    •    Boarding shortly'
   elseif replies[code] then
+   request=nil
    sound('station',code)
    hint,waiting,order=replies[code],order.at+2,nil
   else return end
@@ -104,12 +117,14 @@ return function(env)
   else
    if count==1 and now>=waiting then
     if ride and car and car==boardArmed then
+     request=nil
      env.report('VEHICLE_ACTION|board|'..car.id)
      waiting,hint=now+1,'Boarding '..titles[car.role]
     elseif selection and station and armed==station then
      order={pawn=p,state=pc.PlayerState,team=pc.PlayerState.r_TeamId,role=selection[2],
-           station=station,focus=selection.index,at=now}
-    due=0
+           station=station,focus=selection.index,at=now,untilTime=now+18}
+     request=order
+     due=0
      env.report('VEHICLE_ACTION|'..selection[2]..'|0')
      waiting,hint=now+4,'Requesting '..selection[3]..'    •    Stay at the terminal'
     end
@@ -131,7 +146,7 @@ return function(env)
   return prompt,{message='Press a vehicle key to deploy'..(boardHint and '    •    '..boardHint or '')}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
- local closed,lastTick,history,reading,expires=false,0,{},nil,0
+ local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
  -- A fatal update is terminal for this instance even if the two-second
  -- HUD notice expires while the host waits for an unobstructed exit.
@@ -318,6 +333,14 @@ return function(env)
  local function tick(now)
   if now<lastTick then serial={} end
   local owner=valid(pc) and admitted()
+  -- A short possession gap is normal. Drop the receipt on a new life,
+  -- changed team, time reset, or an expired initial binding window.
+  if request and (now<lastTick or now>=request.untilTime or not valid(pc)
+     or not same(pc.PlayerState,request.state) or request.team~=pc.PlayerState.r_TeamId
+     or pc.PlayerState.r_bDead~=false or pc.PlayerState.bIsSpectator or pc.PlayerState.bOnlySpectator
+     or (valid(pc.Pawn) and env.infantry(pc.Pawn) and not same(pc.Pawn,request.pawn))) then
+   request=nil
+  end
   local ok=owner and not pc.bShowMouseCursor and not pc:IsMoveInputIgnored() and not pc:IsLookInputIgnored()
   local action,pawn,id,boost=view.tick(pc,now,ok)
   if next(pending) or next(effects) then deployment(now) end
@@ -341,6 +364,7 @@ return function(env)
   if action=='exit' then exiting=true end
   local showFire=fire(row,passenger,ok and seated,now)
   lastTick=now
+  if row then request=nil end
   if row and action=='exit' then
    nextConfirm=now+5
   elseif row and (ok or seated) and (not seated or now>=nextConfirm or now<nextConfirm-5) then
@@ -409,5 +433,5 @@ return function(env)
   if row then return row.pawn end
  end
  return {tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,board=board,stationReply=stationReply,shot=shot,
-         close=function() closed=true;order=nil;pending={};sound('close');lights('close');anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
+         close=function() closed=true;order=nil;request=nil;pending={};sound('close');lights('close');anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
 end
