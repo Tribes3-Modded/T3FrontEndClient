@@ -358,6 +358,9 @@ def role_gameplay(role, entry):
 TA_VEHICLE_PACK = ('2026.12.19.001', '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f')
 # TA-BASE 2026.12.20.001 (Map Tool 2e4b07a, #872): station and pad animation, turret aim, the base turret, TA's own
 # collision flags (gameplay.blocks; the flag stand drawn only). Its pack.json bytes hash to this sha256.
+# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to .008.
+# Depends on: the client's vehicle_assets.STATION pinning the same pack.json; the store's index gates keeping
+# .007 hosts and Starters on TA-BASE 2026.12.19.002.
 TA_STATION_PACK = ('2026.12.20.001', 'ffe096f4fe1c98db4535926d9960b595c69daddaf97df7ece7b19a6a3b543f40')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
