@@ -107,6 +107,7 @@ local function world_shapes(role,placement,cm_per_unit)
   end
   result[#result+1]=row
  end
+ if role.players==false then result.players=false end  -- asset-pack-shots-only-role: add_copies reads it
  return result,nil
 end
 
@@ -200,6 +201,10 @@ end
 -- the source actor stood (absolute). Any failure destroys what it added and returns nil and the reason.
 local function add_copies(ue,actor,shapes,profiles)
  local made={}
+ -- FIX(asset-pack-shots-only-role) #872: a role that blocks shots but not players in TA (the vehicle pad) gets only
+ -- the weapon copy (the last profile), so players walk over it as in TA and stand on the map's own pad base.
+ -- Depends on: world_shapes copying the row's players=false onto its result; profiles ending with the weapon copy.
+ if shapes.players==false then profiles={profiles[#profiles]} end
  local function undo(reason)
   for _,component in ipairs(made) do if ue.valid(component) then component:K2_DestroyComponent(actor) end end
   return nil,reason
