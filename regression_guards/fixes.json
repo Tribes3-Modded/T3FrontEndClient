@@ -1179,6 +1179,25 @@
         "test_asset_packs.PlainActorClientTest.test_the_station_and_pad_actors_never_read_the_vehicle_setting"
       ],
       "in_game": "TA behaviour confirmed from TA's own classes (no station or pad hide switch). Seen on stable with stations off (the #644 report)."
+    },
+    {
+      "id": "menu-fallback-one-session",
+      "issues": [
+        649
+      ],
+      "summary": "A preparation whose menu stage announced the open menu's folder and then fell back to a folder of its own printed two Session: lines, so the Starter refused the join with 'more than one session' and hid the fallback's 'Restart Starter before joining' advice. A CLIENT_MENU_FALLBACK line now withdraws the sessions announced before it.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "client_entry.menu_fallback printing CLIENT_MENU_FALLBACK| before the fallback stage prints its own Session: line.",
+        "Every fallback from the menu stage going through client_entry.menu_fallback."
+      ],
+      "guards": [
+        "test_client_preparation.OneKeptGame.test_a_menu_stage_that_falls_back_after_announcing_its_session_reports_only_the_fallback_session",
+        "test_client_preparation.OneKeptGame.test_only_a_menu_fallback_withdraws_an_announced_session"
+      ],
+      "in_game": "pending: with the Starter's menu game open, restart a GameServer01 private lobby with vehicle stations turned on and join; expect no 'more than one session' error."
     }
   ]
 }

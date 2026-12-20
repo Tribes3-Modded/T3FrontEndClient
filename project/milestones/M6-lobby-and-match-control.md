@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-19
+- Updated: 2026-12-20
 - Target: not set
 - Repos: client, backend
 
@@ -71,6 +71,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #599 Set Light, Medium and Heavy speed caps in Lobby mutators
 - [x] #566 Display confirmed team changes on the in-game HUD (host + client)
 - [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
+- [ ] #649 Join fails: 'client Job reported more than one session' after menu-game fallback
 
 ## Progress log
 
@@ -247,3 +248,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-18: Refs #599 on dev/t24085 with T3BackEndServer#824. Lobby leaders can set independent Light, Medium and Heavy speed caps in km/h and save them in presets. Focused UI, permission and transport checks passed. Native prediction and in-game speed verification remain pending.
 - 2026-12-19: Refs #604 and Tribes3-Modded/T3BackEndServer#791 on dev/t24085. Show waiting display names in the shared Ranked PUG panel. Verified 37 local host responses in Tk including voting and count-only fallback. No live rollout.
 - 2026-12-19: Refs #566 and Tribes3-Modded/T3BackEndServer#19. Show short team changes on the local HUD, including maps without boundary markers. Lua tests cover travel, respawn and safety warnings. Native match pending.
+- 2026-12-20: #649 on dev/aoakeley: a CLIENT_MENU_FALLBACK line now withdraws the session the menu stage announced before it fell back, so the Starter takes the fallback folder instead of refusing the join with 'more than one session'. Guard tests cover the real fallback-after-announce path and fail when the fix is reverted. Not verified in game: the GameServer01 lobby restart with vehicle stations is pending.
