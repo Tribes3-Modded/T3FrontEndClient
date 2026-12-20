@@ -867,7 +867,7 @@
         "tools/check_registry_coverage.py"
       ],
       "depends_on": [
-        "The Source checks workflow running the check on pull_request events whose base is test, with full history and the PR body, head branch and labels passed through the environment.",
+        "The Source checks workflow running the check on pull_request events whose base is test, with full history, the PR number and a read-only token; the description, labels and head repository come from the pulls API, never the workflow file.",
         "The registry's code lists naming repository paths."
       ],
       "guards": [
@@ -876,7 +876,9 @@
         "test_check_registry_coverage.CoverageRuleTest.test_docs_tests_and_lists_only_pass",
         "test_check_registry_coverage.CoverageRuleTest.test_a_guards_line_with_a_reason_passes",
         "test_check_registry_coverage.CoverageRuleTest.test_promotion_heads_and_the_release_label_are_exempt",
-        "test_check_registry_coverage.GitDiffTest.test_code_only_fails_and_code_with_its_entry_passes"
+        "test_check_registry_coverage.GitDiffTest.test_code_only_fails_and_code_with_its_entry_passes",
+        "test_check_registry_coverage.CoverageRuleTest.test_pull_request_details_come_from_the_api_and_a_fork_head_is_no_promotion",
+        "test_check_registry_coverage.CoverageRuleTest.test_the_workflow_reads_the_description_through_the_api_not_the_event"
       ],
       "in_game": "Not gameplay: CI only. Verified when this pull request's own check passes on GitHub."
     }
