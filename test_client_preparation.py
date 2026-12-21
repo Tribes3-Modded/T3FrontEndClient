@@ -110,6 +110,7 @@ class ClientPreparationTest(unittest.TestCase):
   menu.mount_match = lambda game, outputs:setattr(menu, 'game', game)
   menu.travel = lambda destination, code, run, spectate:code
   with (patch.object(client_entry, 'ROOT', self.package),
+        patch('player_profile.user_profile_root', return_value=self.root/'radar profile'),
         patch.object(client_entry, 'installation_options', return_value=(str(self.source), self.workspace)),
         patch.object(client_entry, 'discover_game', return_value=self.source),
         patch.object(client_entry, 'running_image', return_value=True),
@@ -127,6 +128,8 @@ class ClientPreparationTest(unittest.TestCase):
     code = client_entry.main(argv, retail_join=menu)
     LuaRuntime().compile(code)
     self.assertIn('local externalTravel=true', code)
+    self.assertIn('local minimapCenterFile=' + json.dumps(
+        (self.root/'radar profile/minimap-center.txt').as_posix(), ensure_ascii=False), code)
     self.assertIn('local speedCaps=' + (client_entry.pack_lua(caps) if caps else 'nil') + '\n', code)
  def test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size(self):
   from lupa.lua54 import LuaRuntime
@@ -163,6 +166,8 @@ class ClientPreparationTest(unittest.TestCase):
      self.assertIn('local speedCaps=' + (client_entry.pack_lua(caps) if caps else 'nil') + '\n', code)
      expected_label = json.dumps(valid_label, ensure_ascii=False) if server_label == valid_label else 'nil'
      self.assertIn(f'local matchServerLabel={expected_label}\n', code)
+     self.assertIn('local minimapCenterFile=' + json.dumps(
+         (self.root/f'player-size-{saved_size}/minimap-center.txt').as_posix(), ensure_ascii=False), code)
      self.assertIn(f'local markerScale={(handoff_size or saved_size or 100) / 100}\n', code)
      self.assertEqual('applyProjectileInheritance(gs:GetWorld(),pc)' in code, bool(settings))
      if settings:

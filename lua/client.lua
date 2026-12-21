@@ -4834,23 +4834,42 @@ return function(env)
   end
   return value
  end
- -- Centre the HUD minimap on the local pawn, clamped to the play area so the view never
- -- centres outside the map. Returns false when there is no pawn to follow.
+ -- FIX(hud-minimap-center) #592
+ -- Depends on: the Starter's atomic player preference, the capture origin, and
+ -- minimap-sensor-icons-follow before and after a change in translation.
+ local minimapCenterFile=nil
+ local fixedCenter,nextCenterRead=false,0
+ local function playfield_centered()
+  if not minimapCenterFile then return false end
+  local now=os.clock()
+  if now>=nextCenterRead then
+   nextCenterRead=now+0.25
+   local file=io.open(minimapCenterFile,'rb')
+   if file then
+    fixedCenter=file:read(16)=='playfield'
+    file:close()
+   end
+  end
+  return fixedCenter
+ end
+ -- Both modes use the same projection. Only the moving mode needs edge clamping.
  local function follow_pawn(widget,record,initialize)
-  local pawn=state.pc.Pawn
-  local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
-  if not (at and finite(at.X) and finite(at.Y)) then return false end
-  -- Register icons bound at the current translation before it changes.
-  pin_static_layers(widget,record)
   local scale,center=widget.MapScale,state.capture_center
-  if not finite(scale) or scale<=0 then return false end
-  -- Stop scrolling at the last covered pixel. The player marker can
-  -- still move to the edge. Leave the icon projection and zoom intact.
-  local art=record.terrain_failed and record.background_image and minimap.image_bounds
-  local x=follow_axis(at.X,center.X,minimap.extent,record.half_x and record.half_x/scale,art,1)
-  local y=follow_axis(at.Y,center.Y,minimap.extent,record.half_y and record.half_y/scale,art,2)
+  if not center or not finite(scale) or scale<=0 then return false end
+  local x,y=center.X,center.Y
+  if not playfield_centered() then
+   local pawn=state.pc.Pawn
+   local at=valid(pawn) and pawn:K2_GetActorLocation() or nil
+   if not (at and finite(at.X) and finite(at.Y)) then return false end
+   local art=record.terrain_failed and record.background_image and minimap and minimap.image_bounds
+   local extent=minimap and minimap.extent
+   x=follow_axis(at.X,x,extent,record.half_x and record.half_x/scale,art,1)
+   y=follow_axis(at.Y,y,extent,record.half_y and record.half_y/scale,art,2)
+  end
+  pin_static_layers(widget,record)
   local translation={X=-x*scale,Y=-y*scale}
-  if initialize or not same_point(widget.TargetTranslation,translation) then
+  if initialize or not same_point(widget.TargetTranslation,translation)
+     or not same_point(widget.DefaultMapTranslation,translation) then
    widget.DefaultMapTranslation=translation
    widget.TargetTranslation=translation
    widget:UpdateTranslation(0,false)
@@ -4915,6 +4934,39 @@ return function(env)
    report('MINIMAP_FOLLOW_ERROR|'..tostring(why):sub(1,200))
   end
  end
+ -- Retail and map-owned captures keep their native binding, size, zoom and rotation.
+ local function native_hud(widget,record)
+  if widget.DefaultRadar or not is_hud_minimap(widget) then return end
+  if not state.created then
+   local center={X=0,Y=0}
+   local width=1024/widget.MapScale
+   -- A native capture may still be binding. Never retire the radar for a missing origin.
+   pcall(function()
+    local capture=widget.MinimapCapture
+    if not valid(capture) then capture=state.capture end
+    if not valid(capture) then
+     -- Before native binding, trust only a single capture in this world.
+     capture=nil
+     for _,candidate in ipairs(FindAllOf('BP_MinimapCapture_C') or {}) do
+      if valid(candidate) and same(candidate:GetWorld(),state.world) then
+       if capture then return end
+       capture=candidate
+      end
+     end
+    end
+    if not valid(capture) or not same(capture:GetWorld(),state.world) then return end
+    local component=capture.SceneCaptureComponent2D
+    if not valid(component) then return end
+    if finite(component.OrthoWidth) and component.OrthoWidth>0 then width=component.OrthoWidth end
+    local origin=component:K2_GetComponentLocation()
+    if origin and finite(origin.X) and finite(origin.Y) then center={X=origin.X,Y=origin.Y} end
+   end)
+   if minimap and minimap.center then center={X=minimap.center[1],Y=minimap.center[2]} end
+   state.capture_center,state.capture_width=center,width
+  end
+  measure_hud(widget,record)
+  if follow_pawn(widget,record,false) then start_follow(widget,record) end
+ end
  -- FIX(minimap-framing-recovery) #531, #532: a native minimap reset gets the authored center and frame back
  -- without undoing a player pan, and a placeholder left over a bound brush is cleared (background_visible).
  -- Depends on: the map descriptor's minimap center, frame and image; the native widget's
@@ -4950,8 +5002,8 @@ return function(env)
    local theta=math.rad(minimap.rotation_deg+90)
    widget:RotateMapToVector({X=math.cos(theta),Y=math.sin(theta)})
   end
-  -- #556: the HUD minimap follows the local pawn. Retail never did; the full-screen
-  -- map keeps its authored centre and the player's pan. #560: the 1 s tick only
+  -- #556: the HUD follows the pawn by default. The full-screen map
+  -- keeps its authored centre and the player's pan. #560: the 1 s tick only
   -- starts a per-frame loop; it also keeps following if that loop has failed.
   local hud=is_hud_minimap(widget)
   if hud and not widget.DefaultRadar then
@@ -5150,7 +5202,7 @@ return function(env)
   for _,actor in ipairs(FindAllOf('BP_MinimapCapture_C') or {}) do
    if valid(actor) and same(actor:GetWorld(),world) then
     if not minimap then
-     state={pc=pc,gs=gs,world=world,map_owned_capture=true}
+     state={pc=pc,gs=gs,world=world,map_owned_capture=true,capture=actor,widgets={}}
     else
      local component=actor.SceneCaptureComponent2D
      if not valid(component) or component.ProjectionType~=1 then return end
@@ -5325,8 +5377,8 @@ return function(env)
  function service.tick(pc,gs)
   own_world(pc,gs)
   local hide_minimap=env.descriptor.hide_minimap==true or env.descriptor.match_hide_minimap==true
-  if env.retail and not hide_minimap then
-   if env.descriptor.radars_per_team==0 then return true end
+  if not hide_minimap and not state and not env.retail then setup(pc,gs) end
+  if not hide_minimap and (env.retail or (state and state.map_owned_capture)) then
    if not state then
     signature('/Script/UMG.Widget:GetOwningPlayer',{{'ReturnValue','ObjectProperty',0}})
     state={pc=pc,gs=gs,world=pc:GetWorld(),widgets={}}
@@ -5340,7 +5392,10 @@ return function(env)
      if not record or not same(widget,record.widget) or record.name~=name then
       record={widget=widget,name=name};state.widgets[key]=record
      end
-     if not record.radar_canvas_ready then record.radar_canvas_ready=bind_native_radars(widget,record) end
+     if env.retail and env.descriptor.radars_per_team~=0 and not record.radar_canvas_ready then
+      record.radar_canvas_ready=bind_native_radars(widget,record)
+     end
+     native_hud(widget,record)
     end
    end
    return true
@@ -5362,9 +5417,7 @@ return function(env)
    end
    return hidden
   end
-  if not state then setup(pc,gs) end
   if not state then return false end
-  if state.map_owned_capture then return true end
   assert(valid(state.capture) and state.capture:GetFullName()==state.capture_name and same(state.capture:GetWorld(),state.world),'radar_client_capture_identity_changed')
   -- A map.json fallback frame does not depend on native settings.
   if state.settings then
@@ -5393,7 +5446,8 @@ return function(env)
     end
     if state.widgets[key] then
      assert(same(widget.MinimapCapture,state.capture),'radar_client_widget_binding_changed')
-     if minimap then configure_framing(widget,state.widgets[key],false) end
+     if minimap then configure_framing(widget,state.widgets[key],false)
+     else native_hud(widget,state.widgets[key]) end
      configure_texture(widget,state.widgets[key])
      projected=projected+1
      recover_minimap_data(gs,widget,state.widgets[key])

@@ -4,6 +4,9 @@ from pathlib import Path
 import math
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import player_profile
 
 from lupa.lua54 import LuaRuntime
 
@@ -391,7 +394,99 @@ class RadarProjectionTest(unittest.TestCase):
         self.lua = lua
         start = SOURCE.index('local function community_radar_group(')
         end = SOURCE.index('local releaseRadarRuntime=releaseRadarRuntimeFactory(', start)
-        return lua.execute(SOURCE[start:end] + FIXTURE)
+        code = SOURCE[start:end]
+        if hasattr(self, 'preference'):
+            lua.globals().preference = self.preference.as_posix()
+            lua.execute('clock=0; os.clock=function() return clock end')
+            code = code.replace('local minimapCenterFile=nil', 'local minimapCenterFile=preference')
+        return lua.execute(code + FIXTURE)
+
+    def private_settings(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch('player_profile.user_profile_root', return_value=Path(folder)))
+        self.preference = player_profile.minimap_center_path()
+
+    def test_live_hud_center_switch_keeps_icon_projection_and_restores_follow(self):
+        self.private_settings()
+        for layer in ('RadarSensors', 'Turrets'):
+            with self.subTest(layer=layer):
+                player_profile.save_minimap_center('player')
+                f = self.fixture(*MAPS[-1], minimap="{center={1500,-4000},extent={90000,60000}}")
+                self.lua.eval(self.STATIC_LAYER_TREE)(f, False, False)
+                f.add_teams()
+                f.add_radars()
+                f.set_pawn(10000, 2000)
+                self.assertTrue(f.tick())
+                w = f.widget
+                self.assertAlmostEqual(w.CachedMapTranslation.X, -10000*w.MapScale)
+                if layer == 'Turrets':
+                    w.Turrets, w.RadarSensors = w.RadarSensors, None
+                for now, mode, pawn, center in (
+                        (0.3, 'playfield', (12000, 7000), (1500, -4000)),
+                        (0.6, 'playfield', (-25000, -9000), (1500, -4000)),
+                        (0.9, 'player', (60000, 3000), (46500, 3000))):
+                    player_profile.save_minimap_center(mode)
+                    self.lua.globals().clock = now
+                    f.set_pawn(*pawn)
+                    self.assertEqual(f.next_frame(), 1)
+                    self.assertAlmostEqual(w.CachedMapTranslation.X, -center[0]*w.MapScale)
+                    self.assertAlmostEqual(w.CachedMapTranslation.Y, -center[1]*w.MapScale)
+                    self.assert_icons_on_their_sensors(f, mode)
+
+    def test_retail_center_uses_capture_origin_or_zero_and_keeps_native_zoom(self):
+        self.private_settings()
+        for x, y, bound in ((2300, -8300, True), (-400, 9600, False), (0, 0, False)):
+            player_profile.save_minimap_center('playfield')
+            f = self.fixture('Katabatic', 'Katabatic', 'Arena_Katabatic_P', 172000,
+                             retail=True, radar_count=0)
+            w = f.widget
+            w.UpdateSublevel(w)
+            if x:
+                f.add_map_capture()
+                if bound:
+                    w.MinimapCapture = f.captures[1]
+                f.captures[1].SceneCaptureComponent2D = self.lua.table(
+                    OrthoWidth=172000, K2_GetComponentLocation=lambda _: f.point(x, y))
+            before = (w.MapScale, w.DefaultZoom, w.CachedZoom)
+            f.set_pawn(10000, 2000)
+            self.assertTrue(f.tick())
+            f.set_pawn(23000, -7000)
+            f.next_frame()
+            self.assertIsNotNone(w.CachedMapTranslation, 'native HUD did not apply the selected center')
+            self.assertAlmostEqual(w.CachedMapTranslation.X, -x*w.MapScale)
+            self.assertAlmostEqual(w.CachedMapTranslation.Y, -y*w.MapScale)
+            if not bound:
+                self.assertIsNone(w.MinimapCapture)
+            player_profile.save_minimap_center('player')
+            self.lua.globals().clock = 1
+            f.next_frame()
+            self.assertAlmostEqual(w.CachedMapTranslation.X, -23000*w.MapScale)
+            self.assertEqual((w.MapScale, w.DefaultZoom, w.CachedZoom), before)
+            self.assertEqual((f.spawns, f.requests), (0, 0))
+
+    def test_minimap_center_persists_and_does_not_change_fullscreen_pan(self):
+        self.private_settings()
+        self.assertEqual(player_profile.load_minimap_center(), 'player')
+        self.preference.write_bytes(b'playfield garbage')
+        self.assertEqual(player_profile.load_minimap_center(), 'player')
+        player_profile.save_minimap_center('playfield')
+        with self.assertRaises(player_profile.ProfileError):
+            player_profile.save_minimap_center('other')
+        self.assertEqual(player_profile.load_minimap_center(), 'playfield')
+        f = self.fixture(*MAPS[-1], minimap="{center={1300,-500},extent={90000,60000}}")
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        self.assertAlmostEqual(f.widget.CachedMapTranslation.X, -1300*f.widget.MapScale)
+        f = self.fixture(*MAPS[-1], minimap="{center={1300,-500},extent={90000,60000}}")
+        f.make_fullscreen()
+        f.set_pawn(10000, 2000)
+        self.assertTrue(f.tick())
+        f.widget.TargetTranslation = f.point(42, 57)
+        player_profile.save_minimap_center('player')
+        self.lua.globals().clock = 1
+        self.assertTrue(f.tick())
+        self.assertEqual((f.widget.TargetTranslation.X, f.widget.TargetTranslation.Y), (42, 57))
+        self.assertEqual(len(f.queued), 0)
 
     def test_hud_fills_uncovered_terrain_without_stretching_map_or_zoom(self):
         # Rectangular art and older square art with a frame margin, in world units.

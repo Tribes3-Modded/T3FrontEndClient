@@ -2262,7 +2262,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_tribes_settings_categories_validate_steps_and_load_saved_choices(self):
         app = self.new_mutator_starter(MutatorLobby())
-        with TemporaryDirectory() as temp:
+        with TemporaryDirectory() as temp, patch('player_profile.user_profile_root', return_value=Path(temp)):
             base = Path(temp)
             exchange = base/'exchange'
             exchange.mkdir()
@@ -2292,6 +2292,22 @@ class DesktopTest(unittest.TestCase):
                 apply = next(b for row in page.winfo_children() for b in row.winfo_children()
                              if isinstance(b, tk.Button) and b['text'] == 'Apply ' + section)
                 if section == 'hud':
+                    import player_profile
+                    picker = page.minimap_center
+                    self.assertEqual(picker.get(), 'Center on player')
+                    self.assertEqual(picker.master.grid_info()['row'], page.fields[0].master.grid_info()['row'])
+                    picker.current(1)
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(picker.get(), 'Center on center of playfield')
+                    self.assertEqual(player_profile.load_minimap_center(), 'playfield')
+                    self.assertIsNone(page.pending)
+                    with patch('player_profile.save_minimap_center', side_effect=OSError):
+                        picker.current(0)
+                        picker.event_generate('<<ComboboxSelected>>')
+                        self.assertEqual(picker.current(), 1)
+                    picker.current(0)
+                    picker.event_generate('<<ComboboxSelected>>')
+                    self.assertEqual(player_profile.load_minimap_center(), 'player')
                     self.assertEqual(page.fields[index].get(), 'Purple')
                 else:
                     page.fields[index].set('2.35')

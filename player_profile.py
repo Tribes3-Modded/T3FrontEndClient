@@ -642,6 +642,27 @@ def _recover(path, root, raw, reason, good, fallback):
     return restored
 
 
+# FIX(hud-minimap-center) #592
+# Depends on: the menu and match worker sharing the same private player profile.
+def minimap_center_path():
+    return _child(user_profile_root(), 'minimap-center.txt')
+
+
+def load_minimap_center():
+    try:
+        return 'playfield' if _read(minimap_center_path(), 16) == b'playfield' else 'player'
+    except (OSError, ValueError):
+        return 'player'
+
+
+def save_minimap_center(mode):
+    if mode not in ('player', 'playfield'):
+        raise ProfileError('Choose a minimap center.')
+    path = minimap_center_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic(path, mode.encode('ascii'))
+
+
 def flag_marker_size_path():
     """The saved marker size file; the game rereads it during a match (#491)."""
     return _child(user_profile_root(), FLAG_MARKER_SIZE_FILE)

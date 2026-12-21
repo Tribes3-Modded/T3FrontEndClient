@@ -1878,6 +1878,26 @@
         "test_tk_cleanup.TkCleanupTests.test_cyclic_callbacks_are_reclaimed_after_destroy_on_owner_thread"
       ],
       "in_game": "not applicable: test fixtures only."
+    },
+    {
+      "id": "hud-minimap-center",
+      "issues": [592],
+      "summary": "Choose player follow or a fixed playfield center during a match without moving the full-screen map.",
+      "code": ["client_entry.py", "lua/client.lua", "phoenix_menu_panels.py", "player_profile.py"],
+      "depends_on": [
+        "The Interface picker saves a local preference outside the retail profile payload. Both match launch paths pass its path to Lua.",
+        "Use authored coordinates or a native capture origin, with the minimap-sensor-icons-follow and radar-frame-coverage projections intact."
+      ],
+      "guards": [
+        "test_radar_projection.RadarProjectionTest.test_live_hud_center_switch_keeps_icon_projection_and_restores_follow",
+        "test_radar_projection.RadarProjectionTest.test_retail_center_uses_capture_origin_or_zero_and_keeps_native_zoom",
+        "test_radar_projection.RadarProjectionTest.test_minimap_center_persists_and_does_not_change_fullscreen_pan",
+        "test_radar_projection.RadarProjectionTest.test_only_local_minimap_is_collapsed_when_requested",
+        "test_desktop_launcher.DesktopTest.test_tribes_settings_categories_validate_steps_and_load_saved_choices",
+        "test_client_preparation.ClientPreparationTest.test_retail_menu_travel_uses_only_current_match_caps",
+        "test_client_preparation.ClientPreparationTest.test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size"
+      ],
+      "in_game": "pending: switch twice on a retail and a custom map, check flags, players, sensors and turrets, pan the full map and relaunch."
     }
   ]
 }

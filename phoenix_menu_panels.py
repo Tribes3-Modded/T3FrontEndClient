@@ -188,6 +188,38 @@ def refresh_fullscreen_status(desktop):
             desktop.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
 
 
+def build_minimap_center(desktop, card, background, muted):
+    import tkinter as tk
+    from tkinter import ttk
+    import player_profile
+
+    modes = ('player', 'playfield')
+    desktop.label(card, 'Minimap center', 10, True, bg=background).pack(anchor='w', pady=(0, 6))
+    picker = ttk.Combobox(card, state='readonly', width=26,
+                          values=('Center on player', 'Center on center of playfield'))
+    picker.pack(fill='x')
+    hint = tk.Label(card, bg=background, fg=muted, font=('Segoe UI', 9), anchor='w')
+    hint.pack(fill='x')
+
+    message = 'Applies now when the HUD minimap is visible.'
+
+    def reload():
+        picker.current(modes.index(player_profile.load_minimap_center()))
+        hint.configure(text=message)
+
+    def save(_event):
+        try:
+            player_profile.save_minimap_center(modes[picker.current()])
+            hint.configure(text=message)
+        except (OSError, ValueError):
+            reload()
+            hint.configure(text='Could not save the minimap center.')
+
+    picker.bind('<<ComboboxSelected>>', save)
+    reload()
+    return picker, reload
+
+
 def build_tribes_profile(desktop, panel, palette, section):
     import tkinter as tk
     from tkinter import ttk
@@ -257,8 +289,14 @@ def build_tribes_profile(desktop, panel, palette, section):
                       10, bg=BG).pack(anchor='w', before=grid, pady=(0, 6))
     grid.columnconfigure((0, 1), weight=1, uniform=section)
     fields = panel.fields = []
+    # FIX(hud-minimap-center) #592
+    # Depends on: keeping the local choice out of the fixed-width retail profile exchange.
+    if section == 'hud':
+        card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
+        card.grid(row=0, column=1, sticky='ew', padx=(6, 0), pady=4)
+        panel.minimap_center, reload_center = build_minimap_center(desktop, card, PANEL, MUTED)
     for i, (name, spec) in enumerate(specs):
-        row, col = divmod(i, 2)
+        row, col = divmod(i + int(section == 'hud' and i > 0), 2)
         card = tk.Frame(grid, bg=PANEL, padx=12, pady=8)
         card.grid(row=row, column=col, sticky='ew', padx=(0, 6) if not col else (6, 0), pady=4)
         desktop.label(card, name, 10, True, bg=PANEL).pack(anchor='w', pady=(0, 6))
@@ -278,6 +316,8 @@ def build_tribes_profile(desktop, panel, palette, section):
     panel.pending = None
 
     def request(save):
+        if section == 'hud' and not save:
+            reload_center()
         if panel.pending:
             return
         payload = 'read'
