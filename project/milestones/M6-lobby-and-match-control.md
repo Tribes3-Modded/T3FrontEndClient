@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-21
+- Updated: 2026-12-20
 - Target: not set
 - Repos: client, backend
 
@@ -256,3 +256,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-20: #663 again on test .012 (backend #919): the vehicles-off match staged the installed TA-VEH 2026.12.19.001; the vehicles-on match needs 2026.12.20.001, which renamed four material files. mount_match swapped the changed files, but the old names stayed, and vehicle_assets refused the pack folder on every join until a Starter restart. Fix (menu-retire-old-pack-files): between matches the menu's join removes files in a pack folder this match stages but does not list. Guards fail with it reverted. Not verified in game.
 - 2026-12-20: #672 opened (low): the Starter's --prepare-only --menu-open process never gets #666's replace_stale, so a changed file always falls back to a folder of its own. Found on #671; no code yet.
 - 2026-12-21: #676 (dev/aoakeley): Restart after the match is over skips the reason dialog and sends "Rematch" (older hosts accept it); mid-match dialog unchanged; duplicate restart_match removed. Guards rematch-without-reason pass with revert proof; not yet verified on GS01. Host: T3BackEndServer#933.
+- 2026-12-20: Refs #672 (dev/prof1xavier): pass --between-matches to --prepare-only --menu-open when RetailSession.idle_between_matches() is True so stale community files swap in place without falling back to a second full folder; omitted while travelling, stopped, or relaunching. Unit and guard tests pass; live Starter join check pending.

@@ -1077,6 +1077,32 @@ class OneKeptGame(unittest.TestCase):
         self.assertEqual(logged_stage(self.output), run)
         self.assertEqual((kept.game / self.ARENA).read_bytes(), b'another revision, open in the game')
 
+    def test_prepare_only_with_between_matches_replaces_stale_community_file_without_fallback(self):
+        # FIX(prepare-between-matches-stale) #672: when the menu is home between matches,
+        # --prepare-only --between-matches --menu-open replaces stale community files in place.
+        kept = self.menu_session()
+        (kept.game / self.ARENA).parent.mkdir(parents=True)
+        (kept.game / self.ARENA).write_bytes(b'another revision, from the finished match')
+        original_stage = client_preparation.stage
+
+        def stage_with_this_match_map(*args, **kwargs):
+            if kwargs.get('additive'):
+                kwargs['map_overlay'] = self.match_maps()
+            return original_stage(*args, **kwargs)
+
+        with patch.object(client_preparation, 'stage', stage_with_this_match_map):
+            descriptor, = self.run_client('--between-matches', '--menu-open')
+        self.assertEqual(Path(descriptor['path']).parent, kept.lobby)
+        self.assertFalse(any('CLIENT_MENU_FALLBACK' in line for line in self.output))
+        self.assertEqual((kept.game / self.ARENA).read_bytes(), b'arena')
+        # Without --prepare-only, --between-matches never grants replace_stale to another process.
+        self.assertFalse(client_entry.between_matches(
+            None, SimpleNamespace(prepare_only=False, menu_open=True, between_matches=True)
+        ))
+        self.assertFalse(client_entry.between_matches(
+            None, SimpleNamespace(prepare_only=True, menu_open=False, between_matches=True)
+        ))
+
     def test_only_a_menu_fallback_withdraws_an_announced_session(self):
         from client_preparation import logged_stage
         self.assertEqual(logged_stage(['Session: a', 'CLIENT_MENU_FALLBACK|why', 'Session: b']), Path('b'))
