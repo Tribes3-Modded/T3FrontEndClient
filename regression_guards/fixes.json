@@ -191,6 +191,23 @@
       "in_game": "pending: Arx Novena and Beggars Run join, rejoin, carry, drop and return (#555)"
     },
     {
+      "id": "flag-hud-late-state",
+      "issues": [937],
+      "summary": "Repair a late carrier or home update on a loose flag and repeated reversals of local CTF stand labels.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "local-stand-flag-pair",
+        "dropped-flag-icon-refresh",
+        "The native widget exposes CachedHolderInfo and the CTF taken switcher uses slots 7 and 8."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_late_carrier_callback_cannot_reclaim_a_dropped_marker",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_unresponsive_drop_cache_retries_at_most_once_per_second_and_allows_return",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_local_stand_rechecks_a_reversed_taken_label_after_a_second_late_update"
+      ],
+      "in_game": "pending: compare both teams during quick drops, pickups and returns on Blueshift."
+    },
+    {
       "id": "local-stand-flag-pair",
       "issues": [937],
       "summary": "T3BackEndServer#937 keeps each local CTF stand bound to both current pickups and refreshes reversed friendly or enemy taken labels.",

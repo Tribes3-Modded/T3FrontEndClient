@@ -623,6 +623,44 @@ assert(#errors==0,errors[1])
 return true
 ''')
 
+    def test_local_stand_rechecks_a_reversed_taken_label_after_a_second_late_update(self):
+        for viewer in (1, 2):
+            with self.subTest(viewer=viewer):
+                self.run_lua(f"ps.r_TeamId={viewer}\n" + r'''
+local flags={f.flag(1),f.flag(2)}
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=75}},{TeamId=2,Location={X=2,Y=2,Z=75}}}
+local overlay=f.overlay()
+tick(1)
+local switches={}
+for _,w in ipairs(overlay.FlagStands.items) do
+    local team=w.CachedTopFlagStandActor.TeamNum
+    local switch={index=0,calls=0}
+    switches[team]=switch
+    function switch:GetActiveWidgetIndex() return self.index end
+    rawset(w,'BackgroundSwitcher',switch)
+    rawset(w,'CachedCTFType',0)
+    function w:IsFriendly() return team==ps.r_TeamId end
+    function w:OnFlagHeldChanged(flag,state)
+        assert(flag==flags[team] and state.bReturned==false)
+        switch.calls=switch.calls+1
+        switch.index=self:IsFriendly() and 7 or 8
+    end
+    flags[team].heldBy={bReturned=false}
+end
+tick(2)
+for now=3,4 do
+    for team,s in ipairs(switches) do s.index=team==ps.r_TeamId and 8 or 7 end
+    tick(now)
+    for team,s in ipairs(switches) do
+        assert(s.index==(team==ps.r_TeamId and 7 or 8),'repeated wrong taken label survived')
+    end
+end
+tick(5);tick(6)
+assert(switches[1].calls==3 and switches[2].calls==3,'healthy labels replayed')
+assert(#errors==0,errors[1])
+return true
+''')
+
     def test_local_stand_widget_uses_its_own_pickup_cache_and_late_team(self):
         self.run_lua(r'''
 local one,two=f.flag(1),f.flag(2)
@@ -901,6 +939,54 @@ drop(6)
 two.heldBy={bReturned=false,Holder=enemy};attach(two,enemy);tick(8)
 drop(9)
 assert(#errors==0)
+return true
+''')
+
+    def test_late_carrier_callback_cannot_reclaim_a_dropped_marker(self):
+        self.run_lua(self.HELD + r'''
+local carry=two.heldBy
+attach(two,nil)
+tick(3)
+assert(widget.CachedHolderInfo.Holder==nil)
+-- Old carry arrives after our clean release, before the holder field catches up.
+widget:OnFlagHeldChanged(two,carry)
+tick(4)
+assert(not widget.CachedHolderInfo.Holder,'stale carry survived a confirmed detach')
+two.heldBy={bReturned=false}
+widget:OnFlagHeldChanged(two,{bReturned=true})
+tick(5)
+assert(widget.CachedHolderInfo.bReturned==false,'stale home survived a drop')
+local clean=widget.heldCalls
+tick(6);tick(7)
+assert(widget.heldCalls==clean,'clean drop replayed')
+local runner=object('pawn',world)
+two.heldBy={bReturned=false,Holder=runner}
+attach(two,runner)
+tick(8)
+assert(widget.CachedHolderInfo.Holder==runner,'real pickup was lost')
+assert(#errors==0,errors[1])
+return true
+''')
+
+    def test_unresponsive_drop_cache_retries_at_most_once_per_second_and_allows_return(self):
+        self.run_lua(self.HELD + r'''
+attach(two,nil)
+tick(3)
+widget:OnFlagHeldChanged(two,two.heldBy)
+local original=widget.OnFlagHeldChanged
+local attempts=0
+widget.OnFlagHeldChanged=function(self,flag,info,old)
+    attempts=attempts+1
+    if info.bReturned then original(self,flag,info,old) end
+end
+tick(3.01);tick(3.02);tick(3.5);tick(4)
+assert(attempts==1,'stale drop retried per tick')
+tick(4.02)
+assert(attempts==2,'persistent stale drop never retried')
+two.heldBy={bReturned=true}
+tick(4.03)
+assert(widget.CachedHolderInfo.bReturned and attempts==3,'retry timer delayed a return')
+assert(#errors==0,errors[1])
 return true
 ''')
 
