@@ -1378,6 +1378,45 @@
       "in_game": "pending: T3BackEndServer#872 native match"
     },
     {
+      "id": "asset-pack-root-identity",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua finds the turret's root capsule by address and full name, not ==, which never matched two UE4SS wrappers: every turret on Blueshift (test .003, Dec 21) logged floor_kept=0 on host and client and lost its capsule. The same copy keeps the host's explosion-channel Block on that capsule (T3BackEndServer asset-pack-root-explosion). The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "UE4SS giving each call that returns a UObject its own Lua wrapper, with GetAddress and GetFullName on every component.",
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-root-identity, asset-pack-root-explosion; shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_the_root_is_found_through_a_new_wrapper",
+        "test_turret_anim.TurretCollisionClientTest.test_the_retail_capsule_keeps_only_its_floor"
+      ],
+      "in_game": "pending: a TA-BASE match on the test server logs floor_kept=1 on every turret"
+    },
+    {
+      "id": "asset-pack-root-explosion",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua leaves a turret's root capsule its explosion-channel (15) Block, besides its WorldStatic floor. On the host that capsule is where splash damages the non-mesh base turret; DeadManWalking's Spinfusor discs hit TA turrets and did nothing (test .003, Dec 21). The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "asset-pack-root-identity finding the root capsule.",
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-root-explosion; shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_the_root_capsule_keeps_an_explosion_block"
+      ],
+      "in_game": "pending: on a TA-BASE map on the test server, Spinfusor splash damages an enemy turret"
+    },
+    {
       "id": "turret-team-wait",
       "issues": [
         648
