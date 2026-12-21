@@ -1814,6 +1814,21 @@
         "test_vehicle_actions.VehicleEventsTest.test_background_or_unavailable_owned_window_drops_shot_only"
       ],
       "in_game": "pending: Blueshift fullscreen mounted fire, Alt+Tab, re-entry and return to menu."
+    },
+    {
+      "id": "fullscreen-lobby-report",
+      "issues": [650],
+      "summary": "Group fullscreen lobby phase, connection, status and progress in a fixed, scrollable footer so changing messages cannot resize the roster or move match actions.",
+      "code": ["desktop_launcher.py"],
+      "depends_on": [
+        "PanelWindow.position measures fullscreen_status for the popup geometry.",
+        "The embedded lobby banner displays only the room heading while the report owns the phase."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_fullscreen_lobby_report_keeps_the_panel_and_roster_still",
+        "test_desktop_launcher.DesktopTest.test_fullscreen_status_follows_connection_and_preparation_across_pages"
+      ],
+      "in_game": "pending: verify the embedded lobby while map sync starts and stops in the next test Starter."
     }
   ]
 }

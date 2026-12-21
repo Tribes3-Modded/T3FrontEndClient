@@ -1346,14 +1346,13 @@ class Desktop:
         self.copy_code_button.configure(pady=3)
         self.copy_code_button.pack(side='right',padx=(12,0))
         if self.embedded:
-            banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.74i'))
+            self.lobby_banner = banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.51i'))
             banner.pack(side='left', fill='x', expand=True)
 
             def update_title(*_):
-                banner.caption(self.room_heading.get(), self.phase.get())
+                banner.caption(self.room_heading.get())
 
             self.room_heading.trace_add('write', update_title)
-            self.phase.trace_add('write', update_title)
         else:
             tk.Label(heading, textvariable=self.room_heading, bg=PANEL, fg=TEXT, font=('Segoe UI', 17, 'bold'),
                      anchor='w').pack(side='left', fill='x', expand=True)
@@ -2113,6 +2112,21 @@ class Desktop:
                                   troughcolor=self.skin_color('#0b1a29'), thickness=4)
         self.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
                                                    mode='determinate')
+        # FIX(fullscreen-lobby-report) #650
+        # Depends on: PanelWindow.position sizing the popup from this footer's requested height.
+        # Keep progress space even when idle. A Text widget requests lines, independent of its content.
+        self.lobby_report_panel = panel = tk.Frame(footer, bg=background, padx=10, pady=3)
+        track = tk.Frame(panel, height=5, bg=background)
+        track.pack(side='bottom', fill='x')
+        self.lobby_report_progress = ttk.Progressbar(track, style='Fullscreen.Horizontal.TProgressbar')
+        report = self.lobby_report = tk.Text(panel, height=3, width=1, wrap='word', state='disabled',
+                                            bg=background, fg=self.skin_color(MUTED), relief='flat',
+                                            highlightthickness=0, borderwidth=0, font=('Segoe UI', 10))
+        scroll = ttk.Scrollbar(panel, command=report.yview)
+        scroll.pack(side='right', fill='y')
+        report.configure(yscrollcommand=scroll.set)
+        report.tag_configure('phase', foreground=self.skin_color(ACCENT))
+        report.pack(fill='both', expand=True)
         self.fullscreen_status_width = None
         self.fullscreen_status_values = None
 
@@ -2137,14 +2151,44 @@ class Desktop:
         if progress is not None and not map_notice:
             map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
         map_queue = self.map_queue_notice.get() if getattr(self, 'map_active', None) is not None else ''
-        messages = (str(self.release_progress.cget('text')), map_queue or map_notice,
-                    self.preparation.get(), self.status.get())
+        in_lobby = (self.current_panel == 'lobbies' and self.room is not None and not self.entry_open
+                    and self.lobby_panel.winfo_manager())
+        release = str(self.release_progress.cget('text'))
+        messages = ((self.status.get(), self.preparation.get(), map_queue, map_notice, release) if in_lobby
+                    else (release, map_queue or map_notice, self.preparation.get(), self.status.get()))
         activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
             'Community service connected.', 'Checking community service…')))
-        values = connection, activity, progress
+        phase = self.phase.get() if in_lobby else None
+        values = connection, activity, progress, phase
         if values == self.fullscreen_status_values:
             return
         self.fullscreen_status_values = values
+        if in_lobby:
+            report = self.lobby_report
+            if not self.lobby_report_panel.winfo_manager():
+                for widget in (self.fullscreen_server, self.fullscreen_activity, self.fullscreen_progress):
+                    widget.pack_forget()
+                self.lobby_report_panel.pack(fill='x')
+                top = '1.0'
+            else:
+                top = report.index('@0,0')
+            report.configure(state='normal')
+            report.delete('1.0', 'end')
+            report.insert('end', phase, 'phase')
+            report.insert('end', '\n' + connection)
+            if activity:
+                report.insert('end', '\n' + activity)
+            report.configure(state='disabled')
+            report.yview(top)
+            if progress is None:
+                self.lobby_report_progress.place_forget()
+            else:
+                self.lobby_report_progress.configure(value=progress[0], maximum=progress[1])
+                self.lobby_report_progress.place(relwidth=1, relheight=1)
+            return
+        if self.lobby_report_panel.winfo_manager():
+            self.lobby_report_panel.pack_forget()
+            self.fullscreen_server.pack(fill='x')
         self.fullscreen_server.configure(text=connection)
         self.fullscreen_activity.configure(text=activity)
         if activity and not self.fullscreen_activity.winfo_manager():
