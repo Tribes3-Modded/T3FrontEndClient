@@ -25,10 +25,13 @@ GENERATOR = {
 
 COMPONENT = r"""
 function component()
- local c={calls={}}
+ -- client.lua forces the reference pose on every skeletal pack model for its pose check (#633).
+ local c={calls={},bForceRefpose=true,asset={}}
  local function call(name) return function(self,...) c.calls[#c.calls+1]={name,...} end end
  c.SetAnimationMode=call('SetAnimationMode');c.SetAnimation=call('SetAnimation');c.SetPosition=call('SetPosition')
  c.Play=call('Play');c.Stop=call('Stop')
+ function c:GetSkeletalMeshAsset() return self.asset end
+ function c:SetSkinnedAssetAndUpdate(mesh,reinit) self.calls[#self.calls+1]={'SetSkinnedAssetAndUpdate',mesh==self.asset,reinit} end
  function c:SetPlayRate(rate) self.rate=rate;self.calls[#self.calls+1]={'SetPlayRate',rate} end
  return c
 end
@@ -105,6 +108,18 @@ class LoopPlayerTest(unittest.TestCase):
         state['powered'] = True
         self.module.tick(0.25)
         self.assertAlmostEqual(component.rate, 0.5)    # and spins back up at m_fAnimInterpSpeed
+
+    def test_the_loop_draws_only_once_the_forced_pose_is_cleared(self):
+        """FIX(objective-loop-rate) guard: a forced reference pose draws no animation (test .002, Dec 21)."""
+        component = self.lua.globals().component()
+        self.assertTrue(self.module.bind('gen1', component, self.loop, lambda name: False))
+        self.assertIs(component.bForceRefpose, False)
+        component.SetPlayRate = None  # the next tick fails: back to the checked, forced reference pose
+        self.module.tick(0.1)
+        self.assertTrue(self.log[-1].startswith('ASSET_PACK_LOOP_STATIC|id=gen1|reason='), self.log)
+        self.assertIs(component.bForceRefpose, True)
+        last = component.calls[len(component.calls)]
+        self.assertEqual((last[1], last[2], last[3]), ('SetSkinnedAssetAndUpdate', True, True))
 
     def test_a_missing_sequence_leaves_the_model_still(self):
         self.loop.asset = '/Game/Missing.Missing'
