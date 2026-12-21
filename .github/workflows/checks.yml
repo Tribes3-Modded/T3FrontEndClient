@@ -7,6 +7,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# FIX(ci-cancel-superseded) T3BackEndServer#913: a newer push, edit or label on a pull request cancels its older run.
+# Depends on: pull_request runs grouped per PR number; pushes to test, production and main never cancelled.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
     runs-on: windows-latest
