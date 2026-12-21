@@ -101,6 +101,8 @@ class VehicleActions:
         self.confirmed = 0
         self.last_poll = time.monotonic()
         self.shot = None
+        self.renewal = None
+        self.renewal_accepted = None
         self.fire_outcomes = set()
         self.partial_deadline = 0
         # A retained stage can have a previous game's events, including a partial line.
@@ -157,6 +159,32 @@ class VehicleActions:
             # A lost shot, unavailable focus or closed session cannot interrupt an exit.
             self._outcome('worker_error')
 
+    # FIX(vehicle-fire-during-renewal) backend #926
+    # Depends on: the Direct sender's separate fire sequence and the host
+    # checking the current grant, occupied seat and live pawn on every shot.
+    def _renew(self, active, instance):
+        # Only the reader changes the binding. A late response can revoke a
+        # confirmation but must never restore it after a reconnect or exit.
+        try:
+            if not active():
+                self.renewal_accepted = False
+            elif self.bound != instance or self.confirmed != instance:
+                self.renewal_accepted = None
+            else:
+                self.renewal_accepted = self.send('bound', instance)
+        except (OSError, ValueError, RuntimeError):
+            self.renewal_accepted = False
+            self._outcome('relay_stopped')
+
+    def _finish_renewal(self, *, wait=False):
+        if self.renewal is None or (not wait and self.renewal.is_alive()):
+            return True
+        self.renewal.join()
+        self.renewal = None
+        if self.renewal_accepted is not True:
+            self.confirmed = 0
+        return self.renewal_accepted is not False
+
     def poll(self, active):
         # A slow HTTP request or a suspended launcher must not replay old
         # fire events. The previous read bounds the age of new complete lines.
@@ -164,19 +192,18 @@ class VehicleActions:
         self.last_poll = time.monotonic()
         data = self._read()
         if not data:
-            return True
+            return self._finish_renewal()
         records = (self.partial + data).split(b'\n')
         first_deadline = self.partial_deadline if self.partial else deadline
         self.partial = records.pop()
         self.partial_deadline = deadline if records else first_deadline
         pending = []
-        previous = self.confirmed
         shot = None
         for index, line in enumerate(records):
             marker = line.removesuffix(b'\r')
             if marker in (b'RECONNECTING_TO_FIXED_SERVER', b'JOIN_REQUESTED', b'RUNTIME_LOADED|client'):
                 self.ready = False
-                previous = self.confirmed = 0
+                self.confirmed = 0
                 shot, self.bound = None, 0
                 pending.clear()
             elif marker in (b'POST_MATCH_SCOREBOARD_VISIBLE', b'POST_MATCH_RETURN_READY'):
@@ -206,15 +233,35 @@ class VehicleActions:
                     else:
                         shot, self.bound = None, 0
                         pending.append((action, instance))
+        # Serialize seat changes. Keep the original trigger deadline even
+        # when a new binding has to wait for a prior renewal.
+        same_seat = bool(pending) and all(item == ('bound', self.confirmed) for item in pending)
+        if not self._finish_renewal(wait=bool(pending) and not same_seat):
+            return False
         # FIX(vehicle-fire-renewal) backend #926
         # Depends on: separate shot and seat sequences and the host rechecking
         # the active grant, bound instance and live possession for every shot.
         # Do not spend a fresh shot's half-second budget waiting for an HTTP
         # renewal of the same seat. Initial binds and seat changes still go first.
-        renewing = (shot and shot == previous and pending
-                    and all(item == ('bound', shot) for item in pending))
+        renewing = same_seat and self.confirmed != 0
         if renewing:
-            self._dispatch(active, shot, expires)
+            if shot:
+                self._dispatch(active, shot, expires)
+            # A refresh still in flight covers a duplicate heartbeat.
+            if self.renewal is not None:
+                return True
+            # The next click may arrive *after* this poll, during the HTTP
+            # request. Keep polling the owned file at the usual cadence.
+            if not active():
+                return False
+            self.renewal_accepted = False
+            self.renewal = threading.Thread(target=self._renew, args=(active, self.confirmed),
+                                            name='match-vehicle-renewal', daemon=True)
+            try:
+                self.renewal.start()
+                return True
+            except (OSError, RuntimeError):
+                self.renewal = None  # Fall back to the ordered seat path.
         for action, instance in pending:
             if not active():
                 return False
