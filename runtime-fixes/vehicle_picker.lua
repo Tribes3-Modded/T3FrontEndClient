@@ -134,7 +134,7 @@ return function(env)
    for _,f in ipairs(frames) do f.slot:SetPosition(at) end
    lastFrame=frame
   end
-  local text=message or 'Press a vehicle key to deploy'
+  local text=message or 'Vehicle station'
   if text~=lastCaption then caption:SetText(FText(text));lastCaption=text end
   return true
  end

@@ -19,7 +19,7 @@ for about four seconds. A blocked pad or loss of power cancels boarding.
 The holographic picker displays three rotating vehicle previews in the
 match HUD. The bay turns amber when you request it. Read the message
 below the controls for host feedback. A highlight only means a request
-was made. Board a nearby teammate with F8 when that option appears.
+was made. Use E beside a friendly vehicle to board.
 Walking away, opening a menu or taking a seat clears the picker. If the
 artwork cannot be displayed the keyboard prompt remains available.
 
@@ -31,34 +31,35 @@ Direct builder needs its paired picker allowlist before packaging.
 | Control | Action |
 | --- | --- |
 | F5 / F6 / F7 | Grav Cycle / Beowulf / Shrike |
-| F8 | Board a teammate's Grav Cycle or Beowulf |
+| E | Pilot a parked vehicle, ride with a teammate or exit |
 | W / S | Forward / reverse |
 | Mouse | Shrike yaw and pitch. Bank follows turns. |
 | A / D | Turn |
 | Left Shift | Boost forward |
 | Space / Ctrl | Add vertical thrust up / down |
-| Left mouse | Fire the mounted gun when the hint appears |
-| Home or Backspace | Exit |
+| Left mouse | Fire the mounted gun from an armed seat |
+| F8 / Home or Backspace | Alternate board / exit controls |
 
 Release the controls once after boarding or returning from a menu.
 The Grav Cycle and Beowulf hover automatically. They have one passenger
 seat each. The Shrike is pilot only. To ride along, approach the free
-seat without a flag and have the driver slow to 14 km/h or less. Press
-F8 when prompted. Each occupant gets a chase camera, seat label and speed
+seat without a flag and have the driver slow to 14 km/h or less. Press E.
+Each occupant gets a chase camera, seat label and speed
 display. Only the driver steers. Spectators can see the craft.
 
-The F8 hint measures from the nearest rotated hull box, including the
+Boarding range is measured from the nearest rotated hull box, including the
 overhang at the rear. The allowed gap is 2.4 m horizontally and 2.4 m
 vertically. The host still checks occupancy, team and an unobstructed
 path. At zero hull health, thrust and turning stop even if a blocked
 exit keeps the crew in the vehicle. Exit keys remain active.
 
-Home or Backspace lets a passenger leave independently. Leave room on
+Press E to leave independently. Leave room on
 either side of the hull. If the driver exits first, the host unloads
-the passenger before removing the vehicle.
+the passenger before parking the vehicle. It keeps its damage and counts
+toward the team limit. A nearby teammate can take the controls with E.
 
 For TA-VEH .001, release the left mouse button after seating. When the
-hull reading arrives and **LMB fire** appears, hold to fire every 1.4
+hull reading arrives, click to fire or hold for a shot every 1.4
 seconds. Steer the hull to aim. The small gold plus marks the next
 barrel's direction at 120 m. Close targets may be offset. The Shrike and
 Grav Cycle alternate barrels. The Beowulf driver fires the main gun and
