@@ -1219,6 +1219,19 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "vehicle-station-missing-pawn",
+      "issues": [638],
+      "summary": "Skip teammates with missing or invalid pawns so the station still deploys for a later teammate and folds when the last occupant loses their pawn.",
+      "code": ["runtime-fixes/vehicle_anim.lua"],
+      "depends_on": [
+        "The Starter valid helper accepts nil or a UObject. A player state may outlive its pawn."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_station_skips_missing_and_invalid_pawns_before_a_live_teammate"
+      ],
+      "in_game": "pending: approach and leave a station while a teammate respawns"
+    },
+    {
       "id": "vehicle-scenery-animation",
       "issues": [638],
       "summary": "TA's station and pad play their own sequences for every viewer: the rest sequence starts only after the #633 reference pose check, and its pose must match the pack's before any trigger plays. A teammate in the station's own touch cylinder deploys it and leaving collapses it; an order deploys and spins the pad and collapses the station; boarding (T3VehicleBoardV1) folds the pad and spins it down. The spin is the player's alone, on a poseable copy; vehicle_lights only lights the pad. Any failure leaves the static checked model.",
