@@ -1936,6 +1936,23 @@
       "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then a TA-BASE map with sensors shows the TA sensor, players stop on it, and it spins while powered."
     },
     {
+      "id": "vehicle-delayed-view-target",
+      "issues": [258, 926],
+      "summary": "Pilot and gunner fire can recover when the view target settles after PlayerState on the same vehicle.",
+      "code": ["runtime-fixes/vehicle_view.lua"],
+      "depends_on": [
+        "vehicle-driver-view",
+        "The original one-second PlayerState recovery deadline and an unchanged seat, owner and hull.",
+        "A live foreign view cancels recovery. Fresh health and a released trigger are still required."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_chase_waits_for_the_same_seat_target_after_player_state_recovers",
+        "test_vehicle_client.VehicleClientTests.test_delayed_chase_never_reclaims_a_foreign_view_or_extends_its_deadline",
+        "test_vehicle_client.VehicleClientTests.test_lost_state_never_reclaims_foreign_view_or_changed_seat"
+      ],
+      "in_game": "pending: confirm the pilot and gunner can fire after a delayed view target on Blueshift."
+    },
+    {
       "id": "vehicle-pilot-camera-handoff",
       "issues": [258, 926],
       "summary": "Keep the pilot chase camera through a verified local-to-replicated mesh change so the same driver can rearm after a fresh hull reading.",

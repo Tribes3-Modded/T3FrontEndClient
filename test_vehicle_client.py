@@ -587,6 +587,54 @@ class VehicleClientTests(unittest.TestCase):
                     """)
                     self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|77'])
 
+    def test_chase_waits_for_the_same_seat_target_after_player_state_recovers(self):
+        for role, gunner in (('grav_cycle', False), ('scout_flier', False),
+                             ('assault_tank', False), ('assault_tank', True)):
+            for missing in ('pc', 'pc.Pawn'):
+                with self.subTest(role=role, gunner=gunner, missing=missing):
+                    run = self.start(WEAPON_FIXTURE)
+                    run(f"mount(42,'{role}',{str(gunner).lower()});tick();missing={missing}")
+                    run("""
+                        local first=camera
+                        missing.PlayerState=nil;tick(held,.02)
+                        assert(first.dead)
+                        missing.PlayerState=ps
+                        -- The destroyed camera can still be the target until the engine clears it.
+                        tick(held,.02);pc.target=nil;tick(held,.03)
+                        assert(camera==first and #actions==0)
+                        pc.target=pc.Pawn;tick(held,.02)
+                        assert(camera~=first and pc.target==camera,'chase never recovered')
+                        tick();tick(held);assert(#actions==0)
+                        service.health(pc,'42|1|900|900');tick(held)
+                        assert(#actions==0)
+                        for i=1,5 do tick(nil,1);tick(held,1) end
+                        service.stop()
+                        assert(camera.dead and pc.target==pc.Pawn)
+                    """)
+                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|42'] * 5)
+
+    def test_delayed_chase_never_reclaims_a_foreign_view_or_extends_its_deadline(self):
+        for change in ('pc.target=object()', 'pc.bShowMouseCursor=true', 'clock.paused=true',
+                       'pc.AcknowledgedPawn=p', 'tick(held,.65)', 'tick(held,-.5)'):
+            with self.subTest(change=change):
+                run = self.start(WEAPON_FIXTURE)
+                run("""
+                    mount(42,'assault_tank',true);tick()
+                    first=camera;pc.PlayerState=nil;tick(held,.02)
+                    pc.PlayerState=ps;pc.target=nil;tick(held,.4)
+                """)
+                run(change)
+                run("""
+                    local before=pc.target
+                    tick(held,.02)
+                    assert(pc.target==before and first.dead)
+                    pc.target=pc.Pawn;pc.bShowMouseCursor=false;clock.paused=false
+                    pc.AcknowledgedPawn=pc.Pawn
+                    tick();service.health(pc,'42|1|900|900');tick();tick(held)
+                    assert(first==camera and pc.target==pc.Pawn and #actions==0)
+                    service.stop()
+                """)
+
     def test_lost_state_never_reclaims_foreign_view_or_changed_seat(self):
         for event in ('pc.target=object()', 'pc.remote=true', 'ps.r_bDead=true',
                       'ps.bOnlySpectator=true', 'ps.r_TeamId=1', 'pc.Pawn.Controller=object()',
