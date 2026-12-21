@@ -150,6 +150,13 @@ class CommunityGame:
             if vehicle_packs is not None:
                 argv += ['--asset-packs', json.dumps(vehicle_packs, separators=(',', ':'), sort_keys=True)]
             if getattr(self.retail_session, 'stable', None) is not None:
+                # FIX(prepare-between-matches-stale) #672: tell the --prepare-only subprocess when the menu's
+                # kept game is idle between matches so it replaces stale community files in place instead of
+                # falling back to a second full folder. Never passed while a match is running.
+                # Depends on: RetailSession.idle_between_matches() and client_entry --between-matches.
+                idle_check = getattr(self.retail_session, 'idle_between_matches', None)
+                if callable(idle_check) and idle_check():
+                    argv.append('--between-matches')
                 # The menu's game is running from the kept game folder; this match only adds its maps (#394).
                 argv.append('--menu-open')
             self.preparation_thread=threading.Thread(target=self._prepare,args=(argv,artifacts),name='client-preparation',daemon=False)

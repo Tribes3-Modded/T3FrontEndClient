@@ -69,6 +69,29 @@ class CommunityPreparationTest(unittest.TestCase):
   self.game.preparation_status=None
   self.assertTrue(self.game.prepare());self.game.preparation_thread.join(3)
   self.assertEqual(self.calls[2][-1],'--menu-open')
+  self.assertNotIn('--between-matches',self.calls[2])
+ def test_prepare_passes_between_matches_only_when_menu_is_idle_between_matches(self):
+  import phoenix_retail_start as retail
+  self.game.owner.run_owned_job=self.ready_owner
+  self.gate.set()
+  session=retail.RetailSession(self.game.workspace/'game',self.game.workspace/'profile',self.game.workspace/'ex','args')
+  session.stable=object()
+  self.game.retail_session=session
+  # Idle between matches -> passes --between-matches before --menu-open
+  self.assertTrue(self.game.prepare());self.game.preparation_thread.join(3)
+  self.assertIn('--between-matches',self.calls[0])
+  self.assertEqual(self.calls[0][-1],'--menu-open')
+  # While a match is running (travelling=True) -> refuses by omitting --between-matches
+  session.travelling=True
+  self.game.preparation_status=None
+  self.assertTrue(self.game.prepare());self.game.preparation_thread.join(3)
+  self.assertNotIn('--between-matches',self.calls[1])
+  self.assertEqual(self.calls[1][-1],'--menu-open')
+  # Stopped or relaunching -> also omits --between-matches
+  session.travelling=False;session.relaunch.set()
+  self.game.preparation_status=None
+  self.assertTrue(self.game.prepare());self.game.preparation_thread.join(3)
+  self.assertNotIn('--between-matches',self.calls[2])
  def test_close_cancels_owned_preparation_and_never_launches_game(self):
   self.game.owner.run_owned_job=self.ready_owner;self.game.prepare();self.assertTrue(self.entered.wait(2))
   self.game.stop();self.gate.set();self.game.preparation_thread.join(3)
