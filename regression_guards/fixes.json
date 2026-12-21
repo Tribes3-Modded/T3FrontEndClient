@@ -191,6 +191,20 @@
       "in_game": "pending: Arx Novena and Beggars Run join, rejoin, carry, drop and return (#555)"
     },
     {
+      "id": "local-stand-flag-pair",
+      "issues": [937],
+      "summary": "T3BackEndServer#937 keeps each local CTF stand bound to both current pickups and refreshes reversed friendly or enemy taken labels.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "map-tool-local-flag-stands",
+        "The game state returns one pickup per team. Retail CTF FlagBase uses taken slots 7 and 8."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_local_stands_repair_opposite_pickup_and_wrong_away_label"
+      ],
+      "in_game": "pending: check both teams on Blueshift through pickup, drop, return and rejoin."
+    },
+    {
       "id": "retail-stands-no-local-copies",
       "issues": [
         511,
