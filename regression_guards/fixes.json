@@ -1901,6 +1901,25 @@
       "in_game": "pending: compare the mounted HUD and launcher outcomes with host shots on the next paired test build."
     },
     {
+      "id": "vehicle-fire-during-renewal",
+      "issues": [926],
+      "summary": "Keep reading fresh mounted shots while a confirmed seat renewal awaits its HTTP reply (T3BackEndServer#926).",
+      "code": ["vehicle_actions.py"],
+      "depends_on": [
+        "The Direct sender uses separate seat and trigger sequences. The host independently checks the current player grant, seat confirmation, possession and cooldown.",
+        "Initial binds, seat changes and exits stay ordered. A renewal result must never rebind a reset seat. The original half-second fire deadline and focus check still apply."
+      ],
+      "guards": [
+        "test_vehicle_actions.DirectVehicleTest.test_shot_written_during_renewal_posts_before_seat_reply",
+        "test_vehicle_actions.DirectVehicleTest.test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity",
+        "test_vehicle_actions.VehicleEventsTest.test_late_renewal_cannot_restore_a_reset_seat",
+        "test_vehicle_actions.VehicleEventsTest.test_failed_renewal_drops_confirmation_and_rejection_stops_reader",
+        "test_vehicle_actions.VehicleEventsTest.test_renewal_thread_start_failure_preserves_ordered_exit",
+        "test_vehicle_actions.VehicleEventsTest.test_suspended_reader_drops_aged_shots_including_partial_lines"
+      ],
+      "in_game": "pending: verify click and held fire through multiple five-second seat renewals on the Dev Starter."
+    },
+    {
       "id": "vehicle-fire-renewal",
       "issues": [926],
       "summary": "A fresh fire event need not wait behind renewal of a previously accepted seat (T3BackEndServer#926).",
