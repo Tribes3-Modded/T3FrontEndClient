@@ -153,7 +153,7 @@ modules.spawn=function(ctx)
  assert(ctx.replica)
  return {bind_replica=function(v)
   local body=object()
-  function body:K2_SetRelativeRotation(rot) self.rot=rot end
+  function body:K2_SetRelativeRotation(rot) self.rot,self.RelativeRotation=rot,rot end
   local hull={body=body,boxes={}}
   for i,b in ipairs(v.parts or {{extent={X=60,Y=50,Z=40}}}) do
    local box=object()
@@ -175,6 +175,11 @@ modules.ground=function(ctx,rangeOnly)
  return function()return 0 end,function()groundReleased=groundReleased+1 end,
         function(a,b,boxes,delta)
          assert(a==pc.Pawn and b==pc.Pawn)
+         if delta.tilt then
+          assert(delta.tilt.from.Yaw and delta.tilt.to.Roll)
+          if loseSeat then pc.Pawn=p end
+          return blockTilt==true
+         end
          checkedDelta=delta
          return wall==true
         end
@@ -1606,6 +1611,27 @@ class VehicleClientTests(unittest.TestCase):
             possess(p);tick();assert(delay==16)
             crewVehicle(6,'grav_cycle');local proxy=ride(6);tick()
             assert(delay==16 and pc.Pawn==proxy)
+        """)
+
+    def test_shrike_pilot_keeps_a_clear_hull_while_backing_out(self):
+        run = self.start()
+        run("""
+            local v=vehicle(84,'scout_flier');possess(v)
+            local writes=0
+            visible[84].pilotPose=function() writes=writes+1 end
+            function pc:GetInputAnalogKeyState(key) return key.KeyName=='MouseY' and -20 or 0 end
+            tick();tick()
+            local before=writes
+            blockTilt=true
+            tick({S=true},.02)
+            assert(writes==before,'pilot tilted into cover')
+            assert(v.input.X<0 and not v.CharacterMovement.stopped)
+            blockTilt=false
+            tick({S=true},.02)
+            assert(writes==before+1)
+            loseSeat=true;v.input=nil
+            tick({W=true},.02)
+            assert(not v.input and writes==before+1)
         """)
 
     def test_shrike_mouse_turn_dive_and_pullout(self):

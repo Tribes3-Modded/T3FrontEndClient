@@ -254,8 +254,20 @@ return function(env,rangeOnly)
    local yaw=delta.yaw or 0
    assert(finite(yaw) and math.abs(yaw)<=180,'invalid sweep yaw')
    local steps=math.max(1,math.min(16,math.ceil(math.abs(yaw)/2)))
-   local pivot
-   if yaw~=0 then
+   -- FIX(shrike-tilt-clearance) backend #906, Starter #258
+   -- Depends on: pack boxes attached to the body at the pawn pivot and
+   -- checking pitch/bank before either the mesh or query body is tilted.
+   local pivot,arc
+   if delta.tilt then
+    local a,b=delta.tilt.from,delta.tilt.to
+    local function change(x,y)
+     assert(finite(x) and finite(y),'invalid tilt')
+     return math.abs((x-y+180)%360-180)
+    end
+    assert(yaw==0,'tilt must be checked separately from steering')
+    arc=math.min(2,math.rad(change(a.Pitch,b.Pitch)+change(a.Roll,b.Roll)+change(a.Yaw,b.Yaw)))
+   end
+   if yaw~=0 or arc then
     pivot=pawn:K2_GetActorLocation()
     assert(xyz(pivot),'invalid turn pivot')
    end
@@ -274,7 +286,15 @@ return function(env,rangeOnly)
     local p,r=c:K2_GetComponentLocation(),c:K2_GetComponentRotation()
     assert(xyz(p) and finite(r.Pitch) and finite(r.Yaw) and finite(r.Roll),'invalid box pose')
     local start,turn=p
-    if pivot then e,turn=turningBox(pivot,p,r,e,yaw/steps) end
+    if arc then
+     -- The corner displacement cannot exceed radius times the sum of
+     -- the rotation angles (or the diameter). Include the wing offset.
+     local radius=math.sqrt((p.X-pivot.X)^2+(p.Y-pivot.Y)^2+(p.Z-pivot.Z)^2)
+                 +math.sqrt(e.X^2+e.Y^2+e.Z^2)
+     local pad=radius*arc
+     assert(finite(pad),'invalid tilt sweep')
+     e={X=e.X+pad,Y=e.Y+pad,Z=e.Z+pad}
+    elseif pivot then e,turn=turningBox(pivot,p,r,e,yaw/steps) end
     for j=1,steps do
      local t=j/steps
      local dest={X=p.X+delta.X*t,Y=p.Y+delta.Y*t,Z=p.Z+delta.Z*t}

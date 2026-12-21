@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-20
+- Updated: 2026-12-21
 - Target: not set
 - Repos: client, backend
 
@@ -56,3 +56,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-20: issue-258-vehicle-exit pairs backend #906 with Starter #258. Use E for boarding and exit, retain left-click fire, remove ride instructions, refresh first-person view and resolve pad animations again on repeat orders. Raised vehicle speeds by 15%. Blueshift .004 passed scripted movement, exit and second possession in the offline kit after a repeat-order crash fix. Multiplayer and rendered view checks pending.
 - 2026-12-20: T3BackEndServer#926. Dispatch fresh shots independently of a slow renewal of the same confirmed seat. Show the crew why a shot failed and log each relay outcome once. Offline timing and HUD checks cover the reported path. In-game verification on Blueshift is pending.
 - 2026-12-20: T3BackEndServer#926. Fullscreen travel reuses the menu process, so use its native execution receipt for the mounted weapon focus check. A local replay of the .001 Starter lost both shots. With the fix the Direct handler accepted both, and the trigger file survived exit. Windows foreground and process calls were simulated. Live firing remains pending.
+- 2026-12-21: Backend #906 and Starter #258. Check the wing arc before tilting the temporary pilot model and hull. Offline Lua tests reproduced blocked tilts and verified that clear movement remains available. Native landing and exit checks pending.
