@@ -161,6 +161,23 @@ class VehicleAnimationTests(unittest.TestCase):
             assert(stationMesh.plays[3]=='A_STN_Vehicle_Collapse' and seen('event=use_leave'))
         """)
 
+    def test_station_skips_missing_and_invalid_pawns_before_a_live_teammate(self):
+        self.run_lua("""
+            ready()
+            player(1,1000,0,20)
+            players[1].GetPawn=function() return nil end
+            local stale=player(1,1000,0,20)
+            stale.dead=true
+            step(.2)
+            assert(#stationMesh.plays==1)
+            local mate=player(1,1000,0,20)
+            step(.2)
+            assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy')
+            mate.dead=true
+            step(.2)
+            assert(stationMesh.plays[3]=='A_STN_Vehicle_Collapse')
+        """)
+
     def test_pad_order_deploys_and_spins_and_boarding_folds_and_spins_down(self):
         self.run_lua("""
             ready()

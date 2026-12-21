@@ -183,7 +183,10 @@ return function(env)
    local ps=element:get()
    if not valid(ps) or ps.r_TeamId~=item.team or ps.bOnlySpectator or ps.r_bDead then return end
    local pawn=ps:GetPawn()
-   local capsule=valid(pawn) and pawn.CapsuleComponent
+   -- FIX(vehicle-station-missing-pawn) #638
+   -- Depends on: valid accepting only nil or an object. A teammate can have no pawn during respawn.
+   if not valid(pawn) then return end
+   local capsule=pawn.CapsuleComponent
    if not valid(capsule) then return end
    local pos=pawn:K2_GetActorLocation()
    local reach=at.radius+capsule:GetScaledCapsuleRadius()
