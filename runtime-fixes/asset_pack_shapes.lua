@@ -257,6 +257,44 @@ local function add_copies(ue,actor,shapes,profiles)
  return made,nil
 end
 
+-- FIX(asset-pack-explosion-receiver) #945: each pack actor answers explosions with exactly one part.
+-- Depends on: the radar probe (local dev kit, Katabatic, Dec 21): splash damaged the retail radar only while some
+-- part Blocked ECC_EXPLOSION (none: no damage in 40 s), and one added BoxComponent (QueryOnly, object WorldStatic,
+-- Block on ECC_EXPLOSION only) took every disc (7 of 7) with both retail parts ignoring it; while the TA-BASE radar,
+-- whose 8 overlapping copies all Block ECC_EXPLOSION, took none (test .003 and .004). Why the copies do not count is
+-- not settled (#945), so the receiver is exactly the part the probe measured. asset-pack-root-explosion: a kept root
+-- capsule that Blocks ECC_EXPLOSION is the receiver instead (the turret). Plain actors take no damage yet (#947).
+-- One QueryOnly box around every shape (an axis-aligned box over each shape's bounding sphere) that Blocks only the
+-- explosion channel, or nil and the reason.
+local function explosion_box(ue,actor,shapes)
+ local low,high={X=math.huge,Y=math.huge,Z=math.huge},{X=-math.huge,Y=-math.huge,Z=-math.huge}
+ for _,shape in ipairs(shapes) do
+  local reach
+  if shape.kind=='box' then reach=math.sqrt(shape.extent.X^2+shape.extent.Y^2+shape.extent.Z^2)
+  elseif shape.kind=='sphere' then reach=shape.radius
+  else reach=math.sqrt(shape.radius^2+shape.half_height^2) end
+  for _,axis in ipairs({'X','Y','Z'}) do
+   low[axis]=math.min(low[axis],shape.location[axis]-reach)
+   high[axis]=math.max(high[axis],shape.location[axis]+reach)
+  end
+ end
+ local class=ue.load_class(CLASSES.box)
+ if not ue.valid(class) then return nil,'class_explosion_box' end
+ local box=actor:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},
+                                     Scale3D={X=1,Y=1,Z=1}},false)
+ if not ue.valid(box) then return nil,'component_explosion_box' end
+ box:SetAbsolute(true,true,true)
+ box:K2_SetWorldTransform({Rotation={X=0,Y=0,Z=0,W=1},Translation={X=(low.X+high.X)/2,Y=(low.Y+high.Y)/2,
+                           Z=(low.Z+high.Z)/2},Scale3D={X=1,Y=1,Z=1}},false,{},true)
+ box:SetBoxExtent({X=(high.X-low.X)/2,Y=(high.Y-low.Y)/2,Z=(high.Z-low.Z)/2},true)
+ box:SetCollisionObjectType(0)
+ for channel=0,CHANNELS-1 do
+  box:SetCollisionResponseToChannel(channel,channel==ECC_EXPLOSION and RESPONSE_BLOCK or RESPONSE_IGNORE)
+ end
+ box:SetCollisionEnabled(QUERY_ONLY)
+ return box,nil
+end
+
 local function apply(ue,actor,shapes)
  if not ue.valid(actor) or type(shapes)~='table' or #shapes<1 then return nil,'actor' end
  local primitive=ue.load_class('/Script/Engine.PrimitiveComponent')
@@ -342,8 +380,34 @@ local function apply(ue,actor,shapes)
  if waiting then profiles[2].enabled=QUERY_ONLY end
  if own then profiles={profiles[1]} end
  local object,enabled=profiles[1].object,profiles[1].enabled
+ local root=nil
+ pcall(function() root=actor:K2_GetRootComponent() end)
+ local capsuleClass=ue.load_class(CLASSES.capsule)
+ local function movement_root(component)
+  local found=false
+  if root~=nil and ue.valid(capsuleClass) then
+   pcall(function() found=same_object(component,root) and component:IsA(capsuleClass) end)
+  end
+  return found
+ end
+ local rootExplosion=false
+ for _,component in ipairs(retail) do
+  if movement_root(component) and component:GetCollisionResponseToChannel(ECC_EXPLOSION)==RESPONSE_BLOCK then
+   rootExplosion=true
+  end
+ end
  local made,failure=add_copies(ue,actor,shapes,profiles)
  if not made then return nil,failure end
+ -- asset-pack-explosion-receiver: no copy answers explosions; the root capsule or one box does.
+ local box=nil
+ if not rootExplosion then
+  box,failure=explosion_box(ue,actor,shapes)
+  if not box then
+   for _,component in ipairs(made) do if ue.valid(component) then component:K2_DestroyComponent(actor) end end
+   return nil,failure
+  end
+ end
+ for _,component in ipairs(made) do component:SetCollisionResponseToChannel(ECC_EXPLOSION,RESPONSE_IGNORE) end
  -- Retail blocking geometry stops colliding (the mesh and the retail weapon hit box: TA boxes only, DeadManWalking,
  -- Dec 19). A volume that overlaps the Pawn (GenerDefenderVolume) keeps its overlaps for gameplay, but loses
  -- every Block, so nothing retail stops a player or a shot before the TA boxes do.
@@ -354,16 +418,9 @@ local function apply(ue,actor,shapes)
  -- would sweep through the floor. It keeps its WorldStatic response and ignores every other channel, so no player,
  -- shot or trace meets the retail 2.7 m capsule: only the TA shapes block. It also keeps a Block on the explosion
 -- channel when it has one (asset-pack-root-explosion), so splash reaches the turret as in retail.
- local root=nil
- pcall(function() root=actor:K2_GetRootComponent() end)
- local capsuleClass=ue.load_class(CLASSES.capsule)
  local off,kept,floor=0,0,0
  for _,component in ipairs(retail) do
-  local movementRoot=false
-  if root~=nil and ue.valid(capsuleClass) then
-   pcall(function() movementRoot=same_object(component,root) and component:IsA(capsuleClass) end)
-  end
-  if movementRoot then
+  if movement_root(component) then
    -- FIX(asset-pack-root-explosion) #945: the root capsule keeps the explosion block the host gave it.
    -- Depends on: asset-pack-root-identity; the host making the non-mesh turret's root capsule Block ECC_EXPLOSION
    -- before the pack shapes go on (BASE_TURRET_EXPLOSION_CAPSULE, then ASSET_PACK_COLLISION, test server Dec 21),
@@ -398,7 +455,7 @@ local function apply(ue,actor,shapes)
  ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
            '|volumes_kept='..kept..'|floor_kept='..floor..'|object='..tostring(object)..'|mode='..tostring(enabled)..
            '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[#profiles].object)..
-           '|weapon_waiting='..(waiting and 1 or 0))
+           '|weapon_waiting='..(waiting and 1 or 0)..'|explosion_receiver='..(rootExplosion and 'root' or 'box'))
  return made,nil
 end
 

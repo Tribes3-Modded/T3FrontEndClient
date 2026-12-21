@@ -542,7 +542,7 @@ return log,generators
         self.assertIn('ASSET_PACK_CLIENT_READY|map=B|placements=1', lines)
         self.assertEqual(sum(line.startswith('ASSET_PACK_PLACEMENT|id=g1') for line in lines), 1)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 16)  # a movement and a weapon copy per shape
+        self.assertEqual(len(generator.added), 17)  # a movement and a weapon copy per shape, and the explosion box
         self.assertEqual((generator.retail.enabled, generator.hitbox.enabled), (0, 0))
         # The same world shapes the shared module gives the host for this placement and anchor.
         lua = LuaRuntime(unpack_returned_tuples=True)
@@ -607,12 +607,12 @@ return log,generators
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 17)
-        self.assertEqual(generator.added[17].mesh.path, '/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G')
+        self.assertEqual(len(generator.added), 18)  # 16 copies, the explosion box, the model
+        self.assertEqual(generator.added[18].mesh.path, '/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G')
         self.assertFalse(generator.retail.visible)
         self.assertTrue(any(line.startswith('ASSET_PACK_MODEL|id=g1') for line in log.values()))
         log, generators = self.run_lua(self.rows(), self.LAYOUT)
-        self.assertEqual(len(generators[1].added), 16)
+        self.assertEqual(len(generators[1].added), 17)
         self.assertTrue(generators[1].retail.visible)
 
     def test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator(self):
@@ -621,8 +621,8 @@ return log,generators
         lines = list(log.values())
         self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 16)
-        movement = [shape for shape in generator.added.values() if shape.object == 0]
+        self.assertEqual(len(generator.added), 17)
+        movement = [shape for shape in generator.added.values() if shape.object == 0 and shape.enabled == 3]  # not the explosion box
         weapon = [shape for shape in generator.added.values() if shape.object == 16]
         self.assertEqual((len(movement), len(weapon)), (8, 8))
         for shape in movement:
@@ -630,7 +630,14 @@ return log,generators
         # The third Blueshift match: hitscan hits need the retail weapon hit box's settings on each TA shape.
         for shape in weapon:
             self.assertEqual((shape.enabled, shape.responses[2]), (1, 0))
-            self.assertEqual(''.join(str(shape.responses[c]) for c in range(32)), '00002000022222120002201200222222')
+            # The hit box's responses, except channel 15: one explosion receiver answers it
+            # (T3BackEndServer asset-pack-explosion-receiver).
+            self.assertEqual(''.join(str(shape.responses[c]) for c in range(32)), '00002000022222100002201200222222')
+        # FIX(asset-pack-explosion-receiver) guard: exactly one added part answers explosions, the QueryOnly box.
+        boxes = [shape for shape in generator.added.values() if shape.responses[15] == 2]
+        self.assertEqual(len(boxes), 1)
+        self.assertEqual((boxes[0].enabled, boxes[0].object), (1, 0))
+        self.assertEqual(''.join(str(boxes[0].responses[c]) for c in range(32)), '0' * 15 + '2' + '0' * 16)
         parts = {part.kind: part for part in generator.parts.values()}
         self.assertEqual((parts['ActorMesh'].enabled, parts['BoxCollision'].enabled), (0, 0))
         volume = parts['GenerDefenderVolume']
@@ -644,8 +651,8 @@ return log,generators
         lines = list(log.values())
         self.assertFalse([line for line in lines if line.startswith(('RUNTIME_ERROR', 'ASSET_PACK_MODEL_RETAIL'))], lines)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 17)
-        model = generator.added[17]
+        self.assertEqual(len(generator.added), 18)
+        model = generator.added[18]
         self.assertEqual((model.kind, model.mesh.path, model.enabled),
                          ('/Script/Engine.SkeletalMeshComponent', '/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G', 0))
         self.assertFalse(generator.retail.visible)
@@ -657,7 +664,7 @@ return log,generators
         lines = list(log.values())
         self.assertTrue(any(line.startswith('ASSET_PACK_MODEL_RETAIL|pack=TA-BASE') for line in lines), lines)
         self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')])
-        self.assertEqual(len(generators[1].added), 16)
+        self.assertEqual(len(generators[1].added), 17)
         self.assertTrue(generators[1].retail.visible)
 
     def test_client_template_wires_the_runtime(self):
