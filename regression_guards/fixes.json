@@ -1408,7 +1408,7 @@
         "test_turret_anim.TurretCollisionClientTest.test_the_root_is_found_through_a_new_wrapper",
         "test_turret_anim.TurretCollisionClientTest.test_the_retail_capsule_keeps_only_its_floor"
       ],
-      "in_game": "pending: a TA-BASE match on the test server logs floor_kept=1 on every turret"
+      "in_game": "Verified on test .004 (GS01, Blueshift, Dec 21): DeadManWalking, \"turrets and generator take damage now\"."
     },
     {
       "id": "asset-pack-root-explosion",
@@ -1427,7 +1427,25 @@
       "guards": [
         "test_turret_anim.TurretCollisionClientTest.test_the_root_capsule_keeps_an_explosion_block"
       ],
-      "in_game": "pending: on a TA-BASE map on the test server, Spinfusor splash damages an enemy turret"
+      "in_game": "Verified on test .004 (GS01, Blueshift, Dec 21): DeadManWalking, \"turrets and generator take damage now\"."
+    },
+    {
+      "id": "asset-pack-explosion-receiver",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua gives each pack actor exactly one part that answers explosions (channel 15): no copy Blocks it; the turret's root capsule does when the host made it Block channel 15, otherwise one added QueryOnly box around the TA shapes, Blocking only channel 15. The client copies are byte for byte the backend's, so both sides build the same components.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-explosion-receiver; shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
+      ],
+      "in_game": "pending: on a TA-BASE map on the test server, splash damages the enemy sensor, and generators and turrets still take damage"
     },
     {
       "id": "turret-team-wait",
