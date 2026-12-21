@@ -1605,6 +1605,24 @@
         "runtime-fixes/vehicle_client.lua",
         "runtime-fixes/vehicle_runtime.lua"
       ]
+    },
+    {
+      "id": "ci-cancel-superseded",
+      "issues": [
+        913
+      ],
+      "summary": "The source-check workflow cancels an older pull-request run when the same PR gets a newer push, edit or label (T3BackEndServer#913). Two shared home-ci runners serve five repositories, so stale runs queued and blocked other PRs.",
+      "code": [
+        ".github/workflows/checks.yml"
+      ],
+      "depends_on": [
+        "A top-level concurrency group per pull request number (github.ref for pushes) with cancel-in-progress only for pull_request events, so branch pushes are always checked in full."
+      ],
+      "guards": [
+        "test_ci_workflow.CancelSupersededRuns.test_a_pull_request_run_is_grouped_per_pull_request",
+        "test_ci_workflow.CancelSupersededRuns.test_only_pull_request_runs_are_cancelled"
+      ],
+      "in_game": "not applicable: CI configuration."
     }
   ]
 }
