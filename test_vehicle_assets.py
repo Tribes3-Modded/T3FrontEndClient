@@ -89,9 +89,9 @@ class VehicleVersionTests(unittest.TestCase):
         self.assertEqual(vehicles._layouts(vehicles.VEHICLE), (bind.TANK,))
 
     def test_the_published_ta_base_manifest_is_the_pinned_station_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.20.002 (T3BackEndServer#872)
+        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.21.001 (T3BackEndServer#872)
         # passes the station inventory, and its terminal and pad meshes are the bytes the render repair expects.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.20.002-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.21.001-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.STATION.manifest['bytes'], vehicles.STATION.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.STATION)

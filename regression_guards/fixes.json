@@ -1424,14 +1424,14 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.20.002 exactly as published (pack.json 8c2968a0, store manifest 54666288, 72 station files), paired with TA-VEH 2026.12.20.001 (pack.json 0cf01890, store manifest 431b9292, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, the terminal and pad render repair still applies to the same mesh bytes, and the terminal's bounds fix follows the new version.",
+      "summary": "The client's station cook is TA-BASE 2026.12.21.001 exactly as published (pack.json 743e38ab, store manifest 026f59f1, 72 station files), paired with TA-VEH 2026.12.20.001 (pack.json 0cf01890, store manifest 431b9292, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, the terminal and pad render repair still applies to the same mesh bytes, and the terminal's bounds fix follows the new version.",
       "code": [
         "vehicle_assets.py",
         "vehicle_bind.py",
         "lua/client.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK naming TA-BASE 2026.12.20.002 with the same pack.json sha256."
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK naming TA-BASE 2026.12.21.001 with the same pack.json sha256."
       ],
       "guards": [
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook",
@@ -1440,7 +1440,7 @@
         "test_vehicle_assets.VehicleVersionTests.test_published_cook_and_gameplay_descriptors_use_the_same_release",
         "test_asset_packs.PlainActorClientTest.test_corrected_terminal_stays_inside_its_render_bounds"
       ],
-      "in_game": "pending: TA-BASE 2026.12.20.002 is on the test store gated to 2026.12.20.012; first check on a .012 Starter with Blueshift."
+      "in_game": "pending: TA-BASE 2026.12.21.001 is on the test store gated to 2026.12.21.002; first check on a 2026.12.21.002 Starter with Blueshift."
     },
     {
       "id": "asset-pack-turret-receiver",
@@ -1460,6 +1460,26 @@
       ],
       "gap": "The receiver rule's own tests live with the module in T3BackEndServer (test_asset_pack_shapes.TurretTest); the client pins the same bytes.",
       "in_game": "pending: Blueshift v005 on a test host with T3BackEndServer#903's fix."
+    },
+    {
+      "id": "asset-pack-own-receiver",
+      "issues": [
+        641
+      ],
+      "summary": "The shared asset_pack_contract.py and asset_pack_shapes.lua (T3BackEndServer#877) build TA's radar sensor with its boxes and cylinder. The retail radar has no weapon hit box, so a role in OWN_RECEIVER_ROLES (the sensor) takes shots on one copy of its Pawn blocker, as the retail mesh does, and the radar's hidden 192 cm sphere stops colliding. The client copies are byte for byte the backend's.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer's asset-pack-own-receiver guards on the same module (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_sensor_client.SensorRoleTest.test_the_client_builds_the_sensor"
+      ],
+      "gap": "The receiver rule's own tests live with the module in T3BackEndServer (test_asset_pack_shapes.SensorTest); the client pins the same bytes.",
+      "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then players and shots stop on the TA sensor."
     },
     {
       "id": "asset-pack-object-fallback",
@@ -1698,6 +1718,109 @@
         "test_desktop_launcher.DesktopTest.test_restart_mid_match_still_asks_for_a_reason"
       ],
       "in_game": "pending: on GS01 after the next test release, Restart after a match ends starts the same map with no prompt."
+    },
+    {
+      "id": "objective-loop-rate",
+      "issues": [
+        641,
+        639
+      ],
+      "summary": "T3BackEndServer#877, Tribes3MapTool#455: the TA generator (and, once the client draws it, the sensor) loops its Active sequence on the checked pack model, its play rate eased as TA's Tick eases AnimScale: FClamp(FInterpTo(scale, target, dt, interp_speed), 0, 1), toward full while every full_when condition (alive, powered) holds and toward otherwise when not. Inactive is never played. A missing or failing objective_anim.lua, or a malformed loop row, leaves the model still and logs it; it never ends the match.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua",
+        "runtime-fixes/objective_anim.lua"
+      ],
+      "depends_on": [
+        "pack.json model.animation.rate as the backend validator checks it (T3BackEndServer asset-pack-power-rate-contract) and the Map Tool writes it (Tribes3MapTool asset-pack-power-rate).",
+        "The retail generator's IsOnline() reading false only while it is destroyed (TA's BlownUp state).",
+        "A powered objective (the retail radar) answering from its own replicated PoweredComp: r_bOwnerDowned (TA's BlownUp) and r_bGeneratorPowered.",
+        "Team power as the emergency lighting reads it: any online generator on the team, or none on it.",
+        "tools/match_runtime_files.RELEASE_ONLY naming objective_anim.lua, so releases carry it and the update index does not."
+      ],
+      "guards": [
+        "test_objective_anim.LoopRowTest.test_the_generator_row_carries_its_loop",
+        "test_objective_anim.LoopRowTest.test_a_broken_loop_leaves_the_model_still_not_retail",
+        "test_objective_anim.LoopPlayerTest.test_ease_is_ue3_finterpto_clamped",
+        "test_objective_anim.LoopPlayerTest.test_the_rate_follows_every_condition",
+        "test_objective_anim.LoopWiringTest.test_client_binds_the_checked_model_and_ticks_it",
+        "test_objective_anim.LoopWiringTest.test_a_missing_file_leaves_the_model_still_and_logs_once",
+        "test_objective_anim.LoopWiringTest.test_the_release_carries_it_without_the_update_index",
+        "test_sensor_client.SensorConditionsTest.test_a_radar_reads_its_own_powered_component",
+        "test_sensor_client.SensorConditionsTest.test_the_state_is_read_each_time",
+        "test_sensor_client.SensorConditionsTest.test_a_generator_still_reads_is_online"
+      ],
+      "in_game": "pending: needs the rebuilt TA-BASE (Map Tool #455) on the test store and pinned; then the generator loops in game and stops when destroyed."
+    },
+    {
+      "id": "asset-pack-sensor-client",
+      "issues": [
+        641,
+        639
+      ],
+      "summary": "T3BackEndServer#877: the client builds TA's radar sensor on each replicated retail radar (BP_Objective_RadarSensor_C), as the host does: the pack's boxes and cylinder with the radar mesh's own collision (asset-pack-own-receiver), and the TA model with its loop. A radar waits for its team before it is matched; a collision failure keeps that radar retail.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer asset-pack-own-receiver: asset_pack_contract building sensor rows (CYLINDER_ROLES, OWN_RECEIVER_ROLES) in the shared contract and asset_pack_shapes.",
+        "The host's base kit spawning each radar placement as BP_Objective_RadarSensor_C at its layout anchor on that entry's team.",
+        "The radar reporting its team through GetTeamId() (1 and 2 on host and client, Dec 21 probe) or r_TeamId."
+      ],
+      "guards": [
+        "test_sensor_client.SensorRoleTest.test_the_client_builds_the_sensor",
+        "test_sensor_client.SensorRoleTest.test_the_sensor_row_carries_its_loop_on_alive_and_powered",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join",
+        "test_turret_anim.TurretModelRowTest.test_the_client_builds_base_turrets"
+      ],
+      "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then a TA-BASE map with sensors shows the TA sensor, players stop on it, and it spins while powered."
+    },
+    {
+      "id": "vehicle-fire-renewal",
+      "issues": [926],
+      "summary": "A fresh fire event need not wait behind renewal of a previously accepted seat (T3BackEndServer#926).",
+      "code": ["vehicle_actions.py"],
+      "depends_on": ["Independent fire and seat cursors in Direct, owned window focus, active session and host authorization."],
+      "guards": [
+        "test_vehicle_actions.VehicleEventsTest.test_fresh_shot_does_not_wait_for_a_slow_same_seat_renewal",
+        "test_vehicle_actions.VehicleEventsTest.test_unconfirmed_bind_cannot_be_treated_as_a_renewal",
+        "test_vehicle_actions.VehicleEventsTest.test_suspended_reader_drops_aged_shots_including_partial_lines"
+      ],
+      "in_game": "pending: held fire across multiple seat renewals on Blueshift."
+    },
+    {
+      "id": "vehicle-fire-feedback",
+      "issues": [926],
+      "summary": "Show missing mount data or a host refusal only for the current occupied vehicle (T3BackEndServer#926).",
+      "code": ["runtime-fixes/vehicle_client.lua"],
+      "depends_on": ["Host T3VehicleStationV1 fire receipts for this ride and a verified local crew attachment."],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_fire_refusal_is_private_temporary_and_for_the_current_ride",
+        "test_vehicle_client.VehicleClientTests.test_fire_requires_full_pack_digest_and_unique_vehicle_pack"
+      ],
+      "in_game": "pending: seated HUD and exit on Blueshift."
+    },
+    {
+      "id": "vehicle-retail-focus",
+      "issues": [926],
+      "summary": "Windows fullscreen travel keeps the menu's owned game. Verify its native process receipt for mounted fire while the player is in the matching session (T3BackEndServer#926).",
+      "code": [
+        "community_game.py",
+        "vehicle_actions.py",
+        "phoenix_retail_start.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The fullscreen host recording native/execution.json under the same menu artifact used to launch the game.",
+        "Matching player travel, process image and PID, live foreground window and active vehicle binding."
+      ],
+      "guards": [
+        "test_vehicle_actions.DirectVehicleTest.test_fullscreen_travel_uses_the_owned_menu_process_for_vehicle_fire",
+        "test_community_game.CommunityGameTest.test_vehicle_pins_replace_ordinary_preparation_even_on_the_same_map_revision",
+        "test_vehicle_actions.VehicleEventsTest.test_background_or_unavailable_owned_window_drops_shot_only"
+      ],
+      "in_game": "pending: Blueshift fullscreen mounted fire, Alt+Tab, re-entry and return to menu."
     }
   ]
 }

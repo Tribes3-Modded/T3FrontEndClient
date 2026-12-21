@@ -41,9 +41,20 @@ NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
 # and 100 cm tall (P1 match, Dec 20), and asset_pack_shapes.lua building a cylinder from it, collision only.
 # TA's turret collides through its CollisionCylinder (radius 60, height 50), so a base turret builds its cylinder
 # with its boxes: TA 1:1 (DeadManWalking, Dec 20: "yes, engine cylinder"). Only the roles named here build a
-# cylinder; the sensor, flag stand and flag keep a cylinder role retail until each is checked against its own
-# retail actor. The sentry turret has no retail actor built from a pack yet, and stays retail.
-CYLINDER_ROLES = frozenset({'base_turret'})
+# cylinder; the flag stand and flag keep a cylinder role retail until each is checked against its own retail actor.
+# The sentry turret has no retail actor built from a pack yet, and stays retail. TA's radar sensor collides through
+# its CollisionCylinder (radius 40, height 32.5) with its boxes, as the turret does; its retail actor was measured
+# on Dec 21 (#877, asset-pack-own-receiver).
+CYLINDER_ROLES = frozenset({'base_turret', 'sensor'})
+# FIX(asset-pack-own-receiver) #877
+# Depends on: the retail radar's measured collision (BP_Objective_RadarSensor_C, local dev kit probe, Dec 21: every
+# radar on host and client, early and 15 s in): ActorMesh QueryAndPhysics, object 0, BlockAll, and a hidden 192 cm
+# SphereCollision, object 1, that also blocks the Pawn; no part ignores the Pawn while blocking a shot channel, so it
+# has no weapon hit box. asset_pack_shapes.apply reads the row's receiver='template' only when it finds no hit box.
+# A role named here takes shots on its movement copy, as its retail mesh does: one copy per shape, never a second
+# copy of a hit box it doesn't have. Every other role keeps its own hit box (generator BoxCollision, turret
+# CharacterMesh0) and still stays retail without one (asset-pack-weapon-receiver).
+OWN_RECEIVER_ROLES = frozenset({'sensor'})
 # FIX(asset-pack-flag-stand-unplaced) #872
 # Depends on: asset_pack_shapes LAYOUT_ROLES (generator, radar, turret) and ACTOR_ROLES (vehicle station and pad)
 # naming no flag stand, so no host or client ever puts a pack shape on a retail flag stand.
@@ -350,6 +361,8 @@ def role_gameplay(role, entry):
     blocks = entry['gameplay'].get('blocks')
     if isinstance(blocks, dict) and blocks.get('players') is False:
         row['players'] = False
+    if role in OWN_RECEIVER_ROLES:
+        row['receiver'] = 'template'
     return row, None
 
 
@@ -358,13 +371,14 @@ def role_gameplay(role, entry):
 # TA-VEH 2026.12.20.001 (Map Tool 234edfb, built by asset_pack_build.py): .001's skeletons and muzzles, TA's own
 # collision flags (gameplay.blocks) and GravCycle's normal map unpacked as UE3 did (Map Tool #449).
 TA_VEHICLE_PACK = ('2026.12.20.001', '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7')
-# TA-BASE 2026.12.20.002 (Map Tool 2efb56b, built by asset_pack_build.py): .001 plus the lit review level, the Blood
-# Eagle stand's alpha-masked glow (Map Tool #442, #446) and every material compiled. Its pack.json bytes hash to this
-# sha256.
-# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to .008.
+# TA-BASE 2026.12.21.001 (Map Tool b62b6d1, built by asset_pack_build.py): 2026.12.20.002 plus the radar sensor's
+# collision and loop (#877), the generator's lit, rate-driven loop (Map Tool #455) and stub parents (Map Tool #431).
+# The station and pad meshes are byte-identical. Its pack.json bytes hash to this sha256.
+# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to
+# 2026.12.21.002.
 # Depends on: the client's vehicle_assets.STATION pinning the same pack.json; the store's index gates keeping
 # .007 hosts and Starters on TA-BASE 2026.12.19.002.
-TA_STATION_PACK = ('2026.12.20.002', '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc')
+TA_STATION_PACK = ('2026.12.21.001', '743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 

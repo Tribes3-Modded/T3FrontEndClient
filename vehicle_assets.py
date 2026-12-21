@@ -27,11 +27,11 @@ PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 91439,
         'sha256': '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'}
 MANIFEST = {'bytes': 17129, 'sha256': '431b929254d1316cab50903344d26cac13877081ac5aa069a8c4274d981fb01e'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.20.002: its store manifest as published, gated to 2026.12.20.012.
-BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.20.002', 'bytes': 349902,
-             'sha256': '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc'}
-BASE_MANIFEST = {'bytes': 58768, 'sha256': '546662881786a179681fc2990125c1375bf01e737f4a53789a7944005f46ca48'}
-# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.20.002 as published; its other
+# TA-BASE 2026.12.21.001: its store manifest as published, gated to 2026.12.21.002.
+BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.21.001', 'bytes': 364081,
+             'sha256': '743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07'}
+BASE_MANIFEST = {'bytes': 59984, 'sha256': '026f59f108c7d20fe53d5e46e67612cc42d923c6fe3a35b05d952e8c14a6db61'}
+# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.21.001 as published; its other
 # role folders are skipped by name, and an unknown folder still refuses the cook.
 # Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
 BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/')
@@ -84,7 +84,7 @@ def _required(announcement, workspace):
 def _layouts(cook):
     if cook is VEHICLE and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.001', vehicle_bind.PACK_SHA):
         return (vehicle_bind.TANK,)
-    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.002', vehicle_bind.BASE_SHA):
+    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.21.001', vehicle_bind.BASE_SHA):
         return vehicle_bind.TERMINAL, vehicle_bind.PAD
     return ()
 
