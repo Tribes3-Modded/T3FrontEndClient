@@ -91,3 +91,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-21: The generator and radar loops clear the forced reference pose before playing, so they move in game (#641, #639; test .002 bound them but they stood still).
 - 2026-12-21: Refs T3BackEndServer#945. Re-copied asset_pack_shapes.lua from the backend: the turret's root capsule is found by address and full name (floor_kept=0 on every turret on test .003) and keeps the host's explosion channel 15 Block (asset-pack-root-identity, asset-pack-root-explosion).
 - 2026-12-21: Refs T3BackEndServer#945. Re-copied asset_pack_shapes.lua: one explosion receiver per pack actor (asset-pack-explosion-receiver); turret fix verified in game on test .004.
+- 2026-12-21: Refs T3BackEndServer#945. Re-copied asset_pack_shapes.lua: a pack actor's retail root (radar ActorMesh, generator BoxCollision) is its explosion receiver (asset-pack-retail-root-receiver).
