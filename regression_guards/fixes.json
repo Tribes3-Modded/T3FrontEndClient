@@ -1528,6 +1528,25 @@
         "test_unreal_starter.MenuGameFolder.test_a_game_closed_to_free_a_stale_match_file_starts_again_without_restarting_the_starter"
       ],
       "in_game": "pending: a changed match after a finished one on GS01; the locked-file relaunch is not yet seen in game."
+    },
+    {
+      "id": "vehicle-prematch-order",
+      "issues": [
+        667
+      ],
+      "summary": "Before play is live (shared env.matchLive: GameplayStartPhase, overtime or sudden death, match not ended), the station prompt reads 'Opens when the match starts', F5/F6/F7/F8 are refused locally and nothing is sent. An order in flight is dropped when play stops being live, and the host's 'prematch' refusal is shown. Retail respawns every pawn as play starts; a held order crashed the client (exit 3, Blueshift TA, test .011, T3BackEndServer#907).",
+      "depends_on": [
+        "env.matchLive in the shared vehicle_runtime.lua (same file and hash as the backend) and tick() dropping order/request when not live.",
+        "The host refusing with 'prematch' as well (T3BackEndServer#907)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_prematch_order_is_refused_locally_and_never_sent"
+      ],
+      "in_game": "pending: order a grav cycle during the pre-match countdown on GS01 (expect the locked notice and no crash).",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_runtime.lua"
+      ]
     }
   ]
 }
