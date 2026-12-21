@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-21
+- Updated: 2026-12-20
 - Target: not set
 - Repos: client, backend
 
@@ -85,4 +85,3 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-20: T3BackEndServer#903: shared asset_pack_shapes.lua takes the turret's not-yet-on hit box; client.lua keeps one failed generator or turret retail and logs it instead of stopping. Not checked in game.
 - 2026-12-20: #660: client releases now carry runtime-fixes/turret_anim.lua; a derived list of the match Lua's runtime files guards every release builder and the release build refuses a package without one; a missing turret animation logs ASSET_PACK_TURRET_ANIM|ok=0 and keeps the model still instead of sending the player home. dev/aoakeley; offline tests and revert proofs only, not verified in game.
 - 2026-12-20: Dec 20: re-pinned the vehicle cooks to TA-BASE 2026.12.20.002 (store manifest 54666288) and TA-VEH 2026.12.20.001 (store manifest 431b9292), both rebuilt by Map Tool asset_pack_build.py; render repairs carry over (meshes byte-identical); shared asset_pack_contract.py and vehicle_mounts.lua digest moved with the backend (branch dev/aoakeley). Source tests only; not checked in game.
-- 2026-12-21: T3BackEndServer#937 (branch work-937, not pushed): Starter Flag colours control (TA/T3 style / Team colours, shown when the host offers flagColoursEnabled), --flag-colours team launch argument for players and spectators, client template placeholder. Unit tests only; team-colour rendering waits for a native probe; nothing verified in game.

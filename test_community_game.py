@@ -616,7 +616,7 @@ class CommunityGameTest(unittest.TestCase):
         launched = threading.Event()
         argv = []
         match_target = self.lobby.match_target
-        self.lobby.match_target = lambda: dict(match_target(), flagIndicators=True, flagColours='team')
+        self.lobby.match_target = lambda: dict(match_target(), flagIndicators=True)
         self.game.flag_marker_percent = 100
         self.lobby.reconnect_requires_new_game = True
 
@@ -633,7 +633,6 @@ class CommunityGameTest(unittest.TestCase):
             self.assertTrue(launched.wait(2))
             self.assertIn('--show-flag-indicators', argv)
             self.assertEqual(argv[argv.index('--flag-marker-percent') + 1], '100')
-            self.assertEqual(argv[argv.index('--flag-colours') + 1], 'team')  # T3BackEndServer#937
             from client_preparation import stable_lobby_path
             run = stable_lobby_path(self.game.workspace, self.game.package)
             run.mkdir()
