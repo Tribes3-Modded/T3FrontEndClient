@@ -115,7 +115,7 @@ class VehiclePickerTests(unittest.TestCase):
             local mask=images.focus.parent
             assert(mask.visibility==1 and mask.Clipping==1)
             assert(mask.slot.offsets.Right==448 and images.focus.slot.offsets.Right==1344)
-            assert(caption.text=='Press a vehicle key to deploy')
+            assert(caption.text=='Vehicle station')
             for i,name in ipairs(vehicles) do
                 local art=images[name]
                 assert(art.color.B==1 and art.visibility==3 and art.parent.Clipping==1)
@@ -130,7 +130,7 @@ class VehiclePickerTests(unittest.TestCase):
                 for j,other in ipairs(vehicles) do assert((images[other].color.R==1)==(i==j)) end
             end
             show()
-            assert(mask.visibility==1 and caption.text=='Press a vehicle key to deploy')
+            assert(mask.visibility==1 and caption.text=='Vehicle station')
             for _,name in ipairs(vehicles) do assert(images[name].color.B==1) end
         """)
 

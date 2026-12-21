@@ -143,8 +143,43 @@ return function(env,world,view,probe)
   local a,b=pc.PlayerState,s.pawn.PlayerState
   return (not valid(a) and same(b,s.ps)) or (not valid(b) and same(a,s.ps))
  end
+ -- FIX(vehicle-exit-view) Starter #258, backend #906
+ -- Depends on: the same live local owner acknowledging the infantry pawn after possession.
+ -- A third/first cycle refreshes the native body and gun as well as the camera.
+ local returning
+ local function restoreEyes(pc,p,now)
+  local s=returning
+  if not s then return end
+  if now<s.at or now-s.at>3 or not same(pc,s.pc) or not here(s.ps) or s.ps.r_bDead~=false
+     or s.ps.bIsSpectator or s.ps.bOnlySpectator or s.ps.r_TeamId~=s.team
+     or (valid(pc.PlayerState) and not same(pc.PlayerState,s.ps)) then returning=nil;return end
+  if not p or same(p,s.pawn) then return end
+  if not env.infantry(p) or (s.body and not same(p,s.body)) then returning=nil;return end
+  s.body=p
+  local target=pc:GetViewTarget()
+  if valid(target) and not same(target,p) and not same(target,s.pawn) then returning=nil;return end
+  if not same(target,p) or not same(pc.AcknowledgedPawn,p) or not same(s.ps.PawnPrivate,p)
+     or not p.bInitialized or pc.bShowMouseCursor or pc:IsLookInputIgnored() then return end
+  -- Wait one complete tick for the possession restart to settle.
+  if not s.ready then s.ready=true;return end
+  returning=nil
+  env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+  env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
+  if pc:IsThirdPerson()~=false then return end
+  pc:ToggleThirdPerson()
+  if same(possessed(pc),p) and same(pc:GetViewTarget(),p) and pc:IsThirdPerson() then
+   pc:ToggleThirdPerson()
+  end
+ end
  local function update(pc,now)
   local p=possessed(pc)
+  local old=active
+  if old and same(old.pc,pc) and here(pc) and not same(pc.Pawn,old.pawn) then
+   local target=pc:GetViewTarget()
+   if not valid(target) or same(target,old.camera) or same(target,old.pawn) or same(target,pc.Pawn) then
+    returning={pc=pc,ps=old.ps,team=old.team,pawn=old.pawn,at=now}
+   end
+  end
   local prior=resume
   resume=nil
   if not p then
@@ -180,6 +215,7 @@ return function(env,world,view,probe)
   env.signature('/Script/Engine.Controller:GetViewTarget',{{'ReturnValue','ObjectProperty',0}})
   if not same(pc:GetViewTarget(),p) then return end
   attempted=p
+  returning=nil
   open(pc,p,r)
   adjust(pc,p,r,now)
  end
@@ -187,16 +223,17 @@ return function(env,world,view,probe)
   if closed then return end
   env.scope()
   local ok,why=pcall(update,pc,now)
+  if ok and returning and not active then ok,why=pcall(function()restoreEyes(pc,possessed(pc),now)end) end
   if not ok then
    release()
-   resume=nil
+   resume,returning=nil,nil
    env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
   end
  end
  local function close()
   if closed then return end
   env.scope()
-  closed,resume=true,nil
+  closed,resume,returning=true,nil,nil
   release()
  end
  return {tick=tick,close=close}

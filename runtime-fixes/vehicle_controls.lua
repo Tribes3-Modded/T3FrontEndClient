@@ -3,7 +3,7 @@
 -- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(pc)
  local keys={}
- for _,name in ipairs({'W','S','A','D','SpaceBar','LeftControl','RightControl','LeftShift','Home','BackSpace'}) do
+ for _,name in ipairs({'W','S','A','D','SpaceBar','LeftControl','RightControl','LeftShift','E','Home','BackSpace'}) do
   keys[name]={KeyName=FName(name)}
  end
  local mouseX,mouseY={KeyName=FName('MouseX')},{KeyName=FName('MouseY')}
@@ -17,14 +17,14 @@ return function(pc)
  local function accelerate(c,v)
   local f=c.forward
   local along=v.X*f.X+v.Y*f.Y+v.Z*f.Z
-  local speed=c.thrust>0 and (c.boost and 8200 or 5200) or -2500
-  local drive=c.thrust==0 and -along*.13 or clamp((speed-along)*1.6, c.boost and 3250 or 2750)
+  local speed=c.thrust>0 and (c.boost and 9430 or 5980) or -2875
+  local drive=c.thrust==0 and -along*.13 or clamp((speed-along)*1.6, c.boost and 3738 or 3163)
   local grip=c.thrust==0 and .44 or 1.45
   local pull=math.max(0,math.min(1,along/3000))
   drive=drive-980*f.Z*pull
   return {X=f.X*drive-(v.X-along*f.X)*grip,
           Y=f.Y*drive-(v.Y-along*f.Y)*grip,
-          Z=f.Z*drive-(v.Z-along*f.Z)*grip+3250*c.climb}
+          Z=f.Z*drive-(v.Z-along*f.Z)*grip+3738*c.climb}
  end
  local armed=false
  local previous={}
@@ -45,7 +45,7 @@ return function(pc)
   local function held(k) return armed and down[k]==true end
   local function axis(a,b) return (held(a) and 1 or 0)-(held(b) and 1 or 0) end
   local finish=held('BackSpace') and not previous.BackSpace
-  local toggle=held('Home') and not previous.Home
+  local toggle=(held('E') and not previous.E) or (held('Home') and not previous.Home)
   previous=down
   if toggle or finish then
    armed=false;lift,bank=0,0;nose,target,steer=0,0,0
