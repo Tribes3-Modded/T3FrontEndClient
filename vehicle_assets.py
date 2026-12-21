@@ -17,21 +17,22 @@ import urllib.request
 
 import asset_pack_contract as contract
 import asset_packs
-import vehicle_bind
 from asset_packs import AssetPackRefused
 
 
 PACK_ID = 'TA-VEH'
-VERSION = '2026.12.20.001'
+VERSION = '2026.12.21.001'
 PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 91439,
-        'sha256': '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'}
-MANIFEST = {'bytes': 17129, 'sha256': '431b929254d1316cab50903344d26cac13877081ac5aa069a8c4274d981fb01e'}
+        'sha256': '4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9'}
+MANIFEST = {'bytes': 17129, 'sha256': 'ab7d568048c4d2fcf93bc82cf1bbe46a0072db6d1958390960097fa1fb195617'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.21.001: its store manifest as published, gated to 2026.12.21.002.
-BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.21.001', 'bytes': 364081,
-             'sha256': '743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07'}
-BASE_MANIFEST = {'bytes': 59984, 'sha256': '026f59f108c7d20fe53d5e46e67612cc42d923c6fe3a35b05d952e8c14a6db61'}
-# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.21.001 as published; its other
+# TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001: their store manifests as published, gated to 2026.12.21.003.
+# Both are cooked from FBX whose bind equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal holds the
+# terminal, pad and Beowulf as TA drew them, and every cooked file is mounted exactly as published.
+BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.21.002', 'bytes': 364081,
+             'sha256': '179cb0f6e65bbe50628674d9dec70899ce903abc66c4adce8bb66edcecfd4137'}
+BASE_MANIFEST = {'bytes': 59984, 'sha256': '0f7fcb1747b046127d89d88a88dbf010b690b8f58979df4fdc1d8d81c49ce595'}
+# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.21.002 as published; its other
 # role folders are skipped by name, and an unknown folder still refuses the cook.
 # Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
 BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/')
@@ -81,31 +82,6 @@ def _required(announcement, workspace):
     return [(cook, cache) for cook in cooks]
 
 
-def _layouts(cook):
-    if cook is VEHICLE and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.001', vehicle_bind.PACK_SHA):
-        return (vehicle_bind.TANK,)
-    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.21.001', vehicle_bind.BASE_SHA):
-        return vehicle_bind.TERMINAL, vehicle_bind.PAD
-    return ()
-
-
-def _render_copy(cache, row, layout):
-    """Keep publisher and render bytes under their own content hashes."""
-    if row['sha256'] != layout.source_sha:
-        raise AssetPackRefused('Unexpected model source. Verify the asset pack.')
-    source = _read(cache / layout.source_sha, row)
-    if source is None:
-        raise AssetPackRefused('The cached model changed. Rejoin to verify the asset pack.')
-    render = dict(row, sha256=layout.render_sha)
-    path = cache / layout.render_sha
-    if _read(path, render) is None:
-        raw = vehicle_bind.corrected_render(source, layout)
-        if not asset_packs._verified(raw, render):
-            raise AssetPackRefused('Could not verify the model render copy.')
-        asset_packs._atomic(path, lambda stream: stream.write(raw))
-    return render, path
-
-
 def compatible_models(announcement, workspace, installed):
     """Plan per-game model sources without editing shared installer records."""
     rows, versions = installed
@@ -116,29 +92,10 @@ def compatible_models(announcement, workspace, installed):
             # client_preparation.stage only stages packs in this version map.
             versions = {key: value for key, value in versions.items() if key != pack}
 
-    # A terminal and pad can be drawn even when purchases are off. Prepare
-    # their exact render copies in that case too, including warm starts.
     # FIX(menu-vehicle-toggle-same-bytes) #663
-    # Depends on: client_preparation staging every installed pack in versions, whatever the lobby's vehicle setting.
-    # An installed TA-VEH is staged either way, so its tank always takes the render copy: a vehicles-off match
-    # then leaves the same bytes in the menu's game that a vehicles-on match needs (Blueshift, Dec 20).
-    for cook in (VEHICLE, STATION):
-        pack = cook.pack['id']
-        if versions.get(pack) != cook.pack['version']:
-            continue
-        layouts = {f'content/{cook.namespace}/{item.mesh}': item for item in _layouts(cook)}
-        if not layouts:
-            continue
-        cache = Path(workspace).absolute() / asset_packs.CACHE / 'content'
-        try:
-            rows = [_render_copy(cache, row, layouts[row['path']]) if row['path'] in layouts else (row, path)
-                    for row, path in rows]
-        except (AssetPackRefused, OSError) as exc:
-            if cook in required:
-                raise
-            # Optional art cannot block an ordinary join. Keep other packs.
-            print(f'ASSET_PACK_MODEL_NOT_STAGED|id={pack}|reason={exc}', flush=True)
-            versions = {key: value for key, value in versions.items() if key != pack}
+    # Depends on: client_preparation staging every installed pack in versions, whatever the lobby's vehicle setting,
+    # and no pinned cook having a render copy (each is mounted as published, Tribes3MapTool#460).
+    # A vehicles-off match and a vehicles-on match therefore leave the same published bytes in the menu's game.
     return installed if rows is installed[0] and versions is installed[1] else (rows, versions)
 
 
@@ -341,10 +298,6 @@ def staged(announcement, workspace, game, *, prepared=None):
             if version is not None and version != cook.pack['version']:
                 raise AssetPackRefused('Prepared vehicle pack version changed. Prepare the game again.')
             reuse = version is not None
-            for layout in _layouts(cook):
-                if layout.mesh not in rows:
-                    raise AssetPackRefused('The pinned asset pack is missing a required model.')
-                rows[layout.mesh], _ = _render_copy(cache, rows[layout.mesh], layout)
             if cook is VEHICLE:
                 result = mounts.enter_context(_mount(content, cook.namespace, cache, rows, reuse))
             else:

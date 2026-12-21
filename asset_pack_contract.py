@@ -368,17 +368,18 @@ def role_gameplay(role, entry):
 
 # Only this verified pair defines a playable fleet. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
-# TA-VEH 2026.12.20.001 (Map Tool 234edfb, built by asset_pack_build.py): .001's skeletons and muzzles, TA's own
-# collision flags (gameplay.blocks) and GravCycle's normal map unpacked as UE3 did (Map Tool #449).
-TA_VEHICLE_PACK = ('2026.12.20.001', '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7')
-# TA-BASE 2026.12.21.001 (Map Tool b62b6d1, built by asset_pack_build.py): 2026.12.20.002 plus the radar sensor's
-# collision and loop (#877), the generator's lit, rate-driven loop (Map Tool #455) and stub parents (Map Tool #431).
-# The station and pad meshes are byte-identical. Its pack.json bytes hash to this sha256.
+# TA-VEH 2026.12.21.001 (Map Tool 071441f, built by asset_pack_build.py): 2026.12.20.001's gameplay data unchanged
+# (skeletons, muzzles, collision flags), its skeletal FBX written with each bone's bind equal to its time-0
+# transform (Map Tool #460, fbx-bind-equals-time-0), so Unreal no longer applies the bind twice.
+TA_VEHICLE_PACK = ('2026.12.21.001', '4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9')
+# TA-BASE 2026.12.21.002 (Map Tool 071441f, built by asset_pack_build.py): 2026.12.21.001's gameplay data unchanged,
+# rebuilt with the same FBX bind fix; the station and pad now cook as TA drew them (Map Tool #444).
+# Its pack.json bytes hash to this sha256.
 # FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to
-# 2026.12.21.002.
+# 2026.12.21.003.
 # Depends on: the client's vehicle_assets.STATION pinning the same pack.json; the store's index gates keeping
 # .007 hosts and Starters on TA-BASE 2026.12.19.002.
-TA_STATION_PACK = ('2026.12.21.001', '743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07')
+TA_STATION_PACK = ('2026.12.21.002', '179cb0f6e65bbe50628674d9dec70899ce903abc66c4adce8bb66edcecfd4137')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 

@@ -173,19 +173,14 @@ Native rendering, handling, audio and health delivery are pending.
 Check the charge lights, ignition effect and Grav Cycle deformation
 on a second screen. Both tank guns currently follow the hull.
 
-The original .001 tank and .002 terminal and pad have displaced parts
-in the cooked vertices, even with the correct reference pose. For those
-exact exports, `vehicle_bind.py` corrects the positions and rebuilds
-texture tangents in separately verified render copies. The tank uses this
-only in vehicle games. Installed .002 station models also use it with
-purchases off. The Starter leaves publisher files, gameplay digests,
-seat transforms and collision intact. No manual downloads are needed.
-
-The terminal's corrected edge reaches Y = -52.29 model units. Its original
-visibility box ends at -30.38. The Starter enlarges that component's
-drawing bounds by 40 percent. Check both edges from a distance. All 3,322
-terminal triangles and 8,846 pad triangles match the source geometry
-offline. The separate runtime pose check still runs before they appear.
+Earlier cooks (TA-VEH up to 2026.12.20.001, TA-BASE up to 2026.12.21.001) had
+displaced parts in the cooked tank, terminal and pad vertices: Unreal applied
+each bone's bind twice. The Starter repaired them in render copies. TA-VEH
+2026.12.21.001 and TA-BASE 2026.12.21.002 are cooked from FBX whose bind
+equals each bone's time-0 transform (Tribes3MapTool#460), so Unreal holds
+every mesh as TA drew it. The Starter now mounts every cooked file exactly
+as published, and the terminal keeps its own drawing bounds (its edge at
+Y = -52.29 is inside them). The runtime pose check still runs before they appear.
 A hidden vehicle mesh keeps refreshing seat bones when supported, and
 showing it leaves its attached riders' visibility alone.
 

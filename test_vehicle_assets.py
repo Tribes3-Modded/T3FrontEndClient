@@ -22,97 +22,45 @@ def announce(pack):
 
 
 class VehicleVersionTests(unittest.TestCase):
-    def test_mesh_repair_only_accepts_reviewed_export_and_reverses_nested_pose_in_order(self):
-        bind = vehicles.vehicle_bind
-        with self.assertRaises(asset_packs.AssetPackRefused):
-            bind.corrected_positions(b'unknown cook')
-        import math
-        half = math.sqrt(0.5)
-        root = (0, 0, half, half, 11, 22, 33)
-        child = (half, 0, 0, half, 1, 2, 3)
-        local = bind._undo_pose(bind._undo_pose((14, 26, 40), root), child)
-        for value, expected in zip(local, (3, 4, 5)):
-            self.assertAlmostEqual(value, expected)
+    # The cooks Tribes3MapTool#460 rebuilt: each bone's bind is its time-0 transform, so Unreal holds these meshes
+    # as TA drew them and nothing repairs them any more.
+    REBUILT = {'VehicleStation/SK_STN_Vehicle.uexp': '7eeda903bca55b4ed1c2d7e1a43cd88d2078e853e775bab428254743aa752ba5',
+               'VehiclePad/SK_STN_VehicleSpawner.uexp':
+                   '1aa15d2558d39b04ba4c138cd3cb8d278d9c88cabb7bde2a62c3f0c7790a1fb6',
+               'Beowulf/SK_VEH_Beowulf.uexp': '0edebf420dc5d15162fe4ba142481214192192ee8e8ddaec10eefc2497c49077'}
 
-    def test_rigid_body_and_chaingun_use_separate_bone_maps_and_verified_output(self):
-        # Synthetic rigid sections only. No game data in this fixture.
-        import struct
-        bind = vehicles.vehicle_bind
-        data = bytearray(996548)
-        for joint in range(104):
-            struct.pack_into('<i', data, 2443 + joint * 12, -1 if not joint else 0)
-            struct.pack_into('<7d', data, 3687 + joint * 80, 0, 0, 0, 1, joint, 0, 1)
-        struct.pack_into('<H', data, 13530, 1)
-        struct.pack_into('<H', data, 13701, 2)
-        expected = data.copy()
-        for i in range(23212):
-            x = 1 if i < 13921 else 2
-            struct.pack_into('<3f', expected, 160808 + i * 12, -x, 0, -2)
-        layout = replace(bind.TANK, source_sha=digest(data)['sha256'], position_sha=digest(expected)['sha256'])
-        before = bytes(data)
-        self.assertEqual(bind.corrected_positions(before, layout), expected)
-        self.assertEqual(data, before)
-        with self.assertRaises(asset_packs.AssetPackRefused):
-            bind.corrected_positions(before, replace(layout, position_sha='0'*64))
-
-    def test_uv_direction_and_mirrored_section_keep_normals_and_degenerate_fallback(self):
-        import struct
-        bind = vehicles.vehicle_bind
-        raw = bytearray(996548)
-        frames = 160808 + 23212 * 12 + 26
-        coords = frames + 23212 * 8 + 8
-        expected = raw.copy()
-        for data in (raw, expected):
-            # The remaining faces have collapsed UVs.
-            struct.pack_into('<6H', data, 13948, 0, 1, 2, 3, 4, 5)
-            for i in range(7):
-                x, y = [(0, 0), (2, 0), (0, 2)][i % 3]
-                struct.pack_into('<3f', data, 160808 + i * 12, x, y, 0)
-                struct.pack_into('<2e', data, coords + i * 8, x if i < 3 else -x, y)
-                struct.pack_into('<8b', data, frames + i * 8, 0, 127, 0, 127, 0, 0, 127, -127)
-        for i in range(6):
-            struct.pack_into('<3b', expected, frames + i * 8, 127 if i < 3 else -127, 0, 0)
-        layout = replace(bind.TANK, render_sha=digest(expected)['sha256'])
-        with patch.object(bind, 'corrected_positions', return_value=bytes(raw)):
-            self.assertEqual(bind.corrected_render(b'fixture', layout), expected)
-            with self.assertRaises(asset_packs.AssetPackRefused):
-                bind.corrected_render(b'fixture', replace(layout, render_sha='0'*64))
-
-    def test_exact_layouts_reject_unreviewed_cooks(self):
-        bind = vehicles.vehicle_bind
-        for layout, offsets in ((bind.TANK, (160808, 810812)), (bind.TERMINAL, (24432, 122684)),
-                                (bind.PAD, (67864, 313572))):
-            self.assertEqual((layout.positions, layout.weights), offsets)
-            with self.assertRaises(asset_packs.AssetPackRefused):
-                bind.corrected_render(b'unknown cook', layout)
-        self.assertEqual(vehicles._layouts(vehicles.STATION), (bind.TERMINAL, bind.PAD))
-        self.assertEqual(vehicles._layouts(vehicles.VEHICLE), (bind.TANK,))
+    def test_no_pinned_cook_is_repaired_any_more(self):
+        # Guard for ta-base-station-repin: replaces test_exact_layouts_reject_unreviewed_cooks and the three
+        # vehicle_bind repair tests. The tank, terminal and pad repairs are retired with their module.
+        self.assertFalse((Path(__file__).parent / 'vehicle_bind.py').exists())
+        for name in ('vehicle_bind', '_layouts', '_render_copy'):
+            self.assertFalse(hasattr(vehicles, name), name)
 
     def test_the_published_ta_base_manifest_is_the_pinned_station_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.21.001 (T3BackEndServer#872)
-        # passes the station inventory, and its terminal and pad meshes are the bytes the render repair expects.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.21.001-manifest.json').read_bytes()
+        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.21.002 (T3BackEndServer#872)
+        # passes the station inventory, and its terminal and pad are the rebuilt meshes.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.21.002-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.STATION.manifest['bytes'], vehicles.STATION.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.STATION)
         self.assertEqual(len(rows), 72)
-        layouts = vehicles._layouts(vehicles.STATION)
-        bind = vehicles.vehicle_bind
-        self.assertEqual(layouts, (bind.TERMINAL, bind.PAD))
-        for layout in layouts:
-            self.assertEqual(rows[layout.mesh]['sha256'], layout.source_sha)
+        for mesh in ('VehicleStation/SK_STN_Vehicle.uexp', 'VehiclePad/SK_STN_VehicleSpawner.uexp'):
+            self.assertEqual(rows[mesh]['sha256'], self.REBUILT[mesh])
 
     def test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.20.001 passes the vehicle
-        # inventory, and its Beowulf mesh is the bytes the tank render repair expects.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.20.001-manifest.json').read_bytes()
+        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.21.001 passes the vehicle
+        # inventory, and its Beowulf is the rebuilt mesh.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.21.001-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.VEHICLE.manifest['bytes'], vehicles.VEHICLE.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.VEHICLE)
         self.assertEqual(len(rows), 64)
-        bind = vehicles.vehicle_bind
-        self.assertEqual(vehicles._layouts(vehicles.VEHICLE), (bind.TANK,))
-        self.assertEqual(rows[bind.TANK.mesh]['sha256'], bind.TANK.source_sha)
+        self.assertEqual(rows['Beowulf/SK_VEH_Beowulf.uexp']['sha256'], self.REBUILT['Beowulf/SK_VEH_Beowulf.uexp'])
+
+    def test_the_mount_profile_names_the_pinned_ta_veh(self):
+        # Guard for ta-base-station-repin: vehicle_mounts.lua admits only the pinned TA-VEH pack.json.
+        text = (Path(__file__).parent / 'runtime-fixes/vehicle_mounts.lua').read_text(encoding='utf-8')
+        self.assertIn("local digest='%s'" % vehicles.VEHICLE.pack['sha256'], text)
 
     def test_ta_base_role_folders_outside_the_station_are_skipped_by_name(self):
         # Guard for ta-base-station-repin: only the named other roles are skipped; an unknown folder still refuses.
@@ -171,78 +119,53 @@ class VehicleAssetsTests(unittest.TestCase):
     def stage(self):
         return vehicles.staged(self.announcement, self.root, self.game)
 
-    def bind_fixture(self):
-        bind = vehicles.vehicle_bind
-        tank = replace(bind.TANK, mesh='Beowulf/SK.uasset', source_sha=digest(b'tank')['sha256'],
-                       render_sha=digest(b'hull')['sha256'])
-        self.enterContext(patch.multiple(bind, TANK=tank, PACK_SHA=self.pack['sha256']))
-        return self.enterContext(patch.object(bind, 'corrected_render', return_value=b'hull'))
-
-    def test_session_repair_cold_empty_and_warm_does_not_replace_source(self):
-        fix = self.bind_fixture()
+    def test_session_mounts_the_published_tank_cold_and_warm(self):
+        # Replaces test_session_repair_cold_empty_and_warm_does_not_replace_source: the tank is mounted as published.
         cache = self.fetch().parent
         original = cache / digest(b'tank')['sha256']
-        copy = cache / digest(b'hull')['sha256']
-        self.assertFalse(copy.exists())
+        before = sorted(p.name for p in cache.iterdir())
         for warm in (False, True):
             if warm:
                 self.target.mkdir(parents=True)
             with self.stage() as mounted:
-                self.assertEqual((mounted/'Beowulf/SK.uasset').read_bytes(), b'hull')
+                self.assertEqual((mounted/'Beowulf/SK.uasset').read_bytes(), b'tank')
                 self.assertEqual((mounted/'Shrike/SK.uexp').read_bytes(), b'flier')
             self.assertFalse((self.target/'Beowulf/SK.uasset').exists())
             self.assertEqual(original.read_bytes(), b'tank')
-            self.assertEqual(copy.read_bytes(), b'hull')
-        fix.assert_called_once_with(b'tank', vehicles.vehicle_bind.TANK)
-        copy.write_bytes(b'bad!')
-        with self.stage() as mounted:
-            self.assertEqual((mounted/'Beowulf/SK.uasset').read_bytes(), b'hull')
-        self.assertEqual(fix.call_count, 2)
-        original.write_bytes(b'xxxx')
-        with self.assertRaises(asset_packs.AssetPackRefused), self.stage():
-            self.fail('used a render copy without a verified publisher file')
+        self.assertEqual(sorted(p.name for p in cache.iterdir()), before)  # no render copy is made
 
-    def test_changing_geometry_or_pack_identity_cannot_apply_a_wrong_fix(self):
-        fix = self.bind_fixture()
-        self.fetch()
-        fix.return_value = b'junk'
+    def test_a_damaged_cached_tank_is_refused(self):
+        # Replaces test_changing_geometry_or_pack_identity_cannot_apply_a_wrong_fix: with no repair left, a cached
+        # file that no longer matches the pinned manifest still never reaches the game.
+        cache = self.fetch().parent
+        (cache / digest(b'tank')['sha256']).write_bytes(b'xxxx')
         with self.assertRaises(asset_packs.AssetPackRefused), self.stage():
-            self.fail('accepted a failed geometry repair')
+            self.fail('mounted a damaged tank')
         self.assertFalse(self.target.exists())
-        with patch.object(vehicles.vehicle_bind, 'PACK_SHA', '0' * 64), self.stage() as mounted:
-            self.assertEqual((mounted/'Beowulf/SK.uasset').read_bytes(), b'tank')
-        fix.assert_called_once()
 
-    def test_preinstalled_render_matches_fresh_mount_and_leaves_installer_intact(self):
-        fix = self.bind_fixture()
+    def test_preinstalled_models_mount_unchanged_and_leave_the_installer_intact(self):
+        # Replaces test_preinstalled_render_matches_fresh_mount_and_leaves_installer_intact.
         asset_packs.install_model(self.root, 'TA-VEH', vehicles.VERSION,
                                   store=('https://store.example', 'test'), opener=self.open,
                                   manifest_sha256=digest(self.manifest)['sha256'], emit=lambda _: None)
         self.fetch()
         installed = asset_packs.staged_model_rows(self.root)
         plan, versions = vehicles.compatible_models(self.announcement, self.root, installed)
-        self.assertEqual(installed, asset_packs.staged_model_rows(self.root))
-        self.assertEqual(versions, installed[1])
-        self.assertEqual(sum(a != b for a, b in zip(plan, installed[0])), 1)
+        self.assertEqual((plan, versions), installed)
         for row, cached in plan:
             dest = self.content / row['path'].removeprefix('content/')
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(cached.read_bytes())
         dest = self.target/'Beowulf/SK.uasset'
         with vehicles.staged(self.announcement, self.root, self.game, prepared=versions):
-            self.assertEqual(dest.read_bytes(), b'hull')
-        self.assertEqual(dest.read_bytes(), b'hull')
-        fix.assert_called_once_with(b'tank', vehicles.vehicle_bind.TANK)
-        dest.write_bytes(b'tank')
-        with self.assertRaises(asset_packs.AssetPackRefused), vehicles.staged(
-                self.announcement, self.root, self.game, prepared=versions):
-            self.fail('borrowed uncorrected art from an old game')
+            self.assertEqual(dest.read_bytes(), b'tank')
         self.assertEqual(dest.read_bytes(), b'tank')
+        self.assertEqual(installed, asset_packs.staged_model_rows(self.root))
 
     def test_vehicles_off_and_on_stage_the_same_installed_tank_bytes(self):
         # #663: a vehicles-off match left the published tank in the menu's game; vehicles-on then needed the render
         # copy, and the join stopped with "a different revision of an open map asset" (Blueshift, Dec 20).
-        fix = self.bind_fixture()
+        # With no render copy, both stage the published bytes.
         asset_packs.install_model(self.root, 'TA-VEH', vehicles.VERSION,
                                   store=('https://store.example', 'test'), opener=self.open,
                                   manifest_sha256=digest(self.manifest)['sha256'], emit=lambda _: None)
@@ -252,13 +175,8 @@ class VehicleAssetsTests(unittest.TestCase):
         on = vehicles.compatible_models(self.announcement, self.root, installed)
         self.assertEqual(off, on)
         self.assertIn('TA-VEH', off[1])
-        tank = [row for row, _ in off[0] if row['path'].endswith(vehicles.vehicle_bind.TANK.mesh)]
-        self.assertEqual([row['sha256'] for row in tank], [digest(b'hull')['sha256']])
-        fix.assert_called_once()  # the render copy is cached and reused
-        # Optional art: a render copy that cannot be made drops TA-VEH from a vehicles-off match instead.
-        (self.root / asset_packs.CACHE / 'content' / digest(b'tank')['sha256']).write_bytes(b'xxxx')
-        dropped = vehicles.compatible_models(None, self.root, installed)
-        self.assertNotIn('TA-VEH', dropped[1])
+        tank = [row for row, _ in off[0] if row['path'].endswith('Beowulf/SK.uasset')]
+        self.assertEqual([row['sha256'] for row in tank], [digest(b'tank')['sha256']])
 
     def add_station(self):
         descriptor = b'base'
@@ -280,27 +198,17 @@ class VehicleAssetsTests(unittest.TestCase):
 
     def scenery_fixture(self):
         station = self.add_station()
-        bind = vehicles.vehicle_bind
-        def rig(layout, folder):
-            raw = folder.encode()
-            return replace(layout, mesh=folder + '/Mesh.uasset', source_sha=digest(raw)['sha256'],
-                           render_sha=digest(raw.upper())['sha256'])
-        self.enterContext(patch.multiple(bind, BASE_SHA=vehicles.STATION.pack['sha256'],
-                                         TERMINAL=rig(bind.TERMINAL, 'VehicleStation'),
-                                         PAD=rig(bind.PAD, 'VehiclePad')))
-        self.enterContext(patch.object(bind, 'corrected_render', side_effect=lambda raw, layout: raw.upper()))
         self.fetch()
         return station
 
-    def test_both_station_exports_are_corrected_and_cleaned_without_changing_gameplay(self):
+    def test_both_station_exports_mount_as_published_without_changing_gameplay(self):
+        # Replaces test_both_station_exports_are_corrected_and_cleaned_without_changing_gameplay.
         station = self.scenery_fixture()
         descriptor = self.announcement['packs'][0]
         for _ in range(2):
             with self.stage():
                 for name in ('VehiclePad', 'VehicleStation'):
-                    self.assertEqual((station/name/'Mesh.uasset').read_bytes(), name.upper().encode())
-                    path = asset_packs.model_content_file(self.root, digest(name.encode())['sha256'])
-                    self.assertEqual(path.read_bytes(), name.encode())
+                    self.assertEqual((station/name/'Mesh.uasset').read_bytes(), name.encode())
                 self.assertEqual(asset_packs.cached(self.root, descriptor), b'base')
             self.assertFalse(station.exists())
 
@@ -316,27 +224,19 @@ class VehicleAssetsTests(unittest.TestCase):
             rows.append((row, path))
         installed = rows, {'TA-BASE': vehicles.BASE_PACK['version'], 'OTHER-BASE': 'unchanged'}
         for target in (None, announce(self.announcement['packs'][0]), self.announcement):
-            plan, kept = vehicles.compatible_models(target, self.root, installed)
-            self.assertEqual(kept, installed[1])
-            self.assertEqual(plan[2:], rows[2:])
-            for (row, path), (_, source) in zip(plan[:2], rows[:2]):
-                self.assertEqual(path.read_bytes(), source.read_bytes().upper())
-                self.assertEqual(row['sha256'], digest(path.read_bytes())['sha256'])
-        for row, path in plan:
+            self.assertEqual(vehicles.compatible_models(target, self.root, installed), installed)
+        for row, path in rows:
             dest = self.content / row['path'].removeprefix('content/')
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(path.read_bytes())
         before = {p: p.read_bytes() for p in station.rglob('*') if p.is_file()}
-        with vehicles.staged(self.announcement, self.root, self.game, prepared=kept):
+        with vehicles.staged(self.announcement, self.root, self.game, prepared=installed[1]):
             self.assertTrue(self.target.exists())
         self.assertEqual(before, {p: p.read_bytes() for p in before})
-        rows[0][1].write_bytes(b'broken')
-        _, kept = vehicles.compatible_models(None, self.root, installed)
-        self.assertEqual(kept, {'OTHER-BASE': 'unchanged'})
-        with self.assertRaises(asset_packs.AssetPackRefused):
-            vehicles.compatible_models(self.announcement, self.root, installed)
+        cache = Path(self.root).absolute() / asset_packs.CACHE / 'content'
+        (cache / digest(b'VehiclePad')['sha256']).write_bytes(b'broken!!!!')
         with self.assertRaises(asset_packs.AssetPackRefused), self.stage():
-            self.fail('accepted a damaged pad because a render copy was still cached')
+            self.fail('accepted a damaged pad')
         self.assertFalse(self.target.exists())
 
     def test_station_mount_preserves_ordinary_base_files(self):

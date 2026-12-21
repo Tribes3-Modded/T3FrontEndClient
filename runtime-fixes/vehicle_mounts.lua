@@ -2,7 +2,10 @@
 -- TA-VEH 2026.12.19.001 only. These six model-space points fold the reviewed
 -- muzzle rows through gameplay.skeleton, excluding the live body transform.
 -- No runtime dependency on cosmetic model sockets, map names or pad scale.
-local digest='0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'
+-- FIX(ta-base-station-repin) #872: the pinned TA-VEH 2026.12.21.001 pack.json (asset_pack_contract.TA_VEHICLE_PACK).
+-- Its skeletons and muzzles are 2026.12.20.001's, so the points below are unchanged.
+-- Depends on: TA_VEHICLE_PACK naming the same sha256; each mount row folded from that pack's gameplay.skeleton.
+local digest='4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9'
 local mounts={
  -- Root / PilotGun01, PilotGun02. Alternate once per accepted shot.
  grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219}},

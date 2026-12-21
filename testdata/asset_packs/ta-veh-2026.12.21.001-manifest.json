@@ -2,35 +2,35 @@
   "format": 1,
   "kind": "assetpack",
   "id": "TA-VEH",
-  "version": "2026.12.20.001",
-  "source_sha": "234edfb697031fadd3771c8b420ab8b4c89832e3",
-  "created": "2026-12-21T01:29:49Z",
-  "total_bytes": 113875069,
+  "version": "2026.12.21.001",
+  "source_sha": "071441f992c7d7e8f8c3a7b293b41ebbf9ef241e",
+  "created": "2026-12-21T18:10:49Z",
+  "total_bytes": 113907460,
   "files": [
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Beowulf.uasset",
       "bytes": 2799,
-      "sha256": "fdb52399120a3fa588949483aacdc616d8ec780810b7eab4bb4ac8881a426e6e"
+      "sha256": "69c1a35a6471a9df8d026e9136094e57bfd261d3255de68fdb0f3d0305bfb83b"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Beowulf.uexp",
       "bytes": 45089,
-      "sha256": "9048f54a4bda50152baa3fc2d9056ea50dd89c23fdb9b929d8dec33be055c331"
+      "sha256": "867aeb9a49e75f80126150a9b080b9cfdecf5fe93cfeabea31c1288c94a498c7"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Chaingun_1P.uasset",
       "bytes": 2845,
-      "sha256": "4b3bffbc8d9c8c22e6c6ec890fdb75ee39517f92ae201d528c0e91654252d9ea"
+      "sha256": "c5408c5494da04ae4bfd2aaadff3b4000029083aa99ade7610968a2824dee55d"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/M_Chaingun_1P.uexp",
       "bytes": 45181,
-      "sha256": "e17e7bb90d02596520df7f838354ecfd0dc02c357731f1e1df65fdc9e727699d"
+      "sha256": "7e6fc2f54bb784533689bdbf969c0a0d6c6830a213734f3a1654fed79db35a83"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Beowulf.uasset",
       "bytes": 2248,
-      "sha256": "31c7b55585296b5f99539318335b0731ade72b7999b1743297df949b81bcf483"
+      "sha256": "3d86c60d10b2211ddb4d148328a5aad9016239435fd715267d14c537c11420ce"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Beowulf.uexp",
@@ -40,7 +40,7 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Chaingun_1P.uasset",
       "bytes": 2319,
-      "sha256": "960f6d0a72fe30ac2ddb00cdf7e1b50e9de203df78608ab8eef835b9a4082c7c"
+      "sha256": "ea8bd1454fd1d8c0f42a3b7ec55cff13a93bb1ecfe6e112de7d8b75c38fe9884"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/MI_Chaingun_1P.uexp",
@@ -50,17 +50,17 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uasset",
       "bytes": 6563,
-      "sha256": "82bf59351aed3c6d98e65b3ddf729ae1bfc92cf5309af8c42e59545ef6c0e9de"
+      "sha256": "13e19bf9206dec2de1cb219d61d14d79c3b95de6e9ec90544fadead77f537689"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.uexp",
       "bytes": 996548,
-      "sha256": "55e606beb4a7754ce1914055473cac18cf48d49d5c999ebb95915d7ae72f7432"
+      "sha256": "0edebf420dc5d15162fe4ba142481214192192ee8e8ddaec10eefc2497c49077"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf_Skeleton.uasset",
       "bytes": 3655,
-      "sha256": "dcb771bf8a3d74262ef90b5a4d6e71ebfc13e49d3a79a8e4e3446f4053402265"
+      "sha256": "3f7e718e87c9f966d141e4b3e28546b4fcf4359cfb1fe5256e33fbd08f744a3d"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf_Skeleton.uexp",
@@ -70,7 +70,7 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Dif.uasset",
       "bytes": 1390,
-      "sha256": "013dd45046bd16893f449761f91272f9293f0843213030240eaee08d629debc5"
+      "sha256": "d19ad66a2215577091803126c637ab0b722279f0fbb826fdb53befd8e6e6d49c"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Dif.ubulk",
@@ -80,12 +80,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Dif.uexp",
       "bytes": 3162,
-      "sha256": "d753c62d8beae7ab92c39c40ef5437b78f17b9d4314b19b4a242fd2d1f0b6a89"
+      "sha256": "31b1ca67ba27bff9b258028adca1e060a0e97f15980fe8f82e31454395be7e31"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Nrm.uasset",
       "bytes": 1525,
-      "sha256": "26e0d94db8d98b4c705d4092ecbb93382c800ae81dad03c949465b195e0f0898"
+      "sha256": "c55e8974c5385781efd62c87f8d1c2291a8eba2beb4ebe89ba348d61f4f5c44a"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Nrm.ubulk",
@@ -95,12 +95,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Nrm.uexp",
       "bytes": 5973,
-      "sha256": "9e53dad42369ea0b3e2acd182215a7a367fe5db4a1ab50030db48e03201b2a02"
+      "sha256": "b2a887ea6215544940ef8dda401c564106b4bfc321a1f03696b7f1d33f45f870"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Spc.uasset",
       "bytes": 1390,
-      "sha256": "41f9cf5bdbe6fe403bb3b928903066433b193109514b231e1dead8c0a530bb54"
+      "sha256": "53f9f151b83f36799b5ab6c891437efb8f1571649635df535995f497e830b11b"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Spc.ubulk",
@@ -110,12 +110,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Beowulf_Spc.uexp",
       "bytes": 5906,
-      "sha256": "03fbcd56df5f4756e1f95141adf596218b11b185cb477d4a7ca498822007dd01"
+      "sha256": "2636800efc969fcb4302fe53ffd8aad176ed8f8a6a7a3d6878609581a05eac37"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Dif.uasset",
       "bytes": 1405,
-      "sha256": "c7d7016737ebdf33d80fcc60b8a8fcf95d85d4ed478719814846d29fca72e2d2"
+      "sha256": "07e5244cc0861076b62fae107f1a27f836f9af3cde7c3026e3cc7279d80216a3"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Dif.ubulk",
@@ -125,12 +125,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Dif.uexp",
       "bytes": 3162,
-      "sha256": "dbbfa37865ed1b65eafff67f7f1c1e5643569448712f8dcefc8bee9dda4bdac1"
+      "sha256": "e44d038a1c8b26d6ed113841e30bd46ff379f23268b59962dbbfe0e05f50d210"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Norm.uasset",
       "bytes": 1617,
-      "sha256": "0e38155c2ab0a3a2c456598783274e24ffcab39657de4c12197465833779b271"
+      "sha256": "5630fdfc970f07d4eb5d5756bcc1879e2778a7a2dcfb00ed92da082d62c9bb53"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Norm.ubulk",
@@ -140,12 +140,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Norm.uexp",
       "bytes": 3270,
-      "sha256": "41310ee70ce979160202fd3cad112b756d6fb210d157d28fee786ab56cb4d432"
+      "sha256": "33cb4d956323400514da513a331f5c885bb36faaa99e8fb0f17c7ab3c0edfac8"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Spec.uasset",
       "bytes": 1408,
-      "sha256": "145eec666174769b591a94526479e8f2f299cba03a527fdff8b1602c23f863c1"
+      "sha256": "d102b74a7233e1025d7d2cc7286c5ba36bfd95f6c6ac7b4f133dbb858855c2db"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Spec.ubulk",
@@ -155,22 +155,22 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Beowulf/Textures/T_Wep_ChainGun_Spec.uexp",
       "bytes": 3162,
-      "sha256": "a0afcc95c47297cefffd92261807e943eb2f157ba48a3feea150b5a1a9084d0c"
+      "sha256": "5e43998ddd3dc01520a990669422a3efcaabd781aab9739ade9df4c9f0402321"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/M_VEH_GravCycle.uasset",
       "bytes": 2847,
-      "sha256": "08ae32d507eb0cb46a94868dc0bcbbea0ad78a75fd85250b166c03ec3c615e55"
+      "sha256": "cd6d41b6eccb550811b85368a04f3f73144b9396a9e712bc65e2980938dc4a06"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/M_VEH_GravCycle.uexp",
       "bytes": 47031,
-      "sha256": "7c838a3ddf4f571e97edae6a6a0cc099c582915c389da6eeba8e520953e95249"
+      "sha256": "5ca56e356feca441ec2e344d562d494a9774c6d1df34462fe3f8bef209888d17"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/MI_VEH_GravCycle.uasset",
       "bytes": 2395,
-      "sha256": "88b0a035fca72511f9ad819455a312a864048722573b7781576dc37a8c9d4a09"
+      "sha256": "c192f4c2a663e65bd10aa0d989ec8d49803f03732ceb2546aeda8415dd0c3f78"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/MI_VEH_GravCycle.uexp",
@@ -180,17 +180,17 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle.uasset",
       "bytes": 4749,
-      "sha256": "5cdd55426efa5fc5524ada24d1608be42e8321379059a3e9e7508a85dad8ba5b"
+      "sha256": "ba4630e16160cc5568c0c604dec20c466d422169340b88e26d7f0179c634ffec"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle.uexp",
       "bytes": 327742,
-      "sha256": "73fe2bc6d0c325030462a21e7802dfd3b917f43838b99a160e97d5f712977da7"
+      "sha256": "8292f9e48bfdb2e1d2c65fb5e461ba1b4e392c34a55d436e68b042706592fea0"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle_Skeleton.uasset",
       "bytes": 1877,
-      "sha256": "b3569229dff9e2a28d0801d7d255da5ce4fde0534ae34c5e99826a9562ab5515"
+      "sha256": "05b38370f947e4059fcad7c713958377268fb786021cd37dcd7dda98e7e1f4a3"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/SK_VEH_GravCycle_Skeleton.uexp",
@@ -200,7 +200,7 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/T_GravCycle_Nrm.uasset",
       "bytes": 1535,
-      "sha256": "6670aa61659f6b82d33e613c54782747b93b3f4fcb6d7f3b7868fcd3317852df"
+      "sha256": "f653a5a2806d812ebd35b4d8e54d5cfba5af52d0a5981d09a7bca2b4cbb457fd"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/T_GravCycle_Nrm.ubulk",
@@ -210,12 +210,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/T_GravCycle_Nrm.uexp",
       "bytes": 5973,
-      "sha256": "d04e61f91c28647b281fa994f0e707a6b39299bb354a21b22f016fddae11da6d"
+      "sha256": "fc23380d30020c095e186d451c786a01377ce71873746f306dd27e687729b26d"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Dif.uasset",
       "bytes": 1406,
-      "sha256": "2f79775967eb17c905e6329be9ef27109747756d0ce22c3943ede7e7431ac776"
+      "sha256": "6ff9d2f401cfb60e04b177a57b487a1905eca2ea22e51e9816055aa738f8f7dd"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Dif.ubulk",
@@ -225,12 +225,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Dif.uexp",
       "bytes": 3162,
-      "sha256": "3b27883d488db85c0753416fb223d76dd359d33c8c76f8f997969a4220d1b30e"
+      "sha256": "55f4d592d58459a27700568e40163d978391f3b9e68a8d633ef51fc11470d2b7"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Spc.uasset",
       "bytes": 1406,
-      "sha256": "c35090cffa399413ce8dd14e8b26f64522e4851c222e669645f0e833690a4033"
+      "sha256": "9ef103b531b53558baf55aeaa3097a5ee77316fd68b3b2c7dcaef2ab00a988ed"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Spc.ubulk",
@@ -240,22 +240,22 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/GravCycle/Textures/VEH_GravCycle_Spc.uexp",
       "bytes": 3162,
-      "sha256": "2fd17cbbd18ede1a3cd2da3192d04acdf626ca7bb0070539d539a305478c6ca6"
+      "sha256": "abc95bb3ec8d82114055d1cf3bd7e219b7af45aaa69fb04eb4a9e3a5fb685a01"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/M_Shrike.uasset",
       "bytes": 2785,
-      "sha256": "d6e7f011a700a2f35d45e973699e28d45971f86ec0dcb70c61f45ba0a4cea4d3"
+      "sha256": "2243a2ca0171a85eb7306563eb10746ae4905525eb81441b4d219f7648ca2fe4"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/M_Shrike.uexp",
       "bytes": 45181,
-      "sha256": "7a9d7b4c171ba987a57cfc344ff01a174b91d4d4c6de99bcdee1cfdcc6ebe6de"
+      "sha256": "f305c3d823fb21071beb09e0dd0a5de2d0473b517c742bcdb1ea2ac2c050b4ed"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/MI_Shrike.uasset",
       "bytes": 2228,
-      "sha256": "efeaaa053a0c66c5f4fbe4ee59a552a84771c297ec8f2b09e1042d5f7ce2106c"
+      "sha256": "31bfbff9fb75e568b9effd625c5aa3e988957290c134a2b2221657c49e0c3a8f"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/MI_Shrike.uexp",
@@ -265,17 +265,17 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike.uasset",
       "bytes": 4311,
-      "sha256": "83f6642837723f3e12297e6f714584271b09d44c31f2e48791b5128427b11226"
+      "sha256": "1d3bbe7bac7bad8b68850e3b469b412825ab96f945f4075820a6ab0b1989f58e"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike.uexp",
       "bytes": 283551,
-      "sha256": "efeb7b3fec7fc67c5c15951d664a9ff6fea4f42ef26607b4f86c343f478b5b81"
+      "sha256": "833cca4e134f4f2bc4a10e1719b46659a7cc8a43b89b95867fe39d99b95d5648"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike_Skeleton.uasset",
       "bytes": 1590,
-      "sha256": "d24530a9fc5148de1ed3e57cd736da6b359ad49ea12b0cb96842b49b57ba7939"
+      "sha256": "376f8925da8d177dfd18e96a1ce4c0957f9ab7892b5e0bc37e57d2fe2654a532"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike_Skeleton.uexp",
@@ -285,7 +285,7 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Dif.uasset",
       "bytes": 1385,
-      "sha256": "1b189db8751678988dd7e7de133971a552142b20972902152f7cd87c49c5774a"
+      "sha256": "647a7379031ee51a9e66b2e84adb0bfbe69d85d2fa93465aa2154f3117e1e734"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Dif.ubulk",
@@ -295,12 +295,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Dif.uexp",
       "bytes": 3162,
-      "sha256": "fb37c7194dc6d446f03015ab7eaf00791501e3e34565a91d72e243339d41d3a8"
+      "sha256": "736fa2f051173509edd3b2a82f7d137c07edfe3be4dc9168a9b24c040b649b0a"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Nrm.uasset",
       "bytes": 1520,
-      "sha256": "c9a80d618198ca20a9c92a0e8401b9e6cd729164bb7d75cb5de580a8dc2ad7d3"
+      "sha256": "af3c59b06971feddd35ea662a12cf0bb5a90c9cce2dae5b46603d1420e2a21c4"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Nrm.ubulk",
@@ -310,12 +310,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Nrm.uexp",
       "bytes": 5973,
-      "sha256": "44621c62ecd8d792f6b06f8f0ecdde20ad0620d9eff8edc478b052c6bdda570e"
+      "sha256": "271d750a7bafd1d8767382b897b4cb87a533a25c96d4a69ecf088adeb803366c"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Spc.uasset",
       "bytes": 1385,
-      "sha256": "3e18bae690c6f0f4ffa9fef917814493bf9a1ef2e6abc119aa62272b3ffd2617"
+      "sha256": "7671c5e788786530d848d574c8527da637e44f5eff510e93cea1b91efcf165ef"
     },
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Spc.ubulk",
@@ -325,12 +325,12 @@
     {
       "path": "content/Community/AssetPacks/TA/VEH/Shrike/Textures/T_Shrike_Spc.uexp",
       "bytes": 5906,
-      "sha256": "100bada97a287ed3ff485e96f2ccd903ebb6d098afecf9243011e20d66e87016"
+      "sha256": "e460c127138b0d1c5328fdc42ed6dd8b1cbcba231ae0a0880bb300463026bea0"
     },
     {
       "path": "pack.json",
       "bytes": 91439,
-      "sha256": "0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7"
+      "sha256": "4bd12a0a0f9f443b39dc1d22e8743fec0e85a090ce6bc3bce60b7b483ebca8d9"
     },
     {
       "path": "source/materials.json",
@@ -339,8 +339,8 @@
     },
     {
       "path": "source/models/SK_VEH_Beowulf.fbx",
-      "bytes": 6123026,
-      "sha256": "f0dbf062ca0e3c29c90c3ed56d31217ff8927b692d0babf9c0b8f39024b6b0f5"
+      "bytes": 6146328,
+      "sha256": "b77db5324873a075798263770679d5320e03fba2007695062dfea6d37356a0b6"
     },
     {
       "path": "source/models/SK_VEH_Beowulf.glb",
@@ -349,8 +349,8 @@
     },
     {
       "path": "source/models/SK_VEH_GravCycle.fbx",
-      "bytes": 1902034,
-      "sha256": "25a5ed99637e945b4a972378efd3b1272ee13afdecd8e09052ee8487ab9dcc6e"
+      "bytes": 1905769,
+      "sha256": "d79e3e9e68524aefe56292b37b17e268e6ab53d51f8f28da73473e03ebb8977d"
     },
     {
       "path": "source/models/SK_VEH_GravCycle.glb",
@@ -359,8 +359,8 @@
     },
     {
       "path": "source/models/SK_VEH_Shrike.fbx",
-      "bytes": 1721633,
-      "sha256": "c80772205547d7a41061006372573accbfb12e2712003b6be8e71bbbb2062225"
+      "bytes": 1726987,
+      "sha256": "f684c2273bafd471da526d22ac196eb21ce3fd9a7c520c543ae36b7310a9e53d"
     },
     {
       "path": "source/models/SK_VEH_Shrike.glb",
@@ -370,7 +370,7 @@
     {
       "path": "source/stage.json",
       "bytes": 24349,
-      "sha256": "1fe9fd274b7dfac9d5d0ad2ea5d395ca48d1d54c2b1bf86297a823497449ee9d"
+      "sha256": "c67234d9db04fad84d4e807d8502bedab1ffc7ef1d61dd2e03ffcbb6e2fa6177"
     },
     {
       "path": "source/textures/T_Beowulf_Dif.png",
