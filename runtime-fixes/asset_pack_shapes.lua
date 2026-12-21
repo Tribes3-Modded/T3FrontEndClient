@@ -183,6 +183,8 @@ local CYLINDER_HALF_CM=50
 local CHANNELS=32
 -- Engine enums: ECollisionChannel ECC_Pawn, ECollisionResponse, ECollisionEnabled.
 local ECC_PAWN=2
+-- The channel TRIBES 3's explosions query (host network.lua turretExplosionCapsuleFactory, BASE_TURRET_EXPLOSION_CAPSULE).
+local ECC_EXPLOSION=15
 local RESPONSE_IGNORE,RESPONSE_OVERLAP,RESPONSE_BLOCK=0,1,2
 local QUERY_ONLY,QUERY_AND_PHYSICS,QUERY_AND_PROBE=1,3,5
 
@@ -196,6 +198,17 @@ local function native_element(element)
   if ok and type(get)=='function' then return element:get() end
  end
  return element
+end
+
+-- FIX(asset-pack-root-identity) #945: two UE4SS objects are the same native object when their address and full name
+-- match. Depends on: UE4SS giving each call that returns a UObject its own Lua wrapper, so == between the root from
+-- K2_GetRootComponent and the same component from K2_GetComponentsByClass is false (every turret logged floor_kept=0
+-- on the test server, host and client, Dec 21); network.lua's same() compares the same way.
+local function same_object(a,b)
+ local ok,match=pcall(function()
+  return a:GetAddress()==b:GetAddress() and a:GetFullName()==b:GetFullName()
+ end)
+ return ok and match==true
 end
 
 -- Two components per shape on actor: the first profile's (movement) and the second's (weapon). Each stays where
@@ -339,7 +352,8 @@ local function apply(ue,actor,shapes)
  -- (capsule radius 135, half height 135, QueryAndPhysics, object Pawn, blocks the Pawn: P1 match, Dec 20), and the
  -- host grounding turrets on that capsule (character_contact in network.lua). Turned off, the turret's movement
  -- would sweep through the floor. It keeps its WorldStatic response and ignores every other channel, so no player,
- -- shot or trace meets the retail 2.7 m capsule: only the TA shapes block.
+ -- shot or trace meets the retail 2.7 m capsule: only the TA shapes block. It also keeps a Block on the explosion
+-- channel when it has one (asset-pack-root-explosion), so splash reaches the turret as in retail.
  local root=nil
  pcall(function() root=actor:K2_GetRootComponent() end)
  local capsuleClass=ue.load_class(CLASSES.capsule)
@@ -347,10 +361,19 @@ local function apply(ue,actor,shapes)
  for _,component in ipairs(retail) do
   local movementRoot=false
   if root~=nil and ue.valid(capsuleClass) then
-   pcall(function() movementRoot=component==root and component:IsA(capsuleClass) end)
+   pcall(function() movementRoot=same_object(component,root) and component:IsA(capsuleClass) end)
   end
   if movementRoot then
-   for channel=1,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE) end
+   -- FIX(asset-pack-root-explosion) #945: the root capsule keeps the explosion block the host gave it.
+   -- Depends on: asset-pack-root-identity; the host making the non-mesh turret's root capsule Block ECC_EXPLOSION
+   -- before the pack shapes go on (BASE_TURRET_EXPLOSION_CAPSULE, then ASSET_PACK_COLLISION, test server Dec 21),
+   -- because that capsule is where the turret takes splash damage (bUseMeshHitDetection false); and the host
+   -- placing pack shapes only after its turret service is ready, so its capsule recheck never runs again.
+   for channel=1,CHANNELS-1 do
+    if channel~=ECC_EXPLOSION or component:GetCollisionResponseToChannel(channel)~=RESPONSE_BLOCK then
+     component:SetCollisionResponseToChannel(channel,RESPONSE_IGNORE)
+    end
+   end
    floor=floor+1
   elseif component~=template and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_OVERLAP then
    for channel=0,CHANNELS-1 do
