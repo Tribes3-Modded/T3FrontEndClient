@@ -1292,6 +1292,15 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             template = template.replace('@@LAUNCHERS@@', json.dumps(launcher_runtime.as_posix(), ensure_ascii=False)
                                         if launcher_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        # FIX(hud-minimap-center) #592
+        # Depends on: both prepared and retail joins rendering this private match script.
+        if not args.headless and 'local minimapCenterFile=nil' in template:
+            from player_profile import minimap_center_path
+            try:
+                path_literal = json.dumps(minimap_center_path().as_posix(), ensure_ascii=False)
+            except (OSError, ValueError):
+                path_literal = 'nil'  # An unavailable preference must never prevent joining.
+            template = template.replace('local minimapCenterFile=nil', 'local minimapCenterFile=' + path_literal, 1)
         server_label = getattr(args, 'match_server_label', None)
         if (not args.headless and isinstance(server_label, str) and server_label.strip()
                 and len(server_label) <= 160 and server_label.isprintable()):
