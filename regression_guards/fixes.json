@@ -1462,6 +1462,26 @@
       "in_game": "pending: Blueshift v005 on a test host with T3BackEndServer#903's fix."
     },
     {
+      "id": "asset-pack-own-receiver",
+      "issues": [
+        641
+      ],
+      "summary": "The shared asset_pack_contract.py and asset_pack_shapes.lua (T3BackEndServer#877) build TA's radar sensor with its boxes and cylinder. The retail radar has no weapon hit box, so a role in OWN_RECEIVER_ROLES (the sensor) takes shots on one copy of its Pawn blocker, as the retail mesh does, and the radar's hidden 192 cm sphere stops colliding. The client copies are byte for byte the backend's.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer's asset-pack-own-receiver guards on the same module (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_sensor_client.SensorRoleTest.test_the_client_builds_the_sensor"
+      ],
+      "gap": "The receiver rule's own tests live with the module in T3BackEndServer (test_asset_pack_shapes.SensorTest); the client pins the same bytes.",
+      "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then players and shots stop on the TA sensor."
+    },
+    {
       "id": "asset-pack-object-fallback",
       "issues": [
         648
@@ -1677,6 +1697,63 @@
         "test_desktop_launcher.DesktopTest.test_restart_mid_match_still_asks_for_a_reason"
       ],
       "in_game": "pending: on GS01 after the next test release, Restart after a match ends starts the same map with no prompt."
+    },
+    {
+      "id": "objective-loop-rate",
+      "issues": [
+        641,
+        639
+      ],
+      "summary": "T3BackEndServer#877, Tribes3MapTool#455: the TA generator (and, once the client draws it, the sensor) loops its Active sequence on the checked pack model, its play rate eased as TA's Tick eases AnimScale: FClamp(FInterpTo(scale, target, dt, interp_speed), 0, 1), toward full while every full_when condition (alive, powered) holds and toward otherwise when not. Inactive is never played. A missing or failing objective_anim.lua, or a malformed loop row, leaves the model still and logs it; it never ends the match.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua",
+        "runtime-fixes/objective_anim.lua"
+      ],
+      "depends_on": [
+        "pack.json model.animation.rate as the backend validator checks it (T3BackEndServer asset-pack-power-rate-contract) and the Map Tool writes it (Tribes3MapTool asset-pack-power-rate).",
+        "The retail generator's IsOnline() reading false only while it is destroyed (TA's BlownUp state).",
+        "A powered objective (the retail radar) answering from its own replicated PoweredComp: r_bOwnerDowned (TA's BlownUp) and r_bGeneratorPowered.",
+        "Team power as the emergency lighting reads it: any online generator on the team, or none on it.",
+        "tools/match_runtime_files.RELEASE_ONLY naming objective_anim.lua, so releases carry it and the update index does not."
+      ],
+      "guards": [
+        "test_objective_anim.LoopRowTest.test_the_generator_row_carries_its_loop",
+        "test_objective_anim.LoopRowTest.test_a_broken_loop_leaves_the_model_still_not_retail",
+        "test_objective_anim.LoopPlayerTest.test_ease_is_ue3_finterpto_clamped",
+        "test_objective_anim.LoopPlayerTest.test_the_rate_follows_every_condition",
+        "test_objective_anim.LoopWiringTest.test_client_binds_the_checked_model_and_ticks_it",
+        "test_objective_anim.LoopWiringTest.test_a_missing_file_leaves_the_model_still_and_logs_once",
+        "test_objective_anim.LoopWiringTest.test_the_release_carries_it_without_the_update_index",
+        "test_sensor_client.SensorConditionsTest.test_a_radar_reads_its_own_powered_component",
+        "test_sensor_client.SensorConditionsTest.test_the_state_is_read_each_time",
+        "test_sensor_client.SensorConditionsTest.test_a_generator_still_reads_is_online"
+      ],
+      "in_game": "pending: needs the rebuilt TA-BASE (Map Tool #455) on the test store and pinned; then the generator loops in game and stops when destroyed."
+    },
+    {
+      "id": "asset-pack-sensor-client",
+      "issues": [
+        641,
+        639
+      ],
+      "summary": "T3BackEndServer#877: the client builds TA's radar sensor on each replicated retail radar (BP_Objective_RadarSensor_C), as the host does: the pack's boxes and cylinder with the radar mesh's own collision (asset-pack-own-receiver), and the TA model with its loop. A radar waits for its team before it is matched; a collision failure keeps that radar retail.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer asset-pack-own-receiver: asset_pack_contract building sensor rows (CYLINDER_ROLES, OWN_RECEIVER_ROLES) in the shared contract and asset_pack_shapes.",
+        "The host's base kit spawning each radar placement as BP_Objective_RadarSensor_C at its layout anchor on that entry's team.",
+        "The radar reporting its team through GetTeamId() (1 and 2 on host and client, Dec 21 probe) or r_TeamId."
+      ],
+      "guards": [
+        "test_sensor_client.SensorRoleTest.test_the_client_builds_the_sensor",
+        "test_sensor_client.SensorRoleTest.test_the_sensor_row_carries_its_loop_on_alive_and_powered",
+        "test_asset_packs.MatchRowsTest.test_a_role_the_client_cannot_build_refuses_the_join",
+        "test_turret_anim.TurretModelRowTest.test_the_client_builds_base_turrets"
+      ],
+      "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then a TA-BASE map with sensors shows the TA sensor, players stop on it, and it spins while powered."
     },
     {
       "id": "vehicle-fire-renewal",

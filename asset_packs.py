@@ -40,7 +40,10 @@ TIMEOUT = 15
 # FIX(asset-pack-flag-stand-unplaced) T3BackEndServer#872: flag_stand is never a client role. A TA flag stand has
 # no collision (the stand is no obstacle, DeadManWalking Dec 20), so the contract makes no row for it to refuse.
 # Depends on: role_gameplay returning no row for a role with no collision shapes; the TA-BASE builder writing none.
-CLIENT_ROLES = frozenset({'generator', 'base_turret'}) | apc.NO_RETAIL_ROLES
+# FIX(asset-pack-sensor-client) T3BackEndServer#877: the client builds the TA sensor on each retail radar, as the host.
+# Depends on: asset_pack_contract building sensor rows (CYLINDER_ROLES, OWN_RECEIVER_ROLES) and lua/client.lua's radar
+# pass placing them on BP_Objective_RadarSensor_C.
+CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor'}) | apc.NO_RETAIL_ROLES
 MAX_OBJECTIVES = 8 * 1024 * 1024
 MODEL_RECORD = 1024 * 1024
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')
@@ -492,7 +495,42 @@ def _model(document, role, asset_root):
     aim = model.get('aim')
     if role in apc.TURRET_ROLES and kind == 'skeletal' and isinstance(aim, dict):
         drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
+    loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
+    if loop is not None:
+        drawn['loop'] = loop
     return drawn
+
+
+# Conditions a looping objective's play rate waits on: alive (not destroyed) and powered (its team's power).
+LOOP_CONDITIONS = ('alive', 'powered')
+
+
+def _loop(animation, asset_root):
+    """{asset, rate, full_when, full, otherwise, interp_speed} for runtime-fixes/objective_anim.lua, else None.
+
+    The generator and sensor loop Active while TA's Tick eases its AnimScale play rate toward full or otherwise
+    (Tribes3MapTool#455). Animation is art: anything missing or malformed leaves the model still."""
+    # FIX(objective-loop-rate) #641
+    # Depends on: pack.json model.animation.rate as the backend validator checks it (T3BackEndServer
+    # asset-pack-power-rate-contract): a looping states row whose rest is the played sequence.
+    try:
+        rate, states = animation['rate'], animation['states']
+        if states.get('loop') is not True or rate['node'] != states['node']:
+            return None
+        row = next(item for item in animation['sequences'] if item['name'] == states['rest'])
+        asset = object_path(row['asset'])
+        full_when = rate['full_when']
+        numbers = [rate['full'], rate['otherwise'], rate['interp_speed'], row.get('rate', 1.0)]
+        if (asset is None or not isinstance(asset_root, str) or not asset.startswith(asset_root.rstrip('/') + '/')
+                or not isinstance(full_when, list) or not all(item in LOOP_CONDITIONS for item in full_when)
+                or not all(apc.finite(value, 100) for value in numbers)
+                or not 0 <= rate['full'] <= 1 or not 0 <= rate['otherwise'] <= 1 or rate['interp_speed'] <= 0):
+            return None
+        return {'asset': asset, 'rate': float(row.get('rate', 1.0)), 'full_when': list(full_when),
+                'full': float(rate['full']), 'otherwise': float(rate['otherwise']),
+                'interp_speed': float(rate['interp_speed'])}
+    except (TypeError, KeyError, AttributeError, StopIteration):
+        return None
 
 
 def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=None):

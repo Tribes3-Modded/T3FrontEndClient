@@ -148,14 +148,15 @@ class MatchRowsTest(unittest.TestCase):
 
     def test_a_role_the_client_cannot_build_refuses_the_join(self):
         document = json.loads(DATA)
-        document['roles']['sensor'] = document['roles']['generator']
+        # inventory_station: a role whose rows the contract builds but no client places (the sensor became one, #877).
+        document['roles']['inventory_station'] = document['roles']['generator']
         data = json.dumps(document).encode()
         sha = hashlib.sha256(data).hexdigest()
         path = asset_packs.cache_file(self.root, sha)
         path.write_bytes(data)
         announcement = {'style': 'source_game_default',
                         'packs': [{'id': 'TA-BASE', 'version': VERSION, 'sha256': sha, 'bytes': len(data)}]}
-        with self.assertRaisesRegex(AssetPackRefused, 'sensor'):
+        with self.assertRaisesRegex(AssetPackRefused, 'inventory_station'):
             self.rows(announcement=announcement)
 
 
