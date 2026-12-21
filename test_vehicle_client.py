@@ -737,7 +737,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(pose.dead and not pose.visible and source.visible)
         """)
 
-    def test_spawn_effect_waits_for_matching_replica_expires_and_never_uses_the_source_component(self):
+    def start_with_spawn_effect(self):
         run = self.start()
         run("""
             local library,source,asset=object(),object(),object()
@@ -746,7 +746,8 @@ class VehicleClientTests(unittest.TestCase):
             function source:GetAsset()return asset end
             function asset:GetClass()return {GetFullName=function() return 'Class /Script/Niagara.NiagaraSystem' end} end
             p.JetpackNiagaraStart=source
-            local find,spawns,stops=StaticFindObject,0,0
+            local find=StaticFindObject
+            spawns,stops=0,0
             function StaticFindObject(path)
              if path=='/Script/Niagara.Default__NiagaraFunctionLibrary' then return library end
              return find(path)
@@ -759,6 +760,11 @@ class VehicleClientTests(unittest.TestCase):
              function c:Deactivate()stops=stops+1 end
              return c
             end
+        """)
+        return run
+
+    def test_spawn_effect_waits_for_matching_replica_expires_and_never_uses_the_source_component(self):
+        self.start_with_spawn_effect()("""
             vehicle(1,'scout_flier');tick()
             service.spawned(object(),'1')
             service.spawned(pc,'01');service.spawned(pc,'1|asset')
@@ -770,6 +776,18 @@ class VehicleClientTests(unittest.TestCase):
             assert(spawns==1 and stops==1)
             service.spawned(pc,'1');tick()
             assert(spawns==2 and stops==1)
+            service.stop();assert(stops==2)
+        """)
+
+    def test_wreck_clears_an_active_spawn_effect_without_stopping_another_vehicle(self):
+        self.start_with_spawn_effect()("""
+            vehicle(1,'scout_flier');vehicle(2,'grav_cycle')
+            service.spawned(pc,'1');service.spawned(pc,'2');tick()
+            assert(spawns==2 and stops==0)
+            service.wreck(pc,'1');tick()
+            assert(stops==1 and visible[1] and visible[2])
+            service.wreck(pc,'1');tick()
+            assert(stops==1 and spawns==2)
             service.stop();assert(stops==2)
         """)
 
@@ -966,6 +984,28 @@ class VehicleClientTests(unittest.TestCase):
             visible[42]=nil;tick()
             send(pc,text);tick();tick({},1.6);assert(drops==2)
             send(pc,text);tick();service.stop();assert(drops==3)
+        """)
+
+    def test_wreck_retires_only_its_observer_and_rejects_late_poses(self):
+        self.start("env.player=false;ps.bOnlySpectator=true")("""
+            local draws,drops={},{}
+            env.fleet.observer=function(role,id)
+             return {observer=function() draws[id]=(draws[id] or 0)+1 end,
+                     release=function() drops[id]=(drops[id] or 0)+1 end}
+            end
+            local function send(id)
+             service.spawned(pc,id..'|assault_tank|1|200|50|30|0|-90|0','t3vehicleposev1')
+            end
+            send(42);send(43);tick()
+            service.wreck(object(),'42');service.wreck(pc,'042');tick()
+            assert(draws[42]==2 and draws[43]==2 and not next(drops))
+            service.wreck(pc,'42');service.wreck(pc,'42')
+            send(42);tick()
+            assert(drops[42]==1 and draws[42]==2 and draws[43]==3 and not drops[43])
+            send(42);send(44);tick()
+            assert(draws[42]==2 and draws[44]==1 and #actions==0 and pc.Pawn==p)
+            service.stop()
+            assert(drops[42]==1 and drops[43]==1 and drops[44]==1)
         """)
 
     def test_observer_mesh_uses_pack_paint_without_creating_a_pawn(self):

@@ -1048,6 +1048,22 @@
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
     {
+      "id": "vehicle-wreck-visual-order",
+      "issues": [258],
+      "summary": "A wreck retires its observer model and spawn effects. Delayed poses and replicas cannot restart that hull's appearance or engine sound.",
+      "depends_on": [
+        "The host sends T3VehicleWreckV1 to the local viewer and assigns each new vehicle a new ID within the match.",
+        "The client passes recent wreck IDs to the audio tick independently of replicated actor arrival."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_wreck_retires_only_its_observer_and_rejects_late_poses",
+        "test_vehicle_client.VehicleClientTests.test_wreck_clears_an_active_spawn_effect_without_stopping_another_vehicle",
+        "test_vehicle_audio.VehicleAudioTests.test_wreck_before_replication_suppresses_spawn_and_engine_for_that_hull_only"
+      ],
+      "code": ["runtime-fixes/vehicle_client.lua", "runtime-fixes/vehicle_audio.lua"],
+      "in_game": "pending: observe a destroyed craft and its replacement from a second client"
+    },
+    {
       "id": "vehicle-observer-view",
       "issues": [
         258
