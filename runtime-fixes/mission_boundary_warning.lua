@@ -312,14 +312,14 @@ return function(env)
       if not same(pc,row.pc) or not same(pc:GetWorld(),row.world) or not pc:IsLocalPlayerController()
          or not same(pc.PlayerState,row.ps) then return end
       local tag=kind:get():ToString():lower()
-      local visual=tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
+      local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth
        if tag=='t3vehiclestationv1' then receive=env.stationReply end
        if tag=='t3vehicleshapev1' then receive=env.vehicleShape end
-       if tag=='t3vehiclespawnv1' then receive=env.vehicleSpawn end
+       if tag=='t3vehiclespawnv1' or tag=='t3vehicleposev1' then receive=env.vehicleSpawn end
        if tag=='t3vehiclewreckv1' then receive=env.vehicleWreck end
        if tag=='t3vehiclepadv1' then receive=env.vehiclePad end
        if tag=='t3vehicleboardv1' then receive=env.vehicleBoard end
@@ -327,7 +327,7 @@ return function(env)
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
-        receive(pc,text)
+        receive(pc,text,tag)
        end
        return
       end

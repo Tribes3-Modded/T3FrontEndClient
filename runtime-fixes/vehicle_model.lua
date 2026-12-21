@@ -76,9 +76,9 @@ return function(env)
   -- Replicated rotations can encode -10 degrees as 350.
   return aligned({Pitch=(r.Pitch+180)%360-180,Yaw=r.Yaw,Roll=(r.Roll+180)%360-180})
  end
- local function ready(a)
+ local function ready(a,detached)
   local c=a.SkeletalMeshComponent
-  if not oriented(c) then return false end
+  if not detached and not oriented(c) then return false end
   if env.host then return not valid(c:GetSkeletalMeshAsset()) end
   if not same(c:GetSkeletalMeshAsset(),asset) then return false end
   for i,mat in ipairs(materials) do
@@ -143,7 +143,7 @@ return function(env)
   if a:GetActorEnableCollision()~=false or c:GetCollisionEnabled()~=0 then return false end
   return pcall(prepare,world) and ready(a)
  end
- local function fit(match)
+ local function fit(match,detached)
   -- No model or material references need to resolve on the headless host.
   local c=match.RootComponent
   local fitting=not valid(c:GetSkeletalMeshAsset())
@@ -154,7 +154,7 @@ return function(env)
    c:SetSkeletalMeshAsset(asset)
    for i,mat in ipairs(materials) do c:SetMaterial(i-1,mat) end
   end
-  assert(ready(match) and c:GetCollisionEnabled()==0,'client_vehicle_material_failed')
+  assert(ready(match,detached) and c:GetCollisionEnabled()==0,'client_vehicle_material_failed')
   -- Seat bones still drive attached riders when a local overlay hides the mesh.
   -- Keep the engine default on builds without this property. Never force a
   -- reference pose over morphs, reveal children, or unhide a reused source.
@@ -239,6 +239,32 @@ return function(env)
   env.report('VEHICLE_MODEL|'..(env.host and 'host' or 'client')..'|'..spec.role..'|removed')
   return true
  end
+ -- Cosmetic only. Never attach this actor to a pawn or register it for gameplay.
+ local function observer(w,pos,rot)
+  local sys=scope()
+  assert(env.host==false and valid(env.pc) and same(env.pc:GetWorld(),w)
+     and env.pc:IsLocalPlayerController() and not env.pc:HasAuthority()
+     and not sys:IsServer(env.pc) and not sys:IsStandalone(env.pc),'vehicle_observer_scope')
+  if not actor then
+   prepare(w)
+   local cls=StaticFindObject('/Script/Engine.SkeletalMeshActor')
+   assert(valid(cls) and cls:GetFullName()==className,'vehicle_observer_class')
+   local a=w:SpawnActor(cls,pos,rot)
+   assert(valid(a) and same(a:GetWorld(),w) and a:HasAuthority() and not a.bReplicates
+      and not a.bReplicateMovement and same(a.RootComponent,a.SkeletalMeshComponent),'vehicle_observer_spawn')
+   actor=a
+   localVisual={address=a:GetAddress(),name=a:GetFullName(),root=a.RootComponent,observer=true}
+   a:SetActorEnableCollision(false)
+   a.RootComponent:SetCollisionEnabled(0)
+   a.RootComponent:SetRelativeScale3D({X=spec.scale,Y=spec.scale,Z=spec.scale})
+   fit(a,true)
+  else
+   assert(ownedVisual() and localVisual.observer and not valid(actor:GetOwner())
+       and not valid(actor:GetAttachParentActor()),'vehicle_observer_changed')
+   actor:K2_SetActorLocation(pos,false,{},true)
+   actor:K2_SetActorRotation(rot,true)
+  end
+ end
  local function localPilot(pawn,t)
   if env.host or actor then return end
   local ok,why=pcall(function()
@@ -261,7 +287,7 @@ return function(env)
   local c=find(pawn,actor)
   if c then c:K2_SetRelativeRotation(rot,false,{},true) end
  end
- return {prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
+ return {observer=observer,prepare=prepare,publish=publish,tilt=tilt,find=find,release=release,id=env.id,localPilot=localPilot,pilotPose=pilotPose,
          accepts=function(w,a,pawn)
           scope()
           assert(not env.host and valid(w) and (not world or same(w,world)),'invalid_vehicle_observer')

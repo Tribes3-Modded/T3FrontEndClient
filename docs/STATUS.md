@@ -858,3 +858,16 @@ sensors. Radar stays online while any sensor still has power and is
 operational. The client also waits for all authored sensors before asking
 the native minimap binder to populate the sensor layer. The paired backend
 change is tracked in Tribes3-Modded/T3BackEndServer issue #38.
+
+## Vehicle observers (backend #932, Starter #258)
+
+The host retries the pad opening once with the same order number. It sends
+current vehicle positions and rotations to admitted observers. On a client
+without a bound replica, the verified TA model is visual only. It cannot
+grant a seat, receive hits or supply collision. A bound replica replaces it.
+Without updates the fallback expires after 1.5 seconds. Chase view suppresses
+the local first-person Spinfusor ammo and rail energy until camera release.
+
+Check both teams on Blueshift with matching builds. Verify pad opening,
+movement, parking, destruction, late join and restoration of first-person
+effects. Compare a true replica with the VEHICLE_OBSERVER draw log.

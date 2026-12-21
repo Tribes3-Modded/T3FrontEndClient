@@ -143,6 +143,18 @@ class TeamSwitchNoticeTest(unittest.TestCase):
          assert(#seen==1 and seen[1]=='42|2|40|10|0|0' and not timer)
         """)
 
+    def test_vehicle_poses_are_local_visual_events_only(self):
+        self.exercise(r"""
+         local n=0
+         start(false,nil,nil,nil,true,function(owner,text,tag)
+          assert(owner==pc and tag=='t3vehicleposev1' and text=='42|grav_cycle|2|0|0|0|0|-90|0')
+          n=n+1
+         end)
+         receive('bad','T3VehiclePoseV1',remote)
+         receive('42|grav_cycle|2|0|0|0|0|-90|0','T3VehiclePoseV1')
+         assert(n==1)
+        """)
+
     def test_vehicle_station_messages_do_not_cross_controllers_or_health_channel(self):
         self.exercise(r"""
          local seen={}
