@@ -241,7 +241,13 @@ return function(env,world,view,probe)
   local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
   if not valid(clock) or clock:IsGamePaused(world) then return end
   env.signature('/Script/Engine.Controller:GetViewTarget',{{'ReturnValue','ObjectProperty',0}})
-  if not same(pc:GetViewTarget(),p) then return end
+  -- FIX(vehicle-delayed-view-target) backend #926, Starter #258
+  -- Depends on: the same-seat checks and original lostAt deadline above.
+  -- PlayerState can settle before the engine clears the destroyed camera.
+  -- Wait through an empty target only. A live foreign view ends recovery.
+  local target=pc:GetViewTarget()
+  if prior and not valid(target) then resume=prior;return end
+  if not same(target,p) then return end
   attempted=p
   returning=nil
   open(pc,p,r)
