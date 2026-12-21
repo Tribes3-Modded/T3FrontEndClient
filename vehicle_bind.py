@@ -1,7 +1,7 @@
-"""Render-only repairs for the pinned TA-VEH .001 and TA-BASE 2026.12.20.001 cooks.
+"""Render-only repairs for the pinned TA-VEH 2026.12.20.001 and TA-BASE 2026.12.20.002 cooks.
 
-TA-BASE 2026.12.20.001 ships the same terminal and pad mesh bytes as .002 (same source_sha), so the
-same repair applies.
+TA-BASE 2026.12.20.002 ships the same terminal and pad mesh bytes as 2026.12.19.002 and 2026.12.20.001
+(same source_sha), so the same repair applies.
 
 An extra component transform displaced rigid parts of three meshes. Undo
 it and rebuild the surface tangents. Skeletons, normals, UVs, material
@@ -48,10 +48,11 @@ class _Layout:
 
 # Exact LOD0 buffers of the three verified UE 5.3 exports. No map,
 # manifest or server can specify offsets, lengths or repair operations.
-PACK_SHA = '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f'
-# FIX(ta-base-station-repin) T3BackEndServer#872: TA-BASE 2026.12.20.001 keeps .002's terminal and pad meshes.
+# TA-VEH 2026.12.20.001 keeps 2026.12.19.001's SK_VEH_Beowulf bytes (55e606be), so TANK still applies.
+PACK_SHA = '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'
+# FIX(ta-base-station-repin) T3BackEndServer#872: TA-BASE 2026.12.20.002 keeps the earlier terminal and pad meshes.
 # Depends on: vehicle_assets.STATION pinning the same pack.json sha256.
-BASE_SHA = 'ffe096f4fe1c98db4535926d9960b595c69daddaf97df7ece7b19a6a3b543f40'
+BASE_SHA = '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc'
 TANK = _Layout(
     'Beowulf/SK_VEH_Beowulf.uexp',
     '55e606beb4a7754ce1914055473cac18cf48d49d5c999ebb95915d7ae72f7432',
