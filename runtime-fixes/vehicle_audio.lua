@@ -175,7 +175,9 @@ return function(env,view)
   elseif not boost and t.held then stop(t.boost);t.boost=nil end
   t.held=boost
  end
- local function tick(now,boosting)
+ -- FIX(vehicle-wreck-visual-order) #258
+ -- Depends on: vehicle_client retaining recent wreck IDs even before an audio track exists.
+ local function tick(now,boosting,wrecked)
   if closed then return end
   if now<last then clear();due=0 end
   last=now
@@ -183,7 +185,9 @@ return function(env,view)
   due=now+.1
   for i=#shots,1,-1 do if not valid(shots[i]) then table.remove(shots,i) end end
   if not env.resolveSound then return end
-  view.eachReplica(function(row) sample(row,now,boosting==row) end)
+  view.eachReplica(function(row)
+   if not wrecked[row.id] then sample(row,now,boosting==row) end
+  end)
   for id,t in pairs(tracks) do
    if t.at~=now then
     -- Destruction can beat the cosmetic message across actor channels.
