@@ -90,17 +90,20 @@ local asset_pack_runtime=function(env)
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
  local TURRET='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
  -- Layout roles this client builds pack collision on (the host's base kit places both on retail actors).
- local CLIENT_LAYOUT_ROLES={generator=true,turret=true}
+ local CLIENT_LAYOUT_ROLES={generator=true,turret=true,radar=true}
+ local RADAR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C'
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced,teamWait=nil,false,{},{},nil,false,{}
  local vehicles,owner,vehicleState
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked
+ local objectives,objectiveClock,objectiveState
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
   if turrets then turrets.stop() end
+  if objectives then objectives.stop() end
  end
  local function directory()return assert(env.shapes_path:match('^(.*/)'),'vehicle_runtime_directory') end
  local function fail(reason)
@@ -147,6 +150,57 @@ local asset_pack_runtime=function(env)
    if not ok then report('ASSET_PACK_TURRET_FIRE_HOOK|ok=0|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
   end
   return turrets
+ end
+ -- FIX(objective-loop-rate) #641: the generator's (and later the sensor's) TA loop, eased as TA's Tick eases it
+ -- (runtime-fixes/objective_anim.lua). A missing or failing file leaves the model still, logged once; never the
+ -- match. Depends on: model.loop from asset_packs._loop; the retail generator's IsOnline() reading false only while
+ -- it is destroyed (TA's BlownUp state); team power as the emergency lighting reads it (any online generator, or
+ -- none on that team).
+ local STILL_OBJECTIVES={bind=function()end,tick=function()end,stop=function()end}
+ local function objective_loop()
+  if not objectives then
+   local ok,start=pcall(function() return assert(loadfile(directory()..'objective_anim.lua'))() end)
+   if ok then ok,start=pcall(start,{valid=valid,report=report,load=env.load_asset}) end
+   if not ok then
+    report('ASSET_PACK_LOOP_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
+    start=STILL_OBJECTIVES
+   end
+   objectives=start
+  end
+  return objectives
+ end
+ local function team_powered(team)
+  local gs=objectiveState
+  local generators=valid(gs) and gs.r_Generators
+  if not generators then return true end
+  local any,online=false,false
+  for i=1,math.min(generators:GetArrayNum(),64) do
+   local weak=generators[i]
+   local actor=weak and weak:Get()
+   if valid(actor) and actor.r_TeamId==team then
+    any=true
+    if actor:IsOnline()==true then online=true end
+   end
+  end
+  return online or not any
+ end
+ local function objective_holds(actor)
+  -- A powered objective (the radar) answers from its own replicated TopPoweredComponent: alive while not downed
+  -- (TA's BlownUp), powered while its generator powers it. The generator answers from IsOnline().
+  local comp=nil
+  pcall(function() comp=actor.PoweredComp end)
+  if not valid(comp) then comp=nil end
+  return function(name)
+   if not valid(actor) then return false end
+   if comp then
+    if name=='alive' then return comp.r_bOwnerDowned~=true end
+    if name=='powered' then return comp.r_bGeneratorPowered~=false end
+    return false
+   end
+   if name=='alive' then return actor:IsOnline()~=false end
+   if name=='powered' then return team_powered(actor.r_TeamId) end
+   return false
+  end
  end
  -- Every pack placement of every map with packs must build before the game joins, as the host refuses to
  -- start a pack map whose placements can't (anchor_drift, a bad source_transform).
@@ -328,6 +382,9 @@ local asset_pack_runtime=function(env)
       turret_aim().bind(item.id,item.component,item.owner,item.model.aim)
      end
      if item.scenery then sceneryMeshes[item.id]=item.component end
+     if type(item.model.loop)=='table' then
+      objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner))
+     end
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
      if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
@@ -369,6 +426,12 @@ local asset_pack_runtime=function(env)
     local now=os.clock()
     turrets.tick(turretClock and math.min(now-turretClock,0.25) or 0)
     turretClock=now
+   end
+   if objectives then
+    local now=os.clock()
+    objectiveState=gs
+    objectives.tick(objectiveClock and math.min(now-objectiveClock,0.25) or 0)
+    objectiveClock=now
    end
    -- This client's own plain actors for the station and pad (never replicated), once per world.
    if not actorsPlaced and row.asset_pack_actors~=nil then
@@ -487,6 +550,44 @@ local asset_pack_runtime=function(env)
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the turret fully retail.
         report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=turret|reason='..tostring(problem))
+       end
+      end
+     end
+    end
+   end
+   -- FIX(asset-pack-sensor-client) T3BackEndServer#877: each replicated retail radar gets the TA sensor's collision
+   -- and model, as the host builds them (asset-pack-own-receiver: the radar has no weapon hit box).
+   -- Depends on: the host's base kit spawning each radar placement as BP_Objective_RadarSensor_C at its layout
+   -- anchor on that entry's team; the radar reporting its team through GetTeamId() (1 and 2 on host and client in
+   -- the Dec 21 probe) or r_TeamId. A radar without a team yet waits for a later pass, as a turret does.
+   if type(packRoles)=='table' and packRoles.sensor then
+    for _,radar in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
+     if valid(radar) and valid(radar:GetWorld()) and radar:GetWorld():GetAddress()==current:GetAddress()
+        and radar:GetClass():GetFullName()==RADAR then
+      local address=tostring(radar:GetAddress())
+      local team=-1
+      pcall(function() team=radar:GetTeamId() end)
+      if team~=1 and team~=2 then pcall(function() team=radar.r_TeamId end) end
+      if not built[address] and team~=1 and team~=2 and not teamWait[address] then
+       teamWait[address]=true
+       report('ASSET_PACK_RADAR_TEAM_WAIT|radar='..address)
+      end
+      if not built[address] and (team==1 or team==2) then
+       local slot=entry_for(row,radar,'radar',team)
+       assert(slot,'radar_unmatched='..address)
+       local entry=row.asset_pack_layout[slot]
+       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'radar',entry.source_transform,
+                                                   entry.anchor_position_cm)
+       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
+       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},radar,made)
+       used[slot],built[address]=true,true
+       if components then
+        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
+        show_model(row,radar,entry.id,'sensor',entry.source_transform,true)
+       else
+        -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
+        -- Depends on: apply leaving the radar fully retail.
+        report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=radar|reason='..tostring(problem))
        end
       end
      end

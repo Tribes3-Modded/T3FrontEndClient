@@ -209,12 +209,18 @@ class WindowsVoiceDevice:
 
 class OwnedGameFocus:
     """Match the foreground window against the exact staged game's process."""
-    def __init__(self, run):
-        record = json.loads((run / 'execution/execution.json').read_bytes())
-        executable = run / 'game/Topaz/Binaries/Win64/TribesRivals.exe'
-        if pathlib.Path(record['argv'][0]) != executable:
-            from client_preparation import stable_session_executable
-            executable = stable_session_executable(ROOT, run, record)
+    def __init__(self, run, *, retail_session=None):
+        # FIX(vehicle-retail-focus) backend #926
+        # Depends on: the same PID, image, running Job and foreground checks for
+        # both a dedicated match process and a menu process travelling in place.
+        if retail_session is not None:
+            record, executable = retail_session.vehicle_execution(run)
+        else:
+            record = json.loads((run / 'execution/execution.json').read_bytes())
+            executable = run / 'game/Topaz/Binaries/Win64/TribesRivals.exe'
+            if pathlib.Path(record['argv'][0]) != executable:
+                from client_preparation import stable_session_executable
+                executable = stable_session_executable(ROOT, run, record)
         self.pid = record.get('pid')
         if (record.get('status') != 'running' or record.get('assigned_suspended') is not True
                 or type(self.pid) is not int or self.pid < 1

@@ -108,6 +108,7 @@ local function world_shapes(role,placement,cm_per_unit)
   result[#result+1]=row
  end
  if role.players==false then result.players=false end  -- asset-pack-shots-only-role: add_copies reads it
+ if role.receiver=='template' then result.receiver='template' end  -- asset-pack-own-receiver: apply reads it
  return result,nil
 end
 
@@ -309,6 +310,13 @@ local function apply(ue,actor,shapes)
    end
   end
  end
+ -- FIX(asset-pack-own-receiver) #877: a role whose retail actor has no weapon hit box (the radar sensor) takes shots
+ -- on its movement copy, as its retail mesh does: one copy per shape. A hit box, when there is one, still wins.
+ -- Depends on: asset_pack_contract.OWN_RECEIVER_ROLES (measured radar, Dec 21) and world_shapes copying the row's
+ -- receiver='template' onto its result; the off pass below switching off every retail part that blocks the Pawn
+ -- (the radar's hidden 192 cm SphereCollision with its ActorMesh).
+ local own=false
+ if receiver==nil and shapes.receiver=='template' then receiver,own=template,true end
  -- Without a weapon hit box the host would reject every hitscan hit on the shapes: stay fully retail.
  if not receiver then return nil,'retail_weapon_receiver' end
  local function profile(source)
@@ -319,6 +327,7 @@ local function apply(ue,actor,shapes)
  -- The movement copy blocks players as the mesh did; the weapon copy takes hits as the hit box did.
  local profiles={profile(template),profile(receiver)}
  if waiting then profiles[2].enabled=QUERY_ONLY end
+ if own then profiles={profiles[1]} end
  local object,enabled=profiles[1].object,profiles[1].enabled
  local made,failure=add_copies(ue,actor,shapes,profiles)
  if not made then return nil,failure end
@@ -365,7 +374,7 @@ local function apply(ue,actor,shapes)
  end
  ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
            '|volumes_kept='..kept..'|floor_kept='..floor..'|object='..tostring(object)..'|mode='..tostring(enabled)..
-           '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[2].object)..
+           '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[#profiles].object)..
            '|weapon_waiting='..(waiting and 1 or 0))
  return made,nil
 end

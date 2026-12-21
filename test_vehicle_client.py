@@ -609,6 +609,24 @@ class VehicleClientTests(unittest.TestCase):
                 run(f"mount(4,'scout_flier');tick();{state};tick(held);tick();tick(held)")
                 self.assertEqual(self.actions(), [])
 
+    def test_fire_refusal_is_private_temporary_and_for_the_current_ride(self):
+        for role, passenger in (('scout_flier', False), ('grav_cycle', False), ('assault_tank', True)):
+            with self.subTest(role=role):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
+                run("""
+                    service.stationReply(object(),'fire|42|muzzle_blocked')
+                    service.stationReply(pc,'fire|41|muzzle_blocked')
+                    service.stationReply(pc,'fire|42|untrusted')
+                    tick();assert(not label.text:find('Muzzle blocked') and not label.text:find('untrusted'))
+                    service.stationReply(pc,'fire|42|muzzle_blocked')
+                    tick();assert(label.text:find('Muzzle blocked'))
+                    tick({},1.5);assert(not label.text:find('Muzzle blocked'))
+                    service.stationReply(pc,'fire|42|no_mounts')
+                    tick();assert(label.text:find('Vehicle weapon unavailable'))
+                    mount(43,'scout_flier');tick();assert(not label.text:find('weapon unavailable'))
+                """)
+
     def test_fire_requires_full_pack_digest_and_unique_vehicle_pack(self):
         for change in ('env.rows.packs=nil', 'env.rows.packs[3]=env.rows.packs[2]',
                        "env.rows.packs[2].sha256='046ff924'..string.rep('0',56)"):
@@ -616,6 +634,7 @@ class VehicleClientTests(unittest.TestCase):
                 run = self.start(WEAPON_FIXTURE + change)
                 run("""
                     mount(5,'scout_flier');tick();tick({LeftMouseButton=true,W=true})
+                    assert(label.text:find('Vehicle weapon unavailable'))
                     assert(pc.Pawn.input and not label.text:find('LMB fire'))
                     service.shot(pc,'5|1|0|0|0|100|100|100');assert(not shots)
                 """)
