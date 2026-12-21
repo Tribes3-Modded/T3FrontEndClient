@@ -832,14 +832,14 @@ class PlainActorClientTest(unittest.TestCase):
         self.assertLess(block.index('place_actor'), block.index('if row.asset_pack_gameplay.vehicles then'))
 
     def test_corrected_terminal_stays_inside_its_render_bounds(self):
-        for version in ('2026.12.20.002', '2026.12.20.001'):
+        for version in ('2026.12.21.001', '2026.12.20.002'):
             with self.subTest(version=version):
                 rows = self.station_rows().replace(VERSION, version)
                 log, _ = self.run_lua(rows, ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS)
                 self.assertFalse([line for line in log.values() if line.startswith('RUNTIME_ERROR')])
                 station, pad = self.models_of()
                 self.assertIsNone(pad.boundsScale)
-                if version == '2026.12.20.002':  # the pinned TA-BASE; 2026.12.20.001 is no longer pinned
+                if version == '2026.12.21.001':  # the pinned TA-BASE; 2026.12.20.002 is no longer pinned
                     self.assertEqual(station.boundsScale, 1.4)
                     self.assertLess(28.05 - 58.43 * station.boundsScale, -52.29)
                 else:

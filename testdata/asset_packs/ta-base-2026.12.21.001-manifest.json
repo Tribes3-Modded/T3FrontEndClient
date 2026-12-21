@@ -2,25 +2,25 @@
   "format": 1,
   "kind": "assetpack",
   "id": "TA-BASE",
-  "version": "2026.12.20.002",
-  "source_sha": "2efb56bef7cc488b98be1ce8e2d71cccf6163af3",
-  "created": "2026-12-21T01:24:33Z",
-  "total_bytes": 180394557,
+  "version": "2026.12.21.001",
+  "source_sha": "b62b6d1eb9050b40a9a69edf89ba9e2c81f645ef",
+  "created": "2026-12-21T16:37:23Z",
+  "total_bytes": 180612774,
   "files": [
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/M_HeavyTurret.uasset",
-      "bytes": 3014,
-      "sha256": "51a3061b65c54487ad8e19545308516a863ab3c698f4f617b14e1344f07aaf24"
+      "bytes": 3189,
+      "sha256": "b6a141c07c203f2073838e4796d44b87019c288393db2488049e1c330a829a52"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/M_HeavyTurret.uexp",
-      "bytes": 44817,
-      "sha256": "af6b63873a3233159c480e0e4b77f3e3cf71ba84bbfc9b888eabbfb79c47db74"
+      "bytes": 45410,
+      "sha256": "0666f2652e9450c2ac3582e024022d1c72136ff6f26c27c2c468e9585816b29e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/MI_HeavyTurret.uasset",
       "bytes": 1350,
-      "sha256": "61e907297562dc44a8ff8624bdacd57007fae36ee388203e7a493dffdf0bfd8a"
+      "sha256": "fe99bfeacc221a25978283fa27a12197db9932b591f5da213db2ef749de4bf42"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/MI_HeavyTurret.uexp",
@@ -30,7 +30,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/SK_DEP_TurretHeavy_3p.uasset",
       "bytes": 4130,
-      "sha256": "b08bca39b71e4c8063914c06dba46da2ea0ddefb50b4c82e0bc4d2b8e874becf"
+      "sha256": "79328242fb64bc0abcf3fcb13f6f1ea0e11ab982012dbc5068d08ad9588560ba"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/SK_DEP_TurretHeavy_3p.uexp",
@@ -40,7 +40,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/SK_DEP_TurretHeavy_3p_Skeleton.uasset",
       "bytes": 1368,
-      "sha256": "6ae7d01df2d7a0094e3209de35b89d10921ecb7a1906fe31cce2334c049be803"
+      "sha256": "0a2e7fd5af78935e99c7b3f102302a4e2c2beeb37035490a7e85c7983d4bc84d"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/SK_DEP_TurretHeavy_3p_Skeleton.uexp",
@@ -50,7 +50,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Damage_Dif.uasset",
       "bytes": 1307,
-      "sha256": "f442dd482b391fbed1cbdfbaa90895f6a7ff1c61ccbcb02b192a81f556f52858"
+      "sha256": "6c525816584e37cc7cec1a9ae45d2205a1a52f3009085f895a28f3ed17f9aaec"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Damage_Dif.ubulk",
@@ -60,12 +60,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Damage_Dif.uexp",
       "bytes": 3130,
-      "sha256": "471f595153d1512670ea3f4a8e1712cc3c43ed74b97c4e071c2707a9717becca"
+      "sha256": "0d354c75b91d8a33ac898519f617f2bdb1dc6b12c61abb6bde0c7ad83358ec14"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Damage_Norm.uasset",
       "bytes": 1522,
-      "sha256": "b16eaf0f9ca4b0dcd8321978045afa13bf1c19e8761fc505c36f2e1336e2b2f1"
+      "sha256": "b81fb6d80718646fa3ddc47b3bd8118ede7efceea5391611eaaff224eef9340e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Damage_Norm.ubulk",
@@ -75,12 +75,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Damage_Norm.uexp",
       "bytes": 5981,
-      "sha256": "2b923bd6f6d7f48ec3a10bbae780165b38294ef8cf880c1c96ceb184de23c4cd"
+      "sha256": "fd412b591a44d7155328ddc95fb4c8f8fc24f56bd63b4e64efaa37f5c547f236"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Dif.uasset",
       "bytes": 1410,
-      "sha256": "59e7422d0b0de0e79b247adecc1f096eec0975e3e8fc32e7cf661c33647ff76f"
+      "sha256": "934e5746a78dfd3b3c4cd4ea0d5c20b16d8dfefa23ec415ec21bdc0ffc9321fd"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Dif.ubulk",
@@ -90,12 +90,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Dif.uexp",
       "bytes": 3162,
-      "sha256": "a7bf3323878ca1566a9abfe4637ff49100d0f205c0d67b85922f09183b5c3bc9"
+      "sha256": "63f1d62301c1c7f83438cae10791ff2e56a5f274149cbe17950195b39434cd70"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Emi.uasset",
       "bytes": 1410,
-      "sha256": "75195b6e229a699bdc0960342c2bdadb175505cffdde4568ae5399a0d594f050"
+      "sha256": "45ac81f4a2154d51fc270f3a012206fec26f0c00ae15f55eef42dbc259e90493"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Emi.ubulk",
@@ -105,12 +105,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Emi.uexp",
       "bytes": 3162,
-      "sha256": "be989379059f29aa78da4f2dcb922d12d1e941fd48e18be75c9e0928cff2e707"
+      "sha256": "b48abb2a141323e3aa1178b3b2c1bee2011b5390f00f8208dbfcf8041c80bc0e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Norm.uasset",
       "bytes": 1622,
-      "sha256": "18a77d87392895669242627844c0d5cb604365ae18b9fdbb543be58220fe03bb"
+      "sha256": "cb011a9c0c3d24811b659ca5db38fe00fbb1e7a7b7d40e4dbc40fd5d73a01b05"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Norm.ubulk",
@@ -120,12 +120,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Norm.uexp",
       "bytes": 3270,
-      "sha256": "9bdaab59cf185a6babfead139d31496f99632a37e9ec20bacf092db910c3c37c"
+      "sha256": "d1e56c3cbfd641819bb057b4f30bf9246a763b5e1103f0c897796adffc443039"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Spec.uasset",
       "bytes": 1413,
-      "sha256": "7ade33d0b6112a28aad9d180a8d954281cc9c2580d12516b20737dfaec03bded"
+      "sha256": "4fad4a8b29840a0e5328d11da922249dcf7ea57b9ed69bbd9253f815915c88fd"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Spec.ubulk",
@@ -135,12 +135,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_HeavyTurret_Spec.uexp",
       "bytes": 3162,
-      "sha256": "031f6fd7b4029678a80d22b4b8421bf48adcc94b329ac94a63de0650609e7cf7"
+      "sha256": "3809d0f169a9f284955a84494f6cbc46dea9f4cd633c7ca4f01d0b9a8290fcd5"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Lightning_Beam_02_DIFF.uasset",
       "bytes": 1299,
-      "sha256": "715dfc967cd100c1c179b5aeb3c140745e16b7e4089e7f136111303883a73381"
+      "sha256": "eddb0dfdc7637a4780398348aa5b4897e06b8bcdccab4a8a4d0efd3128b57e27"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Lightning_Beam_02_DIFF.ubulk",
@@ -150,12 +150,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Lightning_Beam_02_DIFF.uexp",
       "bytes": 3114,
-      "sha256": "919758e21129fb362641e5b94a985f89cba663c05321b7d9c48465b3232a75c9"
+      "sha256": "d3c5ffe5bf81b03b96ab1d7c219300f719041cc0714d8104688d778064f06a44"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Lightning_Orb_Shell_01.uasset",
       "bytes": 1343,
-      "sha256": "46d3f0cb6762d69e0b07b2d11fb591b579a9369411b6a10019de7c1e556262dd"
+      "sha256": "f130f8220fa32eae626281a8e5a5df08cfa32fd55b2ab93f2b0b8f54569af59e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Lightning_Orb_Shell_01.ubulk",
@@ -165,12 +165,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_Lightning_Orb_Shell_01.uexp",
       "bytes": 3130,
-      "sha256": "e947a4bf61d45b54858a3c6c03d395518ce785fd02ff2a7e03ad030311bcb7ee"
+      "sha256": "4c8c97edf7b645165990ea6bd43996ecad536459cf662231a02451094dd5e4a4"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_PFX_Clouds_Difference01.uasset",
       "bytes": 1302,
-      "sha256": "fee7a93f428421fd156eb60353e1482278ef0f57786d8f13075f8fbb7217df14"
+      "sha256": "ca1218164ec30cfac8804408218b5dd3e055b7e0b66d79c239110bd575f73899"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_PFX_Clouds_Difference01.ubulk",
@@ -180,32 +180,32 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/BaseTurret/Textures/T_PFX_Clouds_Difference01.uexp",
       "bytes": 5858,
-      "sha256": "b14a940be218e5210ec35df38df20eb7bb6fed37b1a328ab6e7cca3e74cd7975"
+      "sha256": "7b813fe5f609d4a6f58646b18efc103c4f845b4dbef79edb79c236e2c47214fe"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/M_BE_FlagStand_NRM01_Mat.uasset",
       "bytes": 2883,
-      "sha256": "3bcb2ee1cfb85f2677aae22bd09a9fd7cd85fad8a0115220c2313fe41635d0cd"
+      "sha256": "198a7c24575956bbe1a98bad545d4fb3737eeb5ce1d86a0160a5db52dae22ec5"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/M_BE_FlagStand_NRM01_Mat.uexp",
       "bytes": 45479,
-      "sha256": "c7ffb0536e9fbfc5a5ae800054ca4a257b90e59082830388d287e9f8ab1607ac"
+      "sha256": "c4b19dc231ca049e8199d338ef753532acb048c58b7e9e3e4196473bce93bb66"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/M_DS_Base.uasset",
       "bytes": 2818,
-      "sha256": "f98ccb482b080e00620e21a294cd78aa9cddfe5833080bb87349408ffd1c5074"
+      "sha256": "8693fd924eec3b2e43a2144f722ce97feb78c04b8b8df1d89c3337d4efa36524"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/M_DS_Base.uexp",
       "bytes": 45236,
-      "sha256": "e4544ccf39c7caa5e08c46486852a06aa95b692371818aa33c3657ee3d68b695"
+      "sha256": "8a96cc740fe7ef6eaa363112ea2469bef111a415d2f5c12b4f7436e221ca26ef"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/MI_BE_FlagStand_NRM01_Mat.uasset",
       "bytes": 1402,
-      "sha256": "000a919ad01dd0991f0bc1f991a777cbbb711158635449f8ad58ca62c20d8e00"
+      "sha256": "ef5827783eba3dccb44b0d1386310558b491b7c4eca057138b99cd6bd0006869"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/MI_BE_FlagStand_NRM01_Mat.uexp",
@@ -215,7 +215,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/MI_DS_Base.uasset",
       "bytes": 1327,
-      "sha256": "9c3944e06c69553fb99d7273e4681a6b23fc8e51b046d5f7c173dfe45d1f39bc"
+      "sha256": "d3e2690a88dda604388dd490e4ea252451ff41d30daf8c8418894e692caaf02a"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/MI_DS_Base.uexp",
@@ -225,7 +225,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_BE_FlagStand.uasset",
       "bytes": 4283,
-      "sha256": "e8c2cfaa354d7e417fcd125daf0811c6da5c42bc2e79b7bcddc4e7a30ce589aa"
+      "sha256": "ba8932256b2a789278544b8a634ddf7486b0ca7196fd6d6aa6b42086f3d67f0b"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_BE_FlagStand.uexp",
@@ -235,7 +235,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_BE_FlagStand_Skeleton.uasset",
       "bytes": 1506,
-      "sha256": "d63759416a6e7ed0567e91ef549f044313580efac9ac9a7109396f67e2a99d4e"
+      "sha256": "293844be35169dc2cd93fcc70218d6d101946083761d028a342b12b31453edc4"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_BE_FlagStand_Skeleton.uexp",
@@ -245,7 +245,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_DS_FlagStand.uasset",
       "bytes": 3811,
-      "sha256": "5c0601a0056dac0a362c4e21c43ef16a1f2a298e23e281d4df7de1e8517f934d"
+      "sha256": "8ed24668825abf0a7a6b818daa5798347224cd19c0f74a3fb4a2bd2a7b870f8d"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_DS_FlagStand.uexp",
@@ -255,7 +255,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_DS_FlagStand_Skeleton.uasset",
       "bytes": 1075,
-      "sha256": "c19c292e67375c2b3b8d530a915e4b46ef534554540658165a86f119ff67c2b1"
+      "sha256": "e53b66bf9e4d4a303818ce871c04e8727af33e13b3c11a760d46cdae2e814a58"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/SK_DS_FlagStand_Skeleton.uexp",
@@ -265,7 +265,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_FlagStand_DIF.uasset",
       "bytes": 1317,
-      "sha256": "3e2ff01fbb7984834e99f4db42a4c90f7460e2dccb24412fa29bb98cdda8983d"
+      "sha256": "e613a7b2340c30a363116226eb5bbc5011c8f9a995ef391b1f62a295ca49216f"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_FlagStand_DIF.ubulk",
@@ -275,12 +275,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_FlagStand_DIF.uexp",
       "bytes": 3130,
-      "sha256": "329bdc3599666cf9db9be902c1e1038dc8e0c87d6d0b1d7a6f940c78986353b4"
+      "sha256": "a178f30ea10540772f073b4d9690051624b877889663afa3c2798e84288cd28e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_FlagStand_NRM01.uasset",
       "bytes": 1458,
-      "sha256": "075c277804a8139c098522144eefbc2b39442b2c6efe0f538fa268cb358cf58f"
+      "sha256": "a2d21b5e01baba9a1e3c82a5268992c469e6416b1298c0e3fff2e546e70c9fdc"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_FlagStand_NRM01.ubulk",
@@ -290,12 +290,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_FlagStand_NRM01.uexp",
       "bytes": 5941,
-      "sha256": "067f9073ee948fb5e5379f25511fd5cf8eab0b2f331169c6259e6e43fba3554c"
+      "sha256": "702753ae125fee611d7ff2a7c95bd618ed38116055ce9d8176c7b7dc2a611567"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_Flagstand_Spec.uasset",
       "bytes": 1320,
-      "sha256": "a1295d89ecadddabf478527ea16404aca96805b74ec4432b4ea14851bf5fc376"
+      "sha256": "68969b7c1c7ed3de7720e50c41e09c68c1546dff1f8ed65b70bdd161e254a62e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_Flagstand_Spec.ubulk",
@@ -305,12 +305,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/BE_Flagstand_Spec.uexp",
       "bytes": 3130,
-      "sha256": "f687fa41164929a194d71e25bc3f4cd314e8c2eec8a4858f8c514136c9767e34"
+      "sha256": "b41c53121affa39cdf4edda6da6b38cfb04e193eb13ae03fecf2566d870c4c72"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Dif.uasset",
       "bytes": 1396,
-      "sha256": "c4be62ca78ff9bc1a6de52ef8848064c4b4b9a72f7c4166e77550331dd993020"
+      "sha256": "efad66528927d8bd6b8cbfa28bc34f9d4576820154f883f7a5812fba501ac5e8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Dif.ubulk",
@@ -320,27 +320,27 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Dif.uexp",
       "bytes": 5906,
-      "sha256": "a5741e2e9ab8adb0b30cfdb2be1ce2d8f87e9c963fa7c03cb00ce444cdb53664"
+      "sha256": "6f9e7e82451c9341adce53a2994783ee6c18619f23ef09c267b622b396652b5b"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Norm.uasset",
       "bytes": 1611,
-      "sha256": "016557614e5c55f7e977ae85289b64690fb8ce26dcd2b6588b20f539c7d087fe"
+      "sha256": "11fe86c39e16a6a2f524568def5f714f12f084e03df719cdb577a8e4fa6fc011"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Norm.ubulk",
       "bytes": 5586944,
-      "sha256": "4629f0e0c1cc15ded34cc07825c68593a1ee45946bb75f366f954a94c792b1b4"
+      "sha256": "df5ff3b3ea9ebd4642a928339305b30d65476d9e1aa58312902a67fef4250a71"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Norm.uexp",
       "bytes": 6013,
-      "sha256": "7a60a668c334e9ddfb999ef8ccfd7b0d8a8da109bab746d68fd842ff40338211"
+      "sha256": "027ea8d3f60d97306cfbb31af498eb1352f22d42a59f04a5382d551508e7d3e7"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Spec.uasset",
       "bytes": 1399,
-      "sha256": "b98252126579fbd1dd658624e75721f6e61fbc93ef075c88b64d2a298bb0cf6c"
+      "sha256": "ae45f84eff9e67df49d80f92d1b98ef944390c808e3ba236568a4cc2527922c9"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Spec.ubulk",
@@ -350,22 +350,32 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/FlagStand/Textures/T_DS_Base_Spec.uexp",
       "bytes": 5906,
-      "sha256": "54c0b0a8ddcccf263517c186ea6ddc08b8c8f80af6863a7070aea761ee07b6d2"
+      "sha256": "f983945d77b8e22d108755c888809b4a2027b1abb2a0bef65635393e9c98548d"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/BASE/Generator/A_STN_BaseGenerator_Active.uasset",
+      "bytes": 1875,
+      "sha256": "3a27e7bc6c5579d6b2a77e2a4ba675606f8cb131d9b6b22cd888f60e40d3068c"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/BASE/Generator/A_STN_BaseGenerator_Active.uexp",
+      "bytes": 1651,
+      "sha256": "26e6549a9299310e28d467332b8d1fbe0cadf0873df3e6854db9500f4b96132f"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/M_BaseGenerator.uasset",
-      "bytes": 3195,
-      "sha256": "a731edfe219519c4b8d116fcd5567eb1f154e6154426ae4175ac8bc2e403d426"
+      "bytes": 3361,
+      "sha256": "ae4294e38f7976804eba9af0bdce5874e6504fa21a39f306bc633b502c5071f9"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/M_BaseGenerator.uexp",
-      "bytes": 44828,
-      "sha256": "8293976a04e5f92c7e1ec2313a97af9184a0b5a9c2c38aea4647cdc861a99c29"
+      "bytes": 45417,
+      "sha256": "0dbf93b73d0c2c2741248d211de3653a5780fa693af11c8665bcf27e589edbeb"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/MI_BaseGenerator.uasset",
       "bytes": 3689,
-      "sha256": "4d64b0389ced273cb2599555f97cf64df2d0e516fc2d07f3b32201e7d0176dfa"
+      "sha256": "57d4ef786060b0243a37aeb0b78b2287cda13ddfb1b85eb64c78899a8304cca8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/MI_BaseGenerator.uexp",
@@ -375,7 +385,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator.uasset",
       "bytes": 4988,
-      "sha256": "5ddc7e41c9872cdb71c7d9c01a22ee561ebcb96afd8d33cf5c3a6c45421a34b6"
+      "sha256": "f0ecdf8b541c778b9eb0b9652bbfd834a4b841ab57f254615fdec0498afec09b"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator.uexp",
@@ -385,7 +395,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator_Skeleton.uasset",
       "bytes": 1990,
-      "sha256": "a1c2887241bc492363a746290cf517d1d98ebc51941eb602ac14962bc39e6ad9"
+      "sha256": "446134817aa70c4606e7aeaae7410c6c2ffadbec89ced6aac19d7fdd197a573f"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/SK_STN_BaseGenerator_Skeleton.uexp",
@@ -395,7 +405,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Damaged_BT.uasset",
       "bytes": 1329,
-      "sha256": "5091bfc5d4380eaebda8dc4a0b1f1b2d04784d25d150c01625c4e5c64844cec4"
+      "sha256": "7cd67f7ad91d30de3a888b15103085ada850317faf2e248a37c5805253168ea2"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Damaged_BT.ubulk",
@@ -405,12 +415,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Damaged_BT.uexp",
       "bytes": 3130,
-      "sha256": "60bd90e40375ea356a8aea59d7fc87045c698a9cab4986d7e2a890b90a98cdd6"
+      "sha256": "0338962350affd402465a6437a20234f0f93728bb487bbc50d0d1e33db710d9c"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Damaged_FLR.uasset",
       "bytes": 1332,
-      "sha256": "c1aba47a5983e042a77ef7f8d3f4396529dca0eb58957947f9684c56a6e402dd"
+      "sha256": "b91158474753bba3e0e84a822876e2684e21ebe2b8be92c30496fb5605e3d23c"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Damaged_FLR.ubulk",
@@ -420,12 +430,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Damaged_FLR.uexp",
       "bytes": 3130,
-      "sha256": "8898c282f5f6194408cc961bebcdbb91cd1b7521bded29b5fd7d5c77013a11d3"
+      "sha256": "98f7b66ef311fbb7706a3f62f49f9c4d711fbfe238c209557f510ca41ed9d6d8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Dif.uasset",
       "bytes": 1396,
-      "sha256": "ce723c75bf3cddb78bb879180c2cbb3699f5c9e6020b2f25f11d5b45fb699eab"
+      "sha256": "9fb261b42605da1e15150c9400791156f7868b0f60536580f598d83791b546f4"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Dif.ubulk",
@@ -435,12 +445,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Dif.uexp",
       "bytes": 3162,
-      "sha256": "23e8757ff108302a1783bdc7cd285212b345a645604a4129c0a6375854c8381f"
+      "sha256": "53f84b52c8e97433a6ba5775eab7793e752eae1996c369e1273b535b0f90391c"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Emi.uasset",
       "bytes": 1396,
-      "sha256": "52203c302b15d654daeeade1ddafca748603b8b9f05f6a52e3e6724e6ac83e4d"
+      "sha256": "2ae729656bd2cb7586f67d96febb57ed099c86d97a77fe31f376c941eab759e3"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Emi.ubulk",
@@ -450,12 +460,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Emi.uexp",
       "bytes": 3162,
-      "sha256": "effb8fa9408db3394d1ada639aeb5eefeccb42414ca9941a1db34194d1e6adb6"
+      "sha256": "f946903f2a7f78fafec918dfa4f488147995b3bde968d767f807b822d8058fd3"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Norm.uasset",
       "bytes": 1608,
-      "sha256": "8e2b8a304111a9338f44416c5869388eb4201d6c3b82b3a45e35c9ca51bd9c46"
+      "sha256": "2de6ab4502bb17461d0ead48aa97b68364cf9262f000cd845e4b9542c6a9feb8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Norm.ubulk",
@@ -465,12 +475,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Norm.uexp",
       "bytes": 3270,
-      "sha256": "7dccfff3a0011b0a14d9efdf729bc393a6d3bae5d8b9fd1a789dfebea50041ed"
+      "sha256": "a5a515033b33e154234b97eb600b9892985ba9c51e65fb8bd3d19e77bf08cd14"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Spec.uasset",
       "bytes": 1399,
-      "sha256": "b36c2104ac685ebbccedec917462ff344738ef4f9a4e9ed9941e662b7768b8e8"
+      "sha256": "ac5bb0766e604c1b869e44ae4533b4e656ec5b6d598f2fa24b654db22ab67c3a"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Spec.ubulk",
@@ -480,7 +490,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_BaseGen_Spec.uexp",
       "bytes": 3162,
-      "sha256": "1a0ee904937ef871f3167763a6f570847fa07d3cca882f74226e7a68f6f922ff"
+      "sha256": "69fb4efe021396f18797c16fd348bec7a98bbbcb06486ab8282baccb5e81a8f1"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Generator/Textures/T_Damage_Dif.uasset",
@@ -513,19 +523,29 @@
       "sha256": "23f58dd9198b96204168e40949471c177f957a392117f24532a62cf4ccf2b215"
     },
     {
+      "path": "content/Community/AssetPacks/TA/BASE/Sensor/A_DEV_MotionSensor_3p_Active.uasset",
+      "bytes": 1876,
+      "sha256": "9003085acc05778dbea36c16701a23656508a7acb3dabfe9cf3f6923b15bb73a"
+    },
+    {
+      "path": "content/Community/AssetPacks/TA/BASE/Sensor/A_DEV_MotionSensor_3p_Active.uexp",
+      "bytes": 603,
+      "sha256": "e54681222760835debe96a28caffc2c5001e369a03abe64e31b5cd282d64b160"
+    },
+    {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/M_DEP_MotionSensor_3p.uasset",
-      "bytes": 3054,
-      "sha256": "a6eab0c35972bf13a59a6e7a78eea15aaf7de58d478db0f28849396d7ab753b8"
+      "bytes": 3243,
+      "sha256": "14ed22d636e191237db7a91814b13c4c6c10a17bed675bb04a0e366fe3bf5144"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/M_DEP_MotionSensor_3p.uexp",
-      "bytes": 45079,
-      "sha256": "92aa39d5da4098b35d9d05d1940282d632ec0391bb5b68e76076003be7c85f78"
+      "bytes": 45750,
+      "sha256": "3c420367c1ae76dc2e0b4c290e071c4ac282b7e0a9ead19ea446042125333d71"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/MI_DEP_MotionSensor_3p.uasset",
       "bytes": 4029,
-      "sha256": "d3277fface945d29899f693157654d794e5844eda645cb47a557c2a23de70273"
+      "sha256": "da85cef5ab0373f413f9748ce697ad2e4c433e40baa75fc3843b3c279ac15be2"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/MI_DEP_MotionSensor_3p.uexp",
@@ -535,7 +555,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/SK_DEV_MotionSensor_3p.uasset",
       "bytes": 3896,
-      "sha256": "775719e33392c0096b074843bf94b3491bc9b74600c4bc44df43763bd48f1a96"
+      "sha256": "9ed5faae93fd84fe935c8eeb5744c8b263c7aaa3be53f047777147c803181727"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/SK_DEV_MotionSensor_3p.uexp",
@@ -545,7 +565,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/SK_DEV_MotionSensor_3p_Skeleton.uasset",
       "bytes": 1116,
-      "sha256": "ca73fb7a5904b76114b2e03cf99e082dcfeb83ab463702edfbf4d6c1d540f8b5"
+      "sha256": "59f0f833aac940feec93bb21b7760e54f0d398cc24c8e54a983bdd3a2330c288"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/SK_DEV_MotionSensor_3p_Skeleton.uexp",
@@ -555,7 +575,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Dif.uasset",
       "bytes": 1426,
-      "sha256": "3fa1994dd433206a05462753fdc9509424fc14e220664105ba8358189365dca3"
+      "sha256": "72f2d83b1a03dd0770c5d455470ce93db977f63cf17de2ef8eabb68dad6efcf3"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Dif.ubulk",
@@ -565,12 +585,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Dif.uexp",
       "bytes": 3162,
-      "sha256": "4b4dd275bb1af9c0c68d6d1711b489ea3c1acb537f238f78a9fd3cf9d9053fa4"
+      "sha256": "1d7db709952145cc941b92df161b97c30277e21ebedef1f1aaa66078074f9717"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Emis.uasset",
       "bytes": 1429,
-      "sha256": "7aedb935479816e2375d70f46a8d76153eaa0e4fb2ac369fe9f63069b8e36401"
+      "sha256": "14156f3b52ff41832292e37a20afd535ce79ef2eed7f5e71570f9a7e10fad791"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Emis.ubulk",
@@ -580,12 +600,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Emis.uexp",
       "bytes": 3162,
-      "sha256": "c171e89788c3662a68a65dc002c649f35c3308546604d222dc272bf3d0797f86"
+      "sha256": "1e76809f4c85baf1c20f934e18aa11e6d7c8a5d2852e12dbb1fc6be65daae009"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Norm.uasset",
       "bytes": 1641,
-      "sha256": "0eef0ae079f9bf9b927b6cd61243c3b788ef6cc35ccffb2e4044ba53408be9a0"
+      "sha256": "11d888b9ce59d81292e6de7dbd5e1faba13fc63c1d1113e5e705a4229b18ddbd"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Norm.ubulk",
@@ -595,12 +615,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Norm.uexp",
       "bytes": 6013,
-      "sha256": "5855eed4ea32512a701db76832a85bf48e7a181a0fd9a7d6920183d2c4d742d4"
+      "sha256": "4dcf0fca9d71848bd9d1eded815f36d22130bb39a5ecbf008de883428418fbde"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Spec.uasset",
       "bytes": 1429,
-      "sha256": "16997360e5146aee60134e8da94d4e30cf1c243344441c0de8b6ea2854a5f01b"
+      "sha256": "c80b5e3063cbbf9629f0000840d90e63434a8d56aba83d1d9db7dd4a735d74eb"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Spec.ubulk",
@@ -610,7 +630,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_DEP_MotionSensor_3p_Spec.uexp",
       "bytes": 3162,
-      "sha256": "10d7bbba7e3dd9eb283a39fd01c71ea7f57a4264a27dae843c0830d3f3217ab5"
+      "sha256": "5776d828e0718d4a8b16626bb55405df7d6bb146ab8bc75355c5824e11a7610d"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/Sensor/Textures/T_Lightning_Beam_02_DIFF.uasset",
@@ -660,17 +680,17 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/M_LightTurret.uasset",
       "bytes": 2889,
-      "sha256": "43664fde908c5bd954ea7dc39b373ba4478936d5ee5ad5f6bd3158ae95e03a2e"
+      "sha256": "f52dd4f6349798fcf49b71072bd2b4bbc70456e5ba6febdb23a0db2a00ae1d9a"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/M_LightTurret.uexp",
       "bytes": 45390,
-      "sha256": "79c967fbbe299a161dbce41d80105f2fed4f166e80126f2e280606defd2829b6"
+      "sha256": "116335095f5d86404b43e2390a0b3eac5eb7b88c387fef5494523e6aba44aa57"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/MI_LightTurret.uasset",
       "bytes": 1356,
-      "sha256": "0a076e86c7c7a849650cf8010b77d911493c45c6bae4907c55518b3839d2bbe4"
+      "sha256": "ed56e881bb50dbedf043363267a20d62c23dd4071d391ca31d79e72ed6e918ee"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/MI_LightTurret.uexp",
@@ -680,7 +700,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/SK_DEP_TurretLight_3p.uasset",
       "bytes": 4202,
-      "sha256": "01c67e406141b1e408d39a381f48e57512b932fe7c85ea0cb4fdcec234abc7ff"
+      "sha256": "4f912a86f157397f95a33a0380dfac2ac25c7d3c92a4d713828d571e66940c7e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/SK_DEP_TurretLight_3p.uexp",
@@ -690,7 +710,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/SK_DEP_TurretLight_3p_Skeleton.uasset",
       "bytes": 1436,
-      "sha256": "6c9f852fb6bf8d1c2ae5a5360b907fad8d481b885af807b68c2df0b2ab74a948"
+      "sha256": "76a73b40cb685a09b0f8a0c5dadd8f64f3f4a87a5267d49325d3a37e461656c9"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/SK_DEP_TurretLight_3p_Skeleton.uexp",
@@ -700,7 +720,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_Dif.uasset",
       "bytes": 1426,
-      "sha256": "8c14800d1a12032f25ae5621651a084988d2e0c3d478d2481367efb5594dfa4d"
+      "sha256": "1a2d9f1f636eb11427d752aa958d147b22f66a09241db8b7531b6c87b8ad3d37"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_Dif.ubulk",
@@ -710,12 +730,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_Dif.uexp",
       "bytes": 3162,
-      "sha256": "362fe199208efae7c8dbe936ae66f2969e7b59b856689d40497fc10c61bdefb9"
+      "sha256": "574b5d4383aa5592d2f59e5fd21965db96ef8cc68657b00535c0ded2e6c492e5"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_NRM.uasset",
       "bytes": 1638,
-      "sha256": "041ba39e41fa8af6588f7dc9b11fddc0774d0474d85a7593a48596908ca40a9c"
+      "sha256": "9761a038acedc1129c0c945fe045bcb2d0135477a962d2f816852f8d46108193"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_NRM.ubulk",
@@ -725,12 +745,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_NRM.uexp",
       "bytes": 6013,
-      "sha256": "9c0a7fe9d135433a8f945a75978df43a52f8f9fc70d53a309ffb67b5f9f5994a"
+      "sha256": "23c9928f2d06fc0aebddf9bedcfebce40b52defd7aee2f001abacf20d9347230"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_SPC.uasset",
       "bytes": 1426,
-      "sha256": "0f6fbf59fbe5edbaffd5250448e409cbea9d996e320042903b9b97c0d72eff85"
+      "sha256": "a734e93b938779ae2bb477d25c8a7f5e0162b899538f98fd7fd364b415ba5c23"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_SPC.ubulk",
@@ -740,12 +760,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/SentryTurret/Textures/T_Wep_LightTurret_SPC.uexp",
       "bytes": 3162,
-      "sha256": "945d5e1719dabf046643c6c79a3f2dd8d7d02aa7ea432f746bfe69398e6bbe58"
+      "sha256": "776903a2fdd86797399abee1b931cacfb56671910a2c6fe3e1a4ff3526ef1e61"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Collapse.uasset",
       "bytes": 1805,
-      "sha256": "87af6c80f7e790b160f12e016411d3f28f4b4b441eac0964717c079d30330295"
+      "sha256": "0d5cae4fafeaec50a00e849ce4562bfd7346d688144466b7511526cc2459e5c7"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Collapse.uexp",
@@ -755,7 +775,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Deploy.uasset",
       "bytes": 1799,
-      "sha256": "0dfaa61b24dca61cf42886d76ebe78a12e93231327790dae2946865932aba4f9"
+      "sha256": "641e1b63568d52659f7488b66864e56f3a68c8b20b9c45e074ea7b335f3e6aa9"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Deploy.uexp",
@@ -765,7 +785,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Idle.uasset",
       "bytes": 1793,
-      "sha256": "04b92b0ce25ba1a7731961550637e2578b38f9a0ac55a40352adfb1228d8f215"
+      "sha256": "ffb75ce1239f82f2782507abed52442b21011401d1fbe1b00274e7671d19ad39"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/A_STN_VehicleSpawner_Idle.uexp",
@@ -775,27 +795,27 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/M_Vehicle_Pad.uasset",
       "bytes": 3034,
-      "sha256": "dbfb5481a2135cb96dd32ed7fcd171af308ac27eac90f8a498f656903012dffb"
+      "sha256": "ceae52da755a98cb4edadb9f360dbc6b37d4035bfaa905716e3effd8b46e2f70"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/M_Vehicle_Pad.uexp",
       "bytes": 45832,
-      "sha256": "2cbd420e6e4b6aac387978d885b70b0aba6f870915abc16e9b392927bdd3da9b"
+      "sha256": "45da5d06d7fbb48eea36ac206386a8cf5e9c3df4ccf26a6f94e036268d9d7eb0"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/M_Vehicle_Pad_Hex.uasset",
       "bytes": 2889,
-      "sha256": "17f7355eb600c31fef4c4875edf704ce593a5f11eb5b612c45c8f1a869407bf8"
+      "sha256": "319c7ca2c63375b15697378d6d05ccdb2633d9ab61a21afdfcc8237ed87ffe8e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/M_Vehicle_Pad_Hex.uexp",
       "bytes": 45146,
-      "sha256": "b4bfeb37281ee5c85d943bcfa9c70c3564e8f28e5a61cebac7ccb14a6e2db480"
+      "sha256": "22bfd6740268bce25131420e47f1dffdd115592910167addd2ae116abb0aed09"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/MI_Vehicle_Pad.uasset",
       "bytes": 2549,
-      "sha256": "59d352a90accef3dcb19ef538d16b4dda043609880c0404ccafe47385ab5d8b7"
+      "sha256": "f7874b79fcb043a3cfe00813f5d8f8036be63ff13e85546aa0e260df552848b4"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/MI_Vehicle_Pad.uexp",
@@ -805,7 +825,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/MI_Vehicle_Pad_Hex.uasset",
       "bytes": 2381,
-      "sha256": "824edd20ea129537ca255970eab5187c1e3d9e843ae483a5cdcb237c6d94fa43"
+      "sha256": "86d4d0f4ccefe1407ce5a21de802936e9c034b69035fd910945a86f7fa24737a"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/MI_Vehicle_Pad_Hex.uexp",
@@ -815,7 +835,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uasset",
       "bytes": 6478,
-      "sha256": "2be9a3c98748949dc5515ea3171d2daf4d3f9b81f25ba7aa759630ed11fa5e97"
+      "sha256": "751a9f00172f425d549edb0a10b9ee492c7b669eee76c2da95cd218e29c8d05e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner.uexp",
@@ -825,7 +845,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner_Skeleton.uasset",
       "bytes": 3520,
-      "sha256": "349bf2c1c48cbeaa9d46fa33e09fb2c1b4f51565c4110c642e7c6648f93b9aa6"
+      "sha256": "2de8a59656b0404a8533db2faae87257cd5615a4fdef200a8bc8cc608e430e6b"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/SK_STN_VehicleSpawner_Skeleton.uexp",
@@ -835,7 +855,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Dif.uasset",
       "bytes": 1331,
-      "sha256": "8b1723a32cf91cd893e4e1d322a4cacf266b305a37b5482a90aaa555638d6a3d"
+      "sha256": "c09926f89bbf38f5b25c7f28343327e2245f010a3f17a5365853a06ca4578e8e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Dif.ubulk",
@@ -845,12 +865,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Dif.uexp",
       "bytes": 3130,
-      "sha256": "20773cbcb7df5d6bb8ec608bd0076a5c0af0346eeada7bb3c08129fa75992d71"
+      "sha256": "aea38ec68ab1cf888e75d3f063bdeed524ce23075e9448c6e7ef0be8ebb23c96"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Norm.uasset",
       "bytes": 1546,
-      "sha256": "00ff524c275341a7bacd82fc8b7b8721e29d16c63a10dc52f3bae14756b14101"
+      "sha256": "10c57761aba382ff12c904ed7b7f79d4b97be11e6ada632158f76a1ad1134f6b"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Norm.ubulk",
@@ -860,12 +880,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Norm.uexp",
       "bytes": 5981,
-      "sha256": "2eeb265f847e53e2a3100e1281e116443647056f47f8c1c73b821216ea346d21"
+      "sha256": "1c7e70ef285c20d4dc444cffff9af82aeb2b48eda6f2a254ec869a72513af6c8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Spec.uasset",
       "bytes": 1334,
-      "sha256": "808c5671987da694ca0226bdfbc9c325bab31622f6cf0dcbea5f813b407d9115"
+      "sha256": "52fec74b9028e7dbd257b5968e6e3be9a34b2503c544715c395ab8d5df3f2b53"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Spec.ubulk",
@@ -875,12 +895,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_HexagonPattern_Spec.uexp",
       "bytes": 3130,
-      "sha256": "25215d93cef0925221a4bb38bdb8f0a8e89272ffd66b8cd5a47cd85b5653270f"
+      "sha256": "177178065a4a997efa1045963398c614160de7c191cf80e9ece7389f796c433a"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Dif.uasset",
       "bytes": 1410,
-      "sha256": "d0d464f6dac2228ed1ac4bba65fae077031598a3905c561da006f69c502f57ec"
+      "sha256": "0726125d871e4ae923baa862c12c88132f9fb1d280901f4b3c847e67dbab099c"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Dif.ubulk",
@@ -890,12 +910,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Dif.uexp",
       "bytes": 3162,
-      "sha256": "88933ed80b3aa5c587f3e17c710d6e763115daff9729c5228797fc84e2af1254"
+      "sha256": "3abccf186901628a7a3ca2875a0b603f42cfe91b0d1d9799dd99c2c6a5da7369"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Emi.uasset",
       "bytes": 1410,
-      "sha256": "e74fd8fe100500a7cad562a6f16ef18ca7c0b71d77c2f254cf103d4583ae4b0f"
+      "sha256": "65e68e97a020d9ebad84276690ffc2b583c549ae202a5fb0f6ac0ded0a5acfe8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Emi.ubulk",
@@ -905,12 +925,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Emi.uexp",
       "bytes": 3162,
-      "sha256": "8ff18c11833e30f42978f376aa48301057557330f41ac8a9c53384219b1dadfb"
+      "sha256": "c21b770f22a70af77d7c700796c207f426466a97d6b4ff6b62270c11a78b3357"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Norm.uasset",
       "bytes": 1625,
-      "sha256": "7a0d4200c659b9c0a3dad59276d0656ad6358bb7f64c4ab15a7adfa343148110"
+      "sha256": "b94a6f5171cfa3ea9f157f35c4250e1a4bbe55ef5f540a6f8b01b254a1ec30e8"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Norm.ubulk",
@@ -920,12 +940,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Norm.uexp",
       "bytes": 6013,
-      "sha256": "0767fb7336fbd4a9fe74b40d89273f3fab6c66f582a83f8d1407fddf5b131294"
+      "sha256": "0cfa6204ebe8ed3c2bf38dd4e7855878cd0fc0d27d1915b55c68b388bd1dbc05"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Spec.uasset",
       "bytes": 1413,
-      "sha256": "d16b50c60a0ceeae1d3f877891fff10dbac462640498ccf860befb6f2ec301ce"
+      "sha256": "6977dbf2cd830254745eba3ee4bfe27dec45625bf4605325d3d7068c89220f64"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Spec.ubulk",
@@ -935,12 +955,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehiclePad/Textures/T_Vehicle_Pad_Spec.uexp",
       "bytes": 3162,
-      "sha256": "64068c9043600707e83db8eee04b410e8dcf978bba9a607ecc4587c714afdcc0"
+      "sha256": "99ac309a045b2d0263ce90eb6ba4c593e979327956300e25f664c3fe155049fa"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_Collapse.uasset",
       "bytes": 1866,
-      "sha256": "6f40a65b8aa48b6c2e8d44a9b54191a63e334127012ab24993b661d40d053a4f"
+      "sha256": "6f68294f609a1b5bd42e8bb686936a2dcb13c831b27dc69e2fbf9f4b07ca3f6c"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_Collapse.uexp",
@@ -950,7 +970,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_Deploy.uasset",
       "bytes": 1860,
-      "sha256": "48960488607853420425c932e05ef4dc72f1c80cd32a39b6ade5ff2f6f1d4feb"
+      "sha256": "2339519c1f2058ee3531515370e0927a2a73ac4d20e1664f65b3b4a4d4a64541"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_Deploy.uexp",
@@ -960,7 +980,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_IdleClosed.uasset",
       "bytes": 1788,
-      "sha256": "8f5ba7a743bd72f6dd339bbc6d81509e1903fe21bc785d2a729d83027db19ca5"
+      "sha256": "24ab04ee68693adf1be5625beda23ea7b50862f6d2c95ca9fa561d276f3f98ba"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/A_STN_Vehicle_IdleClosed.uexp",
@@ -970,27 +990,27 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/M_Vehicle_Station.uasset",
       "bytes": 3094,
-      "sha256": "8e34ace4d4e8b3fb388a6a210a337b65c539bc58d7cac7a9d7f84fc4cb66c150"
+      "sha256": "11dfae4f47ffd2a26d671511828902a31b945a444359e37fa985430f061c7531"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/M_Vehicle_Station.uexp",
       "bytes": 45872,
-      "sha256": "8dd8fcc19d21252f7b79c4314a62ec934cf79a8d8042f82e4440784dda410aa6"
+      "sha256": "b43fea39a8929f81c17cab27327a60b71f2907bd4d6948db0d8f769987c7f844"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/M_VehicleStation_Screen.uasset",
       "bytes": 2816,
-      "sha256": "fa9600700c22250ffd548ed25c03f7ca58b973f034d71c1e5b084b6d397f22b2"
+      "sha256": "9d7c9c2cfb2ff784f49ef4ef002d7be799bc2c5120ed0a6afb288b0296ac8800"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/M_VehicleStation_Screen.uexp",
       "bytes": 15246,
-      "sha256": "94582ae7daeddb0a8f22ac91081904dd53cf7cfddeac21a6f7eadf9747b0a544"
+      "sha256": "9e1da2bfa59e25a1af1ae456d8bdc3c2d1f26eff310570bf3cbe7452474c1fb0"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/MI_Vehicle_Station.uasset",
       "bytes": 2633,
-      "sha256": "804566e0c44a8f57ef1852e976ae50a324b5b717846497459a220fedf7fd7571"
+      "sha256": "b4e9291bdb2667a62aba5e65a74333f5238618a8765255279077fc31a81b862a"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/MI_Vehicle_Station.uexp",
@@ -1000,7 +1020,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/MI_VehicleStation_Screen.uasset",
       "bytes": 2122,
-      "sha256": "cbe7c393dab9547c5ad2e3091643d164a0d4ffe0384043be30e7fc4d6db5025e"
+      "sha256": "043357216ac00e754e467685c945aa2b63dc5f266a56b69505560b1ddc24a937"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/MI_VehicleStation_Screen.uexp",
@@ -1010,7 +1030,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/SK_STN_Vehicle.uasset",
       "bytes": 4408,
-      "sha256": "6af2e5d2408e755956aeb81c641db83f27fe3e3f22d19c96387296d43ece4b64"
+      "sha256": "34fca55b7fc725096a7bb5db2f390e1fe1f5fdb57cbc2d4039880e885b17041b"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/SK_STN_Vehicle.uexp",
@@ -1020,7 +1040,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/SK_STN_Vehicle_Skeleton.uasset",
       "bytes": 1422,
-      "sha256": "f9d16ef4a3edd271d43fb26757c56be7392c0dd0470eaf905922a64c23384c37"
+      "sha256": "ee09e3af26ac6d30d8e007e1ce4a051addadaec6a2048182edce2876034d13b9"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/SK_STN_Vehicle_Skeleton.uexp",
@@ -1030,7 +1050,7 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Dif.uasset",
       "bytes": 1427,
-      "sha256": "0a2d364b5748814494dffcd4078277d3f0eb4bb356b3a9f4e7ab69ab61f9ea82"
+      "sha256": "1c705bff85dd1976661eaf05d62d6fe3c463febf2d3fd3973600c5440a2781e6"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Dif.ubulk",
@@ -1040,12 +1060,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Dif.uexp",
       "bytes": 3162,
-      "sha256": "1f6d922e4b656d7c712a58f5b3deb73c3b3b2166d087b8cd81eb7f1e65c82ff3"
+      "sha256": "96517a0f1e0c51bfa58c76ff31a8e2a52675a6b74682238ee0f3c4b901df96da"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Display.uasset",
       "bytes": 1307,
-      "sha256": "30dfdc9f569b523e22f09051e7f57637097fe1d5467a46961952f2e65eba7092"
+      "sha256": "6d07102f518ce7e02aebeb7527edc8f6472d1f528dfe19bd187db36781222850"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Display.ubulk",
@@ -1055,12 +1075,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Display.uexp",
       "bytes": 3114,
-      "sha256": "7c937d0138531326a06b5014280891435373ba4a2c9a26cfe264485dff8148f4"
+      "sha256": "0a5090f8b9503c25be1c55cbd91a23d19a1e1b32f3a2ad968a085d4a3688e58e"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Emi.uasset",
       "bytes": 1427,
-      "sha256": "4ceceeeb30b406feeb69f346f1c7cc4d125c86ca544e322a98d8984c267d670e"
+      "sha256": "15aa061add038914f43691245e190bee1926d697efd01e2aae4e1b1bacc473b4"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Emi.ubulk",
@@ -1070,12 +1090,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Emi.uexp",
       "bytes": 3162,
-      "sha256": "4cb2f2d1a3af44eaed76c30c20880ce8b1bff026aa35c53cac33c2fa44244404"
+      "sha256": "c574136d89ea6129947a4e9cf69d9c43e23cad1ed7d2b24ad32b06ed6253091d"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Norm.uasset",
       "bytes": 1642,
-      "sha256": "df8435106aa6183afc7d0825d0cbb3d92fecd1a9eb5f88a0cdd9369a5ca36c59"
+      "sha256": "b3c98eb9d5a99a954e97417b55a00a101d4c55138df276f2edd65ab4cb0909f0"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Norm.ubulk",
@@ -1085,12 +1105,12 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Norm.uexp",
       "bytes": 6013,
-      "sha256": "1a38bb6ecb122076f144ab2d70be15d4d5986f3c07d44fa5c2ca3d4504d97deb"
+      "sha256": "aea6dd6bc57dd36c0fbc7efab46b6a615183fda24ec6877ea36bc85f7cd952fb"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Spec.uasset",
       "bytes": 1430,
-      "sha256": "d4d93e94e72b404ee4ecfdcf42f775f075ff3ff868416d1f52fb1a8a9f96ed18"
+      "sha256": "c70aaa69114bd12f6f1bf8db8310e39526472784ed28e3a9daa48420286042fa"
     },
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Spec.ubulk",
@@ -1100,17 +1120,27 @@
     {
       "path": "content/Community/AssetPacks/TA/BASE/VehicleStation/Textures/T_VehicleStation_Spec.uexp",
       "bytes": 3162,
-      "sha256": "de24589646597dae87a96be6a20551664d9e54cf0e5cfe2b00cfb58805ff8693"
+      "sha256": "55a34f7346e3f5a59a793547e35c4e67ef28b40872d9632193a9fa63a6df3d03"
     },
     {
       "path": "pack.json",
-      "bytes": 349902,
-      "sha256": "8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc"
+      "bytes": 364081,
+      "sha256": "743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07"
     },
     {
       "path": "source/materials.json",
-      "bytes": 21214,
-      "sha256": "5e47dff9dd836f8f35256c9bcdfe2ba49a71e048428916c31b134c6fad3e1030"
+      "bytes": 25140,
+      "sha256": "5256abb26788fc01063319bd6f1b508eb41f639cc6cac0e91a42f994b6b66473"
+    },
+    {
+      "path": "source/models/A_DEV_MotionSensor_3p_Active.fbx",
+      "bytes": 46242,
+      "sha256": "61be79e895f01e5616b0117bb582225828ec4b238db72344064137b75cd3ae5c"
+    },
+    {
+      "path": "source/models/A_STN_BaseGenerator_Active.fbx",
+      "bytes": 144647,
+      "sha256": "94afd9f8d2e295388efd0e736aba83def237cbd177fdfa3395d8b8ad8862d3cb"
     },
     {
       "path": "source/models/A_STN_Vehicle_Collapse.fbx",
@@ -1224,8 +1254,8 @@
     },
     {
       "path": "source/stage.json",
-      "bytes": 48536,
-      "sha256": "8dd62146e39872052dbc47980be79e946c98af2504b26cf3151ab4ff0a6bf1d1"
+      "bytes": 49371,
+      "sha256": "3345c33f5b478e42ca11244af209f2dc34f2940efcea2658283f1cf79f27cb98"
     },
     {
       "path": "source/textures/BE_FlagStand_DIF.png",
