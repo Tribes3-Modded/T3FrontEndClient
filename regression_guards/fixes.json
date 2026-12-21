@@ -1936,6 +1936,24 @@
       "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then a TA-BASE map with sensors shows the TA sensor, players stop on it, and it spins while powered."
     },
     {
+      "id": "vehicle-pilot-camera-handoff",
+      "issues": [258, 926],
+      "summary": "Keep the pilot chase camera through a verified local-to-replicated mesh change so the same driver can rearm after a fresh hull reading.",
+      "code": ["runtime-fixes/vehicle_view.lua"],
+      "depends_on": [
+        "vehicle-pad-and-binding",
+        "vehicle-driver-view",
+        "vehicle_fleet.lookup returns the unique vehicle for an acknowledged pilot. Only the temporary row supplies pilotPose.",
+        "vehicle_client drops the old hull reading and disarms on a row change."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_pilot_replica_handoff_keeps_chase_and_rearms_only_after_new_hull",
+        "test_vehicle_client.VehicleClientTests.test_pilot_handoff_cannot_claim_a_different_ride_or_view",
+        "test_vehicle_model.VehicleModelTests.test_confirmed_pilot_yields_to_late_replica"
+      ],
+      "in_game": "pending: board each pilot seat on Blueshift, confirm chase view, hull status and five shots after the model arrives."
+    },
+    {
       "id": "vehicle-fire-state",
       "issues": [258, 926],
       "summary": "Explain mounted weapon readiness and dropped trigger records locally without forwarding diagnostics as commands (T3BackEndServer#926).",
