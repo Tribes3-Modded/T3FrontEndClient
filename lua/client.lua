@@ -3030,6 +3030,10 @@ local function flag_marker_policy(env)
 
     -- Map Tool stands exist only on this client. Leave the game-state registry alone.
     local fallback={}
+    -- FIX(local-stand-flag-pair) T3BackEndServer#937: a local stand can keep the
+    -- other pickup from an earlier native bind or show the opposite taken label.
+    -- Depends on: map-tool-local-flag-stands, two validated CTF pickups and the
+    -- retail FlagBase friendly/enemy taken switchers (slots 7 and 8, #554).
     local function repair_local_stands(panel,teams)
         if not valid(panel) or not teams or not next(localStands.byTeam) then return end
         for i=0,panel:GetChildrenCount()-1 do
@@ -3037,9 +3041,21 @@ local function flag_marker_policy(env)
             if is_widget(w,standClass) then
                 local stand=w.CachedTopFlagStandActor
                 local team=valid(stand) and stand.TeamNum
-                if team and same_object(stand,localStands.byTeam[team])
-                    and not same_object(w.CachedFlag,teams[team]) then
-                    w.CachedFlag=teams[team]
+                if team and same_object(stand,localStands.byTeam[team]) then
+                    local repaired=not same_object(w.CachedFlag,teams[team])
+                    if repaired then w.CachedFlag=teams[team] end
+                    -- Older widgets may not expose the second reference. Keep the
+                    -- stand and moving marker updates independent of that field.
+                    local ok,opposite=pcall(function() return w.CachedEnemyFlag end)
+                    if ok and not same_object(opposite,teams[3-team]) then
+                        local wrote,matched=pcall(function()
+                            w.CachedEnemyFlag=teams[3-team]
+                            return same_object(w.CachedEnemyFlag,teams[3-team])
+                        end)
+                        repaired=repaired or (wrote and matched)
+                    end
+                    local seen=standSeen[stand:GetAddress()]
+                    if repaired and seen then seen.pending=true end
                 end
             end
         end
@@ -3086,9 +3102,11 @@ local function flag_marker_policy(env)
         end
         local friendly=w:IsFriendly()
         local stale=false
-        if state.bReturned and w.CachedCTFType==0 and valid(w.BackgroundSwitcher) then
+        if w.CachedCTFType==0 and valid(w.BackgroundSwitcher) then
             local index=w.BackgroundSwitcher:GetActiveWidgetIndex()
-            stale=index==7 or index==8
+            if index==7 or index==8 then
+                stale=state.bReturned or (friendly==true and index==8) or (friendly==false and index==7)
+            end
         end
         if friendly~=seen.friendly or (stale and not seen.stale) then
             w:OnFlagHeldChanged(flag,state,state)

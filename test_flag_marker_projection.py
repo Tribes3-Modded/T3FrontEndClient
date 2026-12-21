@@ -560,6 +560,69 @@ assert(#errors==0,errors[1])
 return true
 ''')
 
+    def test_local_stands_repair_opposite_pickup_and_wrong_away_label(self):
+        for viewer in (1, 2):
+            with self.subTest(viewer=viewer):
+                self.run_lua(f"ps.r_TeamId={viewer}\n" + r'''
+local flags={f.flag(1),f.flag(2)}
+gs.r_FlagStandData={{TeamId=1,Location={X=1,Y=1,Z=75}},{TeamId=2,Location={X=2,Y=2,Z=75}}}
+local overlay=f.overlay()
+local bind=overlay.UpdateFlagStands
+local widgets={}
+function overlay:UpdateFlagStands()
+    bind(self)
+    for _,w in ipairs(self.FlagStands.items) do
+        local team=w.CachedTopFlagStandActor.TeamNum
+        widgets[team]=w
+        rawset(w,'CachedEnemyFlag',flags[team]) -- stale on bind
+        rawset(w,'CachedCTFType',0)
+        local switch={index=8,calls=0}
+        function switch:GetActiveWidgetIndex() return self.index end
+        rawset(w,'BackgroundSwitcher',switch)
+        function w:IsFriendly() return self.CachedFlag.r_TeamId==ps.r_TeamId end
+        function w:OnFlagHeldChanged(flag,state)
+            assert(flag==self.CachedFlag)
+            switch.calls=switch.calls+1
+            switch.index=self:IsFriendly() and (state.bReturned and 2 or 7) or (state.bReturned and 0 or 8)
+        end
+    end
+end
+f.pickups={flags[2],flags[1]}
+tick(1)
+assert(widgets[1] and widgets[2])
+for team,w in ipairs(widgets) do
+    assert(w.CachedFlag==flags[team] and w.CachedEnemyFlag==flags[3-team],'wrong flag pair')
+    local runner=object('pawn',world)
+    flags[team].GetOwner=function() return runner end
+    flags[team].heldBy={bReturned=false,Holder=runner}
+end
+tick(2)
+for team,w in ipairs(widgets) do
+    w.BackgroundSwitcher.index=team==ps.r_TeamId and 8 or 7
+end
+tick(3)
+tick(4)
+for team,w in ipairs(widgets) do
+    assert(w.BackgroundSwitcher.index==(team==ps.r_TeamId and 7 or 8),'wrong taken label')
+    assert(w.BackgroundSwitcher.calls==3,'healthy widget replayed')
+    flags[team].heldBy={bReturned=false}
+end
+tick(5)
+flags[2]=f.flag(2)
+f.pickups={flags[1],flags[2]}
+tick(6)
+assert(widgets[1].CachedEnemyFlag==flags[2] and widgets[2].CachedFlag==flags[2])
+assert(widgets[2].BackgroundSwitcher.index==(ps.r_TeamId==2 and 2 or 0))
+local w=widgets[1]
+local calls=w.BackgroundSwitcher.calls
+w.CachedEnemyFlag=flags[1]
+tick(7)
+tick(8)
+assert(w.CachedEnemyFlag==flags[2] and w.BackgroundSwitcher.calls==calls+1,'stale cache not reseeded once')
+assert(#errors==0,errors[1])
+return true
+''')
+
     def test_local_stand_widget_uses_its_own_pickup_cache_and_late_team(self):
         self.run_lua(r'''
 local one,two=f.flag(1),f.flag(2)
