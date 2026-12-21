@@ -2578,11 +2578,16 @@ class DesktopTest(unittest.TestCase):
         self.assertIn(('rules', {'stationVehicles': True}), lobby.calls)
         self.assertNotIn('stationVehicles', lobby_rule_snapshot(app.room, app.caps))
         self.assertFalse(app.lobby_rules_path.exists())
-        app.reset_lobby_mutators()
+        toggle.invoke()
         self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is False)
-        self.assertFalse(app.stations.enabled.get())
+        # Guards FIX(vehicle-stations-reset-on): reset restores the host's default, on (T3BackEndServer#918).
+        app.reset_lobby_mutators()
+        self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is True)
+        self.assertTrue(app.stations.enabled.get())
         self.assertEqual([call[1] for call in lobby.calls if call[0] == 'rules'],
-                         [{'stationVehicles': True}, {'stationVehicles': False}])
+                         [{'stationVehicles': True}, {'stationVehicles': False}, {'stationVehicles': True}])
+        app.reset_lobby_mutators()  # already on: nothing to send
+        self.assertEqual(sum(call[0] == 'rules' and 'stationVehicles' in call[1] for call in lobby.calls), 3)
 
     def test_vehicle_station_toggle_handles_stale_nonleader_and_unsupported_rooms(self):
         lobby = MutatorLobby()

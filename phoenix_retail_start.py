@@ -137,6 +137,8 @@ def window_commands(environ=None, *, size=screen_size, emit=print):
 
 
 RELAUNCH = 'relaunch.json'  # in the run folder: the menu closed its game to free a stale community file (#663)
+# One asset pack's folder in a game: it holds exactly one version of that pack (T3BackEndServer#919).
+PACK_FOLDER = re.compile(r'Topaz/Content/Community/AssetPacks/(?:T1|T2|TV|TA)/(?:BASE|VEH)/')
 CANCEL = 'cancel.json'  # in the run folder: closes the owned game (the Linux Starter uses it too, ubuntu_menu)
 
 
@@ -469,10 +471,44 @@ class RetailSession:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.link(source, target)
                 created.append(target)
+            self._retire_pack_files(files)
         except BaseException:
             for target in reversed(created):
                 target.unlink(missing_ok=True)
             raise
+
+    # FIX(menu-retire-old-pack-files) T3BackEndServer#919
+    # Depends on: one asset pack version per Community/AssetPacks/<set>/<type>/ folder (asset_packs.model_rows),
+    # this match's game_outputs listing every file of each pack it stages (client_preparation.stage), and
+    # vehicle_assets._mount refusing a pack folder whose names differ from the pinned pack.
+    # The menu's game only ever gained files, so a pack upgraded between two matches (TA-VEH 2026.12.19.001 staged
+    # by a vehicles-off match, 2026.12.20.001 by the vehicles-on match after it) kept the old version's renamed
+    # files, and every later join was refused until the Starter restarted (Blueshift, test .012). Once the last
+    # match is over, a file in a pack folder this match stages that the match does not list is removed.
+    def _retire_pack_files(self, files):
+        from client_preparation import STALE_REFUSED, OpenAssetLocked
+        from client_support import relative
+
+        listed = {name for name in files if PACK_FOLDER.match(name)}
+        folders = {PACK_FOLDER.match(name)[0] for name in listed}
+        for folder in sorted(folders):
+            root = self.game / relative(folder)
+            if not root.is_dir() or root.resolve() != root:
+                continue
+            stale = sorted(path for path in root.rglob('*')
+                           if not path.is_dir() and path.relative_to(self.game).as_posix() not in listed)
+            if stale and not self.between_matches():
+                raise ValueError(STALE_REFUSED)
+            for path in stale:
+                # Windows refuses to delete a file the game holds open: the menu restarts its game, as for a swap.
+                try:
+                    path.unlink(missing_ok=True)
+                except PermissionError as exc:
+                    raise OpenAssetLocked('The game still has a file from the last match open: ' + path.name) from exc
+            for directory in sorted((p for p in root.rglob('*') if p.is_dir()), key=lambda p: len(p.parts),
+                                    reverse=True):
+                if not any(directory.iterdir()):
+                    directory.rmdir()
 
     def travel(self, endpoint, template, _run, *, spectate=False):
         from phoenix_menu_panels import atomic_bytes

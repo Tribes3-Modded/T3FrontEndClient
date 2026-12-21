@@ -21,6 +21,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #664 TA station and pad never animate: SetAnimationMode called without its second argument
 - [x] #644 Vehicle station and pad stay drawn and solid with stations off (TA behaviour kept)
 - [ ] #667 Vehicle order before the match starts closes the client (backend #907)
+- [ ] #670 Lobby Reset turns vehicle stations off; the host default is now on (backend #918)
 
 ## Progress log
 
@@ -50,3 +51,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-20: On issue-258-driver-bind, #258 and backend #890 fit a temporary pilot model only for the ordered, possessed vehicle while its attachment is missing. Guards cover late models, failed loads, loss of control and stale receipts. BlueShift .004 offline spawned and moved all three vehicles. Network play is pending.
 - 2026-12-20: #664: vehicle_anim.lua passes SetAnimationMode both parameters (UE4SS needs every UFunction parameter); on .010 every station and pad went static at the deployed pose. Test fakes now require full arity. dev/aoakeley; offline tests and revert proof, not verified in game.
 - 2026-12-20: #667 on dev/aoakeley (backend #907): no vehicle order or boarding before play is live. Locked prompt, local refusal, in-flight order dropped, host 'prematch' reply shown. Guard test passes; not yet seen in a native match.
+- 2026-12-20: #670 (backend #918): Reset for lobby mutators restores the host's new default (vehicle stations on where offered) instead of turning them off. Backend #919: the menu's join removes an upgraded pack's old files (TA-VEH 2026.12.19.001 names left after a vehicles-off match blocked every later join); fix id menu-retire-old-pack-files, logged in M6 (#663). Guards pass and fail with each fix reverted. Not verified in game; needs the next test release.
