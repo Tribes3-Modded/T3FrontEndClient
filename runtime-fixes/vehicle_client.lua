@@ -418,30 +418,64 @@ return function(env)
   end
  end
  local riderState,riderId
+ -- FIX(vehicle-fire-state) backend #926
+ -- Depends on: the current seat, fresh hull receipt and chase camera. Keep
+ -- these local status lines separate from commands and report each once per ride.
+ local fireStates={}
+ local function fireState(code)
+  if not fireStates[code] then
+   fireStates[code]=true
+   pcall(env.report,'VEHICLE_FIRE_STATE|'..code)
+  end
+ end
  -- Do not fire through menus, a camera handoff or an unconfirmed seat.
  -- The host owns the weapon, muzzle, aim and cooldown. Send only the ride ID.
  local function focusedFire(row)
-  if not valid(clock) or clock:IsGamePaused(world)~=false then return end
-  if view.chaseActive and view.chaseActive(pc,row) and not pressed(use) and not pressed(home) and not pressed(back) then
-   return pressed(trigger)
-  end
+  if not valid(clock) then return nil,'input_error' end
+  if clock:IsGamePaused(world)~=false then return nil,'paused' end
+  if not view.chaseActive or not view.chaseActive(pc,row) then return nil,'camera' end
+  if pressed(use) or pressed(home) or pressed(back) then return nil,'leaving' end
+  return pressed(trigger)
  end
- local function fire(row,passenger,enabled,now)
+ local function fire(row,passenger,enabled,seated,now)
   if now<lastTick then nextFire,armedFire=now,false;return false end
-  if weapons and enabled and not exiting and reading and reading.hp>0
-     and (not passenger or row.role=='assault_tank') then
-   local success,down=pcall(focusedFire,row)
-   if success and down~=nil then
-    if not down then armedFire=true
-    elseif armedFire and now>=nextFire then
+  if not seated then
+   if next(fireStates) then fireStates={} end
+   armedFire=false
+   return false
+  end
+  local reason
+  if not enabled then reason='controls'
+  elseif exiting then reason='leaving'
+  elseif passenger and row.role~='assault_tank' then reason='no_weapon'
+  elseif not weapons then reason='no_mounts'
+  elseif not reading then reason='no_hull'
+  elseif reading.hp<=0 then reason='destroyed'
+  else
+   local success,down,blocked=pcall(focusedFire,row)
+   if not success or down==nil then reason=blocked or 'input_error'
+   elseif not down then
+    armedFire=true
+    fireState('armed')
+    return true
+   elseif not armedFire then
+    fireState('release')
+    return true,'Release fire to arm'
+   else
+    if now>=nextFire then
      nextFire=now+1.4
      env.report('VEHICLE_ACTION|fire|'..row.id)
+     fireState('sent')
     end
     return true
    end
   end
   armedFire=false
-  return false
+  fireState(reason)
+  if reason=='no_hull' then return false,'Waiting for hull confirmation' end
+  if reason=='input_error' then return false,'Weapon input unavailable' end
+  if reason=='camera' then return false,'Waiting for chase camera' end
+  return false,fireMessages[reason]
  end
  -- FIX(vehicle-chase-disc) backend #932, Starter #258
  -- Depends on: remembering our infantry before possession and touching only its exact 1P effects.
@@ -544,7 +578,7 @@ return function(env)
    gunWarning=true
    env.report('VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(why):sub(1,120))
   end
-  local showFire=fire(row,passenger,ok and seated,now)
+  local showFire,localWarning=fire(row,passenger,ok,seated,now)
   lastTick=now
   if row then request=nil end
   if row and action=='exit' then
@@ -586,7 +620,7 @@ return function(env)
     text=status..'\nHull destroyed    •    Exiting vehicle'
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
-    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal
+    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
     text=warning and (status..'\n'..warning) or status
    end
   end
