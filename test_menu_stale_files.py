@@ -71,6 +71,57 @@ class MenuStaleFiles(unittest.TestCase):
         self.assertEqual((self.game / TANK).read_bytes(), b'tank as published')
         self.assertTrue(issubclass(OpenAssetLocked, OSError))
 
+    # Guards FIX(menu-retire-old-pack-files) T3BackEndServer#919.
+    def upgraded_pack(self):
+        """The menu's game holds TA-VEH 2026.12.19.001's names; this match stages 2026.12.20.001's."""
+        beowulf = 'Topaz/Content/Community/AssetPacks/TA/VEH/Beowulf/'
+        old = [beowulf + 'M_AssaultTank.uasset', beowulf + 'Textures/Old/T_Old.uexp']
+        new = beowulf + 'M_Beowulf.uasset'
+        kept = ['Topaz/Content/Community/AssetPacks/TA/BASE/Generator/SK_Generator.uasset',  # a pack not staged now
+                'Topaz/Content/Maps/Community/Other/Other.umap']  # another map's files
+        for name in old + kept:
+            (self.game / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.game / name).write_bytes(b'old')
+        (self.prepared / new).write_bytes(b'new')
+        (self.prepared / TANK).write_bytes(b'tank as published')  # unchanged bytes, linked or not
+        return old, new, kept
+
+    def test_an_upgraded_pack_leaves_none_of_its_old_files_after_the_first_match(self):
+        old, new, kept = self.upgraded_pack()
+        self.join(lambda session: session.mount_match(self.prepared, [TANK, new]))
+        for name in old:
+            self.assertFalse((self.game / name).exists(), name)
+        self.assertFalse((self.game / 'Topaz/Content/Community/AssetPacks/TA/VEH/Beowulf/Textures').exists())
+        self.assertEqual((self.game / new).read_bytes(), b'new')
+        self.assertEqual((self.game / TANK).read_bytes(), b'tank as published')
+        for name in kept:
+            self.assertEqual((self.game / name).read_bytes(), b'old', name)
+        folder = self.game / 'Topaz/Content/Community/AssetPacks/TA/VEH/Beowulf'
+        self.assertEqual({p.name for p in folder.iterdir()}, {'M_Beowulf.uasset', 'SK_VEH_Beowulf.uexp'})
+
+    def test_a_running_match_keeps_an_old_pack_file_and_refuses(self):
+        old, new, _kept = self.upgraded_pack()
+        self.session.travelling = True
+        with self.assertRaisesRegex(ValueError, 'different revision of an open map asset'):
+            self.join(lambda session: session.mount_match(self.prepared, [TANK, new]))
+        for name in old:
+            self.assertEqual((self.game / name).read_bytes(), b'old', name)
+        self.assertFalse((self.game / new).exists())  # what this join linked is taken back
+
+    def test_an_old_pack_file_the_game_holds_open_restarts_the_game(self):
+        old, new, _kept = self.upgraded_pack()
+        unlink = Path.unlink
+
+        def held(path, *args, **kwargs):
+            if path.name == 'M_AssaultTank.uasset':
+                raise PermissionError(13, 'in use')
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, 'unlink', held), self.assertRaisesRegex(CommunityError, 'restarting'):
+            self.join(lambda session: session.mount_match(self.prepared, [TANK, new]))
+        self.assertTrue(self.session.relaunch.is_set())
+        self.assertTrue((self.game / old[0]).exists())
+
     def test_the_monitor_closes_the_game_and_marks_the_run_for_a_relaunch(self):
         artifact = self.top / 'run'
         artifact.mkdir()

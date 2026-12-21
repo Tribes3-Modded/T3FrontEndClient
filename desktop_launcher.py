@@ -3519,8 +3519,11 @@ class Desktop:
         lock = access.get('locked')
         spectators = access.get('allowSpectators')
         access_actions = []
-        if reset and lobby_station_vehicles(room) is True:
-            access_actions.append(('rules', {'stationVehicles': False}))
+        # FIX(vehicle-stations-reset-on) T3BackEndServer#918
+        # Depends on: the host offering stationVehicles only where the map can run them, and defaulting them on there.
+        # Reset restores the host's default, so stations offered by the host come back on.
+        if reset and lobby_station_vehicles(room) is False:
+            access_actions.append(('rules', {'stationVehicles': True}))
         if (reset and caps.get(LOBBY_LOCK_RULES_ENABLED) is True
                 and type(room.get('locked')) is bool and lock != room['locked']):
             access_actions.append(('rules', {'locked': lock}))

@@ -1549,6 +1549,45 @@
       "in_game": "pending: a changed match after a finished one on GS01; the locked-file relaunch is not yet seen in game."
     },
     {
+      "id": "menu-retire-old-pack-files",
+      "issues": [
+        663
+      ],
+      "summary": "Once the menu's last match is over, RetailSession.mount_match removes every file in an asset pack folder (Topaz/Content/Community/AssetPacks/<set>/<type>/) that this match stages but does not list, and the folders left empty. A pack upgraded between two matches in one Starter session (TA-VEH 2026.12.19.001 staged by a vehicles-off match, 2026.12.20.001 by the vehicles-on match after it, Blueshift on test .012, T3BackEndServer#919) no longer leaves the old version's renamed files for vehicle_assets to refuse on every later join. A file the game holds open raises OpenAssetLocked (the game restarts); a running match still refuses.",
+      "code": [
+        "phoenix_retail_start.py"
+      ],
+      "depends_on": [
+        "asset_packs.model_rows giving each pack folder exactly one version of one pack.",
+        "client_preparation.stage listing every file of each pack it stages in game_outputs, additive or not.",
+        "vehicle_assets._mount refusing a prepared pack folder whose names differ from the pinned pack.",
+        "RetailSession.between_matches, true only with no match running (menu-stale-community-files)."
+      ],
+      "guards": [
+        "test_menu_stale_files.MenuStaleFiles.test_an_upgraded_pack_leaves_none_of_its_old_files_after_the_first_match",
+        "test_menu_stale_files.MenuStaleFiles.test_a_running_match_keeps_an_old_pack_file_and_refuses",
+        "test_menu_stale_files.MenuStaleFiles.test_an_old_pack_file_the_game_holds_open_restarts_the_game"
+      ],
+      "in_game": "pending: on GS01, play Blueshift with vehicles off, stop, turn vehicles on and join again in one Starter session, after a TA pack version change."
+    },
+    {
+      "id": "vehicle-stations-reset-on",
+      "issues": [
+        670
+      ],
+      "summary": "Reset for lobby mutators restores the host's default for vehicle stations, on wherever the host offers them (T3BackEndServer#918): it turns them on when they are off and sends nothing when they are already on or not offered.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The host offering stationVehicles only for a map that can run stations, and defaulting them on there (backend vehicle-stations-default-on)."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_vehicle_station_toggle_is_per_map_and_resets_outside_presets"
+      ],
+      "in_game": "pending: Reset in a Blueshift lobby on GS01 after the next test release."
+    },
+    {
       "id": "vehicle-prematch-order",
       "issues": [
         667

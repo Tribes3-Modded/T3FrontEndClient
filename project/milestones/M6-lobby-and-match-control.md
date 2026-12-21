@@ -73,6 +73,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
 - [ ] #649 Join fails: 'client Job reported more than one session' after menu-game fallback
 - [ ] #663 Changing lobby settings after a match needs a Starter restart (different revision of an open map asset)
+- [ ] #672 Match preparation never replaces stale community files; it always falls back to a folder of its own
 
 ## Progress log
 
@@ -251,3 +252,5 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-19: Refs #566 and Tribes3-Modded/T3BackEndServer#19. Show short team changes on the local HUD, including maps without boundary markers. Lua tests cover travel, respawn and safety warnings. Native match pending.
 - 2026-12-20: #649 on dev/aoakeley: a CLIENT_MENU_FALLBACK line now withdraws the session the menu stage announced before it fell back, so the Starter takes the fallback folder instead of refusing the join with 'more than one session'. Guard tests cover the real fallback-after-announce path and fail when the fix is reverted. Not verified in game: the GameServer01 lobby restart with vehicle stations is pending.
 - 2026-12-20: #663 on dev/aoakeley: cause found on DMW's PC (Blueshift, test .010). TA-VEH is installed there, so the vehicles-off match also staged it, with the tank mesh's published bytes; vehicles-on needs the render copy, so that join found another revision of SK_VEH_Beowulf.uexp in the menu's game. The tank now takes the render copy either way. Once the menu's last match is back home, a changed community file is replaced; a file the game still holds open makes the Starter close and restart the home game itself. A running match still refuses. Targeted tests and guards pass and fail without the fixes. Not verified in game.
+- 2026-12-20: #663 again on test .012 (backend #919): the vehicles-off match staged the installed TA-VEH 2026.12.19.001; the vehicles-on match needs 2026.12.20.001, which renamed four material files. mount_match swapped the changed files, but the old names stayed, and vehicle_assets refused the pack folder on every join until a Starter restart. Fix (menu-retire-old-pack-files): between matches the menu's join removes files in a pack folder this match stages but does not list. Guards fail with it reverted. Not verified in game.
+- 2026-12-20: #672 opened (low): the Starter's --prepare-only --menu-open process never gets #666's replace_stale, so a changed file always falls back to a folder of its own. Found on #671; no code yet.
