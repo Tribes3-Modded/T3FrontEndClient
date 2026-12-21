@@ -1677,6 +1677,35 @@
         "test_desktop_launcher.DesktopTest.test_restart_mid_match_still_asks_for_a_reason"
       ],
       "in_game": "pending: on GS01 after the next test release, Restart after a match ends starts the same map with no prompt."
+    },
+    {
+      "id": "objective-loop-rate",
+      "issues": [
+        641,
+        639
+      ],
+      "summary": "T3BackEndServer#877, Tribes3MapTool#455: the TA generator (and, once the client draws it, the sensor) loops its Active sequence on the checked pack model, its play rate eased as TA's Tick eases AnimScale: FClamp(FInterpTo(scale, target, dt, interp_speed), 0, 1), toward full while every full_when condition (alive, powered) holds and toward otherwise when not. Inactive is never played. A missing or failing objective_anim.lua, or a malformed loop row, leaves the model still and logs it; it never ends the match.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua",
+        "runtime-fixes/objective_anim.lua"
+      ],
+      "depends_on": [
+        "pack.json model.animation.rate as the backend validator checks it (T3BackEndServer asset-pack-power-rate-contract) and the Map Tool writes it (Tribes3MapTool asset-pack-power-rate).",
+        "The retail generator's IsOnline() reading false only while it is destroyed (TA's BlownUp state).",
+        "Team power as the emergency lighting reads it: any online generator on the team, or none on it.",
+        "tools/match_runtime_files.RELEASE_ONLY naming objective_anim.lua, so releases carry it and the update index does not."
+      ],
+      "guards": [
+        "test_objective_anim.LoopRowTest.test_the_generator_row_carries_its_loop",
+        "test_objective_anim.LoopRowTest.test_a_broken_loop_leaves_the_model_still_not_retail",
+        "test_objective_anim.LoopPlayerTest.test_ease_is_ue3_finterpto_clamped",
+        "test_objective_anim.LoopPlayerTest.test_the_rate_follows_every_condition",
+        "test_objective_anim.LoopWiringTest.test_client_binds_the_checked_model_and_ticks_it",
+        "test_objective_anim.LoopWiringTest.test_a_missing_file_leaves_the_model_still_and_logs_once",
+        "test_objective_anim.LoopWiringTest.test_the_release_carries_it_without_the_update_index"
+      ],
+      "in_game": "pending: needs the rebuilt TA-BASE (Map Tool #455) on the test store and pinned; then the generator loops in game and stops when destroyed."
     }
   ]
 }

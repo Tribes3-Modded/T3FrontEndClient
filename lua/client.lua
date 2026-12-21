@@ -97,10 +97,12 @@ local asset_pack_runtime=function(env)
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked
+ local objectives,objectiveClock,objectiveState
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
   if turrets then turrets.stop() end
+  if objectives then objectives.stop() end
  end
  local function directory()return assert(env.shapes_path:match('^(.*/)'),'vehicle_runtime_directory') end
  local function fail(reason)
@@ -147,6 +149,47 @@ local asset_pack_runtime=function(env)
    if not ok then report('ASSET_PACK_TURRET_FIRE_HOOK|ok=0|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)) end
   end
   return turrets
+ end
+ -- FIX(objective-loop-rate) #641: the generator's (and later the sensor's) TA loop, eased as TA's Tick eases it
+ -- (runtime-fixes/objective_anim.lua). A missing or failing file leaves the model still, logged once; never the
+ -- match. Depends on: model.loop from asset_packs._loop; the retail generator's IsOnline() reading false only while
+ -- it is destroyed (TA's BlownUp state); team power as the emergency lighting reads it (any online generator, or
+ -- none on that team).
+ local STILL_OBJECTIVES={bind=function()end,tick=function()end,stop=function()end}
+ local function objective_loop()
+  if not objectives then
+   local ok,start=pcall(function() return assert(loadfile(directory()..'objective_anim.lua'))() end)
+   if ok then ok,start=pcall(start,{valid=valid,report=report,load=env.load_asset}) end
+   if not ok then
+    report('ASSET_PACK_LOOP_ANIM|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
+    start=STILL_OBJECTIVES
+   end
+   objectives=start
+  end
+  return objectives
+ end
+ local function team_powered(team)
+  local gs=objectiveState
+  local generators=valid(gs) and gs.r_Generators
+  if not generators then return true end
+  local any,online=false,false
+  for i=1,math.min(generators:GetArrayNum(),64) do
+   local weak=generators[i]
+   local actor=weak and weak:Get()
+   if valid(actor) and actor.r_TeamId==team then
+    any=true
+    if actor:IsOnline()==true then online=true end
+   end
+  end
+  return online or not any
+ end
+ local function objective_holds(actor)
+  return function(name)
+   if not valid(actor) then return false end
+   if name=='alive' then return actor:IsOnline()~=false end
+   if name=='powered' then return team_powered(actor.r_TeamId) end
+   return false
+  end
  end
  -- Every pack placement of every map with packs must build before the game joins, as the host refuses to
  -- start a pack map whose placements can't (anchor_drift, a bad source_transform).
@@ -328,6 +371,9 @@ local asset_pack_runtime=function(env)
       turret_aim().bind(item.id,item.component,item.owner,item.model.aim)
      end
      if item.scenery then sceneryMeshes[item.id]=item.component end
+     if type(item.model.loop)=='table' then
+      objective_loop().bind(item.id,item.component,item.model.loop,objective_holds(item.owner))
+     end
      report('ASSET_PACK_MODEL_POSE|id='..tostring(item.id)..'|role='..item.role..'|ok=1'..detail)
     else
      if valid(item.component) then item.component:K2_DestroyComponent(item.owner) end
@@ -369,6 +415,12 @@ local asset_pack_runtime=function(env)
     local now=os.clock()
     turrets.tick(turretClock and math.min(now-turretClock,0.25) or 0)
     turretClock=now
+   end
+   if objectives then
+    local now=os.clock()
+    objectiveState=gs
+    objectives.tick(objectiveClock and math.min(now-objectiveClock,0.25) or 0)
+    objectiveClock=now
    end
    -- This client's own plain actors for the station and pad (never replicated), once per world.
    if not actorsPlaced and row.asset_pack_actors~=nil then

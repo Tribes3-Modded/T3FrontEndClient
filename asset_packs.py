@@ -492,7 +492,42 @@ def _model(document, role, asset_root):
     aim = model.get('aim')
     if role in apc.TURRET_ROLES and kind == 'skeletal' and isinstance(aim, dict):
         drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
+    loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
+    if loop is not None:
+        drawn['loop'] = loop
     return drawn
+
+
+# Conditions a looping objective's play rate waits on: alive (not destroyed) and powered (its team's power).
+LOOP_CONDITIONS = ('alive', 'powered')
+
+
+def _loop(animation, asset_root):
+    """{asset, rate, full_when, full, otherwise, interp_speed} for runtime-fixes/objective_anim.lua, else None.
+
+    The generator and sensor loop Active while TA's Tick eases its AnimScale play rate toward full or otherwise
+    (Tribes3MapTool#455). Animation is art: anything missing or malformed leaves the model still."""
+    # FIX(objective-loop-rate) #641
+    # Depends on: pack.json model.animation.rate as the backend validator checks it (T3BackEndServer
+    # asset-pack-power-rate-contract): a looping states row whose rest is the played sequence.
+    try:
+        rate, states = animation['rate'], animation['states']
+        if states.get('loop') is not True or rate['node'] != states['node']:
+            return None
+        row = next(item for item in animation['sequences'] if item['name'] == states['rest'])
+        asset = object_path(row['asset'])
+        full_when = rate['full_when']
+        numbers = [rate['full'], rate['otherwise'], rate['interp_speed'], row.get('rate', 1.0)]
+        if (asset is None or not isinstance(asset_root, str) or not asset.startswith(asset_root.rstrip('/') + '/')
+                or not isinstance(full_when, list) or not all(item in LOOP_CONDITIONS for item in full_when)
+                or not all(apc.finite(value, 100) for value in numbers)
+                or not 0 <= rate['full'] <= 1 or not 0 <= rate['otherwise'] <= 1 or rate['interp_speed'] <= 0):
+            return None
+        return {'asset': asset, 'rate': float(row.get('rate', 1.0)), 'full_when': list(full_when),
+                'full': float(rate['full']), 'otherwise': float(rate['otherwise']),
+                'interp_speed': float(rate['interp_speed'])}
+    except (TypeError, KeyError, AttributeError, StopIteration):
+        return None
 
 
 def match_rows(announcement, objectives_text, workspace, *, emit=print, staged=None):
