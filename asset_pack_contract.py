@@ -371,13 +371,14 @@ def role_gameplay(role, entry):
 # TA-VEH 2026.12.20.001 (Map Tool 234edfb, built by asset_pack_build.py): .001's skeletons and muzzles, TA's own
 # collision flags (gameplay.blocks) and GravCycle's normal map unpacked as UE3 did (Map Tool #449).
 TA_VEHICLE_PACK = ('2026.12.20.001', '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7')
-# TA-BASE 2026.12.20.002 (Map Tool 2efb56b, built by asset_pack_build.py): .001 plus the lit review level, the Blood
-# Eagle stand's alpha-masked glow (Map Tool #442, #446) and every material compiled. Its pack.json bytes hash to this
-# sha256.
-# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to .008.
+# TA-BASE 2026.12.21.001 (Map Tool b62b6d1, built by asset_pack_build.py): 2026.12.20.002 plus the radar sensor's
+# collision and loop (#877), the generator's lit, rate-driven loop (Map Tool #455) and stub parents (Map Tool #431).
+# The station and pad meshes are byte-identical. Its pack.json bytes hash to this sha256.
+# FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to
+# 2026.12.21.002.
 # Depends on: the client's vehicle_assets.STATION pinning the same pack.json; the store's index gates keeping
 # .007 hosts and Starters on TA-BASE 2026.12.19.002.
-TA_STATION_PACK = ('2026.12.20.002', '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc')
+TA_STATION_PACK = ('2026.12.21.001', '743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 

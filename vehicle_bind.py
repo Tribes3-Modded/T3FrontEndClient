@@ -1,6 +1,6 @@
-"""Render-only repairs for the pinned TA-VEH 2026.12.20.001 and TA-BASE 2026.12.20.002 cooks.
+"""Render-only repairs for the pinned TA-VEH 2026.12.20.001 and TA-BASE 2026.12.21.001 cooks.
 
-TA-BASE 2026.12.20.002 ships the same terminal and pad mesh bytes as 2026.12.19.002 and 2026.12.20.001
+TA-BASE 2026.12.21.001 ships the same terminal and pad mesh bytes as 2026.12.19.002 through 2026.12.20.002
 (same source_sha), so the same repair applies.
 
 An extra component transform displaced rigid parts of three meshes. Undo
@@ -50,9 +50,9 @@ class _Layout:
 # manifest or server can specify offsets, lengths or repair operations.
 # TA-VEH 2026.12.20.001 keeps 2026.12.19.001's SK_VEH_Beowulf bytes (55e606be), so TANK still applies.
 PACK_SHA = '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'
-# FIX(ta-base-station-repin) T3BackEndServer#872: TA-BASE 2026.12.20.002 keeps the earlier terminal and pad meshes.
+# FIX(ta-base-station-repin) T3BackEndServer#872: TA-BASE 2026.12.21.001 keeps the earlier terminal and pad meshes.
 # Depends on: vehicle_assets.STATION pinning the same pack.json sha256.
-BASE_SHA = '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc'
+BASE_SHA = '743e38ab5a57f54407a523af94cc40033fdc1c812e212e273253fddba9c07f07'
 TANK = _Layout(
     'Beowulf/SK_VEH_Beowulf.uexp',
     '55e606beb4a7754ce1914055473cac18cf48d49d5c999ebb95915d7ae72f7432',
