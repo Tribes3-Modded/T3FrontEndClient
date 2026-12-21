@@ -895,6 +895,8 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--spectate', action='store_true')
     parser.add_argument('--public-session', action='store_true')
     parser.add_argument('--show-flag-indicators', action='store_true')
+    # T3BackEndServer#937: 'state' keeps retail T3 flag colours, 'team' keeps each flag its team colour.
+    parser.add_argument('--flag-colours', choices=('state', 'team'), default='state')
     parser.add_argument('--flag-marker-percent', type=int, choices=range(25, 101), help=argparse.SUPPRESS)
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
@@ -1284,6 +1286,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             template = template.replace('@@LAUNCHERS@@', json.dumps(launcher_runtime.as_posix(), ensure_ascii=False)
                                         if launcher_runtime.is_file() and not args.spectate else 'nil')
         template = template.replace('@@SHOW_FLAG_INDICATORS@@', 'true' if args.show_flag_indicators else 'false')
+        template = template.replace('@@FLAG_TEAM_COLOURS@@', 'true' if args.flag_colours == 'team' else 'false')
         server_label = getattr(args, 'match_server_label', None)
         if (not args.headless and isinstance(server_label, str) and server_label.strip()
                 and len(server_label) <= 160 and server_label.isprintable()):

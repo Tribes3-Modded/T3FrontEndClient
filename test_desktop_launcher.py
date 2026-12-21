@@ -1609,6 +1609,21 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(app.bot_count.get(), '5')
             self.assertFalse(app.balance_row.winfo_manager())
             self.assertEqual(lobby_rule_snapshot(filled, app.caps)['rules']['botCount'], 5)
+            # Flag colours (T3BackEndServer#937): only on a host that offers it, TA/T3 style by default.
+            self.assertFalse(app.flag_colours_row.winfo_manager())
+            self.assertNotIn('flagColours', lobby_rule_snapshot(filled, app.caps)['rules'])
+            app.caps['flagColoursEnabled'] = True
+            app.render(filled)
+            self.assertTrue(app.flag_colours_row.winfo_manager())
+            self.assertEqual(app.flag_colours.get(), 'TA/T3 style')
+            self.assertEqual(str(app.flag_colours.cget('state')), 'readonly')
+            self.assertEqual(lobby_rule_snapshot(filled, app.caps)['rules']['flagColours'], 'state')
+            app.flag_colours.set('Team colours')
+            app.flag_colours.event_generate('<<ComboboxSelected>>')
+            wait_idle()
+            self.assertIn(('rules', {'flagColours': 'team'}), lobby.calls)
+            app.render(dict(filled, rules=dict(filled['rules'], flagColours='team')))
+            self.assertEqual(app.flag_colours.get(), 'Team colours')
             app.render(dict(filled, locked=True))
             self.assertTrue(app.balance_row.winfo_manager())
             for room in (dict(lobby.room, playerId='two'), dict(lobby.room, phase='starting')):

@@ -58,6 +58,10 @@ MODE_LIMITS = {
 # Local preferences only. Exported presets and the wire keep matchLimits.
 # Older untagged values have no mode information. Retain them for CTF.
 LIMIT_KEYS = {CAPTURE_THE_FLAG: 'matchLimits', TEAM_DEATHMATCH: 'tdmLimits', TA_ARENA: 'arenaLimits'}
+# Flag colours (T3BackEndServer#937), in community_transport.FLAG_COLOURS order.
+FLAG_COLOUR_LABELS = {'state': 'TA/T3 style', 'team': 'Team colours'}
+FLAG_COLOURS_HINT = ('TA/T3 style: colour follows the flag\'s state. Team colours: the red flag is always red '
+                     'and the blue flag always blue. Applies when players join the next match.')
 
 
 def read_lobby_preferences(path):
@@ -91,6 +95,8 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
         rules = {'botCount'}
         if not tdm:
             rules.add('flagIndicators')
+            if caps.get('flagColoursEnabled') is True:
+                rules.add('flagColours')
             definition = BY_ID.get(room.get('map'))
             if definition and definition.native:
                 rules.add('retailCapturePoint')
@@ -1624,6 +1630,18 @@ class Desktop:
                                       style='Mutators.TButton', width=5, state='disabled')
         self.speed_apply.grid(row=2, column=3)
 
+        # Flag colours (T3BackEndServer#937): TA/T3 style keeps retail T3, Team colours keeps each flag its
+        # own team colour for every viewer. The client reads it when it joins, so the hint says when it applies.
+        self.flag_colours_row = tk.Frame(gameplay, bg=PANEL)
+        self.flag_colours_row.grid(row=6, column=0, sticky='ew', pady=(8, 0))
+        self.label(self.flag_colours_row, 'Flag colours', 9, bg=PANEL).pack(anchor='w', pady=(0, 3))
+        self.flag_colours = ttk.Combobox(self.flag_colours_row, width=19, state='disabled',
+                                         values=tuple(FLAG_COLOUR_LABELS.values()), style='Mutators.TCombobox')
+        self.flag_colours.pack(fill='x')
+        self.flag_colours.bind('<<ComboboxSelected>>', self.change_flag_colours)
+        tk.Label(self.flag_colours_row, text=FLAG_COLOURS_HINT, bg=PANEL, fg=MUTED, justify='left', anchor='w',
+                 wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
+
         environment = section('Map and environment', 1, 1)
         self.weather_row = tk.Frame(environment, bg=PANEL)
         self.weather_row.grid(row=1, column=0, sticky='ew')
@@ -1650,7 +1668,8 @@ class Desktop:
         self.mutator_sections = (
             (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
-            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row)),
+            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row,
+                        self.flag_colours_row)),
             (environment, (self.weather_row, self.stations.widget, self.boundary_row)),
         )
         footer = tk.Frame(window, bg=BG)
@@ -3714,6 +3733,7 @@ class Desktop:
         elif not supports_presets:
             self.rule_presets.pack_forget()
         self.render_match_limits(room, editable)
+        self.render_flag_colours(room, editable, match_rules)
         if not match_rules:
             self.flag_toggle.grid_remove()
             self.fall_toggle.grid_remove()
@@ -3745,6 +3765,22 @@ class Desktop:
             control.configure(state='normal' if editable else 'disabled')
         self.bot_spinner.configure(state='readonly' if editable and count else 'disabled')
         self.capture_toggle.configure(state='normal' if editable and definition and definition.native else 'disabled')
+
+    def render_flag_colours(self, room, editable, match_rules):
+        rules = room.get('rules', {}) if room else {}
+        if (not match_rules or self.caps.get('flagColoursEnabled') is not True
+                or room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG):
+            self.flag_colours_row.grid_remove()
+            return
+        if not self.flag_colours_row.winfo_manager():
+            self.flag_colours_row.grid()
+        self.flag_colours.set(FLAG_COLOUR_LABELS[rules.get('flagColours', DEFAULT_LOBBY_RULES['flagColours'])])
+        self.flag_colours.configure(state='readonly' if editable else 'disabled')
+
+    def change_flag_colours(self, _event=None):
+        chosen = {label: value for value, label in FLAG_COLOUR_LABELS.items()}.get(self.flag_colours.get())
+        if chosen is not None:
+            self.call_action('rules', flagColours=chosen)
 
     def render_match_limits(self, room, editable):
         if room is None or self.caps.get('matchLimitsEnabled') is not True:

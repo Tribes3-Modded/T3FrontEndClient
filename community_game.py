@@ -406,6 +406,8 @@ class CommunityGame:
                 argv.append('--show-flag-indicators')
                 if self.flag_marker_percent is not None:
                     argv += ['--flag-marker-percent', str(self.flag_marker_percent)]
+            if target.get('flagColours') == 'team':
+                argv += ['--flag-colours', 'team']  # T3BackEndServer#937, for players and spectators
             if weather_off:
                 argv.append('--no-weather')
             if target.get('minimapVisibility'):

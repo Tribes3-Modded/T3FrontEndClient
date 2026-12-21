@@ -51,7 +51,17 @@ WEATHER_HEADER = 'X-T3-Match-Weather'
 # asset pack's minClientVersion on maps that use packs (docs/ASSET_PACKS.md, #857); older Starters send none.
 STARTER_RELEASE_HEADER = 'X-T3-Starter-Release'
 
-DEFAULT_LOBBY_RULES = {'flagIndicators': True, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False}
+DEFAULT_LOBBY_RULES = {'flagIndicators': True, 'botCount': 0, 'retailCapturePoint': True, 'fallDamage': False,
+                       'flagColours': 'state'}
+# FIX(flag-colours-lobby-rule) #937
+# Depends on: lobby_controller passing room.rules['flagColours'] to the match and watch targets, and the
+# Starter (T3FrontEndClient) turning 'team' into --flag-colours team for the client.
+# Flag colours (#937): 'state' keeps retail T3, where each flag's colour follows the viewer's team and the
+# flag's state; 'team' shows team 1's flag red and team 2's flag blue in every state for every viewer.
+# From source: TA (TrFlagCTF_BloodEagle / _DiamondSword models) and T2 (CTFGame.cs getTeamSkin) use team colours.
+FLAG_COLOURS = ('state', 'team')
+# Rules a Starter older than the rule may leave out of a full rule set.
+OPTIONAL_LOBBY_RULES = {'fallDamage', 'flagColours'}
 MAX_SCORE_LIMIT = 50
 MAX_MATCH_MINUTES = 60
 DEFAULT_MATCH_LIMITS = {'scoreLimit': None, 'matchMinutes': None}
@@ -113,12 +123,15 @@ def validated_match_result(result):
 def validated_lobby_rules(value, *, partial=False):
     keys = DEFAULT_LOBBY_RULES.keys()
     if (not isinstance(value, dict) or not value or not value.keys() <= keys
-            or not partial and not keys - {'fallDamage'} <= value.keys()):
+            or not partial and not keys - OPTIONAL_LOBBY_RULES <= value.keys()):
         raise ValueError('Invalid match rules.')
     for name, selected in value.items():
         if name == 'botCount':
             if type(selected) is not int or not 0 <= selected <= MAX_LOBBY_BOTS:
                 raise ValueError(f'Choose zero to {MAX_LOBBY_BOTS} bots.')
+        elif name == 'flagColours':
+            if selected not in FLAG_COLOURS:
+                raise ValueError('Choose TA/T3 style or Team colours for the flag colours.')
         elif type(selected) is not bool:
             raise ValueError('Use a checkbox to change this match rule.')
     return dict(value)
@@ -654,6 +667,10 @@ class CommunityClient:
             if type(match['flagIndicators']) is not bool:
                 raise CommunityError('Invalid flag indicator policy.')
             target['flagIndicators'] = match['flagIndicators']
+        if 'flagColours' in match:
+            if match['flagColours'] not in FLAG_COLOURS:
+                raise CommunityError('Invalid flag colour policy.')
+            target['flagColours'] = match['flagColours']
         if not spectator and 'speedCaps' in match:
             try:
                 target['speedCaps'] = validated_speed_caps(match['speedCaps'])
