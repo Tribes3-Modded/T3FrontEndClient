@@ -5,6 +5,7 @@ from pathlib import Path
 from queue import SimpleQueue
 from tempfile import TemporaryDirectory
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -597,7 +598,7 @@ class UnrealStarter(unittest.TestCase):
         from phoenix_menu_panels import MA_NOACTIVATE, WM_ACTIVATE, WM_MOUSEACTIVATE
 
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         root.update_idletasks()
         panels = PanelWindow(self.root / 'panel-page.txt', Mock(), set())
@@ -640,7 +641,7 @@ class UnrealStarter(unittest.TestCase):
         for linux in (True, False):
             with self.subTest(linux=linux):
                 game = tk.Tk()  # stands in for the game's window
-                self.addCleanup(game.destroy)
+                cleanup_tk_root(self, game)
                 game.geometry('960x620')
                 game.update()
                 root = tk.Toplevel(game)

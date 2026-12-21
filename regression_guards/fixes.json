@@ -1867,6 +1867,17 @@
         "test_vehicle_client.VehicleClientTests.test_shrike_mouse_turn_dive_and_pullout"
       ],
       "in_game": "pending: fly close to a building, bank and pull away on Blueshift and a second vehicle map."
+    },
+    {
+      "id": "tk-test-root-cleanup",
+      "issues": [624],
+      "summary": "Release cycles holding destroyed Tk test roots before another worker can collect the Tcl interpreter.",
+      "code": ["test_tk_cleanup.py"],
+      "depends_on": ["unittest runs registered cleanups in reverse order on the test thread after tearDown."],
+      "guards": [
+        "test_tk_cleanup.TkCleanupTests.test_cyclic_callbacks_are_reclaimed_after_destroy_on_owner_thread"
+      ],
+      "in_game": "not applicable: test fixtures only."
     }
   ]
 }
