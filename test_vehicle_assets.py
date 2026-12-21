@@ -89,9 +89,9 @@ class VehicleVersionTests(unittest.TestCase):
         self.assertEqual(vehicles._layouts(vehicles.VEHICLE), (bind.TANK,))
 
     def test_the_published_ta_base_manifest_is_the_pinned_station_cook(self):
-        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.20.001 (T3BackEndServer#872)
+        # Guard for ta-base-station-repin: the exact store manifest of TA-BASE 2026.12.20.002 (T3BackEndServer#872)
         # passes the station inventory, and its terminal and pad meshes are the bytes the render repair expects.
-        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.20.001-manifest.json').read_bytes()
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-base-2026.12.20.002-manifest.json').read_bytes()
         self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
                          (vehicles.STATION.manifest['bytes'], vehicles.STATION.manifest['sha256']))
         rows = vehicles._inventory(raw, vehicles.STATION)
@@ -101,6 +101,18 @@ class VehicleVersionTests(unittest.TestCase):
         self.assertEqual(layouts, (bind.TERMINAL, bind.PAD))
         for layout in layouts:
             self.assertEqual(rows[layout.mesh]['sha256'], layout.source_sha)
+
+    def test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook(self):
+        # Guard for ta-base-station-repin: the exact store manifest of TA-VEH 2026.12.20.001 passes the vehicle
+        # inventory, and its Beowulf mesh is the bytes the tank render repair expects.
+        raw = (Path(__file__).parent / 'testdata/asset_packs/ta-veh-2026.12.20.001-manifest.json').read_bytes()
+        self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()),
+                         (vehicles.VEHICLE.manifest['bytes'], vehicles.VEHICLE.manifest['sha256']))
+        rows = vehicles._inventory(raw, vehicles.VEHICLE)
+        self.assertEqual(len(rows), 64)
+        bind = vehicles.vehicle_bind
+        self.assertEqual(vehicles._layouts(vehicles.VEHICLE), (bind.TANK,))
+        self.assertEqual(rows[bind.TANK.mesh]['sha256'], bind.TANK.source_sha)
 
     def test_ta_base_role_folders_outside_the_station_are_skipped_by_name(self):
         # Guard for ta-base-station-repin: only the named other roles are skipped; an unknown folder still refuses.

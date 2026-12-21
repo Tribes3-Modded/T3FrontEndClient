@@ -27,7 +27,7 @@
     "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
     "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746",
     "skin_contract.py": "eb8eb709352c3cedf8bcc414c446a2da12b5a90c5de6ee0f4c7b72af0d142514",
-    "asset_pack_contract.py": "eafef1960485a6bd9e22ab4331711df9f2a56e310df7569d8cd668148bb5de3d",
+    "asset_pack_contract.py": "21586b683961c964d6886177435782d9de4ef6023076ca4a5d89d935d02d15f9",
     "runtime-fixes/asset_pack_shapes.lua": "fe416d37ef090d3c9d595a777af42db8da77011be2582868d42dddb8923371ef",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
     "runtime-fixes/vehicle_fleet.lua": "444024e730dd0f0942bb0f006b3d15189c9e9f203e0c2a64b2b62f28c2227ba0",
@@ -37,7 +37,7 @@
     "runtime-fixes/vehicle_runtime.lua": "d1517144c620d5bcccf6cd58e721eb2aa2ad45d3807df0a8e71554f177ba8ce2",
     "runtime-fixes/vehicle_spawn.lua": "fc19b7c8a0adc5c3978571b5543e02b1900e794a9ef44e4edbe7cc5307e0eb57",
     "runtime-fixes/vehicle_station.lua": "3225c43f6c3da3799f27296b4ea499abeed05111dc1a21baf5854a63ed534934",
-    "runtime-fixes/vehicle_mounts.lua": "909552806f7e96e048c5289ee5371b886f3ea1a1b97bb384f2b0a9b65db6635f"
+    "runtime-fixes/vehicle_mounts.lua": "069b9863e32e162ca08c82dbf1366b414fa8c4f4ec822c00bd74ca460405cb63"
   },
   "map_runtime": {
     "lua/community_maps.lua": "55d953edf12b169aa54350dd88bc383abd73339b7803390e0ae863a40837825b",

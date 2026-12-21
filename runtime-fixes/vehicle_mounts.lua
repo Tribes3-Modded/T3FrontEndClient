@@ -2,7 +2,7 @@
 -- TA-VEH 2026.12.19.001 only. These six model-space points fold the reviewed
 -- muzzle rows through gameplay.skeleton, excluding the live body transform.
 -- No runtime dependency on cosmetic model sockets, map names or pad scale.
-local digest='046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f'
+local digest='0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'
 local mounts={
  -- Root / PilotGun01, PilotGun02. Alternate once per accepted shot.
  grav_cycle={{-14.6235,78.9666,56.4219},{13.3765,78.9666,56.4219}},

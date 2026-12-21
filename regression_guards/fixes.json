@@ -1369,22 +1369,23 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.20.001 exactly as published (pack.json ffe096f4, store manifest 1a0cf192, 72 station files): the vehicle inventory skips the pack's other role folders by name, the terminal and pad render repair still applies to the same mesh bytes, and the terminal's bounds fix follows the new version.",
+      "summary": "The client's station cook is TA-BASE 2026.12.20.002 exactly as published (pack.json 8c2968a0, store manifest 54666288, 72 station files), paired with TA-VEH 2026.12.20.001 (pack.json 0cf01890, store manifest 431b9292, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, the terminal and pad render repair still applies to the same mesh bytes, and the terminal's bounds fix follows the new version.",
       "code": [
         "vehicle_assets.py",
         "vehicle_bind.py",
         "lua/client.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK naming TA-BASE 2026.12.20.001 with the same pack.json sha256."
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK naming TA-BASE 2026.12.20.002 with the same pack.json sha256."
       ],
       "guards": [
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook",
+        "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook",
         "test_vehicle_assets.VehicleVersionTests.test_ta_base_role_folders_outside_the_station_are_skipped_by_name",
         "test_vehicle_assets.VehicleVersionTests.test_published_cook_and_gameplay_descriptors_use_the_same_release",
         "test_asset_packs.PlainActorClientTest.test_corrected_terminal_stays_inside_its_render_bounds"
       ],
-      "in_game": "pending: TA-BASE 2026.12.20.001 is on the test store gated to 2026.12.20.008; first check on a .008 Starter with Blueshift."
+      "in_game": "pending: TA-BASE 2026.12.20.002 is on the test store gated to 2026.12.20.012; first check on a .012 Starter with Blueshift."
     },
     {
       "id": "asset-pack-turret-receiver",

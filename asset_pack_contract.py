@@ -355,13 +355,16 @@ def role_gameplay(role, entry):
 
 # Only this verified pair defines a playable fleet. An unrelated vehicle pack
 # cannot acquire another game's hull, input mapping or socket semantics.
-TA_VEHICLE_PACK = ('2026.12.19.001', '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f')
-# TA-BASE 2026.12.20.001 (Map Tool 2e4b07a, #872): station and pad animation, turret aim, the base turret, TA's own
-# collision flags (gameplay.blocks; the flag stand drawn only). Its pack.json bytes hash to this sha256.
+# TA-VEH 2026.12.20.001 (Map Tool 234edfb, built by asset_pack_build.py): .001's skeletons and muzzles, TA's own
+# collision flags (gameplay.blocks) and GravCycle's normal map unpacked as UE3 did (Map Tool #449).
+TA_VEHICLE_PACK = ('2026.12.20.001', '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7')
+# TA-BASE 2026.12.20.002 (Map Tool 2efb56b, built by asset_pack_build.py): .001 plus the lit review level, the Blood
+# Eagle stand's alpha-masked glow (Map Tool #442, #446) and every material compiled. Its pack.json bytes hash to this
+# sha256.
 # FIX(ta-base-station-repin) #872: vehicles accept only this TA-BASE, published to the test store gated to .008.
 # Depends on: the client's vehicle_assets.STATION pinning the same pack.json; the store's index gates keeping
 # .007 hosts and Starters on TA-BASE 2026.12.19.002.
-TA_STATION_PACK = ('2026.12.20.001', 'ffe096f4fe1c98db4535926d9960b595c69daddaf97df7ece7b19a6a3b543f40')
+TA_STATION_PACK = ('2026.12.20.002', '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc')
 VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 

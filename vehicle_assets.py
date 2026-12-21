@@ -22,16 +22,16 @@ from asset_packs import AssetPackRefused
 
 
 PACK_ID = 'TA-VEH'
-VERSION = '2026.12.19.001'
-PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 90275,
-        'sha256': '046ff92456d9dacc1a74edec40cdc01b6c93c5ef592a61180d5b22e4dd62368f'}
-MANIFEST = {'bytes': 17005, 'sha256': '8b8101c7f1295379f70e7913d210b1925e3b08922af408136b8e36e9203331c4'}
+VERSION = '2026.12.20.001'
+PACK = {'id': PACK_ID, 'version': VERSION, 'bytes': 91439,
+        'sha256': '0cf018905ae2a83462cfe4a9acf3467f98fe88b39724b7e04056fed1d648e0e7'}
+MANIFEST = {'bytes': 17129, 'sha256': '431b929254d1316cab50903344d26cac13877081ac5aa069a8c4274d981fb01e'}
 NAMESPACE = 'Community/AssetPacks/TA/VEH'
-# TA-BASE 2026.12.20.001 (T3BackEndServer#872): its store manifest as published, gated to .008.
-BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.20.001', 'bytes': 350825,
-             'sha256': 'ffe096f4fe1c98db4535926d9960b595c69daddaf97df7ece7b19a6a3b543f40'}
-BASE_MANIFEST = {'bytes': 58781, 'sha256': '1a0cf19233f35d282ac4a99dc6e2636be3d4a9f6c69ad0b8cbd88840151a688f'}
-# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.20.001 as published; its other
+# TA-BASE 2026.12.20.002: its store manifest as published, gated to 2026.12.20.012.
+BASE_PACK = {'id': 'TA-BASE', 'version': '2026.12.20.002', 'bytes': 349902,
+             'sha256': '8c2968a08fee92e54e87ef717ce33558d80d6131dd0c2f4ea766a2d3cda9a2dc'}
+BASE_MANIFEST = {'bytes': 58768, 'sha256': '546662881786a179681fc2990125c1375bf01e737f4a53789a7944005f46ca48'}
+# FIX(ta-base-station-repin) T3BackEndServer#872: the station cook is TA-BASE 2026.12.20.002 as published; its other
 # role folders are skipped by name, and an unknown folder still refuses the cook.
 # Depends on: the backend's TA_STATION_PACK naming the same version and pack.json sha256.
 BASE_OTHER_ROLES = ('Generator/', 'Sensor/', 'BaseTurret/', 'FlagStand/', 'SentryTurret/')
@@ -56,9 +56,9 @@ class _Cook:
         return self.manifest['sha256'] + '.json'
 
 
-VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike'), 64, 52209291)
+VEHICLE = _Cook(PACK, MANIFEST, NAMESPACE, ('Beowulf', 'GravCycle', 'Shrike'), 64, 49419983)
 STATION = _Cook(BASE_PACK, BASE_MANIFEST, 'Community/AssetPacks/TA/BASE',
-                ('VehiclePad', 'VehicleStation'), 72, 29620209)
+                ('VehiclePad', 'VehicleStation'), 72, 29597625)
 
 
 def _required(announcement, workspace):
@@ -82,9 +82,9 @@ def _required(announcement, workspace):
 
 
 def _layouts(cook):
-    if cook is VEHICLE and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.19.001', vehicle_bind.PACK_SHA):
+    if cook is VEHICLE and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.001', vehicle_bind.PACK_SHA):
         return (vehicle_bind.TANK,)
-    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.001', vehicle_bind.BASE_SHA):
+    if cook is STATION and (cook.pack['version'], cook.pack['sha256']) == ('2026.12.20.002', vehicle_bind.BASE_SHA):
         return vehicle_bind.TERMINAL, vehicle_bind.PAD
     return ()
 
