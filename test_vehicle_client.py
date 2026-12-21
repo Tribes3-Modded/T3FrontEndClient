@@ -425,6 +425,26 @@ class VehicleClientTests(unittest.TestCase):
                     assert(changes==(mode=='normal' and 2 or 0) and third==(mode=='third'))
                 """)
 
+    def test_mounted_fire_explains_missing_hull_and_input_without_authorizing_shots(self):
+        run = self.start(WEAPON_FIXTURE)
+        run("""
+            possess(vehicle(27,'grav_cycle'));tick();tick(held);tick(held)
+            assert(label.text:find('Waiting for hull confirmation') and #actions==0)
+            service.health(pc,'27|0|900|900');tick(held)
+            assert(label.text:find('Release') and #actions==0)
+            tick();tick(held)
+            assert(not label.text:find('Waiting for hull') and #actions==1)
+            local check=clock.IsGamePaused
+            function clock:IsGamePaused() error('private input error') end
+            tick(held,2);assert(label.text:find('Weapon input unavailable') and #actions==1)
+            clock.IsGamePaused=check
+            tick(held);assert(#actions==1)
+            tick();tick(held);assert(#actions==2)
+        """)
+        states = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_FIRE_STATE|')]
+        self.assertEqual(states, ['VEHICLE_FIRE_STATE|' + code for code in
+                                  ('no_hull', 'release', 'armed', 'sent', 'input_error')])
+
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
         for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
             with self.subTest(role=role):

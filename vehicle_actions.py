@@ -10,6 +10,10 @@ import time
 
 _EVENT = re.compile(rb'VEHICLE_ACTION\|(grav_cycle|assault_tank|scout_flier|board|exit|fire)\|(0|[1-9][0-9]{0,7})\r?')
 _BOUND = re.compile(rb'VEHICLE_BOUND\|([1-9][0-9]{0,7})\r?')
+# FIX(vehicle-fire-state) backend #926
+# Depends on: vehicle_client.lua reporting local state separately from actual fire commands.
+_FIRE_STATE = re.compile(rb'VEHICLE_FIRE_STATE\|(controls|leaving|no_weapon|no_mounts|no_hull|destroyed|'
+                         rb'paused|camera|input_error|release|armed|sent)\r?')
 _LIMIT = 1048576  # same bound as CommunityGame and the game adapter
 
 
@@ -133,14 +137,18 @@ class VehicleActions:
 
     def _fire(self, active, instance, deadline):
         try:
-            if self.bound != instance or not active():
-                return
+            if self.bound != instance:
+                return self._outcome('unbound')
+            if not active():
+                return self._outcome('inactive')
             if time.monotonic() > deadline:
                 return self._outcome('expired')
             if not _fire_focused(self.run, retail_session=self.retail_session):
                 return self._outcome('unfocused')
-            if not active() or self.bound != instance:
-                return
+            if not active():
+                return self._outcome('inactive')
+            if self.bound != instance:
+                return self._outcome('unbound')
             if time.monotonic() > deadline:
                 return self._outcome('expired')
             accepted = self.send('fire', instance)
@@ -179,13 +187,22 @@ class VehicleActions:
             elif self.ready and (bound := _BOUND.fullmatch(line)):
                 self.bound = int(bound[1])
                 pending.append(('bound', self.bound))
-            elif self.ready and (event := _EVENT.fullmatch(line)):
+            elif self.ready and (state := _FIRE_STATE.fullmatch(line)):
+                # Only retain the allowlisted state. It never binds a seat or sends input.
+                self._outcome('local_' + state[1].decode('ascii'))
+            elif event := _EVENT.fullmatch(line):
                 action, instance = event[1].decode('ascii'), int(event[2])
                 if valid_action(action, instance):
+                    if not self.ready:
+                        if action == 'fire':
+                            self._outcome('not_ready')
+                        continue
                     if action == 'fire':
                         if instance == self.bound:
                             shot = instance
                             expires = deadline if index else first_deadline
+                        else:
+                            self._outcome('unbound')
                     else:
                         shot, self.bound = None, 0
                         pending.append((action, instance))
@@ -211,15 +228,18 @@ class VehicleActions:
 
     def _dispatch(self, active, shot, expires):
         # One in-flight shot, no queue or retry. Never delay an exit.
-        if shot == self.bound and not (self.shot and self.shot.is_alive()):
-            self.shot = threading.Thread(target=self._fire, args=(active, shot, expires),
-                                         name='match-vehicle-fire', daemon=True)
-            try:
-                self.shot.start()
-            except (OSError, RuntimeError):
-                # Keep handling seat actions if the OS cannot start a fire worker.
-                self.shot = None
-                self._outcome('worker_unavailable')
+        if shot != self.bound:
+            return self._outcome('unbound')
+        if self.shot and self.shot.is_alive():
+            return self._outcome('busy')
+        self.shot = threading.Thread(target=self._fire, args=(active, shot, expires),
+                                     name='match-vehicle-fire', daemon=True)
+        try:
+            self.shot.start()
+        except (OSError, RuntimeError):
+            # Keep handling seat actions if the OS cannot start a fire worker.
+            self.shot = None
+            self._outcome('worker_unavailable')
 
     def watch(self, stop, active):
         while not stop.wait(.1):
@@ -228,4 +248,5 @@ class VehicleActions:
                     return
             except (OSError, ValueError, RuntimeError):
                 # Never follow another run or print the event contents or admission.
+                self._outcome('relay_stopped')
                 return

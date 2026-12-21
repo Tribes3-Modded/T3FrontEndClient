@@ -52,6 +52,39 @@ class VehicleEventsTest(unittest.TestCase):
         reader.poll(lambda: True)
         self.assertEqual(self.send.call_args_list, [call('bound', 42), call('exit', 42)])
 
+    def test_fire_reports_only_closed_local_codes_once_and_never_forwards_them(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(b'VEHICLE_ACTION|fire|7\n' + READY +
+                    b'VEHICLE_FIRE_STATE|no_hull\r\nVEHICLE_FIRE_STATE|no_hull\n'
+                    b'VEHICLE_FIRE_STATE|sent|private\nVEHICLE_FIRE_STATE|accepted\n'
+                    b'VEHICLE_FIRE_STATE|private\nVEHICLE_ACTION|fire|8\n')
+        with self.assertLogs('vehicle_actions', level='WARNING') as logged:
+            relay.poll(lambda: True)
+            relay._fire(lambda: True, 7, 0)
+            relay.bound = 7
+            relay._fire(lambda: False, 7, 0)
+            self.append(b'VEHICLE_FIRE_STATE|no_hull\nVEHICLE_FIRE_STATE|armed\n')
+            relay.poll(lambda: True)
+        self.assertEqual([r.getMessage() for r in logged.records],
+                         ['VEHICLE_FIRE|' + code for code in
+                          ('not_ready', 'local_no_hull', 'unbound', 'inactive', 'local_armed')])
+        self.send.assert_not_called()
+
+    def test_fire_stops_safely_during_focus_check_busy_worker_or_read_error(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        relay.bound = 7
+        relay.shot = Mock()
+        relay.shot.is_alive.return_value = True
+        with self.assertLogs('vehicle_actions', level='WARNING') as logged:
+            relay._dispatch(lambda: True, 7, float('inf'))
+            with patch('vehicle_actions._fire_focused', return_value=True):
+                relay._fire(Mock(side_effect=[True, False]), 7, float('inf'))
+            with patch.object(relay, '_read', side_effect=OSError('private path')):
+                relay.watch(Mock(wait=Mock(side_effect=[False, True])), lambda: True)
+        self.assertEqual([r.getMessage() for r in logged.records],
+                         ['VEHICLE_FIRE|' + code for code in ('busy', 'inactive', 'relay_stopped')])
+        self.send.assert_not_called()
+
     def test_fire_requires_exact_current_binding_and_ignores_stale_or_malformed_lines(self):
         focus = self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
         relay = VehicleActions(self.run_dir, self.send)
