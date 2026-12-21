@@ -94,3 +94,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-21: Refs T3BackEndServer#945. Re-copied asset_pack_shapes.lua: a pack actor's retail root (radar ActorMesh, generator BoxCollision) is its explosion receiver (asset-pack-retail-root-receiver).
 - 2026-12-21: Refs T3BackEndServer#937. Repair late carried or home state on loose flag markers and repeated reversed taken labels on local stands. Both team views covered offline. Live colour behaviour and the lobby mutator remain open.
 - 2026-12-21: Refs T3BackEndServer#937. Refresh stale carrier names on dropped score icons using native localized text. Covered both teams and a simultaneous second carry offline. Match verification pending.
+- 2026-12-21: Refs T3BackEndServer#945. Client copy of asset_pack_shapes.lua: a WorldStatic part is never the explosion receiver; TA-BASE sensors answer splash on their WorldDynamic retail sphere

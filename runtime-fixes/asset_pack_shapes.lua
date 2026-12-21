@@ -187,6 +187,11 @@ local ECC_PAWN=2
 local ECC_EXPLOSION=15
 local RESPONSE_IGNORE,RESPONSE_OVERLAP,RESPONSE_BLOCK=0,1,2
 local QUERY_ONLY,QUERY_AND_PHYSICS,QUERY_AND_PROBE=1,3,5
+-- ECollisionChannel object types: a part of type WorldStatic is never found by the blast (asset-pack-findable-receiver).
+local ECC_WORLD_STATIC,ECC_WORLD_DYNAMIC=0,1
+-- A retail part that takes splash in place of the root is a primitive shape (sphere, box or capsule), as every
+-- measured receiver was; never a part with no shape, such as the turret's OutlineComponent.
+local SHAPE_CLASS='/Script/Engine.ShapeComponent'
 
 -- FIX(asset-pack-generator-collision) #857: native arrays are read through their remote params.
 -- Depends on: UE4SS returning a UFunction's array (K2_GetComponentsByClass) as a 1-based Lua table of remote
@@ -264,8 +269,9 @@ end
 -- whose 8 overlapping copies all Block ECC_EXPLOSION, took none (test .003 and .004). Why the copies do not count is
 -- not settled (#945), so the receiver is exactly the part the probe measured. asset-pack-root-explosion: a kept root
 -- capsule that Blocks ECC_EXPLOSION is the receiver instead (the turret); asset-pack-retail-root-receiver: so is the
--- actor's own retail root part (the radar's ActorMesh), and the box is only for an actor without one. Plain actors
--- take no damage yet (#947).
+-- actor's own retail root part when the blast can find it, then a findable retail part that Blocks ECC_EXPLOSION (the
+-- radar's SphereCollision), and the box is only for an actor without one (asset-pack-findable-receiver). Plain
+-- actors take no damage yet (#947).
 -- One QueryOnly box around every shape (an axis-aligned box over each shape's bounding sphere) that Blocks only the
 -- explosion channel, or nil and the reason.
 local function explosion_box(ue,actor,shapes)
@@ -289,7 +295,8 @@ local function explosion_box(ue,actor,shapes)
  box:K2_SetWorldTransform({Rotation={X=0,Y=0,Z=0,W=1},Translation={X=(low.X+high.X)/2,Y=(low.Y+high.Y)/2,
                            Z=(low.Z+high.Z)/2},Scale3D={X=1,Y=1,Z=1}},false,{},true)
  box:SetBoxExtent({X=(high.X-low.X)/2,Y=(high.Y-low.Y)/2,Z=(high.Z-low.Z)/2},true)
- box:SetCollisionObjectType(0)
+ -- asset-pack-findable-receiver: WorldDynamic, so the blast finds it.
+ box:SetCollisionObjectType(ECC_WORLD_DYNAMIC)
  for channel=0,CHANNELS-1 do
   box:SetCollisionResponseToChannel(channel,channel==ECC_EXPLOSION and RESPONSE_BLOCK or RESPONSE_IGNORE)
  end
@@ -399,15 +406,45 @@ local function apply(ue,actor,shapes)
  -- with every retail part off took none, whether its 8 copies (.003, .004) or one added box (.005) Blocked
  -- ECC_EXPLOSION (DeadManWalking, .005: "sensor and vehicle station do not"). The root stays QueryOnly and Blocks
  -- only ECC_EXPLOSION, so no player, shot or trace meets it: only the TA shapes block.
- local rootExplosion,rootPart=false,nil
+ -- FIX(asset-pack-findable-receiver) #945: the receiver is a part the blast can find: never one of type WorldStatic.
+ -- Depends on: asset-pack-retail-root-receiver; and every splash result so far (#945): an actor took splash only
+ -- while one of its enabled parts had an object type other than WorldStatic and some part Blocked ECC_EXPLOSION. The
+ -- retail radar (probe V0, V1, V4: its WorldDynamic SphereCollision on), the generator (root BoxCollision, object 16,
+ -- QueryOnly, ECC_EXPLOSION only: test .006) and the turret (root capsule, Pawn) did; V3 (nothing Blocked) did not;
+ -- and the TA-BASE radar did not whenever its only colliding parts were WorldStatic: 8 copies (.003, .004), one box
+ -- (.005) and its root ActorMesh (.006, DeadManWalking: "still can not damage it"). The blast query
+ -- (ValAbilityFunctionLibrary:FindActorsInExplosion) takes UE's radial-damage parameters, whose stock search finds
+ -- only non-WorldStatic objects. So the radar answers with its SphereCollision (WorldDynamic, radius 192), which
+ -- took splash alone in probe V1 (9 of 9 discs): the retail size, not the TA sensor's.
+ local function findable(component)
+  return component:GetCollisionObjectType()~=ECC_WORLD_STATIC
+ end
+ local shapeClass=ue.load_class(SHAPE_CLASS)
+ local function shape_part(component)
+  local found=false
+  if ue.valid(shapeClass) then pcall(function() found=component:IsA(shapeClass) end) end
+  return found
+ end
+ local rootExplosion,rootPart,retailPart=false,nil,nil
  for _,component in ipairs(retail) do
   if movement_root(component) then
    if component:GetCollisionResponseToChannel(ECC_EXPLOSION)==RESPONSE_BLOCK then rootExplosion=true end
-  elseif rootPart==nil and root~=nil and same_object(component,root) then
+  elseif rootPart==nil and root~=nil and same_object(component,root) and findable(component) then
    rootPart=component
   end
  end
- local explosionReceiver=rootExplosion and 'root' or (rootPart~=nil and 'retail_root' or 'box')
+ if not rootExplosion and rootPart==nil then
+  for _,component in ipairs(retail) do
+   -- Neither the movement template nor the weapon hit box: those always stop colliding as before.
+   if not movement_root(component) and component~=template and component~=receiver and findable(component)
+      and shape_part(component) and component:GetCollisionEnabled()~=0 and component:GetCollisionResponseToChannel(ECC_EXPLOSION)==RESPONSE_BLOCK then
+    retailPart=component;break
+   end
+  end
+ end
+ local explosionReceiver=rootExplosion and 'root' or (rootPart~=nil and 'retail_root')
+                         or (retailPart~=nil and 'retail_part' or 'box')
+ local receiverPart=rootPart or retailPart
  local made,failure=add_copies(ue,actor,shapes,profiles)
  if not made then return nil,failure end
  -- asset-pack-explosion-receiver: no copy answers explosions; the root capsule, the retail root or one box does.
@@ -444,8 +481,8 @@ local function apply(ue,actor,shapes)
     end
    end
    floor=floor+1
-  elseif component==rootPart then
-   -- asset-pack-retail-root-receiver: collision stays on, for the explosion channel alone.
+  elseif component==receiverPart then
+   -- asset-pack-retail-root-receiver, asset-pack-findable-receiver: collision stays on, for the explosion channel alone.
    for channel=0,CHANNELS-1 do
     component:SetCollisionResponseToChannel(channel,channel==ECC_EXPLOSION and RESPONSE_BLOCK or RESPONSE_IGNORE)
    end

@@ -652,6 +652,21 @@ return log,generators
         self.assertEqual(''.join(str(volume.GetCollisionResponseToChannel(volume, c)) for c in range(32)),
                          '00100000000000000000000000000000')
 
+    def test_the_explosion_box_is_one_the_blast_can_find(self):
+        # FIX(asset-pack-findable-receiver) guard (T3BackEndServer #945): a generator with no findable retail part
+        # (a WorldStatic mesh and its weapon hit box only) gets the one explosion box, WorldDynamic, QueryOnly,
+        # Blocking channel 15 alone, as the host builds it. A WorldStatic part took no splash on test .005 and .006.
+        log, generators = self.run_lua(self.rows(), self.LAYOUT)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        generator = generators[1]
+        self.assertEqual(len(generator.added), 17)  # 16 copies, then the explosion box
+        receivers = [shape for shape in generator.added.values() if shape.responses[15] == 2]
+        self.assertEqual(len(receivers), 1)
+        box = receivers[0]
+        self.assertEqual((box.object, box.enabled), (1, 1))
+        self.assertEqual(''.join(str(box.responses[c]) for c in range(32)), '0' * 15 + '2' + '0' * 16)
+
     def test_the_skeletal_generator_model_draws_and_hides_retail(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
         log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models)
