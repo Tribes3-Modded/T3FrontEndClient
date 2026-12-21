@@ -56,7 +56,8 @@ return function(env,world,view,probe)
   assert(valid(cls) and cls:GetFullName()=='Class /Script/Engine.CameraActor','no_chase_camera')
   local boom=env.boomFor[r.role]
   active={pc=pc,ps=pc.PlayerState,pawn=p,actor=r.actor,id=r.id,team=r.team,role=r.role,
-          car=r.pawn,root=r.pawn.RootComponent}
+          car=r.pawn,root=r.pawn.RootComponent,
+          localPilot=same(p,r.pawn) and r.actor.bReplicates==false and type(r.pilotPose)=='function'}
   local camera=world:SpawnActor(cls,r.pawn:K2_GetActorLocation(),{Pitch=0,Yaw=0,Roll=0})
   active.camera=camera
   assert(here(camera),'bad_chase_camera')
@@ -171,6 +172,29 @@ return function(env,world,view,probe)
    pc:ToggleThirdPerson()
   end
  end
+ -- FIX(vehicle-pilot-camera-handoff) backend #926, Starter #258
+ -- Depends on: vehicle_fleet.lookup returning only the unique verified model for this pawn.
+ -- The camera is attached to the pawn, not its temporary pilot mesh. When
+ -- that mesh is retired keep the existing camera only on the original seat.
+ local function handoff(s,pc,p,r,now)
+  if not (same(pc,s.pc) and same(pc.PlayerState,s.ps) and s.ps.r_TeamId==s.team
+     and same(p,s.pawn) and same(p,s.car) and same(pc.AcknowledgedPawn,p)
+     and same(s.ps.PawnPrivate,p) and same(p.RootComponent,s.root)
+     and here(s.camera) and same(pc:GetViewTarget(),s.camera)
+     and same(s.camera.RootComponent:GetAttachParent(),s.root)) then return false end
+  if s.waitAt and (now<s.waitAt or now-s.waitAt>1) then return false end
+  if not r then
+   -- While the replacement is incomplete the fleet has no row, so the
+   -- normal seat tick disarms fire and discards the previous hull reading.
+   if valid(s.actor) or view.lookup(p) then return false end
+   s.waitAt=s.waitAt or now
+   return true
+  end
+  if s.id~=r.id or s.team~=r.team or s.role~=r.role or not same(r.pawn,p)
+     or r.actor.bReplicates~=true or r.pilotPose then return false end
+  s.actor,s.localPilot,s.waitAt=r.actor,false,nil
+  return true
+ end
  local function update(pc,now)
   local p=possessed(pc)
   local old=active
@@ -202,6 +226,10 @@ return function(env,world,view,probe)
      and same(prior.root,r.pawn.RootComponent)) then return end
   local s=active
   if s then
+   if s.localPilot and (not r or s.waitAt or not same(s.actor,r.actor)) then
+    if not handoff(s,pc,p,r,now) then return release() end
+    if not r then return end
+   end
    if not view.chaseActive(pc,r) then return release() end
    return adjust(pc,p,r,now)
   end

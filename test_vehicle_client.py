@@ -314,6 +314,33 @@ end
 """.replace('@digest@', TA_VEHICLE_PACK[1])
 
 
+PILOT_HANDOFF = WEAPON_FIXTURE + """
+function pilot(role)
+ local car=vehicle(12,role)
+ local row=visible[12]
+ row.actor.bReplicates=false
+ row.pilotPose=function()end
+ car.bReplicates=true
+ possess(car)
+ pc.AcknowledgedPawn,ps.PawnPrivate=car,car
+ tick()
+ service.health(pc,'12|0|900|900')
+ tick()
+ assert(camera and pc.target==camera)
+ first=camera
+ -- The fleet releases its temporary visual before publishing the verified row.
+ row.actor.dead=true
+ visible[12]=nil
+ local actor=object()
+ actor.bReplicates=true
+ actor.RootComponent=object()
+ actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+ function actor:GetOwner()return car end
+ replica={id=12,team=2,pawn=car,actor=actor,role=role}
+end
+"""
+
+
 # UE 5.3 restarts a locally possessed Character at its own default movement
 # mode. The normal replicated movement-mode field is simulated-proxy only.
 RESTART_FIXTURE = r"""
@@ -493,6 +520,50 @@ class VehicleClientTests(unittest.TestCase):
             visible[2]=nil;tick(held,2)
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|1', 'VEHICLE_ACTION|fire|2'])
+
+    def test_pilot_replica_handoff_keeps_chase_and_rearms_only_after_new_hull(self):
+        for role in ('grav_cycle', 'scout_flier', 'assault_tank'):
+            for delayed in (False, True):
+                with self.subTest(role=role, delayed=delayed):
+                    run = self.start(PILOT_HANDOFF)
+                    run(f"pilot('{role}')")
+                    if delayed:
+                        run("tick(held);tick(held);assert(#actions==0)")
+                    run("""
+                        visible[12]=replica
+                        tick(held)
+                        assert(pc.target==first and not first.dead,'lost chase on pilot handoff')
+                        tick();tick(held);assert(#actions==0)
+                        service.health(pc,'12|0|900|900')
+                        tick(held);assert(#actions==0)
+                        for i=1,5 do tick(nil,1);tick(held,1) end
+                        service.stop()
+                        assert(first.dead and pc.target==pc.Pawn)
+                    """)
+                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|12'] * 5)
+
+    def test_pilot_handoff_cannot_claim_a_different_ride_or_view(self):
+        for change in ('replica.id=13', 'replica.role="scout_flier"', 'replica.team=1',
+                       'replica.actor.bReplicates=false', 'pc.AcknowledgedPawn=p',
+                       'ps.PawnPrivate=p', 'pc.Pawn.RootComponent=object()',
+                       'pc.target=object()', 'tick(held);tick(held,1.2)',
+                       'tick(held);pc.target=object()', 'ps.r_bDead=true',
+                       'ps.bOnlySpectator=true', 'pc.Pawn.Controller=object()',
+                       'first.RootComponent.parent=object()', 'pc.remote=true'):
+            with self.subTest(change=change):
+                run = self.start(PILOT_HANDOFF)
+                run("pilot('grav_cycle')")
+                run(change)
+                run("""
+                    local target=pc.target
+                    visible[replica.id]=replica
+                    tick(held)
+                    assert(first.dead and first==camera)
+                    if target~=first then assert(target==pc.target) end
+                    tick();service.health(pc,'12|0|900|900');tick();tick(held)
+                    assert(#actions==0)
+                    service.stop()
+                """)
 
     def test_chase_and_fire_recover_only_after_same_seat_and_fresh_health(self):
         for role, gunner in (('grav_cycle', False), ('scout_flier', False),
