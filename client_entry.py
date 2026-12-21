@@ -887,6 +887,8 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--prepare-only', action='store_true')
     # The in-game menu is running its game from the kept game folder: add this match's maps and change nothing else.
     parser.add_argument('--menu-open', action='store_true', help=argparse.SUPPRESS)
+    # The menu is home with no match running: --prepare-only --menu-open may replace stale community files (#672).
+    parser.add_argument('--between-matches', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--prepared')
     parser.add_argument('--prepared-sha256')
     parser.add_argument('--map-revision', help=argparse.SUPPRESS)
@@ -1107,12 +1109,18 @@ def apply_match_weapon_choices(template, args, game, resources):
     return apply_weapon_loadout(template, loadout) if loadout else template
 
 
-def between_matches(retail_join):
-    """True only for the menu's own join while its game is home with no match running (#663).
-
-    A join from another process (--menu-open) cannot see the menu's match, so it keeps refusing stale files."""
+# FIX(prepare-between-matches-stale) #672: allow --prepare-only --menu-open --between-matches (passed by
+# community_game.prepare only when RetailSession.idle_between_matches() is True) to replace stale community files
+# in place without falling back to a full second folder. Live joins from another process still refuse.
+# Depends on: community_game.prepare passing --between-matches only while no match is running.
+def between_matches(retail_join, args=None):
+    """True for the menu's own join while its game is home with no match running (#663),
+    or for a --prepare-only --menu-open subprocess explicitly started while between matches (#672)."""
     check = getattr(retail_join, 'between_matches', None)
-    return bool(check is not None and check())
+    if check is not None and check():
+        return True
+    return bool(args is not None and getattr(args, 'prepare_only', False)
+                and getattr(args, 'menu_open', False) and getattr(args, 'between_matches', False))
 
 
 def prepare_or_join(args, source, workspace, startup, stable, *, projectile_settings, retail_join=None,
@@ -1174,7 +1182,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                              asset_pack_models=asset_pack_models,
                              # FIX(menu-stale-community-files) #663
                              # Depends on: RetailSession.between_matches, true only with no match running.
-                             replace_stale=additive and between_matches(retail_join))
+                             replace_stale=additive and between_matches(retail_join, args))
             if menu_open and stable is not None:
                 # Anything unexpected while adding maps to the menu's running game must not cost the player the
                 # match: prepare a folder of its own, which the menu links the maps from, as before #394.

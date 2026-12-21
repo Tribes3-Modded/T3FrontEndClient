@@ -420,6 +420,14 @@ class RetailSession:
     def directory(self, _run):
         return self.profile
 
+    # FIX(prepare-between-matches-stale) #672: separate --prepare-only --menu-open subprocesses run outside
+    # RetailSession.join(), so expose whether the menu's kept game is home with no match running.
+    # Depends on: RetailSession.travelling being True throughout any match load/play until RETURNED.
+    def idle_between_matches(self):
+        """True while the menu's kept game is home with no match running (#672)."""
+        return (not self.travelling and self.stable is not None
+                and not self.stopped.is_set() and not self.relaunch.is_set())
+
     # FIX(vehicle-retail-focus) backend #926
     # Depends on: run_fullscreen_panels owning the native job through travel and
     # the current player match supplying its own event directory.
@@ -439,8 +447,7 @@ class RetailSession:
 
         join holds the lock, and travel only returns once the game is home again (RETURNED), the last match's
         map unloaded. A menu game in a folder of its own is never relaunched, so it keeps refusing."""
-        return (self.joining and not self.travelling and self.stable is not None
-                and not self.stopped.is_set() and not self.relaunch.is_set())
+        return self.joining and self.idle_between_matches()
 
     def join(self, argv, artifacts):
         from client import main

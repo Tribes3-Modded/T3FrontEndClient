@@ -1641,6 +1641,27 @@
       "in_game": "pending: on GS01, play Blueshift with vehicles off, stop, turn vehicles on and join again in one Starter session, after a TA pack version change."
     },
     {
+      "id": "prepare-between-matches-stale",
+      "issues": [
+        672
+      ],
+      "summary": "When the menu's kept game is idle between matches (RetailSession.idle_between_matches()), community_game.prepare passes --between-matches to the --prepare-only --menu-open subprocess so client_entry.between_matches enables replace_stale and swaps changed community files in place without falling back to a second full folder. While a match is running, stopped, or relaunching, --between-matches is omitted and stale replacement stays refused.",
+      "code": [
+        "phoenix_retail_start.py",
+        "community_game.py",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "RetailSession.travelling remaining True throughout any match load/play until RETURNED.",
+        "client_preparation.stage replace_stale swapping only STALE_REPLACEABLE community files (menu-stale-community-files)."
+      ],
+      "guards": [
+        "test_community_preparation.CommunityPreparationTest.test_prepare_passes_between_matches_only_when_menu_is_idle_between_matches",
+        "test_client_preparation.OneKeptGame.test_prepare_only_with_between_matches_replaces_stale_community_file_without_fallback"
+      ],
+      "in_game": "pending: join a changed-revision community map after a finished match in the fullscreen Starter and verify no CLIENT_MENU_FALLBACK"
+    },
+    {
       "id": "vehicle-stations-reset-on",
       "issues": [
         670
