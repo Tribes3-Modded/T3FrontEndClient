@@ -1750,13 +1750,15 @@
         "The retail generator's IsOnline() reading false only while it is destroyed (TA's BlownUp state).",
         "A powered objective (the retail radar) answering from its own replicated PoweredComp: r_bOwnerDowned (TA's BlownUp) and r_bGeneratorPowered.",
         "Team power as the emergency lighting reads it: any online generator on the team, or none on it.",
-        "tools/match_runtime_files.RELEASE_ONLY naming objective_anim.lua, so releases carry it and the update index does not."
+        "tools/match_runtime_files.RELEASE_ONLY naming objective_anim.lua, so releases carry it and the update index does not.",
+        "lua/client.lua's asset-pack-skeletal-ref-pose (#633) setting bForceRefpose on every skeletal pack model: bind clears it, as vehicle_anim.lua does, since a forced reference pose draws no animation (the loop bound but never moved on test .002, Dec 21); still() sets it back with a pose reset."
       ],
       "guards": [
         "test_objective_anim.LoopRowTest.test_the_generator_row_carries_its_loop",
         "test_objective_anim.LoopRowTest.test_a_broken_loop_leaves_the_model_still_not_retail",
         "test_objective_anim.LoopPlayerTest.test_ease_is_ue3_finterpto_clamped",
         "test_objective_anim.LoopPlayerTest.test_the_rate_follows_every_condition",
+        "test_objective_anim.LoopPlayerTest.test_the_loop_draws_only_once_the_forced_pose_is_cleared",
         "test_objective_anim.LoopWiringTest.test_client_binds_the_checked_model_and_ticks_it",
         "test_objective_anim.LoopWiringTest.test_a_missing_file_leaves_the_model_still_and_logs_once",
         "test_objective_anim.LoopWiringTest.test_the_release_carries_it_without_the_update_index",
@@ -1764,7 +1766,7 @@
         "test_sensor_client.SensorConditionsTest.test_the_state_is_read_each_time",
         "test_sensor_client.SensorConditionsTest.test_a_generator_still_reads_is_online"
       ],
-      "in_game": "pending: needs the rebuilt TA-BASE (Map Tool #455) on the test store and pinned; then the generator loops in game and stops when destroyed."
+      "in_game": "pending: on test .002 (TA-BASE 2026.12.21.001) the generator loop bound but drew the forced reference pose (fixed here); check that the generator loops and the radar spins in game, and that both stop when destroyed."
     },
     {
       "id": "asset-pack-sensor-client",

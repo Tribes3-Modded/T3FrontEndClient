@@ -6,6 +6,9 @@
 -- FIX(objective-loop-rate) #641
 -- Depends on: asset_packs._loop giving model.loop from pack.json model.animation.rate (T3BackEndServer
 -- asset-pack-power-rate-contract); client.lua binding only after the #633 reference pose check.
+-- client.lua sets bForceRefpose on every skeletal pack model for that check (asset-pack-skeletal-ref-pose), and a
+-- forced reference pose draws no animation: bind clears it, as vehicle_anim.lua does, and still() sets it back with a
+-- pose reset so a stopped loop shows the checked pose (DMW_Blueshift_TA on test .002: bound, never moved, Dec 21).
 return function(env)
  local valid,report=env.valid,env.report
  local SINGLE_NODE=1      -- EAnimationMode AnimationSingleNode (vehicle-anim-mode-arguments, #664)
@@ -37,7 +40,10 @@ return function(env)
   items[id]=nil
   pcall(function()
    local c=item.component
-   if valid(c) then c:Stop() end
+   if not valid(c) then return end
+   c:Stop()
+   pcall(function() c.bForceRefpose=true end)
+   c:SetSkinnedAssetAndUpdate(c:GetSkeletalMeshAsset(),true)
   end)
   report('ASSET_PACK_LOOP_STATIC|id='..tostring(id)..'|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
  end
@@ -46,6 +52,7 @@ return function(env)
   local ok,why=pcall(function()
    local asset=env.load(loop.asset)
    assert(valid(asset) and asset:GetFullName()=='AnimSequence '..loop.asset,'loop_asset='..tostring(loop.asset))
+   pcall(function() component.bForceRefpose=false end)
    -- UE 5.3's SetAnimationMode needs every parameter through UE4SS (#664).
    component:SetAnimationMode(SINGLE_NODE,true)
    component:SetAnimation(asset)
