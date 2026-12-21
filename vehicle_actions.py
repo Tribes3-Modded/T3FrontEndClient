@@ -1,5 +1,6 @@
 """Direct station input from one owned player run. No credentials enter game files."""
 from contextlib import closing
+import logging
 import os
 import re
 import stat
@@ -70,28 +71,33 @@ class StationToggle:
             raise CommunityError('Check the selected map before changing vehicle stations.')
 
 
-def _fire_focused(run):
+def _fire_focused(run, retail_session=None):
     if os.name != 'nt':
         return True
     # Inspect only the stage's owned foreground process. The game supplies
     # the key event, including on platforms without Windows focus APIs.
     from direct_client import OwnedGameFocus
-    with closing(OwnedGameFocus(run)) as focus:
+    # FIX(vehicle-retail-focus) backend #926
+    # Depends on: OwnedGameFocus resolving the travelling game's original owner.
+    with closing(OwnedGameFocus(run, retail_session=retail_session)) as focus:
         return focus.focused()
 
 
 class VehicleActions:
     """Read complete records once. Disconnect drops outstanding commands until a fresh ready marker."""
 
-    def __init__(self, run, send):
+    def __init__(self, run, send, *, retail_session=None):
         self.run, self.send = run, send
+        self.retail_session = retail_session
         self.identity = None
         self.offset = 0
         self.partial = b''
         self.ready = False
         self.bound = 0
+        self.confirmed = 0
         self.last_poll = time.monotonic()
         self.shot = None
+        self.fire_outcomes = set()
         self.partial_deadline = 0
         # A retained stage can have a previous game's events, including a partial line.
         if not self._read().endswith(b'\n') and self.offset:
@@ -119,14 +125,29 @@ class VehicleActions:
             self.offset += len(data)
             return data
 
+    def _outcome(self, code):
+        # Only closed codes, once per run. No event text, IDs or credentials.
+        if code not in self.fire_outcomes:
+            self.fire_outcomes.add(code)
+            logging.getLogger(__name__).warning('VEHICLE_FIRE|%s', code)
+
     def _fire(self, active, instance, deadline):
         try:
-            if (self.bound == instance and time.monotonic() <= deadline and _fire_focused(self.run)
-                    and active() and self.bound == instance and time.monotonic() <= deadline):
-                self.send('fire', instance)
+            if self.bound != instance or not active():
+                return
+            if time.monotonic() > deadline:
+                return self._outcome('expired')
+            if not _fire_focused(self.run, retail_session=self.retail_session):
+                return self._outcome('unfocused')
+            if not active() or self.bound != instance:
+                return
+            if time.monotonic() > deadline:
+                return self._outcome('expired')
+            accepted = self.send('fire', instance)
+            self._outcome('accepted' if accepted is True else 'unconfirmed')
         except (ImportError, AttributeError, OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError):
             # A lost shot, unavailable focus or closed session cannot interrupt an exit.
-            return
+            self._outcome('worker_error')
 
     def poll(self, active):
         # A slow HTTP request or a suspended launcher must not replay old
@@ -141,15 +162,17 @@ class VehicleActions:
         self.partial = records.pop()
         self.partial_deadline = deadline if records else first_deadline
         pending = []
+        previous = self.confirmed
         shot = None
         for index, line in enumerate(records):
             marker = line.removesuffix(b'\r')
             if marker in (b'RECONNECTING_TO_FIXED_SERVER', b'JOIN_REQUESTED', b'RUNTIME_LOADED|client'):
                 self.ready = False
+                previous = self.confirmed = 0
                 shot, self.bound = None, 0
                 pending.clear()
             elif marker in (b'POST_MATCH_SCOREBOARD_VISIBLE', b'POST_MATCH_RETURN_READY'):
-                self.bound = 0
+                self.bound = self.confirmed = 0
                 return False
             elif marker == b'REMOTE_PAWN_READY|role=client':
                 self.ready = True
@@ -166,12 +189,29 @@ class VehicleActions:
                     else:
                         shot, self.bound = None, 0
                         pending.append((action, instance))
+        # FIX(vehicle-fire-renewal) backend #926
+        # Depends on: separate shot and seat sequences and the host rechecking
+        # the active grant, bound instance and live possession for every shot.
+        # Do not spend a fresh shot's half-second budget waiting for an HTTP
+        # renewal of the same seat. Initial binds and seat changes still go first.
+        renewing = (shot and shot == previous and pending
+                    and all(item == ('bound', shot) for item in pending))
+        if renewing:
+            self._dispatch(active, shot, expires)
         for action, instance in pending:
-            if not active() or self.send(action, instance) is False:
+            if not active():
                 return False
-        # Always send seat actions first. One in-flight shot, no queue, no
-        # retry. A slow fire response must never hold up the next seat poll.
-        if shot and shot == self.bound and not (self.shot and self.shot.is_alive()):
+            accepted = self.send(action, instance)
+            self.confirmed = instance if action == 'bound' and accepted is True else 0
+            if accepted is False:
+                return False
+        if shot and not renewing:
+            self._dispatch(active, shot, expires)
+        return True
+
+    def _dispatch(self, active, shot, expires):
+        # One in-flight shot, no queue or retry. Never delay an exit.
+        if shot == self.bound and not (self.shot and self.shot.is_alive()):
             self.shot = threading.Thread(target=self._fire, args=(active, shot, expires),
                                          name='match-vehicle-fire', daemon=True)
             try:
@@ -179,7 +219,7 @@ class VehicleActions:
             except (OSError, RuntimeError):
                 # Keep handling seat actions if the OS cannot start a fire worker.
                 self.shot = None
-        return True
+                self._outcome('worker_unavailable')
 
     def watch(self, stop, active):
         while not stop.wait(.1):

@@ -27,8 +27,12 @@ return function(env)
  local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')
  local debris=cosmetic(env.pads and view.eachReplica,'debris')
  local nozzles=cosmetic(view.eachReplica,'nozzles')
- local ray=assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env)
- local weapons=ray~=nil
+ local loaded,ray=pcall(function() return assert(loadfile(env.directory..'vehicle_mounts.lua'))()(env) end)
+ local weapons=loaded and type(ray)=='function'
+ if not weapons then
+  ray=nil
+  env.report('VEHICLE_WEAPON_UNAVAILABLE|no_mounts')
+ end
  local fx=cosmetic(weapons,'shot')
  local trigger={KeyName=FName('LeftMouseButton')}
  local clock=weapons and StaticFindObject('/Script/Engine.Default__GameplayStatics')
@@ -66,7 +70,7 @@ return function(env)
  }
  local closed,lastTick=false,0
  local order,showingPicker,request
- local function stationReply(controller,text)
+ local function orderReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
   -- Keep the order identity across the change of pawn. Only a recent
   -- local request followed by real possession can accept this notice.
@@ -159,6 +163,28 @@ return function(env)
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
+ -- FIX(vehicle-fire-feedback) backend #926
+ -- Depends on: the host's private T3VehicleStationV1 receipt and the exact
+ -- bound crew member. Never render raw server text or another ride's reason.
+ local fireMessages={
+  no_mounts='Vehicle weapon unavailable',no_weapon='No weapon in this seat',
+  not_ready='Weapon not ready',not_confirmed='Waiting for seat confirmation',
+  cooldown='Weapon recharging',muzzle_blocked='Muzzle blocked',
+  trace_unavailable='Weapon trace unavailable',ray_unconfirmed='Shot not confirmed',
+  weapon_error='Vehicle weapon unavailable'
+ }
+ local refusal,untilTime
+ local function stationReply(controller,text)
+  if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')
+  if not id then return orderReply(controller,text) end
+  if not fireMessages[code] or not boundRow or boundRow.id~=tonumber(id) or exiting
+     or not admitted() or not same(bound,pc.Pawn) or not same(boundState,pc.PlayerState)
+     or boundRow.team~=boundState.r_TeamId then return end
+  local row=view.driverRow(pc) or (view.passengerRow and view.passengerRow(pc))
+  if row~=boundRow then return end
+  refusal,untilTime,due=fireMessages[code],lastTick+1.25,0
+ end
  -- A fatal update is terminal for this instance even if the two-second
  -- HUD notice expires while the host waits for an unobstructed exit.
  function view.destroyed(row)
@@ -361,6 +387,7 @@ return function(env)
   local passenger=owner and not row and view.passengerRow and view.passengerRow(pc)
   row=row or passenger
   local seated=row and row==boundRow and same(bound,pc.Pawn) and same(boundState,pc.PlayerState)
+  if refusal and (not seated or now<lastTick or now>=untilTime or action=='exit') then refusal=nil;due=0 end
   if bound and not seated then bound,boundRow,boundState=nil,nil,nil;due=0 end
   if reading and (not seated or now>=expires or now<lastTick) then reading=nil;due=0 end
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
@@ -415,7 +442,8 @@ return function(env)
     text=status..'\nHull destroyed    •    Exiting vehicle'
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
-    text=status
+    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal
+    text=warning and (status..'\n'..warning) or status
    end
   end
   if now>=due or (not picker and showingPicker) then

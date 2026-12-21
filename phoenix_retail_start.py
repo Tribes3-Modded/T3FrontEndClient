@@ -408,8 +408,10 @@ class RetailSession:
     fullscreen_default = True
     stable = None  # the kept game this menu holds, when it runs from it (client_entry adds match maps to it)
 
-    def __init__(self, game, profile, exchange, expected):
+    def __init__(self, game, profile, exchange, expected, *, native_receipt=None, native_command=()):
         self.game, self.profile, self.exchange, self.expected = game, profile, exchange, expected
+        self.native_receipt, self.native_command = native_receipt, tuple(native_command)
+        self.vehicle_run = None
         self.lock = Lock()
         self.stopped = Event()
         self.relaunch = Event()  # set when a stale community file is locked; the menu restarts its game (#663)
@@ -417,6 +419,20 @@ class RetailSession:
 
     def directory(self, _run):
         return self.profile
+
+    # FIX(vehicle-retail-focus) backend #926
+    # Depends on: run_fullscreen_panels owning the native job through travel and
+    # the current player match supplying its own event directory.
+    def vehicle_execution(self, run):
+        from client_preparation import EXECUTABLE
+        if (not self.joining or not self.travelling or self.stopped.is_set() or self.relaunch.is_set()
+                or self.vehicle_run is None or self.vehicle_run != run or self.native_receipt is None):
+            raise ValueError('No active retail vehicle session.')
+        record = json.loads(self.native_receipt.read_bytes())
+        if (not isinstance(record, dict) or record.get('argv') != list(self.native_command)
+                or record.get('cwd') != str(self.game)):
+            raise ValueError('Retail game ownership changed.')
+        return record, self.game / EXECUTABLE
 
     def between_matches(self):
         """True while this menu's own join prepares a match and no match is running in its game (#663).
@@ -510,7 +526,7 @@ class RetailSession:
                 if not any(directory.iterdir()):
                     directory.rmdir()
 
-    def travel(self, endpoint, template, _run, *, spectate=False):
+    def travel(self, endpoint, template, run, *, spectate=False):
         from phoenix_menu_panels import atomic_bytes
 
         if not re.fullmatch(r'127\.0\.0\.1:[0-9]{1,5}', endpoint) or not 0 < int(endpoint.rsplit(':', 1)[1]) <= 65535:
@@ -518,7 +534,6 @@ class RetailSession:
         nonce = self.artifacts.name
         if not re.fullmatch(r'[0-9a-f]{32}', nonce):
             raise ValueError('Invalid retail match identity.')
-        self.travelling = True  # from the request on, a match may be loading in the game
         request = self.exchange / 'match-request.txt'
         cancel = self.exchange / 'match-cancel.txt'
         script = self.exchange / f'match-{nonce}.lua'
@@ -527,6 +542,8 @@ class RetailSession:
         cancelling = None
         atomic_bytes(script, template.encode('utf-8'))
         atomic_bytes(request, f'{nonce}|{endpoint}|{int(spectate)}\n'.encode('ascii'))
+        self.travelling = True
+        self.vehicle_run = None if spectate else run
         try:
             while not self.stopped.wait(.15):
                 try:
@@ -547,6 +564,7 @@ class RetailSession:
                     raise RuntimeError('The retail game could not return home and was closed.')
             return 'stopped'
         finally:
+            self.vehicle_run = None
             self.travelling = False
             for path in (request, cancel, script, state):
                 path.unlink(missing_ok=True)
@@ -572,7 +590,8 @@ def _start_game(root, game, map_package, profile, artifact, exchange, host, kept
     if window:
         command.append('-ExecCmds=' + window)
     stopped = Event()
-    session = RetailSession(game, profile, exchange, engine_command_line(command[1:]))
+    session = RetailSession(game, profile, exchange, engine_command_line(command[1:]),
+                            native_receipt=artifact / 'native/execution.json', native_command=command)
     session.stable = kept
 
     def monitor():
