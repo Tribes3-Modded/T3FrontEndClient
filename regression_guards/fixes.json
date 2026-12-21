@@ -1034,6 +1034,24 @@
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
     {
+      "id": "vehicle-exit-view",
+      "issues": [
+        258
+      ],
+      "summary": "Refresh first person after acknowledged vehicle exit without replacing another camera.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "in_game": "On Blueshift, exit each craft with E. Check the infantry view, retained hull health and teammate re-entry. Repeat with an obstructed exit.",
+      "depends_on": [
+        "Original hull and controller identity, team checks and acknowledged possession."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
+        "test_vehicle_client.VehicleClientTests.test_e_enters_parked_craft_then_release_required_for_exit"
+      ]
+    },
+    {
       "id": "vehicle-driver-view",
       "issues": [
         258
@@ -1165,6 +1183,7 @@
         "test_vehicle_anim.VehicleAnimationTests.test_rest_plays_after_the_pose_matches_the_pack",
         "test_vehicle_anim.VehicleAnimationTests.test_station_deploys_for_a_teammate_in_its_own_cylinder_and_collapses_when_they_leave",
         "test_vehicle_anim.VehicleAnimationTests.test_pad_order_deploys_and_spins_and_boarding_folds_and_spins_down",
+        "test_vehicle_anim.VehicleAnimationTests.test_second_order_resolves_the_deploy_sequence_again",
         "test_vehicle_anim.VehicleAnimationTests.test_a_wrong_pose_or_missing_sequence_leaves_the_static_checked_model",
         "test_vehicle_client.VehicleClientTests.test_the_pad_spin_belongs_to_the_animation_player_not_the_lamps"
       ],

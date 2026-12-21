@@ -36,8 +36,11 @@ return function(env)
   -- FIX(vehicle-anim-mode-arguments) #664: UE 5.3's SetAnimationMode(mode, bForceInitAnimScriptInstance) through
   -- UE4SS needs every parameter (no defaults); with one, every station and pad went static on .010.
   -- Depends on: UE4SS refusing a UFunction call that omits a parameter; EAnimationMode 1 = AnimationSingleNode.
+  -- Only the playing sequence is held by the component. A Lua reference
+  -- to a previous sequence can outlive the asset after garbage collection.
+  local asset=load(anim.path)
   c:SetAnimationMode(SINGLE_NODE,true)
-  c:SetAnimation(anim.asset)
+  c:SetAnimation(asset)
   c:SetPlayRate(anim.rate)
   c:SetPosition(0,false)
   c:Play(false)
@@ -70,7 +73,8 @@ return function(env)
   assert(valid(item.owner) and item.owner.bReplicates==false and c:GetCollisionEnabled()==0,'anim_owner')
   item.anims={}
   for _,row in ipairs(item.spec.sequences) do
-   item.anims[row.name]={asset=load(row.asset),length=row.length,rate=row.rate}
+   load(row.asset) -- validate every sequence before enabling the station
+   item.anims[row.name]={path=row.asset,length=row.length,rate=row.rate}
   end
   pcall(function() c.bForceRefpose=false end)
   play(item,item.spec.rest,now)

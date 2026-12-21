@@ -36,6 +36,7 @@ return function(env)
  local keys={{'F5','grav_cycle','Grav Cycle'},{'F6','assault_tank','Beowulf'},{'F7','scout_flier','Shrike'}}
  local titles={}
  for i,k in ipairs(keys) do k.index=i;k.key={KeyName=FName(k[1])};titles[k[2]]=k[3] end
+ local use={KeyName=FName('E')}
  local board,home,back={KeyName=FName('F8')},{KeyName=FName('Home')},{KeyName=FName('BackSpace')}
  local armed,boardArmed,exitArmed,waiting,hint,due=false,nil,false,0,nil,0
  local taps=false
@@ -113,7 +114,7 @@ return function(env)
    end
   end
   local car=view.nearPassenger and view.nearPassenger(pc)
-  local ride=pressed(board)
+  local ride=pressed(use) or pressed(board)
   local selection,count=nil,ride and 1 or 0
   for _,k in ipairs(keys) do
    if pressed(k.key) then selection=k;count=count+1 end
@@ -150,10 +151,10 @@ return function(env)
   local prompt=station and 'Vehicle station\nF5  Grav Cycle     F6  Beowulf     F7  Shrike'
   -- FIX(vehicle-picker-fallback) #258
   -- Depends on: retaining the text prompt and the passenger action when both are in range.
-  local boardHint=car and 'F8  Board '..titles[car.role]
+  local boardHint=car and titles[car.role]
   if not station then return boardHint end
   if boardHint then prompt=prompt..'     '..boardHint end
-  return prompt,{message='Press a vehicle key to deploy'..(boardHint and '    •    '..boardHint or '')}
+  return prompt,{message=boardHint or 'Vehicle station'}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
  local history,reading,expires={},nil,0
@@ -319,7 +320,7 @@ return function(env)
  -- The host owns the weapon, muzzle, aim and cooldown. Send only the ride ID.
  local function focusedFire(row)
   if not valid(clock) or clock:IsGamePaused(world)~=false then return end
-  if view.chaseActive and view.chaseActive(pc,row) and not pressed(home) and not pressed(back) then
+  if view.chaseActive and view.chaseActive(pc,row) and not pressed(use) and not pressed(home) and not pressed(back) then
    return pressed(trigger)
   end
  end
@@ -365,7 +366,7 @@ return function(env)
   if riderState and (not owner or not same(riderState,pc.PlayerState) or now<lastTick) then
    riderState,riderId=nil,nil
   end
-  local leaving=ok and passenger and (pressed(home) or pressed(back))
+  local leaving=ok and passenger and (pressed(use) or pressed(home) or pressed(back))
   if leaving and exitArmed and seated then
    action,pawn,id='exit',pc.Pawn,row.id
   end
@@ -414,10 +415,7 @@ return function(env)
     text=status..'\nHull destroyed    •    Exiting vehicle'
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
-    text=status..'\n'..(passenger and 'Home or Backspace to exit' or
-       ('W/S thrust    A/D turn    Shift boost    %s    Home exit'):format(
-         row.role=='scout_flier' and 'Mouse steer    Space/Ctrl climb/dive' or 'Auto hover'))
-    if showFire then text=text..'    LMB fire' end
+    text=status
    end
   end
   if now>=due or (not picker and showingPicker) then

@@ -27,9 +27,9 @@ return function(env)
    local hover=role~='scout_flier' and env.hoverFactory(role,nil,env.rows.cm_per_unit)
    pawn.bUseControllerRotationYaw=true
    m.DefaultLandMovementMode=5
-   m.MaxAcceleration=hover and 7500 or 3250
+   m.MaxAcceleration=hover and 7500 or 3738
    m.BrakingDecelerationFlying=hover and 0 or 1650
-   m.MaxFlySpeed=hover and hover.maxSpeed or 8200
+   m.MaxFlySpeed=hover and hover.maxSpeed or 9430
   end
   if env.host then
    local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard=env.seatFactory(env,world,paired,active)
@@ -189,6 +189,7 @@ return function(env)
   local initialized,reported
   local function initializeSeat(pc)
    if not env.player or not valid(pc) or not valid(pc.Pawn) or same(pc.Pawn,initialized) then return end
+   initialized=nil -- the next ride can reuse this same parked pawn
    local p,team=viewer(pc)
    if not p or not same(pc.AcknowledgedPawn,p) or not same(pc.PlayerState.PawnPrivate,p)
       or not same(pc.PlayerState:GetWorld(),world) or p.bReplicates~=true
@@ -262,8 +263,12 @@ return function(env)
    if not p or not env.infantry(p) or not p.bInitialized then return end
    local pos,best,distance,gap=p:K2_GetActorLocation()
    for _,r in pairs(active) do
-    if secondSeat(r,team) and valid(r.pawn.PlayerState) and r.pawn.PlayerState.r_TeamId==team
-       and not same(r.pawn.PlayerState,pc.PlayerState) then
+    -- Empty craft offer the pilot seat, including the single-seat Shrike.
+    -- The host checks the parked instance, team, hull distance and clear path.
+    local ready=r.team==team and valid(r.pawn) and valid(r.actor) and valid(r.hull.body)
+    local empty=ready and not valid(r.pawn.PlayerState) and not valid(r.pawn.Controller)
+    if empty or (secondSeat(r,team) and valid(r.pawn.PlayerState) and r.pawn.PlayerState.r_TeamId==team
+       and not same(r.pawn.PlayerState,pc.PlayerState)) then
      local at=r.pawn:K2_GetActorLocation()
      local d=(at.X-pos.X)^2+(at.Y-pos.Y)^2+(at.Z-pos.Z)^2
      if not measureSeat then measureSeat=env.groundFactory(ctx,true) end

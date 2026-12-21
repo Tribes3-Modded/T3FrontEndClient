@@ -3,9 +3,9 @@
 -- Support probes are paired at the front, middle and rear of each visual hull.
 -- Their points are the measured lower envelope in pilot-forward coordinates.
 local profiles={
- assault_tank={clearance=130,speed=2100,boost=3000,turn=58,accel=1700,
+ assault_tank={clearance=130,speed=2415,boost=3450,turn=58,accel=1955,
                rails={{-363,345,2},{-21,303,1},{349,150,18}}},
- grav_cycle={clearance=95,speed=3400,boost=5100,turn=106,accel=3300,
+ grav_cycle={clearance=95,speed=3910,boost=5865,turn=106,accel=3795,
              rails={{-109,18,23},{15,24,25},{96,6,7}}}
 }
 local function clamp(v,n) return math.max(-n,math.min(n,v)) end
@@ -57,7 +57,7 @@ return function(role,floor,cmPerUnit)
   local c,s=math.cos(a),math.sin(a)
   local forward,side=v.X*c+v.Y*s,v.Y*c-v.X*s
   local target=(command.boost and p.boost or p.speed)*command.thrust
-  local fx=clamp((target-forward)*2,p.accel)
+  local fx=clamp((target-forward)*(command.thrust==0 and 2.6 or 2),p.accel)
   local fy=clamp(-side*3,p.accel)
   local up,tilt,bank=-980,0,0
   local gap=ground and at.Z-ground.z+p.clearance or nil
@@ -65,7 +65,7 @@ return function(role,floor,cmPerUnit)
    tilt=math.deg(math.atan(ground.slope))
    bank=-math.deg(math.atan(ground.cross))
    local vz=clamp(ground.slope*forward+ground.cross*side,2400)
-   up=clamp((ground.z-at.Z)*90+(vz-v.Z)*16,5600)
+   up=clamp((ground.z-at.Z)*(role=="grav_cycle" and 145 or 90)+(vz-v.Z)*16,5600)
   end
   local alpha=1-math.exp(-math.max(0,math.min(dt,.1))*10)
   pitch=pitch+(tilt-pitch)*alpha

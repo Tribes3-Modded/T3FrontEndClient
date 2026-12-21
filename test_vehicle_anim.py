@@ -203,6 +203,19 @@ class VehicleAnimationTests(unittest.TestCase):
                     assert(seen('ASSET_PACK_ANIM_READY|id=pad1'))
                 """, setup)
 
+    def test_second_order_resolves_the_deploy_sequence_again(self):
+        self.run_lua("""
+            ready();service.pad('pad1',1,false,now)
+            local old=padMesh.anim
+            service.board('pad1',1,now)
+            local path=old.name:sub(#'AnimSequence '+1)
+            local fresh=object(old.name)
+            fresh.first,fresh.last=old.first,old.last
+            old.dead=true;assets[path]=fresh
+            service.pad('pad1',2,false,now)
+            assert(padMesh.anim==fresh and #padMesh.plays==4)
+        """)
+
     def test_close_returns_the_pad_to_its_own_mesh(self):
         self.run_lua("""
             ready();service.pad('pad1',1,false,now);step()

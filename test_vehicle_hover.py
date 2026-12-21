@@ -180,7 +180,7 @@ class VehicleHoverTests(unittest.TestCase):
             local b=cycle.update(pawn,vec(0,0,88),zero,fast.heading,fast,0,.1)
             assert(a.X>0 and a.Y>0 and b.X>a.X and b.Y>a.Y and b.Z==0)
             assert(drive(cycle,{A=true}).heading<0)
-            for _,pair in ipairs({{tank,2100},{cycle,3400}}) do
+            for _,pair in ipairs({{tank,2415},{cycle,3910}}) do
              local v,speed=table.unpack(pair)
              local at,vel=vec(0,0,120),vec(0,speed,0)
              local function push(k)
