@@ -263,7 +263,9 @@ end
 -- Block on ECC_EXPLOSION only) took every disc (7 of 7) with both retail parts ignoring it; while the TA-BASE radar,
 -- whose 8 overlapping copies all Block ECC_EXPLOSION, took none (test .003 and .004). Why the copies do not count is
 -- not settled (#945), so the receiver is exactly the part the probe measured. asset-pack-root-explosion: a kept root
--- capsule that Blocks ECC_EXPLOSION is the receiver instead (the turret). Plain actors take no damage yet (#947).
+-- capsule that Blocks ECC_EXPLOSION is the receiver instead (the turret); asset-pack-retail-root-receiver: so is the
+-- actor's own retail root part (the radar's ActorMesh), and the box is only for an actor without one. Plain actors
+-- take no damage yet (#947).
 -- One QueryOnly box around every shape (an axis-aligned box over each shape's bounding sphere) that Blocks only the
 -- explosion channel, or nil and the reason.
 local function explosion_box(ue,actor,shapes)
@@ -390,17 +392,27 @@ local function apply(ue,actor,shapes)
   end
   return found
  end
- local rootExplosion=false
+ -- FIX(asset-pack-retail-root-receiver) #945: the actor's own retail root part answers explosions when it has one.
+ -- Depends on: asset-pack-explosion-receiver and asset-pack-root-identity; and every splash that worked having a
+ -- retail part of the actor still colliding: the retail radar (probe V0, V1 and V4, its mesh and sphere on), the
+ -- generator (its GenerDefenderVolume kept: test .004 and .005) and the turret (its root capsule); while the radar
+ -- with every retail part off took none, whether its 8 copies (.003, .004) or one added box (.005) Blocked
+ -- ECC_EXPLOSION (DeadManWalking, .005: "sensor and vehicle station do not"). The root stays QueryOnly and Blocks
+ -- only ECC_EXPLOSION, so no player, shot or trace meets it: only the TA shapes block.
+ local rootExplosion,rootPart=false,nil
  for _,component in ipairs(retail) do
-  if movement_root(component) and component:GetCollisionResponseToChannel(ECC_EXPLOSION)==RESPONSE_BLOCK then
-   rootExplosion=true
+  if movement_root(component) then
+   if component:GetCollisionResponseToChannel(ECC_EXPLOSION)==RESPONSE_BLOCK then rootExplosion=true end
+  elseif rootPart==nil and root~=nil and same_object(component,root) then
+   rootPart=component
   end
  end
+ local explosionReceiver=rootExplosion and 'root' or (rootPart~=nil and 'retail_root' or 'box')
  local made,failure=add_copies(ue,actor,shapes,profiles)
  if not made then return nil,failure end
- -- asset-pack-explosion-receiver: no copy answers explosions; the root capsule or one box does.
+ -- asset-pack-explosion-receiver: no copy answers explosions; the root capsule, the retail root or one box does.
  local box=nil
- if not rootExplosion then
+ if explosionReceiver=='box' then
   box,failure=explosion_box(ue,actor,shapes)
   if not box then
    for _,component in ipairs(made) do if ue.valid(component) then component:K2_DestroyComponent(actor) end end
@@ -432,6 +444,12 @@ local function apply(ue,actor,shapes)
     end
    end
    floor=floor+1
+  elseif component==rootPart then
+   -- asset-pack-retail-root-receiver: collision stays on, for the explosion channel alone.
+   for channel=0,CHANNELS-1 do
+    component:SetCollisionResponseToChannel(channel,channel==ECC_EXPLOSION and RESPONSE_BLOCK or RESPONSE_IGNORE)
+   end
+   component:SetCollisionEnabled(QUERY_ONLY)
   elseif component~=template and component:GetCollisionResponseToChannel(ECC_PAWN)==RESPONSE_OVERLAP then
    for channel=0,CHANNELS-1 do
     if component:GetCollisionResponseToChannel(channel)==RESPONSE_BLOCK then
@@ -455,7 +473,7 @@ local function apply(ue,actor,shapes)
  ue.report('ASSET_PACK_COLLISION|shapes='..#made..'|retail_components='..#retail..'|retail_off='..off..
            '|volumes_kept='..kept..'|floor_kept='..floor..'|object='..tostring(object)..'|mode='..tostring(enabled)..
            '|weapon_shapes='..#shapes..'|weapon_object='..tostring(profiles[#profiles].object)..
-           '|weapon_waiting='..(waiting and 1 or 0)..'|explosion_receiver='..(rootExplosion and 'root' or 'box'))
+           '|weapon_waiting='..(waiting and 1 or 0)..'|explosion_receiver='..explosionReceiver)
  return made,nil
 end
 

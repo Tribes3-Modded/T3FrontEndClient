@@ -414,8 +414,12 @@ RUNTIME_FAKES = '''
 local log={}
 local function valid(o) return o~=nil and (type(o)~='table' or o.IsValid==nil or o:IsValid()) end
 local function report(line) log[#log+1]=line end
+local addresses=0
 local function component(kind,enabled)
- local self={kind=kind,enabled=enabled,responses={},visible=true}
+ addresses=addresses+1
+ local self={kind=kind,enabled=enabled,responses={},visible=true,address=addresses}
+ function self:GetAddress() return self.address end
+ function self:GetFullName() return self.kind end
  function self:GetCollisionEnabled() return self.enabled end
  function self:GetCollisionObjectType() return self.object or self.base_object or 6 end
  function self:GetCollisionResponseToChannel(channel)
@@ -481,6 +485,8 @@ local function real_generator(team,x,y,z)
              part('ActorMesh',3,0,'22222222022222222022202200222222'),
              part('OverlayComponent',0,1,'11121111022222111020201200222222'),
              part('GenerDefenderVolume',1,1,'00100000022222000000000000022222')}
+ -- Its root is BoxCollision (rootClass BoxComponent: Arx Novena on the test server, Dec 15); UE4SS gives a new wrapper.
+ function self:K2_GetRootComponent() return setmetatable({},{__index=self.parts[1]}) end
  function self:K2_GetComponentsByClass()
   local list={};for i,c in ipairs(self.parts) do list[i]={get=function() return c end} end;return list
  end
@@ -621,8 +627,8 @@ return log,generators
         lines = list(log.values())
         self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
         generator = generators[1]
-        self.assertEqual(len(generator.added), 17)
-        movement = [shape for shape in generator.added.values() if shape.object == 0 and shape.enabled == 3]  # not the explosion box
+        self.assertEqual(len(generator.added), 16)  # no explosion box: the root BoxCollision is the receiver
+        movement = [shape for shape in generator.added.values() if shape.object == 0]
         weapon = [shape for shape in generator.added.values() if shape.object == 16]
         self.assertEqual((len(movement), len(weapon)), (8, 8))
         for shape in movement:
@@ -633,13 +639,14 @@ return log,generators
             # The hit box's responses, except channel 15: one explosion receiver answers it
             # (T3BackEndServer asset-pack-explosion-receiver).
             self.assertEqual(''.join(str(shape.responses[c]) for c in range(32)), '00002000022222100002201200222222')
-        # FIX(asset-pack-explosion-receiver) guard: exactly one added part answers explosions, the QueryOnly box.
-        boxes = [shape for shape in generator.added.values() if shape.responses[15] == 2]
-        self.assertEqual(len(boxes), 1)
-        self.assertEqual((boxes[0].enabled, boxes[0].object), (1, 0))
-        self.assertEqual(''.join(str(boxes[0].responses[c]) for c in range(32)), '0' * 15 + '2' + '0' * 16)
+        # FIX(asset-pack-retail-root-receiver) guard: no added part answers explosions; the generator's root
+        # BoxCollision does, alone, QueryOnly, for channel 15 only. The mesh is off; the volume keeps its overlap.
+        self.assertEqual([shape for shape in generator.added.values() if shape.responses[15] == 2], [])
         parts = {part.kind: part for part in generator.parts.values()}
-        self.assertEqual((parts['ActorMesh'].enabled, parts['BoxCollision'].enabled), (0, 0))
+        root = parts['BoxCollision']
+        self.assertEqual((root.enabled, ''.join(str(root.GetCollisionResponseToChannel(root, c)) for c in range(32))),
+                         (1, '0' * 15 + '2' + '0' * 16))
+        self.assertEqual(parts['ActorMesh'].enabled, 0)
         volume = parts['GenerDefenderVolume']
         self.assertEqual(volume.enabled, 1)
         self.assertEqual(''.join(str(volume.GetCollisionResponseToChannel(volume, c)) for c in range(32)),
