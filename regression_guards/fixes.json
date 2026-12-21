@@ -1819,7 +1819,7 @@
       "id": "fullscreen-lobby-report",
       "issues": [650],
       "summary": "Group fullscreen lobby phase, connection, status and progress in a fixed, scrollable footer so changing messages cannot resize the roster or move match actions.",
-      "code": ["desktop_launcher.py"],
+      "code": ["desktop_launcher.py", "phoenix_menu_panels.py"],
       "depends_on": [
         "PanelWindow.position measures fullscreen_status for the popup geometry.",
         "The embedded lobby banner displays only the room heading while the report owns the phase."

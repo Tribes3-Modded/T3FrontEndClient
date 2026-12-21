@@ -2099,36 +2099,10 @@ class Desktop:
             self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
 
     def build_fullscreen_status(self):
-        background = self.skin_color(PANEL)
-        self.fullscreen_status = footer = tk.Frame(self.root, bg=background)
-        footer.pack(side='bottom', fill='x')
-        tk.Frame(footer, bg='#334458', height=1).pack(fill='x')
-        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=4,
-                                          anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
-        self.fullscreen_server.pack(fill='x')
-        self.fullscreen_activity = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=2,
-                                            anchor='w', justify='left', font=('Segoe UI', 10))
-        self.skin_style.configure('Fullscreen.Horizontal.TProgressbar', background=self.skin_color(ACCENT),
-                                  troughcolor=self.skin_color('#0b1a29'), thickness=4)
-        self.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
-                                                   mode='determinate')
         # FIX(fullscreen-lobby-report) #650
-        # Depends on: PanelWindow.position sizing the popup from this footer's requested height.
-        # Keep progress space even when idle. A Text widget requests lines, independent of its content.
-        self.lobby_report_panel = panel = tk.Frame(footer, bg=background, padx=10, pady=3)
-        track = tk.Frame(panel, height=5, bg=background)
-        track.pack(side='bottom', fill='x')
-        self.lobby_report_progress = ttk.Progressbar(track, style='Fullscreen.Horizontal.TProgressbar')
-        report = self.lobby_report = tk.Text(panel, height=3, width=1, wrap='word', state='disabled',
-                                            bg=background, fg=self.skin_color(MUTED), relief='flat',
-                                            highlightthickness=0, borderwidth=0, font=('Segoe UI', 10))
-        scroll = ttk.Scrollbar(panel, command=report.yview)
-        scroll.pack(side='right', fill='y')
-        report.configure(yscrollcommand=scroll.set)
-        report.tag_configure('phase', foreground=self.skin_color(ACCENT))
-        report.pack(fill='both', expand=True)
-        self.fullscreen_status_width = None
-        self.fullscreen_status_values = None
+        # Depends on: phoenix_menu_panels shipping with the embedded menu on both platforms.
+        from phoenix_menu_panels import build_fullscreen_status
+        build_fullscreen_status(self, (PANEL, MUTED, ACCENT))
 
     def show_fullscreen_scene(self):
         self.current_panel = 'home'
@@ -2145,62 +2119,8 @@ class Desktop:
             label.configure(wraplength=max(1, width - 24))
 
     def refresh_fullscreen_status(self):
-        connection = f'{self.connected_server_name.get()} · {self.server_connection_text.get()}'
-        map_notice = self.map_status.get() if self.map_sync is not None else ''
-        progress = self.visible_map_progress
-        if progress is not None and not map_notice:
-            map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
-        map_queue = self.map_queue_notice.get() if getattr(self, 'map_active', None) is not None else ''
-        in_lobby = (self.current_panel == 'lobbies' and self.room is not None and not self.entry_open
-                    and self.lobby_panel.winfo_manager())
-        release = str(self.release_progress.cget('text'))
-        messages = ((self.status.get(), self.preparation.get(), map_queue, map_notice, release) if in_lobby
-                    else (release, map_queue or map_notice, self.preparation.get(), self.status.get()))
-        activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
-            'Community service connected.', 'Checking community service…')))
-        phase = self.phase.get() if in_lobby else None
-        values = connection, activity, progress, phase
-        if values == self.fullscreen_status_values:
-            return
-        self.fullscreen_status_values = values
-        if in_lobby:
-            report = self.lobby_report
-            if not self.lobby_report_panel.winfo_manager():
-                for widget in (self.fullscreen_server, self.fullscreen_activity, self.fullscreen_progress):
-                    widget.pack_forget()
-                self.lobby_report_panel.pack(fill='x')
-                top = '1.0'
-            else:
-                top = report.index('@0,0')
-            report.configure(state='normal')
-            report.delete('1.0', 'end')
-            report.insert('end', phase, 'phase')
-            report.insert('end', '\n' + connection)
-            if activity:
-                report.insert('end', '\n' + activity)
-            report.configure(state='disabled')
-            report.yview(top)
-            if progress is None:
-                self.lobby_report_progress.place_forget()
-            else:
-                self.lobby_report_progress.configure(value=progress[0], maximum=progress[1])
-                self.lobby_report_progress.place(relwidth=1, relheight=1)
-            return
-        if self.lobby_report_panel.winfo_manager():
-            self.lobby_report_panel.pack_forget()
-            self.fullscreen_server.pack(fill='x')
-        self.fullscreen_server.configure(text=connection)
-        self.fullscreen_activity.configure(text=activity)
-        if activity and not self.fullscreen_activity.winfo_manager():
-            self.fullscreen_activity.pack(fill='x', after=self.fullscreen_server)
-        elif not activity:
-            self.fullscreen_activity.pack_forget()
-        if progress is None:
-            self.fullscreen_progress.pack_forget()
-        else:
-            self.fullscreen_progress.configure(value=progress[0], maximum=progress[1])
-            if not self.fullscreen_progress.winfo_manager():
-                self.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
+        from phoenix_menu_panels import refresh_fullscreen_status
+        refresh_fullscreen_status(self)
 
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""
