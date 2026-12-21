@@ -433,7 +433,9 @@ class CommunityGame:
                     raise CommunityError('This vehicle map requires a private match on the primary Direct host.')
                 from vehicle_actions import VehicleActions
                 run = staged_session(self.workspace, Path(prepared['path']).parent, package=self.package)
-                relay = VehicleActions(run, sender)
+                # FIX(vehicle-retail-focus) backend #926
+                # Depends on: the exact RetailSession used by _run to join this match.
+                relay = VehicleActions(run, sender, retail_session=self.retail_session)
             with self.lock:
                 if self.stop_requested:
                     self.status = 'stopped'

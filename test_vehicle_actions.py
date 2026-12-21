@@ -63,7 +63,7 @@ class VehicleEventsTest(unittest.TestCase):
         self.append(b'\nVEHICLE_ACTION|fire|42\r\n')
         self.assertTrue(relay.poll(lambda: True))
         relay.shot.join(2)
-        focus.assert_called_once_with(self.run_dir)
+        focus.assert_called_once_with(self.run_dir, retail_session=None)
         self.assertEqual(self.send.call_args_list, [call('bound', 42), call('fire', 42)])
         self.append(b'VEHICLE_ACTION|fire|42\nRECONNECTING_TO_FIXED_SERVER\n' + READY +
                     b'VEHICLE_ACTION|fire|42\nVEHICLE_BOUND|8\nVEHICLE_ACTION|fire|8\nVEHICLE_ACTION|exit|8\n')
@@ -86,6 +86,49 @@ class VehicleEventsTest(unittest.TestCase):
         relay.poll(lambda: True)
         relay.shot.join(2)
         self.send.assert_called_with('fire', 42)
+
+    def test_fresh_shot_does_not_wait_for_a_slow_same_seat_renewal(self):
+        clock = self.enterContext(patch('vehicle_actions.time', SimpleNamespace(monotonic=Mock(return_value=10))))
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|42\n')
+        relay.poll(lambda: True)
+        fired = threading.Event()
+
+        def send(action, instance):
+            if action == 'bound':
+                fired.wait(1)
+                clock.monotonic.return_value = 11
+            elif action == 'fire':
+                fired.set()
+            return True
+
+        self.send.side_effect = send
+        self.append(b'VEHICLE_ACTION|fire|42\nVEHICLE_BOUND|42\n')
+        self.assertTrue(relay.poll(lambda: True))
+        relay.shot.join(2)
+        self.assertTrue(fired.is_set())
+        self.assertEqual(self.send.call_args_list.count(call('fire', 42)), 1)
+        self.assertEqual(self.send.call_args_list.count(call('bound', 42)), 2)
+
+    def test_unconfirmed_bind_cannot_be_treated_as_a_renewal(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        self.send.return_value = None
+        self.append(READY + b'VEHICLE_BOUND|42\n')
+        relay.poll(lambda: True)
+        self.send.return_value = True
+        self.append(b'VEHICLE_BOUND|42\nVEHICLE_ACTION|fire|42\n')
+        with patch.object(relay, '_dispatch', wraps=relay._dispatch) as dispatch:
+            def send(action, instance):
+                if action == 'bound':
+                    dispatch.assert_not_called()
+                return True
+
+            self.send.side_effect = send
+            self.assertTrue(relay.poll(lambda: True))
+        relay.shot.join(2)
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('bound', 42), call('fire', 42)])
 
     def test_slow_fire_never_queues_or_blocks_a_bound_and_exit(self):
         self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
@@ -130,7 +173,7 @@ class VehicleEventsTest(unittest.TestCase):
         self.append(READY + b'VEHICLE_BOUND|16\nVEHICLE_ACTION|fire|16\n')
         relay.poll(lambda: True)
         relay.shot.join(2)
-        focus.assert_called_once_with(self.run_dir)
+        focus.assert_called_once_with(self.run_dir, retail_session=None)
         focus.return_value.close.assert_called_once_with()
         focus.side_effect = OSError('missing process')
         self.append(b'VEHICLE_ACTION|fire|16\n')
@@ -288,6 +331,75 @@ class DirectVehicleTest(unittest.TestCase):
         self.assertEqual([json.loads(request.kwargs['body']) for request in self.http.request.call_args_list],
                          [dict(matchId='a'*32, grant='b'*32, action=action, instance=42, seq=i)
                           for i, action in enumerate(('board', 'exit'), 1)])
+
+    def test_fullscreen_travel_uses_the_owned_menu_process_for_vehicle_fire(self):
+        import phoenix_retail_start as retail
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        run, artifact = base / 'lobby-install-vehicle', base / 'menu'
+        run.mkdir()
+        (artifact / 'native').mkdir(parents=True)
+        receipt = artifact / 'native/execution.json'
+        send = self.client.vehicle_sender(self.target())
+        self.enterContext(patch.dict(sys.modules, owned_native_session=SimpleNamespace(run_owned_job=Mock())))
+        self.enterContext(patch('vehicle_actions.os', SimpleNamespace(name='nt', fstat=os.fstat)))
+        self.enterContext(patch('vehicle_actions.time', SimpleNamespace(monotonic=lambda: 5)))
+        user, kernel = Mock(), Mock()
+        self.enterContext(patch('direct_client.C.WinDLL', create=True,
+                                side_effect=lambda name, **kw: {'user32': user, 'kernel32': kernel}[name]))
+        # Only the OS window/process calls are simulated. Use the real focus
+        # lookup, travel, input file, fire worker, sender and HTTP serialization.
+        pid = 3311
+        user.GetForegroundWindow.return_value = 42
+        kernel.OpenProcess.return_value = 17
+        kernel.WaitForSingleObject.return_value = 258
+
+        def host(_run, command, root, env, folder, *, menu_workdir, retail_session):
+            session = retail_session
+            session.artifacts = base / ('1' * 32)
+            session.joining = True
+            actual = dict(argv=command, cwd=str(menu_workdir), status='running', pid=pid, assigned_suspended=True)
+            receipt.write_text(json.dumps(actual))
+            self.assertFalse((run / 'execution/execution.json').exists())
+            relay = VehicleActions(run, send, retail_session=session)
+
+            def poll(events):
+                with (run / 'events.txt').open('ab') as stream:
+                    stream.write(events)
+                self.assertTrue(relay.poll(lambda: True))
+                if relay.shot:
+                    relay.shot.join(2)
+                    self.assertFalse(relay.shot.is_alive())
+
+            def fire(foreground=pid, image=command[0]):
+                user.GetWindowThreadProcessId.side_effect = lambda _, p: setattr(p._obj, 'value', foreground) or 1
+                kernel.QueryFullProcessImageNameW.side_effect = lambda h, f, b, n: setattr(b, 'value', image) or True
+                poll(b'VEHICLE_ACTION|fire|2\n')
+
+            def during_travel(_):
+                poll(READY + b'VEHICLE_BOUND|2\n')
+                fire()
+                fire(foreground=pid + 1)
+                fire(image=str(base / 'other.exe'))
+                receipt.write_text(json.dumps(dict(actual, status='terminal')))
+                fire()
+                receipt.write_text(json.dumps(actual))
+                fire()
+                (artifact / f'match-{session.artifacts.name}.txt').write_bytes(b'RETURNED')
+                return False
+
+            with patch.object(session.stopped, 'wait', side_effect=during_travel):
+                session.travel('127.0.0.1:20500', 'test', run)
+            fire()  # The same process is still open, but the player is home.
+            poll(b'VEHICLE_ACTION|exit|2\n')
+            return {'exit_code': 0}
+
+        with patch.object(retail, 'window_commands', return_value=''):
+            retail._start_game(base, base / 'game', '/Game/Test', base, artifact, artifact, host)
+        self.assertEqual([call.args[1] for call in self.http.request.call_args_list],
+                         ['/api/vehicle-action', '/api/vehicle-fire', '/api/vehicle-fire', '/api/vehicle-action'])
+        kernel.OpenProcess.assert_called_with(0x101000, False, pid)
+        self.assertEqual(kernel.CloseHandle.call_count, 4)
 
     def test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity(self):
         send = self.client.vehicle_sender(self.target())
