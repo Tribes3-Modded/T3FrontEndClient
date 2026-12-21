@@ -40,7 +40,10 @@ TIMEOUT = 15
 # FIX(asset-pack-flag-stand-unplaced) T3BackEndServer#872: flag_stand is never a client role. A TA flag stand has
 # no collision (the stand is no obstacle, DeadManWalking Dec 20), so the contract makes no row for it to refuse.
 # Depends on: role_gameplay returning no row for a role with no collision shapes; the TA-BASE builder writing none.
-CLIENT_ROLES = frozenset({'generator', 'base_turret'}) | apc.NO_RETAIL_ROLES
+# FIX(asset-pack-sensor-client) T3BackEndServer#877: the client builds the TA sensor on each retail radar, as the host.
+# Depends on: asset_pack_contract building sensor rows (CYLINDER_ROLES, OWN_RECEIVER_ROLES) and lua/client.lua's radar
+# pass placing them on BP_Objective_RadarSensor_C.
+CLIENT_ROLES = frozenset({'generator', 'base_turret', 'sensor'}) | apc.NO_RETAIL_ROLES
 MAX_OBJECTIVES = 8 * 1024 * 1024
 MODEL_RECORD = 1024 * 1024
 ASSET_PATH = re.compile(r'/Game/Community/AssetPacks/(T1|T2|TV|TA)/(BASE|VEH)/[A-Za-z0-9_/]{1,200}\.[A-Za-z0-9_]{1,128}')

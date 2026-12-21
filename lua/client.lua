@@ -90,7 +90,8 @@ local asset_pack_runtime=function(env)
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
  local TURRET='BlueprintGeneratedClass /Game/Topaz/Game/AI/BotPawns/BP_Topaz_BaseTurret.BP_Topaz_BaseTurret_C'
  -- Layout roles this client builds pack collision on (the host's base kit places both on retail actors).
- local CLIENT_LAYOUT_ROLES={generator=true,turret=true}
+ local CLIENT_LAYOUT_ROLES={generator=true,turret=true,radar=true}
+ local RADAR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C'
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced,teamWait=nil,false,{},{},nil,false,{}
  local vehicles,owner,vehicleState
@@ -184,8 +185,18 @@ local asset_pack_runtime=function(env)
   return online or not any
  end
  local function objective_holds(actor)
+  -- A powered objective (the radar) answers from its own replicated TopPoweredComponent: alive while not downed
+  -- (TA's BlownUp), powered while its generator powers it. The generator answers from IsOnline().
+  local comp=nil
+  pcall(function() comp=actor.PoweredComp end)
+  if not valid(comp) then comp=nil end
   return function(name)
    if not valid(actor) then return false end
+   if comp then
+    if name=='alive' then return comp.r_bOwnerDowned~=true end
+    if name=='powered' then return comp.r_bGeneratorPowered~=false end
+    return false
+   end
    if name=='alive' then return actor:IsOnline()~=false end
    if name=='powered' then return team_powered(actor.r_TeamId) end
    return false
@@ -539,6 +550,44 @@ local asset_pack_runtime=function(env)
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the turret fully retail.
         report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=turret|reason='..tostring(problem))
+       end
+      end
+     end
+    end
+   end
+   -- FIX(asset-pack-sensor-client) T3BackEndServer#877: each replicated retail radar gets the TA sensor's collision
+   -- and model, as the host builds them (asset-pack-own-receiver: the radar has no weapon hit box).
+   -- Depends on: the host's base kit spawning each radar placement as BP_Objective_RadarSensor_C at its layout
+   -- anchor on that entry's team; the radar reporting its team through GetTeamId() (1 and 2 on host and client in
+   -- the Dec 21 probe) or r_TeamId. A radar without a team yet waits for a later pass, as a turret does.
+   if type(packRoles)=='table' and packRoles.sensor then
+    for _,radar in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
+     if valid(radar) and valid(radar:GetWorld()) and radar:GetWorld():GetAddress()==current:GetAddress()
+        and radar:GetClass():GetFullName()==RADAR then
+      local address=tostring(radar:GetAddress())
+      local team=-1
+      pcall(function() team=radar:GetTeamId() end)
+      if team~=1 and team~=2 then pcall(function() team=radar.r_TeamId end) end
+      if not built[address] and team~=1 and team~=2 and not teamWait[address] then
+       teamWait[address]=true
+       report('ASSET_PACK_RADAR_TEAM_WAIT|radar='..address)
+      end
+      if not built[address] and (team==1 or team==2) then
+       local slot=entry_for(row,radar,'radar',team)
+       assert(slot,'radar_unmatched='..address)
+       local entry=row.asset_pack_layout[slot]
+       local made,reason=module().placement_shapes(row.asset_pack_gameplay,'radar',entry.source_transform,
+                                                   entry.anchor_position_cm)
+       assert(made,'placement_invalid='..tostring(entry.id)..'|'..tostring(reason))
+       local components,problem=module().apply({valid=valid,report=report,load_class=env.load_class},radar,made)
+       used[slot],built[address]=true,true
+       if components then
+        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
+        show_model(row,radar,entry.id,'sensor',entry.source_transform,true)
+       else
+        -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
+        -- Depends on: apply leaving the radar fully retail.
+        report('ASSET_PACK_COLLISION_FALLBACK|id='..tostring(entry.id)..'|kind=radar|reason='..tostring(problem))
        end
       end
      end

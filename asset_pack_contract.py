@@ -41,9 +41,20 @@ NO_RETAIL_ROLES = frozenset({'vehicle_station', 'vehicle_pad'})
 # and 100 cm tall (P1 match, Dec 20), and asset_pack_shapes.lua building a cylinder from it, collision only.
 # TA's turret collides through its CollisionCylinder (radius 60, height 50), so a base turret builds its cylinder
 # with its boxes: TA 1:1 (DeadManWalking, Dec 20: "yes, engine cylinder"). Only the roles named here build a
-# cylinder; the sensor, flag stand and flag keep a cylinder role retail until each is checked against its own
-# retail actor. The sentry turret has no retail actor built from a pack yet, and stays retail.
-CYLINDER_ROLES = frozenset({'base_turret'})
+# cylinder; the flag stand and flag keep a cylinder role retail until each is checked against its own retail actor.
+# The sentry turret has no retail actor built from a pack yet, and stays retail. TA's radar sensor collides through
+# its CollisionCylinder (radius 40, height 32.5) with its boxes, as the turret does; its retail actor was measured
+# on Dec 21 (#877, asset-pack-own-receiver).
+CYLINDER_ROLES = frozenset({'base_turret', 'sensor'})
+# FIX(asset-pack-own-receiver) #877
+# Depends on: the retail radar's measured collision (BP_Objective_RadarSensor_C, local dev kit probe, Dec 21: every
+# radar on host and client, early and 15 s in): ActorMesh QueryAndPhysics, object 0, BlockAll, and a hidden 192 cm
+# SphereCollision, object 1, that also blocks the Pawn; no part ignores the Pawn while blocking a shot channel, so it
+# has no weapon hit box. asset_pack_shapes.apply reads the row's receiver='template' only when it finds no hit box.
+# A role named here takes shots on its movement copy, as its retail mesh does: one copy per shape, never a second
+# copy of a hit box it doesn't have. Every other role keeps its own hit box (generator BoxCollision, turret
+# CharacterMesh0) and still stays retail without one (asset-pack-weapon-receiver).
+OWN_RECEIVER_ROLES = frozenset({'sensor'})
 # FIX(asset-pack-flag-stand-unplaced) #872
 # Depends on: asset_pack_shapes LAYOUT_ROLES (generator, radar, turret) and ACTOR_ROLES (vehicle station and pad)
 # naming no flag stand, so no host or client ever puts a pack shape on a retail flag stand.
@@ -350,6 +361,8 @@ def role_gameplay(role, entry):
     blocks = entry['gameplay'].get('blocks')
     if isinstance(blocks, dict) and blocks.get('players') is False:
         row['players'] = False
+    if role in OWN_RECEIVER_ROLES:
+        row['receiver'] = 'template'
     return row, None
 
 
