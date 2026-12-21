@@ -897,6 +897,122 @@ class VehicleClientTests(unittest.TestCase):
             tick({W=true});assert(camera and pc.Pawn.input)
         """)
 
+    def test_chase_suppresses_only_our_visible_first_person_fusor_emitters(self):
+        for role in ('grav_cycle','assault_tank','scout_flier'):
+            with self.subTest(role=role):
+                run=self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
+                run("""
+                    local old=StaticFindObject
+                    function StaticFindObject(path)
+                     if path=='/Script/Engine.PrimitiveComponent' then return object() end
+                     return old(path)
+                    end
+                    local gun=object()
+                    function gun:GetOwner()return p end
+                    function p:GetGunMesh1P()return gun end
+                    local list={}
+                    function p:K2_GetComponentsByClass()return list end
+                    local function effect(kind,suffix,owner,visible)
+                     local c=object();c.Asset=object();c.visible=visible
+                     local name='NS_Spinfusor_Heavy_'..kind..suffix
+                     c.Asset.name='NiagaraSystem /Game/VFX/Weapons/Fusor/SpinFusor/Heavy/'..kind..'/'..name..'.'..name
+                     function c:GetClass()return {GetFullName=function()return 'Class /Script/Niagara.NiagaraComponent' end} end
+                     function c:GetOwner()return owner end
+                     function c:GetAttachParent()return gun end
+                     function c:IsVisible()return self.visible end
+                     function c:SetVisibility(v,children)assert(not children);self.visible=v end
+                     list[#list+1]={get=function()return c end}
+                     return c
+                    end
+                    ammo=effect('AmmoEnergy','_1P',p,true)
+                    rail=effect('RailEnergy','_1P',p,true)
+                    hidden=effect('RailEnergy','_1P',p,false)
+                    other=effect('AmmoEnergy','_1P',object(),true)
+                    external=effect('RailEnergy','_3P',p,true)
+                    tick()
+                """)
+                run(f"mount(13,'{role}')")
+                run("""
+                    assert(not ammo.visible and not rail.visible and other.visible and external.visible)
+                    rail.visible=true;tick({},.3);assert(not rail.visible)
+                    possess(p);tick()
+                    assert(rail.visible and ammo.visible and not hidden.visible and other.visible and external.visible)
+                """)
+
+    def test_missing_enemy_visual_tracks_pose_then_yields_to_replica_or_expiry(self):
+        run=self.start()
+        run("""
+            local draws,drops=0,0
+            env.fleet.observer=function(role,id)
+             assert(role=='assault_tank' and id==42)
+             return {observer=function(w,p,r)
+              assert(w==world and r.Yaw==-90)
+              draws=draws+1;lastX=p.X
+             end,release=function()drops=drops+1 end}
+            end
+            local text='42|assault_tank|1|200|50|30|0|-90|0'
+            function send(actor,x)service.spawned(actor,x,'t3vehicleposev1')end
+            send(object(),text);send(pc,'1|invalid|1|0|0|0|0|0|0')
+            send(pc,'42|assault_tank|1|3000000|0|0|0|0|0');tick();assert(draws==0)
+            send(pc,text);tick();assert(draws==1 and lastX==200 and pc.Pawn==p and #actions==0)
+            send(pc,text:gsub('200','400'));tick({},.04);assert(lastX>200 and lastX<400)
+            local car=vehicle(42,'assault_tank')
+            tick();assert(drops==1 and #actions==0)
+            visible[42]=nil;tick()
+            send(pc,text);tick();tick({},1.6);assert(drops==2)
+            send(pc,text);tick();service.stop();assert(drops==3)
+        """)
+
+    def test_observer_mesh_uses_pack_paint_without_creating_a_pawn(self):
+        lua=LuaRuntime()
+        lua.globals().modules=lua.table()
+        lua.execute(FIXTURE)
+        for name in ('fleet','model'):
+            lua.globals().modules[name]=lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+        lua.execute("""
+            env.rows.packs={{id='TA-VEH',sha256=string.rep('a',64)}}
+            local base='/Game/Community/AssetPacks/TA/VEH/Test/'
+            local choice={spec={role='assault_tank',mesh=base..'Tank',paints={base..'Paint'},scale=1.92},
+                          seats={Seat_Driver={name='Seat_Driver'}}}
+            local cls,mesh,mat=object(),object(),object()
+            cls.name='Class /Script/Engine.SkeletalMeshActor'
+            mesh.name='SkeletalMesh '..base..'Tank.Tank'
+            mat.name='MaterialInstanceConstant '..base..'Paint.Paint'
+            function StaticFindObject(path)
+             if path=='/Script/Engine.SkeletalMeshActor' then return cls end
+             if path==base..'Tank.Tank' then return mesh end
+             if path==base..'Paint.Paint' then return mat end
+            end
+            local a,c=object(),object()
+            a.authority,a.bReplicates,a.bReplicateMovement=true,false,false
+            a.RootComponent,a.SkeletalMeshComponent=c,c
+            function world:SpawnActor(k,pos,rot)assert(k==cls and pos.X==5);return a end
+            function a:GetClass()return cls end
+            function a:GetOwner()end
+            function a:GetAttachParentActor()end
+            function a:SetActorEnableCollision(v)self.collision=v end
+            function a:GetActorEnableCollision()return self.collision end
+            function a:K2_SetActorLocation(v)self.x=v.X end
+            function a:K2_SetActorRotation(r)self.yaw=r.Yaw end
+            function a:K2_DestroyActor()self.dead=true end
+            function c:SetCollisionEnabled(v)self.collision=v end
+            function c:GetCollisionEnabled()return self.collision end
+            function c:SetRelativeScale3D(v)self.scale=v end
+            function c:GetSkeletalMeshAsset()return self.mesh end
+            function c:SetSkeletalMeshAsset(m)self.mesh=m end
+            function c:SetMaterial(i,m)self.mat=m end
+            function c:GetMaterial(i)return self.mat end
+            function c:SetVisibility(v,b)self.visible=v end
+            local fleet=modules.fleet(env,{choice},modules.model)
+            fleet.prepare(world)
+            local model=fleet.observer('assault_tank',42)
+            model.observer(world,{X=5},{Yaw=0})
+            assert(c.mesh==mesh and c.mat==mat and c.scale.X==1.92 and c.visible)
+            assert(a.collision==false and c.collision==0 and pc.Pawn==p and not fleet.lookup(a))
+            model.observer(world,{X=20},{Yaw=30})
+            assert(a.x==20 and a.yaw==30 and model.release() and a.dead)
+        """)
+
     def test_fleet_quarantines_only_the_lost_attachment_between_scans(self):
         lua = LuaRuntime()
         lua.globals().modules = lua.table()

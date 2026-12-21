@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-20
+- Updated: 2026-12-21
 - Target: not set
 - Repos: client, backend
 
@@ -74,6 +74,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #649 Join fails: 'client Job reported more than one session' after menu-game fallback
 - [ ] #663 Changing lobby settings after a match needs a Starter restart (different revision of an open map asset)
 - [ ] #672 Match preparation never replaces stale community files; it always falls back to a folder of its own
+- [ ] #676 Restart match asks for a reason after the match is over (host + client)
 
 ## Progress log
 
@@ -254,3 +255,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-20: #663 on dev/aoakeley: cause found on DMW's PC (Blueshift, test .010). TA-VEH is installed there, so the vehicles-off match also staged it, with the tank mesh's published bytes; vehicles-on needs the render copy, so that join found another revision of SK_VEH_Beowulf.uexp in the menu's game. The tank now takes the render copy either way. Once the menu's last match is back home, a changed community file is replaced; a file the game still holds open makes the Starter close and restart the home game itself. A running match still refuses. Targeted tests and guards pass and fail without the fixes. Not verified in game.
 - 2026-12-20: #663 again on test .012 (backend #919): the vehicles-off match staged the installed TA-VEH 2026.12.19.001; the vehicles-on match needs 2026.12.20.001, which renamed four material files. mount_match swapped the changed files, but the old names stayed, and vehicle_assets refused the pack folder on every join until a Starter restart. Fix (menu-retire-old-pack-files): between matches the menu's join removes files in a pack folder this match stages but does not list. Guards fail with it reverted. Not verified in game.
 - 2026-12-20: #672 opened (low): the Starter's --prepare-only --menu-open process never gets #666's replace_stale, so a changed file always falls back to a folder of its own. Found on #671; no code yet.
+- 2026-12-21: #676 (dev/aoakeley): Restart after the match is over skips the reason dialog and sends "Rematch" (older hosts accept it); mid-match dialog unchanged; duplicate restart_match removed. Guards rematch-without-reason pass with revert proof; not yet verified on GS01. Host: T3BackEndServer#933.

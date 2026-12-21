@@ -254,11 +254,16 @@ return function(env)
  -- Accept only the server's instance id, never an asset path, position
  -- or input. The actor channel and the controller RPC can arrive either way.
  local pending,effects={},{}
+ local padOrders={}
  local function pad(controller,text)
   if not localViewer(controller) or type(text)~='string' or #text>74 then return end
   local id,sign,serial=text:match('^([%w_:-]+)|([+-])([1-9]%d*)$')
   if id and #id<=64 and #serial<=8 then
-   lights('begin',id,lastTick,tonumber(serial),sign=='-')
+   local prior=padOrders[id]
+   local n=tonumber(serial)
+   if prior and (n<prior.n or (n==prior.n and (prior.done or sign=='+'))) then return end
+   padOrders[id]={n=n,done=sign=='-'}
+   lights('begin',id,lastTick,n,sign=='-')
    anim('pad',id,tonumber(serial),sign=='-',lastTick)
   elseif #text<=64 and text:match('^[%w_:-]+$') then
    lights('begin',text,lastTick) -- hosts predating order cancellation
@@ -269,7 +274,11 @@ return function(env)
  local function board(controller,text)
   if not localViewer(controller) or type(text)~='string' or #text>74 then return end
   local id,serial=text:match('^([%w_:-]+)|([1-9]%d*)$')
-  if id and #id<=64 and #serial<=8 then anim('board',id,tonumber(serial),lastTick) end
+  if id and #id<=64 and #serial<=8 then
+   local n=tonumber(serial)
+   if padOrders[id] and padOrders[id].n==n then padOrders[id].done=true end
+   anim('board',id,n,lastTick)
+  end
  end
  local function wreck(controller,text)
   if localViewer(controller) and type(text)=='string' and #text<=8 and text:match('^[1-9]%d*$') then
@@ -278,7 +287,63 @@ return function(env)
    debris('begin',id,lastTick)
   end
  end
- local function spawned(controller,text)
+ -- FIX(vehicle-observer-view) backend #932
+ -- Depends on: authenticated local controller dispatch, pinned choices and replica priority.
+ -- This table is deliberately outside the seat, damage and collision registries.
+ local poses={}
+ local function pose(text)
+  if #text>96 or not env.fleet or not env.fleet.observer then return end
+  local id,role,team,x,y,z,pitch,yaw,roll=text:match(
+    '^([1-9]%d*)|([a-z_]+)|([12])|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
+  if not id or #id>8 or (role~='grav_cycle' and role~='assault_tank' and role~='scout_flier') then return end
+  id=tonumber(id)
+  local dest={tonumber(x),tonumber(y),tonumber(z),tonumber(pitch),tonumber(yaw),tonumber(roll)}
+  for i,v in ipairs(dest) do if math.abs(v)>(i<=3 and 2000000 or 360) then return end end
+  local r=poses[id]
+  if not r then
+   local count=0
+   for _ in pairs(poses) do count=count+1 end
+   if count>=16 then return end
+   r={role=role,team=team,at=dest}
+   poses[id]=r
+  elseif r.role~=role or r.team~=team then return end
+  r.dest,r.seen=dest,lastTick
+ end
+ local function clearPose(id,r)
+  if r.model then pcall(r.model.release) end
+  poses[id]=nil
+ end
+ local function observers(now)
+  for id,r in pairs(poses) do
+   if now<r.seen or now-r.seen>1.5 or not localViewer(pc) or not env.matchLive()
+       or view.replica(id) then
+    clearPose(id,r)
+   else
+    local ok,why=pcall(function()
+     if not r.model then r.model=assert(env.fleet.observer(r.role,id)) end
+     local alpha=math.min(1,math.max(0,now-(r.updated or now))*14)
+     local v=r.at
+     for i=1,6 do
+      local delta=r.dest[i]-v[i]
+      if i>3 then delta=(delta+180)%360-180 end
+      v[i]=v[i]+alpha*delta
+     end
+     r.model.observer(world,{X=v[1],Y=v[2],Z=v[3]},{Pitch=v[4],Yaw=v[5],Roll=v[6]})
+     if not r.updated then env.report('VEHICLE_OBSERVER|draw|'..id..'|'..r.role) end
+     r.updated=now
+    end)
+    if not ok then
+     clearPose(id,r)
+     env.report('VEHICLE_OBSERVER_ERROR|'..tostring(why):sub(1,100))
+    end
+   end
+  end
+ end
+ local function spawned(controller,text,tag)
+  if tag=='t3vehicleposev1' then
+   if localViewer(controller) and type(text)=='string' then pose(text) end
+   return
+  end
   if not localViewer(controller) or type(text)~='string' or #text>8 or not text:match('^[1-9]%d*$') then return end
   local id=tonumber(text)
   local count=0
@@ -367,8 +432,70 @@ return function(env)
   armedFire=false
   return false
  end
+ -- FIX(vehicle-chase-disc) backend #932, Starter #258
+ -- Depends on: remembering our infantry before possession and touching only its exact 1P effects.
+ local infantryBody,hidden,scanAt=nil,{},0
+ local function energy(c,gun)
+  local function owned(o)
+   return valid(o) and same(o:GetWorld(),world) and same(o:GetOwner(),infantryBody)
+  end
+  if not owned(gun) or not owned(c) or c:GetClass():GetFullName()~='Class /Script/Niagara.NiagaraComponent'
+      or not valid(c.Asset) then return end
+  local path=c.Asset:GetFullName()
+  local kind=path:match('^NiagaraSystem /Game/VFX/Weapons/Fusor/SpinFusor/Heavy/(%w+)/')
+  if kind~='AmmoEnergy' and kind~='RailEnergy' then return end
+  local key='NS_Spinfusor_Heavy_'..kind..'_1P'
+  if path~='NiagaraSystem /Game/VFX/Weapons/Fusor/SpinFusor/Heavy/'..kind..'/'..key..'.'..key then return end
+  for i=1,6 do
+   c=c:GetAttachParent()
+   if not owned(c) then return end
+   if same(c,gun) then return path end
+  end
+ end
+ local function restoreGun()
+  for _,r in pairs(hidden) do
+   pcall(function()
+    if valid(infantryBody) and same(infantryBody:GetWorld(),world)
+       and same(infantryBody:GetGunMesh1P(),r.gun) and energy(r.c,r.gun)==r.path then
+     r.c:SetVisibility(true,false)
+    end
+   end)
+  end
+  hidden,scanAt={},0
+ end
+ local checked,gunWarning
+ local function gunEffects(row,now)
+  if not row or not view.chaseActive or not view.chaseActive(pc,row) then
+   if next(hidden) then restoreGun() end
+   if admitted() and env.infantry(pc.Pawn) then infantryBody=pc.Pawn end
+   return
+  end
+  if now<scanAt and now>=scanAt-.2 then return end
+  scanAt=now+.2
+  if not valid(infantryBody) or not same(infantryBody:GetWorld(),world)
+     or (valid(infantryBody.Controller) and not same(infantryBody.Controller,pc)) then return end
+  if not checked then
+   env.signature('/Script/Valhalla.ValCharacter:GetGunMesh1P',{{'ReturnValue','ObjectProperty',0}})
+   env.signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
+   env.signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
+   env.signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
+   checked=true
+  end
+  local gun=infantryBody:GetGunMesh1P()
+  if not valid(gun) then return end
+  local list=infantryBody:K2_GetComponentsByClass(StaticFindObject('/Script/Engine.PrimitiveComponent'))
+  if type(list)~='table' or #list>512 then return end
+  for _,item in ipairs(list) do
+   local c=item:get()
+   local path=energy(c,gun)
+   if path and c:IsVisible() then
+    hidden[c:GetAddress()]={c=c,gun=gun,path=path}
+    c:SetVisibility(false,false)
+   end
+  end
+ end
  local function tick(now)
-  if now<lastTick then serial={} end
+  if now<lastTick then serial={};padOrders={} end
   local owner=valid(pc) and admitted()
   -- A short possession gap is normal. Drop the receipt on a new life,
   -- changed team, time reset, or an expired initial binding window.
@@ -380,6 +507,7 @@ return function(env)
   end
   local ok=owner and not pc.bShowMouseCursor and not pc:IsMoveInputIgnored() and not pc:IsLookInputIgnored()
   local action,pawn,id,boost=view.tick(pc,now,ok)
+  if next(poses) then observers(now) end
   if next(pending) or next(effects) then deployment(now) end
   -- Keep a bound occupant seated through menus, but never grant movement
   -- from this message. Loss of replication or of the Starter expires it.
@@ -400,6 +528,11 @@ return function(env)
   exitArmed=ok and passenger and not leaving
   if not seated then exiting=false end
   if action=='exit' then exiting=true end
+  local effectsOK,why=pcall(gunEffects,row,now)
+  if not effectsOK and not gunWarning then
+   gunWarning=true
+   env.report('VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(why):sub(1,120))
+  end
   local showFire=fire(row,passenger,ok and seated,now)
   lastTick=now
   if row then request=nil end
@@ -471,5 +604,7 @@ return function(env)
   if row then return row.pawn end
  end
  return {tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,board=board,stationReply=stationReply,shot=shot,
-         close=function() closed=true;order=nil;request=nil;pending={};sound('close');lights('close');anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
+         close=function()
+          for id,r in pairs(poses) do clearPose(id,r) end
+          restoreGun();closed=true;order=nil;request=nil;pending={};sound('close');lights('close');anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
 end

@@ -1034,6 +1034,42 @@
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
     {
+      "id": "vehicle-observer-view",
+      "issues": [
+        258
+      ],
+      "summary": "Draw only missing observer models and yield immediately to a real replica.",
+      "depends_on": [
+        "Host viewer admission and current world, vehicle identity and local camera ownership."
+      ],
+      "guards": [
+        "test_team_switch_notice.TeamSwitchNoticeTest.test_vehicle_poses_are_local_visual_events_only",
+        "test_vehicle_client.VehicleClientTests.test_missing_enemy_visual_tracks_pose_then_yields_to_replica_or_expiry",
+        "test_vehicle_client.VehicleClientTests.test_observer_mesh_uses_pack_paint_without_creating_a_pawn"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "in_game": "On Blueshift, order each craft while an opponent watches. Check the pad, moving mesh, return to infantry, weapon effects and late join."
+    },
+    {
+      "id": "vehicle-chase-disc",
+      "issues": [
+        258
+      ],
+      "summary": "Suppress only the local infantry gun energy during a confirmed chase view.",
+      "depends_on": [
+        "Host viewer admission and current world, vehicle identity and local camera ownership."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_chase_suppresses_only_our_visible_first_person_fusor_emitters"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "in_game": "On Blueshift, order each craft while an opponent watches. Check the pad, moving mesh, return to infantry, weapon effects and late join."
+    },
+    {
       "id": "vehicle-exit-view",
       "issues": [
         258
@@ -1623,6 +1659,24 @@
         "test_ci_workflow.CancelSupersededRuns.test_only_pull_request_runs_are_cancelled"
       ],
       "in_game": "not applicable: CI configuration."
+    },
+    {
+      "id": "rematch-without-reason",
+      "issues": [
+        676
+      ],
+      "summary": "Restart match asks no reason after the match is over (room phase stopped, ended or failed): the Starter sends the restart at once with the neutral reason \"Rematch\", so a host that still requires a reason accepts it too (T3BackEndServer#933). Mid match the reason dialog stays. The duplicate restart_match definition is removed.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The host's room phase naming a finished match ('stopped', 'ended', 'failed') and the host restarting it with countdown 0 (T3BackEndServer lobby_controller, rematch-without-reason)."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_restart_after_the_match_is_over_asks_no_reason",
+        "test_desktop_launcher.DesktopTest.test_restart_mid_match_still_asks_for_a_reason"
+      ],
+      "in_game": "pending: on GS01 after the next test release, Restart after a match ends starts the same map with no prompt."
     },
     {
       "id": "vehicle-fire-renewal",
