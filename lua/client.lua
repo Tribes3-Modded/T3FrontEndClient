@@ -2245,7 +2245,11 @@ local ctfFlagHud=(function()
         return not valid(current.Holder)
     end
 
-    local function score_text(icon,row)
+    -- FIX(flag-score-late-drop) T3BackEndServer#937
+    -- Depends on: flag_hud_holder and the native score icon rendering localized drop text.
+    -- CachedHolderInfo can settle before Text, or a late name can overwrite Text alone.
+    local previousDrops,drops
+    local function score_text(icon,row,now)
         local changed=not matches(icon,row)
         local name
         if valid(row.holder) then
@@ -2261,28 +2265,45 @@ local ctfFlagHud=(function()
         end
         local label=icon.Text
         local wrongText=false
+        local key,drop
         if valid(label) then
             local currentText=label:GetText():ToString()
-            -- Reapply the native localized dropped text when its widget was rebuilt
-            -- from current holder data but has not filled in the label yet.
-            wrongText=(name~=nil and currentText~=name) or (name==nil and currentText=='')
+            if name~=nil then
+                wrongText=currentText~=name
+            else
+                key=icon:GetAddress()
+                drop=previousDrops and previousDrops[key]
+                if drop and drop.flag~=row.flag:GetAddress() then drop=nil end
+                -- Learn this icon's native text once per drop. Limit repeat repairs
+                -- if a competing callback keeps writing a different nonempty label.
+                wrongText=not drop or currentText=='' or
+                    (currentText~=drop.text and (now<drop.at or now-drop.at>=1))
+            end
         end
         if changed or wrongText then
             icon:OnFlagHeldChanged(row.flag,row.info,row.info)
-            if name=='' and valid(label) and label:GetText():ToString()~='' then
+            if key and valid(label) then
+                drop={flag=row.flag:GetAddress(),text=label:GetText():ToString(),at=now}
+            elseif name=='' and valid(label) and label:GetText():ToString()~='' then
                 label:SetText(FText(''))
             end
+        end
+        if drop then
+            drops=drops or {}
+            drops[key]=drop
         end
     end
 
     local runtime={}
     function runtime.prepare(pc,world)
         if not same_object(controllerIdentity,pc) or not same_object(worldIdentity,world) then
+            drops=nil
             controllerIdentity,worldIdentity=pc,world
             previousFlag,playerSnapshots,overlayWidgets,overlayBindings={},{},{},{}
             characterClass,characterConfig=nil,nil
             retry,mapWidgets,observedAttachments,previousFlag,scanDelay={},{},{},{},0
         end
+        previousDrops,drops=drops,nil
         runtime.scan(pc,world)
         return snapshot(world)
     end
@@ -2297,7 +2318,7 @@ local ctfFlagHud=(function()
             local view=row.team==team and friendly or enemy
             local icon=view.icons[key]
             if icon then
-                score_text(icon,row)
+                score_text(icon,row,now)
             else
                 missing=true
             end

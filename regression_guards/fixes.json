@@ -191,6 +191,21 @@
       "in_game": "pending: Arx Novena and Beggars Run join, rejoin, carry, drop and return (#555)"
     },
     {
+      "id": "flag-score-late-drop",
+      "issues": [937],
+      "summary": "A former carrier name cannot persist on a dropped CTF score icon with current holder data.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "minimap-flag-handoff",
+        "ctf-chevrons-reconcile",
+        "The native score icon supplies localized drop text through OnFlagHeldChanged."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_score_repairs_late_carrier_text_with_a_current_drop_cache"
+      ],
+      "in_game": "pending: compare both score bars during drops, returns and new pickups on Blueshift."
+    },
+    {
       "id": "flag-hud-late-state",
       "issues": [937],
       "summary": "Repair a late carrier or home update on a loose flag and repeated reversals of local CTF stand labels.",
