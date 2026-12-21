@@ -1438,23 +1438,27 @@
       "issues": [
         648
       ],
-      "summary": "The client's station cook is TA-BASE 2026.12.21.001 exactly as published (pack.json 743e38ab, store manifest 026f59f1, 72 station files), paired with TA-VEH 2026.12.20.001 (pack.json 0cf01890, store manifest 431b9292, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, the terminal and pad render repair still applies to the same mesh bytes, and the terminal's bounds fix follows the new version.",
+      "summary": "The client's station cook is TA-BASE 2026.12.21.002 exactly as published (pack.json 179cb0f6, store manifest 0f7fcb17, 72 station files), paired with TA-VEH 2026.12.21.001 (pack.json 4bd12a0a, store manifest ab7d5680, 64 vehicle files): the vehicle inventory skips the pack's other role folders by name, and every cooked file is mounted as published. The terminal, pad and tank render repairs (vehicle_bind.py TERMINAL, PAD, TANK) and the terminal's 1.4 bounds scale are retired: they undid Unreal applying each bone's bind twice, which Tribes3MapTool fbx-bind-equals-time-0 (#460) fixed at the source, and on the rebuilt meshes they would move correct vertices. vehicle_mounts.lua admits the new TA-VEH digest; its points are unchanged.",
       "code": [
         "vehicle_assets.py",
-        "vehicle_bind.py",
-        "lua/client.lua"
+        "runtime-fixes/vehicle_mounts.lua"
       ],
       "depends_on": [
-        "T3BackEndServer asset_pack_contract.TA_STATION_PACK naming TA-BASE 2026.12.21.001 with the same pack.json sha256."
+        "T3BackEndServer asset_pack_contract.TA_STATION_PACK and TA_VEHICLE_PACK naming TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001 with the same pack.json sha256.",
+        "Tribes3MapTool fbx-bind-equals-time-0 (#460): the packs' FBX bind equal to each bone's time-0 transform, so Unreal cooks the meshes as TA drew them (checked by asset_pack_skin_probe on both builds)."
       ],
       "guards": [
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_base_manifest_is_the_pinned_station_cook",
         "test_vehicle_assets.VehicleVersionTests.test_the_published_ta_veh_manifest_is_the_pinned_vehicle_cook",
+        "test_vehicle_assets.VehicleVersionTests.test_no_pinned_cook_is_repaired_any_more",
+        "test_vehicle_assets.VehicleVersionTests.test_the_mount_profile_names_the_pinned_ta_veh",
         "test_vehicle_assets.VehicleVersionTests.test_ta_base_role_folders_outside_the_station_are_skipped_by_name",
         "test_vehicle_assets.VehicleVersionTests.test_published_cook_and_gameplay_descriptors_use_the_same_release",
-        "test_asset_packs.PlainActorClientTest.test_corrected_terminal_stays_inside_its_render_bounds"
+        "test_vehicle_assets.VehicleAssetsTests.test_session_mounts_the_published_tank_cold_and_warm",
+        "test_vehicle_assets.VehicleAssetsTests.test_both_station_exports_mount_as_published_without_changing_gameplay",
+        "test_asset_packs.PlainActorClientTest.test_the_rebuilt_terminal_keeps_its_own_render_bounds"
       ],
-      "in_game": "pending: TA-BASE 2026.12.21.001 is on the test store gated to 2026.12.21.002; first check on a 2026.12.21.002 Starter with Blueshift."
+      "in_game": "pending: TA-BASE 2026.12.21.002 and TA-VEH 2026.12.21.001 on the test store gated to 2026.12.21.003; check the terminal, pad and Beowulf drawn whole with no repair on a 2026.12.21.003 Starter with Blueshift, and every station weapon mounted."
     },
     {
       "id": "asset-pack-turret-receiver",
@@ -1578,17 +1582,19 @@
       "issues": [
         663
       ],
-      "summary": "An installed TA-VEH is staged into a match with or without vehicles, so its tank always takes the corrected render copy. A vehicles-off match then leaves the same SK_VEH_Beowulf.uexp bytes in the menu's game that a vehicles-on match needs. Before, vehicles-off staged the published bytes, and the vehicles-on join on the same map stopped with 'a different revision of an open map asset' (Blueshift, Dec 20). A render copy that cannot be made leaves TA-VEH out of a vehicles-off match.",
+      "summary": "An installed TA-VEH is staged into a match with or without vehicles, through the same model plan, so a vehicles-off match leaves the same SK_VEH_Beowulf.uexp bytes in the menu's game that a vehicles-on match needs. Before, vehicles-off staged the published bytes while vehicles-on staged a render copy, and the join on the same map stopped with 'a different revision of an open map asset' (Blueshift, Dec 20). Since TA-VEH 2026.12.21.001 (Tribes3MapTool #460) no cook has a render copy, so both stage the published bytes.",
       "code": [
         "vehicle_assets.py",
         "client_entry.py"
       ],
       "depends_on": [
         "client_preparation.stage staging every installed asset pack named in asset_pack_models, whatever the lobby's vehicle setting.",
-        "client_entry calling vehicle_assets.compatible_models whenever TA-BASE or TA-VEH is installed."
+        "client_entry calling vehicle_assets.compatible_models whenever TA-BASE or TA-VEH is installed.",
+        "No pinned cook having a render copy (ta-base-station-repin, Tribes3MapTool fbx-bind-equals-time-0)."
       ],
       "guards": [
-        "test_vehicle_assets.VehicleAssetsTests.test_vehicles_off_and_on_stage_the_same_installed_tank_bytes"
+        "test_vehicle_assets.VehicleAssetsTests.test_vehicles_off_and_on_stage_the_same_installed_tank_bytes",
+        "test_vehicle_assets.VehicleAssetsTests.test_preinstalled_models_mount_unchanged_and_leave_the_installer_intact"
       ],
       "in_game": "pending: Blueshift on GS01, vehicles off then on in one Starter session."
     },

@@ -343,19 +343,6 @@ local asset_pack_runtime=function(env)
   return cm,turn,count
  end
  local function await_pose(component,actor,retail,id,role,model,gameplay)
-  -- FIX(ta-base-station-repin) T3BackEndServer#872: the bounds follow the pinned TA-BASE version.
-  -- Depends on: vehicle_assets.STATION naming TA-BASE 2026.12.21.001.
-  -- The corrected terminal extends to Y=-52.29. The original box (2026.12.19.002 through 2026.12.21.001)
-  -- ends at -30.38 (centre 28.05, half-size 58.43). Expand only its
-  -- visibility bounds, never the host or local movement collision.
-  if role=='vehicle_station' and model.pack=='TA-BASE' then
-   for _,pack in ipairs(gameplay.packs or {}) do
-    if pack.id=='TA-BASE' and pack.version=='2026.12.21.001' then
-     pcall(function() component:SetBoundsScale(1.4) end)
-     break
-    end
-   end
-  end
   posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0}
  end
  -- Show each pending skeletal model once its pose matches, or remove it (retail look) when it never does.

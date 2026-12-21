@@ -23,7 +23,7 @@ BASE_URL = 'https://github.com/T24085/T3FrontEndClient/releases/download/starter
 INDEX = 'starter-update.json'
 # Explicit client inventory for TA-VEH (#258). Host logic and cooked assets stay out of Starter.
 VEHICLE_FILES = (
-    'vehicle_assets.py', 'vehicle_actions.py', 'vehicle_bind.py',
+    'vehicle_assets.py', 'vehicle_actions.py',
     *(f'runtime-fixes/vehicle_{name}.lua' for name in (
         'audio', 'client', 'controls', 'debris', 'driver', 'fleet', 'ground', 'hover', 'hud', 'picker', 'lights', 'anim', 'model', 'mounts', 'nozzles',
         'runtime', 'scenery', 'shot', 'spawn', 'station', 'view')),

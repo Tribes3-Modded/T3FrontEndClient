@@ -831,19 +831,20 @@ class PlainActorClientTest(unittest.TestCase):
         self.assertIn('module().place_actor(ue,row.asset_pack_gameplay,packActor)', block)
         self.assertLess(block.index('place_actor'), block.index('if row.asset_pack_gameplay.vehicles then'))
 
-    def test_corrected_terminal_stays_inside_its_render_bounds(self):
-        for version in ('2026.12.21.001', '2026.12.20.002'):
+    def test_the_rebuilt_terminal_keeps_its_own_render_bounds(self):
+        # Guard for ta-base-station-repin: TA-BASE 2026.12.21.002's terminal is cooked as TA drew it
+        # (Tribes3MapTool#460), so its own bounds reach Y=-52.29 and no pack version scales them any more.
+        # This replaces the 1.4 bounds scale that covered the render-copy repair on 2026.12.21.001.
+        for version in ('2026.12.21.002', '2026.12.21.001'):
             with self.subTest(version=version):
                 rows = self.station_rows().replace(VERSION, version)
                 log, _ = self.run_lua(rows, ClientLuaTest.LAYOUT, actors=self.ACTORS, models=self.MODELS)
                 self.assertFalse([line for line in log.values() if line.startswith('RUNTIME_ERROR')])
                 station, pad = self.models_of()
                 self.assertIsNone(pad.boundsScale)
-                if version == '2026.12.21.001':  # the pinned TA-BASE; 2026.12.20.002 is no longer pinned
-                    self.assertEqual(station.boundsScale, 1.4)
-                    self.assertLess(28.05 - 58.43 * station.boundsScale, -52.29)
-                else:
-                    self.assertIsNone(station.boundsScale)
+                self.assertIsNone(station.boundsScale)
+        client = (Path(__file__).resolve().parent / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertNotIn('component:SetBoundsScale(1.4)', client)
 
     def test_skeletal_models_draw_in_their_forced_reference_pose(self):
         # Guard for asset-pack-skeletal-ref-pose (#633): every skeletal pack model is drawn in its reference pose.

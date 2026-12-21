@@ -1169,8 +1169,9 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                 asset_pack_models=installed_asset_pack_models(workspace)
                 announcement = asset_pack_announcement(args.asset_packs)
                 # FIX(menu-vehicle-toggle-same-bytes) #663: an installed TA-VEH is staged with or without vehicles, so
-                # it always goes through the render plan.
-                # Depends on: vehicle_assets.compatible_models giving the tank its render copy whatever the setting.
+                # it always goes through the same model plan.
+                # Depends on: vehicle_assets.compatible_models mounting every pinned cook as published whatever the
+                # setting.
                 if ({'TA-BASE', 'TA-VEH'} & set(asset_pack_models[1]) or
                         (announcement and any(row['id'] == 'TA-VEH' for row in announcement['packs']))):
                     from vehicle_assets import compatible_models
