@@ -3003,11 +3003,16 @@ local function flag_marker_policy(env)
             stale=seen.key~=key
             seen.key=key
         end
-        -- Replaying the replicated struct leaves the on-screen panel collapsed.
-        -- A clean release wakes it once even when retail already cleared Holder.
-        if seed or (dropped and not seen.dropped) or (not dropped and stale) then
+        -- FIX(flag-hud-late-state) T3BackEndServer#937
+        -- Depends on: flag_hud_holder resolving detachment before the replicated
+        -- holder clears. A late widget callback can undo the first clean release.
+        -- Only retry a conflicting cache, never a matching near-hidden icon.
+        if not dropped or not stale then seen.dropRetry=nil end
+        local retry=dropped and stale and (not seen.dropRetry or now>=seen.dropRetry)
+        if seed or (dropped and not seen.dropped) or (not dropped and stale) or retry then
             widget:OnFlagHeldChanged(flag,info,info)
             seen.wokeAt=now
+            if retry and seen.dropped then seen.dropRetry=now+1 end
         elseif dropped and (not seen.wokeAt or now-seen.wokeAt>=1) and hidden_far(widget,flag,camera) then
             widget:OnFlagHeldChanged(flag,info,info)
             seen.wokeAt=now
@@ -3084,7 +3089,6 @@ local function flag_marker_policy(env)
             w:OnFlagHeldChanged(flag,state,state)
             seen.pending=false
             seen.friendly=w:IsFriendly()
-            seen.stale=false
             return
         end
         local friendly=w:IsFriendly()
@@ -3095,11 +3099,13 @@ local function flag_marker_policy(env)
                 stale=state.bReturned or (friendly==true and index==8) or (friendly==false and index==7)
             end
         end
-        if friendly~=seen.friendly or (stale and not seen.stale) then
+        -- The previous sample was taken before the repair. It cannot tell us
+        -- whether another late callback reversed the label again. The iconAt
+        -- gate above limits these checks to twice a second per unchanged stand.
+        if friendly~=seen.friendly or stale then
             w:OnFlagHeldChanged(flag,state,state)
         end
         seen.friendly=friendly
-        seen.stale=stale
     end
 
     local function sync_local_stands(panel,teams,now)
