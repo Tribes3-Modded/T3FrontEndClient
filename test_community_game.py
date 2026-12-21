@@ -167,6 +167,7 @@ class CommunityGameTest(unittest.TestCase):
         target = dict(self.lobby.match_target(), assetPacks=packs)
         self.lobby.match_target = lambda: target.copy()
         self.lobby.vehicle_sender = lambda target: lambda *args: True
+        game.retail_session = Mock(stable=None)
         game.map_sync = Mock()
         game.map_sync.revision_for.return_value = 'r'
         game.preparation_revision = 'r'
@@ -190,6 +191,7 @@ class CommunityGameTest(unittest.TestCase):
         for argv in (seen[0][1], game._run.call_args.args[0]):
             self.assertEqual(json.loads(argv[argv.index('--asset-packs')+1]), packs)
         self.assertIn(str(run/'prepared.json'), game._run.call_args.args[0])
+        self.assertIs(game.vehicle_actions.retail_session, game.retail_session)
 
     def test_speed_cap_change_during_verification_never_starts_game(self):
         target = self.lobby.match_target()

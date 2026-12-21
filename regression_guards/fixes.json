@@ -1706,6 +1706,52 @@
         "test_objective_anim.LoopWiringTest.test_the_release_carries_it_without_the_update_index"
       ],
       "in_game": "pending: needs the rebuilt TA-BASE (Map Tool #455) on the test store and pinned; then the generator loops in game and stops when destroyed."
+    },
+    {
+      "id": "vehicle-fire-renewal",
+      "issues": [926],
+      "summary": "A fresh fire event need not wait behind renewal of a previously accepted seat (T3BackEndServer#926).",
+      "code": ["vehicle_actions.py"],
+      "depends_on": ["Independent fire and seat cursors in Direct, owned window focus, active session and host authorization."],
+      "guards": [
+        "test_vehicle_actions.VehicleEventsTest.test_fresh_shot_does_not_wait_for_a_slow_same_seat_renewal",
+        "test_vehicle_actions.VehicleEventsTest.test_unconfirmed_bind_cannot_be_treated_as_a_renewal",
+        "test_vehicle_actions.VehicleEventsTest.test_suspended_reader_drops_aged_shots_including_partial_lines"
+      ],
+      "in_game": "pending: held fire across multiple seat renewals on Blueshift."
+    },
+    {
+      "id": "vehicle-fire-feedback",
+      "issues": [926],
+      "summary": "Show missing mount data or a host refusal only for the current occupied vehicle (T3BackEndServer#926).",
+      "code": ["runtime-fixes/vehicle_client.lua"],
+      "depends_on": ["Host T3VehicleStationV1 fire receipts for this ride and a verified local crew attachment."],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_fire_refusal_is_private_temporary_and_for_the_current_ride",
+        "test_vehicle_client.VehicleClientTests.test_fire_requires_full_pack_digest_and_unique_vehicle_pack"
+      ],
+      "in_game": "pending: seated HUD and exit on Blueshift."
+    },
+    {
+      "id": "vehicle-retail-focus",
+      "issues": [926],
+      "summary": "Windows fullscreen travel keeps the menu's owned game. Verify its native process receipt for mounted fire while the player is in the matching session (T3BackEndServer#926).",
+      "code": [
+        "community_game.py",
+        "vehicle_actions.py",
+        "phoenix_retail_start.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "The fullscreen host recording native/execution.json under the same menu artifact used to launch the game.",
+        "Matching player travel, process image and PID, live foreground window and active vehicle binding."
+      ],
+      "guards": [
+        "test_vehicle_actions.DirectVehicleTest.test_fullscreen_travel_uses_the_owned_menu_process_for_vehicle_fire",
+        "test_community_game.CommunityGameTest.test_vehicle_pins_replace_ordinary_preparation_even_on_the_same_map_revision",
+        "test_vehicle_actions.VehicleEventsTest.test_background_or_unavailable_owned_window_drops_shot_only"
+      ],
+      "in_game": "pending: Blueshift fullscreen mounted fire, Alt+Tab, re-entry and return to menu."
     }
   ]
 }
