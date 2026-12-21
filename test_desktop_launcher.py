@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import tkinter as tk
 import tkinter.font as tkfont
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from unittest.mock import Mock, patch
 
 from desktop_launcher import (Desktop, GAME_DEFAULT_READOUT, LOBBY_LOCK_RULES_ENABLED,
@@ -1909,7 +1910,7 @@ class DesktopTest(unittest.TestCase):
 
         root = tk.Tk()
         root.attributes('-alpha', 0)
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         app = object.__new__(Desktop)
         with TemporaryDirectory() as directory, patch('player_profile.user_profile_root',
                                                        return_value=Path(directory)):

@@ -1,6 +1,7 @@
 import sys
 import tkinter as tk
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -28,7 +29,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_all_time_boards_keep_tabs_and_sorting_separate(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         requests = []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
@@ -205,7 +206,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_public_only_stats_show_cross_server_career_without_a_ranked_queue(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         history_requests = []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
@@ -250,7 +251,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_shared_ranking_is_an_additive_stats_view_available_to_public_guests(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         requests = []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='stats',
@@ -321,7 +322,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def queue_panel(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         desktop = SimpleNamespace(root=root, embedded=True, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),
@@ -426,7 +427,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_play_queue_ballot_loading_and_profile_controls(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         navigated, requests = [], []
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
@@ -485,7 +486,7 @@ class RankedLauncherTests(unittest.TestCase):
 
     def test_discord_join_uses_an_idle_linked_ranked_panel(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         desktop = SimpleNamespace(root=root, embedded=False, closing=False, current_panel='pug', game_status='idle',
                                   controls_busy=False, play_actions=tk.Frame(root), sidebar=tk.Frame(root),

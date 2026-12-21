@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import tkinter as tk
 from types import SimpleNamespace
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from unittest.mock import Mock, patch
 
 from skin_contract import TARGETS
@@ -89,7 +90,7 @@ class DesignTests(unittest.TestCase):
             root = tk.Tk()
         except tk.TclError:
             self.skipTest('Tk display required')
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         with patch.object(sys, 'path', [str(Path(__file__).parent / 'experimental/direct-hosting/src'), *sys.path]):
             from desktop_launcher import Desktop
@@ -168,7 +169,7 @@ class DesignTests(unittest.TestCase):
             root = tk.Tk()
         except tk.TclError:
             self.skipTest('Tk display required')
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
 
         def finish(panel):

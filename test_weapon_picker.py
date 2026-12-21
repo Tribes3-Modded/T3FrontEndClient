@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import tkinter as tk
 from types import SimpleNamespace
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from unittest.mock import Mock, patch
 
 from desktop_launcher import Desktop
@@ -41,7 +42,7 @@ class WeaponPickerTest(unittest.TestCase):
         from player_profile import THUMPER_WEAPON_SKINS, load_weapon_loadout
         root = tk.Tk()
         root.withdraw()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
@@ -69,7 +70,7 @@ class WeaponPickerTest(unittest.TestCase):
     def test_reopened_starter_uses_manually_chosen_folder_and_all_saved_skins(self):
         root = tk.Tk()
         root.withdraw()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
@@ -154,7 +155,7 @@ class WeaponPickerTest(unittest.TestCase):
         from skin_materials import WORLD_PACK
         root = tk.Tk()
         root.withdraw()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)
         desktop.button = lambda *args, **kwargs: Desktop.button(desktop, *args, **kwargs)
@@ -221,7 +222,7 @@ class WeaponPickerTest(unittest.TestCase):
     def test_armor_tab_can_open_catalog_and_remember_the_selected_folder(self):
         root = tk.Tk()
         root.withdraw()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=Mock(), closing=False)
         desktop.schedule_ui = root.after
         desktop.label = lambda *args, **kwargs: Desktop.label(desktop, *args, **kwargs)

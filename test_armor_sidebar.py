@@ -2,6 +2,7 @@
 import sys
 import tkinter as tk
 import unittest
+from test_tk_cleanup import cleanup_tk_root
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -14,7 +15,7 @@ from desktop_launcher import Desktop
 class ArmorSidebarTests(unittest.TestCase):
     def panel(self, server, coordinator=None, *, embedded=None):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
+        cleanup_tk_root(self, root)
         root.withdraw()
         navigated = []
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), show_panel=navigated.append)
