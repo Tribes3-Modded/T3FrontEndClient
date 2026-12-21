@@ -60,7 +60,8 @@ return function(env)
   wait='Vehicle pad busy    •    Try again shortly',
   limit='Team vehicle limit or replacement cooldown',
   blocked='Deployment failed    •    Check the pad and try again',
-  entry='Boarding failed    •    Try again at the terminal'
+  entry='Boarding failed    •    Try again at the terminal',
+  prematch='Vehicle station locked    •    Opens when the match starts'
  }
  local closed,lastTick=false,0
  local order,showingPicker,request
@@ -94,7 +95,12 @@ return function(env)
   else return end
   due=0
  end
- local function onFoot(now,p)
+ -- FIX(vehicle-prematch-order) backend #907, Starter #667: an order or boarding request before play is live
+ -- is refused here and never sent. Retail respawns every pawn as play starts; an order held across that
+ -- crashed the client (exit 3, Blueshift TA, test .011). The host refuses as well ('prematch').
+ -- Depends on: env.matchLive (shared vehicle_runtime.lua) and tick() dropping order/request when not live.
+ local locked='Vehicle station    •    Opens when the match starts'
+ local function onFoot(now,p,live)
   local station=env.nearby(p,pc.PlayerState.r_TeamId)
   if order then
    if not same(order.pawn,p) or not same(order.state,pc.PlayerState)
@@ -115,7 +121,10 @@ return function(env)
   if count==0 then
    armed,boardArmed=station,car
   else
-   if count==1 and now>=waiting then
+   if count==1 and now>=waiting and not live and (station or car) then
+    request,order=nil,nil
+    hint,waiting,due=replies.prematch,now+2,0
+   elseif count==1 and now>=waiting then
     if ride and car and car==boardArmed then
      request=nil
      env.report('VEHICLE_ACTION|board|'..car.id)
@@ -137,6 +146,7 @@ return function(env)
    -- Denials and passenger requests keep the concise HUD without an active bay.
    return hint
   end
+  if not live then return locked end
   local prompt=station and 'Vehicle station\nF5  Grav Cycle     F6  Beowulf     F7  Shrike'
   -- FIX(vehicle-picker-fallback) #258
   -- Depends on: retaining the text prompt and the passenger action when both are in range.
@@ -383,8 +393,10 @@ return function(env)
   end
   local text,picker
   if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint=nil,0,nil end
+  local live=env.matchLive()
+  if not live and (order or request) then order,request,waiting,hint=nil,nil,0,nil end
   if ok and not row and env.infantry(pc.Pawn) and pc.Pawn.bInitialized==true then
-   text,picker=onFoot(now,pc.Pawn)
+   text,picker=onFoot(now,pc.Pawn,live)
   else
    armed,boardArmed=false,nil
   end

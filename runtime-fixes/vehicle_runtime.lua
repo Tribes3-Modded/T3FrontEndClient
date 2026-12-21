@@ -11,6 +11,19 @@ return function(env)
   return same(w,world) and w:GetFullName()==worldName and valid(env.gs)
       and same(env.gs:GetWorld(),world) and env.gs:HasAuthority()==env.host
  end
+ -- FIX(vehicle-prematch-order) backend #907: stations open only in live play. Retail respawns every pawn
+ -- when play starts, and an order held across that crashed the client (exit 3, Blueshift TA, test .011).
+ -- Depends on: the replicated r_GameplayPhaseInfo tag (WaitingForPlayers/WaitingArea/WaitingShip before
+ -- play) read the same way on host and client; vehicle_host and vehicle_client refusing when this is false.
+ local livePhases={['GamePhase.GameplayStartPhase']=true,['GamePhase.OvertimePhase']=true,['GamePhase.SuddenDeath']=true}
+ function env.matchLive()
+  local gs=env.gs
+  if not (valid(gs) and same(gs:GetWorld(),world)) then return false end
+  local ok,live=pcall(function()
+   return gs:HasMatchEnded()==false and livePhases[gs.r_GameplayPhaseInfo.Phase.TagName:ToString()]==true
+  end)
+  return ok and live==true
+ end
  assert(env.worldMatches(world) and env.scope():IsServer(world)==env.host,'vehicle network world required')
  local shapes=env.shapes or assert(loadfile(env.directory..'asset_pack_shapes.lua'))()
  env.shapes=shapes

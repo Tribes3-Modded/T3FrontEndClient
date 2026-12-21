@@ -23,6 +23,9 @@ world,gs,sys,clock,pc,ps,p=object(),object(),object(),object(),object(),object()
 function sys:IsServer() return false end
 function sys:IsStandalone() return false end
 now,live,keys,events,actions=0,true,{},{},{}
+phase,ended='GamePhase.GameplayStartPhase',false
+function gs:HasMatchEnded() return ended end
+gs.r_GameplayPhaseInfo={Phase={TagName={ToString=function() return phase end}}}
 function clock:GetTimeSeconds(w) assert(w==world);return now end
 function clock:IsGamePaused() return false end
 function ExecuteInGameThreadWithDelay(ms,fn)
@@ -1094,6 +1097,30 @@ class VehicleClientTests(unittest.TestCase):
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|board|65', 'VEHICLE_ACTION|assault_tank|0',
                                           'VEHICLE_ACTION|board|65'])
+
+    # GUARD(vehicle-prematch-order) T3BackEndServer#907
+    def test_prematch_order_is_refused_locally_and_never_sent(self):
+        run = self.start()
+        run("""
+            phase='GamePhase.WaitingForPlayers'
+            tick();assert(label.text:find('Opens when the match starts') and not label.text:find('F5'))
+            tick({F5=true});assert(#actions==0 and label.text:find('Vehicle station locked'))
+            tick();tick({F7=true});tick({F8=true});assert(#actions==0)
+            phase='GamePhase.WaitingShip';tick(nil,3);tick({F6=true});assert(#actions==0)
+            phase='GamePhase.GameplayStartPhase'
+            tick(nil,3);assert(label.text:find('F5  Grav Cycle'))
+            tick({F5=true});assert(#actions==1 and label.text:find('Requesting Grav Cycle'))
+            -- Play stops being live with the order in flight: drop it and ignore late progress.
+            phase='GamePhase.GameplayEndedPhase';tick()
+            service.stationReply(pc,'grav_cycle|deploy');tick()
+            assert(not label.text:find('Deploying') and label.text:find('Opens when the match starts'))
+            -- A host refusal reaches the player too.
+            phase='GamePhase.GameplayStartPhase';tick(nil,5)
+            tick({F6=true});assert(#actions==2)
+            service.stationReply(pc,'assault_tank|prematch');tick()
+            assert(label.text:find('Vehicle station locked'))
+            ended=true;tick(nil,3);tick({F7=true});assert(#actions==2)
+        """)
 
     def test_station_progress_and_denial_follow_only_the_current_order(self):
         run = self.start()
