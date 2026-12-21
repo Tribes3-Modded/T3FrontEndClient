@@ -32,7 +32,8 @@ from community_transport import (
     CommunityClient, CommunityError, CommunityConnectionError, DEFAULT_LOBBY_RULES,
     CAPTURE_THE_FLAG, DEFAULT_MATCH_LIMITS, MATCH_MODE_LABELS, MAX_LOBBY_BOTS, MAX_MATCH_MINUTES,
     MAX_RULE_PRESET_BYTES, MAX_SCORE_LIMIT, MODE_SCORE_UNITS, MODE_SHORT_LABELS, mode_code,
-    DEFAULT_SPEED_CAPS, MAX_SPEED_KMH, validated_speed_caps,
+    DEFAULT_HEALTH_RECOVERY, DEFAULT_SPEED_CAPS, MAX_SPEED_KMH,
+    validated_health_recovery, validated_speed_caps,
     decode_match_rule_preset, read_server_map_options, validated_match_result, validated_match_rule_preset,
 )
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
@@ -73,6 +74,25 @@ def read_lobby_preferences(path):
     return value if isinstance(value, dict) else {}
 
 
+HEALTH_RECOVERY_CHOICES = (
+    ('source_game_default', 'Source Game Default'),
+    ('t3_nuggets', 'T3 Health Nuggets'),
+    ('t2_kits_and_patches', 'T2 Repair Kits & Patches'),
+    ('ta_regen', 'TA Health Regeneration'),
+)
+HEALTH_RECOVERY_LABELS = dict(HEALTH_RECOVERY_CHOICES)
+HEALTH_RECOVERY_KEYS = {label: key for key, label in HEALTH_RECOVERY_CHOICES}
+
+
+def lobby_health_recovery(room):
+    if room and 'healthRecovery' in room:
+        try:
+            return validated_health_recovery(room.get('healthRecovery'))
+        except ValueError:
+            pass
+    return None
+
+
 def lobby_speed_caps(room, caps):
     if room and caps.get('speedCapsEnabled') is True:
         try:
@@ -111,6 +131,9 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
     speed_caps = lobby_speed_caps(room, caps)
     if speed_caps is not None:
         preset['speedCaps'] = dict(DEFAULT_SPEED_CAPS) if defaults else speed_caps
+    health_recovery = lobby_health_recovery(room)
+    if health_recovery is not None:
+        preset['healthRecovery'] = DEFAULT_HEALTH_RECOVERY if defaults else health_recovery
     return preset
 
 
@@ -1626,6 +1649,18 @@ class Desktop:
                                       style='Mutators.TButton', width=5, state='disabled')
         self.speed_apply.grid(row=2, column=3)
 
+        # FIX(lobby-health-recovery) T3BackEndServer#658
+        # Depends on: optional room.healthRecovery from the host and setup leadership.
+        self.health_recovery_row = tk.Frame(gameplay, bg=PANEL)
+        self.health_recovery_row.grid(row=6, column=0, sticky='ew', pady=(8, 0))
+        self.label(self.health_recovery_row, 'Health recovery', 9, bg=PANEL).pack(anchor='w', pady=(0, 3))
+        self.health_recovery_choice = ttk.Combobox(
+            self.health_recovery_row,
+            values=tuple(label for _, label in HEALTH_RECOVERY_CHOICES),
+            width=25, state='disabled', style='Mutators.TCombobox')
+        self.health_recovery_choice.pack(fill='x')
+        self.health_recovery_choice.bind('<<ComboboxSelected>>', self.change_health_recovery)
+
         environment = section('Map and environment', 1, 1)
         self.weather_row = tk.Frame(environment, bg=PANEL)
         self.weather_row.grid(row=1, column=0, sticky='ew')
@@ -1652,7 +1687,7 @@ class Desktop:
         self.mutator_sections = (
             (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
-            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row)),
+            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row, self.health_recovery_row)),
             (environment, (self.weather_row, self.stations.widget, self.boundary_row)),
         )
         footer = tk.Frame(window, bg=BG)
@@ -3588,6 +3623,23 @@ class Desktop:
         for control in (*self.speed_inputs.values(), self.speed_apply):
             control.configure(state=state)
 
+    def render_health_recovery(self, room, editable):
+        mode = lobby_health_recovery(room)
+        if mode is None:
+            self.health_recovery_row.grid_remove()
+            return
+        self.health_recovery_row.grid()
+        self.health_recovery_choice.set(HEALTH_RECOVERY_LABELS[mode])
+        self.health_recovery_choice.configure(state='readonly' if editable else 'disabled')
+
+    def change_health_recovery(self, _event=None):
+        if (self.health_recovery_choice.instate(['disabled']) or not lobby_setup_leader(self.room)
+                or lobby_health_recovery(self.room) is None):
+            return
+        mode = HEALTH_RECOVERY_KEYS.get(self.health_recovery_choice.get())
+        if mode is not None and mode != lobby_health_recovery(self.room):
+            self.call_action('rules', healthRecovery=mode)
+
     def change_speed_caps(self, _event=None):
         if (self.speed_apply.instate(['disabled']) or not lobby_setup_leader(self.room)
                 or lobby_speed_caps(self.room, self.caps) is None):
@@ -3662,6 +3714,7 @@ class Desktop:
             self.wait_for_all_toggle.grid_remove()
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
         self.render_speed_caps(room, editable)
+        self.render_health_recovery(room, editable)
         supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool
                                                 or self.confirmed_speed_caps is not None
                                                 or self.caps.get('matchLimitsEnabled') is True

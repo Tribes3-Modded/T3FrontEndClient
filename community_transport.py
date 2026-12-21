@@ -61,6 +61,28 @@ DEFAULT_MATCH_LIMITS = {'scoreLimit': None, 'matchMinutes': None}
 DEFAULT_SPEED_CAPS = {'light': 0, 'medium': 0, 'heavy': 0}
 MAX_SPEED_KMH = 1000
 
+# Per-game health recovery rule and lobby mutator (#658, docs/HEALTH_RECOVERY.md).
+HEALTH_RECOVERY_MODES = ('source_game_default', 't3_nuggets', 't2_kits_and_patches', 'ta_regen')
+DEFAULT_HEALTH_RECOVERY = 'source_game_default'
+
+
+def validated_health_recovery(value):
+    if type(value) is not str or value not in HEALTH_RECOVERY_MODES:
+        raise ValueError('Choose Source Game Default, T3 Health Nuggets, T2 Repair Kits & Patches, or TA Health Regeneration.')
+    return value
+
+
+def resolve_health_recovery(setting, source_game=None):
+    mode = validated_health_recovery(DEFAULT_HEALTH_RECOVERY if setting is None else setting)
+    if mode != 'source_game_default':
+        return mode
+    src = source_game.upper() if isinstance(source_game, str) else ''
+    if src in ('T2', 'TRIBES2'):
+        return 't2_kits_and_patches'
+    if src in ('TA', 'ASCEND'):
+        return 'ta_regen'
+    return 't3_nuggets'
+
 
 def validated_speed_caps(value):
     if (not isinstance(value, dict) or value.keys() != DEFAULT_SPEED_CAPS.keys()
@@ -201,7 +223,7 @@ CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'i
 
 
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps', 'healthRecovery'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
@@ -210,6 +232,8 @@ def validated_match_rule_preset(value):
         result['rules'] = validated_lobby_rules(value['rules'], partial=True)
     if 'speedCaps' in value:
         result['speedCaps'] = validated_speed_caps(value['speedCaps'])
+    if 'healthRecovery' in value:
+        result['healthRecovery'] = validated_health_recovery(value['healthRecovery'])
     if 'matchLimits' in value:
         result['matchLimits'] = validated_match_limits(value['matchLimits'])
     if 'weather' in value:
@@ -411,6 +435,8 @@ class CommunityClient:
                 validated_match_limits(room['matchLimits'])
             if isinstance(room, dict) and 'speedCaps' in room:
                 validated_speed_caps(room['speedCaps'])
+            if isinstance(room, dict) and 'healthRecovery' in room:
+                validated_health_recovery(room['healthRecovery'])
             if isinstance(room, dict) and 'stationVehicles' in room and type(room['stationVehicles']) is not bool:
                 raise CommunityError('Invalid vehicle station setting.')
             return value
@@ -659,6 +685,11 @@ class CommunityClient:
                 target['speedCaps'] = validated_speed_caps(match['speedCaps'])
             except ValueError as exc:
                 raise CommunityError('Invalid match speed caps.') from exc
+        if not spectator and 'healthRecovery' in match:
+            try:
+                target['healthRecovery'] = validated_health_recovery(match['healthRecovery'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match health recovery setting.') from exc
         if not spectator and 'projectileSettings' in match:
             if type(match['projectileSettings']) is not bool:
                 raise CommunityError('Invalid projectile settings capability.')
