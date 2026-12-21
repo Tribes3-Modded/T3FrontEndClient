@@ -1346,14 +1346,13 @@ class Desktop:
         self.copy_code_button.configure(pady=3)
         self.copy_code_button.pack(side='right',padx=(12,0))
         if self.embedded:
-            banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.74i'))
+            self.lobby_banner = banner = MenuArt(heading, self.header_art, height=root.winfo_pixels('.51i'))
             banner.pack(side='left', fill='x', expand=True)
 
             def update_title(*_):
-                banner.caption(self.room_heading.get(), self.phase.get())
+                banner.caption(self.room_heading.get())
 
             self.room_heading.trace_add('write', update_title)
-            self.phase.trace_add('write', update_title)
         else:
             tk.Label(heading, textvariable=self.room_heading, bg=PANEL, fg=TEXT, font=('Segoe UI', 17, 'bold'),
                      anchor='w').pack(side='left', fill='x', expand=True)
@@ -2100,21 +2099,10 @@ class Desktop:
             self.release_progress.pack(side='bottom', fill='x', before=self.sidebar)
 
     def build_fullscreen_status(self):
-        background = self.skin_color(PANEL)
-        self.fullscreen_status = footer = tk.Frame(self.root, bg=background)
-        footer.pack(side='bottom', fill='x')
-        tk.Frame(footer, bg='#334458', height=1).pack(fill='x')
-        self.fullscreen_server = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=4,
-                                          anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
-        self.fullscreen_server.pack(fill='x')
-        self.fullscreen_activity = tk.Label(footer, bg=background, fg=self.skin_color(MUTED), padx=12, pady=2,
-                                            anchor='w', justify='left', font=('Segoe UI', 10))
-        self.skin_style.configure('Fullscreen.Horizontal.TProgressbar', background=self.skin_color(ACCENT),
-                                  troughcolor=self.skin_color('#0b1a29'), thickness=4)
-        self.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
-                                                   mode='determinate')
-        self.fullscreen_status_width = None
-        self.fullscreen_status_values = None
+        # FIX(fullscreen-lobby-report) #650
+        # Depends on: phoenix_menu_panels shipping with the embedded menu on both platforms.
+        from phoenix_menu_panels import build_fullscreen_status
+        build_fullscreen_status(self, (PANEL, MUTED, ACCENT))
 
     def show_fullscreen_scene(self):
         self.current_panel = 'home'
@@ -2131,32 +2119,8 @@ class Desktop:
             label.configure(wraplength=max(1, width - 24))
 
     def refresh_fullscreen_status(self):
-        connection = f'{self.connected_server_name.get()} · {self.server_connection_text.get()}'
-        map_notice = self.map_status.get() if self.map_sync is not None else ''
-        progress = self.visible_map_progress
-        if progress is not None and not map_notice:
-            map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
-        map_queue = self.map_queue_notice.get() if getattr(self, 'map_active', None) is not None else ''
-        messages = (str(self.release_progress.cget('text')), map_queue or map_notice,
-                    self.preparation.get(), self.status.get())
-        activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
-            'Community service connected.', 'Checking community service…')))
-        values = connection, activity, progress
-        if values == self.fullscreen_status_values:
-            return
-        self.fullscreen_status_values = values
-        self.fullscreen_server.configure(text=connection)
-        self.fullscreen_activity.configure(text=activity)
-        if activity and not self.fullscreen_activity.winfo_manager():
-            self.fullscreen_activity.pack(fill='x', after=self.fullscreen_server)
-        elif not activity:
-            self.fullscreen_activity.pack_forget()
-        if progress is None:
-            self.fullscreen_progress.pack_forget()
-        else:
-            self.fullscreen_progress.configure(value=progress[0], maximum=progress[1])
-            if not self.fullscreen_progress.winfo_manager():
-                self.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
+        from phoenix_menu_panels import refresh_fullscreen_status
+        refresh_fullscreen_status(self)
 
     def offer_release_switch(self, mismatch):
         """Offer once per release to switch to the client release this server runs (T3BackEndServer#190)."""

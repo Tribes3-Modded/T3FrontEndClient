@@ -92,6 +92,102 @@ def atomic_bytes(path, payload):
     pending.replace(path)
 
 
+def build_fullscreen_status(desktop, palette):
+    import tkinter as tk
+    from tkinter import ttk
+
+    PANEL, MUTED, ACCENT = palette
+    background = desktop.skin_color(PANEL)
+    desktop.fullscreen_status = footer = tk.Frame(desktop.root, bg=background)
+    footer.pack(side='bottom', fill='x')
+    tk.Frame(footer, bg='#334458', height=1).pack(fill='x')
+    desktop.fullscreen_server = tk.Label(footer, bg=background, fg=desktop.skin_color(MUTED), padx=12, pady=4,
+                                      anchor='w', justify='left', font=('Segoe UI', 10, 'bold'))
+    desktop.fullscreen_server.pack(fill='x')
+    desktop.fullscreen_activity = tk.Label(footer, bg=background, fg=desktop.skin_color(MUTED), padx=12, pady=2,
+                                        anchor='w', justify='left', font=('Segoe UI', 10))
+    desktop.skin_style.configure('Fullscreen.Horizontal.TProgressbar', background=desktop.skin_color(ACCENT),
+                              troughcolor=desktop.skin_color('#0b1a29'), thickness=4)
+    desktop.fullscreen_progress = ttk.Progressbar(footer, style='Fullscreen.Horizontal.TProgressbar',
+                                               mode='determinate')
+    # FIX(fullscreen-lobby-report) #650
+    # Depends on: PanelWindow.position sizing the popup from this footer's requested height.
+    # Keep progress space even when idle. A Text widget requests lines, independent of its content.
+    desktop.lobby_report_panel = panel = tk.Frame(footer, bg=background, padx=10, pady=3)
+    track = tk.Frame(panel, height=5, bg=background)
+    track.pack(side='bottom', fill='x')
+    desktop.lobby_report_progress = ttk.Progressbar(track, style='Fullscreen.Horizontal.TProgressbar')
+    report = desktop.lobby_report = tk.Text(panel, height=3, width=1, wrap='word', state='disabled',
+                                        bg=background, fg=desktop.skin_color(MUTED), relief='flat',
+                                        highlightthickness=0, borderwidth=0, font=('Segoe UI', 10))
+    scroll = ttk.Scrollbar(panel, command=report.yview)
+    scroll.pack(side='right', fill='y')
+    report.configure(yscrollcommand=scroll.set)
+    report.tag_configure('phase', foreground=desktop.skin_color(ACCENT))
+    report.pack(fill='both', expand=True)
+    desktop.fullscreen_status_width = None
+    desktop.fullscreen_status_values = None
+
+
+def refresh_fullscreen_status(desktop):
+    connection = f'{desktop.connected_server_name.get()} · {desktop.server_connection_text.get()}'
+    map_notice = desktop.map_status.get() if desktop.map_sync is not None else ''
+    progress = desktop.visible_map_progress
+    if progress is not None and not map_notice:
+        map_notice = f'Map sync · {progress[0]} / {progress[1]} files'
+    map_queue = desktop.map_queue_notice.get() if getattr(desktop, 'map_active', None) is not None else ''
+    in_lobby = (desktop.current_panel == 'lobbies' and desktop.room is not None and not desktop.entry_open
+                and desktop.lobby_panel.winfo_manager())
+    release = str(desktop.release_progress.cget('text'))
+    messages = ((desktop.status.get(), desktop.preparation.get(), map_queue, map_notice, release) if in_lobby
+                else (release, map_queue or map_notice, desktop.preparation.get(), desktop.status.get()))
+    activity = '\n'.join(dict.fromkeys(message for message in messages if message and message not in (
+        'Community service connected.', 'Checking community service…')))
+    phase = desktop.phase.get() if in_lobby else None
+    values = connection, activity, progress, phase
+    if values == desktop.fullscreen_status_values:
+        return
+    desktop.fullscreen_status_values = values
+    if in_lobby:
+        report = desktop.lobby_report
+        if not desktop.lobby_report_panel.winfo_manager():
+            for widget in (desktop.fullscreen_server, desktop.fullscreen_activity, desktop.fullscreen_progress):
+                widget.pack_forget()
+            desktop.lobby_report_panel.pack(fill='x')
+            top = '1.0'
+        else:
+            top = report.index('@0,0')
+        report.configure(state='normal')
+        report.delete('1.0', 'end')
+        report.insert('end', phase, 'phase')
+        report.insert('end', '\n' + connection)
+        if activity:
+            report.insert('end', '\n' + activity)
+        report.configure(state='disabled')
+        report.yview(top)
+        if progress is None:
+            desktop.lobby_report_progress.place_forget()
+        else:
+            desktop.lobby_report_progress.configure(value=progress[0], maximum=progress[1])
+            desktop.lobby_report_progress.place(relwidth=1, relheight=1)
+        return
+    if desktop.lobby_report_panel.winfo_manager():
+        desktop.lobby_report_panel.pack_forget()
+        desktop.fullscreen_server.pack(fill='x')
+    desktop.fullscreen_server.configure(text=connection)
+    desktop.fullscreen_activity.configure(text=activity)
+    if activity and not desktop.fullscreen_activity.winfo_manager():
+        desktop.fullscreen_activity.pack(fill='x', after=desktop.fullscreen_server)
+    elif not activity:
+        desktop.fullscreen_activity.pack_forget()
+    if progress is None:
+        desktop.fullscreen_progress.pack_forget()
+    else:
+        desktop.fullscreen_progress.configure(value=progress[0], maximum=progress[1])
+        if not desktop.fullscreen_progress.winfo_manager():
+            desktop.fullscreen_progress.pack(fill='x', padx=12, pady=(2, 6))
+
+
 def build_tribes_profile(desktop, panel, palette, section):
     import tkinter as tk
     from tkinter import ttk

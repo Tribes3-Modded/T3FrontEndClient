@@ -274,6 +274,65 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(timeout=2)
 
+    def test_fullscreen_lobby_report_keeps_the_panel_and_roster_still(self):
+        root = tk.Tk()
+        root.geometry('960x700')
+        root._phoenix_embedded = True
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            app.build_fullscreen_status()
+            app.set_fullscreen_status_width(960)
+            app.show_fullscreen_scene()
+            app.show_panel('lobbies')
+            app.render(lobby.room)
+
+            def geometry():
+                app.refresh_fullscreen_status()
+                root.update_idletasks()
+                return (app.fullscreen_status.winfo_reqheight(), app.fullscreen_status.winfo_reqwidth(),
+                        app.room_card.winfo_geometry(), app.rosters['blue'].winfo_geometry(),
+                        app.room_actions.winfo_geometry())
+
+            geometry()
+            quiet = geometry()
+            app.phase.set('Waiting for the match server')
+            app.status.set('Connection interrupted')
+            app.preparation.set('Preparing game files')
+            app.visible_map_progress = (2, 9)
+            app.show_release_progress('Updating client ' * 45)
+            self.assertEqual(geometry(), quiet)
+            report = app.lobby_report
+            self.assertTrue(report.winfo_ismapped())
+            self.assertFalse(app.fullscreen_activity.winfo_manager())
+            self.assertFalse(app.fullscreen_server.winfo_manager())
+            self.assertFalse(app.room_status.winfo_manager())
+            self.assertEqual(app.lobby_banner.detail, '')
+            text = report.get('1.0', 'end-1c')
+            for message in (app.phase.get(), app.status.get(), app.preparation.get(),
+                            '2 / 9 files', 'Updating client', app.server_connection_text.get()):
+                self.assertIn(message, text)
+            self.assertLess(report.yview()[1], 1)
+            report.yview_moveto(1)
+            root.update_idletasks()
+            self.assertGreater(report.yview()[0], 0)
+            app.visible_map_progress = (3, 9)
+            self.assertEqual(geometry(), quiet)
+            self.assertGreater(report.yview()[0], 0)
+            app.status.set('')
+            app.preparation.set('')
+            app.visible_map_progress = None
+            app.show_release_progress('')
+            self.assertEqual(geometry(), quiet)
+            self.assertNotIn('Preparing game files', report.get('1.0', 'end-1c'))
+            app.show_fullscreen_scene()
+            geometry()
+            self.assertFalse(report.winfo_ismapped())
+            self.assertTrue(app.fullscreen_server.winfo_ismapped())
+        finally:
+            app.close()
+            app.close_worker.join(timeout=2)
+
     def test_fullscreen_status_follows_connection_and_preparation_across_pages(self):
         root = tk.Tk()
         root.withdraw()
