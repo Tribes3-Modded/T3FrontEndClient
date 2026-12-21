@@ -1623,6 +1623,24 @@
         "test_ci_workflow.CancelSupersededRuns.test_only_pull_request_runs_are_cancelled"
       ],
       "in_game": "not applicable: CI configuration."
+    },
+    {
+      "id": "rematch-without-reason",
+      "issues": [
+        676
+      ],
+      "summary": "Restart match asks no reason after the match is over (room phase stopped, ended or failed): the Starter sends the restart at once with the neutral reason \"Rematch\", so a host that still requires a reason accepts it too (T3BackEndServer#933). Mid match the reason dialog stays. The duplicate restart_match definition is removed.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The host's room phase naming a finished match ('stopped', 'ended', 'failed') and the host restarting it with countdown 0 (T3BackEndServer lobby_controller, rematch-without-reason)."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_restart_after_the_match_is_over_asks_no_reason",
+        "test_desktop_launcher.DesktopTest.test_restart_mid_match_still_asks_for_a_reason"
+      ],
+      "in_game": "pending: on GS01 after the next test release, Restart after a match ends starts the same map with no prompt."
     }
   ]
 }
