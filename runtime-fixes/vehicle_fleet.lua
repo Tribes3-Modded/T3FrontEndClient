@@ -220,6 +220,9 @@ return function(env,choices,factory)
   end
   byPawn[key]=nil
  end
- return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,
+ local function observer(role,id)
+  if byRole[role] then return make(byRole[role],id) end
+ end
+ return {prepare=prepare,refresh=refresh,lookup=lookup,pilot=pilot,observer=observer,
          close=function() receipt=nil;discard();visible,byPawn={},{} end}
 end

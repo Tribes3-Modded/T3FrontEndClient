@@ -48,6 +48,9 @@ except ImportError:  # an install from before map credits: maps list and launch 
 LAST_LOBBY_RULES = 'last-lobby-rules.json'
 LAST_LOBBY_ACCESS = 'last-lobby-access.json'
 DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
+# Match phases after the match is over: Restart starts a rematch at once, no reason asked (T3BackEndServer#933).
+FINISHED_MATCH_PHASES = ('stopped', 'ended', 'failed')
+REMATCH_REASON = 'Rematch'
 # Mirror match_roster.MATCH_MODE_RULES. Arena times rounds separately
 # from the whole-match clock and does not use a kill limit.
 MODE_LIMITS = {
@@ -2704,7 +2707,7 @@ class Desktop:
         restart = room.get('restart') if in_room else None
         restarting = isinstance(restart, dict) and restart.get('stage') in ('countdown', 'draining', 'starting')
         can_restart = leader and self.caps.get('matchRestartEnabled') is True and phase in (
-            'starting', 'ready', 'stopped', 'ended', 'failed')
+            'starting', 'ready', *FINISHED_MATCH_PHASES)
         self.show_restart_action = can_restart
         self.restart_button.configure(state='normal' if can_restart and not restarting and not self.controls_busy else 'disabled')
         self.layout_room_actions()
@@ -3180,21 +3183,12 @@ class Desktop:
         match = self.room.get('match')
         if not isinstance(match, dict) or not match.get('id'):
             return
-        reason = simpledialog.askstring('Restart match',
-            'Start a fresh round on the same map and teams. Enter a reason for everyone in the lobby.',
-            parent=self.root)
-        if reason is None:
-            return
-        if not reason.isprintable() or not 1 <= len(reason.strip()) <= 120:
-            self.status.set('Enter a printable restart reason of 1–120 characters.')
-            return
-        self.call_action('restart', matchId=match['id'], reason=reason.strip())
-
-    def restart_match(self):
-        if self.room is None or self.restart_button.cget('state') != 'normal':
-            return
-        match = self.room.get('match')
-        if not isinstance(match, dict) or not match.get('id'):
+        # FIX(rematch-without-reason) T3BackEndServer#933
+        # Depends on: the host's room phase naming a finished match ('stopped', 'ended', 'failed'), and the host
+        # restarting a finished match at once (countdown 0). After the match is over there is nobody to warn, so
+        # Restart asks nothing. "Rematch" keeps an older host that still requires a reason working.
+        if self.room.get('phase') in FINISHED_MATCH_PHASES:
+            self.call_action('restart', matchId=match['id'], reason=REMATCH_REASON)
             return
         reason = simpledialog.askstring('Restart match',
             'Start a fresh round on the same map and teams. Enter a reason for everyone in the lobby.',

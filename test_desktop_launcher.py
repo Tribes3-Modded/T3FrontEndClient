@@ -1433,6 +1433,68 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
+    # Guards FIX(rematch-without-reason) T3BackEndServer#933.
+    def test_restart_after_the_match_is_over_asks_no_reason(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            app.caps.update(matchRestartEnabled=True, gameClientReady=True)
+            match_id = 'a' * 32
+            room = lobby.room
+            room['players'][0]['team'] = 'blue'
+            for phase in ('stopped', 'ended', 'failed'):
+                with self.subTest(phase=phase):
+                    room.update(phase=phase, match={'id': match_id, 'status': phase})
+                    app.render(room)
+                    self.assertEqual(app.restart_button.cget('state'), 'normal')
+                    with patch('desktop_launcher.simpledialog.askstring') as ask, \
+                            patch.object(app, 'call_action') as action:
+                        app.restart_button.invoke()
+                        ask.assert_not_called()
+                        # An older host that still requires a reason accepts this one.
+                        action.assert_called_once_with('restart', matchId=match_id, reason='Rematch')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
+    # Guards FIX(rematch-without-reason) T3BackEndServer#933.
+    def test_restart_mid_match_still_asks_for_a_reason(self):
+        root = tk.Tk()
+        root.withdraw()
+        lobby = FakeLobby()
+        app = Desktop(root, lobby, lambda _: FakeGame())
+        try:
+            deadline = time.monotonic() + 2
+            while app.busy and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.01)
+            app.caps.update(matchRestartEnabled=True, gameClientReady=True)
+            match_id = 'a' * 32
+            room = lobby.room
+            room['players'][0]['team'] = 'blue'
+            for phase in ('starting', 'ready'):
+                with self.subTest(phase=phase):
+                    room.update(phase=phase, match={'id': match_id, 'status': phase})
+                    app.render(room)
+                    with patch('desktop_launcher.simpledialog.askstring', return_value=None) as ask, \
+                            patch.object(app, 'call_action') as action:
+                        app.restart_button.invoke()
+                        ask.assert_called_once()
+                        action.assert_not_called()
+                    with patch('desktop_launcher.simpledialog.askstring', return_value=' Lag '), \
+                            patch.object(app, 'call_action') as action:
+                        app.restart_button.invoke()
+                        action.assert_called_once_with('restart', matchId=match_id, reason='Lag')
+        finally:
+            app.close()
+            app.close_worker.join(2)
+
     def test_private_match_browser_displays_lock_and_rejoin(self):
         root = tk.Tk()
         root.withdraw()
