@@ -1852,6 +1852,21 @@
         "test_desktop_launcher.DesktopTest.test_fullscreen_status_follows_connection_and_preparation_across_pages"
       ],
       "in_game": "pending: verify the embedded lobby while map sync starts and stops in the next test Starter."
+    },
+    {
+      "id": "shrike-tilt-clearance",
+      "issues": [258],
+      "summary": "Keep the last clear Shrike attitude when banking or pitching would put a hull box into cover. Allow clear translation away from the obstruction.",
+      "code": ["runtime-fixes/vehicle_ground.lua","runtime-fixes/vehicle_driver.lua"],
+      "depends_on": [
+        "The shared hull sweep includes the offset from the vehicle pivot to each box.",
+        "Check a local pilot pose before tilting the temporary mesh or its query boxes."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_shrike_pilot_keeps_a_clear_hull_while_backing_out",
+        "test_vehicle_client.VehicleClientTests.test_shrike_mouse_turn_dive_and_pullout"
+      ],
+      "in_game": "pending: fly close to a building, bank and pull away on Blueshift and a second vehicle map."
     }
   ]
 }

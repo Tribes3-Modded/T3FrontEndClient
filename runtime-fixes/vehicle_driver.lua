@@ -118,9 +118,19 @@ return function(env,world,view,floor,sweep)
     local sp,cp,sb,cb=math.sin(p),math.cos(p),math.sin(b),math.cos(b)
     tilt={Pitch=math.deg(math.asin(sb*cp)),Yaw=math.deg(math.atan(-cb,-sb*sp)),
           Roll=math.deg(math.atan(-sp,cb*cp))}
-    s.body:K2_SetRelativeRotation(tilt,false,{},true)
+    -- FIX(shrike-tilt-clearance) backend #906, Starter #258
+    -- Depends on: the shared hull sweep bounding the pitch/bank arc.
+    -- A rejected local tilt must not suppress clear movement away from a wall.
+    local d={X=0,Y=0,Z=.5,tilt={from=s.body.RelativeRotation,to=tilt}}
+    local obstructed=sweep(pawn,pawn,row.hull.boxes,d)
+    if not matches(s,pc,current(pc)) then session=nil;return end
+    if obstructed==false then
+     s.body:K2_SetRelativeRotation(tilt,false,{},true)
+    else
+     tilt=nil
+    end
    end
-   row.pilotPose(pawn,tilt)
+   if tilt then row.pilotPose(pawn,tilt) end
   end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
