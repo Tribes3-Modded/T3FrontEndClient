@@ -2156,9 +2156,10 @@
         692,
         710
       ],
-      "summary": "The retail UE5 K2_LineTraceComponent takes 9 parameters (TraceStart, TraceEnd, bTraceComplex, bShowTrace, bPersistentShowTrace and the HitLocation, HitNormal, BoneName and OutHit outs). objective_bars.lua passed 8, UE4SS refused the call on every tick and no #692 bar ever showed on test-v2026.12.21.008 (Blueshift). Every client Lua call must pass 9; damnation_water.lua is the one known exception (#710).",
+      "summary": "The retail UE5 K2_LineTraceComponent takes 9 parameters (TraceStart, TraceEnd, bTraceComplex, bShowTrace, bPersistentShowTrace and the HitLocation, HitNormal, BoneName and OutHit outs). objective_bars.lua passed 8, UE4SS refused the call on every tick and no #692 bar ever showed on test-v2026.12.21.008 (Blueshift). damnation_water.lua made the same call for ski water, so the first ski crossing stopped splashes and water audio for the rest of the map (#710). Every client Lua call must pass 9.",
       "code": [
-        "runtime-fixes/objective_bars.lua"
+        "runtime-fixes/objective_bars.lua",
+        "lua/damnation_water.lua"
       ],
       "depends_on": [
         "UPrimitiveComponent::K2_LineTraceComponent's UE5 signature in TribesRivals.exe (9 parameters) and UE4SS refusing any other count."
@@ -2166,11 +2167,13 @@
       "guards": [
         "test_trace_component_arity.TraceComponentArityTest.test_every_client_call_passes_nine_arguments",
         "test_trace_component_arity.TraceComponentArityTest.test_the_objective_bars_call_passes_nine",
+        "test_trace_component_arity.TraceComponentArityTest.test_the_water_call_passes_nine",
         "test_trace_component_arity.TraceComponentArityTest.test_known_exceptions_are_still_broken",
         "test_trace_component_arity.TraceComponentArityTest.test_the_counter_catches_eight_and_reads_nested_tables",
-        "test_objective_bars.AimTest.test_bars_show_only_while_aiming"
+        "test_objective_bars.AimTest.test_bars_show_only_while_aiming",
+        "test_damnation_water.DamnationWaterContactTests.test_community_water_uses_stock_sound_and_effect_without_a_descriptor"
       ],
-      "in_game": "pending: on Blueshift with the next test release, aiming at a generator, turret and radar shows the bars and the event log has no OBJECTIVE_BAR_UNAVAILABLE line."
+      "in_game": "pending: on Blueshift with the next test release, aiming at a generator, turret and radar shows the bars and the event log has no OBJECTIVE_BAR_UNAVAILABLE line. On Damnation, ski across a lake twice and dive: splashes and water audio keep playing and no WATER_SPLASH_ERROR or LIQUID_ERROR line appears."
     },
     {
       "id": "objective-health-bars",
