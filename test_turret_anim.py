@@ -38,9 +38,9 @@ class TurretAimTest(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         shapes = self.lua.execute(SHAPES.read_text(encoding='utf-8'))
-        self.lua.execute(FIXTURE)
+        self.lua.execute(FIXTURE + "\nevents={}")
         env = self.lua.table_from({'valid': self.lua.eval('function(x) return x~=nil end'),
-                                   'report': self.lua.eval('function() end'),
+                                   'report': self.lua.eval('function(line) events[#events+1]=line end'),
                                    'rotator_quat': shapes.rotator_quat, 'quat_mul': shapes.quat_mul,
                                    'rotate': shapes.rotate})
         self.module = self.lua.execute(MODULE.read_text(encoding='utf-8'))(env)
@@ -94,6 +94,54 @@ class TurretAimTest(unittest.TestCase):
         self.assertIsNone(item.kicks[1])
 
 
+    def test_sentry_uses_placement_role_and_moves_the_pose(self):
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = client.index('     -- FIX(turret-role-animation)')
+        dispatch = client[start:client.index("     if item.scenery", start)]
+        self.lua.globals().anim = self.module
+        self.lua.execute("""
+            FName=function(n) return n end
+            local function name(n) return {ToString=function() return n end} end
+            StaticFindObject=function() return {GetFullName=function() return 'Class /Script/Engine.PoseableMeshComponent' end} end
+            local owner={RemoteViewPitch=0,GetAddress=function() return 42 end,
+                         K2_GetActorRotation=function() return {Yaw=45} end}
+            local ref=item().ref
+            local function socket(_,n)
+                local b=ref[n]
+                return {Rotation=b.q,Translation={X=b.p[1],Y=b.p[2],Z=b.p[3]}}
+            end
+            local function visible(self,v) self.visible=v end
+            local function noop() end
+            local pose={GetOwner=function() return owner end, SetVisibility=visible,
+                SetCollisionEnabled=noop,K2_AttachToComponent=function() return true end,
+                SetSkinnedAssetAndUpdate=noop,CopyPoseFromSkeletalComponent=noop,
+                GetSocketTransform=socket,SetBoneTransformByName=function(self,n,t) self[n]=t end}
+            function owner:AddComponentByClass() return pose end
+            local source={GetSkeletalMeshAsset=noop,GetNumMaterials=function() return 0 end,
+                K2_GetComponentRotation=function() return {Pitch=0,Yaw=0,Roll=0} end,
+                GetNumBones=function() return 3 end,GetBoneName=function(_,i) return name(({'Yaw','Pitch','Barrel'})[i+1]) end,
+                GetParentBone=function(_,n) return name(({Pitch='Yaw',Barrel='Pitch'})[n] or 'None') end,
+                GetSocketTransform=socket,SetVisibility=visible}
+            local function turret_aim() return anim end
+            local item={role='sentry_turret',id='s1',component=source,owner=owner,model={aim=spec,turret=true}}
+            """ + dispatch + """
+            anim.tick(.1)
+            assert(pose.visible and not source.visible and pose.Yaw and math.abs(pose.Yaw.Rotation.Z)>0)
+            assert(events[1]:find('|role=sentry_turret',1,true) and events[2]:find('|role=sentry_turret',1,true))
+        """)
+
+    def test_no_aim_keeps_the_checked_turret_static(self):
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = client.index('     -- FIX(turret-role-animation)')
+        dispatch = client[start:client.index("     if item.scenery", start)]
+        self.lua.execute("""
+            local item={role='sentry_turret',id='s2',model={turret=true}}
+            local function report(line) events[#events+1]=line end
+            """ + dispatch + """
+            assert(#events==1 and events[1]:find('|role=sentry_turret|reason=missing_aim',1,true))
+        """)
+
+
 class TurretWiringTest(unittest.TestCase):
     def test_client_binds_the_turret_model_and_routes_the_fire_cue(self):
         # FIX(turret-model-aim) guard: client.lua starts the aim on a checked turret and hooks the fire cue.
@@ -110,6 +158,18 @@ class TurretModelRowTest(unittest.TestCase):
             model['aim'] = {'anim_tree': 'a', 'look_at': [{'control': 'YawLookAt', 'bone': 'DEP_gunRotate'}],
                             'recoil': [{'control': 'GunBarrelRecoil', 'bone': 'DEP_recoil'}]}
         return {'roles': {'base_turret': {'model': model}, 'generator': {'model': dict(model)}}}
+
+    def test_sentry_model_is_identified_even_without_controls(self):
+        import asset_packs
+        for aim in (True, False):
+            doc = self.document(aim)
+            doc['roles']['sentry_turret'] = doc['roles'].pop('base_turret')
+            root = '/Game/Community/AssetPacks/TA/BASE'
+            row = asset_packs._model(doc, 'sentry_turret', root)
+            self.assertTrue(row['turret'])
+            self.assertEqual('aim' in row, aim)
+            other = asset_packs._model(doc, 'generator', root)
+            self.assertFalse({'turret', 'aim'} & other.keys())
 
     def test_a_turret_model_row_carries_tas_aim(self):
         # FIX(turret-model-aim) guard: the Lua model row carries model.aim for the turret.

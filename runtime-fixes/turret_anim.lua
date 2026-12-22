@@ -15,8 +15,10 @@ return function(env)
  local POSE_UNITS,POSE_TICKS=1.0,40
  local items,byOwner={},{}
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+ -- FIX(turret-role-animation) #661
+ -- Depends on: client.lua passing the placement role after the aim specification.
  local function report(item,tag,extra)
-  env.report(tag..'|id='..tostring(item.id)..'|role=base_turret'..(extra or ''))
+  env.report(tag..'|id='..tostring(item.id)..'|role='..tostring(item.role)..(extra or ''))
  end
  local function conj(q) return {X=-q.X,Y=-q.Y,Z=-q.Z,W=q.W} end
  local function axis_quat(k,angle)
@@ -121,9 +123,9 @@ return function(env)
   pcall(function() if valid(item.pose) then item.pose:SetVisibility(false,false);item.pose:K2_DestroyComponent(item.owner) end end)
   report(item,'ASSET_PACK_TURRET_STATIC','|reason='..tostring(reason):gsub('[\r\n|]',' '):sub(1,120))
  end
- -- A checked, shown base_turret model: a poseable copy carries TA's controls on top of the reference pose.
- local function bind(id,source,owner,spec)
-  local item={id=id,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
+ -- A checked turret model: a poseable copy carries the pack's controls on top of the reference pose.
+ local function bind(id,source,owner,spec,role)
+  local item={id=id,role=role,source=source,owner=owner,spec=spec,key=tostring(owner:GetAddress()),look={},kicks={},ticks=0}
   local ok,why=pcall(function()
    assert(type(spec)=='table' and type(spec.look_at)=='table' and #spec.look_at>0,'aim_spec')
    local class=StaticFindObject('/Script/Engine.PoseableMeshComponent')

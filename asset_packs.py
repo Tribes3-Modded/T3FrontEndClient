@@ -493,7 +493,11 @@ def _model(document, role, asset_root):
     # FIX(turret-model-aim) #648: a turret model carries TA's aim and recoil controls for runtime-fixes/turret_anim.lua.
     # Depends on: the backend validator accepting model.aim (asset-pack-aim-contract); a skeletal turret model.
     aim = model.get('aim')
-    if role in apc.TURRET_ROLES and kind == 'skeletal' and isinstance(aim, dict):
+    # FIX(turret-role-animation) #661
+    # Depends on: the shared contract classifying turret roles before drawing.
+    if role in apc.TURRET_ROLES:
+        drawn['turret'] = True
+    if drawn.get('turret') and kind == 'skeletal' and isinstance(aim, dict):
         drawn['aim'] = {'look_at': aim.get('look_at') or [], 'recoil': aim.get('recoil') or []}
     loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
     if loop is not None:
