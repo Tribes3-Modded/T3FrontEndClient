@@ -226,6 +226,8 @@ class ForceFieldAccessTest(unittest.TestCase):
                                           + '\nreturn receive_force_field_rules,forceFieldRules,log')
         receive(None, 'players=team|shots=none')
         self.assertEqual((rules.players, rules.shots), ('team', 'none'))
+        receive(None, 'players=team|shots=none')  # The host's resend for a new pawn: no change, no report.
+        self.assertEqual(list(log.values()).count('FORCE_FIELD_RULES_RECEIVED|players=team|shots=none'), 1)
         receive(None, 'players=|shots=all')
         self.assertEqual((rules.players, rules.shots), (None, 'all'))
         for bad in ('players=friends|shots=all', 'players=team|shots=enemy', 'players=team', ''):

@@ -4178,9 +4178,11 @@ local function receive_force_field_rules(_,text)
   report('FORCE_FIELD_RULES_REJECTED')
   return
  end
- forceFieldRules.players=players~='' and players or nil
- forceFieldRules.shots=shots~='' and shots or nil
- report('FORCE_FIELD_RULES_RECEIVED|players='..players..'|shots='..shots)
+ players,shots=players~='' and players or nil,shots~='' and shots or nil
+ -- The host repeats the notice for each new pawn: a repeat changes nothing.
+ if forceFieldRules.received and forceFieldRules.players==players and forceFieldRules.shots==shots then return end
+ forceFieldRules.players,forceFieldRules.shots,forceFieldRules.received=players,shots,true
+ report('FORCE_FIELD_RULES_RECEIVED|players='..tostring(players or '')..'|shots='..tostring(shots or ''))
 end
 local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
  find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
