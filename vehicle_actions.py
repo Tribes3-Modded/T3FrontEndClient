@@ -98,6 +98,7 @@ class VehicleActions:
         self.partial = b''
         self.ready = False
         self.bound = 0
+        self.ride = 0
         self.confirmed = 0
         self.last_poll = time.monotonic()
         self.shot = None
@@ -137,9 +138,14 @@ class VehicleActions:
             self.fire_outcomes.add(code)
             logging.getLogger(__name__).warning('VEHICLE_FIRE|%s', code)
 
-    def _fire(self, active, instance, deadline):
+    # FIX(vehicle-fire-ride) #258
+    # Depends on: poll advancing the ride on every binding change, including
+    # reconnects and exits, while preserving it for same-seat heartbeats.
+    def _fire(self, active, instance, deadline, ride=None):
+        if ride is None:
+            ride = self.ride
         try:
-            if self.bound != instance:
+            if self.bound != instance or self.ride != ride:
                 return self._outcome('unbound')
             if not active():
                 return self._outcome('inactive')
@@ -149,7 +155,7 @@ class VehicleActions:
                 return self._outcome('unfocused')
             if not active():
                 return self._outcome('inactive')
-            if self.bound != instance:
+            if self.bound != instance or self.ride != ride:
                 return self._outcome('unbound')
             if time.monotonic() > deadline:
                 return self._outcome('expired')
@@ -202,6 +208,7 @@ class VehicleActions:
         for index, line in enumerate(records):
             marker = line.removesuffix(b'\r')
             if marker in (b'RECONNECTING_TO_FIXED_SERVER', b'JOIN_REQUESTED', b'RUNTIME_LOADED|client'):
+                self.ride += 1
                 self.ready = False
                 self.confirmed = 0
                 shot, self.bound = None, 0
@@ -212,7 +219,11 @@ class VehicleActions:
             elif marker == b'REMOTE_PAWN_READY|role=client':
                 self.ready = True
             elif self.ready and (bound := _BOUND.fullmatch(line)):
-                self.bound = int(bound[1])
+                instance = int(bound[1])
+                if instance != self.bound:
+                    self.ride += 1
+                    self.bound = instance
+                    shot = None
                 pending.append(('bound', self.bound))
             elif self.ready and (state := _FIRE_STATE.fullmatch(line)):
                 # Only retain the allowlisted state. It never binds a seat or sends input.
@@ -231,6 +242,7 @@ class VehicleActions:
                         else:
                             self._outcome('unbound')
                     else:
+                        self.ride += 1
                         shot, self.bound = None, 0
                         pending.append((action, instance))
         # Serialize seat changes. Keep the original trigger deadline even
@@ -279,7 +291,7 @@ class VehicleActions:
             return self._outcome('unbound')
         if self.shot and self.shot.is_alive():
             return self._outcome('busy')
-        self.shot = threading.Thread(target=self._fire, args=(active, shot, expires),
+        self.shot = threading.Thread(target=self._fire, args=(active, shot, expires, self.ride),
                                      name='match-vehicle-fire', daemon=True)
         try:
             self.shot.start()

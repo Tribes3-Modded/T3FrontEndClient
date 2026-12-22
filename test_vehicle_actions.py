@@ -145,6 +145,47 @@ class VehicleEventsTest(unittest.TestCase):
         self.assertEqual(self.send.call_args_list.count(call('fire', 42)), 1)
         self.assertEqual(self.send.call_args_list.count(call('bound', 42)), 2)
 
+    def test_same_poll_vehicle_change_invalidates_earlier_shot(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|42\nVEHICLE_ACTION|fire|42\n'
+                    b'VEHICLE_BOUND|17\nVEHICLE_BOUND|42\n')
+        with patch('vehicle_actions._fire_focused', return_value=True):
+            self.assertTrue(relay.poll(lambda: True))
+            if relay.shot:
+                relay.shot.join(2)
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('bound', 17), call('bound', 42)])
+
+    def test_focus_check_cannot_carry_fire_into_a_new_ride_of_the_same_vehicle(self):
+        self.enterContext(patch('vehicle_actions.time', SimpleNamespace(monotonic=lambda: 10)))
+        for boundary in (b'JOIN_REQUESTED\n' + READY, b'VEHICLE_ACTION|exit|42\n',
+                         b'VEHICLE_BOUND|17\n', b''):
+            with self.subTest(boundary=boundary):
+                self.send.reset_mock()
+                relay = VehicleActions(self.run_dir, self.send)
+                self.append(READY + b'VEHICLE_BOUND|42\nVEHICLE_ACTION|fire|42\n')
+                entered, release = threading.Event(), threading.Event()
+
+                def focus(*args, **kwargs):
+                    entered.set()
+                    return release.wait(3)
+
+                with patch('vehicle_actions._fire_focused', side_effect=focus):
+                    try:
+                        self.assertTrue(relay.poll(lambda: True))
+                        self.assertTrue(entered.wait(2))
+                        self.append(boundary + b'VEHICLE_BOUND|42\n')
+                        self.assertTrue(relay.poll(lambda: True))
+                    finally:
+                        release.set()
+                        relay.shot.join(2)
+                        relay._finish_renewal(wait=True)
+                self.assertEqual(self.send.call_args_list.count(call('fire', 42)), int(not boundary))
+                with patch('vehicle_actions._fire_focused', return_value=True):
+                    self.append(b'VEHICLE_ACTION|fire|42\n')
+                    self.assertTrue(relay.poll(lambda: True))
+                    relay.shot.join(2)
+                self.assertEqual(self.send.call_args_list.count(call('fire', 42)), 1 + int(not boundary))
+
     def test_late_renewal_cannot_restore_a_reset_seat(self):
         relay = VehicleActions(self.run_dir, self.send)
         self.append(READY + b'VEHICLE_BOUND|42\n')

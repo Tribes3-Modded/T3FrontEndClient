@@ -2088,6 +2088,18 @@
       "in_game": "pending: compare the mounted HUD and launcher outcomes with host shots on the next paired test build."
     },
     {
+      "id": "vehicle-fire-ride",
+      "issues": [258],
+      "summary": "Discard old trigger events when a vehicle is rebound after exit, reconnect or another seat.",
+      "code": ["vehicle_actions.py"],
+      "depends_on": ["vehicle-fire-during-renewal", "The event reader distinguishes a same-seat heartbeat from a new binding."],
+      "guards": [
+        "test_vehicle_actions.VehicleEventsTest.test_same_poll_vehicle_change_invalidates_earlier_shot",
+        "test_vehicle_actions.VehicleEventsTest.test_focus_check_cannot_carry_fire_into_a_new_ride_of_the_same_vehicle"
+      ],
+      "in_game": "pending: Dev exit, reboard and fire"
+    },
+    {
       "id": "vehicle-fire-during-renewal",
       "issues": [926],
       "summary": "Keep reading fresh mounted shots while a confirmed seat renewal awaits its HTTP reply (T3BackEndServer#926).",
