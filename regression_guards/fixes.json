@@ -2457,6 +2457,24 @@
         "test_objective_bars.LayoutTest.test_the_vehicle_station_draws_health_only"
       ],
       "in_game": "pending: with the #947 host change on a TA-BASE map, the player joins (no radar_unmatched), the station shows no radar icon or minimap marker and blocks only through its own collision, and aiming at it shows \"Vehicle Station\" with a health bar that follows damage and repair."
+    },
+    {
+      "id": "public-queue-cancel",
+      "issues": [
+        982
+      ],
+      "summary": "Leaving the public queue, or starting another lobby, match or spectator view, cancels any pending automatic join, so the player is never put into a game they left the queue for.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "follow_queue running before any automatic join, and the host dropping a left place's seat"
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_queue.QueuePanelTest.test_leaving_or_starting_something_else_cancels_a_pending_automatic_join",
+        "experimental/direct-hosting/test_public_queue.QueuePanelTest.test_a_full_round_offers_the_queue_only_on_hosts_that_advertise_it"
+      ],
+      "in_game": "pending: public lobby queue (#982)"
     }
   ]
 }
