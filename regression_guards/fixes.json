@@ -2669,7 +2669,8 @@
         "test_force_field_access.ForceFieldAccessTest.test_a_field_blocks_this_clients_flag_object_type",
         "test_force_field_access.ForceFieldAccessTest.test_a_flag_that_arrives_after_the_field_is_blocked_on_the_next_tick",
         "test_force_field_access.ForceFieldAccessTest.test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone",
-        "test_force_field_access.ForceFieldAccessTest.test_the_rules_notice_is_read_strictly"
+        "test_force_field_access.ForceFieldAccessTest.test_the_rules_notice_is_read_strictly",
+        "test_force_field_access.ForceFieldAccessTest.test_a_flag_read_that_fails_never_stops_the_mirror_and_is_tried_again"
       ],
       "in_game": "pending: throw a flag at a powered field, both teams"
     }

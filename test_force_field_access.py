@@ -61,11 +61,12 @@ end
 local flags={}
 local function flag(channel,blocks)
  local root={GetAddress=function() return 'sphere'..#flags end,IsValid=function() return true end,
-  GetCollisionObjectType=function() return channel end,
+  GetCollisionObjectType=function() if channel=='error' then error('flag mid-reset') end return channel end,
   GetCollisionResponseToChannel=function(_,c) assert(c==0) return blocks and 2 or 0 end}
  flags[#flags+1]={IsValid=function() return true end,CollisionComp=root,RootComponent=root}
 end
 return {log=log,actors=actors,field=field,respawn=respawn,pc=pc,movement=movement,drain=drain,flag=flag,
+ clear_flags=function() for i=#flags,1,-1 do flags[i]=nil end end,
  move=function(x,y,z) where.X,where.Y,where.Z=x,y,z end,
  env=function(descriptors) return {valid=function(o) return o~=nil and o:IsValid() end,
   report=function(text) log[#log+1]=text end,descriptors=descriptors,scope=function() end,
@@ -251,6 +252,22 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertEqual(self.lines().count('channel ta 7 2'), 1)
         step()
         self.assertEqual(self.lines().count('channel ta 7 2'), 1)  # Once.
+
+    def test_a_flag_read_that_fails_never_stops_the_mirror_and_is_tried_again(self):
+        self.fakes.flag('error', True)
+        step = self.start([self.TA_ROW], [self.field(0, 0, 1, {'name': 'ta'})])
+        for _ in range(3):
+            step()
+        lines = self.lines()
+        self.assertEqual([line for line in lines if line.startswith('FORCE_FIELD_FLAG_UNBLOCKED|')],
+                         ['FORCE_FIELD_FLAG_UNBLOCKED|gate=TA|read_failed|' + next(
+                             line for line in lines if 'read_failed' in line).split('|read_failed|')[1]])
+        self.assertFalse(any(line.startswith('FORCE_FIELD_ACCESS_UNAVAILABLE') for line in lines))
+        self.assertIn('ignore c1 ta true', lines)  # The rest of the mirror still runs.
+        self.fakes.clear_flags()
+        self.fakes.flag(7, True)
+        step()
+        self.assertEqual(self.lines().count('channel ta 7 2'), 1)
 
     def test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone(self):
         for row, flag, channel in ((self.TA_ROW.replace('shots="none",', 'shots="none",flags="pass",'), (7, True), 7),

@@ -4130,14 +4130,26 @@ local force_field_access=function(env)
  local function block_flags(entry)
   local gate=entry.gate
   if gate.flags~='blocked' or entry.flagChannel then return end
-  local channel,blocks
-  for _,flag in ipairs(env.find('TopPickup_Flag') or {}) do
-   local root=valid(flag) and flag.CollisionComp
-   if valid(root) and root:GetAddress()==flag.RootComponent:GetAddress() then
-    local c,b=root:GetCollisionObjectType(),root:GetCollisionResponseToChannel(0)==2
-    assert(channel==nil or (channel==c and blocks==b),'flag_collision_differs')
-    channel,blocks=c,b
+  -- A read that fails (two flags that disagree, a flag mid-reset) never stops the mirror: reported once for this
+  -- field and tried again next tick.
+  local ok,channel,blocks=pcall(function()
+   local channel,blocks
+   for _,flag in ipairs(env.find('TopPickup_Flag') or {}) do
+    local root=valid(flag) and flag.CollisionComp
+    if valid(root) and root:GetAddress()==flag.RootComponent:GetAddress() then
+     local c,b=root:GetCollisionObjectType(),root:GetCollisionResponseToChannel(0)==2
+     assert(channel==nil or (channel==c and blocks==b),'flag_collision_differs')
+     channel,blocks=c,b
+    end
    end
+   return channel,blocks
+  end)
+  if not ok then
+   if not entry.flagReadFailed then
+    entry.flagReadFailed=true
+    report('FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|read_failed|'..tostring(channel):sub(1,200))
+   end
+   return
   end
   if channel==nil then return end
   if (channel==2 and gate.passable=='all') or channel==15 or blocks~=true then
