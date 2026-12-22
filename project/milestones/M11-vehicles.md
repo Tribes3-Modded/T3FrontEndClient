@@ -22,6 +22,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [x] #644 Vehicle station and pad stay drawn and solid with stations off (TA behaviour kept)
 - [ ] #667 Vehicle order before the match starts closes the client (backend #907)
 - [ ] #670 Lobby Reset turns vehicle stations off; the host default is now on (backend #918)
+- [ ] #708 TA vehicle station health: recognise the station's hidden radar on the client (host + client)
 
 ## Progress log
 
@@ -64,3 +65,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-21: #258 and T3BackEndServer#926 on dev/t24085. Keep reading shots during a confirmed seat renewal. An offline Direct replay dropped the shot on 7d957cb and posted it before the delayed seat reply with this change. The .003 match cause and in-game firing remain unverified.
 - 2026-12-21: #258 and T3BackEndServer#926 on dev/t24085. Keep the same pilot camera when the fleet replaces a temporary model with its network replica. The offline fleet and relay replay delivered 30 of 30 shots to a mock sender across the three pilot roles, up from zero on 1f65ba1. Native shots and damage still need a match check.
 - 2026-12-21: #258 and T3BackEndServer#926. Preserve the original one-second seat recovery window when PlayerState returns before the camera target. Added offline pilot and gunner checks for delayed target recovery, view ownership and expiry. Native verification pending.
+- 2026-12-21: #708 (backend #947): optional station health radar on the client: a same-team radar within 100 cm of a vehicle_station placement is the station's, checked before the radar layout match; hidden, collision off, left out of the radar count, sensor groups and minimap (marker removed), drawn by the objective bars as Vehicle Station. Registry client-station-radar, 8 guards with revert proof. Branch dev/aoakeley. Not verified in game; needs the #947 host change.

@@ -412,6 +412,21 @@ class DefinitionsTest(unittest.TestCase):
 
 RUNTIME_FAKES = '''
 local log={}
+RADARS=RADARS or {}
+function FindAllOf(name) if name=='BP_Objective_RadarSensor_C' then return RADARS end return {} end
+-- A replicated retail radar as the client sees it (T3BackEndServer#947: a station's hidden health radar).
+function radar(team,x,y,z)
+ local self={team=team,collision=true,hidden=false}
+ function self:GetAddress() return 5000+x end
+ function self:GetWorld() return {GetAddress=function() return 1 end} end
+ function self:GetClass() return {GetFullName=function()
+  return 'BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C' end} end
+ function self:GetTeamId() return self.team end
+ function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
+ function self:SetActorEnableCollision(v) self.collision=v end
+ function self:SetActorHiddenInGame(v) self.hidden=v end
+ return self
+end
 local function valid(o) return o~=nil and (type(o)~='table' or o.IsValid==nil or o:IsValid()) end
 local function report(line) log[#log+1]=line end
 local addresses=0
@@ -506,7 +521,7 @@ class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
     def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
-                ticks=4, pose='ref', flag='ok'):
+                ticks=4, pose='ref', flag='ok', radars='{}'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
@@ -531,6 +546,7 @@ local runtime=asset_pack_runtime({{valid=valid,report=report,descriptors=descrip
  end}})
 runtime.check()
 local generators={generators}
+RADARS={radars}
 for _=1,{ticks} do runtime.tick(state(generators)) end
 return log,generators
 ''')

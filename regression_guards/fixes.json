@@ -2182,6 +2182,29 @@
         "test_objective_bars.WiringTest.test_a_missing_file_draws_no_bars_and_logs_once"
       ],
       "in_game": "pending: on a TA-BASE map (Blueshift), aim at an enemy and a friendly generator, turret and radar: name, shield bar on top (turret, radar) and health bar under it appear only while aiming and follow damage; nothing shows through walls. Shield readability (GetShields on the retail turret and radar) is unverified until then."
+    },
+    {
+      "id": "client-station-radar",
+      "issues": [708],
+      "summary": "T3BackEndServer#947: a TA vehicle station may have a hidden retail radar (BP_Objective_RadarSensor_C) as its health owner (TrVehicleStation: 4000 health). The client takes a same-team radar within 100 cm (3D) of a vehicle_station pack actor's source_transform.position_cm as that station's, before the radar layout match, so it never asserts radar_unmatched or takes a radar slot. It hides it and turns its collision off (component settings don't replicate), leaves it out of the radar client's per-team count, friendly sensor and sensor power groups, removes its native minimap marker after BindRadarSensors, and the objective bars draw it as \"Vehicle Station\" (TrStation MarkerOffset 48, width 75, no shield) aimed through the station's own client pack collision. Optional: with no station radar nothing changes, so the client can land before the host.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "The host spawning the station radar exactly at the vehicle_station pack actor's source_transform.position_cm on that pack actor's team (#947 contract, issuecomment-7933931687), and real radars staying at their own TA anchors (never within 100 cm of a station).",
+        "The client's asset_pack_actors carrying id, role, team and source_transform (Tribes3MapTool asset_pack_maps.pack_actors) and place_actor returning the station's collision components.",
+        "UI_Game_Map's BindRadarSensors drawing one UI_Game_Minimap_Radar_C per radar actor (GetAllActorsOfClass), each holding its radar in a Blueprint object variable; an unfound marker stays, is counted as extra and logged (BASE_RADAR_CLIENT_STATION_MARKER).",
+        "objective_bars.lua's vehicle_station row (objective-health-bars) and the retail radar answering GetHealth/GetHealthMax on the client."
+      ],
+      "guards": [
+        "test_station_radar_client.StationRadarPassTest.test_a_station_radar_is_hidden_and_never_a_radar",
+        "test_station_radar_client.StationRadarPassTest.test_the_station_radar_is_optional",
+        "test_station_radar_client.StationRadarPassTest.test_only_a_same_team_radar_within_100_cm",
+        "test_station_radar_client.StationRadarPassTest.test_the_station_pass_runs_before_the_radar_layout_match",
+        "test_station_radar_client.StationMarkerTest.test_the_station_marker_is_removed_by_its_radar",
+        "test_station_radar_client.StationMarkerTest.test_no_station_changes_nothing_and_an_unfound_one_is_logged_once",
+        "test_station_radar_client.StationMarkerTest.test_the_radar_client_counts_and_binds_without_it",
+        "test_objective_bars.LayoutTest.test_the_vehicle_station_draws_health_only"
+      ],
+      "in_game": "pending: with the #947 host change on a TA-BASE map, the player joins (no radar_unmatched), the station shows no radar icon or minimap marker and blocks only through its own collision, and aiming at it shows \"Vehicle Station\" with a health bar that follows damage and repair."
     }
   ]
 }

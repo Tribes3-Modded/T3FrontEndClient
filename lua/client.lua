@@ -100,6 +100,7 @@ local asset_pack_runtime=function(env)
  local turrets,turretClock,turretHooked
  local objectives,objectiveClock,objectiveState
  local bars
+ local stationShapes={}  -- vehicle_station pack actor id -> its plain actor's collision components
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
@@ -187,6 +188,46 @@ local asset_pack_runtime=function(env)
    bars=start
   end
   return bars
+ end
+ -- FIX(client-station-radar) T3BackEndServer#947: each TA vehicle station may have a hidden retail radar as its
+ -- health owner (TA's TrVehicleStation: 4000 health). It is optional: with none, nothing here changes. A same-team
+ -- radar within 100 cm (3D) of a vehicle_station pack actor's source_transform.position_cm is that station's, checked
+ -- before the radar layout match, so it never takes a radar slot (a real radar sits at its own TA anchor). The
+ -- client hides it, turns its collision off (component settings don't replicate), never counts it as a radar
+ -- (layout match, minimap count and binding) and draws its bar as "Vehicle Station".
+ -- Depends on: the host spawning it exactly at that position on the pack actor's team (#947 contract); the client's
+ -- asset_pack_actors carrying id, role, team and source_transform (Tribes3MapTool asset_pack_maps.pack_actors).
+ local STATION_RADAR_CM=100
+ local function station_for(row,team,place)
+  local actors=type(row)=='table' and row.asset_pack_actors
+  if type(actors)~='table' or (team~=1 and team~=2) or type(place)~='table' then return nil end
+  for _,packActor in ipairs(actors) do
+   local p=type(packActor)=='table' and packActor.role=='vehicle_station' and packActor.team==team
+           and type(packActor.source_transform)=='table' and packActor.source_transform.position_cm
+   if type(p)=='table' and type(p[1])=='number' and type(p[2])=='number' and type(p[3])=='number'
+      and type(place.X)=='number' and type(place.Y)=='number' and type(place.Z)=='number'
+      and (p[1]-place.X)^2+(p[2]-place.Y)^2+(p[3]-place.Z)^2<=STATION_RADAR_CM^2 then
+    return packActor
+   end
+  end
+ end
+ -- The station a replicated radar belongs to, or nil: for the radar client's count and minimap binding.
+ local function station_radar(row,actor)
+  if not valid(actor) then return nil end
+  local team=-1
+  pcall(function() team=actor:GetTeamId() end)
+  if team~=1 and team~=2 then pcall(function() team=actor.r_TeamId end) end
+  local ok,place=pcall(function() return actor:K2_GetActorLocation() end)
+  if not ok then return nil end
+  return station_for(row,team,place)
+ end
+ local function hide_station_radar(radar,station)
+  local ok,why=pcall(function()
+   radar:SetActorEnableCollision(false)
+   radar:SetActorHiddenInGame(true)
+  end)
+  report('ASSET_PACK_STATION_RADAR|id='..tostring(station.id)..'|team='..tostring(station.team)..'|hidden='..(ok and 1 or 0)..
+         (ok and '' or '|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)))
  end
  local function team_powered(team)
   local gs=objectiveState
@@ -426,6 +467,7 @@ local asset_pack_runtime=function(env)
    if key~=world then
     reset()
     world,built,used,actorsPlaced,vehiclePads,padMeshes,sceneryMeshes,posing,teamWait=key,{},{},false,{},{},{},{},{}
+    stationShapes={}
    end
    check_pose()
    if turrets then
@@ -449,6 +491,7 @@ local asset_pack_runtime=function(env)
     for _,packActor in ipairs(row.asset_pack_actors) do
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
+     if packActor.role=='vehicle_station' then stationShapes[packActor.id]=problem end
      if row.asset_pack_gameplay.vehicles then
       local draw=assert(loadfile(directory()..'vehicle_scenery.lua'))()
       local mesh=draw({valid=valid,report=report,load=env.load_asset,rows=row.asset_pack_gameplay,
@@ -566,6 +609,26 @@ local asset_pack_runtime=function(env)
      end
     end
    end
+   -- FIX(client-station-radar) T3BackEndServer#947: a station's health radar, recognised before the radar layout
+   -- match below (built[] then skips it), so it never asserts radar_unmatched.
+   -- Depends on: station_for above; the plain station actors placed earlier in this tick (stationShapes).
+   if type(row.asset_pack_actors)=='table' then
+    for _,radar in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
+     if valid(radar) and valid(radar:GetWorld()) and radar:GetWorld():GetAddress()==current:GetAddress()
+        and radar:GetClass():GetFullName()==RADAR and not built[tostring(radar:GetAddress())] then
+      local team=-1
+      pcall(function() team=radar:GetTeamId() end)
+      if team~=1 and team~=2 then pcall(function() team=radar.r_TeamId end) end
+      local station=station_for(row,team,radar:K2_GetActorLocation())
+      if station then
+       built[tostring(radar:GetAddress())]=true
+       hide_station_radar(radar,station)
+       objective_bars().bind(station.id,'vehicle_station',radar,stationShapes[station.id] or {},
+                             module().source_transform(station.source_transform),row.asset_pack_gameplay.cm_per_unit)
+      end
+     end
+    end
+   end
    -- FIX(asset-pack-sensor-client) T3BackEndServer#877: each replicated retail radar gets the TA sensor's collision
    -- and model, as the host builds them (asset-pack-own-receiver: the radar has no weapon hit box).
    -- Depends on: the host's base kit spawning each radar placement as BP_Objective_RadarSensor_C at its layout
@@ -642,7 +705,8 @@ local asset_pack_runtime=function(env)
   if vehicles and vehicles.stationReply then vehicles.stationReply(pc,text) end
  end
  return {check=check,tick=tick,reset=reset,vehicles=optIn,crewHull=crewHull,crewHealth=crewHealth,
-         vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply}
+         vehicleShot=vehicleShot,vehicleSpawn=vehicleSpawn,vehicleWreck=vehicleWreck,vehiclePad=vehiclePad,vehicleBoard=vehicleBoard,vehicleShape=vehicleShape,stationReply=stationReply,
+         station_radar=station_radar}
 end
 local assetPacks=asset_pack_runtime({valid=valid,report=report,descriptors=mapDefinitions,shapes_path=@@ASSET_PACK_SHAPES@@,
  load_asset=load_community_asset,load_class=function(path)
@@ -4620,7 +4684,9 @@ return function(env)
    end
   end
   for _,sensor in ipairs(FindAllOf('BP_Objective_RadarSensor_C') or {}) do
-   if valid(sensor) and same(sensor:GetWorld(),world) then
+   -- FIX(client-station-radar) T3BackEndServer#947: a vehicle station's health radar is no sensor.
+   -- Depends on: env.station_radar (assetPacks.station_radar) and env.descriptor being the map's row.
+   if valid(sensor) and same(sensor:GetWorld(),world) and not (env.station_radar and env.station_radar(env.descriptor,sensor)) then
     local group=groups[sensor.r_TeamId]
     if not group or sensor:HasAuthority() or sensor:GetClass():GetFullName()~=sensorClass then return end
     group.sensors[#group.sensors+1]=sensor
@@ -5347,6 +5413,36 @@ return function(env)
    report('BASE_RADAR_CLIENT_MINIMAP_DATA_ERROR|'..tostring(why):sub(1,400))
   end
  end
+ -- FIX(client-station-radar) T3BackEndServer#947: the original BindRadarSensors draws a marker for every radar
+ -- actor of the class (GetAllActorsOfClass), so a vehicle station's hidden health radar would get one. Its marker is
+ -- removed from the canvas: the widget whose own object variable holds that radar. Depends on: UI_Game_Minimap_Radar_C
+ -- keeping its radar in a Blueprint object variable (found by value, any name); an unfound one stays and is logged.
+ local function drop_station_markers(canvas,stations)
+  if #stations==0 then return 0 end
+  local removed=0
+  for index=canvas:GetChildrenCount()-1,0,-1 do
+   local child=canvas:GetChildAt(index)
+   local hit=false
+   if valid(child) then
+    pcall(function()
+     child:GetClass():ForEachProperty(function(property)
+      if not hit and property:GetFullName():find('^ObjectProperty ') then
+       local value=child[property:GetFName():ToString()]
+       for _,radar in ipairs(stations) do
+        if valid(value) and same(value,radar) then hit=true end
+       end
+      end
+     end)
+    end)
+   end
+   if hit then child:RemoveFromParent();removed=removed+1 end
+  end
+  if removed<#stations and not state.station_marker_reported then
+   state.station_marker_reported=true
+   report('BASE_RADAR_CLIENT_STATION_MARKER|stations='..#stations..'|removed='..removed)
+  end
+  return removed
+ end
  local function bind_native_radars(widget,record)
   local canvas=widget.RadarSensors
   if not valid(canvas) then return false end
@@ -5356,6 +5452,7 @@ return function(env)
   local expected=2*perTeam
   local teams={0,0}
   local friendly
+  local stations={}
   local ps=state.pc.PlayerState
   local localTeam=valid(ps) and ps.r_TeamId
   if env.retail and localTeam~=1 and localTeam~=2 then return false end
@@ -5364,9 +5461,19 @@ return function(env)
     assert(actor:GetClass():GetFullName()=='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_RadarSensor.BP_Objective_RadarSensor_C','radar_client_original_radar_class_required')
     local team=actor.r_TeamId
     if team~=1 and team~=2 then return false end
-    teams[team]=teams[team]+1
-    if team==localTeam then friendly=actor end
+    if env.station_radar and env.station_radar(env.descriptor,actor) then
+     stations[#stations+1]=actor
+    else
+     teams[team]=teams[team]+1
+     if team==localTeam then friendly=actor end
+    end
    end
+  end
+  -- Station markers the native init already drew leave the count; one that can't be found is counted as extra.
+  local extra=0
+  if before>0 then
+   extra=#stations-drop_station_markers(canvas,stations)
+   before=canvas:GetChildrenCount()
   end
   local complete=teams[1]==perTeam and teams[2]==perTeam
   -- The original widget has one detection center. Match its range to the
@@ -5375,7 +5482,7 @@ return function(env)
   if not complete then return false end
   -- Native initialization can run while only some replicated sensors exist.
   -- Rebuild that partial sensor layer once, after every team ID has arrived.
-  if perTeam>1 and before>0 and before<expected and not record.rebuilt_partial_radars then
+  if perTeam>1 and before>0 and before<expected+extra and not record.rebuilt_partial_radars then
    local radarClass=StaticFindObject('/Game/UI/Components/Game/UI_Game_Minimap_Radar.UI_Game_Minimap_Radar_C')
    if not valid(radarClass) then return false end
    for index=0,before-1 do
@@ -5391,14 +5498,15 @@ return function(env)
    -- native canvas; it owns creation, binding, friendliness and positions.
    if env.retail then verify_blueprints() end
    widget:BindRadarSensors()
+   extra=#stations-drop_station_markers(canvas,stations)
    local after=canvas:GetChildrenCount()
-   if after~=expected then return false end
+   if after~=expected+extra then return false end
    record.radar_canvas_ready=true
    report('BASE_RADAR_CLIENT_RADAR_CANVAS_BOUND|widget='..widget:GetFullName()..'|before=0|after='..after..'|radarActors='..expected..'|owner=OriginalBindRadarSensors|onlineFlagWrites=0')
    return true
   end
   -- Native initialization may already have populated the full canvas.
-  if before~=expected then return false end
+  if before~=expected+extra then return false end
   if not record.radar_canvas_ready then report('BASE_RADAR_CLIENT_RADAR_CANVAS_READY|widget='..widget:GetFullName()..'|before='..before..'|nativeBindCalls=0|radarActors='..expected);record.radar_canvas_ready=true end
   return true
  end
@@ -5701,6 +5809,9 @@ end
 
 end)()
 local releaseRadarRuntime=releaseRadarRuntimeFactory({valid=valid,report=report,scope=scope,signature=signature,
+ -- FIX(client-station-radar) T3BackEndServer#947: the radar client leaves a station's health radar out.
+ -- Depends on: assetPacks.station_radar(row,actor) answering the pack actor of a station radar, else nil.
+ station_radar=assetPacks.station_radar,
  map_descriptors=mapDefinitions,guard_factory=releaseRadarGuardFactory,helper_factory=releaseRadarHelperFactory,
  capture_bounds_factory=releaseRadarBoundsFactory,world_settings_guard_factory=releaseNativeWorldSettingsFactory,blueprint_contracts=releaseRadarBlueprintContracts})
 

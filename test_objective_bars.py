@@ -164,7 +164,16 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(self.parts('sensor', True, 5000, 4000, -3, 1000).health.fill, 75)
         self.assertEqual(self.parts('sensor', True, 5000, 4000, -3, 1000).shield.fill, 0)
         self.assertEqual(self.parts('sensor', True, 1, 0, 1, 0).health.fill, 0)
-        self.assertIsNone(self.parts('vehicle_station', True, 1, 1, 1, 1))
+        self.assertIsNone(self.parts('vehicle_pad', True, 1, 1, 1, 1))
+
+    def test_the_vehicle_station_draws_health_only(self):
+        # T3BackEndServer#947: TrVehicleStation (no shield health), TrStation MarkerOffset 48, default width 75.
+        parts = self.parts('vehicle_station', False, 1000, 4000, 1000, 1000)
+        self.assertEqual(parts.name.text, 'Vehicle Station')
+        self.assertEqual((parts.health.width, parts.health.fill), (75, 75 / 4))
+        self.assertIsNone(parts.shield)
+        marker = self.lua.eval('function() return bars.marker("vehicle_station",frame(0),2) end')()
+        self.assertEqual(marker.Z, 96)
 
     def test_marker_rises_by_ta_marker_offset(self):
         marker = self.lua.eval('function(r,s) return bars.marker(r,frame(100),s) end')
