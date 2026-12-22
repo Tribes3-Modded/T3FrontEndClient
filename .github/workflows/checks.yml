@@ -82,6 +82,17 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python tools/check_registry_coverage.py --base "$PR_BASE" --head "$PR_HEAD" --pr "$PR_NUMBER"
+      # A registered fix, its must-stay-active mark or a guard never leaves the registry unseen (T3BackEndServer#1002, AGENTS.md
+      # "Protect confirmed fixes"). Runs on pull requests into every branch. Needs full history.
+      - name: Check no confirmed fix was removed
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          REGISTRY_READ_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python tools/check_fix_removal.py --base "$PR_BASE" --head "$PR_HEAD" --pr "$PR_NUMBER"
       - name: Check the project milestones were kept current
         # A branch whose commits name a milestone must update that milestone's file.
         shell: bash

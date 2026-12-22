@@ -2694,6 +2694,35 @@
         "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override"
       ],
       "in_game": "pending (host side)"
+    },
+    {
+      "id": "fix-removal-ci",
+      "issues": [622],
+      "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_fix_removal.py"
+      ],
+      "depends_on": [
+        "The Source checks workflow running the check on every pull request with full history, the base and head commits, the pull request number and a read-only token.",
+        "Registry entries keeping their id, and replacement records staying in the registry's \"replaced\" list.",
+        "The reviews and collaborator permission APIs giving who approved, on which commit and with which role."
+      ],
+      "guards": [
+        "test_check_fix_removal.WholeCheck.test_comment_entry_and_guards_removed_together_fails",
+        "test_check_fix_removal.WholeCheck.test_dropping_a_fix_while_merging_test_fails",
+        "test_check_fix_removal.WholeCheck.test_an_ordinary_change_passes_even_when_test_moved_on",
+        "test_check_fix_removal.WholeCheck.test_a_replacement_needs_the_review",
+        "test_check_fix_removal.RemovalRules.test_the_mark_never_goes_away",
+        "test_check_fix_removal.RemovalRules.test_the_older_spelling_counts_the_same",
+        "test_fix_registry.CheckerTest.test_a_marked_fix_needs_two_guards_and_no_gap_excuses_it",
+        "test_check_fix_removal.RemovalRules.test_a_marked_fix_keeps_every_guard_and_file",
+        "test_check_fix_removal.Approval.test_only_another_admin_on_the_newest_commit_counts",
+        "test_check_fix_removal.Workflow.test_ci_runs_it_on_every_pull_request_with_full_history",
+        "test_check_fix_removal.WholeCheck.test_an_emptied_guard_fails",
+        "test_check_fix_removal.EmptiedGuards.test_a_guard_that_no_longer_checks_fails",
+        "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
+      ],
+      "in_game": "Not gameplay: CI only."
     }
   ]
 }

@@ -176,6 +176,17 @@ Every setting a player can change (Starter, in-game menu, Linux Starter) takes e
 - A control that does nothing in the current situation says why (for example "Shown only when the lobby has Flag indicators on").
 - A setting that silently waits for the next launch is a bug.
 
+## Report exploits privately
+
+An exploit, a leaked secret or a security hole comes before all other work. This section belongs in all five repositories and binds people and AI tools.
+
+1. **Private route:** tell a `T3-Mod-Admins` member directly.
+2. **Say what they need to act:** what someone can do with it, how to repeat it, which release or commit, and whether it has been used in a match. Never include a password, token or key.
+3. **Nothing in public before the fix runs on every production server.** T3FrontEndClient is public. Its issues, pull requests, commits and branch names, release notes and public chats say what is being added, never what is weak.
+4. **An AI tool** reports to the person or session it works for and stops there. It doesn't open an issue about the exploit itself unless they say where.
+5. **The fix** follows "Protect confirmed fixes": an exploit fix is MAX EFFORT and stays active.
+6. **Blocked** (no admin answers): try another admin. Don't post it to get attention.
+
 ## Protect confirmed fixes
 
 Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 across the five repositories (T3BackEndServer#800). In the client, the Nov 25 rollback dropped the CTF HUD, saved sound and minimap fixes (#141, #39, #531, #532), and a map rename turned off T2 emergency lighting because the code checked for `DraftT2` ids (#577). There are too few players to regression test every fix by hand, so the repository records what each fix depends on, and CI keeps that record true (#579, like T3BackEndServer#801).
@@ -184,10 +195,11 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 2. **Mark the code.** At the fix, add a comment starting `FIX(<id>)`, followed in the same comment block by a `Depends on:` line naming the conditions it needs, for example `-- FIX(retail-stands-no-local-copies) #511` then `-- Depends on: map-tool-local-flag-stands`. Use Lua's `--` in Lua, including Lua inside Python strings, and `#` in Python. Mark both copies of a paired file (the Windows and Ubuntu Starters, for example).
 3. **Guard it.** A guard test fails if the fix is removed or its dependency changes. Also test the dependency itself: `test_map_id_gates.py` fails on new code keyed on map ids or names such as `^DraftT2`, which is what #577 depended on without saying so. Decide from the map's own data instead.
 4. **Before a broad change**, meaning one switch that affects many classes, maps or systems, run `python tools/check_fix_registry.py depends <term>`. List the fixes it finds in the pull request, keep their guards passing, and add them to the in-game checks for that release.
-5. **Never delete a `FIX(...)` comment or registry entry to make CI pass.** If a fix really is replaced, the pull request says what replaced it, and the entry and guards move to the new code.
-6. **Every pull request into `test` that changes code registers it** in `regression_guards/fixes.json` (a new or changed entry whose `code` names a changed file), or says why not with a `Guards: none needed - <reason>` line in its description. `tools/check_registry_coverage.py` enforces it in CI (DeadManWalking, Dec 19; T3BackEndServer#869). Promotions and release or refresh pull requests labelled `no-guards-needed` are exempt.
+5. **Some fixes must always stay active:** those that protect fair play, security or the match itself. Mark the entry `"must_stay_active": true` and the comment `[MUST STAY ACTIVE]`. Give it at least two guard tests on the exact path, in every runtime copy, plus a test proving the guards fail without the fix. A `gap` never excuses it. **An exploit fix is always one of these, and is MAX EFFORT.** `"exploit": true` is the older spelling of the mark and counts the same. This repository is public: nothing here says that a particular fix closes an exploit.
+6. **Never delete a `FIX(...)` comment, a registry entry or a guard test to make CI pass.** `tools/check_fix_removal.py` compares the registry with the pull request's base and fails when a fix, a must-stay-active mark or a guard is gone. If a fix really is replaced, move its entry and guards to the new code and add a record under `replaced` in `regression_guards/fixes.json`: the old fix, what took over, the issue and the reason. A `T3-Mod-Admins` member other than the author approves it. Only another must-stay-active fix can replace one.
+7. **Every pull request into `test` that changes code registers it** in `regression_guards/fixes.json` (a new or changed entry whose `code` names a changed file), or says why not with a `Guards: none needed - <reason>` line in its description. `tools/check_registry_coverage.py` enforces it in CI (DeadManWalking, Dec 19; T3BackEndServer#869). Promotions and release or refresh pull requests labelled `no-guards-needed` are exempt.
 
-`python tools/check_fix_registry.py` runs in CI and in the unit tests. It fails when a registered fix's comment, `Depends on:` line or guard test is missing, or when a `FIX(...)` comment has no entry. T3BackEndServer has the same registry and checker; keep the two checkers in step.
+`python tools/check_fix_registry.py` runs in CI and in the unit tests. It fails when a registered fix's comment, `Depends on:` line or guard test is missing, when a must-stay-active fix has fewer than two guards, or when a `FIX(...)` comment has no entry. T3BackEndServer has the same registry and checker; keep the two checkers in step.
 
 ## Checks
 
