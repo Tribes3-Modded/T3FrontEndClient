@@ -1,0 +1,297 @@
+"""TA's objective health bars (#692): the real runtime-fixes/objective_bars.lua and its wiring in lua/client.lua.
+
+TA values are Parting Gifts TribesGame.u defaults (TrGameObjective, TrPowerGenerator, TrDeployable_BaseTurret,
+TrDeployable_RadarSensor, TrHUD); DeadManWalking: two bars, shield on top, health under it, only while aiming.
+"""
+from pathlib import Path
+import unittest
+
+from lupa.lua54 import LuaRuntime
+
+ROOT = Path(__file__).resolve().parent
+MODULE = ROOT / 'runtime-fixes/objective_bars.lua'
+
+NATIVE = r"""
+log={}
+function report(line) log[#log+1]=line end
+function valid(o) return o~=nil and not o.invalid end
+local function object(id) return {GetAddress=function() return id end} end
+world=object(1)
+function FText(s) return s end
+-- Widgets: each records its visibility, colour, text, and its slot's position and size.
+local function widget(kind)
+ local w=object(math.random(1000,999999))
+ w.kind,w.visibility,w.Font={},nil,{Size=0}
+ w.kind=kind
+ function w:SetVisibility(v) self.visibility=v end
+ function w:SetColorAndOpacity(c) self.colour=c end
+ function w:SetText(t) self.text=t;self.texts=(self.texts or 0)+1 end
+ function w:SetJustification() end
+ function w:SetFont(f) self.Font=f end
+ function w:SetShadowColorAndOpacity() end
+ function w:SetShadowOffset() end
+ function w:GetParent() return self.parent end
+ function w:RemoveFromParent() self.parent=nil;self.removed=true end
+ return w
+end
+canvas=object(2)
+canvas.children={}
+function canvas:IsA(cls) return cls.name=='CanvasPanel' end
+function canvas:AddChildToCanvas(w)
+ w.parent=canvas
+ canvas.children[#canvas.children+1]=w
+ local slot=object(math.random(1000,999999))
+ w.slot=slot
+ function slot:SetAnchors() end
+ function slot:SetZOrder() end
+ function slot:SetAutoSize() end
+ function slot:SetAlignment() end
+ function slot:SetPosition(p) self.position=p end
+ function slot:SetSize(s) self.size=s end
+ return slot
+end
+local flags=object(3)
+function flags:GetParent() return canvas end
+overlay=object(4)
+overlay.Flags=flags
+function overlay:GetFullName() return 'UI_Game_Overlays_C /Engine/Transient.GameEngine.UI_Game_Overlays_C_1' end
+function overlay:GetWorld() return world end
+function overlay:GetOwningPlayer() return pc end
+function FindAllOf(name) assert(name=='UI_Game_Overlays_C');return {overlay} end
+function StaticConstructObject(cls,outer) return widget(cls.name) end
+-- The aim: the camera at the origin looking along +X; a component answers a hit when it lies on that line.
+blocked=false
+local sys={LineTraceSingleForObjects=function(self,ctx,from,to,objects,complex,ignore,draw,out,selfIgnore,a,b,t)
+ assert(ctx==pc and #objects==2 and ignore[1]==pc.Pawn and ignore[2]~=nil)
+ return blocked
+end}
+local layout={GetViewportScale=function() return 2 end}
+function StaticFindObject(path)
+ if path=='/Script/UMG.CanvasPanel' then return {name='CanvasPanel'} end
+ if path=='/Script/UMG.Image' then return {name='Image'} end
+ if path=='/Script/UMG.TextBlock' then return {name='TextBlock'} end
+ if path=='/Script/Engine.Default__KismetSystemLibrary' then return sys end
+ if path=='/Script/UMG.Default__WidgetLayoutLibrary' then return layout end
+end
+function component(x,y,z)
+ local c=object(math.random(1000,999999))
+ c.at={X=x,Y=y,Z=z}
+ function c:K2_LineTraceComponent(from,to,complex,show,persist,out,normal,bone)
+  if math.abs(self.at.Y)<1 and math.abs(self.at.Z)<1 and self.at.X>0 and self.at.X<=to.X then
+   out.HitLocation={X=self.at.X,Y=0,Z=0}
+   return true
+  end
+  return false
+ end
+ function c:K2_GetComponentLocation() return self.at end
+ return c
+end
+function objective(team,health,max,shield,shieldMax)
+ local a=object(math.random(1000,999999))
+ a.health,a.max,a.shield,a.shieldMax=health,max,shield,shieldMax
+ function a:GetTeamId() return team end
+ function a:GetHealth() return self.health end
+ function a:GetHealthMax() return self.max end
+ if shield then
+  function a:GetShields() return self.shield end
+  function a:GetShieldsMax() return self.shieldMax end
+ end
+ return a
+end
+pc=object(5)
+pc.Pawn=object(6)
+pc.PlayerState={r_TeamId=1}
+pc.PlayerCameraManager={GetCameraLocation=function() return {X=0,Y=0,Z=0} end,
+                        GetCameraRotation=function() return {Pitch=0,Yaw=0,Roll=0} end}
+function pc:GetWorld() return world end
+function pc:ProjectWorldLocationToScreen(point,out,relative)
+ out.ScreenLocation={X=1000,Y=600}
+ return true
+end
+function frame(x) return {position={x,0,0},rotation={X=0,Y=0,Z=0,W=1},scale=1} end
+function shown()
+ local result={}
+ for _,w in ipairs(canvas.children) do
+  if w.parent==canvas and w.visibility==3 then result[#result+1]=w end
+ end
+ return result
+end
+"""
+
+
+def runtime():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(NATIVE)
+    lua.execute('bars=assert(loadfile(...))()({valid=valid,report=report})', str(MODULE))
+    return lua
+
+
+class LayoutTest(unittest.TestCase):
+    """FIX(objective-health-bars) guard: TA's sizes, placements, names and colours."""
+
+    def setUp(self):
+        self.lua = runtime()
+
+    def parts(self, *args):
+        return self.lua.eval('function(...) return bars.layout(...) end')(*args)
+
+    def test_turret_and_radar_draw_shield_on_top_of_health(self):
+        for role, name in (('base_turret', 'Base Turret'), ('sensor', 'Radar Sensor')):
+            parts = self.parts(role, True, 3000, 4000, 250, 1000)
+            health, shield = parts.health, parts.shield
+            self.assertEqual(parts.name.text, name)
+            self.assertEqual(parts.name.y, -40)
+            self.assertEqual((health.x, health.y, health.width, health.height), (-37.5, 30, 75, 10))
+            self.assertEqual(health.fill, 75 * 0.75)
+            self.assertEqual(shield.y + shield.height, health.y)  # shield directly above health
+            self.assertEqual((shield.width, shield.height, shield.fill), (75, 6, 75 * 0.25))
+
+    def test_the_generator_bar_is_150_wide_and_has_no_shield(self):
+        parts = self.parts('generator', False, 6000, 12000, 1, 1)
+        self.assertEqual(parts.name.text, 'Generator')
+        self.assertEqual((parts.health.x, parts.health.width, parts.health.fill), (-75, 150, 75))
+        self.assertIsNone(parts.shield)
+
+    def test_ta_friend_enemy_and_shield_colours(self):
+        friend, enemy = self.parts('base_turret', True, 1, 1, 1, 1), self.parts('base_turret', False, 1, 1, 1, 1)
+        rgb = lambda c: (round(c.R * 255), round(c.G * 255), round(c.B * 255))  # noqa: E731
+        self.assertEqual(rgb(friend.health.colour), (119, 186, 255))  # TrHUD.ColorFriend
+        self.assertEqual(rgb(enemy.health.colour), (248, 83, 83))  # TrHUD.ColorEnemy
+        self.assertEqual(rgb(enemy.name.colour), (248, 83, 83))
+        self.assertEqual(rgb(enemy.shield.colour), (83, 83, 255))  # TrHUD.m_OverheadNumberColorShieldMax
+
+    def test_fill_is_clamped_and_unknown_roles_draw_nothing(self):
+        self.assertEqual(self.parts('sensor', True, 5000, 4000, -3, 1000).health.fill, 75)
+        self.assertEqual(self.parts('sensor', True, 5000, 4000, -3, 1000).shield.fill, 0)
+        self.assertEqual(self.parts('sensor', True, 1, 0, 1, 0).health.fill, 0)
+        self.assertIsNone(self.parts('vehicle_station', True, 1, 1, 1, 1))
+
+    def test_marker_rises_by_ta_marker_offset(self):
+        marker = self.lua.eval('function(r,s) return bars.marker(r,frame(100),s) end')
+        self.assertEqual(marker('base_turret', 2).Z, 260)
+        self.assertEqual(marker('generator', 2).Z, 192)
+        self.assertEqual(marker('sensor', 2).X, 100)
+
+
+class AimTest(unittest.TestCase):
+    """FIX(objective-health-bars) guard: bars only while aiming at the objective, nearest first, never through walls."""
+
+    def setUp(self):
+        self.lua = runtime()
+
+    def test_bars_show_only_while_aiming(self):
+        lua = self.lua
+        lua.execute("""
+ahead=objective(2,1000,4000,500,1000)
+beside=objective(2,4000,4000,1000,1000)
+bars.bind('t1','base_turret',ahead,{component(500,0,0)},frame(500),2.5)
+bars.bind('t2','base_turret',beside,{component(500,300,0)},frame(500),2.5)
+bars.tick(pc,2.5)
+""")
+        shown = list(lua.eval('shown()').values())
+        kinds = sorted(w.kind for w in shown)
+        self.assertEqual(kinds, ['Image', 'Image', 'Image', 'Image', 'TextBlock'])
+        name = [w for w in shown if w.kind == 'TextBlock'][0]
+        self.assertEqual(name.text, 'Base Turret')
+        self.assertEqual((name.slot.position.X, name.slot.position.Y), (500, 300 - 40))  # screen / DPI
+        fills = sorted(w.slot.size.X for w in shown if w.kind == 'Image')
+        self.assertEqual(fills, [75 * 0.25, 75 * 0.5, 75, 75])  # health quarter, shield half, two backgrounds
+        lua.execute("pc.PlayerCameraManager.GetCameraRotation=function() return {Pitch=0,Yaw=90,Roll=0} end;bars.tick(pc,2.5)")
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertIn('OBJECTIVE_BAR_SHOWN|role=base_turret|shield=1', list(lua.eval('log').values()))
+
+    def test_the_nearest_objective_wins_and_a_wall_hides_it(self):
+        lua = self.lua
+        lua.execute("""
+far=objective(1,100,12000)
+near=objective(2,2000,4000,0,1000)
+bars.bind('g','generator',far,{component(900,0,0)},frame(900),2.5)
+bars.bind('r','sensor',near,{component(400,0,0)},frame(400),2.5)
+bars.tick(pc,2.5)
+""")
+        names = [w.text for w in lua.eval('shown()').values() if w.kind == 'TextBlock']
+        self.assertEqual(names, ['Radar Sensor'])
+        lua.execute('blocked=true;bars.tick(pc,2.5)')
+        self.assertEqual(len(lua.eval('shown()')), 0)
+
+    def test_out_of_reach_draws_nothing(self):
+        # ObjectiveInfoMaxDist 20000 TA units: 20000 * 0.01 cm per unit = 200 cm, the turret is 500 cm away.
+        self.lua.execute("bars.bind('t','base_turret',objective(2,1,1,1,1),{component(500,0,0)},frame(500),0.01)"
+                         ";bars.tick(pc,0.01)")
+        self.assertEqual(len(self.lua.eval('shown()')), 0)
+
+    def test_no_bars_without_a_pawn_or_team(self):
+        lua = self.lua
+        lua.execute("bars.bind('t','base_turret',objective(2,1,1,1,1),{component(500,0,0)},frame(500),2.5)")
+        lua.execute('pc.PlayerState.r_TeamId=0;bars.tick(pc,2.5)')
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        lua.execute('pc.PlayerState.r_TeamId=1;pc.Pawn=nil;bars.tick(pc,2.5)')
+        self.assertEqual(len(lua.eval('shown()')), 0)
+
+    def test_an_unreadable_shield_keeps_the_health_bar_and_logs_once(self):
+        lua = self.lua
+        lua.execute("""
+bars.bind('t','base_turret',objective(2,2000,4000),{component(500,0,0)},frame(500),2.5)
+bars.tick(pc,2.5);bars.tick(pc,2.5)
+""")
+        images = [w for w in lua.eval('shown()').values() if w.kind == 'Image']
+        self.assertEqual(sorted(w.slot.size.X for w in images), [37.5, 75])
+        lines = [line for line in lua.eval('log').values() if 'reason=shield' in line]
+        self.assertEqual(lines, ['OBJECTIVE_BAR_UNAVAILABLE|role=base_turret|reason=shield'])
+
+    def test_a_failing_hud_hides_and_never_raises(self):
+        lua = self.lua
+        lua.execute("""
+bars.bind('t','base_turret',objective(2,1,1,1,1),{component(500,0,0)},frame(500),2.5)
+FindAllOf=function() return {} end
+bars.tick(pc,2.5)
+""")
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertTrue(any(line.startswith('OBJECTIVE_BAR_UNAVAILABLE|reason=') and 'overlay_canvas' in line
+                            for line in lua.eval('log').values()))
+        lua.execute('bars.stop();bars.tick(pc,2.5)')
+
+
+class WiringTest(unittest.TestCase):
+    """FIX(objective-health-bars) guard: client.lua binds every pack objective, ticks the bars and ships the file."""
+
+    def test_client_binds_each_role_and_ticks(self):
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        for role, actor in (('generator', 'generator'), ('base_turret', 'turret'), ('sensor', 'radar')):
+            self.assertIn(f"objective_bars().bind(entry.id,'{role}',{actor},components,"
+                          "module().source_transform(entry.source_transform),", text)
+        self.assertIn("if bars and valid(pc) then bars.tick(pc,row.asset_pack_gameplay.cm_per_unit) end", text)
+        self.assertIn("if bars then bars.stop() end", text)
+        self.assertIn("loadfile(directory()..'objective_bars.lua')", text)
+        # Maps without vehicles tick the pack runtime from observe_markers; it needs the controller there too.
+        self.assertIn("if not assetPacks.vehicles(gs) then\n  assetPacks.tick(gs,pc)\n end", text)
+
+    def test_the_release_carries_it_without_the_update_index(self):
+        from tools.match_runtime_files import RELEASE_ONLY, required
+        self.assertIn('runtime-fixes/objective_bars.lua', required())
+        self.assertIn('runtime-fixes/objective_bars.lua', RELEASE_ONLY)
+
+    def test_a_missing_file_draws_no_bars_and_logs_once(self):
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = text.index(' local NO_BARS=')
+        chunk = text[start:text.index(' local function team_powered', start)]
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        log = lua.execute("""
+local log={}
+local function report(line) log[#log+1]=line end
+local function valid(x) return x~=nil end
+local bars
+local function directory() return 'Z:/no/such/folder/' end
+""" + chunk + """
+local first=objective_bars()
+first.bind('t','base_turret',{},{},{},1);first.tick({},1)
+assert(objective_bars()==first)
+return log
+""")
+        lines = list(log.values())
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('ASSET_PACK_OBJECTIVE_BARS|ok=0|reason='), lines)
+
+
+if __name__ == '__main__':
+    unittest.main()

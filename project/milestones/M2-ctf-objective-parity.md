@@ -38,6 +38,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #640 Turrets: follow live aim, recoil and state poses with TA's controls
 - [ ] #648 Draw TA's base turret on retail turrets: model, live aim, fire and impact effects
 - [ ] #660 Client release lacks turret_anim.lua; players dropped from TA-BASE maps
+- [ ] #692 TA-BASE maps: no health bar on base objectives (TA draws one per objective)
 
 ## Progress log
 
@@ -95,3 +96,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-21: Refs T3BackEndServer#937. Repair late carried or home state on loose flag markers and repeated reversed taken labels on local stands. Both team views covered offline. Live colour behaviour and the lobby mutator remain open.
 - 2026-12-21: Refs T3BackEndServer#937. Refresh stale carrier names on dropped score icons using native localized text. Covered both teams and a simultaneous second carry offline. Match verification pending.
 - 2026-12-21: Refs T3BackEndServer#945. Client copy of asset_pack_shapes.lua: a WorldStatic part is never the explosion receiver; TA-BASE sensors answer splash on their WorldDynamic retail sphere
+- 2026-12-21: #692: TA's objective overlay on TA-BASE pack maps (runtime-fixes/objective_bars.lua): name, shield bar on top (turret, radar) and health bar under it, at TA's sizes and TrHUD colours from TribesGame.u, only while aiming at a pack generator, turret or radar; registry objective-health-bars with 14 guards. Branch dev/aoakeley. Verified: unit tests and registry check; not verified in game (shield readability on retail turret and radar unknown). Vehicle station not covered: ours has no health yet.
