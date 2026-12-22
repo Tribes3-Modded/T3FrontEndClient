@@ -12,6 +12,22 @@ from desktop_launcher import Desktop
 
 
 class RankedLauncherTests(unittest.TestCase):
+    def test_pub_filter_scope_without_display(self):
+        panel = RankedPugPanel.__new__(RankedPugPanel)
+        view = SimpleNamespace(season='Fall', mode='ta_arena', map_id='AirArena',
+                               period=SimpleNamespace(get=lambda: 'Fall'),
+                               mode_picker=SimpleNamespace(get=lambda: 'Arena'))
+        panel.stats_views = {'board-pubs': view}
+        selected = dict(season='Fall', mode='ta_arena', map='AirArena')
+        self.assertEqual(panel.board_period('pubs'), selected)
+        self.assertEqual(panel.selection_label('pubs'), 'Fall / Arena / AirArena')
+        self.assertTrue(panel.matches_selection('pubs', selected))
+        for key in selected:
+            self.assertFalse(panel.matches_selection('pubs', selected | {key: None}))
+        view.mode = view.map_id = view.season = None
+        self.assertEqual(panel.board_period('pubs'), {})
+        self.assertTrue(panel.matches_selection('pubs', {}))
+
     def test_board_identity_is_read_only(self):
         from tempfile import TemporaryDirectory
         from direct_client import local_board_id
@@ -39,7 +55,7 @@ class RankedLauncherTests(unittest.TestCase):
         desktop.panel_heading = lambda *args, **kw: Desktop.panel_heading(desktop, *args, **kw)
         desktop.button = lambda *args, **kw: Desktop.button(desktop, *args, **kw)
         lobby = SimpleNamespace(pug_supported=False, career_supported=True, career_boards=True,
-                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_midairs=True, career_base_stats=True, career_bots=True, career_seasons=True,
+                                career_bests=True, career_speed=True, career_life=True, career_distance=True, career_midairs=True, career_base_stats=True, career_bots=True, career_seasons=True, career_filters=True,
                                 map_label=lambda key: key,
                                 career=lambda **data: requests.append(data))
         panel = RankedPugPanel(tk, desktop, lobby)
@@ -200,6 +216,28 @@ class RankedLauncherTests(unittest.TestCase):
         view.period.current(0)
         panel.change_season('pubs')
         self.assertNotIn('season', requests[-1])
+        panel.render_board('pubs', 0, 'overall', response | {'maps': ['AirArena', 'Drydock']})
+        self.assertFalse(panel.stats_views['board-ranked'].filters)
+        view.mode_picker.current(3)
+        view.map_picker.current(1)
+        panel.change_season('pubs')
+        self.assertEqual(requests[-1], dict(pool='pubs', sort='overall', offset=0, mode='ta_arena', map='AirArena'))
+        panel.open_stats_view('bots-pubs')
+        self.assertEqual(requests[-1]['mode'], 'ta_arena')
+        panel.open_stats_view('bests-pubs')
+        self.assertEqual(requests[-1]['map'], 'AirArena')
+        panel.render_board('pubs', 0, 'overall', response)
+        self.assertIn('Invalid', view.message.get())
+        panel.pending.add('board-pubs')
+        view.mode_picker.current(0)
+        panel.change_season('pubs')
+        self.assertEqual(view.mode_picker.get(), 'Arena')
+        panel.pending.clear()
+        view.mode_picker.current(0)
+        view.map_picker.current(0)
+        panel.change_season('pubs')
+        self.assertNotIn('mode', requests[-1])
+        self.assertNotIn('map', requests[-1])
         row['ranks']['kills'] = 0
         panel.render_board('pubs', 0, 'overall', response)
         self.assertIn('Invalid', view.message.get())
@@ -295,7 +333,8 @@ class RankedLauncherTests(unittest.TestCase):
         for version in (True, 2, None, 1):
             client.apply_direct_capabilities({'careerStats': 1, 'careerBoards': 1, 'careerSpeed': version,
                                               'careerLife': version, 'careerDistance': version, 'careerMidairs': version, 'careerBaseStats': version, 'careerBots': version,
-                                              'careerSeasons': version})
+                                              'careerSeasons': version, 'careerFilters': version})
+            self.assertEqual(client.career_filters, type(version) is int and version == 1)
             self.assertEqual(client.career_seasons, type(version) is int and version == 1)
             self.assertEqual(client.career_bots, type(version) is int and version == 1)
             self.assertEqual(client.career_life, type(version) is int and version == 1)

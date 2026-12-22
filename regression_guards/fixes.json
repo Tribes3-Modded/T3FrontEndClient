@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "pub-board-selection",
+      "issues": [
+        780
+      ],
+      "summary": "Keep Pubs mode and map scoped to the board, bests and bot requests (T3BackEndServer#780).",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "careerFilters v1",
+        "T3BackEndServer#976 Worker and relay"
+      ],
+      "guards": [
+        "test_ranked_launcher.RankedLauncherTests.test_pub_filter_scope_without_display",
+        "test_ranked_launcher.RankedLauncherTests.test_all_time_boards_keep_tabs_and_sorting_separate"
+      ],
+      "in_game": "pending: Dev Starter and Worker"
+    },
+    {
       "id": "inheritance-read-recovery",
       "issues": [
         551

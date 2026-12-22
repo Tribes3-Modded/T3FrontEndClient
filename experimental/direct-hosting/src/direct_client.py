@@ -415,6 +415,7 @@ class DirectClient(CommunityClient):
         self.career_speed = False
         self.career_life = False
         self.career_seasons = False
+        self.career_filters = False
         self.career_bots = False
         self.career_base_stats = False
         self.career_midairs = False
@@ -472,6 +473,8 @@ class DirectClient(CommunityClient):
         self.career_boards = self.career_supported and type(boards) is int and boards == 1
         bests = caps.get('careerBests')
         self.career_bests = self.career_boards and type(bests) is int and bests == 1
+        filters = caps.get('careerFilters')
+        self.career_filters = self.career_boards and type(filters) is int and filters == 1
         seasons = caps.get('careerSeasons')
         self.career_seasons = self.career_boards and type(seasons) is int and seasons == 1
         bots = caps.get('careerBots')
@@ -2670,6 +2673,20 @@ class RankedPugPanel:
         view.period.current(0)
         view.period.pack(side='left', padx=6)
         view.period.bind('<<ComboboxSelected>>', lambda _: self.change_season(pool))
+        # FIX(pub-board-selection) T3BackEndServer#780
+        # Depends on: careerFilters v1 echoes the selected mode and map on all Pubs views.
+        view.mode = view.map_id = None
+        view.filters = pool == 'pubs' and getattr(self.lobby, 'career_filters', False)
+        if view.filters:
+            bar = tk.Frame(view, bg=background)
+            bar.pack(fill='x', pady=(0, 5))
+            view.modes = ('All modes', 'CTF', 'TDM', 'Arena')
+            view.mode_picker = ttk.Combobox(bar, values=view.modes, state='disabled', width=13)
+            view.map_picker = ttk.Combobox(bar, values=('All maps',), state='disabled', width=28)
+            for picker in (view.mode_picker, view.map_picker):
+                picker.current(0)
+                picker.pack(side='left', padx=4)
+                picker.bind('<<ComboboxSelected>>', lambda _: self.change_season(pool))
         if getattr(self.lobby, 'career_bots', False):
             self.build_bot_board(tk, ttk, parent, background, pool)
             self.ui.button(controls, 'Top 5 bots', lambda: self.open_stats_view('bots-' + pool),
@@ -2764,7 +2781,7 @@ class RankedPugPanel:
         try:
             bots = response['bots']
             if (response['pool'] != pool or response['sort'] != 'bots' or 'players' in response
-                    or response.get('season') != self.stats_views['board-' + pool].season
+                    or not self.matches_selection(pool, response)
                     or not isinstance(bots, list) or len(bots) > 5):
                 raise ValueError
             rows = []
@@ -2778,7 +2795,7 @@ class RankedPugPanel:
         except (KeyError, TypeError, ValueError):
             view.message.set('Invalid bot scores. Refresh to try again.')
             return
-        label = self.stats_views['board-' + pool].period.get()
+        label = self.selection_label(pool)
         view.message.set(label + ' / ' + ('Most kills in a single match. Bots never earn player ranks.' if rows
                                          else 'No bot scores recorded in this pool yet.'))
         for row in rows:
@@ -2886,14 +2903,13 @@ class RankedPugPanel:
         view.records.set('')
         try:
             matches, recent, best = response['matches'], response['recent'], response['best']
-            board = self.stats_views['board-' + pool]
             if (not self.board_id or response['playerId'] != self.board_id or response['pool'] != pool
-                    or response.get('season') != board.season
+                    or not self.matches_selection(pool, response)
                     or type(matches) is not int or matches < 0 or not isinstance(recent, list)
                     or len(recent) != min(matches, 20)):
                 raise ValueError
             if matches == 0 and best is None:
-                view.message.set(board.period.get() + ' / No completed games in this pool yet.')
+                view.message.set(self.selection_label(pool) + ' / No completed games in this pool yet.')
                 return
             records = (f"Kills {best['kills']}   ·   Fewest deaths {best['deaths']}   ·   K/D {best['kd']:.2f}"
                        f"   ·   Assists {best['assists']}\nCaps {best['captures']}   ·   Returns {best['returns']}"
@@ -2937,25 +2953,47 @@ class RankedPugPanel:
         except (KeyError, TypeError, ValueError, OverflowError):
             view.message.set('Invalid personal stats. Refresh to try again.')
             return
-        view.message.set(f'{board.period.get()} games: {matches}   ·   Showing the latest {len(rows)}')
+        view.message.set(f'{self.selection_label(pool)} games: {matches}   ·   Showing the latest {len(rows)}')
         view.records.set(records)
         for row in rows:
             view.table.insert('', 'end', values=row)
 
     def board_period(self, pool):
-        season = self.stats_views['board-' + pool].season
-        return {'season': season} if season else {}
+        view = self.stats_views['board-' + pool]
+        return {key: value for key, value in (
+            ('season', view.season), ('mode', view.mode), ('map', view.map_id)) if value}
+
+    def selection_label(self, pool):
+        view = self.stats_views['board-' + pool]
+        labels = [view.period.get()]
+        if view.mode:
+            labels.append(view.mode_picker.get())
+        if view.map_id:
+            labels.append(view.map_id)
+        return ' / '.join(labels)
+
+    def matches_selection(self, pool, response):
+        selection = self.board_period(pool)
+        return all(response.get(key) == selection.get(key) for key in ('season', 'mode', 'map'))
 
     def change_season(self, pool):
         view = self.stats_views['board-' + pool]
         if any(prefix + pool in self.pending for prefix in ('board-', 'bests-', 'bots-')):
             view.period.set(view.season or 'All time')
-            view.message.set('Wait for the current request before changing season.')
+            if view.filters:
+                view.mode_picker.current((None, 'ctf', 'tdm', 'ta_arena').index(view.mode))
+                view.map_picker.set(view.map_id or 'All maps')
+            view.message.set('Wait for the current request before changing filters.')
             return
         choice = view.period.get()
         if choice not in view.period['values']:
             view.period.set(view.season or 'All time')
             return
+        if view.filters:
+            if view.mode_picker.current() < 0 or view.map_picker.current() < 0:
+                return
+            view.mode = (None, 'ctf', 'tdm', 'ta_arena')[view.mode_picker.current()]
+            view.map_id = view.map_picker.get() if view.map_picker.current() else None
         view.season = None if choice == 'All time' else choice
         view.offset = 0
         view.table.delete(*view.table.get_children())
@@ -2978,10 +3016,15 @@ class RankedPugPanel:
     def render_board(self, pool, offset, sort, response):
         view = self.stats_views['board-' + pool]
         try:
+            maps = response.get('maps', []) if isinstance(response, dict) else None
+            if view.filters and (not isinstance(maps, list) or any(
+                    not isinstance(m, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,39}', m)
+                    for m in maps) or len(set(maps)) != len(maps) or (view.map_id and view.map_id not in maps)):
+                raise ValueError
             seasons = response.get('seasons', []) if isinstance(response, dict) else None
             if (not isinstance(seasons, list) or any(not isinstance(s, str) or not re.fullmatch(
                     r'[A-Za-z][A-Za-z0-9_-]{0,31}', s) for s in seasons) or len(set(seasons)) != len(seasons)
-                    or response.get('season') != view.season or (view.season and view.season not in seasons)):
+                    or not self.matches_selection(pool, response) or (view.season and view.season not in seasons)):
                 raise ValueError
             if (response['pool'] != pool or response['sort'] != sort or type(response['more']) is not bool
                     or not isinstance(response['players'], list) or len(response['players']) > 25):
@@ -3033,6 +3076,9 @@ class RankedPugPanel:
             view.message.set('Invalid player stats. Refresh to try again.')
             return
         view.tip.set('')
+        if view.filters:
+            view.map_picker.configure(values=('All maps', *maps), state='readonly' if maps else 'disabled')
+            view.mode_picker.configure(state='readonly' if 'maps' in response else 'disabled')
         if getattr(self.lobby, 'career_seasons', False):
             view.period.configure(values=('All time', *seasons), state='readonly' if seasons else 'disabled')
         view.offset, view.sort = offset, sort
