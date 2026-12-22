@@ -265,3 +265,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-22: #550 (T24085) route Windows and X11 wheel input over embedded Settings pickers to the panel before Tk can change a selection. Native inheritance editor remains open.
 - 2026-12-22: #550 (T24085) put Projectile inheritance under Tribes Settings > Controls. Read and save the six native categories via the game settings factory. Retail joins submit empty legacy overrides. Mocked profile-to-RPC replay passed. Verify fractional units and native persistence in game.
 - 2026-12-22: #550 (T24085) allow rejoining a match with an existing host-pinned legacy profile. The native profile takes over in the next fresh match. Regression reproduced and fixed in the mocked join.
+- 2026-12-22: #730 (dev/t24085) fetches and verifies the affected Stable profile in Windows CI so the #427 recovery check runs on shallow checkouts. No installed profile changes.
