@@ -62,13 +62,15 @@ class LogicTests(unittest.TestCase):
         from community_maps import FORCE_FIELD_CHOICES
         for key, states in FORCE_FIELD_CHOICES.items():
             self.assertEqual(tuple(value for value, _ in next(field[2] for field in FIELDS if field[0] == key)), states)
-        texts.update(force_field_players='Nobody', force_field_shots='None pass', force_field_flags='Pass')
+        texts.update(force_field_players='Nobody', force_field_shots='None pass', force_field_flags='Pass',
+                     force_field_deployables='Allowed')
         chosen = override_from_fields(texts, T1)
-        self.assertEqual((chosen['force_field_players'], chosen['force_field_shots'], chosen['force_field_flags']),
-                         ('none', 'none', 'pass'))
+        self.assertEqual((chosen['force_field_players'], chosen['force_field_shots'], chosen['force_field_flags'],
+                          chosen['force_field_deployables']), ('none', 'none', 'pass', 'pass'))
         texts.update(force_field_players=default_label('force_field_players', T1),
                      force_field_shots=default_label('force_field_shots', T1),
-                     force_field_flags=default_label('force_field_flags', T1))
+                     force_field_flags=default_label('force_field_flags', T1),
+                     force_field_deployables=default_label('force_field_deployables', T1))
         texts.update(grace_s='99')
         with self.assertRaises(ValueError):
             override_from_fields(texts, T1)

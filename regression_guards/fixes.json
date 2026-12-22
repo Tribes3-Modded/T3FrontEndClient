@@ -2675,6 +2675,25 @@
         "test_force_field_access.ForceFieldAccessTest.test_a_field_that_passes_shots_still_passes_the_disc_and_mortar"
       ],
       "in_game": "pending: throw a flag at a powered field, both teams"
+    },
+    {
+      "id": "force-field-deployable-block",
+      "issues": [
+        1004
+      ],
+      "exploit": false,
+      "summary": "The lobby's choice for T3BackEndServer#1004 (force_field_deployables: Refused, Allowed); the host refuses the placement.",
+      "code": [
+        "boundary_controls.py",
+        "community_maps.py"
+      ],
+      "depends_on": [
+        "community_maps.FORCE_FIELD_CHOICES['force_field_deployables'], shared with the host, which enforces it."
+      ],
+      "guards": [
+        "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override"
+      ],
+      "in_game": "pending (host side)"
     }
   ]
 }

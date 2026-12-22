@@ -50,6 +50,9 @@ FIELDS = (
     # FIX(force-field-flag-block) T3BackEndServer#1001: a thrown or dropped flag at a powered field (every game: stopped).
     # Depends on: community_maps.FORCE_FIELD_CHOICES['force_field_flags'].
     ('force_field_flags', 'Flags through force fields', (('blocked', 'Stopped'), ('pass', 'Pass'))),
+    # FIX(force-field-deployable-block) T3BackEndServer#1004: deploying through or into a powered field (every game:
+    # refused). Depends on: community_maps.FORCE_FIELD_CHOICES['force_field_deployables'].
+    ('force_field_deployables', 'Deploying through force fields', (('blocked', 'Refused'), ('pass', 'Allowed'))),
 )
 NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 

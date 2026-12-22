@@ -34,8 +34,11 @@ MAX_EQUIPMENT_COUNT = 1000
 # FIX(force-field-flag-block) #1001 [EXPLOIT: must always stay active]: force_field_flags, whether a thrown or dropped
 # flag passes a powered field; every game's value is 'blocked'.
 # Depends on: the host's powered_shields.lua reading rules.flags, and the client's lobby field offering these values.
+# FIX(force-field-deployable-block) #1004 [EXPLOIT: must always stay active]: force_field_deployables, whether a
+# deployable may be placed through or into a powered field; every game's value is 'blocked'.
+# Depends on: the host's powered_shields.lua reading rules.deployables, and the client's lobby field offering these values.
 FORCE_FIELD_CHOICES = {'force_field_players': ('team', 'enemy', 'none', 'all'), 'force_field_shots': ('all', 'none'),
-                       'force_field_flags': ('blocked', 'pass')}
+                       'force_field_flags': ('blocked', 'pass'), 'force_field_deployables': ('blocked', 'pass')}
 BOUNDARY_FLAGS = ('warn_players', 'flag_pickup_outside', 'apply_flight_ceiling', 'apply_kill_floor')
 BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
     'flag_return_delay_s': (1, 60, True),
