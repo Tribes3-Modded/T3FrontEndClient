@@ -1,7 +1,7 @@
 # M3: Combat, abilities, movement and spawns (client side)
 
 - Status: in progress
-- Updated: 2026-12-21
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client, backend
 
@@ -46,3 +46,4 @@ Weapons, abilities and movement feel right on the client at real latencies.
 - 2026-12-15: #551 on dev/aoakeley: inheritance SENT lines carry cat=N, team and server clock, the category list is logged once, and a team change resends the saved set. Fixture tests only; GS01 check pending.
 - 2026-12-15: #551: diagnostic inheritance SENT and category-list log lines removed from test as test-only (Tribes3-Modded/T3BackEndServer#751); sends on pawn, change and team change kept. TEST-ONLY probe copy kept outside the repo. Unit tests only.
 - 2026-12-21: Refs #551 on dev/t24085. On dd8f0a7 an offline same-team PlayerState replacement stopped the Starter tick and skipped the saved categories. Rebind once ownership settles and keep loadout attempts consumed. Passed 164 targeted tests plus registry and backend peer checks. No live match or send probe. Origin of the reported native defaults remains open.
+- 2026-12-22: T3BackEndServer#811 and T3FrontEndClient#724 (T24085) align shared client prediction with held jet input only inside free lift fields. Lua replay passed. Host recharge unchanged and native cause remains open.

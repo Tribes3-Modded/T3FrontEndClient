@@ -129,6 +129,31 @@ end
 assert(#timers==1 and #errors==0,errors[1])
 ''')
 
+    def test_held_input_bridges_a_late_active_flag_only_in_free_zones(self):
+        self.run_observer(r'''
+local movement=first.CharacterMovement
+movement.bIsJetpackActive=false
+movement.bWantsToJetpack=true
+observe_lift_zones(pc,gsA)
+poll()
+drain(first,1)
+movement.bWantsToJetpack=false
+local ability=actor(90,'jet',gsA.world)
+function ability:GetClass() return self end
+local spec={InputPressed=true,Ability=ability,InputID=7}
+function ability:GetFullName() return 'BlueprintGeneratedClass /Game/Abilities/Devices/Jet_Pack/GA_Jetpack.GA_Jetpack_C' end
+local system=actor(91,'abilities',gsA.world)
+system.ActivatableAbilities={Items={ForEach=function(_,cb) cb(1,{get=function() return spec end}) end}}
+first.AbilitySystemComponent=system
+for i=1,10 do drain(first,1) end
+function ability:GetFullName() return 'OtherAbility' end
+poll()
+drain(first,0)
+movement.bWantsToJetpack=true
+function first:K2_GetActorLocation() return {X=5000,Y=0,Z=500} end
+drain(first,0)
+''')
+
     def test_stale_world_cannot_grant_a_lift_refund(self):
         self.run_observer('''
 local second=pawn(31,B,gsB)
