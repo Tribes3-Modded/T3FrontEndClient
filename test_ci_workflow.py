@@ -6,6 +6,17 @@ from pathlib import Path
 WORKFLOW = Path(__file__).with_name('.github') / 'workflows' / 'checks.yml'
 
 
+class StableRecoveryWorkflow(unittest.TestCase):
+    def test_windows_fetches_the_pinned_recovery_tag_before_discovery(self):
+        job = WORKFLOW.read_text(encoding='utf-8').split('  checks:\n', 1)[1].split('  commit-messages:', 1)[0]
+        before, discovery = job.split('python -m unittest discover', 1)
+        ref = 'refs/tags/v2026.12.11.017'
+        fetch = f'git fetch --depth=1 --no-tags origin {ref}:{ref}'
+        self.assertLess(before.index('actions/checkout'), before.index(fetch))
+        self.assertIn('REQUIRE_STABLE_RECOVERY:', before)
+        self.assertIn('test_*.py', discovery)
+
+
 class CancelSupersededRuns(unittest.TestCase):
     """FIX(ci-cancel-superseded) T3BackEndServer#913: two shared runners serve five repositories, so stale PR runs must not queue."""
 

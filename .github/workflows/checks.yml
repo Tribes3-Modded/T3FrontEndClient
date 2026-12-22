@@ -16,8 +16,14 @@ jobs:
   checks:
     runs-on: windows-latest
     timeout-minutes: 10
+    env:
+      REQUIRE_STABLE_RECOVERY: '1'
     steps:
       - uses: actions/checkout@v4
+      # FIX(stable-recovery-ci) #730
+      # Depends on: the historical Stable tag used by StableStarterAfterRepairTests.
+      - name: Fetch the affected Stable profile for the recovery test
+        run: git fetch --depth=1 --no-tags origin refs/tags/v2026.12.11.017:refs/tags/v2026.12.11.017
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
