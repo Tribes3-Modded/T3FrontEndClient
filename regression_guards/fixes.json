@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "training-map-default",
+      "issues": [
+        984
+      ],
+      "summary": "Start new practice on native Katabatic and keep old training data separate.",
+      "code": [
+        "tools/bot_training/practice.py",
+        "tools/bot_training/train.py"
+      ],
+      "depends_on": [
+        "Retail Katabatic remains available",
+        "Legacy HighOctane2026 run identity"
+      ],
+      "guards": [
+        "test_training_default.TrainingDefaultTest.test_new_practice_defaults_to_native_katabatic"
+      ],
+      "in_game": "pending: local practice"
+    },
+    {
       "id": "pub-board-selection",
       "issues": [
         780

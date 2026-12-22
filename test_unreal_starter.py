@@ -23,7 +23,9 @@ class UnrealStarter(unittest.TestCase):
         import phoenix_retail_start as retail
         from community_maps import BY_ID
         from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE, read_scene, save_scene
-        self.assertEqual(BY_ID[DESERT_MAP].package, DESERT_PACKAGE)
+        import community_maps
+        identities = {**getattr(community_maps, 'retired_identities', lambda: {})(), **BY_ID}
+        self.assertEqual(identities[DESERT_MAP].package, DESERT_PACKAGE)
         with TemporaryDirectory() as folder, patch.object(retail, '_store_map') as store, patch.object(retail, 'tell'):
             root = Path(folder)
             self.assertEqual(read_scene(root), 'default')
