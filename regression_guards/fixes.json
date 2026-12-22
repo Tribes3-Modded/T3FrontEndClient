@@ -2176,6 +2176,33 @@
       "in_game": "pending: on Blueshift with the next test release, aiming at a generator, turret and radar shows the bars and the event log has no OBJECTIVE_BAR_UNAVAILABLE line. On Damnation, ski across a lake twice and dive: splashes and water audio keep playing and no WATER_SPLASH_ERROR or LIQUID_ERROR line appears."
     },
     {
+      "id": "objective-bar-frame-loop",
+      "issues": [
+        715,
+        692
+      ],
+      "summary": "The bars were placed from lua/client.lua's client_tick, which runs once a second, so they trailed the target and jumped when the view moved (DeadManWalking, test .010: \"they should stay locked to the asset\"). client_tick now only keeps alive a loop (each step behind scope()) that aims every 100 ms (the traces that pick or clear the target) and, only while a bar is shown, reprojects that target's box (read once) every game-thread frame (ExecuteInGameThreadWithDelay 1 ms) with no traces, so the cost stays flat on busy maps. The loop stops 3 s after client_tick stops, restarts after a dropped timer, and without a timer the bars fall back to the once-a-second update.",
+      "code": [
+        "runtime-fixes/objective_bars.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "ExecuteInGameThreadWithDelay(1, fn) running fn on the next game-thread tick, as the 25 ms ski and speed polls use it, and scope() passing on the game thread.",
+        "client_tick calling objective_bars.tick each second while the asset-pack world is live, and reset() calling stop()."
+      ],
+      "guards": [
+        "test_objective_bars.FrameLoopTest.test_the_loop_reschedules_every_frame_without_client_tick",
+        "test_objective_bars.FrameLoopTest.test_a_still_camera_and_target_hold_the_block_still",
+        "test_objective_bars.FrameLoopTest.test_a_turning_camera_moves_the_block_smoothly_and_locked_to_the_target",
+        "test_objective_bars.FrameLoopTest.test_the_frame_step_makes_no_traces_and_aims_every_100_ms",
+        "test_objective_bars.FrameLoopTest.test_the_loop_runs_at_frame_rate_only_while_a_bar_is_shown",
+        "test_objective_bars.FrameLoopTest.test_the_loop_stops_when_client_tick_stops_and_restarts_after_a_dropped_timer",
+        "test_objective_bars.FrameLoopTest.test_without_a_timer_client_tick_still_places_the_bars",
+        "test_objective_bars.FrameLoopTest.test_client_runs_each_step_in_the_owned_game_thread"
+      ],
+      "in_game": "pending: on Blueshift, aim at a turret and sweep the view and zoom: the bars stay locked above it with no trailing or jumps, and frame rate is unchanged."
+    },
+    {
       "id": "objective-bar-placement",
       "issues": [
         713,
@@ -2195,7 +2222,7 @@
         "test_objective_bars.PlacementTest.test_without_bounds_the_marker_is_the_top_and_behind_draws_nothing",
         "test_objective_bars.PlacementTest.test_the_client_reads_the_bound_components_box"
       ],
-      "in_game": "pending: on Blueshift, aim at a generator, radar and turret unzoomed and scoped: the name and bars sit just above each target and never cover it."
+      "in_game": "passed Dec 21 on test .010 (DeadManWalking): \"yes much better\"; the bars sit above the target. He saw them jiggle instead of staying locked to it: objective-bar-frame-loop (#715)."
     },
     {
       "id": "objective-health-bars",

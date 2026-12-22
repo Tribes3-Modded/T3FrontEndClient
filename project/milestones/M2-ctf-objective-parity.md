@@ -40,6 +40,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #660 Client release lacks turret_anim.lua; players dropped from TA-BASE maps
 - [ ] #692 TA-BASE maps: no health bar on base objectives (TA draws one per objective)
 - [ ] #713 Objective health bars cover the target; move them above its on-screen top
+- [ ] #715 Objective bars trail the target when the view moves (updated once a second)
 
 ## Progress log
 
@@ -101,3 +102,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-21: Refs T3BackEndServer#945, #951. Verified in game on test .007: TA-BASE sensors take splash and mortar shells explode on pack turrets; registry statuses updated.
 - 2026-12-21: Dec 21: #692 bars never showed on test .008 (Blueshift): objective_bars.lua called K2_LineTraceComponent with 8 of its 9 parameters; fixed with a repo-wide arity guard (trace-component-arity) on dev/aoakeley. #710 opened for the same call in damnation_water.lua. Unit tests only; not yet seen in game.
 - 2026-12-21: Dec 21: #692 bars passed in game on test .009 Blueshift (DeadManWalking: health bars and all assets work; generator, radar, turret seen). He asked to move them up: opened #713; the name and bars now sit 6 UI units above the projected top of the target's collision box at any distance and FOV (dev/aoakeley). Unit tests only; new placement not yet seen in game.
+- 2026-12-21: Dec 21: #713 placement passed on test .010 (DeadManWalking: much better). He saw the bars jiggle: opened #715 (cause: placed from the once-a-second client_tick); the bars now run their own per-frame loop and read each target's box once (dev/aoakeley). Unit tests only; not yet seen in game.

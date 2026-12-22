@@ -360,6 +360,171 @@ bars.tick(pc,2.5)
         self.assertAlmostEqual(bottoms[-1], top - 6)     # health bar bottom, GAP above the turret's top
 
 
+# A frame-driven runtime: queued game-thread timers, a settable clock, and a camera that turns (yaw) at the origin.
+LOOPED = r"""
+queue={};now=0;yaw=0;fov=40
+function pump()
+ local due=queue;queue={}
+ for _,job in ipairs(due) do job.fn() end
+ now=now+0.016
+end
+pc.PlayerCameraManager.GetCameraRotation=function() return {Pitch=0,Yaw=yaw,Roll=0} end
+function view(p)
+ local r=math.rad(yaw)
+ local x,y=p.X*math.cos(r)+p.Y*math.sin(r),-p.X*math.sin(r)+p.Y*math.cos(r)
+ return perspective(fov)({X=x,Y=y,Z=p.Z})
+end
+function pc:ProjectWorldLocationToScreen(point,out,relative)
+ local s=view(point);if not s then return false end
+ out.ScreenLocation={X=s.X*2,Y=s.Y*2};return true
+end
+local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+-- Every aim and view trace is counted.
+traces=0
+local clear=sys.LineTraceSingleForObjects
+sys.LineTraceSingleForObjects=function(...) traces=traces+1;return clear(...) end
+local plain=component
+function component(...)
+ local c=plain(...)
+ local hit=c.K2_LineTraceComponent
+ c.K2_LineTraceComponent=function(...) traces=traces+1;return hit(...) end
+ return c
+end
+reads=0
+function sys:GetComponentBounds(component,origin,extent,radius)
+ reads=reads+1
+ origin.Origin={X=component.at.X,Y=0,Z=100};extent.BoxExtent={X=150,Y=150,Z=200}
+end
+function health_bar()
+ local best
+ for _,w in ipairs(shown()) do
+  if w.kind=='Image' and w.slot.size.X==75 and (not best or w.slot.position.Y>best.slot.position.Y) then best=w end
+ end
+ return best and best.slot.position.X,best and best.slot.position.Y
+end
+function top_centre()
+ local b=box_at(5000,0,100,150,150,200)
+ local top,left,right
+ for _,x in ipairs({b.min.X,b.max.X}) do for _,y in ipairs({b.min.Y,b.max.Y}) do
+  local s=view({X=x,Y=y,Z=b.max.Z})
+  top=math.min(top or s.Y,s.Y);left=math.min(left or s.X,s.X);right=math.max(right or s.X,s.X)
+ end end
+ return (left+right)/2,top
+end
+"""
+
+
+def looped():
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(NATIVE)
+    lua.execute(PERSPECTIVE)
+    lua.execute(LOOPED)
+    lua.execute('bars=assert(loadfile(...))()({valid=valid,report=report,clock=function() return now end,'
+                'schedule=function(ms,fn) queue[#queue+1]={ms=ms,fn=fn};return #queue end})', str(MODULE))
+    lua.execute("bars.bind('t','base_turret',objective(2,1000,4000,500,1000),{component(5000,0,0)},frame(5000),2.5)")
+    return lua
+
+
+class FrameLoopTest(unittest.TestCase):
+    """FIX(objective-bar-frame-loop) guard (#715): the bars are placed every game-thread frame, not at the
+    once-a-second client_tick, so they stay locked to the target: still for a still view, smooth as it turns."""
+
+    def setUp(self):
+        self.lua = looped()
+
+    def test_the_loop_reschedules_every_frame_without_client_tick(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        for _ in range(30):
+            jobs = list(lua.eval('queue').values())
+            self.assertEqual([job.ms for job in jobs], [1])
+            lua.execute('pump()')
+        lua.execute('yaw=1;pump()')
+        x, _ = lua.eval('health_bar()')
+        self.assertAlmostEqual(x + 75 / 2, lua.eval('top_centre()')[0])  # moved with no client_tick
+
+    def test_a_still_camera_and_target_hold_the_block_still(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        positions = set()
+        for _ in range(60):
+            lua.execute('pump()')
+            positions.add(tuple(lua.eval('{health_bar()}').values()))
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(lua.eval('reads'), 1)  # the box is read once: pack actors never move
+
+    def test_a_turning_camera_moves_the_block_smoothly_and_locked_to_the_target(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        last = None
+        for step in range(40):
+            lua.execute(f'yaw={step * 0.05};pump()')
+            x, y = lua.eval('health_bar()')
+            cx, top = lua.eval('top_centre()')
+            with self.subTest(step=step):
+                self.assertAlmostEqual(x + 75 / 2, cx)              # centred on the target this frame
+                self.assertAlmostEqual(y + 10, top - 6)             # health bar bottom GAP above its top
+                if last:
+                    self.assertLess(abs(x - last), 6)              # 0.05 degrees a frame: a small step
+                    self.assertLess(x, last)                       # a growing yaw moves the target left on screen
+            last = x
+
+    def test_the_frame_step_makes_no_traces_and_aims_every_100_ms(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        self.assertGreater(lua.eval('traces'), 0)                 # the first step aims
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        traced = []
+        for step in range(60):                                     # 0.96 s at 16 ms a frame, turning
+            before = lua.eval('traces')
+            lua.execute(f'yaw={step * 0.05};pump()')
+            traced.append(lua.eval('traces') - before)
+        aims = sum(1 for n in traced if n)
+        self.assertLessEqual(aims, 10)                            # about one aim poll per 100 ms
+        self.assertGreaterEqual(traced.count(0), 50)              # every other frame step: zero traces
+        before = lua.eval('traces')
+        lua.execute('for _=1,30 do local due=queue;queue={};for _,job in ipairs(due) do job.fn() end end')
+        self.assertEqual(lua.eval('traces'), before)              # same instant, 30 frames: no traces at all
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [1])
+
+    def test_the_loop_runs_at_frame_rate_only_while_a_bar_is_shown(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [1])
+        lua.execute('yaw=90;for _=1,8 do pump() end')             # looked away: the next aim poll hides it
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [100])
+        lua.execute('yaw=0;now=now+0.1;pump()')                   # back on target at the next poll
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [1])
+
+    def test_the_loop_stops_when_client_tick_stops_and_restarts_after_a_dropped_timer(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        lua.execute('for _=1,250 do pump() end')               # 4 s with no client_tick
+        self.assertEqual(len(lua.eval('queue')), 0)
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        lua.execute('bars.tick(pc,2.5)')
+        self.assertEqual(len(lua.eval('queue')), 1)
+        lua.execute('queue={};now=now+0.5;bars.tick(pc,2.5)')  # a dropped timer: not yet stalled
+        self.assertEqual(len(lua.eval('queue')), 0)
+        lua.execute('now=now+1;bars.tick(pc,2.5)')            # stalled: started again
+        self.assertEqual(len(lua.eval('queue')), 1)
+
+    def test_without_a_timer_client_tick_still_places_the_bars(self):
+        lua = runtime()
+        lua.execute("bars.bind('t','base_turret',objective(2,1,4,1,1),{component(500,0,0)},frame(500),2.5)"
+                    ";bars.tick(pc,2.5);bars.tick(pc,2.5)")
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        lines = [line for line in lua.eval('log').values() if 'frame_timer' in line]
+        self.assertEqual(lines, ['OBJECTIVE_BAR_UNAVAILABLE|reason=frame_timer'])
+
+    def test_client_runs_each_step_in_the_owned_game_thread(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn('ExecuteInGameThreadWithDelay(ms,function() if pcall(scope) then fn() end end)', source)
+        self.assertIn('pcall(start,{valid=valid,report=report,schedule=schedule})', source)
+
+
 class WiringTest(unittest.TestCase):
     """FIX(objective-health-bars) guard: client.lua binds every pack objective, ticks the bars and ships the file."""
 

@@ -180,7 +180,10 @@ local asset_pack_runtime=function(env)
  local function objective_bars()
   if not bars then
    local ok,start=pcall(function() return assert(loadfile(directory()..'objective_bars.lua'))() end)
-   if ok then ok,start=pcall(start,{valid=valid,report=report}) end
+   -- FIX(objective-bar-frame-loop) #715: the bars' own frame loop runs each step in the owned game thread.
+   -- Depends on: scope() as the 25 ms ski and speed polls use it.
+   local function schedule(ms,fn) return ExecuteInGameThreadWithDelay(ms,function() if pcall(scope) then fn() end end) end
+   if ok then ok,start=pcall(start,{valid=valid,report=report,schedule=schedule}) end
    if not ok then
     report('ASSET_PACK_OBJECTIVE_BARS|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
     start=NO_BARS
