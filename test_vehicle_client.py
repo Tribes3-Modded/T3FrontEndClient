@@ -1136,47 +1136,73 @@ class VehicleClientTests(unittest.TestCase):
             tick({W=true});assert(camera and pc.Pawn.input)
         """)
 
-    def test_chase_suppresses_only_our_visible_first_person_fusor_emitters(self):
+    def test_chase_hides_every_visual_under_our_first_person_gun_and_restores_it(self):
+        # FIX(vehicle-chase-disc) #748: any weapon's effect, found by where it is attached
+        # (under our own GetGunMesh1P), not by asset name, class or the actor that spawned it.
         for role in ('grav_cycle','assault_tank','scout_flier'):
             with self.subTest(role=role):
                 run=self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
                 run("""
-                    local old=StaticFindObject
-                    function StaticFindObject(path)
-                     if path=='/Script/Engine.PrimitiveComponent' then return object() end
-                     return old(path)
-                    end
-                    local gun=object()
-                    function gun:GetOwner()return p end
-                    function p:GetGunMesh1P()return gun end
-                    local list={}
-                    function p:K2_GetComponentsByClass()return list end
-                    local function effect(kind,suffix,owner,visible)
-                     local c=object();c.Asset=object();c.visible=visible
-                     local name='NS_Spinfusor_Heavy_'..kind..suffix
-                     c.Asset.name='NiagaraSystem /Game/VFX/Weapons/Fusor/SpinFusor/Heavy/'..kind..'/'..name..'.'..name
-                     function c:GetClass()return {GetFullName=function()return 'Class /Script/Niagara.NiagaraComponent' end} end
-                     function c:GetOwner()return owner end
-                     function c:GetAttachParent()return gun end
+                    local function scene(parent,visible)
+                     local c=object();c.kids={};c.visible=visible;c.parent=parent;c.sets=0
+                     function c:GetAttachParent()return self.parent end
+                     function c:GetNumChildrenComponents()return #self.kids end
+                     function c:GetChildComponent(n)return self.kids[n+1] end
                      function c:IsVisible()return self.visible end
-                     function c:SetVisibility(v,children)assert(not children);self.visible=v end
-                     list[#list+1]={get=function()return c end}
+                     function c:SetVisibility(v,children)assert(not children);self.visible=v;self.sets=self.sets+1 end
+                     if parent then parent.kids[#parent.kids+1]=c end
                      return c
                     end
-                    ammo=effect('AmmoEnergy','_1P',p,true)
-                    rail=effect('RailEnergy','_1P',p,true)
-                    hidden=effect('RailEnergy','_1P',p,false)
-                    other=effect('AmmoEnergy','_1P',object(),true)
-                    external=effect('RailEnergy','_3P',p,true)
+                    gun=scene(nil,true)
+                    function p:GetGunMesh1P()return gun end
+                    heavy=scene(gun,true)                         -- the Heavy Spinfusor energy
+                    socket=scene(gun,true)                        -- a muzzle socket component
+                    light=scene(socket,true);light.owner=object() -- another weapon's arcs, spawned by a weapon actor
+                    off=scene(gun,false)                          -- already hidden by the game
+                    far=scene(gun,true);far.world=object()        -- not in this world
+                    body=scene(nil,true)                          -- on the body, not under the gun
                     tick()
                 """)
                 run(f"mount(13,'{role}')")
                 run("""
-                    assert(not ammo.visible and not rail.visible and other.visible and external.visible)
-                    rail.visible=true;tick({},.3);assert(not rail.visible)
+                    assert(not heavy.visible and not socket.visible and not light.visible)
+                    assert(not off.visible and off.sets==0 and far.visible and body.visible and gun.visible)
+                    light.visible=true;tick({},.3);assert(not light.visible)
                     possess(p);tick()
-                    assert(rail.visible and ammo.visible and not hidden.visible and other.visible and external.visible)
+                    assert(heavy.visible and socket.visible and light.visible and gun.visible)
+                    assert(not off.visible and off.sets==0 and far.sets==0 and body.sets==0)
+                    local n=0
+                    for _,e in ipairs(events) do if e=='VEHICLE_GUN_EFFECTS_HIDDEN|3' then n=n+1 end end
+                    assert(n==1,'one hidden-count line per ride')
                 """)
+
+    def test_chase_effects_stay_with_the_gun_they_were_taken_from(self):
+        # FIX(vehicle-chase-disc) #748: restore only what is still under the same gun of our
+        # own infantry. A dropped or swapped gun keeps whatever the game set.
+        run=self.start(WEAPON_FIXTURE + CAMERA_FIXTURE)
+        run("""
+            local function scene(parent,visible)
+             local c=object();c.kids={};c.visible=visible;c.parent=parent
+             function c:GetAttachParent()return self.parent end
+             function c:GetNumChildrenComponents()return #self.kids end
+             function c:GetChildComponent(n)return self.kids[n+1] end
+             function c:IsVisible()return self.visible end
+             function c:SetVisibility(v)self.visible=v end
+             if parent then parent.kids[#parent.kids+1]=c end
+             return c
+            end
+            gun=scene(nil,true)
+            function p:GetGunMesh1P()return gun end
+            kept=scene(gun,true);moved=scene(gun,true)
+            tick()
+        """)
+        run("mount(13,'scout_flier')")
+        run("""
+            assert(not kept.visible and not moved.visible)
+            moved.parent=object()
+            possess(p);tick()
+            assert(kept.visible and not moved.visible)
+        """)
 
     def test_missing_enemy_visual_tracks_pose_then_yields_to_replica_or_expiry(self):
         run=self.start()

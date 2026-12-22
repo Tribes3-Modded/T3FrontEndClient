@@ -491,64 +491,83 @@ return function(env)
   if reason=='camera' then return false,'Waiting for chase camera' end
   return false,fireMessages[reason]
  end
- -- FIX(vehicle-chase-disc) backend #932, Starter #258
- -- Depends on: remembering our infantry before possession and touching only its exact 1P effects.
- local infantryBody,hidden,scanAt=nil,{},0
- local function energy(c,gun)
-  local function owned(o)
-   return valid(o) and same(o:GetWorld(),world) and same(o:GetOwner(),infantryBody)
-  end
-  if not owned(gun) or not owned(c) or c:GetClass():GetFullName()~='Class /Script/Niagara.NiagaraComponent'
-      or not valid(c.Asset) then return end
-  local path=c.Asset:GetFullName()
-  local kind=path:match('^NiagaraSystem /Game/VFX/Weapons/Fusor/SpinFusor/Heavy/(%w+)/')
-  if kind~='AmmoEnergy' and kind~='RailEnergy' then return end
-  local key='NS_Spinfusor_Heavy_'..kind..'_1P'
-  if path~='NiagaraSystem /Game/VFX/Weapons/Fusor/SpinFusor/Heavy/'..kind..'/'..key..'.'..key then return end
-  for i=1,6 do
+ -- FIX(vehicle-chase-disc) backend #932, Starter #258, #748
+ -- Depends on: remembering our infantry before possession, and every first-person weapon
+ -- visual attaching under its GetGunMesh1P. Ownership, not asset names, so any weapon is covered.
+ local infantryBody,hidden,scanAt,scanned=nil,{},0,false
+ -- Our own first-person gun: the remembered infantry body's GetGunMesh1P, in this world,
+ -- still controlled by us. Anything attached under it is a first-person weapon visual,
+ -- whichever weapon or effect asset it is, and whoever spawned it.
+ local function ourGun()
+  if not valid(infantryBody) or not same(infantryBody:GetWorld(),world)
+     or (valid(infantryBody.Controller) and not same(infantryBody.Controller,pc)) then return end
+  local gun=infantryBody:GetGunMesh1P()
+  if valid(gun) and same(gun:GetWorld(),world) then return gun end
+ end
+ local function under(c,gun)
+  for _=1,10 do
+   if not valid(c) then return false end
    c=c:GetAttachParent()
-   if not owned(c) then return end
-   if same(c,gun) then return path end
+   if same(c,gun) then return true end
   end
+  return false
+ end
+ local function attached(gun)
+  local found,queue,depth={}, {gun}, {0}
+  local i=1
+  while queue[i] and #found<256 do
+   local parent,level=queue[i],depth[i]
+   i=i+1
+   local count=parent:GetNumChildrenComponents()
+   if type(count)=='number' and count>0 and level<8 then
+    for n=0,math.min(count,64)-1 do
+     local child=parent:GetChildComponent(n)
+     if valid(child) and same(child:GetWorld(),world) and not same(child,gun) then
+      found[#found+1]=child
+      queue[#queue+1],depth[#depth+1]=child,level+1
+     end
+    end
+   end
+  end
+  return found
  end
  local function restoreGun()
+  local count=0
   for _,r in pairs(hidden) do
+   count=count+1
    pcall(function()
-    if valid(infantryBody) and same(infantryBody:GetWorld(),world)
-       and same(infantryBody:GetGunMesh1P(),r.gun) and energy(r.c,r.gun)==r.path then
+    if same(ourGun(),r.gun) and valid(r.c) and same(r.c:GetWorld(),world) and under(r.c,r.gun) then
      r.c:SetVisibility(true,false)
     end
    end)
   end
-  hidden,scanAt={},0
+  -- One line per ride: how many first-person gun visuals were hidden, for in-game checks.
+  if scanned then pcall(env.report,'VEHICLE_GUN_EFFECTS_HIDDEN|'..count) end
+  hidden,scanAt,scanned={},0,false
  end
  local checked,gunWarning
  local function gunEffects(row,now)
   if not row or not view.chaseActive or not view.chaseActive(pc,row) then
-   if next(hidden) then restoreGun() end
+   if next(hidden) or scanned then restoreGun() end
    if admitted() and env.infantry(pc.Pawn) then infantryBody=pc.Pawn end
    return
   end
   if now<scanAt and now>=scanAt-.2 then return end
   scanAt=now+.2
-  if not valid(infantryBody) or not same(infantryBody:GetWorld(),world)
-     or (valid(infantryBody.Controller) and not same(infantryBody.Controller,pc)) then return end
   if not checked then
    env.signature('/Script/Valhalla.ValCharacter:GetGunMesh1P',{{'ReturnValue','ObjectProperty',0}})
-   env.signature('/Script/Engine.Actor:K2_GetComponentsByClass',{{'ComponentClass','ClassProperty',0},{'ReturnValue','ArrayProperty',8}})
+   env.signature('/Script/Engine.SceneComponent:GetNumChildrenComponents',{{'ReturnValue','IntProperty',0}})
+   env.signature('/Script/Engine.SceneComponent:GetChildComponent',{{'ChildIndex','IntProperty',0},{'ReturnValue','ObjectProperty',8}})
    env.signature('/Script/Engine.SceneComponent:IsVisible',{{'ReturnValue','BoolProperty',0}})
    env.signature('/Script/Engine.SceneComponent:SetVisibility',{{'bNewVisibility','BoolProperty',0},{'bPropagateToChildren','BoolProperty',1}})
    checked=true
   end
-  local gun=infantryBody:GetGunMesh1P()
-  if not valid(gun) then return end
-  local list=infantryBody:K2_GetComponentsByClass(StaticFindObject('/Script/Engine.PrimitiveComponent'))
-  if type(list)~='table' or #list>512 then return end
-  for _,item in ipairs(list) do
-   local c=item:get()
-   local path=energy(c,gun)
-   if path and c:IsVisible() then
-    hidden[c:GetAddress()]={c=c,gun=gun,path=path}
+  local gun=ourGun()
+  if not gun then return end
+  scanned=true
+  for _,c in ipairs(attached(gun)) do
+   if c:IsVisible() then
+    hidden[c:GetAddress()]={c=c,gun=gun}
     c:SetVisibility(false,false)
    end
   end
