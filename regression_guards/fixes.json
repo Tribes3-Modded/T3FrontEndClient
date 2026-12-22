@@ -2463,7 +2463,7 @@
       "issues": [
         978
       ],
-      "summary": "T3BackEndServer#978 (DeadManWalking, Dec 22: \"remove the old maps and their special cases\"): the client keeps no special case for the maps the host no longer bundles (the 2026 editions, KatabaticMyrkwood, KatabaticT22026). The stock-cloud profile that applied only to them is gone, and community_maps.py, the host's coordinated copy, keeps their identity only in RETIRED_DEFINITIONS so an installed package that still declares them can be read and retired.",
+      "summary": "T3BackEndServer#978 (DeadManWalking, Dec 22: \"remove the old maps and their special cases\"): the client keeps no special case for the maps the host no longer bundles (the 2026 editions, KatabaticMyrkwood, KatabaticT22026). The stock-cloud profile that applied only to them is gone, and community_maps.py, the host's coordinated copy, keeps their identity only, read through retired_identities(), so an installed package that still declares them can be read and retired.",
       "code": [
         "community_maps.py",
         "lib/community_maps.py"

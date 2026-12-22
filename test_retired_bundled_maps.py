@@ -4,7 +4,7 @@ package that still declares them can be read and retired."""
 from pathlib import Path
 import unittest
 
-from community_maps import BY_ID, DEFINITIONS, RETIRED_BY_ID
+from community_maps import BY_ID, DEFINITIONS, retired_identities
 
 ROOT = Path(__file__).resolve().parent
 EDITIONS = ('HighOctane2026', 'Damnation2026', 'Scarabrae2026', 'Stonehenge2026', 'Snowblind2026',
@@ -15,8 +15,8 @@ GONE = (*EDITIONS, 'KatabaticMyrkwood', 'KatabaticT22026')
 class RetiredBundledMaps(unittest.TestCase):
     def test_they_are_no_longer_bundled(self):
         self.assertFalse(set(GONE) & set(BY_ID))
-        self.assertFalse({row.id for row in DEFINITIONS} & set(RETIRED_BY_ID))
-        self.assertEqual(set(EDITIONS), set(RETIRED_BY_ID) & set(EDITIONS))
+        self.assertFalse({row.id for row in DEFINITIONS} & set(retired_identities()))
+        self.assertEqual(set(EDITIONS), set(retired_identities()))
         catalog = (ROOT / 'lua/community_maps.lua').read_text(encoding='utf-8')
         for name in GONE:
             self.assertNotIn(f'["{name}"]', catalog)
