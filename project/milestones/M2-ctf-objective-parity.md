@@ -106,3 +106,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-22: T3BackEndServer#937 (T24085) refresh carried and loose flag widgets once on viewer team change. Lua replay passed. Native colours and the lobby option remain open.
 - 2026-12-22: #715 (dev/t24085) recorded DeadManWalking’s test-v2026.12.21.011 check of #716 (eb3aecd). Bars stayed on target and frame rate was fine. All 28 objective bar tests passed on f1008661. Stable rollout pending.
 - 2026-12-22: #661 (dev/t24085) dispatches checked turret models by aim data and logs the placement role or static reason. Simulated sentry pose passed. Live T2 and TA sentry coverage awaits packs and host placements.
+- 2026-12-22: #640 (dev/t24085) updates active pack turret aim and recoil every 25 ms between match ticks. Offline pose and timer tests cover firing, travel and callback recovery. Native frame cost and state poses remain open.

@@ -97,13 +97,14 @@ local asset_pack_runtime=function(env)
  local vehicles,owner,vehicleState
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
- local turrets,turretClock,turretHooked
+ local turrets,turretClock,turretHooked,turretTimer
  local objectives,objectiveClock,objectiveState
  local bars
  local stationShapes={}  -- vehicle_station pack actor id -> its plain actor's collision components
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
+  turretTimer=nil;turretClock=nil
   if turrets then turrets.stop() end
   if objectives then objectives.stop() end
   if bars then bars.stop() end
@@ -409,6 +410,36 @@ local asset_pack_runtime=function(env)
   posing[#posing+1]={component=component,owner=actor,retail=retail,id=id,role=role,model=model,ticks=0}
  end
  -- Show each pending skeletal model once its pose matches, or remove it (retail look) when it never does.
+ -- FIX(turret-pose-clock) #640
+ -- Depends on: one owned game-thread timer per active turret group and reset invalidating its token.
+ local function tick_turrets()
+  if not turrets then return end
+  local now=os.clock()
+  if not turrets.active then
+   -- Older optional modules still use the original match tick.
+   turrets.tick(turretClock and math.min(now-turretClock,0.25) or 0)
+   turretClock=now
+   return
+  end
+  if not turrets.active() then turretTimer=nil;turretClock=nil;return end
+  if turretTimer and now-turretClock<0.5 then turretTimer.kept=now;return end
+  local token={kept=now}
+  turretTimer=token
+  local function step()
+   if turretTimer~=token then return end
+   local t=os.clock()
+   if stopped or failed or t-token.kept>2.5 or not pcall(scope) or not turrets.active() then
+    turretTimer=nil;turretClock=nil;return
+   end
+   local dt=turretClock and math.max(0,math.min(t-turretClock,0.25)) or 0
+   turretClock=t
+   turrets.tick(dt)
+   if not turrets.active() then turretTimer=nil;turretClock=nil;return end
+   local ok,handle=pcall(ExecuteInGameThreadWithDelay,25,step)
+   if not ok or type(handle)~='number' then turretTimer=nil end
+  end
+  step()
+ end
  local function check_pose()
   for index=#posing,1,-1 do
    local item=posing[index]
@@ -479,11 +510,7 @@ local asset_pack_runtime=function(env)
     stationShapes={}
    end
    check_pose()
-   if turrets then
-    local now=os.clock()
-    turrets.tick(turretClock and math.min(now-turretClock,0.25) or 0)
-    turretClock=now
-   end
+   tick_turrets()
    if bars and valid(pc) then bars.tick(pc,row.asset_pack_gameplay.cm_per_unit) end
    if objectives then
     local now=os.clock()

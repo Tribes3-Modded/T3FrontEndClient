@@ -2,6 +2,20 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "turret-pose-clock",
+      "issues": [640],
+      "summary": "Advance turret aim and recoil between one-second match ticks while checked turret poses are active.",
+      "code": ["lua/client.lua", "runtime-fixes/turret_anim.lua"],
+      "depends_on": ["Owned game thread", "World reset cancels old callbacks", "Optional turret_anim.lua active bindings"],
+      "guards": [
+        "test_turret_anim.TurretClockTest.test_recoil_advances_between_heartbeats_without_duplicate_timers",
+        "test_turret_anim.TurretClockTest.test_stale_callbacks_never_drive_a_new_world",
+        "test_turret_anim.TurretClockTest.test_dropped_timer_recovers_and_abandoned_loop_expires",
+        "test_turret_anim.TurretAimTest.test_sentry_uses_placement_role_and_moves_the_pose"
+      ],
+      "in_game": "pending: check moving turret aim, repeated fire, frame cost and map travel on Dev"
+    },
+    {
       "id": "turret-role-animation",
       "issues": [661],
       "summary": "Bind the validated turret controls after the model pose check, reporting the actual placement role.",
