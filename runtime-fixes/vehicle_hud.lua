@@ -120,9 +120,11 @@ return function(env)
  -- A chase camera looks down at the craft. The screen centre would
  -- suggest an aim direction the gun cannot reach. Project the next
  -- barrel's bore at 120 metres, in the same DPI units as the game HUD.
- local function project(row,passenger,ray,seq)
+ -- FIX(beowulf-seat-aim) #258 (backend #944)
+ -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
+ local function project(row,passenger,ray,seq,aim)
   if not owned(overlay) or not same(label:GetParent(),panel) or not valid(row.hull.body) then return end
-  local _,_,at=ray(row.role,passenger,row.hull.body,seq,12000)
+  local _,_,at=ray(row.role,passenger,row.hull.body,seq,12000,aim)
   local screen={}
   if not at or not pc:ProjectWorldLocationToScreen(at,screen,true) then return end
   screen=screen.ScreenLocation or screen
@@ -153,13 +155,13 @@ return function(env)
   slot:SetPosition({X=screen.X/dpi,Y=screen.Y/dpi})
   return true
  end
- local function guide(row,passenger,ray,seq,now)
+ local function guide(row,passenger,ray,seq,now,aim)
   if not row or released or not valid(label) then
    if dot then pcall(hide) end
    return
   end
   if nextAim and now<nextAim and now>=nextAim-.025 then return end
-  local ok,shown=pcall(project,row,passenger,ray,seq)
+  local ok,shown=pcall(project,row,passenger,ray,seq,aim)
   if not ok or not shown then pcall(hide) end
   nextAim=now+.025
  end

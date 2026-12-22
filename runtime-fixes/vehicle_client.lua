@@ -314,7 +314,7 @@ return function(env)
    local count=0
    for _ in pairs(poses) do count=count+1 end
    if count>=16 then return end
-   r={role=role,team=team,at=dest}
+   r={role=role,team=team,at=dest,id=id,observer=true}
    poses[id]=r
   elseif r.role~=role or r.team~=team then return end
   r.dest,r.seen=dest,lastTick
@@ -338,7 +338,7 @@ return function(env)
       if i>3 then delta=(delta+180)%360-180 end
       v[i]=v[i]+alpha*delta
      end
-     r.model.observer(world,{X=v[1],Y=v[2],Z=v[3]},{Pitch=v[4],Yaw=v[5],Roll=v[6]})
+     r.actor=r.model.observer(world,{X=v[1],Y=v[2],Z=v[3]},{Pitch=v[4],Yaw=v[5],Roll=v[6]})
      if not r.updated then env.report('VEHICLE_OBSERVER|draw|'..id..'|'..r.role) end
      r.updated=now
     end)
@@ -349,8 +349,21 @@ return function(env)
    end
   end
  end
+ -- FIX(beowulf-seat-aim) #258 (backend #944)
+ -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
+ local aims={}
  local function spawned(controller,text,tag)
   if tag=='t3vehicleposev1' then
+   if type(text)=='string' and text:sub(1,4)=='aim|' then
+    if #text>48 or not localViewer(controller) then return end
+    local id,y,p,z,r=text:match('^aim|([1-9]%d*)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
+    if not id or #id>8 then return end
+    id,y,p,z,r=tonumber(id),tonumber(y),tonumber(p),tonumber(z),tonumber(r)
+    if wrecked[id] or math.abs(y)>18000 or math.abs(z)>18000 or math.abs(p)>2747
+       or r< -4120 or r>6317 then return end
+    aims[id]={driver={yaw=y/100,pitch=p/100},gunner={yaw=z/100,pitch=r/100},expires=lastTick+1}
+    return
+   end
    if localViewer(controller) and type(text)=='string' then pose(text) end
    return
   end
@@ -540,7 +553,8 @@ return function(env)
   end
  end
  local function tick(now)
-  if now<lastTick then serial={};padOrders={} end
+  if now<lastTick then serial={};padOrders={};aims={} end
+  for id,a in pairs(aims) do if wrecked[id] or now>=a.expires then aims[id]=nil end end
   local owner=valid(pc) and admitted()
   -- A short possession gap is normal. Drop the receipt on a new life,
   -- changed team, time reset, or an expired initial binding window.
@@ -630,7 +644,7 @@ return function(env)
    due=now+(picker and .05 or .10)
   end
   if guide then
-   guide(showFire and row or nil,not not passenger,ray,row and serial[row.id] or 0,now)
+   guide(showFire and row or nil,not not passenger,ray,row and serial[row.id] or 0,now,row and aims[row.id])
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
   sound('tick',now,driving and boost and row,wrecked)
@@ -638,7 +652,7 @@ return function(env)
   lights('tick',now)
   anim('tick',now)
   debris('tick',now)
-  nozzles('tick',now)
+  nozzles('tick',now,aims,poses)
   return driving
  end
  -- The map boundary sampler runs on its own timer. Resolve possession

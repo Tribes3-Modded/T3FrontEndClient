@@ -2,6 +2,15 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "beowulf-seat-aim",
+      "issues": [258],
+      "summary": "Keep Beowulf driver and gunner aim independent across the host shot, HUD and visual bones.",
+      "code": ["runtime-fixes/vehicle_client.lua","runtime-fixes/vehicle_hud.lua","runtime-fixes/vehicle_model.lua","runtime-fixes/vehicle_mounts.lua","runtime-fixes/vehicle_nozzles.lua"],
+      "depends_on": ["TA-VEH reference pose, confirmed seat controllers and matching aim records in T3VehiclePoseV1."],
+      "guards": ["test_vehicle_client.VehicleClientTests.test_beowulf_upper_pivot_orbits_while_gunner_holds_heading","test_vehicle_client.VehicleClientTests.test_beowulf_guide_accepts_only_current_host_seat_pose"],
+      "in_game": "pending: verify both Beowulf seats, observer and impact positions with paired builds."
+    },
+    {
       "id": "inheritance-state-handoff",
       "issues": [551],
       "summary": "Keep the player tick running and resend saved projectile settings once when the local PlayerState changes on the same pawn and team.",
