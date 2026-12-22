@@ -2072,6 +2072,20 @@
       "in_game": "pending: board each pilot seat on Blueshift, confirm chase view, hull status and five shots after the model arrives."
     },
     {
+      "id": "vehicle-event-reader",
+      "issues": [258],
+      "summary": "Tolerate brief Windows event file sharing conflicts without replaying stale shots or firing after the reader stops.",
+      "code": ["vehicle_actions.py"],
+      "depends_on": ["File identity and length validation on each read", "vehicle-fire-ride", "Original poll deadline"],
+      "guards": [
+        "test_vehicle_actions.VehicleEventsTest.test_transient_sharing_violation_reads_each_event_once",
+        "test_vehicle_actions.VehicleEventsTest.test_busy_file_retry_preserves_deadline_and_identity",
+        "test_vehicle_actions.VehicleEventsTest.test_persistent_sharing_violation_stops_after_three_waits",
+        "test_vehicle_actions.VehicleEventsTest.test_terminal_read_error_cancels_pending_focus_check"
+      ],
+      "in_game": "pending: GameServer01 Dev vehicle relay"
+    },
+    {
       "id": "vehicle-fire-state",
       "issues": [258, 926],
       "summary": "Explain mounted weapon readiness and dropped trigger records locally without forwarding diagnostics as commands (T3BackEndServer#926).",

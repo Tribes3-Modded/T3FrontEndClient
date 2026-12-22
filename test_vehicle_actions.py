@@ -70,6 +70,74 @@ class VehicleEventsTest(unittest.TestCase):
                           ('not_ready', 'local_no_hull', 'unbound', 'inactive', 'local_armed')])
         self.send.assert_not_called()
 
+    def test_transient_sharing_violation_reads_each_event_once(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|7\nVEHICLE_ACTION|fire|7\n')
+        busy = PermissionError()
+        busy.winerror = 32
+        with self.file.open('rb') as stream, patch.object(Path, 'open', side_effect=[busy, stream]), \
+                patch('vehicle_actions._fire_focused', return_value=True):
+            self.assertTrue(relay.poll(lambda: True))
+            relay.shot.join(2)
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertEqual(self.send.call_args_list, [call('bound', 7), call('fire', 7)])
+
+    def test_busy_file_retry_preserves_deadline_and_identity(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|7\n')
+        relay.poll(lambda: True)
+        self.append(b'VEHICLE_ACTION|fire|7\n')
+        busy = PermissionError()
+        busy.winerror = 33
+        clock = SimpleNamespace(now=relay.last_poll + .499)
+        clock.monotonic = lambda: clock.now
+        clock.sleep = lambda delay: setattr(clock, 'now', clock.now + delay)
+        with self.file.open('rb') as stream, patch.object(Path, 'open', side_effect=[busy, stream]), \
+                patch('vehicle_actions.time', clock), \
+                patch('vehicle_actions._fire_focused', return_value=True):
+            self.assertTrue(relay.poll(lambda: True))
+            relay.shot.join(2)
+        self.assertIn('expired', relay.fire_outcomes)
+        self.send.assert_called_once_with('bound', 7)
+        replacement = self.run_dir / 'other.txt'
+        replacement.write_bytes(self.file.read_bytes() + b'VEHICLE_ACTION|fire|7\n')
+        with replacement.open('rb') as stream, patch.object(Path, 'open', side_effect=[busy, stream]):
+            with self.assertRaises(ValueError):
+                relay.poll(lambda: True)
+
+    def test_persistent_sharing_violation_stops_after_three_waits(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|7\n')
+        busy = PermissionError()
+        busy.winerror = 32
+        with patch.object(Path, 'open', side_effect=busy) as attempt, patch('vehicle_actions.time.sleep') as wait:
+            relay.watch(Mock(wait=Mock(side_effect=[False, True])), lambda: True)
+        self.assertEqual(attempt.call_count, 4)
+        self.assertEqual(wait.call_args_list, [call(.005)] * 3)
+        self.assertIn('relay_stopped', relay.fire_outcomes)
+        self.send.assert_not_called()
+
+    def test_terminal_read_error_cancels_pending_focus_check(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|7\nVEHICLE_ACTION|fire|7\n')
+        entered, release = threading.Event(), threading.Event()
+
+        def focus(*args, **kwargs):
+            entered.set()
+            return release.wait(3)
+
+        with patch('vehicle_actions._fire_focused', side_effect=focus):
+            relay.poll(lambda: True)
+            try:
+                self.assertTrue(entered.wait(2))
+                with patch.object(Path, 'open', side_effect=PermissionError()) as attempt:
+                    relay.watch(Mock(wait=Mock(side_effect=[False, True])), lambda: True)
+                    attempt.assert_called_once()
+            finally:
+                release.set()
+                relay.shot.join(2)
+        self.send.assert_called_once_with('bound', 7)
+
     def test_fire_stops_safely_during_focus_check_busy_worker_or_read_error(self):
         relay = VehicleActions(self.run_dir, self.send)
         relay.bound = 7
