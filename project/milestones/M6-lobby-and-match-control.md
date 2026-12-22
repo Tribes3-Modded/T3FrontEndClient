@@ -264,3 +264,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-21: #650 keeps the report in phoenix_menu_panels so the signed desktop launcher stays below the 300 KiB updater guard. The original packaging test passes without changing its limit.
 - 2026-12-22: #550 (T24085) route Windows and X11 wheel input over embedded Settings pickers to the panel before Tk can change a selection. Native inheritance editor remains open.
 - 2026-12-22: #550 (T24085) put Projectile inheritance under Tribes Settings > Controls. Read and save the six native categories via the game settings factory. Retail joins submit empty legacy overrides. Mocked profile-to-RPC replay passed. Verify fractional units and native persistence in game.
+- 2026-12-22: #550 (T24085) allow rejoining a match with an existing host-pinned legacy profile. The native profile takes over in the next fresh match. Regression reproduced and fixed in the mocked join.
