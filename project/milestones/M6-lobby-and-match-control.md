@@ -76,6 +76,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #663 Changing lobby settings after a match needs a Starter restart (different revision of an open map asset)
 - [ ] #672 Match preparation never replaces stale community files; it always falls back to a folder of its own
 - [ ] #676 Restart match asks for a reason after the match is over (host + client)
+- [ ] #740 Public lobby: wait in line for a full round (client side of T3BackEndServer#982)
 
 ## Progress log
 
