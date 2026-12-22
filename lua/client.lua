@@ -428,8 +428,12 @@ local asset_pack_runtime=function(env)
      end
      item.component:SetVisibility(true,false)
      if item.role=='vehicle_pad' then padMeshes[item.id]=item.component end
-     if item.role=='base_turret' and type(item.model.aim)=='table' then
-      turret_aim().bind(item.id,item.component,item.owner,item.model.aim)
+     -- FIX(turret-role-animation) #661
+     -- Depends on: asset_packs._model emitting aim only for skeletal turret roles.
+     if type(item.model.aim)=='table' then
+      turret_aim().bind(item.id,item.component,item.owner,item.model.aim,item.role)
+     elseif item.model.turret then
+      report('ASSET_PACK_TURRET_STATIC|id='..tostring(item.id)..'|role='..item.role..'|reason=missing_aim')
      end
      if item.scenery then sceneryMeshes[item.id]=item.component end
      if type(item.model.loop)=='table' then
@@ -453,6 +457,8 @@ local asset_pack_runtime=function(env)
   if drawn then
    if model.kind=='skeletal' then
     await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay)
+   elseif model.turret then
+    report('ASSET_PACK_TURRET_STATIC|id='..tostring(id)..'|role='..roleName..'|reason=static_mesh')
    end
    report('ASSET_PACK_MODEL|id='..tostring(id)..'|role='..roleName..'|pack='..tostring(model.pack)..'|version='..tostring(model.version))
   elseif not modelReported[roleName] then

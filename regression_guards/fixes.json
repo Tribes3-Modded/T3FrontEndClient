@@ -2,6 +2,19 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "turret-role-animation",
+      "issues": [661],
+      "summary": "Bind the validated turret controls after the model pose check, reporting the actual placement role.",
+      "code": ["asset_packs.py", "lua/client.lua", "runtime-fixes/turret_anim.lua"],
+      "depends_on": ["Shared turret role list and skeletal model.aim", "Placement and collision support before drawing", "Optional turret_anim.lua fallback"],
+      "guards": [
+        "test_turret_anim.TurretModelRowTest.test_sentry_model_is_identified_even_without_controls",
+        "test_turret_anim.TurretAimTest.test_sentry_uses_placement_role_and_moves_the_pose",
+        "test_turret_anim.TurretAimTest.test_no_aim_keeps_the_checked_turret_static"
+      ],
+      "in_game": "pending: T2 pack and TA sentry placements require Map Tool and host support"
+    },
+    {
       "id": "stable-recovery-ci",
       "issues": [730],
       "summary": "Run the historical Stable profile recovery test in Windows CI.",
