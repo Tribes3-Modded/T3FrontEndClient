@@ -2583,6 +2583,25 @@
         "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_after_the_leave_is_left_again"
       ],
       "in_game": "pending: public lobby queue (#982)"
+    },
+    {
+      "id": "force-field-lobby-rules",
+      "issues": [
+        753
+      ],
+      "summary": "The lobby's Advanced Rules offer who passes every force field (own team, the other team, nobody, everyone) and whether shots pass (all, none), sent with the boundary override; left on the map default, each field keeps its own map rule (T3BackEndServer#995, Tribes3-Modded/Tribes3MapTool#475).",
+      "code": [
+        "boundary_controls.py",
+        "community_maps.py",
+        "lib/community_maps.py"
+      ],
+      "depends_on": [
+        "community_maps.FORCE_FIELD_CHOICES naming force_field_players and force_field_shots and their values (shared contract, pinned with the host)"
+      ],
+      "guards": [
+        "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override"
+      ],
+      "in_game": "pending: the host's field rules on GameServer01 (T3BackEndServer#995)"
     }
   ]
 }
