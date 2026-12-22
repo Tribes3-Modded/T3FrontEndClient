@@ -38,6 +38,15 @@
       "in_game": "pending: verify assignment and later team changes in Arena. The origin of the extra native default sends is still unknown."
     },
     {
+      "id": "lift-held-prediction",
+      "issues": [724],
+      "summary": "Predict free jet drain inside a conduit when native active state trails held jet input.",
+      "code": ["runtime-fixes/lift_zones.lua"],
+      "depends_on": ["lift-zone-ownership", "Only validated free zones and local jet input qualify."],
+      "guards": ["test_lift_zones.LiftZoneRuntimeTest.test_held_input_bridges_a_late_active_flag_only_in_free_zones"],
+      "in_game": "pending: Dev Stonehenge and a second conduit map"
+    },
+    {
       "id": "lift-zone-ownership",
       "issues": [609],
       "summary": "Limit each predicted lift refund to the local player in the current world.",
