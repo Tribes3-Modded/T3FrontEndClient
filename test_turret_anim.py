@@ -95,14 +95,26 @@ class TurretAimTest(unittest.TestCase):
 
 
     def test_sentry_uses_placement_role_and_moves_the_pose(self):
+        self.run_sentry_pose()
+
+    def test_independent_barrel_restores_once_when_recoil_expires_between_frames(self):
+        self.run_sentry_pose(independent=True)
+
+    def test_aim_without_recoil_keeps_tracking_after_fire(self):
+        self.run_sentry_pose(aim_only=True)
+
+    def run_sentry_pose(self, *, independent=False, aim_only=False):
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = client.index('     -- FIX(turret-role-animation)')
         dispatch = client[start:client.index("     if item.scenery", start)]
         self.lua.globals().anim = self.module
+        self.lua.globals().independent = independent
+        self.lua.globals().aim_only = aim_only
         self.lua.execute("""
             FName=function(n) return n end
             local function name(n) return {ToString=function() return n end} end
             StaticFindObject=function() return {GetFullName=function() return 'Class /Script/Engine.PoseableMeshComponent' end} end
+            if aim_only then spec.recoil=nil end
             local owner={RemoteViewPitch=0,GetAddress=function() return 42 end,
                          K2_GetActorRotation=function() return {Yaw=45} end}
             local ref=item().ref
@@ -120,7 +132,10 @@ class TurretAimTest(unittest.TestCase):
             local source={GetSkeletalMeshAsset=noop,GetNumMaterials=function() return 0 end,
                 K2_GetComponentRotation=function() return {Pitch=0,Yaw=0,Roll=0} end,
                 GetNumBones=function() return 3 end,GetBoneName=function(_,i) return name(({'Yaw','Pitch','Barrel'})[i+1]) end,
-                GetParentBone=function(_,n) return name(({Pitch='Yaw',Barrel='Pitch'})[n] or 'None') end,
+                GetParentBone=function(_,n)
+                    if n=='Barrel' and independent then return name('None') end
+                    return name(({Pitch='Yaw',Barrel='Pitch'})[n] or 'None')
+                end,
                 GetSocketTransform=socket,SetVisibility=visible}
             local function turret_aim() return anim end
             local item={role='sentry_turret',id='s1',component=source,owner=owner,model={aim=spec,turret=true}}
@@ -129,12 +144,25 @@ class TurretAimTest(unittest.TestCase):
             assert(pose.visible and not source.visible and pose.Yaw and math.abs(pose.Yaw.Rotation.Z)>0)
             assert(events[1]:find('|role=sentry_turret',1,true) and events[2]:find('|role=sentry_turret',1,true))
             assert(anim.active())
-            local rest=pose.Barrel.Translation.Z
+            local rest=independent and ref.Barrel.p[3] or pose.Barrel.Translation.Z
+            local dt=independent and .032 or .025
             anim.fired(owner)
-            anim.tick(.025)
-            assert(math.abs(pose.Barrel.Translation.Z-rest)>.01)
-            for i=1,60 do anim.tick(.025) end
-            assert(math.abs(pose.Barrel.Translation.Z-rest)<.001)
+            anim.tick(dt)
+            if aim_only then
+                owner.K2_GetActorRotation=function() return {Yaw=-45} end
+                local before=pose.Yaw.Rotation.Z
+                anim.tick(dt)
+                assert(anim.active() and pose.Yaw.Rotation.Z*before<0)
+            else
+                assert(math.abs(pose.Barrel.Translation.Z-rest)>.01)
+                for i=1,60 do anim.tick(dt) end
+                assert(math.abs(pose.Barrel.Translation.Z-rest)<.001)
+                if independent then
+                    local settled=pose.Barrel
+                    anim.tick(dt)
+                    assert(pose.Barrel==settled)
+                end
+            end
             anim.stop()
             assert(not anim.active())
         """)
