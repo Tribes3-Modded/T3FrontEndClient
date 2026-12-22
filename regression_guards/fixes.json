@@ -1305,19 +1305,22 @@
     {
       "id": "vehicle-chase-disc",
       "issues": [
-        258
+        258,
+        748
       ],
-      "summary": "Suppress only the local infantry gun energy during a confirmed chase view.",
+      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, and a disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride.",
       "depends_on": [
-        "Host viewer admission and current world, vehicle identity and local camera ownership."
+        "Host viewer admission and current world, vehicle identity and local camera ownership.",
+        "Every first-person weapon visual attaching under ValCharacter.GetGunMesh1P, walked with SceneComponent.GetNumChildrenComponents and GetChildComponent."
       ],
       "guards": [
-        "test_vehicle_client.VehicleClientTests.test_chase_suppresses_only_our_visible_first_person_fusor_emitters"
+        "test_vehicle_client.VehicleClientTests.test_chase_hides_every_visual_under_our_first_person_gun_and_restores_it",
+        "test_vehicle_client.VehicleClientTests.test_chase_effects_stay_with_the_gun_they_were_taken_from"
       ],
       "code": [
         "runtime-fixes/vehicle_client.lua"
       ],
-      "in_game": "On Blueshift, order each craft while an opponent watches. Check the pad, moving mesh, return to infantry, weapon effects and late join."
+      "in_game": "pending (#748): in each craft's chase view no first-person weapon effect shows, for every weapon carried, and it is back on exit; the log has one VEHICLE_GUN_EFFECTS_HIDDEN line per ride. Earlier check: on Blueshift, order each craft while an opponent watches; check the pad, moving mesh, return to infantry, weapon effects and late join."
     },
     {
       "id": "vehicle-exit-view",
@@ -2452,7 +2455,7 @@
         "test_objective_bars.WiringTest.test_the_release_carries_it_without_the_update_index",
         "test_objective_bars.WiringTest.test_a_missing_file_draws_no_bars_and_logs_once"
       ],
-      "in_game": "passed Dec 21 on test .009, Blueshift (DeadManWalking): \"yes, health bars and all assets work\"; screenshots show the name and bars on aim at a generator, a radar sensor and a base turret (shield on top). Placement covered the target; fixed under objective-bar-placement (#713). The vehicle station bar is live on test .009 (host change T3BackEndServer#958) and waits on a check on a TA-BASE map."
+      "in_game": "passed Dec 21 on test .009, Blueshift (DeadManWalking): \"yes, health bars and all assets work\"; screenshots show the name and bars on aim at a generator, a radar sensor and a base turret (shield on top). Placement covered the target; fixed under objective-bar-placement (#713). The vehicle station bar passed on test .009, Blueshift (host change T3BackEndServer#958): health bar and damage work (client-station-radar, #708)."
     },
     {
       "id": "client-station-radar",
@@ -2475,7 +2478,7 @@
         "test_station_radar_client.StationMarkerTest.test_the_radar_client_counts_and_binds_without_it",
         "test_objective_bars.LayoutTest.test_the_vehicle_station_draws_health_only"
       ],
-      "in_game": "pending: with the #947 host change on a TA-BASE map, the player joins (no radar_unmatched), the station shows no radar icon or minimap marker and blocks only through its own collision, and aiming at it shows \"Vehicle Station\" with a health bar that follows damage and repair."
+      "in_game": "passed on test .009, Blueshift (DeadManWalking, #708): the vehicle station's health bar and damage work. See https://github.com/Tribes3-Modded/T3FrontEndClient/issues/708#issuecomment-7959361513"
     },
     {
       "id": "retired-bundled-maps",
