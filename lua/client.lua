@@ -1011,17 +1011,6 @@ local allowedMaps={}
 for name,row in pairs(mapDefinitions)do
  assert(name==row.name,"map_descriptor_identity_disagreement");allowedMaps[#allowedMaps+1]=row
 end
-local function player_key(pc) return pc:GetFullName()..'|'..string.format('%x',pc:GetAddress()) end
-local function player_record(pc,ps)
-    local key=player_key(pc)
-    if not records[key] then
-        assert(recordCount<64,"launcher_player_history_capacity_restart_client")
-        records[key]={psName=ps:GetFullName(),psAddress=ps:GetAddress()};recordCount=recordCount+1
-    end
-    local r=records[key]
-    assert(r.psName==ps:GetFullName() and r.psAddress==ps:GetAddress(),"player_state_identity_changed_restart_client")
-    return r
-end
 local function state()
     local all=FindAllOf("ValGameState") or {};if #all~=1 or not valid(all[1]) then return nil end
     local recognized=false;for _,entry in ipairs(allowedMaps) do if all[1]:GetFullName():find(entry.world,1,true) then recognized=true end end
@@ -6091,6 +6080,35 @@ return function(env)
  end}
 end
 end)()
+local function player_key(pc) return pc:GetFullName()..'|'..string.format('%x',pc:GetAddress()) end
+local function player_record(pc,ps,world)
+    local key=player_key(pc)
+    local r=records[key]
+    local name,address=ps:GetFullName(),ps:GetAddress()
+    if r and r.psName==name and r.psAddress==address then return r end
+    -- FIX(inheritance-state-handoff) #551: a new PlayerState must not stop the match tick.
+    -- Depends on: the local player tick and reciprocal possession in the current match world.
+    if r then
+        local pawn=pc.Pawn
+        if not same_object(pc:GetWorld(),world) or not same_object(ps:GetWorld(),world)
+            or not same_object(pc.PlayerState,ps) then return end
+        if valid(pawn) then
+            if not same_object(pawn:GetWorld(),world) or not same_object(pawn.Controller,pc)
+                or not same_object(pawn.PlayerState,ps) or not same_object(ps.PawnPrivate,pawn) then return end
+        elseif valid(ps.PawnPrivate) or not same_object(ps:GetOwner(),pc) then
+            -- A loadout request may be needed to spawn. Wait for its owner, not an as-yet absent pawn.
+            return
+        end
+    else
+        assert(recordCount<64,"launcher_player_history_capacity_restart_client")
+        recordCount=recordCount+1
+    end
+    -- A fresh record invalidates the saved-category cache, while the controller's
+    -- one-shot loadout requests and ready notification stay consumed.
+    records[key]={psName=name,psAddress=address,starterWeaponAttempted=r and r.starterWeaponAttempted,
+                  selectionAttempted=r and r.selectionAttempted,ready=r and r.ready}
+    return records[key]
+end
 -- BEGIN_INHERITANCE_SETTING_SYNC
 -- #740: the game's own Settings page saves projectile inheritance per category in
 -- GameUserSettings (SpinfusorForwardInheritance and so on). The client predicts its shots with
@@ -6106,7 +6124,7 @@ local inheritanceSetting=(function()
  local parameters={{'InheritanceCategory',{EnumProperty=true,ByteProperty=true}},
   {'ForwardInheritance',{FloatProperty=true,DoubleProperty=true}},
   {'LateralInheritance',{FloatProperty=true,DoubleProperty=true}}}
- local enumValues,failed,sentPawn,sentTeam,sentValues
+ local enumValues,failed,sentPawn,sentTeam,sentValues,sentRecord
  local function text(parameter)
   local remote,value=pcall(function() return parameter:get() end)
   if not remote then value=parameter end
@@ -6161,7 +6179,7 @@ local inheritanceSetting=(function()
   end
   return values
  end
- return function(pc)
+ return function(pc,record)
   if failed or not valid(pc) or not pc:IsLocalPlayerController() or pc:HasAuthority() then return end
   local pawn=pc.Pawn
   if not valid(pawn) then return end
@@ -6171,12 +6189,11 @@ local inheritanceSetting=(function()
    if not values then return end
    local ps=pc.PlayerState
    local team=valid(ps) and ps.r_TeamId or nil
-   local newPawn=sentPawn~=pawn:GetAddress()
-   local newTeam=not newPawn and sentTeam~=team
+   local resend=sentPawn~=pawn:GetAddress() or sentRecord~=record or sentTeam~=team
    local changed={}
    for _,category in ipairs(categories) do
     local now,before=values[category],sentValues and sentValues[category]
-    if now and (newPawn or newTeam or not before or before[1]~=now[1] or before[2]~=now[2]) then
+    if now and (resend or not before or before[1]~=now[1] or before[2]~=now[2]) then
      changed[#changed+1]=category
     end
    end
@@ -6184,7 +6201,7 @@ local inheritanceSetting=(function()
     local value=values[category]
     pc:ServerSetProjectileInheritanceSetting(enumValues[category],value[1],value[2])
    end
-   sentPawn,sentTeam,sentValues=pawn:GetAddress(),team,values
+   sentPawn,sentTeam,sentValues,sentRecord=pawn:GetAddress(),team,values,record
   end)
   if not ok then
    failed=true
@@ -7542,14 +7559,14 @@ local function client_tick(sys)
         local ok,why=pcall(configure_shock_lance)
         if not ok then shockLanceVisualFailed=true;report('SHOCK_LANCE_CAMERA_EFFECTS_ERROR|'..tostring(why):sub(1,300)) end
     end
+    local r=player_record(pc,ps,gs:GetWorld())
     if not driving then
         ensure_flag_release_handoff(gs,pc)
-        inheritanceSetting(pc)
+        if r then inheritanceSetting(pc,r) end
     end
     if same_object(world,gs:GetWorld()) then bind_post_match_escape(gs) end
     if postMatchEscapeActive and observe_post_match_result then observe_post_match_result() end
-    local plc=pc.PlayerLoadoutComponent;if not valid(plc) then return end
-    local r=player_record(pc,ps)
+    local plc=pc.PlayerLoadoutComponent;if not r or not valid(plc) then return end
     if starterWeaponLoadout and not r.starterWeaponAttempted and (team==1 or team==2) then
         local ok,applied=pcall(function()
             if not plc:IsComponentReady() then return false end

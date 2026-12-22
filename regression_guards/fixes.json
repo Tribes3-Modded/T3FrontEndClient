@@ -2,6 +2,24 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "inheritance-state-handoff",
+      "issues": [551],
+      "summary": "Keep the player tick running and resend saved projectile settings once when the local PlayerState changes on the same pawn and team.",
+      "code": ["lua/client.lua"],
+      "depends_on": [
+        "The local controller and its replacement state share the match world. A possessed pawn points back to the same state and controller.",
+        "Before spawn only the verified owner may resume loadout selection. Existing one-shot loadout requests stay consumed.",
+        "The game's saved category values and ServerSetProjectileInheritanceSetting signature remain available."
+      ],
+      "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_same_team_state_replacement_recovers_the_player_tick_and_settings",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_a_team_change_resends_the_saved_set",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_categories_the_player_never_saved_keep_the_game_default",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_server_and_remote_controllers_are_left_alone"
+      ],
+      "in_game": "pending: verify assignment and later team changes in Arena. The origin of the extra native default sends is still unknown."
+    },
+    {
       "id": "lift-zone-ownership",
       "issues": [609],
       "summary": "Limit each predicted lift refund to the local player in the current world.",
