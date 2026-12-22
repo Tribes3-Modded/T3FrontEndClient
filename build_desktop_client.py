@@ -232,8 +232,8 @@ The launcher uses an isolated game copy and profile; the original installation
 is a read-only input. Python and UE4SS are included with their license notices.
 
 This is a private experimental playtest. Bots and functional base systems remain
-under development. The clear and weather Snowblind variants are separate map
-options. Remote players and multiple populated matches still need testing.
+under development. Remote players and multiple populated matches still need
+testing.
 '''
     if args.playtest and manifest.get('spectator_contract')=='native-spectator-v1':
         readme+='''

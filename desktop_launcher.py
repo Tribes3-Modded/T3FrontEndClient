@@ -1156,7 +1156,7 @@ class Desktop:
         self.configure_skin_styles()
         self.name = tk.StringVar(value=self.warrior_name or self.steam_name or (draft or {}).get('name', ''))
         self.code = tk.StringVar(value=(draft or {}).get('code', ''))
-        self.map_name = tk.StringVar(value='Stonehenge')
+        self.map_name = tk.StringVar(value='Katabatic')
         self.status = tk.StringVar(value='Checking community service…')
         self.release_progress = tk.Label(root, bg=PANEL, fg=TEXT, font=('Segoe UI', 10),
                                          anchor='w', justify='left', wraplength=760, padx=20, pady=8)
@@ -4653,8 +4653,6 @@ class Desktop:
             game = tk.Frame(columns, bg=BG, padx=10, pady=8)
             window._phoenix_game_settings = game
             self.arrange_info_columns(columns, (profile, game))
-            if (Path(__file__).parent / 'phoenix_retail_package.py').is_file():
-                self.add_home_scene_setting(profile)
         self.add_release_channel_setting(profile)
         picker = getattr(self, 'cluster_picker', None)
         if picker is not None:
@@ -4880,34 +4878,6 @@ class Desktop:
     def install_shortcut_channel(self, channel, report):
         from release_channel import switch
         return switch(ROOT, channel, progress=report, save=False)
-
-    def add_home_scene_setting(self, window):
-        from phoenix_retail_package import HOME_SCENES, read_scene, save_scene
-        from release_installs import starter_profile
-
-        profile = starter_profile()
-        self.label(window, 'Home scene', 16, True).pack(anchor='w')
-        picker = ttk.Combobox(window, state='readonly', values=tuple(HOME_SCENES.values()))
-        picker.set(HOME_SCENES[read_scene(profile)])
-        picker.pack(fill='x', pady=(4, 0))
-        note = self.label(window, 'Applies next launch. Desert scenes may download Rollercoaster.',
-                          10, color=MUTED)
-        note.configure(wraplength=400, justify='left')
-        note.pack(anchor='w', pady=(4, 10))
-
-        def choose(_event):
-            key = tuple(HOME_SCENES)[picker.current()]
-            try:
-                save_scene(profile, key)
-            except OSError:
-                picker.set(HOME_SCENES[read_scene(profile)])
-                note.configure(text='Could not save your home scene. Check profile permissions.')
-                return
-            note.configure(text='Saved for next launch.' + (
-                ' Rollercoaster may download on first use.' if key != 'default' else ''))
-
-        picker.bind('<<ComboboxSelected>>', choose)
-        return picker
 
     def add_release_channel_setting(self, window):
         """Stable or Beta (#154): production or test servers, stable or test releases, and their content index."""

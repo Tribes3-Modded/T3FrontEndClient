@@ -160,17 +160,10 @@ DEFINITIONS=(
     MapDefinition('Hollow','Hollow','Hollow','Arena_Hollow_P',native=True),
     MapDefinition('Raindance','Raindance','Raindance','Arena_Raindance_P',native=True),
     MapDefinition('Moonrise','Moonrise','Moonrise','Arena_Moonrise_P',native=True),
-    MapDefinition('Stonehenge','Stonehenge','Stonehenge','Arena_Stonehenge_P'),
-    MapDefinition('Snowblind','Snowblind (clear)','Snowblind','Arena_Snowblind_P'),
-    MapDefinition('Rollercoaster','Rollercoaster','Rollercoaster','Arena_Rollercoaster_P'),
-    MapDefinition('Damnation','Damnation','Damnation','Arena_Damnation_P','ClassicShared'),
-    MapDefinition('HighOctane','High Octane','HighOctane','Arena_HighOctane_P','ClassicShared'),
-    MapDefinition('Scarabrae','Scarabrae','Scarabrae','Arena_Scarabrae_P','ClassicShared'),
-    MapDefinition('SnowblindBlizzard','Snowblind (weather)','Snowblind','Arena_Snowblind_Blizzard_P'),
 )
 BY_ID={definition.id:definition for definition in DEFINITIONS}
 # FIX(retired-bundled-maps) #978: maps the host once bundled and no longer ships (DeadManWalking, Dec 22: "remove
-# the old maps and their special cases"). Installed host packages still declare them and list their files, so the
+# the old maps and their special cases": the 2026 editions, then the classic community maps). Installed host packages still declare them and list their files, so the
 # host keeps each one's identity, and nothing else, only to read those packages: host start and the release build
 # mark it retired, the map merge drops its rows and strips its files, and it never reaches a catalog, lobby or
 # rotation. A store copy of the same id the package declares keeps that identity, as when the host bundled it.
@@ -186,6 +179,13 @@ _RETIRED_IDENTITIES=tuple((
     MapDefinition('Snowblind2026','Snowblind (clear) (2026)','Snowblind','Arena_Snowblind_2026_P'),
     MapDefinition('SnowblindBlizzard2026','Snowblind Blizzard (2026)','Snowblind','Arena_Snowblind_Blizzard_2026_P'),
     MapDefinition('Rollercoaster2026','Rollercoaster (2026)','Rollercoaster','Arena_Rollercoaster_2026_P'),
+    MapDefinition('Stonehenge','Stonehenge','Stonehenge','Arena_Stonehenge_P'),
+    MapDefinition('Snowblind','Snowblind (clear)','Snowblind','Arena_Snowblind_P'),
+    MapDefinition('Rollercoaster','Rollercoaster','Rollercoaster','Arena_Rollercoaster_P'),
+    MapDefinition('Damnation','Damnation','Damnation','Arena_Damnation_P','ClassicShared'),
+    MapDefinition('HighOctane','High Octane','HighOctane','Arena_HighOctane_P','ClassicShared'),
+    MapDefinition('Scarabrae','Scarabrae','Scarabrae','Arena_Scarabrae_P','ClassicShared'),
+    MapDefinition('SnowblindBlizzard','Snowblind (weather)','Snowblind','Arena_Snowblind_Blizzard_P'),
 ))
 
 
@@ -196,7 +196,8 @@ def retired_identities():
     return {definition.id: definition for definition in _RETIRED_IDENTITIES}
 
 
-LEGACY_MAPS=('Stonehenge','Snowblind','Rollercoaster')
+# The catalog of a package manifest that names no community_maps: every bundled map, which is the retail set (#978).
+LEGACY_MAPS=tuple(definition.id for definition in DEFINITIONS)
 MAP_ID = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,39}')
 ASSET_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
 MAX_MAPS = 128

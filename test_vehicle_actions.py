@@ -426,7 +426,7 @@ class DirectVehicleTest(unittest.TestCase):
                                      clock=lambda: 1, deadline=100)
         self.enterContext(patch('direct_client.UdpClient', return_value=self.proxy))
         pack = dict(id='TA-VEH', version='2026.12.19.001', sha256='1'*64, bytes=100)
-        self.match = dict(id=grant['matchId'], map='Stonehenge', contentHash='e'*64, address='127.0.0.1',
+        self.match = dict(id=grant['matchId'], map='Katabatic', contentHash='e'*64, address='127.0.0.1',
                           port=18004, udpGrant=grant, assetPacks=dict(style='source_game_default', packs=[pack]))
 
     def target(self, **options):

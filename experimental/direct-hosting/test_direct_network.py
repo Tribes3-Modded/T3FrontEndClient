@@ -30,7 +30,7 @@ class DirectNetworkTests(unittest.TestCase):
         }
         client = DirectClient(connection, test_source='127.0.0.2')
         self.addCleanup(client.close)
-        match = {'id':'match', 'map':'Stonehenge', 'contentHash':'a'*64,
+        match = {'id':'match', 'map':'Katabatic', 'contentHash':'a'*64,
                  'address':'127.0.0.1', 'port':18004}
         grant = {'matchId':'match', 'id':'grant', 'port':18004}
         with patch('direct_client.UdpClient') as proxy:
@@ -38,12 +38,12 @@ class DirectNetworkTests(unittest.TestCase):
             for bad in (dict(match, address='127.0.0.2', udpGrant=grant),
                         dict(match, port=18010, udpGrant=dict(grant, port=18010))):
                 with self.assertRaisesRegex(CommunityError, 'differs from this invitation'):
-                    client._validated_target(bad, 'Stonehenge')
+                    client._validated_target(bad, 'Katabatic')
             for missing in (match, dict(match, udpGrant=dict(grant, port=18000))):
                 with self.assertRaisesRegex(CommunityError, 'admission is unavailable'):
-                    client._validated_target(missing, 'Stonehenge')
+                    client._validated_target(missing, 'Katabatic')
             proxy.assert_not_called()
-            target = client._validated_target(dict(match, udpGrant=grant), 'Stonehenge')
+            target = client._validated_target(dict(match, udpGrant=grant), 'Katabatic')
             self.assertEqual(target['endpoint'], '127.0.0.1:20500')
             proxy.assert_called_once_with('127.0.0.1', grant)
 
@@ -58,12 +58,12 @@ class DirectNetworkTests(unittest.TestCase):
                       'access_token': 'x'*43}
         client = DirectClient(connection, test_source='127.0.0.2')
         self.addCleanup(client.close)
-        client.server_maps = {'Stonehenge': 'Stonehenge'}
+        client.server_maps = {'Katabatic': 'Katabatic'}
         reads = []
 
         def capabilities():
             reads.append(True)
-            client.server_maps = {'Stonehenge': 'Stonehenge', 'DMW_S5Icedance_T2': 'S5 Icedance T2 v002'}
+            client.server_maps = {'Katabatic': 'Katabatic', 'DMW_S5Icedance_T2': 'S5 Icedance T2 v002'}
 
         client.capabilities = capabilities
         match = {'id': 'match', 'map': 'DMW_S5Icedance_T2', 'contentHash': 'a'*64,
@@ -77,7 +77,7 @@ class DirectNetworkTests(unittest.TestCase):
             with self.assertRaisesRegex(CommunityError, 'valid map version'):
                 client._validated_target(dict(match, map='Missing'), 'Missing')
             self.assertEqual(len(reads), 2)
-            client._validated_target(dict(match, map='Stonehenge'), 'Stonehenge')
+            client._validated_target(dict(match, map='Katabatic'), 'Katabatic')
             self.assertEqual(len(reads), 2)
 
     def test_stock_invitation_accepts_migrated_ports_with_pinned_address_and_grant(self):
@@ -87,7 +87,7 @@ class DirectNetworkTests(unittest.TestCase):
         connection = {'format': 1, 'hostname': 'localhost', 'public_address': '127.0.0.1',
                       'https_port': 443, 'first_udp_port': 18000, 'last_udp_port': 18004,
                       'access_token': 'x'*43}
-        match = {'id': 'match', 'map': 'Stonehenge', 'contentHash': 'a'*64,
+        match = {'id': 'match', 'map': 'Katabatic', 'contentHash': 'a'*64,
                  'address': '127.0.0.1', 'port': 18447}
         grant = {'matchId': 'match', 'id': 'grant', 'port': 18447}
         client = DirectClient(connection, test_source='127.0.0.2')
@@ -102,14 +102,14 @@ class DirectNetworkTests(unittest.TestCase):
                         dict(match, port=18453, udpGrant=dict(grant, port=18453)),
                         dict(match, port=18100, udpGrant=dict(grant, port=18100))):
                 with self.assertRaisesRegex(CommunityError, 'differs from this invitation'):
-                    client._validated_target(bad, 'Stonehenge')
+                    client._validated_target(bad, 'Katabatic')
             with self.assertRaisesRegex(CommunityError, 'differs from this invitation'):
-                custom._validated_target(dict(match, udpGrant=grant), 'Stonehenge')
+                custom._validated_target(dict(match, udpGrant=grant), 'Katabatic')
             with self.assertRaisesRegex(CommunityError, 'admission is unavailable'):
-                client._validated_target(dict(match, udpGrant=dict(grant, port=18443)), 'Stonehenge')
+                client._validated_target(dict(match, udpGrant=dict(grant, port=18443)), 'Katabatic')
             proxy.assert_not_called()
 
-            target = client._validated_target(dict(match, udpGrant=grant), 'Stonehenge')
+            target = client._validated_target(dict(match, udpGrant=grant), 'Katabatic')
             self.assertEqual(target['endpoint'], '127.0.0.1:20500')
             proxy.assert_called_once_with('127.0.0.1', grant)
 
