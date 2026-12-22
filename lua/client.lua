@@ -547,15 +547,17 @@ local asset_pack_runtime=function(env)
     if not vehicles and valid(pc.PlayerState) then
      owner,vehicleState=pc,gs
      local start=assert(loadfile(directory()..'vehicle_runtime.lua'))()
-     vehicles=start({world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
-      -- FIX(vehicle-force-field-pass) T3BackEndServer#995: this client predicts only its own player's vehicle, so its
-      -- pilot's team is this player's. A failure leaves out no field (blocked, as before) and is reported once.
-      -- Depends on: force_field_access's env.vehicle_ignores.
-      fieldIgnores=function(_,_,boxes,delta)
+     local vehicleEnv
+     vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+      -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for
+      -- the vehicle's own team as its fleet record holds it (as the host). No record, or a failure, leaves out none;
+      -- a failure is reported once.
+      -- Depends on: force_field_access's env.vehicle_ignores and the runtime's env.fleet.lookup.
+      fieldIgnores=function(pawn,_,boxes,delta)
        local ok,result=pcall(function()
-        local ps=pc.PlayerState
-        if not (mirrorFieldEnv.vehicle_ignores and valid(ps)) then return {} end
-        return mirrorFieldEnv.vehicle_ignores(ps.r_TeamId,boxes,delta)
+        local row=mirrorFieldEnv and mirrorFieldEnv.vehicle_ignores and vehicleEnv.fleet and vehicleEnv.fleet.lookup(pawn)
+        if not row then return {} end
+        return mirrorFieldEnv.vehicle_ignores(row.team,boxes,delta)
        end)
        if ok then return result end
        if not vehicleFieldFailed then
@@ -572,7 +574,8 @@ local asset_pack_runtime=function(env)
        return valid(cls) and p:IsA(cls)
       end,
       live=function()return not stopped and valid(pc) and valid(pc:GetWorld())
-                       and pc:GetWorld():GetAddress()==current:GetAddress() end})
+                       and pc:GetWorld():GetAddress()==current:GetAddress() end}
+     vehicles=start(vehicleEnv)
     end
    end
    local live=gs.r_Generators
@@ -4154,6 +4157,7 @@ local force_field_access=function(env)
  end
  function env.vehicle_ignores(team,boxes,delta)
   local out={}
+  if team~=1 and team~=2 then return out end
   for _,entry in pairs(fields) do
    if entry and entry.gate.vehicles=='players' and valid(entry.actor) and valid(entry.actor.Box) then
     if permits(entry.gate,team) then

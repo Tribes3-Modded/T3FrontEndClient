@@ -271,6 +271,7 @@ class ForceFieldAccessTest(unittest.TestCase):
               'position_cm={1000,0,100},yaw_degrees=0,half_size_cm={300,200}}')
         passes = self.vehicle_env([ta])
         self.assertEqual((passes(1), passes(2)), (True, False))
+        self.assertEqual((passes(None), passes(0), passes(255)), (False, False, False))  # No team: nothing.
         self.assertTrue(passes(2, 1050, 100))      # Inside: out through the nearer side.
         self.assertTrue(passes(2, 1050, 0))        # Inside: turning in place.
         self.assertFalse(passes(2, 1050, -100))    # Inside: toward the centre, never through.
@@ -279,12 +280,18 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertEqual((t2(1), t2(2), t2(2, 1050)), (False, False, False))  # T2 rows: as before.
         lobby = self.vehicle_env([gate('B', 1, 'team', 1000)], rules={'players': 'enemy'})
         self.assertEqual((lobby(1), lobby(2)), (False, True))
+        self.assertEqual((lobby(None), lobby(0), lobby(255)), (False, False, False))  # No team: nothing.
 
-    def test_the_vehicle_runtime_gets_the_mirror_with_this_players_team(self):
+    def test_the_vehicle_runtime_gets_the_mirror_with_the_vehicles_fleet_team(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-        self.assertIn('return mirrorFieldEnv.vehicle_ignores(ps.r_TeamId,boxes,delta)', source)
+        start = source.index('fieldIgnores=function(pawn,_,boxes,delta)')
+        body = source[start:source.index('vehicleFieldFailed=true', start)]
+        self.assertIn('vehicleEnv.fleet.lookup(pawn)', body)
+        self.assertIn('if not row then return {} end', body)
+        self.assertIn('return mirrorFieldEnv.vehicle_ignores(row.team,boxes,delta)', body)
+        self.assertIn('vehicles=start(vehicleEnv)', source)
         self.assertIn('local mirrorFieldEnv,vehicleFieldFailed=nil,false\n', source)
-        self.assertLess(source.index('local mirrorFieldEnv,vehicleFieldFailed'), source.index('fieldIgnores=function(_,_,boxes,delta)'))
+        self.assertLess(source.index('local mirrorFieldEnv,vehicleFieldFailed'), start)
         for path in ('runtime-fixes/vehicle_ground.lua', 'runtime-fixes/vehicle_station.lua'):
             self.assertIn('fieldIgnores', (ROOT / path).read_text(encoding='utf-8'), path)
 

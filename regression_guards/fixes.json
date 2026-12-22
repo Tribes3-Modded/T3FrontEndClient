@@ -2630,7 +2630,7 @@
       "issues": [
         753
       ],
-      "summary": "Owning team's vehicles pass a TA force field (TA IgnoreBlockingBy 0xd984e0: the pilot's team, or an empty vehicle's own). The vehicle hull sweep leaves out every field whose row says vehicles='players' (or the lobby chose who passes) and that the pilot's team may pass, plus any such field the hull is already inside, read live on every sweep. Every other field (T2's rows) still stops vehicles of both teams, as before. A failure leaves out nothing and is reported once. The client's prediction sweep uses the same list from its field mirror, with this player as pilot.",
+      "summary": "Owning team's vehicles pass a TA force field (TA IgnoreBlockingBy 0xd984e0 takes GetAPawn's team; in T3 that is the vehicle's own fleet team, since seats are same-team only, a flag carrier can't board and a vacated hull stops). The vehicle hull sweep leaves out every field whose row says vehicles='players' (or the lobby chose who passes) and that the vehicle's team may pass, read live on every sweep. A field the hull is inside is left out only for moves that never head toward its centre, so a vehicle can leave through the nearer side but never drive through. Every other field (T2's rows) still stops vehicles of both teams, as before. A failure leaves out nothing and is reported once. The client's prediction sweep uses the same list from its field mirror, with the same fleet team.",
       "code": [
         "lua/client.lua",
         "runtime-fixes/vehicle_ground.lua",
@@ -2642,7 +2642,7 @@
       ],
       "guards": [
         "test_force_field_access.ForceFieldAccessTest.test_vehicles_pass_only_where_the_row_or_lobby_says_so",
-        "test_force_field_access.ForceFieldAccessTest.test_the_vehicle_runtime_gets_the_mirror_with_this_players_team"
+        "test_force_field_access.ForceFieldAccessTest.test_the_vehicle_runtime_gets_the_mirror_with_the_vehicles_fleet_team"
       ],
       "in_game": "pending: no rubber-banding for an owner driving through a TA field"
     }
