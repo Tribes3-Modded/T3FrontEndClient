@@ -365,6 +365,20 @@ class MenuGraphicsTests(unittest.TestCase):
         """ + MENU[MENU.index('local function profile_context'):MENU.index('local nextGraphicsCheck')] + """
             local function read(section) return apply_profile(pc,"read",section) end
             local function edit(value,i,part) return value:sub(1,i*3-3)..part..value:sub(i*3+1) end
+            data.SpinfusorForwardInheritance='0.5'
+            data.ChaingunForwardInheritance='1.0'
+            data.ChaingunLateralInheritance='0.25'
+            local axes=read('inheritance')
+            assert(axes=='050000xxxxxx100025'..string.rep('x',18),axes)
+            local target=edit(edit(axes,2,'030'),5,'075')
+            assert(not pcall(apply_profile,pc,axes..edit(axes,1,'101'),'inheritance'))
+            assert(not pcall(apply_profile,pc,axes..edit(axes,3,'000'),'inheritance'))
+            assert(apply_profile(pc,axes..target,'inheritance')==target)
+            assert(tonumber(data.SpinfusorLateralInheritance)==0.30)
+            assert(tonumber(data.ChaingunForwardInheritance)==0.75)
+            assert(not data.BoltLauncherForwardInheritance)
+            assert(not pcall(apply_profile,pc,axes..target,'inheritance'))
+            factory.writes=0
             local hud=read('hud')
             assert(hud:sub(-6)=='xxxxxx')
             settings.ShowAccuracyInfo=false

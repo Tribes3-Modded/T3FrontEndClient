@@ -4606,7 +4606,7 @@ class Desktop:
             display = tk.Frame(window, bg=BG)
             build_tribes_display(self, display, palette)
             sections = window._phoenix_tribes_sections = {'graphics': graphics, 'display': display}
-            for name in ('hud', 'camera', 'controls'):
+            for name in ('hud', 'camera', 'controls', 'inheritance'):
                 page = sections[name] = tk.Frame(window, bg=BG)
                 build_tribes_profile(self, page, palette, name)
 
@@ -4642,6 +4642,11 @@ class Desktop:
                     button = self.button(bar, title, lambda page=page: show_group(page), False)
                     button.pack(side='left', padx=(0, 6))
                     tabs.append((page, button))
+            # FIX(native-inheritance-menu) #550
+            # Depends on: native profile exchange and the retail session clearing legacy overrides.
+            controls = sections['controls']
+            self.button(controls, 'Projectile inheritance', lambda: show_group(sections['inheritance']),
+                        False).pack(anchor='w', before=controls.winfo_children()[0], pady=(4, 6))
             show_group(columns)
             window._phoenix_tribes_settings = graphics
             profile = tk.Frame(columns, bg=BG, padx=10, pady=8)
@@ -4734,8 +4739,8 @@ class Desktop:
             refresh_import()
         else:
             self.button(game, 'Import settings from retail', import_settings).pack(anchor='w')
-        self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
-                    False).pack(anchor='w', pady=(8, 0))
+            self.button(game, 'Projectile inheritance', lambda: self.show_projectile_settings(window),
+                        False).pack(anchor='w', pady=(8, 0))
         if self.map_sync is not None:
             self.add_map_archive_setting(game, status)
         tk.Label(game, textvariable=status, bg=BG, fg=MUTED, font=('Segoe UI', 10),

@@ -201,6 +201,19 @@ class CommunityGameTest(unittest.TestCase):
                 self.game.start()
         self.assertIsNone(self.game.thread)
 
+    def test_retail_join_clears_legacy_weapon_overrides(self):
+        from unittest.mock import Mock
+        target = dict(self.lobby.match_target(), projectileSettings=True)
+        self.lobby.match_target = lambda: target.copy()
+        self.game.retail_session = Mock(stable=None)
+        self.game._run = Mock()
+        self.lobby.projectile_settings = Mock(return_value={})
+        with patch('player_profile.load_projectile_settings', side_effect=AssertionError('legacy read')):
+            self.game.start()
+        self.game.thread.join(2)
+        self.lobby.projectile_settings.assert_called_once_with('fixture', {})
+        self.assertNotIn('--projectile-inheritance', self.game._run.call_args.args[0])
+
     def test_projectile_settings_launch_uses_the_authenticated_host_response(self):
         import json
 

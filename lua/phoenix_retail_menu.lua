@@ -542,6 +542,16 @@ local profileOptions = {
     },
 }
 
+-- FIX(native-inheritance-menu) #550
+-- Depends on: the six SavedSettingsConfig category names read by client.lua.
+-- The panel exchanges whole percent steps. The game keeps fractional values.
+profileOptions.inheritance = {}
+for _, category in ipairs({"Spinfusor","BoltLauncher","Chaingun","Thumper","PlasmaGun","Honorfusor"}) do
+    for _, axis in ipairs({"Forward","Lateral"}) do
+        table.insert(profileOptions.inheritance, {category..axis.."Inheritance","Float",100,100})
+    end
+end
+
 local function apply_profile(pc, payload, section)
     local options = assert(profileOptions[section])
     local settings, factory, saved = profile_context(pc)
@@ -559,6 +569,10 @@ local function apply_profile(pc, payload, section)
         local source = saved(section == "controls")
         for i, option in ipairs(options) do
             local value = source[option[1]]
+            if section == "inheritance" and i%2 == 0 then
+                -- #548 skips an absent forward key and treats absent lateral as zero.
+                if fields[i-1] == "xxx" then value = nil else value = value or "0" end
+            end
             local property = properties[option[1]]
             -- These typed options are direct ValGameUserSettings config fields.
             -- Do not invent factory keys or edit a conflicting saved override.
@@ -875,7 +889,7 @@ local function check_graphics(pc)
     if activePage ~= "settings" or os.time() < nextGraphicsCheck then return end
     nextGraphicsCheck = os.time() + 1
     local message, prefix
-    for _, section in ipairs({"display", "graphics", "audio", "voice", "hud", "camera", "controls"}) do
+    for _, section in ipairs({"display", "graphics", "audio", "voice", "hud", "camera", "controls", "inheritance"}) do
         message = read(section .. "-request.txt")
         if message then prefix = section; break end
     end

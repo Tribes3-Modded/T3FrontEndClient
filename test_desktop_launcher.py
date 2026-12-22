@@ -2335,6 +2335,26 @@ class DesktopTest(unittest.TestCase):
                 reply.write_text(page.pending + '|' + after)
                 self.wait_for_mutator_response(app, lambda: page.pending is None)
                 self.assertEqual(page.fields[index].get(), value)
+            # The controls page is selected last. Its shortcut opens a game profile,
+            # never the standalone Starter's separate per-weapon JSON dialog.
+            shortcut = next(b for b in page.winfo_children()
+                            if isinstance(b, tk.Button) and b['text'] == 'Projectile inheritance')
+            shortcut.invoke()
+            axes = window._phoenix_tribes_sections['inheritance']
+            self.assertTrue(axes.winfo_manager())
+            self.assertFalse(page.winfo_manager())
+            before = '050000' + 'xxx'*10
+            reply = exchange/'inheritance-reply.txt'
+            reply.write_text(axes.pending + '|' + before)
+            self.wait_for_mutator_response(app, lambda: axes.pending is None)
+            self.assertEqual([f.get() for f in axes.fields[:3]], ['50%', '0%', 'Unavailable'])
+            axes.fields[1].set('30%')
+            next(b for row in axes.winfo_children() for b in row.winfo_children()
+                 if isinstance(b, tk.Button) and b['text'] == 'Apply inheritance').invoke()
+            after = '050030' + 'xxx'*10
+            self.assertEqual((exchange/'inheritance-request.txt').read_text(), axes.pending + '|' + before + after)
+            reply.write_text(axes.pending + '|' + after)
+            self.wait_for_mutator_response(app, lambda: axes.pending is None)
             buttons['Tribes Audio'].invoke()
             buttons['Voice chat'].invoke()
             self.assertFalse(window._phoenix_tribes_audio.winfo_manager())

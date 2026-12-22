@@ -401,12 +401,17 @@ class CommunityGame:
             self._weapon_options(argv, target, watch_id)
             if watch_id is None and target.get('projectileSettings') is True:
                 from player_profile import load_projectile_settings
-                proposed = load_projectile_settings()
+                # FIX(native-inheritance-menu) #550
+                # Depends on: the retail session sending its saved categories via #548.
+                # Clear legacy host overrides, including on rejoin. Preserve the file.
+                proposed = {} if self.retail_session is not None else load_projectile_settings()
                 if public_name is None:
                     settings = self.lobby.projectile_settings(target['matchId'], proposed)
                 else:
                     match_id, round_id = self.public_round
                     settings = self.lobby.public_projectile_settings(match_id, round_id, proposed)
+                if settings and self.retail_session is not None:
+                    raise CommunityError('The host did not clear the previous weapon overrides.')
                 if settings:
                     argv += ['--projectile-inheritance', json.dumps(settings, separators=(',',':'))]
             if target.get('flagIndicators') is True:

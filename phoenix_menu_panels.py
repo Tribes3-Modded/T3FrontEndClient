@@ -233,6 +233,12 @@ def build_tribes_profile(desktop, panel, palette, section):
     percent = (0, 100, 1, '%')
     mouse, stick, aim = (2, 400, 2, ''), (20, 400, 2, ''), (10, 200, 1, '')
     groups = {
+        # FIX(native-inheritance-menu) #550
+        # Depends on: matching the game category and axis order in phoenix_retail_menu.lua.
+        'inheritance': ('Projectile velocity inheritance', [
+            (f'{weapon} · {axis}', percent)
+            for weapon in ('Spinfusor', 'Bolt Launcher', 'Chaingun', 'Thumper', 'Plasma Gun', 'Honorfusor')
+            for axis in ('Forward', 'Lateral')]),
         'audio': ('Game audio', [(name, percent) for name in (
             'Master', 'Sound effects', 'Music', 'Lobby music', 'VGS', 'Announcer', 'Ambience', 'Voice'
         )] + [('Play audio in background', toggle)]),
@@ -284,6 +290,9 @@ def build_tribes_profile(desktop, panel, palette, section):
     desktop.label(panel, title, 16, True).pack(anchor='w', pady=(6, 8))
     grid = tk.Frame(panel, bg=BG)
     grid.pack(fill='x')
+    if section == 'inheritance':
+        desktop.label(panel, 'For unavailable weapons, save a value in Esc → Settings → Controls first.',
+                      10, bg=BG).pack(anchor='w', before=grid, pady=(0, 6))
     if section == 'voice':
         desktop.label(panel, 'These settings do not change Phoenix proximity voice.',
                       10, bg=BG).pack(anchor='w', before=grid, pady=(0, 6))

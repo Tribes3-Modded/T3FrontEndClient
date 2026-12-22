@@ -51,6 +51,43 @@ class InheritanceSettingSyncTest(unittest.TestCase):
         lua = LuaRuntime()
         self.assertTrue(lua.execute(FIXTURE + source[start:end] + case))
 
+    def test_native_menu_edits_reach_match_rpc_for_every_category(self):
+        menu = SOURCE.with_name('phoenix_retail_menu.lua').read_text(encoding='utf-8')
+        profile = menu[menu.index('local function profile_context'):menu.index('local nextGraphicsCheck')]
+        self.run_lua(r'''
+local function FName(key) return key end
+pc.MyHUD={GetAddress=function() return 7 end}
+local factory={}
+function factory:GetOuter() return pc.MyHUD end
+function factory:GetClass()
+    return {GetFullName=function() return 'Class /Script/RallyHereStart.RHSettingsDataFactory' end}
+end
+function factory:ApplySettingAsFloat(key,value) self.value=value end
+function factory:SaveSettingAsFloat(key)
+    for _,row in ipairs(config) do
+        if row[1]==key then row[2]=tostring(self.value); return end
+    end
+    table.insert(config,{key,tostring(self.value)})
+end
+local function FindAllOf() return {factory} end
+function settings:SaveSettings() end
+config={}
+for _,weapon in ipairs({'Spinfusor','BoltLauncher','Chaingun','Thumper','PlasmaGun','Honorfusor'}) do
+    table.insert(config,{weapon..'ForwardInheritance','0.0'})
+end
+''' + profile + r'''
+local before=apply_profile(pc,'read','inheritance')
+local target='010060020050030040040030050020060010'
+assert(apply_profile(pc,before..target,'inheritance')==target)
+inheritanceSetting(pc)
+inheritanceSetting(pc)
+assert(#calls==6)
+for i,call in ipairs(calls) do
+    assert(call[1]==i and call[2]==i/10 and call[3]==(7-i)/10)
+end
+return true
+''')
+
     def test_saved_values_reach_the_host_once_per_pawn_and_on_change(self):
         # #740: the host flew discs at the category default (100% forward) while the client predicted 0%.
         self.run_lua(r'''
