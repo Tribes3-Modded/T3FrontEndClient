@@ -2537,6 +2537,25 @@
         "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_older_than_the_queue_answer_does_not_ask_again"
       ],
       "in_game": "pending: public lobby queue (#982)"
+    },
+    {
+      "id": "public-queue-late-seat",
+      "issues": [
+        743,
+        740
+      ],
+      "summary": "A queue join that the host answers with a seat after the player left the queue sends leave again, so the seat is released instead of staying reserved for its join time.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "the host's public-leave releasing an unjoined seat for a device with no place in line"
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_with_a_seat_after_the_leave_releases_it",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_after_the_leave_is_left_again"
+      ],
+      "in_game": "pending: public lobby queue (#982)"
     }
   ]
 }

@@ -1,3 +1,4 @@
+import gc
 import sys
 import json
 import tempfile
@@ -116,6 +117,9 @@ class PublicNameTest(unittest.TestCase):
         root = tk.Tk()
         root.geometry('660x480+0+0')
         root.attributes('-alpha', 0)
+        # Collect this test's Tk objects on the main thread once the root is gone. Left to the cyclic collector,
+        # they can be freed on a later test's worker thread, and Tcl aborts ("Tcl_AsyncDelete ... wrong thread").
+        self.addCleanup(gc.collect)
         self.addCleanup(root.destroy)
         from desktop_launcher import Desktop
         desktop = SimpleNamespace(root=root, sidebar=tk.Frame(root), embedded=False, closing=True,

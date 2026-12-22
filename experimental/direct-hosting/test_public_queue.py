@@ -187,6 +187,19 @@ class QueueRaceTest(unittest.TestCase):
         self.assertEqual(self.answer('leave'), [])  # the leave reached the host first: nothing to drop yet
         self.assertEqual(self.answer('queue', self.PLACE, **FULL), ['leave'])  # then the join put them back
 
+    def test_a_queue_join_answered_with_a_seat_after_the_leave_releases_it(self):
+        # A slot opened before the join landed: the host seated the player instead of queueing them. The answer has
+        # a team and no place; the earlier leave found nothing, so this seat would sit reserved for its join time.
+        self.queue_up()
+        self.now += 1
+        self.item.stop()
+        self.assertEqual(self.answer('leave'), [])
+        self.assertEqual(self.answer('queue', None, **dict(FULL, team='blue')), ['leave'])
+        # A seat while still waiting is the normal automatic join, not a ghost.
+        self.setUp()
+        self.queue_up()
+        self.assertEqual(self.answer('queue', None, **dict(FULL, team='blue')), ['start'])
+
     def test_a_queue_join_answered_before_the_leave_finishes_is_left_again_after_it(self):
         self.queue_up()
         self.now += 1
