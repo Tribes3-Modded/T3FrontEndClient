@@ -190,6 +190,58 @@ class ForceFieldAccessTest(unittest.TestCase):
         tick(self.fakes.gs, self.fakes.pc)
         self.assertEqual(self.lines(), [])
 
+
+    # T3BackEndServer#995: TA's rows stop shots, and the lobby's rules (sent by the host) override every row.
+    def test_a_field_that_stops_shots_gets_the_hosts_box_calls(self):
+        step = self.start(['{id="TA",team=1,power_group="G1",passable="team",shots="none",position_cm={0,0,100},'
+                           'yaw_degrees=0,half_size_cm={300,200}}'], [self.field(0, 0, 1, {'name': 'ta'})])
+        step()
+        self.assertEqual(self.lines(), ['type ta 0', 'all ta 2', 'channel ta 15 0', 'channel ta 2 2', 'collision ta 1',
+                                        'FORCE_FIELD_ACCESS|gate=TA|passable=team|slow=none|shots=none',
+                                        'ignore c1 ta true'])
+
+    def test_the_lobby_rules_override_the_row_when_they_arrive(self):
+        for index, actor in enumerate([self.field(0, 0, 1, {'name': 'f'})], 1):
+            self.fakes.actors[index] = actor
+        descriptors = self.lua.execute(f'return {{DraftT2005={{world="{WORLD}",shield_access={{{gate("A", 1, "team", 0)}}}}}}}')
+        env = self.fakes.env(descriptors)
+        rules = self.lua.table()
+        env.rules = rules
+        tick = self.access(env)
+        tick(self.fakes.gs, self.fakes.pc)
+        self.assertEqual(self.lines()[-1], 'ignore c1 f true')
+        start = len(self.lines())
+        rules.players, rules.shots = 'enemy', 'none'  # The host's notice arrives.
+        tick(self.fakes.gs, self.fakes.pc)
+        tick(self.fakes.gs, self.fakes.pc)  # Applied once.
+        self.assertEqual(self.lines()[start:], ['type f 0', 'all f 2', 'channel f 15 0', 'channel f 2 2', 'collision f 1',
+                                                'FORCE_FIELD_ACCESS|gate=A|passable=enemy|slow=none|shots=none',
+                                                'ignore c1 f false'])
+
+    def test_the_rules_notice_is_read_strictly(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        body = source[source.index('local forceFieldRules={}'):source.index('local mirror_field_access=')]
+        lua = LuaRuntime()
+        receive, rules, log = lua.execute('local log={};local function report(t) log[#log+1]=t end\n' + body
+                                          + '\nreturn receive_force_field_rules,forceFieldRules,log')
+        receive(None, 'players=team|shots=none')
+        self.assertEqual((rules.players, rules.shots), ('team', 'none'))
+        receive(None, 'players=team|shots=none')  # The host's resend for a new pawn: no change, no report.
+        self.assertEqual(list(log.values()).count('FORCE_FIELD_RULES_RECEIVED|players=team|shots=none'), 1)
+        receive(None, 'players=|shots=all')
+        self.assertEqual((rules.players, rules.shots), (None, 'all'))
+        for bad in ('players=friends|shots=all', 'players=team|shots=enemy', 'players=team', ''):
+            receive(None, bad)
+            self.assertEqual((rules.players, rules.shots), (None, 'all'))
+        self.assertEqual(list(log.values()).count('FORCE_FIELD_RULES_REJECTED'), 4)
+
+    def test_both_copies_of_the_notice_hook_hand_the_rules_notice_on(self):
+        for path in ('lua/client.lua', 'runtime-fixes/mission_boundary_warning.lua'):
+            source = (ROOT / path).read_text(encoding='utf-8')
+            self.assertIn("or tag=='t3forcefieldrulesv1'\n", source, path)
+            self.assertIn("if tag=='t3forcefieldrulesv1' then receive=env.forceFieldRules end", source, path)
+        self.assertIn(' forceFieldRules=receive_force_field_rules,\n', (ROOT / 'lua/client.lua').read_text(encoding='utf-8'))
+
     def test_a_failure_is_reported_once(self):
         step = self.start([gate('A', 1, 'all', 0)], [self.field(0, 0, 1, {'name': 'f'})])
         self.lua.execute('return function(a) a[1].Box.SetCollisionEnabled=function() error("no") end end')(

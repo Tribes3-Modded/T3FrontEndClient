@@ -41,6 +41,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #692 TA-BASE maps: no health bar on base objectives (TA draws one per objective)
 - [ ] #713 Objective health bars cover the target; move them above its on-screen top
 - [ ] #715 Objective bars trail the target when the view moves (updated once a second)
+- [ ] #753 TA force fields: owners see a field they can pass, rolled fields colour-matched; lobby force field rules (T3BackEndServer#995)
 
 ## Progress log
 
@@ -108,3 +109,5 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-22: #661 (dev/t24085) dispatches checked turret models by aim data and logs the placement role or static reason. Simulated sentry pose passed. Live T2 and TA sentry coverage awaits packs and host placements.
 - 2026-12-22: #640 (dev/t24085) updates active pack turret aim and recoil every 25 ms between match ticks. Offline pose and timer tests cover firing, travel and callback recovery. Native frame cost and state poses remain open.
 - 2026-12-22: #640 (dev/t24085) restores independent recoil bones when a kick expires between frames. Added 32 ms and aim-only replays. Live visuals pending.
+- 2026-12-22: #753 on dev/aoakeley: lobby Advanced Rules offer who passes force fields and whether shots pass (T3BackEndServer#995), shared community_maps.py re-pinned. The TA field look itself is still open. Unit tests pass; not verified in game.
+- 2026-12-22: #753 on dev/aoakeley: the client mirrors the host's force field rules (shots 'none' Box responses, lobby rules from T3ForceFieldRulesV1), so owners don't rubber-band. Unit tests and revert proofs pass; not verified in game.

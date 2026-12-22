@@ -3985,6 +3985,19 @@ end
 -- FORCE_FIELD_ACCESS_BEGIN
 local force_field_access=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
+ -- FIX(force-field-client-rules) T3BackEndServer#995: the lobby's rules (env.rules, filled from the host's
+ -- T3ForceFieldRulesV1 notice) override each row as on the host, and a field that stops shots gets the host's Box
+ -- responses, so this client predicts what the host enforces and an owner doesn't rubber-band at the field.
+ -- Depends on: host powered_shields.lua effective() and create() (passable, shots; ECC_Pawn 2, explosion 15).
+ local rules=env.rules or {}
+ local applied
+ local function effective(gate)
+  local row={}
+  for key,value in pairs(gate) do row[key]=value end
+  row.passable=rules.players or gate.passable or 'team'
+  row.shots=rules.shots or gate.shots or 'all'
+  return row
+ end
  local MATCH_CM=150
  -- The host's slow (host/lua/powered_shields.lua): the same zone and rule. Tribes 2's PhysicalZone multiplied the
  -- velocity of anything inside by velocityMod (0.1) every 32 ms tick; each step here does the same for its own
@@ -4088,11 +4101,16 @@ local force_field_access=function(env)
  local function configure(entry)
   local box,gate=entry.actor.Box,entry.gate
   box:SetCollisionObjectType(0)
-  box:SetCollisionResponseToAllChannels(0)
-  box:SetCollisionResponseToChannel(2,2)
-  box:SetCollisionEnabled(gate.passable=='all' and 0 or 1)
+  if gate.shots=='none' then
+   box:SetCollisionResponseToAllChannels(2)
+   box:SetCollisionResponseToChannel(15,0)
+  else
+   box:SetCollisionResponseToAllChannels(0)
+  end
+  box:SetCollisionResponseToChannel(2,(gate.passable=='all' and gate.shots=='none') and 0 or 2)
+  box:SetCollisionEnabled((gate.passable=='all' and gate.shots~='none') and 0 or 1)
   report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
-         ..'|slow='..tostring(gate.slow or 'none'))
+         ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or ''))
  end
  local function pass(entry,capsule,team)
   if entry.gate.passable=='all' or not valid(capsule) then return end
@@ -4113,6 +4131,13 @@ local force_field_access=function(env)
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
    local team=valid(pawn) and pawn:GetTeamId() or nil
    local present,nextSlowing={},{}
+   local key=tostring(rules.players)..'|'..tostring(rules.shots)
+   if key~=applied then
+    applied=key
+    for _,entry in pairs(fields) do
+     if entry then entry.gate=effective(entry.base);configure(entry) end
+    end
+   end
    for _,actor in ipairs(env.find('BP_Deployed_ForceField_C') or {}) do
     if valid(actor) and not actor:HasAuthority() and not valid(actor:GetOwner())
         and not valid(actor:GetInstigator()) and valid(actor.Box) then
@@ -4121,7 +4146,7 @@ local force_field_access=function(env)
      local entry=fields[key]
      if entry==nil then
       local gate=gate_for(gates,actor)
-      entry=gate and {actor=actor,gate=gate} or false
+      entry=gate and {actor=actor,base=gate,gate=effective(gate)} or false
       fields[key]=entry
       if entry then configure(entry) end
      end
@@ -4143,7 +4168,23 @@ local force_field_access=function(env)
  end
 end
 -- FORCE_FIELD_ACCESS_END
-local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,
+-- The lobby's force field rules, when the host sends them (T3ForceFieldRulesV1); empty keeps each field's row.
+local forceFieldRules={}
+local FORCE_FIELD_PLAYERS={team=true,enemy=true,none=true,all=true}
+local FORCE_FIELD_SHOTS={all=true,none=true}
+local function receive_force_field_rules(_,text)
+ local players,shots=tostring(text):match('^players=(%a*)|shots=(%a*)$')
+ if players==nil or (players~='' and not FORCE_FIELD_PLAYERS[players]) or (shots~='' and not FORCE_FIELD_SHOTS[shots]) then
+  report('FORCE_FIELD_RULES_REJECTED')
+  return
+ end
+ players,shots=players~='' and players or nil,shots~='' and shots or nil
+ -- The host repeats the notice for each new pawn: a repeat changes nothing.
+ if forceFieldRules.received and forceFieldRules.players==players and forceFieldRules.shots==shots then return end
+ forceFieldRules.players,forceFieldRules.shots,forceFieldRules.received=players,shots,true
+ report('FORCE_FIELD_RULES_RECEIVED|players='..tostring(players or '')..'|shots='..tostring(shots or ''))
+end
+local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
  find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
 
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
@@ -4548,6 +4589,7 @@ return function(env)
       local tag=kind:get():ToString():lower()
       local visual=tag=='t3vehicleposev1' or tag=='t3vehicleshapev1' or tag=='t3vehiclespawnv1' or tag=='t3vehiclewreckv1'
                    or tag=='t3vehiclepadv1' or tag=='t3vehicleshotv1' or tag=='t3vehicleboardv1'
+                   or tag=='t3forcefieldrulesv1'
       if row.visualsOnly and not visual then return end
       if visual or tag=='t3vehiclehullv1' or tag=='t3vehiclestationv1' then
        local receive=env.crewHealth
@@ -4558,6 +4600,9 @@ return function(env)
        if tag=='t3vehiclepadv1' then receive=env.vehiclePad end
        if tag=='t3vehicleboardv1' then receive=env.vehicleBoard end
        if tag=='t3vehicleshotv1' then receive=env.vehicleShot end
+       -- FIX(force-field-client-rules) T3BackEndServer#995: the lobby's force field rules, sent once by the host.
+       -- Depends on: powered_shields.lua notify() sending 'players=..|shots=..' as T3ForceFieldRulesV1.
+       if tag=='t3forcefieldrulesv1' then receive=env.forceFieldRules end
        if receive and same(row.ps:GetWorld(),row.world) then
         local text=message:get()
         if type(text)~='string' then text=text:ToString() end
@@ -4645,6 +4690,7 @@ return function(env)
 end
 -- END SHARED mission_boundary_warning.lua
 end)()({valid=valid,scope=scope,report=report,boundary_warnings=missionBoundaryWarnings,
+ forceFieldRules=receive_force_field_rules,
  crewHull=assetPacks.crewHull,crewHealth=assetPacks.crewHealth,vehicleShape=assetPacks.vehicleShape,
  vehicleShot=assetPacks.vehicleShot,vehicleSpawn=assetPacks.vehicleSpawn,vehicleWreck=assetPacks.vehicleWreck,vehiclePad=assetPacks.vehiclePad,vehicleBoard=assetPacks.vehicleBoard,
  stationReply=assetPacks.stationReply})

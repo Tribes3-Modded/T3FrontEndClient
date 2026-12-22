@@ -41,6 +41,12 @@ FIELDS = (
     ('radar_without_sensors', 'Radar on a map without sensors',
      (('online', 'Online'), ('offline', 'Offline'), ('hidden', 'No minimap'))),
     ('power_without_generators', 'Power on a map without generators', (('powered', 'Powered'), ('unpowered', 'Unpowered'))),
+    # FIX(force-field-lobby-rules) T3BackEndServer#995: every force field in the match, over each field's own map
+    # rule (TA's: own team passes, shots blocked). Left on the map default, the host keeps each field's row.
+    # Depends on: community_maps.FORCE_FIELD_CHOICES naming these keys and values.
+    ('force_field_players', 'Who passes force fields',
+     (('team', 'Own team'), ('enemy', 'The other team'), ('none', 'Nobody'), ('all', 'Everyone'))),
+    ('force_field_shots', 'Shots through force fields', (('all', 'All pass'), ('none', 'None pass'))),
 )
 NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 

@@ -25,6 +25,13 @@ POWER_STATES = ('powered', 'unpowered')
 BASE_POWER_CHOICES = {'radar_without_sensors': RADAR_STATES, 'power_without_generators': POWER_STATES}
 BASE_POWER_DEFAULTS = {'radar_without_sensors': 'online', 'power_without_generators': 'powered'}
 MAX_EQUIPMENT_COUNT = 1000
+# FIX(force-field-lobby-rules) #995: the lobby may override who passes every force field and whether shots pass,
+# carried with the boundary mutators like the base power choices. Left out, each field keeps its own map row (TA's
+# team blocker: own team passes, shots blocked; T2 fields: their own access type, shots pass), so a host or Starter
+# without the setting plays as before. Shot values a host can't build on collision channels yet (only one team's
+# shots, splash) are listed in docs/GAME_PRESETS.md and refused here.
+# Depends on: match_roster writing the choices as matchForceFields and powered_shields.lua reading them as env.rules.
+FORCE_FIELD_CHOICES = {'force_field_players': ('team', 'enemy', 'none', 'all'), 'force_field_shots': ('all', 'none')}
 BOUNDARY_FLAGS = ('warn_players', 'flag_pickup_outside', 'apply_flight_ceiling', 'apply_kill_floor')
 BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
     'flag_return_delay_s': (1, 60, True),
@@ -36,7 +43,8 @@ BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
 
 def validated_boundary(value):
     """Validate boundary mutator settings and return a plain copy. Raises ValueError."""
-    known = BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys() | BASE_POWER_CHOICES.keys()
+    known = (BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys() | BASE_POWER_CHOICES.keys()
+             | FORCE_FIELD_CHOICES.keys())
     if not isinstance(value, dict) or not value or not value.keys() <= known:
         raise ValueError('Invalid boundary settings.')
     result = {}
@@ -44,6 +52,10 @@ def validated_boundary(value):
         if key in BASE_POWER_CHOICES:
             if item not in BASE_POWER_CHOICES[key]:
                 raise ValueError(f'Choose a valid {key.replace("_", " ")} setting.')
+        elif key in FORCE_FIELD_CHOICES:
+            if item not in FORCE_FIELD_CHOICES[key]:
+                raise ValueError(f'Choose a valid {key.replace("_", " ")} setting: '
+                                 + ', '.join(FORCE_FIELD_CHOICES[key]) + '.')
         elif key in BOUNDARY_CHOICES:
             if item not in BOUNDARY_CHOICES[key]:
                 raise ValueError(f'Choose a valid boundary {key.replace("_", " ")}.')
@@ -105,6 +117,15 @@ def radar_power_items(mutators):
     validated_radar_power(mutators)
     items = tuple((kind, tuple(sorted(mutators[kind].items()))) for kind in ('power', 'radar') if kind in mutators)
     return items or None
+
+
+def force_field_choices(lobby=None):
+    """The lobby's force field rules for one match: {'players': ..., 'shots': ...} with only the keys it chose.
+
+    An empty result keeps every field's own map row (no override)."""
+    lobby = lobby or {}
+    return {key.removeprefix('force_field_'): lobby[key] for key, states in FORCE_FIELD_CHOICES.items()
+            if lobby.get(key) in states}
 
 
 def base_power_choices(radar_power, lobby=None, mode=None, mode_default=None):
