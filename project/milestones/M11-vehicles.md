@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-21
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client, backend
 
@@ -68,3 +68,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-21: #258 and T3BackEndServer#926 on dev/t24085. Keep the same pilot camera when the fleet replaces a temporary model with its network replica. The offline fleet and relay replay delivered 30 of 30 shots to a mock sender across the three pilot roles, up from zero on 1f65ba1. Native shots and damage still need a match check.
 - 2026-12-21: #258 and T3BackEndServer#926. Preserve the original one-second seat recovery window when PlayerState returns before the camera target. Added offline pilot and gunner checks for delayed target recovery, view ownership and expiry. Native verification pending.
 - 2026-12-21: #708 (backend #947): optional station health radar on the client: a same-team radar within 100 cm of a vehicle_station placement is the station's, checked before the radar layout match; hidden, collision off, left out of the radar count, sensor groups and minimap (marker removed), drawn by the objective bars as Vehicle Station. Registry client-station-radar, 8 guards with revert proof. Branch dev/aoakeley. Not verified in game; needs the #947 host change.
+- 2026-12-22: #258 (T24085) discard old shots after reconnect, exit or changing vehicles, including a return to the same ID. Preserve same-seat renewals. Reproduced four failures before the fix. 104 offline vehicle tests passed. Native verification pending.
