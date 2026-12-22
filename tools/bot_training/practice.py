@@ -17,7 +17,9 @@ import uuid
 
 
 HERE = Path(__file__).resolve().parent
-MAP = 'HighOctane2026'
+# FIX(training-map-default) T3BackEndServer#984
+# Depends on: Katabatic for new sessions and HighOctane2026 for untagged history.
+MAP = 'Katabatic'
 EXE = Path('Topaz/Binaries/Win64/TribesRivals.exe')
 MOD = EXE.parent / 'ue4ss/Mods/CommunityLauncher/Scripts/main.lua'
 FIELDS = ('segment,time_s,team,x_cm,y_cm,z_cm,vx_cm_s,vy_cm_s,vz_cm_s,'

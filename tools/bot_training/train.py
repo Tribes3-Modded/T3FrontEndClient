@@ -8,7 +8,9 @@ import random
 from statistics import mean, median
 import time
 
-from practice import HERE, event_text, memory_available, start
+# FIX(training-map-default) T3BackEndServer#984
+# Depends on: Katabatic for new sessions and HighOctane2026 for untagged history.
+from practice import HERE, MAP, event_text, memory_available, start
 
 
 @dataclass(frozen=True)
@@ -118,7 +120,7 @@ class Trainer:
     def instrument(self, text, run):
         stamp = "  local stamp=now();assert(finite(stamp),'match_loading_clock_unknown')"
         text = replace_once(text, stamp,
-            "  assert(env.allow_loopback and env.map_id=='HighOctane2026' and committed.count==1)\n"
+            f"  assert(env.allow_loopback and env.map_id=={json.dumps(MAP)} and committed.count==1)\n"
             "  count=1;teams[2]=true\n" + stamp)
         hook = ' function service.populate(gm,gs,roster,revision)'
         text = replace_once(text, hook, f'''
