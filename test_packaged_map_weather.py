@@ -14,7 +14,9 @@ from community_maps import BY_ID, MapDefinition
 
 ROOT = Path(__file__).resolve().parent
 KATA = MapDefinition('KatabaticT22026', 'Kata', 'KatabaticT2', 'Arena_KatabaticT2_2026_P')
-BLIZZARD = BY_ID['SnowblindBlizzard2026']
+# A bundled retail map beside the packaged one: nothing of the adapter reaches it (#978 retired the bundled
+# weather maps this used to be).
+BLIZZARD = BY_ID['Raindance']
 DESCRIPTOR = '''
 return {descriptor=function(row)
  row.weather={kind="snow",density=.5,speed=325,color={.2,.4,1},wind={125,-60},
@@ -123,7 +125,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
                 self.assertEqual(kata.weather.speed, 325)
                 self.assertEqual(kata.weather.color[3], 1)
                 self.assertIsNone(kata.objectives)
-                self.assertEqual(maps[BLIZZARD.id].weather.kind, 'snow')
+                self.assertIsNone(maps[BLIZZARD.id].weather)
 
     def test_replaced_community_world_reaches_the_private_and_public_runtime(self):
         name = 'Stonehenge'
@@ -837,7 +839,7 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         adapter = self.add_adapter('return io.open("unexpected")')
         maps = self.catalog([adapter])
         self.assertIsNone(maps[KATA.id].weather)
-        self.assertEqual(maps[BLIZZARD.id].weather.kind, 'snow')
+        self.assertIsNone(maps[BLIZZARD.id].weather)
 
     def test_packaged_lighting_opt_out_without_weather(self):
         descriptor = '''return {descriptor=function(row)
