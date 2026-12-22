@@ -482,6 +482,26 @@ class VehicleClientTests(unittest.TestCase):
         self.assertEqual(states, ['VEHICLE_FIRE_STATE|' + code for code in
                                   ('no_hull', 'release', 'armed', 'sent', 'input_error')])
 
+    def test_fire_interval_is_visible_without_queuing_a_second_click(self):
+        for role, passenger in (('grav_cycle', False), ('scout_flier', False),
+                                ('assault_tank', False), ('assault_tank', True)):
+            with self.subTest(role=role, passenger=passenger):
+                run = self.start(WEAPON_FIXTURE)
+                run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
+                run("""
+                    tick(held,.02)
+                    assert(label.text:find('Next trigger in 1.4 s',1,true))
+                    tick({},.21);tick(held,.21)
+                    assert(label.text:find('Next trigger in 1.0 s',1,true))
+                    tick({},1.10)
+                    assert(not label.text:find('Next trigger') and #actions==1)
+                    tick(held)
+                    service.stationReply(pc,'fire|42|muzzle_blocked')
+                    tick({},.02)
+                    assert(label.text:find('Muzzle blocked') and not label.text:find('Next trigger'))
+                """)
+                self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|42'] * 2)
+
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
         for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
             with self.subTest(role=role):
