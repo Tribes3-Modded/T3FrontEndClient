@@ -11,8 +11,9 @@ import unittest
 ROOT = Path(__file__).resolve().parent
 CALL = 'K2_LineTraceComponent'
 ARITY = 9
-# Known 8-argument calls with an open issue. Each must still be wrong; remove the entry with its fix.
-KNOWN_BROKEN = {'lua/damnation_water.lua': 710}
+# Known wrong calls with an open issue. Each must still be wrong; remove the entry with its fix.
+# damnation_water.lua (#710) was fixed Dec 21.
+KNOWN_BROKEN = {}
 
 
 def strip_comments(text):
@@ -90,6 +91,9 @@ class TraceComponentArityTest(unittest.TestCase):
 
     def test_the_objective_bars_call_passes_nine(self):
         self.assertEqual(calls()['runtime-fixes/objective_bars.lua'], [ARITY])
+
+    def test_the_water_call_passes_nine(self):
+        self.assertEqual(calls()['lua/damnation_water.lua'], [ARITY])
 
     def test_known_exceptions_are_still_broken(self):
         found = calls()

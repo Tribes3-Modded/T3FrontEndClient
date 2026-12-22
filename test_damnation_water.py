@@ -253,7 +253,10 @@ class DamnationWaterContactTests(unittest.TestCase):
                 return {GetCollisionEnabled=function()return collision end,offset=offset,
                         StaticMesh=sheet and {GetFullName=function()return 'StaticMesh '..sheet end} or nil,
                         GetMaterial=function()return {GetFullName=function()return 'Material '..path end}end,
-                        K2_LineTraceComponent=function(_,p)assert(collision~=0);return p.X>offset end}
+                        K2_LineTraceComponent=function(_,p,...)assert(collision~=0)
+                            -- UE4SS refuses any count but 9 (FIX(trace-component-arity), #710).
+                            if select('#',...)~=8 then error('UFunction expected 9 parameters, received '..(select('#',...)+1)) end
+                            return p.X>offset end}
             end
             local actors={}
             for _,component in ipairs({mesh(water,0,300),mesh(acid,1,600),mesh(water,1,0),

@@ -1040,8 +1040,12 @@ local function factory(env)
                                         exit_audio=exit_audio and direction=='exit'
                                         if x and (visual or exit_audio) then
                                             local z=surface.z
+                                            -- FIX(trace-component-arity) #710: the retail UE5 K2_LineTraceComponent
+                                            -- takes 9 parameters (HitLocation, HitNormal, BoneName, OutHit outs);
+                                            -- UE4SS refuses 8 and the water loop stopped after the first ski crossing.
+                                            -- Depends on: UPrimitiveComponent::K2_LineTraceComponent's UE5 signature.
                                             local hit=not surface.ski or valid(surface.ski) and surface.ski:K2_LineTraceComponent(
-                                                {X=x,Y=y,Z=z+50},{X=x,Y=y,Z=z-50},true,false,false,{},{},{})
+                                                {X=x,Y=y,Z=z+50},{X=x,Y=y,Z=z-50},true,false,false,{},{},{},{})
                                             -- Retain the first visual crossing if waters overlap.
                                             if hit and (visual or not event) then
                                                 event={surface=surface,x=x,y=y,speed=speed,direction=direction,
