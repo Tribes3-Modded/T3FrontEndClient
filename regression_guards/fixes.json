@@ -2134,10 +2134,11 @@
     {
       "id": "vehicle-fire-feedback",
       "issues": [926],
-      "summary": "Show missing mount data or a host refusal only for the current occupied vehicle (T3BackEndServer#926).",
+      "summary": "Show missing mount data, host refusals and local trigger waits to the seated crew (T3BackEndServer#926).",
       "code": ["runtime-fixes/vehicle_client.lua"],
-      "depends_on": ["Host T3VehicleStationV1 fire receipts for this ride and a verified local crew attachment."],
+      "depends_on": ["Host T3VehicleStationV1 fire receipts for this ride and a verified local crew attachment.", "Local nextFire deadline without queued trigger replay."],
       "guards": [
+        "test_vehicle_client.VehicleClientTests.test_fire_interval_is_visible_without_queuing_a_second_click",
         "test_vehicle_client.VehicleClientTests.test_fire_refusal_is_private_temporary_and_for_the_current_ride",
         "test_vehicle_client.VehicleClientTests.test_fire_requires_full_pack_digest_and_unique_vehicle_pack"
       ],

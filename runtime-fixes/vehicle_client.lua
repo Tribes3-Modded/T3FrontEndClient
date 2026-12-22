@@ -477,6 +477,7 @@ return function(env)
    else
     if now>=nextFire then
      nextFire=now+1.4
+     due=0
      env.report('VEHICLE_ACTION|fire|'..row.id)
      fireState('sent')
     end
@@ -635,6 +636,12 @@ return function(env)
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
     local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
+    -- FIX(vehicle-fire-feedback) backend #926
+    -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.
+    if showFire and not warning and now<nextFire and now>=due then
+     local tenths=math.min(14,math.ceil((nextFire-now)*10))
+     warning=('Next trigger in %.1f s'):format(tenths/10)
+    end
     text=warning and (status..'\n'..warning) or status
    end
   end
