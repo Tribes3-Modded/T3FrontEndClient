@@ -11,8 +11,10 @@ return function(env)
       and sys:IsStandalone(w)==false and sys:IsServer(w)==env.host
   end
   assert(paired(world),'station world required')
+  -- FIX(vehicle-force-field-pass) backend #995: fieldIgnores reaches the sweep (force fields the vehicle may pass).
+  -- Depends on: the vehicle runtime's env.fieldIgnores (host network.lua, client client.lua).
   local ctx={world=world,sys=scope(),scope=scope,valid=valid,paired=paired,replica=not env.host,
-    shapes=env.shapes,rows=env.rows,signature=env.signature,report=env.report,
+    shapes=env.shapes,rows=env.rows,signature=env.signature,report=env.report,fieldIgnores=env.fieldIgnores,
     load_class=function(name)return StaticFindObject('/Script/Engine.'..name)end}
   if env.host then
    -- No fallback to a simulated clear pad. The caller must verify occupancy

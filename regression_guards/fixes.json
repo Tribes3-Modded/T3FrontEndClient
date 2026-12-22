@@ -2624,6 +2624,57 @@
         "test_force_field_access.ForceFieldAccessTest.test_both_copies_of_the_notice_hook_hand_the_rules_notice_on"
       ],
       "in_game": "pending: an owner crossing a TA field, and a lobby override, on GameServer01"
+    },
+    {
+      "id": "vehicle-force-field-pass",
+      "issues": [
+        753
+      ],
+      "exploit": true,
+      "summary": "Owning team's vehicles pass a TA force field (TA IgnoreBlockingBy 0xd984e0 takes GetAPawn's team; in T3 that is the vehicle's own fleet team, since seats are same-team only, a flag carrier can't board and a vacated hull stops). The vehicle hull sweep leaves out every field whose row says vehicles='players' (or the lobby chose who passes) and that the vehicle's team may pass, read live on every sweep. A field the hull is inside is left out only for moves that never head toward its centre, so a vehicle can leave through the nearer side but never drive through. Every other field (T2's rows) still stops vehicles of both teams, as before. A failure leaves out nothing and is reported once. The client's prediction sweep uses the same list from its field mirror, with the same fleet team.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "depends_on": [
+        "the shared vehicle_ground.lua appending env.fieldIgnores to ActorsToIgnore",
+        "force_field_access's effective rows (rules, vehicles)",
+        "Host vehicle_host.lua's seat rules keeping anyone of another team off a vehicle (guarded on the backend): the fleet team is every occupant's."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_vehicles_pass_only_where_the_row_or_lobby_says_so",
+        "test_force_field_access.ForceFieldAccessTest.test_the_vehicle_runtime_gets_the_mirror_with_the_vehicles_fleet_team"
+      ],
+      "in_game": "pending: no rubber-banding for an owner driving through a TA field"
+    },
+    {
+      "id": "force-field-flag-block",
+      "issues": [
+        754
+      ],
+      "exploit": true,
+      "summary": "EXPLOIT FIX, must always stay active: a thrown or dropped flag no longer passes a powered force field. The field's box blocks the flag sphere's own object type (read from the flags at runtime, never a guessed channel) and takes part in physics, so a simulated flag is stopped as well as one its movement component sweeps. Every game's value is 'blocked' (TA: IgnoreBlockingBy 0xd984e0 lets only its team's pawns through; T2: Item collision masks 0x101610c/0x101612c include ForceFieldObjectType 0x100). Every row stops flags, a field everyone may pass (T2's All Slow) included; such a field still lets every player and shot through. A row ('flags') or the lobby (force_field_flags) can choose 'pass'. A loose flag inside a field that blocks flags is put just outside its nearer free face. A carried flag moves with its carrier. The client's field mirror sets the same box responses from its own flags.",
+      "code": [
+        "lua/client.lua",
+        "boundary_controls.py",
+        "community_maps.py"
+      ],
+      "depends_on": [
+        "Host powered_shields.lua block_flags: the same rule and the same refusals (Pawn on a field everyone passes, the explosion channel 15, the disc 1 or mortar 23 on a field that passes shots), read every tick with no failure cached.",
+        "TopPickup_Flag's CollisionComp being its root on the client too.",
+        "The host's T3ForceFieldRulesV1 notice carrying |flags= only when the lobby chose it."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_a_field_blocks_this_clients_flag_object_type",
+        "test_force_field_access.ForceFieldAccessTest.test_a_flag_that_arrives_after_the_field_is_blocked_on_the_next_tick",
+        "test_force_field_access.ForceFieldAccessTest.test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone",
+        "test_force_field_access.ForceFieldAccessTest.test_the_rules_notice_is_read_strictly",
+        "test_force_field_access.ForceFieldAccessTest.test_a_flag_read_that_fails_never_stops_the_mirror_and_is_tried_again",
+        "test_force_field_access.ForceFieldAccessTest.test_the_box_blocks_each_flag_type_whatever_the_flag_answers",
+        "test_force_field_access.ForceFieldAccessTest.test_a_field_that_passes_shots_still_passes_the_disc_and_mortar"
+      ],
+      "in_game": "pending: throw a flag at a powered field, both teams"
     }
   ]
 }

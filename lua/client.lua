@@ -71,6 +71,8 @@ local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,r
 -- retail look. REQUIRED FOLLOW-UP for #614 (DMW, Dec 19): step 1 is not done until the skeletal TA generator
 -- model, with its damage morphs, is installed and drawn. Only a static mesh is drawn here and nothing installs
 -- a model yet.
+-- The client's force field mirror (set below with force_field_access) and its vehicle sweep failure flag.
+local mirrorFieldEnv,vehicleFieldFailed=nil,false
 local asset_pack_runtime=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -545,7 +547,25 @@ local asset_pack_runtime=function(env)
     if not vehicles and valid(pc.PlayerState) then
      owner,vehicleState=pc,gs
      local start=assert(loadfile(directory()..'vehicle_runtime.lua'))()
-     vehicles=start({world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+     local vehicleEnv
+     vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+      -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for
+      -- the vehicle's own team as its fleet record holds it (as the host). No record, or a failure, leaves out none;
+      -- a failure is reported once.
+      -- Depends on: force_field_access's env.vehicle_ignores and the runtime's env.fleet.lookup.
+      fieldIgnores=function(pawn,_,boxes,delta)
+       local ok,result=pcall(function()
+        local row=mirrorFieldEnv and mirrorFieldEnv.vehicle_ignores and vehicleEnv.fleet and vehicleEnv.fleet.lookup(pawn)
+        if not row then return {} end
+        return mirrorFieldEnv.vehicle_ignores(row.team,boxes,delta)
+       end)
+       if ok then return result end
+       if not vehicleFieldFailed then
+        vehicleFieldFailed=true
+        report('VEHICLE_FORCE_FIELD_UNAVAILABLE|'..tostring(result):sub(1,200))
+       end
+       return {}
+      end,
       report=report,directory=directory(),shapes=module(),rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
       load=env.load_asset,resolveSound=row.resolve_vehicle_sound or row.resolve_sound,
       pads=vehiclePads,padMeshes=padMeshes,sceneryMeshes=sceneryMeshes,player=SPECTATOR_ROLE=='player',
@@ -554,7 +574,8 @@ local asset_pack_runtime=function(env)
        return valid(cls) and p:IsA(cls)
       end,
       live=function()return not stopped and valid(pc) and valid(pc:GetWorld())
-                       and pc:GetWorld():GetAddress()==current:GetAddress() end})
+                       and pc:GetWorld():GetAddress()==current:GetAddress() end}
+     vehicles=start(vehicleEnv)
     end
    end
    local live=gs.r_Generators
@@ -3996,6 +4017,8 @@ local force_field_access=function(env)
   for key,value in pairs(gate) do row[key]=value end
   row.passable=rules.players or gate.passable or 'team'
   row.shots=rules.shots or gate.shots or 'all'
+  row.flags=rules.flags or gate.flags or 'blocked'
+  row.vehicles=(rules.players~=nil or gate.vehicles=='players') and 'players' or nil
   return row
  end
  local MATCH_CM=150
@@ -4098,6 +4121,52 @@ local force_field_access=function(env)
   env.schedule(SLOW_MS,step)
  end
  -- The host's blocker (powered_shields.lua create): blocks pawns only, queries only, off for 'all'.
+ -- FIX(force-field-flag-block) T3BackEndServer#1001 [EXPLOIT: must always stay active]: as the host, a field
+ -- blocks each flag sphere's own object type (read from this client's flags every tick, never guessed or cached as a
+ -- failure) unless its row or the lobby lets flags pass, and takes part in physics so a simulated flag is stopped too.
+ -- The box's side is harmless on its own, so a type is blocked as soon as it is seen, whatever the flag answers
+ -- (at home, carried or loose); the host reports a loose flag that ignores the box. The client predicts what the host
+ -- enforces.
+ -- Depends on: host powered_shields.lua block_flags (the same refusals: Pawn on a field everyone passes, the
+ -- explosion channel 15, and the disc 1 or mortar 23 on a field that passes shots) and TopPickup_Flag's CollisionComp
+ -- root.
+ local SHOT_CHANNELS={[1]='disc',[23]='mortar'}
+ local function flag_once(entry,key,line)
+  entry.flagReported=entry.flagReported or {}
+  if entry.flagReported[key] then return end
+  entry.flagReported[key]=true
+  report(line)
+ end
+ local function block_flags(entry)
+  local gate=entry.gate
+  if gate.flags~='blocked' then return end
+  local ok,flags=pcall(env.find,'TopPickup_Flag')
+  if not ok then
+   flag_once(entry,'read','FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|read_failed|'..tostring(flags):sub(1,200))
+   return
+  end
+  entry.flagChannels=entry.flagChannels or {}
+  for _,flag in ipairs(flags or {}) do
+   -- A flag that can't be read this tick (mid-reset) is read again next tick; it never stops the mirror.
+   local read,channel=pcall(function()
+    local root=valid(flag) and flag.CollisionComp
+    if valid(root) and root:GetAddress()==flag.RootComponent:GetAddress() then return root:GetCollisionObjectType() end
+   end)
+   if not read then
+    flag_once(entry,'read','FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|read_failed|'..tostring(channel):sub(1,200))
+   elseif type(channel)=='number' and channel%1==0 and channel>=0 and channel<32 and entry.flagChannels[channel]==nil then
+    local why=(channel==2 and gate.passable=='all' and 'conflict_pawn') or (channel==15 and 'conflict_explosion')
+     or (gate.shots~='none' and SHOT_CHANNELS[channel] and 'conflict_shots_'..SHOT_CHANNELS[channel]) or nil
+    if why then
+     entry.flagChannels[channel]=false
+     report('FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|channel='..channel..'|'..why)
+    else
+     entry.actor.Box:SetCollisionResponseToChannel(channel,2)
+     entry.flagChannels[channel]=true
+    end
+   end
+  end
+ end
  local function configure(entry)
   local box,gate=entry.actor.Box,entry.gate
   box:SetCollisionObjectType(0)
@@ -4107,10 +4176,64 @@ local force_field_access=function(env)
   else
    box:SetCollisionResponseToAllChannels(0)
   end
-  box:SetCollisionResponseToChannel(2,(gate.passable=='all' and gate.shots=='none') and 0 or 2)
-  box:SetCollisionEnabled((gate.passable=='all' and gate.shots~='none') and 0 or 1)
+  local stops=not (gate.passable=='all' and gate.shots~='none')
+  local stands=stops or gate.flags=='blocked'
+  box:SetCollisionResponseToChannel(2,(gate.passable=='all' and stands) and 0 or 2)
+  box:SetCollisionEnabled(gate.flags=='blocked' and 3 or stops and 1 or 0)
+  entry.flagChannels,entry.flagReported=nil,nil
+  block_flags(entry)
   report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
-         ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or ''))
+         ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or '')
+         ..(gate.flags=='blocked' and '|flags=blocked' or ''))
+ end
+ -- FIX(vehicle-force-field-pass) T3BackEndServer#995 [EXPLOIT: must always stay active]: the fields this client's
+ -- vehicle sweep leaves out, as the
+ -- host's powered_shields vehicle_ignores: every field the vehicle's team may pass, and any the hull is inside while
+ -- the move never heads toward that field's centre on any axis (leave through the nearer side, never drive through).
+ -- Depends on: the shared vehicle_ground.lua appending env.fieldIgnores to its ActorsToIgnore, and client.lua handing
+ -- this to the vehicle runtime with the vehicle's fleet team, which is every occupant's only while the host's seat rules
+ -- keep anyone of another team off a vehicle (vehicle_host.lua riding(), guarded on the backend).
+ local function quaternion(r)
+  local p,y,w=math.rad(r.Pitch)*.5,math.rad(r.Yaw)*.5,math.rad(r.Roll)*.5
+  local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(w),math.cos(w)
+  return {X=cr*sp*sy-sr*cp*cy,Y=-cr*sp*cy-sr*cp*sy,Z=cr*cp*sy-sr*sp*cy,W=cr*cp*cy+sr*sp*sy}
+ end
+ local function unrotate(q,v)
+  local x,y,z,w=-q.X,-q.Y,-q.Z,q.W
+  local tx,ty,tz=2*(y*v[3]-z*v[2]),2*(z*v[1]-x*v[3]),2*(x*v[2]-y*v[1])
+  return {v[1]+w*tx+y*tz-z*ty,v[2]+w*ty+z*tx-x*tz,v[3]+w*tz+x*ty-y*tx}
+ end
+ local function leaving(q,l,delta)
+  if not delta then return false end
+  local d=unrotate(q,{delta.X or 0,delta.Y or 0,delta.Z or 0})
+  for k=1,3 do if d[k]*l[k]<0 then return false end end
+  return true
+ end
+ function env.vehicle_ignores(team,boxes,delta)
+  local out={}
+  if team~=1 and team~=2 then return out end
+  for _,entry in pairs(fields) do
+   if entry and entry.gate.vehicles=='players' and valid(entry.actor) and valid(entry.actor.Box) then
+    if permits(entry.gate,team) then
+     out[#out+1]=entry.actor
+    else
+     local box=entry.actor.Box
+     local c,e,q=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),quaternion(box:K2_GetComponentRotation())
+     local inside
+     for _,hull in ipairs(boxes or {}) do
+      local p,x=hull.component:K2_GetComponentLocation(),hull.extent
+      local reach=math.sqrt(x.X*x.X+x.Y*x.Y+x.Z*x.Z)
+      local l=unrotate(q,{p.X-c.X,p.Y-c.Y,p.Z-c.Z})
+      if math.abs(l[1])<=e.X+reach and math.abs(l[2])<=e.Y+reach and math.abs(l[3])<=e.Z+reach then
+       if not leaving(q,l,delta) then inside=false;break end
+       inside=true
+      end
+     end
+     if inside then out[#out+1]=entry.actor end
+    end
+   end
+  end
+  return out
  end
  local function pass(entry,capsule,team)
   if entry.gate.passable=='all' or not valid(capsule) then return end
@@ -4131,7 +4254,7 @@ local force_field_access=function(env)
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
    local team=valid(pawn) and pawn:GetTeamId() or nil
    local present,nextSlowing={},{}
-   local key=tostring(rules.players)..'|'..tostring(rules.shots)
+   local key=tostring(rules.players)..'|'..tostring(rules.shots)..'|'..tostring(rules.flags)
    if key~=applied then
     applied=key
     for _,entry in pairs(fields) do
@@ -4151,6 +4274,7 @@ local force_field_access=function(env)
       if entry then configure(entry) end
      end
      if entry then
+      block_flags(entry)  -- Every tick: a flag that arrives, or a type not seen before.
       pass(entry,capsule,team)
       local slow=entry.gate.slow
       if type(slow)=='number' and slow>0 and slow<1 and permits(entry.gate,team) then
@@ -4172,20 +4296,28 @@ end
 local forceFieldRules={}
 local FORCE_FIELD_PLAYERS={team=true,enemy=true,none=true,all=true}
 local FORCE_FIELD_SHOTS={all=true,none=true}
+local FORCE_FIELD_FLAGS={blocked=true,pass=true}
 local function receive_force_field_rules(_,text)
- local players,shots=tostring(text):match('^players=(%a*)|shots=(%a*)$')
- if players==nil or (players~='' and not FORCE_FIELD_PLAYERS[players]) or (shots~='' and not FORCE_FIELD_SHOTS[shots]) then
+ text=tostring(text)
+ -- '|flags=' is sent only when the lobby chose it (T3BackEndServer#1001).
+ local players,shots,flags=text:match('^players=(%a*)|shots=(%a*)|flags=(%a+)$')
+ if players==nil then players,shots=text:match('^players=(%a*)|shots=(%a*)$') end
+ if players==nil or (players~='' and not FORCE_FIELD_PLAYERS[players]) or (shots~='' and not FORCE_FIELD_SHOTS[shots])
+    or (flags~=nil and not FORCE_FIELD_FLAGS[flags]) then
   report('FORCE_FIELD_RULES_REJECTED')
   return
  end
  players,shots=players~='' and players or nil,shots~='' and shots or nil
  -- The host repeats the notice for each new pawn: a repeat changes nothing.
- if forceFieldRules.received and forceFieldRules.players==players and forceFieldRules.shots==shots then return end
- forceFieldRules.players,forceFieldRules.shots,forceFieldRules.received=players,shots,true
- report('FORCE_FIELD_RULES_RECEIVED|players='..tostring(players or '')..'|shots='..tostring(shots or ''))
+ if forceFieldRules.received and forceFieldRules.players==players and forceFieldRules.shots==shots
+    and forceFieldRules.flags==flags then return end
+ forceFieldRules.players,forceFieldRules.shots,forceFieldRules.flags,forceFieldRules.received=players,shots,flags,true
+ report('FORCE_FIELD_RULES_RECEIVED|players='..tostring(players or '')..'|shots='..tostring(shots or '')
+        ..(flags and '|flags='..flags or ''))
 end
-local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
- find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
+mirrorFieldEnv={valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
+ find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end}
+local mirror_field_access=force_field_access(mirrorFieldEnv)
 
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
  load=load_community_asset,find=FindAllOf,object=StaticFindObject,now=os.clock,

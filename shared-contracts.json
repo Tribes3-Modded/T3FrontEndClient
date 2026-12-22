@@ -3,7 +3,7 @@
   "paired_repository": "Tribes3-Modded/T3BackEndServer",
   "files": {
     "testdata/team_switch.json": "001ba26046273636410d205d96d0ea9f2ac6336fe88f32076c2b7a7b18ed8e1b",
-    "community_maps.py": "c2d6b89d0cd9c6d885c66603d1998bb35d28bbeab68748f5c31473289479b975",
+    "community_maps.py": "f885d759f57e481928a14bb5bc2b7781fe8165cd8d9b12ed7a2eac711e6a7a5f",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
     "community_transport.py": "b7736d4c325122850a3ba66c7108cfb3464c6058d141218cf8142356674ef284",
     "compare_map_packages.py": "e6c283f8bf9123910afe79e9bf1f2a72097d16daa7367954c88a23c04382da9d",
@@ -31,12 +31,12 @@
     "runtime-fixes/asset_pack_shapes.lua": "97f8606a3093d57dda4cd603efbd1c470bb2ff2123e52862cbfbeada2ecd1af4",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
     "runtime-fixes/vehicle_fleet.lua": "e478d188dadc48a1ca57f7d3427b5688421882357df5a3c5de2eabd71c531f8a",
-    "runtime-fixes/vehicle_ground.lua": "03b15bb56f6356f636d2ef035b02585ccd437d0e0352e757e316e198a1aa3c18",
+    "runtime-fixes/vehicle_ground.lua": "21511cb80e9d798a7187a907d9ff7d25bb3de4bc32111e93cf011703b6dea2b6",
     "runtime-fixes/vehicle_hover.lua": "350cc5189988db7471f6697dbacc96aa63784cf30222f79b910e965d64186989",
     "runtime-fixes/vehicle_model.lua": "2d7ca4c216a7e048ad038b08477928bccc93fd84ac8723bd7311efc5dcb89936",
     "runtime-fixes/vehicle_runtime.lua": "1a310b7c9ba1cbf0d2df62cb861d053bd299071c2eaec2ce6a64d622e0cf752e",
     "runtime-fixes/vehicle_spawn.lua": "fc19b7c8a0adc5c3978571b5543e02b1900e794a9ef44e4edbe7cc5307e0eb57",
-    "runtime-fixes/vehicle_station.lua": "98775d4e160f8bdd1dffcc05cf356257843cf5d0ab012ee5e6198793fff431fb",
+    "runtime-fixes/vehicle_station.lua": "b2ee49a90895ba5b5a158f8f95b64c7e7407acea683092db38271545690d6638",
     "runtime-fixes/vehicle_mounts.lua": "28ab001099ceff3536fb9a961a3c9bbeef594ac5bafe38aca43600cb4db9adc9"
   },
   "map_runtime": {
