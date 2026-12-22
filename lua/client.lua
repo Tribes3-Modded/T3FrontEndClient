@@ -4017,7 +4017,7 @@ local force_field_access=function(env)
   for key,value in pairs(gate) do row[key]=value end
   row.passable=rules.players or gate.passable or 'team'
   row.shots=rules.shots or gate.shots or 'all'
-  row.flags=rules.flags or gate.flags or (row.passable=='all' and 'pass' or 'blocked')
+  row.flags=rules.flags or gate.flags or 'blocked'
   row.vehicles=(rules.players~=nil or gate.vehicles=='players') and 'players' or nil
   return row
  end
@@ -4167,11 +4167,13 @@ local force_field_access=function(env)
          ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or '')
          ..(gate.flags=='blocked' and '|flags=blocked' or ''))
  end
- -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's vehicle sweep leaves out, as the
+ -- FIX(vehicle-force-field-pass) T3BackEndServer#995 [EXPLOIT: must always stay active]: the fields this client's
+ -- vehicle sweep leaves out, as the
  -- host's powered_shields vehicle_ignores: every field the vehicle's team may pass, and any the hull is inside while
  -- the move never heads toward that field's centre on any axis (leave through the nearer side, never drive through).
  -- Depends on: the shared vehicle_ground.lua appending env.fieldIgnores to its ActorsToIgnore, and client.lua handing
- -- this to the vehicle runtime with the vehicle's fleet team.
+ -- this to the vehicle runtime with the vehicle's fleet team, which is every occupant's only while the host's seat rules
+ -- keep anyone of another team off a vehicle (vehicle_host.lua riding(), guarded on the backend).
  local function quaternion(r)
   local p,y,w=math.rad(r.Pitch)*.5,math.rad(r.Yaw)*.5,math.rad(r.Roll)*.5
   local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(w),math.cos(w)

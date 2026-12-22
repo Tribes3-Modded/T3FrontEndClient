@@ -121,12 +121,14 @@ class ForceFieldAccessTest(unittest.TestCase):
         v = self.fakes.movement.Velocity
         return (v.X ** 2 + v.Y ** 2 + v.Z ** 2) ** 0.5
 
-    def test_each_field_blocks_like_the_hosts_and_an_all_field_blocks_nobody(self):
+    def test_each_field_blocks_like_the_hosts_and_an_all_field_blocks_no_player(self):
         step = self.start([gate('T2Object77', 1, 'all', 0), gate('B', 1, 'team', 1000)],
                           [self.field(0, 0, 1, {'name': 'f77'}), self.field(1000, 0, 1, {'name': 'fb'})])
         step()
         step()  # Configured once per field.
-        self.assertEqual(self.lines(), blocker('f77', 0) + ['FORCE_FIELD_ACCESS|gate=T2Object77|passable=all|slow=none']
+        # T3BackEndServer#1001: a field everyone passes still stops flags, so its box stands but ignores pawns.
+        self.assertEqual(self.lines(), ['type f77 0', 'all f77 0', 'channel f77 2 0', 'collision f77 3',
+                                        'FORCE_FIELD_ACCESS|gate=T2Object77|passable=all|slow=none|flags=blocked']
                          + blocker('fb', 3) + ['FORCE_FIELD_ACCESS|gate=B|passable=team|slow=none|flags=blocked',
                                                'ignore c1 fb true'])
 
