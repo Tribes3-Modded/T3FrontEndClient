@@ -1308,7 +1308,7 @@
         258,
         748
       ],
-      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, so a light-armour pawn's disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride.",
+      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, and a disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride.",
       "depends_on": [
         "Host viewer admission and current world, vehicle identity and local camera ownership.",
         "Every first-person weapon visual attaching under ValCharacter.GetGunMesh1P, walked with SceneComponent.GetNumChildrenComponents and GetChildComponent."
