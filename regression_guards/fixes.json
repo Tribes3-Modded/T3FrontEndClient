@@ -2602,6 +2602,28 @@
         "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override"
       ],
       "in_game": "pending: the host's field rules on GameServer01 (T3BackEndServer#995)"
+    },
+    {
+      "id": "force-field-client-rules",
+      "issues": [
+        753
+      ],
+      "summary": "The client predicts what the host enforces at a force field: a row that stops shots gets the host's Box responses (every channel Block, explosion 15 ignored), and the lobby's rules, sent once by the host as T3ForceFieldRulesV1, override every row, so an owner doesn't rubber-band at a field the lobby opened or shut (T3BackEndServer#995).",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/mission_boundary_warning.lua"
+      ],
+      "depends_on": [
+        "host powered_shields.lua effective() and create() (passable, shots; ECC_Pawn 2, explosion 15)",
+        "host powered_shields.lua notify() sending 'players=..|shots=..' as T3ForceFieldRulesV1 through PlayerController:ClientMessage"
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_a_field_that_stops_shots_gets_the_hosts_box_calls",
+        "test_force_field_access.ForceFieldAccessTest.test_the_lobby_rules_override_the_row_when_they_arrive",
+        "test_force_field_access.ForceFieldAccessTest.test_the_rules_notice_is_read_strictly",
+        "test_force_field_access.ForceFieldAccessTest.test_both_copies_of_the_notice_hook_hand_the_rules_notice_on"
+      ],
+      "in_game": "pending: an owner crossing a TA field, and a lobby override, on GameServer01"
     }
   ]
 }

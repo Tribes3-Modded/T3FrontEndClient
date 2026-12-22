@@ -110,3 +110,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-22: #640 (dev/t24085) updates active pack turret aim and recoil every 25 ms between match ticks. Offline pose and timer tests cover firing, travel and callback recovery. Native frame cost and state poses remain open.
 - 2026-12-22: #640 (dev/t24085) restores independent recoil bones when a kick expires between frames. Added 32 ms and aim-only replays. Live visuals pending.
 - 2026-12-22: #753 on dev/aoakeley: lobby Advanced Rules offer who passes force fields and whether shots pass (T3BackEndServer#995), shared community_maps.py re-pinned. The TA field look itself is still open. Unit tests pass; not verified in game.
+- 2026-12-22: #753 on dev/aoakeley: the client mirrors the host's force field rules (shots 'none' Box responses, lobby rules from T3ForceFieldRulesV1), so owners don't rubber-band. Unit tests and revert proofs pass; not verified in game.
