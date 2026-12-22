@@ -33,11 +33,11 @@
     "runtime-fixes/vehicle_fleet.lua": "e478d188dadc48a1ca57f7d3427b5688421882357df5a3c5de2eabd71c531f8a",
     "runtime-fixes/vehicle_ground.lua": "03b15bb56f6356f636d2ef035b02585ccd437d0e0352e757e316e198a1aa3c18",
     "runtime-fixes/vehicle_hover.lua": "350cc5189988db7471f6697dbacc96aa63784cf30222f79b910e965d64186989",
-    "runtime-fixes/vehicle_model.lua": "825eeb38f1c4b5cbbe947362871015e8ba0e5df945fd674cd956c6aa624eed5b",
+    "runtime-fixes/vehicle_model.lua": "2d7ca4c216a7e048ad038b08477928bccc93fd84ac8723bd7311efc5dcb89936",
     "runtime-fixes/vehicle_runtime.lua": "1a310b7c9ba1cbf0d2df62cb861d053bd299071c2eaec2ce6a64d622e0cf752e",
     "runtime-fixes/vehicle_spawn.lua": "fc19b7c8a0adc5c3978571b5543e02b1900e794a9ef44e4edbe7cc5307e0eb57",
     "runtime-fixes/vehicle_station.lua": "98775d4e160f8bdd1dffcc05cf356257843cf5d0ab012ee5e6198793fff431fb",
-    "runtime-fixes/vehicle_mounts.lua": "017032d3de9324874e01d02631e336a1db0ffc7fa7d3776e26029da91a5b2f1a"
+    "runtime-fixes/vehicle_mounts.lua": "28ab001099ceff3536fb9a961a3c9bbeef594ac5bafe38aca43600cb4db9adc9"
   },
   "map_runtime": {
     "lua/community_maps.lua": "55d953edf12b169aa54350dd88bc383abd73339b7803390e0ae863a40837825b",

@@ -26,6 +26,8 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 
 ## Progress log
 
+- 2026-12-21: Backend #944 and Starter #258 on dev/t24085. Match Beowulf seat aim across shots, HUD and visible turret joints. 198 Starter vehicle tests passed locally. Native testing pending.
+
 - 2026-12-20: Local #258 and T3BackEndServer#879 candidate. Verified 124 files from the two published packs and exercised both teams and all three vehicles with simulated native objects. Native visuals and handling, the Beowulf asset correction, full combat feedback, effects and audio remain open.
 - 2026-12-20: Integrated #631 cache and staging. Checked a fresh 124-file mount and reuse of a 185-file prepared stage. Tested driver binding loss and a separate observer with simulated actors.
 - 2026-12-20: Verified F8 passenger boarding, separate chase cameras, speed readout and crew exits in offline paired simulations on both teams. Native seat positions and camera require a playtest.

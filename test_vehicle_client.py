@@ -202,7 +202,7 @@ env={infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)==
 NOZZLE_FIXTURE = r"""
 -- Roll 180 on the mirrored side. A world rotation on the wrong axis or
 -- reusing the previously animated transforms would break the readback.
-srv=vehicle(4,'scout_flier')
+srv=vehicle(4,tank and 'assault_tank' or 'scout_flier')
 vehicle(5,'assault_tank');vehicle(6,'grav_cycle')
 local a=visible[4].actor
 source=a.RootComponent
@@ -210,6 +210,7 @@ source.visible=true
 local cls,mesh,mat=object(),object(),object()
 cls.name='Class /Script/Engine.PoseableMeshComponent'
 mesh.name='SkeletalMesh /Game/Community/AssetPacks/TA/VEH/Shrike/SK_VEH_Shrike.SK_VEH_Shrike'
+if tank then mesh.name='SkeletalMesh /Game/Community/AssetPacks/TA/VEH/Beowulf/SK_VEH_Beowulf.SK_VEH_Beowulf' end
 local find=StaticFindObject
 function StaticFindObject(path)
  if path=='/Script/Engine.PoseableMeshComponent' then if not noClass then return cls end;return end
@@ -219,13 +220,17 @@ changes,created,vertical=0,0,0
 function srv:GetVelocity()return {X=0,Y=0,Z=vertical} end
 function source:IsVisible() return self.visible end
 function source:SetVisibility(v,kids) assert(not kids);self.visible=v end
-function source:GetMaterial(i) assert(i==0);return mat end
+function source:GetMaterial(i) assert(i==0 or tank and i==1);return mat end
 function source:GetSkeletalMeshAsset() if wrongMesh then return object() end;return mesh end
-function source:GetNumBones() return 24 end
-function source:GetBoneName(i) return i==7 and 'L_rearEngine' or i==9 and 'R_rearEngine' or 'part'..i end
+function source:GetNumBones() return tank and 104 or 24 end
+function source:GetBoneName(i)
+ if tank then return ({'turretRotate','turretAim','turretTopPivot','turretTopRotate'})[i+1] or 'part'..i end
+ return i==7 and 'L_rearEngine' or i==9 and 'R_rearEngine' or 'part'..i
+end
 local function rest(name)
  local mirror=name=='R_rearEngine'
- return {Translation={X=mirror and -30 or 30,Y=-123,Z=70},
+ local upper=name=='turretTopPivot' or name=='turretTopRotate'
+ return {Translation={X=upper and 40 or mirror and -30 or 30,Y=-123,Z=70},
          Rotation={X=mirror and 1 or 0,Y=0,Z=0,W=mirror and 0 or 1},Scale3D={X=1,Y=1,Z=1}}
 end
 function source:GetRefPoseTransform(i) return rest(self:GetBoneName(i)) end
@@ -261,12 +266,12 @@ function a:AddComponentByClass(klass,manual,transform,defer)
   self.mesh=o
  end
  function pose:GetSkinnedAsset() return self.mesh end
- function pose:GetNumBones() return 24 end
- function pose:SetMaterial(i,m) assert(i==0 and m==mat);self.paint=m end
- function pose:GetMaterial(i) assert(i==0);return self.paint end
+ function pose:GetNumBones() return source:GetNumBones() end
+ function pose:SetMaterial(i,m) assert(source:GetMaterial(i)==m);self.paint=m end
+ function pose:GetMaterial(i) assert(source:GetMaterial(i));return self.paint end
  function pose:GetBoneIndex(name)
   if missingBone and name=='L_rearEngine' then return -1 end
-  for i=0,23 do if source:GetBoneName(i)==name then return i end end
+  for i=0,source:GetNumBones()-1 do if source:GetBoneName(i)==name then return i end end
   return -1
  end
  function pose:GetSocketTransform(name,space)
@@ -285,6 +290,11 @@ function a:AddComponentByClass(klass,manual,transform,defer)
  end
  if not noSetter then
   function pose:SetBoneTransformByName(name,t,space)
+   if tank then
+    assert(not self.dead and space==1 and self:GetBoneIndex(name)>=0)
+    self.values[name]=t
+    return
+   end
    assert(not self.dead and space==1 and (name=='L_rearEngine' or name=='R_rearEngine'))
    near(t.Translation.X,rest(name).Translation.X);near(t.Translation.Y,-123);near(t.Translation.Z,70)
    changes=changes+1
@@ -657,6 +667,30 @@ class VehicleClientTests(unittest.TestCase):
                     assert(camera==first and pc.target==pc.Pawn and #actions==0)
                 """)
 
+    def test_beowulf_guide_accepts_only_current_host_seat_pose(self):
+        run = self.start(WEAPON_FIXTURE + """
+            local factory=modules.hud
+            modules.hud=function(e)
+             local hud,remove,guide=factory(e)
+             return hud,remove,function(row,passenger,ray,seq,now,aim)
+              received=aim
+              return guide(row,passenger,ray,seq,now,aim)
+             end
+            end
+        """)
+        run("""
+            mount(13,'assault_tank',true);tick()
+            local function send(actor,text)
+             service.spawned(actor,text,'t3vehicleposev1');tick()
+            end
+            send(pc,'aim|14|4500|2747|-9000|-4120');assert(not received)
+            send(object(),'aim|13|4500|2747|-9000|-4120');assert(not received)
+            send(pc,'aim|13|4500|2748|-9000|-4120');assert(not received)
+            send(pc,'aim|13|4500|2747|-9000|-4120')
+            assert(received and received.driver.yaw==45 and received.gunner.yaw==-90)
+            tick(nil,1.1);assert(not received)
+        """)
+
     def test_another_camera_on_the_same_hull_cannot_arm_the_gun(self):
         for passenger in (True, False):
             with self.subTest(passenger=passenger):
@@ -834,6 +868,29 @@ class VehicleClientTests(unittest.TestCase):
                     end
                     assert(failures==1)
                 """)
+
+    def test_beowulf_upper_pivot_orbits_while_gunner_holds_heading(self):
+        geometry = (RUNTIME / 'asset_pack_shapes.lua').read_text(encoding='utf8')
+        run = self.start("tank=true\n" + NOZZLE_FIXTURE + """
+            local shape=(function()
+        """ + geometry + """
+            end)()
+            env.shapes.rotate,env.shapes.rotator_quat,env.shapes.quat_mul=shape.rotate,shape.rotator_quat,shape.quat_mul
+            possess(srv)
+        """)
+        run("""
+            service.spawned(pc,'aim|4|9000|1500|0|0','t3vehicleposev1')
+            for i=1,6 do tick({},.05) end
+            assert(pose and pose.visible and not source.visible and pose.collision==0)
+            local bones=pose.values
+            near(bones.turretTopPivot.Translation.X,30)
+            near(bones.turretTopPivot.Translation.Y,-113)
+            near(bones.turretTopRotate.Rotation.W,1)
+            near(bones.turretRotate.Rotation.Z,math.sin(math.rad(45)))
+            near(bones.turretAim.Rotation.X,math.sin(math.rad(7.5))*math.cos(math.rad(45)))
+            tick({},1.1)
+            assert(source.visible and pose.dead and pc.Pawn==srv)
+        """)
 
     def test_shrike_delayed_motion_recovers_and_persistent_failure_restores_original(self):
         run = self.start(NOZZLE_FIXTURE + 'possess(srv)')

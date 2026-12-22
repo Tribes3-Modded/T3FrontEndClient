@@ -264,6 +264,9 @@ return function(env)
    actor:K2_SetActorLocation(pos,false,{},true)
    actor:K2_SetActorRotation(rot,true)
   end
+ -- FIX(beowulf-seat-aim) #258 (backend #944)
+ -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
+  return actor
  end
  local function localPilot(pawn,t)
   if env.host or actor then return end
