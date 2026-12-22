@@ -4491,6 +4491,15 @@ class Desktop:
                 if panel is not None and panel.winfo_exists():
                     panel._phoenix_panel.pack_forget()
 
+    # FIX(settings-panel-wheel) #550
+    # Depends on: widget bindings running before TCombobox's selection binding.
+    @staticmethod
+    def scroll_info(canvas, event):
+        delta = {4: 1, 5: -1}.get(event.num, event.delta)
+        if delta:
+            canvas.yview_scroll(-1 if delta > 0 else 1, 'units')
+            return 'break'
+
     def build_inline_info_panel(self):
         shell = tk.Frame(self.root, bg=BG)
         scroll = ttk.Scrollbar(shell, orient='vertical')
@@ -4511,12 +4520,27 @@ class Desktop:
                 scroll.pack(side='right', fill='y', before=canvas)
 
         def wheel(event):
-            if (shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.') and event.delta
-                    and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox))):
-                canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+            if (shell.winfo_ismapped() and str(event.widget).startswith(str(shell) + '.')
+                    and not isinstance(event.widget, (ttk.Treeview, ttk.Combobox, ttk.Scrollbar))):
+                return self.scroll_info(canvas, event)
 
         canvas.configure(yscrollcommand=yview)
-        self.root.bind('<MouseWheel>', wheel, add='+')
+        sequences = ['<MouseWheel>']
+        if shell.tk.call('tk', 'windowingsystem') == 'x11':
+            sequences.extend(('<Button-4>', '<Button-5>'))
+        for sequence in sequences:
+            self.root.bind(sequence, wheel, add='+')
+
+        def bind_pickers(parent):
+            for child in parent.winfo_children():
+                if isinstance(child, ttk.Combobox):
+                    # The open popdown is a separate listbox and keeps its own scrolling.
+                    for sequence in sequences:
+                        child.bind(sequence, lambda event: self.scroll_info(canvas, event), add='+')
+                else:
+                    bind_pickers(child)
+
+        content.bind_pickers = bind_pickers
         return content
 
     def arrange_info_columns(self, parent, cards):
@@ -4719,7 +4743,9 @@ class Desktop:
         self.add_flag_marker_percent_setting(game)
         self.button(game, 'About this launcher', self.show_connection_info, False).pack(
             anchor='w', pady=(12, 0))
-        if not self.embedded:
+        if self.embedded:
+            window.bind_pickers(window)
+        else:
             window.bind('<Escape>', lambda _event: window.destroy())
 
     def add_map_archive_setting(self, panel, status):
