@@ -39,6 +39,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #648 Draw TA's base turret on retail turrets: model, live aim, fire and impact effects
 - [ ] #660 Client release lacks turret_anim.lua; players dropped from TA-BASE maps
 - [ ] #692 TA-BASE maps: no health bar on base objectives (TA draws one per objective)
+- [ ] #713 Objective health bars cover the target; move them above its on-screen top
 
 ## Progress log
 
@@ -99,3 +100,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-21: #692: TA's objective overlay on TA-BASE pack maps (runtime-fixes/objective_bars.lua): name, shield bar on top (turret, radar) and health bar under it, at TA's sizes and TrHUD colours from TribesGame.u, only while aiming at a pack generator, turret or radar; registry objective-health-bars with 14 guards. Branch dev/aoakeley. Verified: unit tests and registry check; not verified in game (shield readability on retail turret and radar unknown). Vehicle station not covered: ours has no health yet.
 - 2026-12-21: Refs T3BackEndServer#945, #951. Verified in game on test .007: TA-BASE sensors take splash and mortar shells explode on pack turrets; registry statuses updated.
 - 2026-12-21: Dec 21: #692 bars never showed on test .008 (Blueshift): objective_bars.lua called K2_LineTraceComponent with 8 of its 9 parameters; fixed with a repo-wide arity guard (trace-component-arity) on dev/aoakeley. #710 opened for the same call in damnation_water.lua. Unit tests only; not yet seen in game.
+- 2026-12-21: Dec 21: #692 bars passed in game on test .009 Blueshift (DeadManWalking: health bars and all assets work; generator, radar, turret seen). He asked to move them up: opened #713; the name and bars now sit 6 UI units above the projected top of the target's collision box at any distance and FOV (dev/aoakeley). Unit tests only; new placement not yet seen in game.

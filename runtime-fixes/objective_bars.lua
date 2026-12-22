@@ -33,6 +33,15 @@ return function(env)
  M.SHIELD_HEIGHT=36-30
  M.NAME_Y=-40
  M.REACH_UNITS=20000  -- TrHUD.ObjectiveInfoMaxDist, TA units
+ -- FIX(objective-bar-placement) #713: TA draws the bars below a marker raised by MarkerOffset, which put them across
+ -- the target in UE5 (DeadManWalking, Dec 21, test .009: "needs to be moved up so it doesn't block the view of the
+ -- target"; worst when zoomed, as a fixed world offset doesn't grow with the target on screen). The block now sits
+ -- GAP UI units above the projected top of the target's collision box, at any distance and field of view, and
+ -- never leaves the top of the screen (TOP_MARGIN keeps the name readable).
+ -- Depends on: KismetSystemLibrary.GetComponentBounds answering each bound pack collision component, and
+ -- PlayerController.ProjectWorldLocationToScreen; with no bounds the TA marker point is the top.
+ M.GAP=6
+ M.TOP_MARGIN=12-(-40)
  M.FRIEND={R=119/255,G=186/255,B=1,A=1}
  M.ENEMY={R=248/255,G=83/255,B=83/255,A=1}
  M.SHIELD={R=83/255,G=83/255,B=1,A=1}
@@ -64,6 +73,29 @@ return function(env)
   if not ta or type(frame)~='table' or type(frame.position)~='table' or not finite(cm_per_unit) then return nil end
   local p=frame.position
   return {X=p[1],Y=p[2],Z=p[3]+ta.marker*cm_per_unit}
+ end
+ -- Where the overlay's origin goes (UI units), so the block's bottom (the health bar) sits GAP above the target's
+ -- on-screen top. box={min=,max=} is the target's world box; its top is the highest projected top-face corner, as
+ -- raising a point in front of the camera always moves it up the screen. project(point) answers {X,Y} or nil
+ -- (behind the camera). Without a box (or no corner in front) the marker point stands in for the top.
+ function M.anchor(box,marker,project)
+  local top,left,right
+  if type(box)=='table' and box.min and box.max then
+   for _,x in ipairs({box.min.X,box.max.X}) do
+    for _,y in ipairs({box.min.Y,box.max.Y}) do
+     local s=project({X=x,Y=y,Z=box.max.Z})
+     if s and finite(s.X) and finite(s.Y) then
+      top=math.min(top or s.Y,s.Y);left=math.min(left or s.X,s.X);right=math.max(right or s.X,s.X)
+     end
+    end
+   end
+  end
+  if not top and marker then
+   local s=project(marker)
+   if s and finite(s.X) and finite(s.Y) then top,left,right=s.Y,s.X,s.X end
+  end
+  if not top then return nil end
+  return {X=(left+right)/2,Y=math.max(M.TOP_MARGIN,top-M.GAP-(M.BAR_Y+M.BAR_HEIGHT))}
  end
  -- The camera's forward vector from a rotator in degrees.
  function M.forward(rotation)
@@ -221,10 +253,28 @@ return function(env)
    end
   end
  end
+ -- The world box of the target's pack collision (FIX(objective-bar-placement)); nil when no component answers.
+ local function native_box(entry,sys)
+  local lo,hi
+  for _,component in ipairs(entry.components) do
+   if valid(component) then
+    local origin,extent={},{}
+    if pcall(function() sys:GetComponentBounds(component,origin,extent,{}) end) then
+     local o,e=origin.Origin or origin,extent.BoxExtent or extent
+     if finite(o.X) and finite(o.Y) and finite(o.Z) and finite(e.X) and finite(e.Y) and finite(e.Z) then
+      lo=lo or {X=math.huge,Y=math.huge,Z=math.huge}
+      hi=hi or {X=-math.huge,Y=-math.huge,Z=-math.huge}
+      for _,k in ipairs({'X','Y','Z'}) do
+       lo[k]=math.min(lo[k],o[k]-math.abs(e[k]));hi[k]=math.max(hi[k],o[k]+math.abs(e[k]))
+      end
+     end
+    end
+   end
+  end
+  return lo and {min=lo,max=hi}
+ end
  local NO_COLOUR={R=0,G=0,B=0,A=0}
- local function native_clear(pc,pawn)
-  local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
-  assert(valid(sys),'kismet_system')
+ local function native_clear(pc,pawn,sys)
   return function(entry,from,point)
    -- Stop just short of the hit so the objective's own surface never counts as the block.
    local dx,dy,dz=point.X-from.X,point.Y-from.Y,point.Z-from.Z
@@ -258,8 +308,10 @@ return function(env)
   if not (valid(pawn) and valid(ps) and valid(camera)) then return end
   local viewer=ps.r_TeamId
   if viewer~=1 and viewer~=2 then return end
+  local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+  assert(valid(sys),'kismet_system')
   local from,rotation=camera:GetCameraLocation(),camera:GetCameraRotation()
-  local entry=M.aimed(entries,from,M.forward(rotation),M.REACH_UNITS*cm_per_unit,native_hit,native_clear(pc,pawn))
+  local entry=M.aimed(entries,from,M.forward(rotation),M.REACH_UNITS*cm_per_unit,native_hit,native_clear(pc,pawn,sys))
   if not entry then return end
   local health,max,shield,shieldMax=read_health(entry)
   if not health then return end
@@ -269,11 +321,16 @@ return function(env)
   local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
   assert(valid(layout),'widget_layout')
   local dpi=layout:GetViewportScale(pc)
-  local out={}
-  if not (finite(dpi) and dpi>0 and pc:ProjectWorldLocationToScreen(entry.marker,out,true)) then return end
-  local screen=out.ScreenLocation or out
-  if not (finite(screen.X) and finite(screen.Y)) then return end
-  draw(pc,{X=screen.X/dpi,Y=screen.Y/dpi},parts)
+  if not (finite(dpi) and dpi>0) then return end
+  local function project(point)
+   local out={}
+   if not pc:ProjectWorldLocationToScreen(point,out,true) then return end
+   local screen=out.ScreenLocation or out
+   if finite(screen.X) and finite(screen.Y) then return {X=screen.X/dpi,Y=screen.Y/dpi} end
+  end
+  local at=M.anchor(native_box(entry,sys),entry.marker,project)
+  if not at then return end
+  draw(pc,at,parts)
   if shownRole~=entry.role then
    shownRole=entry.role
    note('shown_'..entry.role,'OBJECTIVE_BAR_SHOWN|role='..entry.role..'|shield='..(parts.shield and 1 or 0))

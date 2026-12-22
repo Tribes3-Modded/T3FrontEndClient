@@ -2176,6 +2176,28 @@
       "in_game": "pending: on Blueshift with the next test release, aiming at a generator, turret and radar shows the bars and the event log has no OBJECTIVE_BAR_UNAVAILABLE line. On Damnation, ski across a lake twice and dive: splashes and water audio keep playing and no WATER_SPLASH_ERROR or LIQUID_ERROR line appears."
     },
     {
+      "id": "objective-bar-placement",
+      "issues": [
+        713,
+        692
+      ],
+      "summary": "TA's placement (bars 30 to 40 UI units below a marker raised by the world MarkerOffset) put the bars across the target in UE5, worst when scoped, as a fixed world offset doesn't grow with the target on screen (DeadManWalking, test .009). The name and bars now sit 6 UI units above the projected top of the target's pack collision box at any distance and field of view, with TA's sizes; a target filling the screen keeps them on screen.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "KismetSystemLibrary.GetComponentBounds answering each bound pack collision component (the marker point stands in without bounds) and PlayerController.ProjectWorldLocationToScreen."
+      ],
+      "guards": [
+        "test_objective_bars.PlacementTest.test_the_block_stays_above_the_projected_top_at_any_distance_and_fov",
+        "test_objective_bars.PlacementTest.test_zooming_in_never_brings_the_block_onto_the_target",
+        "test_objective_bars.PlacementTest.test_a_target_filling_the_screen_keeps_the_block_on_screen",
+        "test_objective_bars.PlacementTest.test_without_bounds_the_marker_is_the_top_and_behind_draws_nothing",
+        "test_objective_bars.PlacementTest.test_the_client_reads_the_bound_components_box"
+      ],
+      "in_game": "pending: on Blueshift, aim at a generator, radar and turret unzoomed and scoped: the name and bars sit just above each target and never cover it."
+    },
+    {
       "id": "objective-health-bars",
       "issues": [692],
       "summary": "T3BackEndServer#945: TA's objective overlay on TA-BASE pack maps: while the player aims at a pack generator, base turret or radar sensor (nearest hit on its pack collision, within TrHUD.ObjectiveInfoMaxDist, nothing blocking the view) the client draws TrGameObjective.PostRenderFor's name (Y -40), shield bar (turret and radar, on top) and health bar (Y 30, 75x10; generator 150) at the TA marker point, in TrHUD's friend or enemy colour. Values from Parting Gifts TribesGame.u. A missing or failing objective_bars.lua, or an unreadable value, draws nothing and logs once; it never ends the match.",
@@ -2206,7 +2228,7 @@
         "test_objective_bars.WiringTest.test_the_release_carries_it_without_the_update_index",
         "test_objective_bars.WiringTest.test_a_missing_file_draws_no_bars_and_logs_once"
       ],
-      "in_game": "pending: on a TA-BASE map (Blueshift), aim at an enemy and a friendly generator, turret and radar: name, shield bar on top (turret, radar) and health bar under it appear only while aiming and follow damage; nothing shows through walls. Shield readability (GetShields on the retail turret and radar) is unverified until then."
+      "in_game": "passed Dec 21 on test .009, Blueshift (DeadManWalking): \"yes, health bars and all assets work\"; screenshots show the name and bars on aim at a generator, a radar sensor and a base turret (shield on top). Placement covered the target; fixed under objective-bar-placement (#713). Vehicle station bar waits on the #947 host change."
     },
     {
       "id": "client-station-radar",
