@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -151,10 +152,85 @@ assert(#calls==0)
 return true
 ''')
 
+    def test_same_team_state_replacement_recovers_the_player_tick_and_settings(self):
+        # Exercise the actual player tick and loadout history. A tick exception stops the scheduler.
+        source = SOURCE.read_text(encoding='utf-8')
+        records = source[source.index('local function player_key('):
+                         source.index('\nend\n', source.index('local function player_record(')) + 5]
+        sync = source[source.index('-- BEGIN_INHERITANCE_SETTING_SYNC'):source.index('-- END_INHERITANCE_SETTING_SYNC')]
+        tick = source[source.index('local function client_tick('):source.index('\nlocal schedule\n')]
+        tick = re.sub(r'@@[A-Z0-9_]+@@', '"fixture"', tick)
+        LuaRuntime().execute(FIXTURE + r'''
+local function noop() end
+local function same_object(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+local records,recordCount={},0
+local world=pawn()
+local gs={GetWorld=function() return world end, HasAuthority=function() return false end,
+          GetFullName=function() return 'match' end, GetServerWorldTimeSeconds=function() return 8 end}
+local function state() return gs end
+local function FindAllOf() return {pc} end
+local joined,externalTravel,SPECTATOR_ROLE=true,true,'player'
+local assetPacks={vehicles=function() return false end,reset=noop}
+local scoreBars,nativeSpectatorPresentation={},false
+local observe_lift_zones,observe_launchers,apply_saved_sound_settings=noop,noop,noop
+local configure_geometry,configure_community_lighting,configure_stock_clouds=noop,noop,noop
+local configure_weather,configure_base_lighting,configure_water=noop,noop,noop
+local configure_draft_interior_lighting,configure_force_field_colors=noop,noop
+local configurePerimeter,thirdPersonSki,configure_enemy_ping=noop,noop,noop
+local update_match_music,configure_shield_wall_preview,refresh_match_server_label=noop,noop,noop
+local reconcile_score_bar,ensure_flag_release_handoff,bind_post_match_escape,configure_shock_lance=noop,noop,noop,noop
+local observe_markers,refresh_radar_border,releaseRadarRuntime=noop,noop,{tick=noop}
+local loadouts=0
+local function starterWeaponLoadout() loadouts=loadouts+1;return true end
+pc.PlayerLoadoutComponent={IsComponentReady=function()return true end,r_PlayerLoadouts={GetArrayNum=function()return 1 end}}
+function pc:GetFullName() return 'PC1' end
+function pc:GetAddress() return 1 end
+pc.GetWorld=gs.GetWorld
+pc.Pawn.bInitialized=true
+pc.Pawn.GetWorld=gs.GetWorld
+pc.Pawn.Controller=pc
+local function player(id)
+    return {r_TeamId=1,PawnPrivate=pc.Pawn,GetWorld=gs.GetWorld,
+            GetFullName=function()return 'PS'..id end,GetAddress=function()return id end}
+end
+config={{'SpinfusorForwardInheritance','0.0'},{'ThumperForwardInheritance','0.5'}}
+''' + records + sync + tick + r'''
+pc.PlayerState=player(2);pc.Pawn.PlayerState=pc.PlayerState
+client_tick({});client_tick({})
+assert(#calls==2 and loadouts==1)
+pc.PlayerState=nil;client_tick({})
+pc.PlayerState=player(3)
+client_tick({}) -- the pawn still references the previous state
+assert(#calls==2)
+pc.Pawn.PlayerState=pc.PlayerState
+pc.PlayerState.GetWorld=function() return pawn() end
+client_tick({})
+pc.PlayerState.GetWorld=pc.GetWorld
+pc.PlayerState.PawnPrivate=pawn();client_tick({})
+pc.PlayerState.PawnPrivate=pc.Pawn
+pc.Pawn.Controller=pawn();client_tick({})
+assert(#calls==2 and loadouts==1)
+pc.Pawn.Controller=pc
+client_tick({});client_tick({})
+assert(#calls==4 and calls[3][1]==1 and calls[3][2]==0 and calls[4][1]==4 and calls[4][2]==0.5)
+assert(loadouts==1 and recordCount==1,'replacement must not repeat loadout selection or consume history')
+pc.PlayerState.r_TeamId=2;client_tick({});client_tick({})
+assert(#calls==6 and loadouts==1,'team changes must still work after replacement')
+-- A pre-spawn replacement can request a loadout once the controller owns the state.
+pc.Pawn=nil
+pc.PlayerState=player(4)
+pc.PlayerState.GetOwner=function() return pawn() end
+assert(not player_record(pc,pc.PlayerState,world))
+pc.PlayerState.GetOwner=function() return pc end
+assert(player_record(pc,pc.PlayerState,world).selectionAttempted)
+client_tick({})
+assert(#calls==6 and loadouts==1 and recordCount==1)
+''')
+
     def test_client_tick_sends_the_settings(self):
         source = SOURCE.read_text(encoding='utf-8')
         tick = source[source.index('local function client_tick(sys)'):]
-        self.assertIn('inheritanceSetting(pc)', tick[:tick.index('\nend\n')])
+        self.assertIn('inheritanceSetting(pc,r)', tick[:tick.index('\nend\n')])
 
 
 if __name__ == '__main__':
