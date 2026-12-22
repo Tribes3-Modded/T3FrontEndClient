@@ -52,12 +52,24 @@ PATTERN = re.compile(r'''['"][^'"\n]*(?:\^Draft|\^DMW_|_T[12VA](?:%d[*+]?|\\d[*+
 SEARCH = re.compile(rf'''(?:find|match|search|fullmatch)\s*\(\s*r?['"](?:DraftT[12VA]|{AUTHOR_ID})''', re.I)
 
 
+# Direct comparisons of Python slices and Lua substrings can hide the same gates.
+# Keep these limited to map fields and literal edges, never arbitrary asset names.
+EDGE = r'''['"](?:Draft(?:T[12VA])?|[A-Z]{1,3}_|_T[12VA])['"]'''
+LUA_EDGE = r'''(?:1\s*,\s*[1-9]\d?|-\s*[1-9]\d?)'''
+SLICE = (
+    rf'''(?:{IDENTITY}\s*\[\s*(?:0?\s*:\s*[1-9]\d?|-\s*[1-9]\d?\s*:)\s*\]'''
+    rf'''|{IDENTITY}\s*:sub\s*\(\s*{LUA_EDGE}\s*\)'''
+    rf'''|\bstring\.sub\s*\(\s*{IDENTITY}\s*,\s*{LUA_EDGE}\s*\))''')
+EDGE_COMPARE = re.compile(
+    rf'''{SLICE}\s*(?:==|!=|~=)\s*{EDGE}|{EDGE}\s*(?:==|!=|~=)\s*{SLICE}''', re.I)
+
+
 def gates(text):
     """Report source lines with map predicates, including those in embedded Lua."""
     lines = text.splitlines()
     # Keep line numbers while allowing a comment between a predicate and its arguments.
     source = '\n'.join(without_notes(line) for line in lines)
-    starts = {match.start() for pattern in (AFFIX, PATTERN, SEARCH, COMPARE, AUTHOR_PREFIX)
+    starts = {match.start() for pattern in (AFFIX, PATTERN, SEARCH, COMPARE, AUTHOR_PREFIX, EDGE_COMPARE)
               for match in pattern.finditer(source)}
     for match in MEMBERSHIP.finditer(source):
         # A catalog loop uses the same spelling as a membership check.
@@ -132,6 +144,23 @@ class MapIdGateTest(unittest.TestCase):
                      "if map_id=='AB_'..'Arx_TA' then"):
             with self.subTest(line=line):
                 self.assertEqual(list(gates('\n' + line)), [(2, line)])
+
+    def test_map_edge_comparisons_are_caught(self):
+        for snippet in ("if map_id[:7] == 'DraftT2':",
+                        "if row.map_name.lower()[0:3] != 'ab_':",
+                        "if '_TA' == definition.id[-3:]:",
+                        "if descriptor.name:sub(-3)=='_TA' then",
+                        "if string.sub(id, 1, 3)=='AB_' then",
+                        "if 'Draft' ~= map.id:sub(1, 5) then"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(gates(snippet), [(1, snippet)])
+        for snippet in ("if actor.name[:3] == 'BP_':",
+                        "if string.sub(actor.id, 1, 3)=='SM_' then",
+                        "prefix = map_id[:3]",
+                        "if map_id[:3] == expected:",
+                        "-- if id:sub(-3)=='_TA' then"):
+            with self.subTest(snippet=snippet):
+                self.assertEqual(gates(snippet), [])
 
     def test_split_and_normalized_predicates_are_caught(self):
         for snippet in ("if #players > 0 and id == 'AW_Arx_TA' then",
