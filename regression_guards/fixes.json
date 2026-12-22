@@ -185,6 +185,7 @@
         "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names",
         "test_map_id_gates.MapIdGateTest.test_the_patterns_that_caused_577_are_caught",
         "test_map_id_gates.MapIdGateTest.test_author_keys_and_literal_membership_are_caught",
+        "test_map_id_gates.MapIdGateTest.test_map_edge_comparisons_are_caught",
         "test_map_id_gates.MapIdGateTest.test_split_and_normalized_predicates_are_caught",
         "test_map_id_gates.MapIdGateTest.test_catalog_data_and_unrelated_prefixes_are_allowed",
         "test_map_id_gates.MapIdGateTest.test_author_key_data_is_allowed"

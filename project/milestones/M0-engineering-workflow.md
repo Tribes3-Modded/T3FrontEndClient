@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-20
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client, backend
 
@@ -51,3 +51,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-20: Refs Tribes3-Modded/T3BackEndServer#873 (dev/prof1xavier). Updated tools/project_milestones.py rewrite() to pass newline='\n' so milestone edits write LF on every platform including Windows. Added cross-platform byte-level LF guard in test_project_milestones.py and registered milestone-tool-lf in regression_guards/fixes.json. Unit tests and source checks pass on Windows.
 - 2026-12-20: Client source checks cancel a superseded pull-request run on a newer push, edit or label; branch pushes are never cancelled (T3BackEndServer#913, dev/aoakeley). Last of the five repositories. Guard test_ci_workflow with revert proof.
 - 2026-12-21: #624 collects Tk test cycles on the owner thread after root destruction. With automatic collection deferred, the player key and armor fixtures went from three retained roots to zero. The guard fails with destroy alone. 46 focused tests and paired source checks passed. No launcher changes.
+- 2026-12-22: T3BackEndServer#800 item 5 (dev/t24085). Guard map ID slice and substring comparisons in Python and Lua, retaining catalog and asset-name controls.
