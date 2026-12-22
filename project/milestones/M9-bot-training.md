@@ -1,7 +1,7 @@
 # M9: Bots and training tools
 
 - Status: in progress
-- Updated: 2026-11-27
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client
 
@@ -24,3 +24,4 @@ Bot training and replay tools run reliably on contributors' machines. Client onl
 ## Progress log
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M9.
+- 2026-12-22: T3BackEndServer#984 (dev/t24085) Default new practice to retail Katabatic, preserve historical identity and check the map retirement transition. Native training pending.

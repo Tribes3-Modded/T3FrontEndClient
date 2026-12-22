@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 from desktop_launcher import (Desktop, GAME_DEFAULT_READOUT, LOBBY_LOCK_RULES_ENABLED,
                               UNSAVED_PROJECTILE_STATUS)
 from community_transport import CommunityConnectionError, CommunityError, RESULT_STATS
-from community_maps import options
+from community_maps import BY_ID, MapDefinition, options
 
 
 class FakeLobby:
@@ -1991,8 +1991,10 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.busy)
             self.assertEqual(app.mutators_window.state(), 'withdrawn')
             app.caps['matchRulesEnabled'] = True
+            app.caps['mapFileSync'] = 2  # a store map (DMW_Example_T2) lists only from a host that syncs map files
             lobby.room.update(map='Katabatic', blueSide='A',
-                              availableMaps=options(('Katabatic', 'Rollercoaster2026')), rules={
+                              availableMaps=options(('Katabatic', 'DMW_Example_T2'), {**BY_ID, 'DMW_Example_T2': MapDefinition(
+                                  'DMW_Example_T2', 'Example (T2)', 'DMW_Example_T2', 'Arena_DMW_Example_T2_P')}), rules={
                 'flagIndicators':True, 'botCount':4, 'retailCapturePoint':False,
             })
             app.render(lobby.room)
@@ -2051,7 +2053,7 @@ class DesktopTest(unittest.TestCase):
                 call.assert_called_once_with('rules', blueSide='B')
             # In-lobby mode switch: only on hosts that accept the 'mode' action and offer another mode.
             from community_transport import MATCH_MODE_LABELS as MODE_LABELS
-            app.caps['lobbyModes'] = {'ctf': ['Katabatic', 'Rollercoaster2026'], 'tdm': ['Katabatic']}
+            app.caps['lobbyModes'] = {'ctf': ['Katabatic', 'DMW_Example_T2'], 'tdm': ['Katabatic']}
             app.render(lobby.room)
             self.assertFalse(app.room_mode_row.winfo_manager())
             app.caps['roomModeChange'] = 1
@@ -2069,7 +2071,7 @@ class DesktopTest(unittest.TestCase):
             del app.caps['lobbyModes'], app.caps['roomModeChange']
             app.render(lobby.room)
             self.assertFalse(app.room_mode_row.winfo_manager())
-            lobby.room['map'] = 'Rollercoaster2026'
+            lobby.room['map'] = 'DMW_Example_T2'
             lobby.room['blueSide'] = 'B'
             app.render(lobby.room)
             self.assertEqual(app.capture_toggle.cget('state'), 'disabled')

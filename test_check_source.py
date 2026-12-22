@@ -189,8 +189,6 @@ class CheckSourceTest(unittest.TestCase):
             (fixes / (stem + '.lua')).write_bytes(b'return true\n')
             blocks.append(f'local {factory}=(function()\nreturn true\n' + '\n' * gap + 'end)()\n')
         (lua / 'network.lua').write_bytes(''.join(blocks).encode())
-        (fixes / 'edition_2026_turret_pads.lua').write_bytes(b'return true\n')
-        (lua / 'legacy_objective_layouts.lua').write_bytes(b' local pads=(function()\nreturn true\n end)()\n')
 
     def test_turret_factory_cannot_drift_in_host_or_peer(self):
         hosts = [self.peer]

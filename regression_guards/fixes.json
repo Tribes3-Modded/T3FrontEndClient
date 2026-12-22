@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "training-map-default",
+      "issues": [
+        984
+      ],
+      "summary": "Start new practice on native Katabatic and keep old training data separate.",
+      "code": [
+        "tools/bot_training/practice.py",
+        "tools/bot_training/train.py"
+      ],
+      "depends_on": [
+        "Retail Katabatic remains available",
+        "Legacy HighOctane2026 run identity"
+      ],
+      "guards": [
+        "test_training_default.TrainingDefaultTest.test_new_practice_defaults_to_native_katabatic"
+      ],
+      "in_game": "pending: local practice"
+    },
+    {
       "id": "pub-board-selection",
       "issues": [
         780
@@ -2457,6 +2476,25 @@
         "test_objective_bars.LayoutTest.test_the_vehicle_station_draws_health_only"
       ],
       "in_game": "pending: with the #947 host change on a TA-BASE map, the player joins (no radar_unmatched), the station shows no radar icon or minimap marker and blocks only through its own collision, and aiming at it shows \"Vehicle Station\" with a health bar that follows damage and repair."
+    },
+    {
+      "id": "retired-bundled-maps",
+      "issues": [
+        978
+      ],
+      "summary": "T3BackEndServer#978 (DeadManWalking, Dec 22: \"remove the old maps and their special cases\"): the client keeps no special case for the maps the host no longer bundles (the 2026 editions, KatabaticMyrkwood, KatabaticT22026). The stock-cloud profile that applied only to them is gone, and community_maps.py, the host's coordinated copy, keeps their identity only, read through retired_identities(), so an installed package that still declares them can be read and retired.",
+      "code": [
+        "community_maps.py",
+        "lib/community_maps.py"
+      ],
+      "depends_on": [
+        "community_maps.py and lua/community_maps.lua staying byte-identical to the host's copies (shared-contracts.json pins)."
+      ],
+      "guards": [
+        "test_retired_bundled_maps.RetiredBundledMaps.test_they_are_no_longer_bundled",
+        "test_retired_bundled_maps.RetiredBundledMaps.test_the_client_has_no_special_case_for_them"
+      ],
+      "in_game": "pending: a client on the release that carries it joins a test host and lists the same maps."
     },
     {
       "id": "public-queue-cancel",
