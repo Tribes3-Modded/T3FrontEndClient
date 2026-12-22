@@ -1511,7 +1511,7 @@
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
       ],
-      "in_game": "Test .005 (GS01, Blueshift, Dec 21): DeadManWalking, \"yes enemy generator and turrets take damage. sensor and vehicle station do not\" (asset-pack-retail-root-receiver)."
+      "in_game": "partial, superseded in part: one receiver per actor and no copy blocking channel 15 hold (generator and turrets took damage on .005 to .007); the WorldStatic box (.005) let no splash reach the sensor and is now WorldDynamic (asset-pack-findable-receiver, verified .007)."
     },
     {
       "id": "asset-pack-retail-root-receiver",
@@ -1530,7 +1530,7 @@
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
       ],
-      "in_game": "partial (test .006, Blueshift): generators and turrets took splash to destruction; the radar's WorldStatic root ActorMesh took none (asset-pack-findable-receiver)"
+      "in_game": "partial, superseded for the radar: the generator's root BoxCollision and the turret's root capsule took splash on .006 and still do on .007; the radar's WorldStatic root ActorMesh took none (.006) and is no longer chosen: asset-pack-findable-receiver (verified .007) answers with its SphereCollision."
     },
     {
       "id": "asset-pack-findable-receiver",
@@ -1550,7 +1550,7 @@
         "test_asset_packs.ClientLuaTest.test_the_explosion_box_is_one_the_blast_can_find",
         "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
       ],
-      "in_game": "pending: on a TA-BASE map on the test server, splash damages the enemy sensor, and generators and turrets still take damage"
+      "in_game": "verified in game: DeadManWalking, test .007 (GS01, Dec 21): \"sensor takes damage now, mortar explodes on turrets\". The radar takes splash on its retail SphereCollision; generators and turrets keep taking damage."
     },
     {
       "id": "turret-team-wait",
