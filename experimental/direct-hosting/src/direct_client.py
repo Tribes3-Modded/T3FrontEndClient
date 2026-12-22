@@ -2262,7 +2262,16 @@ class PublicCTFPanel:
         if action == 'queue':
             self.queue_answered_at = time.monotonic()
         self.state_sent = sent
-        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) or getattr(self, 'queued', None) is not None:
+        if getattr(self, 'queued', None) is not None:
+            return
+        if action == 'queue' and state.get('team'):
+            # FIX(public-queue-late-seat) #743
+            # Depends on: the host's public-leave releasing an unjoined seat for a device with no place in line.
+            # A slot opened before the join landed, so the host seated the player instead of queueing them, after
+            # the leave had already found nothing: release that seat too.
+            self.leave_ghost = True
+            return
+        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict):
             return
         if action == 'queue' or (action == 'poll' and sent > getattr(self, 'queue_closed_at', 0)):
             self.leave_ghost = True
