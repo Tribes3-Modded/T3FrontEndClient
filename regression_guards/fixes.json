@@ -2,6 +2,19 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "turret-recoil-rest",
+      "issues": [640],
+      "summary": "Restore independent recoil bones on expiry and allow aiming without recoil rows.",
+      "code": ["runtime-fixes/turret_anim.lua"],
+      "depends_on": ["The pose solver starts from reference transforms each frame and apply writes the final composed pose."],
+      "guards": [
+        "test_turret_anim.TurretAimTest.test_independent_barrel_restores_once_when_recoil_expires_between_frames",
+        "test_turret_anim.TurretAimTest.test_aim_without_recoil_keeps_tracking_after_fire",
+        "test_turret_anim.TurretAimTest.test_sentry_uses_placement_role_and_moves_the_pose"
+      ],
+      "in_game": "pending: verify the barrel returns after firing and continues tracking on Dev"
+    },
+    {
       "id": "turret-pose-clock",
       "issues": [640],
       "summary": "Advance turret aim and recoil between one-second match ticks while checked turret poses are active.",

@@ -84,12 +84,16 @@ return function(env)
    end
    turn_subtree(row.bone,axis_quat(k,state.angle*row.strength),b.p)
   end
-  for index,row in ipairs(item.spec.recoil) do
+  -- FIX(turret-recoil-rest) #640
+  -- Depends on: apply writing the solved pose once when a kick expires, even outside the aim tree.
+  for index,row in ipairs(item.spec.recoil or {}) do
    local kick=item.kicks[index]
    if kick then
     kick.left=kick.left-dt
     if kick.left<=0 then
      item.kicks[index]=nil
+    -- Mark the final write without overwriting another control still moving this subtree.
+    for _,name in ipairs(item.below[row.bone]) do pose[name].settled=true end
     else
      local alpha=kick.left/row.duration
      local since=row.duration-kick.left
@@ -187,7 +191,7 @@ return function(env)
  local function apply(item,pose)
   for name,b in pairs(pose) do
    local r=item.ref[name]
-   if b.q~=r.q or b.p~=r.p then
+   if b.settled or b.q~=r.q or b.p~=r.p then
     item.pose:SetBoneTransformByName(FName(name),{Rotation=b.q,Translation={X=b.p[1],Y=b.p[2],Z=b.p[3]},
                                                   Scale3D={X=1,Y=1,Z=1}},COMPONENT_SPACE)
    end
