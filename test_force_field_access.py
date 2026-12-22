@@ -271,14 +271,43 @@ class ForceFieldAccessTest(unittest.TestCase):
 
     def test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone(self):
         for row, flag, channel in ((self.TA_ROW.replace('shots="none",', 'shots="none",flags="pass",'), (7, True), 7),
-                                   (self.TA_ROW, (15, True), 15),
-                                   (self.TA_ROW, (7, False), 7)):
+                                   (self.TA_ROW, (15, True), 15)):
             with self.subTest(row=row, flag=flag):
                 self.setUp()
                 self.fakes.flag(*flag)
                 step = self.start([row], [self.field(0, 0, 1, {'name': 'ta'})])
                 step()
                 self.assertNotIn(f'channel ta {channel} 2', self.lines())
+
+    # T3BackEndServer#1001 review: a flag at home (overlapping its stand) or carried never decides; a type is blocked
+    # as soon as it is seen, and a later one is added.
+    def test_the_box_blocks_each_flag_type_whatever_the_flag_answers(self):
+        self.fakes.flag(7, False)  # At home, overlapping its stand.
+        self.fakes.flag(9, False)  # Carried, a different type.
+        step = self.start([self.TA_ROW], [self.field(0, 0, 1, {'name': 'ta'})])
+        step()
+        step()
+        self.assertEqual((self.lines().count('channel ta 7 2'), self.lines().count('channel ta 9 2')), (1, 1))
+        self.assertFalse(any(line.startswith(('FORCE_FIELD_FLAG_UNBLOCKED', 'FORCE_FIELD_ACCESS_UNAVAILABLE'))
+                             for line in self.lines()))
+        self.fakes.flag(11, True)  # Thrown: a type not seen before.
+        step()
+        self.assertEqual(self.lines().count('channel ta 11 2'), 1)
+
+    def test_a_field_that_passes_shots_still_passes_the_disc_and_mortar(self):
+        for passable in ('team', 'enemy', 'none', 'all'):
+            for channel in (7, 1, 23):
+                with self.subTest(passable=passable, flag=channel):
+                    self.setUp()
+                    self.fakes.flag(channel, True)
+                    step = self.start([gate('A', 1, passable, 0)], [self.field(0, 0, 1, {'name': 'f'})])
+                    step()
+                    self.assertIn('all f 0', self.lines())
+                    self.assertNotIn('channel f 1 2', self.lines())
+                    self.assertNotIn('channel f 23 2', self.lines())
+                    if channel != 7:
+                        self.assertIn(f'FORCE_FIELD_FLAG_UNBLOCKED|gate=A|channel={channel}|conflict_shots_'
+                                      + ('disc' if channel == 1 else 'mortar'), self.lines())
 
     def test_the_rules_notice_is_read_strictly(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')

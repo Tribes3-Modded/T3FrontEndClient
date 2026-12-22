@@ -2661,7 +2661,7 @@
         "community_maps.py"
       ],
       "depends_on": [
-        "Host powered_shields.lua block_flags: the same rule and the same conflicts (Pawn on a field everyone passes, the explosion channel 15, a flag that doesn't block WorldStatic 0).",
+        "Host powered_shields.lua block_flags: the same rule and the same refusals (Pawn on a field everyone passes, the explosion channel 15, the disc 1 or mortar 23 on a field that passes shots), read every tick with no failure cached.",
         "TopPickup_Flag's CollisionComp being its root on the client too.",
         "The host's T3ForceFieldRulesV1 notice carrying |flags= only when the lobby chose it."
       ],
@@ -2670,7 +2670,9 @@
         "test_force_field_access.ForceFieldAccessTest.test_a_flag_that_arrives_after_the_field_is_blocked_on_the_next_tick",
         "test_force_field_access.ForceFieldAccessTest.test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone",
         "test_force_field_access.ForceFieldAccessTest.test_the_rules_notice_is_read_strictly",
-        "test_force_field_access.ForceFieldAccessTest.test_a_flag_read_that_fails_never_stops_the_mirror_and_is_tried_again"
+        "test_force_field_access.ForceFieldAccessTest.test_a_flag_read_that_fails_never_stops_the_mirror_and_is_tried_again",
+        "test_force_field_access.ForceFieldAccessTest.test_the_box_blocks_each_flag_type_whatever_the_flag_answers",
+        "test_force_field_access.ForceFieldAccessTest.test_a_field_that_passes_shots_still_passes_the_disc_and_mortar"
       ],
       "in_game": "pending: throw a flag at a powered field, both teams"
     }

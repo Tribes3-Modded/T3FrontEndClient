@@ -4122,43 +4122,50 @@ local force_field_access=function(env)
  end
  -- The host's blocker (powered_shields.lua create): blocks pawns only, queries only, off for 'all'.
  -- FIX(force-field-flag-block) T3BackEndServer#1001 [EXPLOIT: must always stay active]: as the host, a field
- -- blocks the flag sphere's own object type (read from this client's flags, never guessed) unless its row or the
- -- lobby lets flags pass, and takes part in physics so a simulated flag is stopped too. The client predicts what
- -- the host enforces.
- -- Depends on: host powered_shields.lua block_flags (the same rule and conflicts: Pawn on a field everyone passes,
- -- the explosion channel 15, a flag that doesn't block WorldStatic 0) and TopPickup_Flag's CollisionComp root.
+ -- blocks each flag sphere's own object type (read from this client's flags every tick, never guessed or cached as a
+ -- failure) unless its row or the lobby lets flags pass, and takes part in physics so a simulated flag is stopped too.
+ -- The box's side is harmless on its own, so a type is blocked as soon as it is seen, whatever the flag answers
+ -- (at home, carried or loose); the host reports a loose flag that ignores the box. The client predicts what the host
+ -- enforces.
+ -- Depends on: host powered_shields.lua block_flags (the same refusals: Pawn on a field everyone passes, the
+ -- explosion channel 15, and the disc 1 or mortar 23 on a field that passes shots) and TopPickup_Flag's CollisionComp
+ -- root.
+ local SHOT_CHANNELS={[1]='disc',[23]='mortar'}
+ local function flag_once(entry,key,line)
+  entry.flagReported=entry.flagReported or {}
+  if entry.flagReported[key] then return end
+  entry.flagReported[key]=true
+  report(line)
+ end
  local function block_flags(entry)
   local gate=entry.gate
-  if gate.flags~='blocked' or entry.flagChannel then return end
-  -- A read that fails (two flags that disagree, a flag mid-reset) never stops the mirror: reported once for this
-  -- field and tried again next tick.
-  local ok,channel,blocks=pcall(function()
-   local channel,blocks
-   for _,flag in ipairs(env.find('TopPickup_Flag') or {}) do
+  if gate.flags~='blocked' then return end
+  local ok,flags=pcall(env.find,'TopPickup_Flag')
+  if not ok then
+   flag_once(entry,'read','FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|read_failed|'..tostring(flags):sub(1,200))
+   return
+  end
+  entry.flagChannels=entry.flagChannels or {}
+  for _,flag in ipairs(flags or {}) do
+   -- A flag that can't be read this tick (mid-reset) is read again next tick; it never stops the mirror.
+   local read,channel=pcall(function()
     local root=valid(flag) and flag.CollisionComp
-    if valid(root) and root:GetAddress()==flag.RootComponent:GetAddress() then
-     local c,b=root:GetCollisionObjectType(),root:GetCollisionResponseToChannel(0)==2
-     assert(channel==nil or (channel==c and blocks==b),'flag_collision_differs')
-     channel,blocks=c,b
+    if valid(root) and root:GetAddress()==flag.RootComponent:GetAddress() then return root:GetCollisionObjectType() end
+   end)
+   if not read then
+    flag_once(entry,'read','FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|read_failed|'..tostring(channel):sub(1,200))
+   elseif type(channel)=='number' and channel%1==0 and channel>=0 and channel<32 and entry.flagChannels[channel]==nil then
+    local why=(channel==2 and gate.passable=='all' and 'conflict_pawn') or (channel==15 and 'conflict_explosion')
+     or (gate.shots~='none' and SHOT_CHANNELS[channel] and 'conflict_shots_'..SHOT_CHANNELS[channel]) or nil
+    if why then
+     entry.flagChannels[channel]=false
+     report('FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|channel='..channel..'|'..why)
+    else
+     entry.actor.Box:SetCollisionResponseToChannel(channel,2)
+     entry.flagChannels[channel]=true
     end
    end
-   return channel,blocks
-  end)
-  if not ok then
-   if not entry.flagReadFailed then
-    entry.flagReadFailed=true
-    report('FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|read_failed|'..tostring(channel):sub(1,200))
-   end
-   return
   end
-  if channel==nil then return end
-  if (channel==2 and gate.passable=='all') or channel==15 or blocks~=true then
-   entry.flagChannel=-1
-   report('FORCE_FIELD_FLAG_UNBLOCKED|gate='..tostring(gate.id)..'|channel='..channel)
-   return
-  end
-  entry.actor.Box:SetCollisionResponseToChannel(channel,2)
-  entry.flagChannel=channel
  end
  local function configure(entry)
   local box,gate=entry.actor.Box,entry.gate
@@ -4173,7 +4180,7 @@ local force_field_access=function(env)
   local stands=stops or gate.flags=='blocked'
   box:SetCollisionResponseToChannel(2,(gate.passable=='all' and stands) and 0 or 2)
   box:SetCollisionEnabled(gate.flags=='blocked' and 3 or stops and 1 or 0)
-  entry.flagChannel=nil
+  entry.flagChannels,entry.flagReported=nil,nil
   block_flags(entry)
   report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
          ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or '')
@@ -4267,7 +4274,7 @@ local force_field_access=function(env)
       if entry then configure(entry) end
      end
      if entry then
-      if entry.flagChannel==nil then block_flags(entry) end  -- No flag had arrived yet.
+      block_flags(entry)  -- Every tick: a flag that arrives, or a type not seen before.
       pass(entry,capsule,team)
       local slow=entry.gate.slow
       if type(slow)=='number' and slow>0 and slow<1 and permits(entry.gate,team) then
