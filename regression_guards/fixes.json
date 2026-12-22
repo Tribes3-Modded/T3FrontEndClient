@@ -242,6 +242,20 @@
       "in_game": "pending: compare both score bars during drops, returns and new pickups on Blueshift."
     },
     {
+      "id": "native-inheritance-menu",
+      "issues": [550],
+      "summary": "Use the game profile for projectile inheritance from Tribes Settings through retail match join.",
+      "code": ["community_game.py", "desktop_launcher.py", "phoenix_menu_panels.py", "lua/phoenix_retail_menu.lua"],
+      "depends_on": ["inheritance-state-handoff", "The retail settings factory reads and writes the same six fractional categories sent by client.lua. The host accepts empty legacy profiles."],
+      "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_native_menu_edits_reach_match_rpc_for_every_category",
+        "test_community_game.CommunityGameTest.test_retail_join_clears_legacy_weapon_overrides",
+        "test_phoenix_menu_graphics.MenuGraphicsTests.test_profile_categories_use_native_types_and_reject_stale_or_unavailable_edits",
+        "test_desktop_launcher.DesktopTest.test_tribes_settings_categories_validate_steps_and_load_saved_choices"
+      ],
+      "in_game": "pending: compare 50/30 with Esc Controls, then verify a fresh match and rejoin on Dev"
+    },
+    {
       "id": "settings-panel-wheel",
       "issues": [550],
       "summary": "Scroll embedded Settings over closed pickers without cycling values.",
