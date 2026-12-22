@@ -2290,7 +2290,7 @@
         "test_objective_bars.FrameLoopTest.test_without_a_timer_client_tick_still_places_the_bars",
         "test_objective_bars.FrameLoopTest.test_client_runs_each_step_in_the_owned_game_thread"
       ],
-      "in_game": "pending: on Blueshift, aim at a turret and sweep the view and zoom: the bars stay locked above it with no trailing or jumps, and frame rate is unchanged."
+      "in_game": "passed on test-v2026.12.21.011 (DeadManWalking, #715): bars stayed locked to the target and frame rate was fine. See https://github.com/Tribes3-Modded/T3FrontEndClient/issues/715#issuecomment-7937505547"
     },
     {
       "id": "objective-bar-placement",
