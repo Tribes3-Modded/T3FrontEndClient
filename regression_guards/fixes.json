@@ -2,6 +2,15 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "public-hover-reason",
+      "issues": [718],
+      "summary": "Refresh visible team restrictions on public polls and preserve Play Now help after cooldown expiry.",
+      "code": ["experimental/direct-hosting/src/direct_client.py"],
+      "depends_on": ["Host joinChoices", "Public panel tooltip lifetime"],
+      "guards": ["experimental/direct-hosting/test_public_round_reconnect.PublicHoverTest.test_open_team_and_play_tips_follow_host_polls"],
+      "in_game": "pending: hold pointer over public team buttons during cooldown"
+    },
+    {
       "id": "beowulf-seat-aim",
       "issues": [258],
       "summary": "Keep Beowulf driver and gunner aim independent across the host shot, HUD and visual bones.",
