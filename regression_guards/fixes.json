@@ -2,6 +2,25 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "inheritance-read-recovery",
+      "issues": [
+        551
+      ],
+      "summary": "Recover saved projectile settings after a temporary read failure without retrying a failed send.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "inheritance-state-handoff",
+        "saved() must remain read-only"
+      ],
+      "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_team_sync_recovers_after_interrupted_read",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_failed_send_is_not_retried"
+      ],
+      "in_game": "pending: Dev Starter team change"
+    },
+    {
       "id": "turret-recoil-rest",
       "issues": [640],
       "summary": "Restore independent recoil bones on expiry and allow aiming without recoil rows.",

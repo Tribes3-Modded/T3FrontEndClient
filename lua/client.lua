@@ -6302,7 +6302,7 @@ local inheritanceSetting=(function()
  local parameters={{'InheritanceCategory',{EnumProperty=true,ByteProperty=true}},
   {'ForwardInheritance',{FloatProperty=true,DoubleProperty=true}},
   {'LateralInheritance',{FloatProperty=true,DoubleProperty=true}}}
- local enumValues,failed,sentPawn,sentTeam,sentValues,sentRecord
+ local enumValues,failed,sentPawn,sentTeam,sentValues,sentRecord,readDeferred
  local function text(parameter)
   local remote,value=pcall(function() return parameter:get() end)
   if not remote then value=parameter end
@@ -6363,8 +6363,16 @@ local inheritanceSetting=(function()
   if not valid(pawn) then return end
   local ok,why=pcall(function()
    check()
-   local values=saved()
+   -- FIX(inheritance-read-recovery) #551
+   -- Depends on: saved() only reads settings. Never retry an uncertain RPC.
+   local readOk,values=pcall(saved)
+   if not readOk then
+    if not readDeferred then report('PROJECTILE_INHERITANCE_SETTING_DEFERRED|settings_read') end
+    readDeferred=true
+    return
+   end
    if not values then return end
+   readDeferred=false
    local ps=pc.PlayerState
    local team=valid(ps) and ps.r_TeamId or nil
    local resend=sentPawn~=pawn:GetAddress() or sentRecord~=record or sentTeam~=team
