@@ -297,6 +297,8 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 
 ## Checks
 
+Every tracked Lua file compiles. `python tools/check_lua_syntax.py` checks them all, and CI runs it. It finds syntax errors only.
+
 Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py"`. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.
 
 The public Windows release includes Lobbies, Live matches, Public CTF, and Armor. Put `Start Clan Wars.bat` at the top level of the ZIP. Verify the exact archive with a fresh device profile against the live service before publishing. A Public CTF-only release requires an explicit request.

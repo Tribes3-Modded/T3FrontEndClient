@@ -2791,6 +2791,24 @@
         "test_check_public_wording.PublicWording.test_the_hook_and_ci_run_it"
       ],
       "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "lua-syntax-check",
+      "issues": [756],
+      "summary": "Every tracked Lua file compiles as Lua 5.4, the version in the game's script loader, before it can reach a match (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_lua_syntax.py"
+      ],
+      "depends_on": [
+        "lupa's Lua 5.4 matching the script loader.",
+        "CI installing requirements-dev.txt before it runs the check."
+      ],
+      "guards": [
+        "test_lua_syntax.LuaSyntax.test_every_tracked_file_compiles",
+        "test_lua_syntax.LuaSyntax.test_an_error_is_found_with_its_file_and_line",
+        "test_lua_syntax.LuaSyntax.test_ci_runs_it"
+      ],
+      "in_game": "Not gameplay: syntax only."
     }
   ]
 }
