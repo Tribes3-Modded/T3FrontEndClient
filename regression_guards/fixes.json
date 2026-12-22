@@ -1512,6 +1512,26 @@
       "guards": [
         "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
       ],
+      "in_game": "partial (test .006, Blueshift): generators and turrets took splash to destruction; the radar's WorldStatic root ActorMesh took none (asset-pack-findable-receiver)"
+    },
+    {
+      "id": "asset-pack-findable-receiver",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua never makes a WorldStatic part the explosion receiver. In order: the root capsule, the retail root if not WorldStatic, a retail shape part that Blocks channel 15 and is not WorldStatic (the radar's SphereCollision), else one added box, now WorldDynamic. The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-findable-receiver; shared-contracts.json pin).",
+        "Test .006 (Blueshift): the radar's root ActorMesh (WorldStatic) took no splash; the generator's root BoxCollision (object 16) did."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_explosion_box_is_one_the_blast_can_find",
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
+      ],
       "in_game": "pending: on a TA-BASE map on the test server, splash damages the enemy sensor, and generators and turrets still take damage"
     },
     {
