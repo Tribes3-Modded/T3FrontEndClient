@@ -2181,7 +2181,7 @@
         715,
         692
       ],
-      "summary": "The bars were placed from lua/client.lua's client_tick, which runs once a second, so they trailed the target and jumped when the view moved (DeadManWalking, test .010: \"they should stay locked to the asset\"). client_tick now only keeps alive a loop that places them every game-thread frame (ExecuteInGameThreadWithDelay 1 ms, each step behind scope()); each target's box is read once. The loop stops 3 s after client_tick stops, restarts after a dropped timer, and without a timer the bars fall back to the once-a-second update.",
+      "summary": "The bars were placed from lua/client.lua's client_tick, which runs once a second, so they trailed the target and jumped when the view moved (DeadManWalking, test .010: \"they should stay locked to the asset\"). client_tick now only keeps alive a loop (each step behind scope()) that aims every 100 ms (the traces that pick or clear the target) and, only while a bar is shown, reprojects that target's box (read once) every game-thread frame (ExecuteInGameThreadWithDelay 1 ms) with no traces, so the cost stays flat on busy maps. The loop stops 3 s after client_tick stops, restarts after a dropped timer, and without a timer the bars fall back to the once-a-second update.",
       "code": [
         "runtime-fixes/objective_bars.lua",
         "lua/client.lua"
@@ -2194,6 +2194,8 @@
         "test_objective_bars.FrameLoopTest.test_the_loop_reschedules_every_frame_without_client_tick",
         "test_objective_bars.FrameLoopTest.test_a_still_camera_and_target_hold_the_block_still",
         "test_objective_bars.FrameLoopTest.test_a_turning_camera_moves_the_block_smoothly_and_locked_to_the_target",
+        "test_objective_bars.FrameLoopTest.test_the_frame_step_makes_no_traces_and_aims_every_100_ms",
+        "test_objective_bars.FrameLoopTest.test_the_loop_runs_at_frame_rate_only_while_a_bar_is_shown",
         "test_objective_bars.FrameLoopTest.test_the_loop_stops_when_client_tick_stops_and_restarts_after_a_dropped_timer",
         "test_objective_bars.FrameLoopTest.test_without_a_timer_client_tick_still_places_the_bars",
         "test_objective_bars.FrameLoopTest.test_client_runs_each_step_in_the_owned_game_thread"

@@ -379,6 +379,17 @@ function pc:ProjectWorldLocationToScreen(point,out,relative)
  out.ScreenLocation={X=s.X*2,Y=s.Y*2};return true
 end
 local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+-- Every aim and view trace is counted.
+traces=0
+local clear=sys.LineTraceSingleForObjects
+sys.LineTraceSingleForObjects=function(...) traces=traces+1;return clear(...) end
+local plain=component
+function component(...)
+ local c=plain(...)
+ local hit=c.K2_LineTraceComponent
+ c.K2_LineTraceComponent=function(...) traces=traces+1;return hit(...) end
+ return c
+end
 reads=0
 function sys:GetComponentBounds(component,origin,extent,radius)
  reads=reads+1
@@ -457,6 +468,35 @@ class FrameLoopTest(unittest.TestCase):
                     self.assertLess(abs(x - last), 6)              # 0.05 degrees a frame: a small step
                     self.assertLess(x, last)                       # a growing yaw moves the target left on screen
             last = x
+
+    def test_the_frame_step_makes_no_traces_and_aims_every_100_ms(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        self.assertGreater(lua.eval('traces'), 0)                 # the first step aims
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        traced = []
+        for step in range(60):                                     # 0.96 s at 16 ms a frame, turning
+            before = lua.eval('traces')
+            lua.execute(f'yaw={step * 0.05};pump()')
+            traced.append(lua.eval('traces') - before)
+        aims = sum(1 for n in traced if n)
+        self.assertLessEqual(aims, 10)                            # about one aim poll per 100 ms
+        self.assertGreaterEqual(traced.count(0), 50)              # every other frame step: zero traces
+        before = lua.eval('traces')
+        lua.execute('for _=1,30 do local due=queue;queue={};for _,job in ipairs(due) do job.fn() end end')
+        self.assertEqual(lua.eval('traces'), before)              # same instant, 30 frames: no traces at all
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [1])
+
+    def test_the_loop_runs_at_frame_rate_only_while_a_bar_is_shown(self):
+        lua = self.lua
+        lua.execute('bars.tick(pc,2.5)')
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [1])
+        lua.execute('yaw=90;for _=1,8 do pump() end')             # looked away: the next aim poll hides it
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [100])
+        lua.execute('yaw=0;now=now+0.1;pump()')                   # back on target at the next poll
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        self.assertEqual([job.ms for job in lua.eval('queue').values()], [1])
 
     def test_the_loop_stops_when_client_tick_stops_and_restarts_after_a_dropped_timer(self):
         lua = self.lua

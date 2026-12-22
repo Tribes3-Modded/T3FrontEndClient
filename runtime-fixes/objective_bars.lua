@@ -24,7 +24,8 @@ return function(env)
  local valid,report=env.valid,env.report
  -- FIX(objective-bar-frame-loop) #715: lua/client.lua's client_tick runs once a second, so bars placed from it
  -- trailed the target and jumped when the view moved (DeadManWalking, test .010: "they should stay locked to the
- -- asset"). client_tick now only keeps a loop alive that places the bars every game-thread frame.
+ -- asset"). client_tick now only keeps a loop alive: it aims every 100 ms (the traces) and, while a bar is shown,
+ -- reprojects that target's cached box every game-thread frame with no traces, so the cost stays flat.
  -- Depends on: ExecuteInGameThreadWithDelay(1, fn) running fn on the next game-thread tick (as the 25 ms ski and
  -- speed polls use it); without a timer the bars fall back to client_tick's once-a-second update.
  local schedule=env.schedule or function(ms,fn) return ExecuteInGameThreadWithDelay(ms,fn) end
@@ -309,7 +310,8 @@ return function(env)
   end
   return health,max,shield,shieldMax
  end
- local function frame(pc,cm_per_unit)
+ -- The aim poll (every AIM_SECONDS): the traces that pick or clear the target, its health and its layout.
+ local function aim(pc,cm_per_unit)
   local pawn,ps=pc.Pawn,pc.PlayerState
   local camera=pc.PlayerCameraManager
   if not (valid(pawn) and valid(ps) and valid(camera)) then return end
@@ -324,7 +326,13 @@ return function(env)
   if not health then return end
   local team=team_of(entry.actor)
   if team~=1 and team~=2 then return end
-  local parts=M.layout(entry.role,team==viewer,health,max,shield,shieldMax)
+  -- Pack actors never move: the box read once keeps the block locked to the target (FIX(objective-bar-frame-loop)).
+  entry.box=entry.box or native_box(entry,sys)
+  return {entry=entry,parts=M.layout(entry.role,team==viewer,health,max,shield,shieldMax)}
+ end
+ -- The frame step: reproject the shown target's cached box and redraw. No traces (FIX(objective-bar-frame-loop)).
+ local function place(pc,target)
+  local entry,parts=target.entry,target.parts
   local layout=StaticFindObject('/Script/UMG.Default__WidgetLayoutLibrary')
   assert(valid(layout),'widget_layout')
   local dpi=layout:GetViewportScale(pc)
@@ -335,8 +343,6 @@ return function(env)
    local screen=out.ScreenLocation or out
    if finite(screen.X) and finite(screen.Y) then return {X=screen.X/dpi,Y=screen.Y/dpi} end
   end
-  -- Pack actors never move: the box read once keeps the block locked to the target (FIX(objective-bar-frame-loop)).
-  entry.box=entry.box or native_box(entry,sys)
   local at=M.anchor(entry.box,entry.marker,project)
   if not at then return end
   draw(pc,at,parts)
@@ -346,43 +352,55 @@ return function(env)
   end
   return true
  end
- M.FRAME_MS=1        -- the next game-thread tick
+ M.FRAME_MS=1        -- the next game-thread tick, while a bar is shown
+ M.AIM_MS=100        -- the aim poll's period, and the loop's while nothing is shown
+ M.AIM_SECONDS=M.AIM_MS/1000
  M.RETRY_SECONDS=1   -- after a HUD failure (teardown, respawn), look again this much later
- M.KEEPALIVE_SECONDS=3  -- the frame loop stops when client_tick has not kept it alive this long
+ M.KEEPALIVE_SECONDS=3  -- the loop stops when client_tick has not kept it alive this long
  M.STALL_SECONDS=1      -- a loop whose step has not run this long (a dropped timer) is started again
  local retryUntil=0
- local function update(pc,cm_per_unit)
+ local current  -- {entry=,parts=}: the target the last aim poll chose
+ local function update(pc,cm_per_unit,aiming)
   if clock()<retryUntil then return end
   if not next(entries) or not valid(pc) or not finite(cm_per_unit) then
+   current=nil
    if shownRole then pcall(hide) end
    return
   end
-  local ok,shown=pcall(frame,pc,cm_per_unit)
+  local ok,shown=pcall(function()
+   if aiming then current=aim(pc,cm_per_unit) end
+   return current~=nil and place(pc,current)
+  end)
   if ok and shown then return end
   if shownRole or not ok then pcall(hide) end
   if not ok then
    -- HUD teardown and respawn are normal: drop the widgets and look again a little later.
+   current=nil
    pcall(remove)
    retryUntil=clock()+M.RETRY_SECONDS
    note('tick_'..tostring(shown):sub(1,60),'OBJECTIVE_BAR_UNAVAILABLE|reason='..tostring(shown):gsub('[\r\n|]',' '):sub(1,160))
   end
  end
- -- The frame loop: client_tick (once a second) calls M.tick to keep it alive with the current controller.
- local loop={running=false,token=0,kept=0,stepped=0}
+ -- The loop: client_tick (once a second) calls M.tick to keep it alive with the current controller. It aims every
+ -- AIM_SECONDS and runs at frame rate only while a bar is shown; otherwise it waits AIM_MS between steps.
+ local loop={running=false,token=0,kept=0,stepped=0,aimAt=0}
  local function start()
   loop.token=loop.token+1
   local mine=loop.token
-  loop.running=true
+  loop.running,loop.aimAt=true,0
   local function step()
    if mine~=loop.token then return end
-   loop.stepped=clock()
-   update(loop.pc,loop.cm)
+   local now=clock()
+   loop.stepped=now
+   local aiming=now>=loop.aimAt
+   if aiming then loop.aimAt=now+M.AIM_SECONDS end
+   update(loop.pc,loop.cm,aiming)
    if not next(entries) or not valid(loop.pc) or clock()-loop.kept>M.KEEPALIVE_SECONDS then
-    loop.running=false
+    loop.running,current=false,nil
     if shownRole then pcall(hide) end
     return
    end
-   local ok,handle=pcall(schedule,M.FRAME_MS,step)
+   local ok,handle=pcall(schedule,shownRole and M.FRAME_MS or M.AIM_MS,step)
    if not ok or type(handle)~='number' then
     loop.running=false
     note('frame_timer','OBJECTIVE_BAR_UNAVAILABLE|reason=frame_timer')
@@ -397,7 +415,7 @@ return function(env)
  end
  function M.stop()
   entries={}
-  loop.token,loop.running,loop.pc=loop.token+1,false,nil
+  loop.token,loop.running,loop.pc,current=loop.token+1,false,nil,nil
   retryUntil=0
   pcall(remove)
  end
