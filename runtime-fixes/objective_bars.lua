@@ -10,8 +10,9 @@
 --   Default__TrHUD: ColorFriend (119,186,255), ColorEnemy (248,83,83), ObjectiveInfoMaxDist 20000;
 --     m_OverheadNumberColorShieldMax (83,83,255), TA's shield colour.
 -- The two placements are 6 apart; the shield bar sits directly above the health bar, 6 tall, as DeadManWalking
--- described TA. The vehicle station (TrVehicleStation: 4000 health, drawn for enemies) is not here: ours is a
--- client-only plain actor with no health yet.
+-- described TA. The vehicle station (TrVehicleStation: 4000 health, m_bPostRenderForEnemy, m_sScreenName "Vehicle
+-- Station", TrStation MarkerOffset 48, no shield health) draws its health from its hidden retail radar
+-- (T3BackEndServer#947, client-station-radar), aimed through the station's own client pack collision.
 -- Health and shield are the replicated retail actor's own native GetHealth/GetHealthMax and GetShields/GetShieldsMax
 -- (TribesRivals.exe); the host sends nothing for it. Local-only HUD: any failure hides the bars and logs once; it
 -- never ends the match.
@@ -26,6 +27,7 @@ return function(env)
   generator={name='Generator',width=150,marker=96,shield=false},
   base_turret={name='Base Turret',width=75,marker=130,shield=true},
   sensor={name='Radar Sensor',width=75,marker=96,shield=true},
+  vehicle_station={name='Vehicle Station',width=75,marker=48,shield=false},
  }
  M.BAR_Y,M.BAR_HEIGHT=30,10
  M.SHIELD_HEIGHT=36-30

@@ -139,6 +139,8 @@ class VehicleSceneryTests(unittest.TestCase):
         start = template.index('local asset_pack_runtime=function(env)')
         runtime = template[start:template.index('local assetPacks=asset_pack_runtime(', start)]
         self.run_lua(runtime + """
+        -- No replicated radars here (the #947 station radar pass looks for them).
+        function FindAllOf() return {} end
         local world,gs=object('Game'),object('/Game/Maps/Community/Fixture')
         function gs:GetWorld() return world end
         local pc,fleet=object('Local')
