@@ -242,6 +242,15 @@
       "in_game": "pending: compare both score bars during drops, returns and new pickups on Blueshift."
     },
     {
+      "id": "flag-objective-viewer-team",
+      "issues": [937],
+      "summary": "Refresh moving flag widgets once when the local viewer changes teams.",
+      "code": ["lua/client.lua"],
+      "depends_on": ["flag-hud-late-state", "Confirmed local team and persistent flag widget identity."],
+      "guards": ["test_flag_marker_projection.RetailFlagOverlayTest.test_viewer_switch_refreshes_moving_flag_once"],
+      "in_game": "pending: switch teams while a flag is carried or loose"
+    },
+    {
       "id": "flag-hud-late-state",
       "issues": [937],
       "summary": "Repair a late carrier or home update on a loose flag and repeated reversals of local CTF stand labels.",

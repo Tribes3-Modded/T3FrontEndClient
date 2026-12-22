@@ -942,6 +942,24 @@ assert(#errors==0)
 return true
 ''')
 
+    def test_viewer_switch_refreshes_moving_flag_once(self):
+        self.run_lua(self.HELD + r'''
+local home=overlay.Flags.items[1]
+local before=widget.heldCalls
+ps.r_TeamId=0;tick(3)
+assert(widget.heldCalls==before)
+ps.r_TeamId=2;tick(4);tick(5)
+assert(widget.heldCalls==before+1,'carried flag missed team switch')
+assert(widget.CachedHolderInfo.Holder==enemy)
+attach(two,nil);two.heldBy={bReturned=false};tick(6)
+before=widget.heldCalls
+ps.r_TeamId=1;tick(7);tick(8)
+assert(widget.heldCalls==before+1,'loose flag missed team switch')
+assert(not widget.CachedHolderInfo.Holder and not widget.CachedHolderInfo.bReturned)
+assert(home.heldCalls==0 and #errors==0)
+return true
+''')
+
     def test_late_carrier_callback_cannot_reclaim_a_dropped_marker(self):
         self.run_lua(self.HELD + r'''
 local carry=two.heldBy
