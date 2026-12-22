@@ -111,6 +111,17 @@ class VehicleActions:
             self.partial = b'!'
 
     def _read(self):
+        # FIX(vehicle-event-reader) #258
+        # Depends on: checking file identity on every attempt and keeping poll's original shot deadline.
+        for attempt in range(4):
+            try:
+                return self._read_once()
+            except OSError as exc:
+                if attempt == 3 or getattr(exc, 'winerror', None) not in (32, 33):
+                    raise
+                time.sleep(.005)
+
+    def _read_once(self):
         path = self.run / 'events.txt'
         try:
             info = path.lstat()
@@ -129,8 +140,8 @@ class VehicleActions:
             self.identity = key
             stream.seek(self.offset)
             data = stream.read(meta.st_size-self.offset)
-            self.offset += len(data)
-            return data
+        self.offset += len(data)
+        return data
 
     def _outcome(self, code):
         # Only closed codes, once per run. No event text, IDs or credentials.
@@ -301,11 +312,16 @@ class VehicleActions:
             self._outcome('worker_unavailable')
 
     def watch(self, stop, active):
-        while not stop.wait(.1):
-            try:
+        try:
+            while not stop.wait(.1):
                 if active() and not self.poll(active):
                     return
-            except (OSError, ValueError, RuntimeError):
-                # Never follow another run or print the event contents or admission.
-                self._outcome('relay_stopped')
-                return
+        except (OSError, ValueError, RuntimeError):
+            # Never follow another run or print the event contents or admission.
+            self._outcome('relay_stopped')
+        finally:
+            # FIX(vehicle-event-reader) #258
+            # Depends on: the fire worker checking its ride again after the foreground check.
+            self.ride += 1
+            self.bound = self.confirmed = 0
+            self.ready = False
