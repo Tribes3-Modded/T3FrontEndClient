@@ -74,7 +74,7 @@ class ShotVisualTests(unittest.TestCase):
             assert(#actions==0)
         """)
 
-    def test_only_local_crew_projects_own_next_barrel_and_clears_guide_on_menu(self):
+    def test_only_local_crew_projects_steady_bore_mark_and_clears_guide_on_menu(self):
         lua = LuaRuntime()
         lua.globals().hash = TA_VEHICLE_PACK[1]
         lua.globals().modules = lua.table()
@@ -124,16 +124,86 @@ class ShotVisualTests(unittest.TestCase):
         function body:K2_GetComponentRotation()return {Pitch=0,Yaw=-90,Roll=0}end
         service.health(pc,'6|0|1500|1500')
         tick()
-        assert(mark.parent and mark.text=='+' and math.abs(mark.at.X-(640-75.5*1.92)/1.25)<.01)
+        -- FIX(vehicle-steady-guide) #747: midway between PilotGun01 (+75.5) and PilotGun02 (-75).
+        assert(mark.parent and mark.text=='+' and math.abs(mark.at.X-(640-.25*1.92)/1.25)<.01)
         assert(mark.at.Y==192)
         service.shot(pc,'6|1|100|-145|20|40100|-145|20')
-        tick();assert(math.abs(mark.at.X-(640+75*1.92)/1.25)<.01)
+        tick();assert(math.abs(mark.at.X-(640-.25*1.92)/1.25)<.01)
         pc.bShowMouseCursor=true;tick();assert(not mark.parent)
         pc.bShowMouseCursor=false;tick();assert(mark.parent)
         pc.off=true;tick();assert(not mark.parent)
         pc.off=false;tick();assert(mark.parent)
         service.stop();assert(not mark.parent and not label.parent)
         """)
+
+    def test_guide_mark_holds_still_when_the_shot_number_changes(self):
+        # FIX(vehicle-steady-guide) #747, interim until backend #927: a weapon with two barrels shows
+        # one mark at the midpoint of their bores, the same before and after every shot. The
+        # one-barrel Beowulf seats keep their own bore.
+        for role, passenger, mid in (('scout_flier', False, (75.5 - 75) / 2), ('grav_cycle', False, (-14.6235 + 13.3765) / 2),
+                                     ('assault_tank', False, None), ('assault_tank', True, None)):
+            with self.subTest(role=role, passenger=passenger):
+                lua = LuaRuntime()
+                lua.globals().hash = TA_VEHICLE_PACK[1]
+                lua.globals().modules = lua.table()
+                for name in MODULES:
+                    lua.globals().modules[name] = lua.execute((RUNTIME / f'vehicle_{name}.lua').read_text('utf-8'))
+                lua.globals().maths = lua.execute((RUNTIME / 'asset_pack_shapes.lua').read_text('utf8'))
+                lua.globals().role, lua.globals().passenger = role, passenger
+                lua.globals().mid = mid
+                lua.execute(FIXTURE + """
+                env.rows.packs={{id='TA-VEH',sha256=hash}}
+                env.rows.roles={[role]={pack='TA-VEH',source_scale=1}}
+                env.shapes.rotate,env.shapes.rotator_quat=maths.rotate,maths.rotator_quat
+                local factory=modules.hud
+                modules.hud=function(e)
+                 local hud,remove,guide=factory(e)
+                 return hud,remove,function(row,pass,ray,seq,now,aim)
+                  if row then
+                   marks={}
+                   for shot=0,3 do
+                    seen=nil
+                    guide(row,pass,ray,shot,now+shot*.03,aim)
+                    marks[shot]=seen
+                   end
+                   local _,_,at=ray(row.role,pass,row.hull.body,0,12000,aim)
+                   own=at
+                  end
+                  return guide(row,pass,ray,seq,now+.2,aim)
+                 end
+                end
+                local layout,lookup=object(),StaticFindObject
+                function layout:GetViewportSize(c)return {X=1280,Y=720} end
+                function layout:GetViewportScale(c)return 1 end
+                function StaticFindObject(name)
+                 if name=='/Script/UMG.Default__WidgetLayoutLibrary' then return layout end
+                 if name=='/Script/Engine.SoundBase' then return nil end
+                 return lookup(name)
+                end
+                function pc:ProjectWorldLocationToScreen(pos,out)
+                 seen=pos;out.ScreenLocation={X=640,Y=240};return true
+                end
+                service=modules.runtime(env)
+                local v
+                if passenger then v=crewVehicle(6,role);ride(6) else v=vehicle(6,role);possess(v) end
+                function v:K2_GetActorLocation()return {X=100,Y=0,Z=0}end
+                tick()
+                local body=visible[6].hull.body
+                function body:K2_GetComponentLocation()return v:K2_GetActorLocation()end
+                function body:K2_GetComponentRotation()return {Pitch=0,Yaw=-90,Roll=0}end
+                service.health(pc,'6|0|1500|1500')
+                tick()
+                assert(marks and marks[0] and own,'guide projected')
+                local function near(a,b) return math.abs(a.X-b.X)<1e-6 and math.abs(a.Y-b.Y)<1e-6 and math.abs(a.Z-b.Z)<1e-6 end
+                for shot=1,3 do assert(near(marks[shot],marks[0]),'mark moved with the shot number') end
+                if mid then
+                 -- Yaw -90: the model's +X is world -Y; 1.92 is the fixture's centimetres per source unit.
+                 assert(math.abs(marks[0].Y+mid*1.92)<.01,'mark at the midpoint of the two bores')
+                else
+                 assert(near(marks[0],own),'one-barrel seat keeps its own bore')
+                end
+                service.stop()
+                """)
 
     def test_observer_hears_one_resident_shot_and_tracks_flight_then_hit(self):
         self.scene("""

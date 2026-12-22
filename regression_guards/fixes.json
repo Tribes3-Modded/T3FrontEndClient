@@ -1308,7 +1308,7 @@
         258,
         748
       ],
-      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, and a disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride.",
+      "summary": "Hide our infantry's first-person weapon visuals during a confirmed chase view and restore them on exit. Until #748 it hid only the two Heavy Spinfusor 1P energy assets owned by the infantry actor, so a light-armour pawn's disc effect stayed lower right through a whole ride (test-v2026.12.22.001). It now hides every visible component attached under our own infantry's GetGunMesh1P, whatever the weapon, asset, class or spawning actor, and restores exactly those that are still under the same gun. One VEHICLE_GUN_EFFECTS_HIDDEN|<count> line per ride.",
       "depends_on": [
         "Host viewer admission and current world, vehicle identity and local camera ownership.",
         "Every first-person weapon visual attaching under ValCharacter.GetGunMesh1P, walked with SceneComponent.GetNumChildrenComponents and GetChildComponent."
@@ -1321,6 +1321,24 @@
         "runtime-fixes/vehicle_client.lua"
       ],
       "in_game": "pending (#748): in each craft's chase view no first-person weapon effect shows, for every weapon carried, and it is back on exit; the log has one VEHICLE_GUN_EFFECTS_HIDDEN line per ride. Earlier check: on Blueshift, order each craft while an opponent watches; check the pad, moving mesh, return to infantry, weapon effects and late join."
+    },
+    {
+      "id": "vehicle-steady-guide",
+      "issues": [
+        747
+      ],
+      "summary": "Interim until T3BackEndServer#927: the yellow guide mark followed the next barrel, so on the Shrike and Grav Cycle it jumped side to side with each shot (test-v2026.12.22.001). It now sits at the midpoint of all barrels' bores, from the mount data (ray() for shots 0, 1, ... until the barrel number wraps), with no vehicle names. One-barrel seats (the Beowulf) and the Beowulf aim are unchanged. TA converges each shot from its barrel on the camera's aim point (TrVehicle.GetWeaponAim); until #927 does the same, shots land about 0.75 m to either side of the mark.",
+      "code": [
+        "runtime-fixes/vehicle_hud.lua"
+      ],
+      "in_game": "pending (#747): in the Shrike and the Grav Cycle the yellow mark holds still while firing; the Beowulf mark still follows its turret.",
+      "depends_on": [
+        "vehicle_mounts ray() returning each barrel's bore and its 1-based barrel number, barrel = shot % barrels + 1."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotVisualTests.test_guide_mark_holds_still_when_the_shot_number_changes",
+        "test_vehicle_shot.ShotVisualTests.test_only_local_crew_projects_steady_bore_mark_and_clears_guide_on_menu"
+      ]
     },
     {
       "id": "vehicle-exit-view",
