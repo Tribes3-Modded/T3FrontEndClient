@@ -242,6 +242,47 @@ class ForceFieldAccessTest(unittest.TestCase):
             self.assertIn("if tag=='t3forcefieldrulesv1' then receive=env.forceFieldRules end", source, path)
         self.assertIn(' forceFieldRules=receive_force_field_rules,\n', (ROOT / 'lua/client.lua').read_text(encoding='utf-8'))
 
+    # vehicle-force-field-pass (T3BackEndServer#995): the client's vehicle sweep leaves out the same fields as the host.
+    def vehicle_env(self, gates, rules=None):
+        actor = self.field(1000, 0, 1, {'name': 'f'})
+        self.lua.execute('return function(a) local b=a.Box '
+                         'b.K2_GetComponentLocation=function() return {X=1000,Y=0,Z=100} end '
+                         'b.GetScaledBoxExtent=function() return {X=10,Y=300,Z=200} end '
+                         'b.K2_GetComponentRotation=function() return {Pitch=0,Yaw=0,Roll=0} end end')(actor)
+        self.fakes.actors[1] = actor
+        descriptors = self.lua.execute(f'return {{DraftT2005={{world="{WORLD}",shield_access={{{",".join(gates)}}}}}}}')
+        env = self.fakes.env(descriptors)
+        if rules:
+            env.rules = self.lua.table(**rules)
+        tick = self.access(env)
+        tick(self.fakes.gs, self.fakes.pc)
+        hull = self.lua.execute('return function(x) return {{component={K2_GetComponentLocation=function() '
+                                'return {X=x,Y=0,Z=100} end},extent={X=100,Y=100,Z=100}}} end')
+
+        def passes(team, x=5000):
+            out = env.vehicle_ignores(team, hull(x))
+            return len(out) == 1 and out[1].GetAddress(out[1]) == 'f'
+        return passes
+
+    def test_vehicles_pass_only_where_the_row_or_lobby_says_so(self):
+        ta = ('{id="TA",team=1,power_group="G1",passable="team",shots="none",vehicles="players",'
+              'position_cm={1000,0,100},yaw_degrees=0,half_size_cm={300,200}}')
+        passes = self.vehicle_env([ta])
+        self.assertEqual((passes(1), passes(2)), (True, False))
+        self.assertTrue(passes(2, 1050))  # Already inside: never trapped.
+        t2 = self.vehicle_env([gate('B', 1, 'team', 1000)])
+        self.assertEqual((t2(1), t2(2), t2(2, 1050)), (False, False, False))  # T2 rows: as before.
+        lobby = self.vehicle_env([gate('B', 1, 'team', 1000)], rules={'players': 'enemy'})
+        self.assertEqual((lobby(1), lobby(2)), (False, True))
+
+    def test_the_vehicle_runtime_gets_the_mirror_with_this_players_team(self):
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn('return mirrorFieldEnv.vehicle_ignores(ps.r_TeamId,boxes)', source)
+        self.assertIn('local mirrorFieldEnv,vehicleFieldFailed=nil,false\n', source)
+        self.assertLess(source.index('local mirrorFieldEnv,vehicleFieldFailed'), source.index('fieldIgnores=function(_,_,boxes)'))
+        for path in ('runtime-fixes/vehicle_ground.lua', 'runtime-fixes/vehicle_station.lua'):
+            self.assertIn('fieldIgnores', (ROOT / path).read_text(encoding='utf-8'), path)
+
     def test_a_failure_is_reported_once(self):
         step = self.start([gate('A', 1, 'all', 0)], [self.field(0, 0, 1, {'name': 'f'})])
         self.lua.execute('return function(a) a[1].Box.SetCollisionEnabled=function() error("no") end end')(

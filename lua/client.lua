@@ -71,6 +71,8 @@ local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,r
 -- retail look. REQUIRED FOLLOW-UP for #614 (DMW, Dec 19): step 1 is not done until the skeletal TA generator
 -- model, with its damage morphs, is installed and drawn. Only a static mesh is drawn here and nothing installs
 -- a model yet.
+-- The client's force field mirror (set below with force_field_access) and its vehicle sweep failure flag.
+local mirrorFieldEnv,vehicleFieldFailed=nil,false
 local asset_pack_runtime=function(env)
  local valid,report,descriptors=env.valid,env.report,env.descriptors
  local GENERATOR='BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C'
@@ -546,6 +548,22 @@ local asset_pack_runtime=function(env)
      owner,vehicleState=pc,gs
      local start=assert(loadfile(directory()..'vehicle_runtime.lua'))()
      vehicles=start({world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+      -- FIX(vehicle-force-field-pass) T3BackEndServer#995: this client predicts only its own player's vehicle, so its
+      -- pilot's team is this player's. A failure leaves out no field (blocked, as before) and is reported once.
+      -- Depends on: force_field_access's env.vehicle_ignores.
+      fieldIgnores=function(_,_,boxes)
+       local ok,result=pcall(function()
+        local ps=pc.PlayerState
+        if not (mirrorFieldEnv.vehicle_ignores and valid(ps)) then return {} end
+        return mirrorFieldEnv.vehicle_ignores(ps.r_TeamId,boxes)
+       end)
+       if ok then return result end
+       if not vehicleFieldFailed then
+        vehicleFieldFailed=true
+        report('VEHICLE_FORCE_FIELD_UNAVAILABLE|'..tostring(result):sub(1,200))
+       end
+       return {}
+      end,
       report=report,directory=directory(),shapes=module(),rows=row.asset_pack_gameplay,actors=row.asset_pack_actors,
       load=env.load_asset,resolveSound=row.resolve_vehicle_sound or row.resolve_sound,
       pads=vehiclePads,padMeshes=padMeshes,sceneryMeshes=sceneryMeshes,player=SPECTATOR_ROLE=='player',
@@ -3996,6 +4014,7 @@ local force_field_access=function(env)
   for key,value in pairs(gate) do row[key]=value end
   row.passable=rules.players or gate.passable or 'team'
   row.shots=rules.shots or gate.shots or 'all'
+  row.vehicles=(rules.players~=nil or gate.vehicles=='players') and 'players' or nil
   return row
  end
  local MATCH_CM=150
@@ -4112,6 +4131,43 @@ local force_field_access=function(env)
   report('FORCE_FIELD_ACCESS|gate='..tostring(gate.id)..'|passable='..tostring(gate.passable or 'team')
          ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or ''))
  end
+ -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's vehicle sweep leaves out, as the
+ -- host's powered_shields vehicle_ignores: every field the pilot's team may pass, and any the hull is already inside.
+ -- Depends on: the shared vehicle_ground.lua appending env.fieldIgnores to its ActorsToIgnore, and client.lua handing
+ -- this to the vehicle runtime with the local player's team (the pilot of the vehicle it predicts).
+ local function quaternion(r)
+  local p,y,w=math.rad(r.Pitch)*.5,math.rad(r.Yaw)*.5,math.rad(r.Roll)*.5
+  local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(w),math.cos(w)
+  return {X=cr*sp*sy-sr*cp*cy,Y=-cr*sp*cy-sr*cp*sy,Z=cr*cp*sy-sr*sp*cy,W=cr*cp*cy+sr*sp*sy}
+ end
+ local function unrotate(q,v)
+  local x,y,z,w=-q.X,-q.Y,-q.Z,q.W
+  local tx,ty,tz=2*(y*v[3]-z*v[2]),2*(z*v[1]-x*v[3]),2*(x*v[2]-y*v[1])
+  return {v[1]+w*tx+y*tz-z*ty,v[2]+w*ty+z*tx-x*tz,v[3]+w*tz+x*ty-y*tx}
+ end
+ function env.vehicle_ignores(team,boxes)
+  local out={}
+  for _,entry in pairs(fields) do
+   if entry and entry.gate.vehicles=='players' and valid(entry.actor) and valid(entry.actor.Box) then
+    if permits(entry.gate,team) then
+     out[#out+1]=entry.actor
+    else
+     local box=entry.actor.Box
+     local c,e,q=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),quaternion(box:K2_GetComponentRotation())
+     for _,hull in ipairs(boxes or {}) do
+      local p,x=hull.component:K2_GetComponentLocation(),hull.extent
+      local reach=math.sqrt(x.X*x.X+x.Y*x.Y+x.Z*x.Z)
+      local l=unrotate(q,{p.X-c.X,p.Y-c.Y,p.Z-c.Z})
+      if math.abs(l[1])<=e.X+reach and math.abs(l[2])<=e.Y+reach and math.abs(l[3])<=e.Z+reach then
+       out[#out+1]=entry.actor
+       break
+      end
+     end
+    end
+   end
+  end
+  return out
+ end
  local function pass(entry,capsule,team)
   if entry.gate.passable=='all' or not valid(capsule) then return end
   local key=tostring(capsule:GetAddress())
@@ -4184,8 +4240,9 @@ local function receive_force_field_rules(_,text)
  forceFieldRules.players,forceFieldRules.shots,forceFieldRules.received=players,shots,true
  report('FORCE_FIELD_RULES_RECEIVED|players='..tostring(players or '')..'|shots='..tostring(shots or ''))
 end
-local mirror_field_access=force_field_access({valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
- find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end})
+mirrorFieldEnv={valid=valid,report=report,descriptors=mapDefinitions,rules=forceFieldRules,
+ find=FindAllOf,scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end}
+local mirror_field_access=force_field_access(mirrorFieldEnv)
 
 local style_force_fields=force_field_styles({valid=valid,report=report,descriptors=mapDefinitions,
  load=load_community_asset,find=FindAllOf,object=StaticFindObject,now=os.clock,
