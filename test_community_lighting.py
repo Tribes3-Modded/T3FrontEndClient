@@ -7,7 +7,7 @@ from lupa.lua54 import LuaRuntime
 
 
 SOURCE = (Path(__file__).with_name('lua') / 'client.lua').read_text(encoding='utf-8')
-PROFILE = SOURCE[SOURCE.index('local configure_community_lighting='):SOURCE.index('local configure_stock_clouds=')]
+PROFILE = SOURCE[SOURCE.index('local configure_community_lighting='):SOURCE.index('local starterWeaponLoadout')]
 FIXTURE = r"""
 local f={reads=0,writes=0,reports={},actors={}}
 local world={}

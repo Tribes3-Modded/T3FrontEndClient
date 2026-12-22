@@ -79,11 +79,7 @@ def verify_runtime_copies(root):
     factories = HOST_FACTORIES if host else STARTER_FACTORIES
     for stem, factory, gap in factories:
         embedded(live, data, stem, f'local {factory}=(function()', '\n' * gap + 'end)()')
-    if host:
-        layouts = lua / 'legacy_objective_layouts.lua'
-        embedded(layouts, layouts.read_bytes(), 'edition_2026_turret_pads',
-                 ' local pads=(function()', ' end)()')
-    else:
+    if not host:
         embedded(live, data, 'mission_boundary_warning',
                  '-- BEGIN SHARED mission_boundary_warning.lua',
                  '-- END SHARED mission_boundary_warning.lua')

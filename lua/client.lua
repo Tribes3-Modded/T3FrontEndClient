@@ -57,20 +57,6 @@ local function scope()
     return sys
 end
 local mapDefinitions=assert(loadfile(@@MAP_DEFINITIONS@@))()
--- The sand release changes only this tile's authored mesh identity.
-do
-    local center='/Game/Community/RollercoasterSand2026/SM_RollercoasterCenter'
-    local asset=io.open(GAME_CONTENT..center:sub(6)..'.uasset','rb')
-    if asset then
-        asset:close()
-        for _,row in ipairs(mapDefinitions.Rollercoaster2026.geometry) do
-            if row.actor=='StaticMeshActor_47' then
-                row.asset=center..'.SM_RollercoasterCenter'
-                break
-            end
-        end
-    end
-end
 local configure_geometry=assert(loadfile(@@GEOMETRY@@))()({valid=valid,report=report,signature=signature,settings=assert(loadfile(@@LEVEL_SETTINGS@@))(),descriptors=mapDefinitions})
 local configure_weather=assert(loadfile(@@SNOWBLIND_WEATHER@@))()({valid=valid,report=report,scope=scope,descriptors=mapDefinitions})
 -- T3_ASSET_PACK_CLIENT_V1
@@ -6760,67 +6746,6 @@ local configure_community_lighting=(function()
     end
 end)()
 
-local configure_stock_clouds=(function()
-    local descriptor=mapDefinitions[@@STOCK_CLOUD_MAP@@]
-    local attemptedWorld
-    return function(gs,sys)
-        if not descriptor or not gs:GetFullName():find(descriptor.world,1,true) then return end
-        local world=gs:GetWorld()
-        if not valid(world) or same_object(world,attemptedWorld) then return end
-        local spawned
-        local ok,why=pcall(function()
-            local cloud
-            for _,actor in ipairs(FindAllOf('VolumetricCloud') or {}) do
-                if valid(actor) and same_object(actor:GetWorld(),world) then
-                    assert(not cloud,'multiple_volumetric_clouds')
-                    cloud=actor
-                end
-            end
-            local myrkwood=descriptor.name=='KatabaticMyrkwood'
-            if not cloud and not myrkwood then return end
-            attemptedWorld=world
-            local path='/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst'
-            local material=StaticFindObject(path)
-            if not valid(material) then material=LoadAsset(path) end
-            assert(valid(material) and material:GetFullName()=='MaterialInstanceConstant '..path,'stock_cloud_material_required')
-            if not cloud then
-                local class=loaded('/Script/Engine.VolumetricCloud','Class /Script/Engine.VolumetricCloud')
-                spawned=world:SpawnActor(class,{X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0})
-                cloud=spawned
-            end
-            assert(valid(cloud) and same_object(cloud:GetWorld(),world),'volumetric_cloud_actor_required')
-            local component=cloud.VolumetricCloudComponent
-            assert(valid(component),'volumetric_cloud_component_required')
-            component:SetMaterial(material)
-            assert(same_object(component.Material,material),'stock_cloud_material_readback_failed')
-            if descriptor.name~='Stonehenge2026' and component.ViewSampleCountScale<1 then
-                component:SetViewSampleCountScale(1.0)
-                assert(component.ViewSampleCountScale==1.0,'stock_cloud_sample_count_readback_failed')
-            end
-            if spawned or descriptor.name=='Stonehenge2026' then
-                component:SetLayerBottomAltitude(3.5)
-                component:SetLayerHeight(4.0)
-                assert(component.LayerBottomAltitude==3.5 and component.LayerHeight==4.0,'stock_cloud_layer_readback_failed')
-            end
-            if descriptor.name~='Stonehenge2026' then
-                -- Shipping clients ignore -ini overrides. Configure the
-                -- native temporal reconstruction path in the selected world.
-                sys:ExecuteConsoleCommand(gs,'r.VolumetricRenderTarget.Mode 2',nil)
-                sys:ExecuteConsoleCommand(gs,'r.VolumetricRenderTarget 1',nil)
-                assert(sys:GetConsoleVariableIntValue('r.VolumetricRenderTarget.Mode')==2 and
-                       sys:GetConsoleVariableIntValue('r.VolumetricRenderTarget')==1,'stock_cloud_temporal_mode_readback_failed')
-                report('STOCK_CLOUD_TEMPORAL_RECONSTRUCTION|map='..descriptor.name..'|mode=2')
-            end
-            report('STOCK_CLOUD_PROFILE_APPLIED|map='..descriptor.name)
-        end)
-        if not ok then
-            attemptedWorld=world
-            if valid(spawned) then pcall(function() spawned:K2_DestroyActor() end) end
-            report('STOCK_CLOUD_PROFILE_UNAVAILABLE|'..tostring(why))
-        end
-    end
-end)()
-
 local starterWeaponLoadout = (function()
     local choice = nil -- Starter weapon loadout
     if not choice then return nil end
@@ -7640,7 +7565,6 @@ local function client_tick(sys)
     local gs=state();if not gs or gs:HasAuthority() then return suspend_match_services() end
     configure_geometry(gs)
     configure_community_lighting(gs)
-    configure_stock_clouds(gs,sys)
     if clientWorld~=gs:GetFullName() then clientWorld=gs:GetFullName();report("CLIENT_WORLD|"..clientWorld) end
     local pcs=FindAllOf("ValPlayerController") or {};if #pcs~=1 or not valid(pcs[1]) then return suspend_match_services() end
     local pc=pcs[1];if not pc:IsLocalPlayerController() or pc:HasAuthority() then return suspend_match_services() end

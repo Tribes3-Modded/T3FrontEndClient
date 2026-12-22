@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-21
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client, backend
 
@@ -157,3 +157,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-20: Refs #633, #614. GS01 test .004/.005 (Blueshift): every skeletal pack model fell back to retail and the vehicle pad did not show, because retail has no SetForceRefPose (absent from TribesRivals.exe). Fix (dev/aoakeley): bind with SetSkinnedAssetAndUpdate(mesh, true), set the reflected bForceRefpose flag only as a guarded hint, keep the per-bone pose check mandatory; same in vehicle_scenery.lua. Retail stubs without SetForceRefPose, unit tests and revert proofs only; not yet seen in game.
 - 2026-12-21: Dec 21: opened #710: damnation_water.lua calls K2_LineTraceComponent with 8 of 9 parameters, stopping splash and water audio after the first ski-water crossing (read from code). Listed as the known exception in the #692 arity guard; fix follows as its own PR.
 - 2026-12-21: Dec 21: #710 fixed on dev/aoakeley: damnation_water.lua now passes all 9 K2_LineTraceComponent arguments; the arity guard's exception is removed and the water test fake refuses other counts. Unit tests only; splashes after a ski crossing not yet heard in game.
+- 2026-12-22: T3BackEndServer#978 (#738): the client drops its special cases for the retired 2026 editions and KatabaticMyrkwood (stock clouds, the Rollercoaster sand tile) with the host's community_maps copies (retired-bundled-maps).

@@ -167,6 +167,16 @@ DEFINITIONS=(
     MapDefinition('HighOctane','High Octane','HighOctane','Arena_HighOctane_P','ClassicShared'),
     MapDefinition('Scarabrae','Scarabrae','Scarabrae','Arena_Scarabrae_P','ClassicShared'),
     MapDefinition('SnowblindBlizzard','Snowblind (weather)','Snowblind','Arena_Snowblind_Blizzard_P'),
+)
+BY_ID={definition.id:definition for definition in DEFINITIONS}
+# FIX(retired-bundled-maps) #978: maps the host once bundled and no longer ships (DeadManWalking, Dec 22: "remove
+# the old maps and their special cases"). Installed host packages still declare them, and their package-manifest.json
+# still lists their files, so the host keeps each one's identity only to read those packages and retire it: host start
+# and the release build mark it retired, the map merge drops its files, and it never reaches a catalog, lobby or
+# rotation. A store copy of the same id the package declares keeps that identity, as when the host bundled it.
+# Depends on: portable_maps.merge_map_manifests dropping a retired map's rows by asset_group, level and shared_group;
+# host_content_sync.retire_package_maps stripping them from the release's host base.
+RETIRED_DEFINITIONS=(
     MapDefinition('HighOctane2026','High Octane (2026)','HighOctane','Arena_HighOctane_2026_P','ClassicShared'),
     MapDefinition('Damnation2026','Damnation (2026)','Damnation','Arena_Damnation_2026_P','ClassicShared'),
     MapDefinition('Scarabrae2026','Scarabrae (2026)','Scarabrae','Arena_Scarabrae_2026_P','ClassicShared'),
@@ -175,7 +185,7 @@ DEFINITIONS=(
     MapDefinition('SnowblindBlizzard2026','Snowblind Blizzard (2026)','Snowblind','Arena_Snowblind_Blizzard_2026_P'),
     MapDefinition('Rollercoaster2026','Rollercoaster (2026)','Rollercoaster','Arena_Rollercoaster_2026_P'),
 )
-BY_ID={definition.id:definition for definition in DEFINITIONS}
+RETIRED_BY_ID={definition.id:definition for definition in RETIRED_DEFINITIONS}
 LEGACY_MAPS=('Stonehenge','Snowblind','Rollercoaster')
 MAP_ID = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,39}')
 ASSET_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
@@ -246,11 +256,12 @@ def custom_definitions(value):
     # Bound the input here and the actual published selection in map_ids.
     if not isinstance(value, dict) or len(value) > MAX_MAPS:
         raise ValueError('Invalid custom map definitions.')
-    ids = {name.casefold() for name in BY_ID}
-    packages = {item.package.casefold(): name for name, item in BY_ID.items()}
+    known = {**BY_ID, **RETIRED_BY_ID}
+    ids = {name.casefold() for name in known}
+    packages = {item.package.casefold(): name for name, item in known.items()}
     result = {}
     for name, row in value.items():
-        builtin = BY_ID.get(name)
+        builtin = known.get(name)
         if (not valid_id(name) or (name.casefold() in ids and (builtin is None or builtin.native))
                 or not isinstance(row, dict)
                 or set(row) != {'label', 'asset_group', 'level'} or not valid_label(row['label'])
@@ -277,7 +288,7 @@ def map_ids(value, definitions=BY_ID):
 
 def declared_definitions(manifest):
     extra = custom_definitions(manifest.get('map_definitions', {}))
-    definitions = {**BY_ID, **extra}
+    definitions = {**BY_ID, **RETIRED_BY_ID, **extra}  # a retired id resolves only to be retired
     maps = map_ids(manifest.get('community_maps', LEGACY_MAPS), definitions)
     if not extra.keys() <= set(maps):
         raise ValueError('Custom map definition is outside the published catalog.')

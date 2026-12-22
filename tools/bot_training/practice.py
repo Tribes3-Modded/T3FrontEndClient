@@ -191,7 +191,7 @@ local practiceRecorder=assert(loadfile(@@DEMO_SCRIPT@@))()({
             raise RuntimeError('Close the existing TRIBES 3 game before opening local practice.')
         host = stage('host', host_args, host_text, dict(ROLE='host', DESTINATION='', ROTATION_SECONDS=0, MATCH_MAP=MAP))
         client = None if trainer else stage('client', client_args, client_text, dict(
-            DESTINATION=f'127.0.0.1:{port}', SHOW_FLAG_INDICATORS=True, STOCK_CLOUD_MAP='', SPECTATOR_ROLE='player',
+            DESTINATION=f'127.0.0.1:{port}', SHOW_FLAG_INDICATORS=True, SPECTATOR_ROLE='player',
             MATCH_LEASE='', WATCH_ID='', MUSIC_SETTINGS=(out / 'client/profile/Saved/Config/Windows/GameUserSettings.ini').as_posix(),
             DEMO_SCRIPT=(HERE / 'record.lua').as_posix(), DEMO_PATH=recording.as_posix(), DEMO_WORLD=definition.package))
 

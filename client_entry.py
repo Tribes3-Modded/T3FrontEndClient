@@ -22,10 +22,6 @@ from client_support import (ROOT, REL, engine_command_line, save,
 
 MODE = '/Game/Topaz/Game/BP_TopazGameMode_CTF_Persistent_BotBackfill.BP_TopazGameMode_CTF_Persistent_BotBackfill_C'
 SPECTATOR_CONTRACT = 'native-spectator-v1'
-STOCK_CLOUD_MAPS = frozenset({
-    'Damnation2026', 'HighOctane2026', 'KatabaticMyrkwood', 'Rollercoaster2026',
-    'Scarabrae2026', 'Snowblind2026', 'SnowblindBlizzard2026', 'Stonehenge2026',
-})
 
 # The signed Direct release can refresh weather independently of the archive.
 # A full archive can also supply the runtime and map descriptors on its own.
@@ -1267,7 +1263,6 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
         if args.test_source:
             argv.append('-MULTIHOME=' + args.test_source)
         argv += ['-nullrhi', '-nosound', '-unattended'] if args.headless else ['-d3d11'] + (['-fullscreen'] if player_profile.fullscreen_default else [])
-        cloud_map = args.expected_map if not args.headless and args.expected_map in STOCK_CLOUD_MAPS else ''
         if args.spectate and (any(not (ROOT/name).is_file()for name in ('lua/spectator_client.lua','lua/spectator_materials.lua'))
                 or any('@@' + tag + '@@' not in template for tag in
                        ('SPECTATOR_ROLE', 'SPECTATOR_RUNTIME', 'SPECTATOR_MATERIAL_RUNTIME', 'MATCH_LEASE', 'WATCH_ID'))):
@@ -1334,7 +1329,6 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             switch_off = 'local missionBoundaryWarnings=false' + chr(10)
             assert template.count(switch_on) == 1, 'boundary warning switch missing'
             template = template.replace(switch_on, switch_off)
-        template = template.replace('@@STOCK_CLOUD_MAP@@', json.dumps(cloud_map))
         template = template.replace('@@GAME_CONTENT@@', json.dumps((game / 'Topaz/Content').as_posix(), ensure_ascii=False))
         settings_path = profile / 'Saved/Config/Windows/GameUserSettings.ini'
         template = template.replace('@@MUSIC_SETTINGS@@', json.dumps(settings_path.as_posix(), ensure_ascii=False))

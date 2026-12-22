@@ -65,7 +65,7 @@ class PublicTargetWaitTest(unittest.TestCase):
 
         def state():
             return {'team': 'blue', 'id': 'public', 'round': 1,
-                    'map': 'HighOctane2026', 'target': {'grant': True} if now >= 60 else None}
+                    'map': 'Katabatic', 'target': {'grant': True} if now >= 60 else None}
 
         lobby = SimpleNamespace(public_state=state, lock=threading.Lock(),
                                 _validated_target=Mock(return_value={'endpoint': 'loopback'}))
@@ -171,7 +171,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
         (root / 'lib/owned_native_session.py').write_text('')
         (root / 'package-manifest.json').write_text(json.dumps({'startup_contract': 'verified-child-map-v1'}))
         self.current = ('public-server', 1)
-        self.map = 'HighOctane2026'
+        self.map = 'Katabatic'
         self.calls = []
         self.launched = {}
         self.closing = threading.Event()
@@ -181,7 +181,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
                                 public_join=lambda name: self.calls.append(('join', name)),
                                 public_leave=lambda: self.calls.append(('leave', None)))
         self.game = DirectGame(lobby, root, root / 'source', root / 'workspace', root / 'control',
-                               catalog_loader=lambda _: {'HighOctane2026': 'a'*64, 'Stonehenge2026': 'a'*64})
+                               catalog_loader=lambda _: {'Katabatic': 'a'*64, 'Drydock': 'a'*64})
         self.game.owner.run_owned_job = self.run_owned_job
         self.addCleanup(self.finish)
 
@@ -211,7 +211,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
     def begin_rotation(self):
         self.assertEqual(self.game.start_public('Player'), 'starting')
         self.current = ('public-server', 2)
-        self.map = 'Stonehenge2026'
+        self.map = 'Drydock'
         results = []
         thread = threading.Thread(target=lambda: results.append(self.game.continue_public(self.current)))
         thread.start()
@@ -236,7 +236,7 @@ class PublicRoundReconnectTest(unittest.TestCase):
         self.assertEqual(self.game.public_round, self.current)
         self.assertTrue(self.successor_started.wait(5))
         argv = self.launched[self.current]
-        self.assertEqual(argv[argv.index('--expected-map') + 1], 'Stonehenge2026')
+        self.assertEqual(argv[argv.index('--expected-map') + 1], 'Drydock')
         self.assertIn('--show-flag-indicators', argv)
         self.assertEqual(self.calls[:4], [('join', 'Player'), ('process', ('public-server', 1)),
                                           ('cleaned', ('public-server', 1)), ('join', 'Player')])
