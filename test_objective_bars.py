@@ -205,7 +205,8 @@ bars.tick(pc,2.5)
         self.assertEqual(kinds, ['Image', 'Image', 'Image', 'Image', 'TextBlock'])
         name = [w for w in shown if w.kind == 'TextBlock'][0]
         self.assertEqual(name.text, 'Base Turret')
-        self.assertEqual((name.slot.position.X, name.slot.position.Y), (500, 300 - 40))  # screen / DPI
+        # Screen / DPI; without bounds the marker is the top: health bar bottom 6 above it, name 40 above the origin.
+        self.assertEqual((name.slot.position.X, name.slot.position.Y), (500, 300 - 6 - 40 - 40))
         fills = sorted(w.slot.size.X for w in shown if w.kind == 'Image')
         self.assertEqual(fills, [75 * 0.25, 75 * 0.5, 75, 75])  # health quarter, shield half, two backgrounds
         lua.execute("pc.PlayerCameraManager.GetCameraRotation=function() return {Pitch=0,Yaw=90,Roll=0} end;bars.tick(pc,2.5)")
@@ -262,6 +263,101 @@ bars.tick(pc,2.5)
         self.assertTrue(any(line.startswith('OBJECTIVE_BAR_UNAVAILABLE|reason=') and 'overlay_canvas' in line
                             for line in lua.eval('log').values()))
         lua.execute('bars.stop();bars.tick(pc,2.5)')
+
+
+# A level camera at the origin looking along +X, 1920x1080 pixels at DPI 1, with a given horizontal FOV.
+PERSPECTIVE = r"""
+function perspective(fov)
+ local f=960/math.tan(math.rad(fov)/2)
+ return function(p)
+  if p.X<=1 then return nil end
+  return {X=960+p.Y/p.X*f,Y=540-p.Z/p.X*f}
+ end
+end
+function box_at(x,y,z,ex,ey,ez) return {min={X=x-ex,Y=y-ey,Z=z-ez},max={X=x+ex,Y=y+ey,Z=z+ez}} end
+function corners_top(box,project)
+ local top
+ for _,x in ipairs({box.min.X,box.max.X}) do for _,y in ipairs({box.min.Y,box.max.Y}) do
+  for _,z in ipairs({box.min.Z,box.max.Z}) do
+   local s=project({X=x,Y=y,Z=z})
+   if s then top=math.min(top or s.Y,s.Y) end
+  end
+ end end
+ return top
+end
+"""
+
+
+class PlacementTest(unittest.TestCase):
+    """FIX(objective-bar-placement) guard (#713): name and bars sit above the target's on-screen top at any distance
+    and field of view, scoped included, and never leave the screen."""
+
+    def setUp(self):
+        self.lua = runtime()
+        self.lua.execute(PERSPECTIVE)
+
+    def block(self, role='base_turret'):
+        parts = self.lua.eval('function(r) return bars.layout(r,true,1,1,1,1) end')(role)
+        top = min(parts.name.y - 8, parts.health.y, parts.shield.y if parts.shield else parts.health.y)
+        return top, parts.health.y + parts.health.height
+
+    def test_the_block_stays_above_the_projected_top_at_any_distance_and_fov(self):
+        anchor = self.lua.eval('function(fov,x,z) local b=box_at(x,0,z,150,150,200) local p=perspective(fov) '
+                               'local a=bars.anchor(b,{X=x,Y=0,Z=z+260},p) return a.X,a.Y,corners_top(b,p) end')
+        block_top, block_bottom = self.block()
+        cases = 0
+        for fov in (110, 90, 40, 20, 10, 5):           # 10 and 5: scoped zoom
+            for x in (800, 1500, 3000, 8000, 20000, 50000):
+                for z in (-1500, -300, 0, 300):          # target below, at and above eye height
+                    ax, ay, top = anchor(fov, x, z)
+                    if top - 6 - block_bottom < self.lua.eval('bars.TOP_MARGIN'):
+                        continue                         # the top is off screen: the clamp case below
+                    cases += 1
+                    with self.subTest(fov=fov, x=x, z=z):
+                        self.assertAlmostEqual(ay + block_bottom, top - 6)  # health bar bottom GAP above the top
+                        self.assertLess(ay + block_bottom, top)
+                        self.assertAlmostEqual(ax, 960)
+        self.assertGreater(cases, 80)
+
+    def test_zooming_in_never_brings_the_block_onto_the_target(self):
+        anchor = self.lua.eval('function(fov) local b=box_at(3000,0,-200,150,150,200) local p=perspective(fov) '
+                               'local a=bars.anchor(b,nil,p) return a.Y,corners_top(b,p) end')
+        _, block_bottom = self.block()
+        for fov in (90, 30, 10, 6):
+            y, top = anchor(fov)
+            with self.subTest(fov=fov):
+                self.assertLessEqual(y + block_bottom, top - 6 + 1e-6)
+
+    def test_a_target_filling_the_screen_keeps_the_block_on_screen(self):
+        y = self.lua.eval('bars.anchor(box_at(500,0,0,150,150,400),nil,perspective(10)).Y')
+        top, _ = self.block()
+        self.assertEqual(y, self.lua.eval('bars.TOP_MARGIN'))
+        self.assertGreaterEqual(y + top, 0)
+
+    def test_without_bounds_the_marker_is_the_top_and_behind_draws_nothing(self):
+        y = self.lua.eval('bars.anchor(nil,{X=1000,Y=0,Z=0},perspective(90)).Y')
+        self.assertEqual(y, 540 - 6 - 40)
+        self.assertIsNone(self.lua.eval('bars.anchor(box_at(-500,0,0,10,10,10),{X=-500,Y=0,Z=0},perspective(90))'))
+
+    def test_the_client_reads_the_bound_components_box(self):
+        lua = self.lua
+        lua.execute("""
+local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+function sys:GetComponentBounds(component,origin,extent,radius)
+ origin.Origin={X=component.at.X,Y=0,Z=100};extent.BoxExtent={X=150,Y=150,Z=200}
+end
+local project=perspective(40)
+function pc:ProjectWorldLocationToScreen(point,out,relative)
+ local s=project(point);if not s then return false end
+ out.ScreenLocation={X=s.X*2,Y=s.Y*2};return true
+end
+bars.bind('t','base_turret',objective(2,1000,4000,500,1000),{component(5000,0,0)},frame(5000),2.5)
+bars.tick(pc,2.5)
+""")
+        top = lua.eval('corners_top(box_at(5000,0,100,150,150,200),perspective(40))')
+        health = [w for w in lua.eval('shown()').values() if w.kind == 'Image' and w.slot.size.X == 75]
+        bottoms = sorted(w.slot.position.Y + w.slot.size.Y for w in health)
+        self.assertAlmostEqual(bottoms[-1], top - 6)     # health bar bottom, GAP above the turret's top
 
 
 class WiringTest(unittest.TestCase):
