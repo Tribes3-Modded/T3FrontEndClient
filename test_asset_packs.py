@@ -693,7 +693,7 @@ return log,generators
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn('shapes_path=@@ASSET_PACK_SHAPES@@', source)
         self.assertIn('assetPacks.check()', source)
-        self.assertIn(' assetPacks.tick(gs)\n', source)
+        self.assertIn(' assetPacks.tick(gs,pc)\n', source)  # the controller too, for the objective bars (#692)
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
         self.assertIn("template.replace('@@ASSET_PACK_SHAPES@@'", entry)
         self.assertIn("failure.startswith('RUNTIME_ERROR|asset_pack_')", entry)

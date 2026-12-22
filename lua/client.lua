@@ -99,11 +99,13 @@ local asset_pack_runtime=function(env)
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked
  local objectives,objectiveClock,objectiveState
+ local bars
  local function reset()
   if vehicles and vehicles.stop then vehicles.stop() end
   vehicles,owner,vehicleState=nil,nil,nil
   if turrets then turrets.stop() end
   if objectives then objectives.stop() end
+  if bars then bars.stop() end
  end
  local function directory()return assert(env.shapes_path:match('^(.*/)'),'vehicle_runtime_directory') end
  local function fail(reason)
@@ -168,6 +170,23 @@ local asset_pack_runtime=function(env)
    objectives=start
   end
   return objectives
+ end
+ -- FIX(objective-health-bars) #692: TA's objective name, shield bar and health bar over the pack generator, turret
+ -- or radar the player aims at (runtime-fixes/objective_bars.lua). A missing or failing file draws no bars, logged
+ -- once; never the match. Depends on: each built objective bound with its pack collision components and source
+ -- transform (below); the retail objective answering GetHealth/GetHealthMax on the client.
+ local NO_BARS={bind=function()end,tick=function()end,stop=function()end}
+ local function objective_bars()
+  if not bars then
+   local ok,start=pcall(function() return assert(loadfile(directory()..'objective_bars.lua'))() end)
+   if ok then ok,start=pcall(start,{valid=valid,report=report}) end
+   if not ok then
+    report('ASSET_PACK_OBJECTIVE_BARS|ok=0|reason='..tostring(start):gsub('[\r\n|]',' '):sub(1,160))
+    start=NO_BARS
+   end
+   bars=start
+  end
+  return bars
  end
  local function team_powered(team)
   local gs=objectiveState
@@ -414,6 +433,7 @@ local asset_pack_runtime=function(env)
     turrets.tick(turretClock and math.min(now-turretClock,0.25) or 0)
     turretClock=now
    end
+   if bars and valid(pc) then bars.tick(pc,row.asset_pack_gameplay.cm_per_unit) end
    if objectives then
     local now=os.clock()
     objectiveState=gs
@@ -491,6 +511,8 @@ local asset_pack_runtime=function(env)
       if components then
        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
        show_model(row,generator,entry.id,'generator',entry.source_transform,true)
+       objective_bars().bind(entry.id,'generator',generator,components,module().source_transform(entry.source_transform),
+                             row.asset_pack_gameplay.cm_per_unit)
       else
        -- FIX(asset-pack-object-fallback) T3BackEndServer#903: one object stays retail (look and collision) and is
        -- logged, as on the host; the other pack objects are still built. Depends on: apply leaving it fully retail.
@@ -533,6 +555,8 @@ local asset_pack_runtime=function(env)
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
         show_model(row,turret,entry.id,'base_turret',entry.source_transform,true)
+        objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
+                              row.asset_pack_gameplay.cm_per_unit)
        else
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the turret fully retail.
@@ -571,6 +595,8 @@ local asset_pack_runtime=function(env)
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
         show_model(row,radar,entry.id,'sensor',entry.source_transform,true)
+        objective_bars().bind(entry.id,'sensor',radar,components,module().source_transform(entry.source_transform),
+                              row.asset_pack_gameplay.cm_per_unit)
        else
         -- FIX(asset-pack-object-fallback) T3BackEndServer#903: as for the generator above.
         -- Depends on: apply leaving the radar fully retail.
@@ -4040,7 +4066,7 @@ local function observe_markers(pc,ps,gs)
  style_force_fields(gs,pc)
  mirror_field_access(gs,pc)
  if not assetPacks.vehicles(gs) then
-  assetPacks.tick(gs)
+  assetPacks.tick(gs,pc)
  end
  weaponInput(pc,ps)
  if not inputService then inputService=assert(loadfile(@@JETPACK_INPUT@@))()({valid=valid,report=report,signature=signature,scope=scope}) end
