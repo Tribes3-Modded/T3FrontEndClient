@@ -14,6 +14,47 @@ from direct_client import CommunityError, DirectClient, DirectGame, PublicCTFPan
 from steam_identity import SteamIdentityError
 
 
+class PublicHoverTest(unittest.TestCase):
+    def test_open_team_and_play_tips_follow_host_polls(self):
+        panel = PublicCTFPanel.__new__(PublicCTFPanel)
+        panel.tk = Mock()
+        panel.team_lists = {}
+        panel.empty_roster = Mock()
+        panel.team_buttons = {'auto': Mock(), 'blue': Mock()}
+        panel.team_reasons = {}
+        panel.tooltip = None
+        panel.play_now = Mock()
+        panel.play_now.winfo_rootx.return_value = 10
+        panel.play_now.winfo_width.return_value = 100
+        panel.tk.Toplevel.return_value.winfo_reqwidth.return_value = 80
+
+        def refresh(reason):
+            panel.render_teams({'joinChoices': dict.fromkeys(panel.team_buttons, reason)}, True)
+
+        refresh('Wait 10s')
+        button = panel.team_buttons['blue']
+        for widget in (button, panel.play_now):
+            widget.winfo_rooty.return_value = 10
+            widget.winfo_height.return_value = 30
+        button.cget.return_value = 'disabled'
+        panel.show_team_reason(button, 'blue')
+        refresh('Wait 8s')
+        panel.tk.Label.return_value.configure.assert_called_with(text='Wait 8s')
+        refresh(None)
+        self.assertIsNone(panel.tooltip)
+        refresh('Wait 5s')
+        panel.show_play_help(SimpleNamespace(widget=panel.play_now))
+        refresh('Wait 3s')
+        label = panel.tk.Label.return_value
+        self.assertTrue(label.configure.call_args.kwargs['text'].endswith('Wait 3s'))
+        refresh(True)
+        self.assertIn('unavailable', label.configure.call_args.kwargs['text'])
+        refresh(None)
+        self.assertNotIn('Wait', label.configure.call_args.kwargs['text'])
+        self.assertIn('automatic team balance', label.configure.call_args.kwargs['text'])
+        self.assertEqual(panel.tk.Toplevel.call_count, 2)
+
+
 class PublicTargetWaitTest(unittest.TestCase):
     def test_cold_public_round_gets_a_seat_after_old_deadline(self):
         now = 0

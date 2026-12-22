@@ -2114,12 +2114,13 @@ class PublicCTFPanel:
         button = event.widget
         text = ('Join the public lobby with automatic team balance. New sessions start in Arena. '
                 'Bots fill open slots and players vote on the next mode or map after each match.')
-        if self.team_reasons.get('auto'):
-            text += '\n' + self.team_reasons['auto']
+        reason = self.team_reasons.get('auto')
         tip = self.tooltip = self.tk.Toplevel(button)
         tip.wm_overrideredirect(True)
-        self.tk.Label(tip, text=text, bg=PANEL, fg=TEXT, padx=12, pady=10,
-                      wraplength=320, justify='left').pack()
+        label = self.tk.Label(tip, text=text + ('\n' + reason if reason else ''),
+                              bg=PANEL, fg=TEXT, padx=12, pady=10, wraplength=320, justify='left')
+        label.pack()
+        self.hover_detail = ('auto', label, text)
         tip.update_idletasks()
         x = max(0, button.winfo_rootx() + button.winfo_width() - tip.winfo_reqwidth())
         tip.geometry(f'+{x}+{button.winfo_rooty()+button.winfo_height()+4}')
@@ -2202,12 +2203,15 @@ class PublicCTFPanel:
         tip = self.tooltip = self.tk.Toplevel(button)
         tip.wm_overrideredirect(True)
         tip.geometry(f'+{button.winfo_rootx()}+{button.winfo_rooty() + button.winfo_height() + 5}')
-        self.tk.Label(tip, text=reason, bg=PANEL, fg=TEXT, padx=8, pady=5).pack()
+        label = self.tk.Label(tip, text=reason, bg=PANEL, fg=TEXT, padx=8, pady=5)
+        label.pack()
+        self.hover_detail = (team, label, '')
 
     def hide_team_reason(self):
         if self.tooltip is not None:
             self.tooltip.destroy()
             self.tooltip = None
+            self.hover_detail = None
 
     def render_teams(self, state, can_join):
         teams = state.get('teams')
@@ -2236,6 +2240,19 @@ class PublicCTFPanel:
         for team, button in self.team_buttons.items():
             reason = (choices.get(team, 'This team choice is unavailable.') if isinstance(choices, dict)
                       else None if team == 'auto' else 'This host only supports automatic team assignment.')
+            if reason is not None and not isinstance(reason, str):
+                reason = 'This team choice is unavailable.'
+            # FIX(public-hover-reason) #718
+            # Depends on: live joinChoices updates and clearing hover_detail with its window.
+            hover = getattr(self, 'hover_detail', None)
+            if hover and hover[0] == team and self.team_reasons.get(team) != reason:
+                _, tip_label, help_text = hover
+                if help_text:
+                    tip_label.configure(text=help_text + ('\n' + reason if reason else ''))
+                elif reason:
+                    tip_label.configure(text=reason)
+                else:
+                    self.hide_team_reason()
             self.team_reasons[team] = reason
             enabled = can_join and reason is None
             if team == 'auto':

@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-21
+- Updated: 2026-12-22
 - Target: not set
 - Repos: client, backend
 
@@ -16,6 +16,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 
 ## Issues
 
+- [x] #718 Refresh team cooldown tips during public lobby polling
 - [ ] #588 Create and save weapon and armor designs and download official skins in Starter (host + client)
 - [ ] #420 Move public matches into Play with a Play Now button
 
@@ -77,6 +78,8 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #676 Restart match asks for a reason after the match is over (host + client)
 
 ## Progress log
+
+- 2026-12-22 #718 Update visible team reasons in place and preserve Play Now guidance on expiry. Verified with simulated widgets.
 
 - 2026-11-27: Milestone created when the client adopted the backend's milestone structure; lists the open client issues for M6.
 - 2026-11-27: #129 adds recovery when the preparation cancellation file is denied and the owned worker is confirmed stopped. Public CTF and spectating share the recovered preparation path. An unconfirmed cleanup remains blocked.
