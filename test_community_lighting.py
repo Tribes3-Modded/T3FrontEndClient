@@ -55,51 +55,43 @@ class CommunityLightingTest(unittest.TestCase):
         self.lua = LuaRuntime()
         self.fx, self.tick = self.lua.execute(FIXTURE + PROFILE + 'return f,configure_community_lighting')
 
-    def load_quagmire(self):
-        return self.fx.load('QuagmireTWLT2', 'Arena_QuagmireTWLT2_2026_P', 6)
+    def load_minotaur(self, intensity=6):
+        return self.fx.load('MinotaurT2', 'Arena_MinotaurT2_2026_P', intensity)
 
-    def test_quagmire_reduces_fill_and_fog_once(self):
-        state = self.load_quagmire()
+    def test_extra_ambient_fill_is_reduced_once_without_touching_fog(self):
+        state = self.load_minotaur()
         self.tick(state)
         self.tick(state)
         self.assertEqual(self.fx.sky.Intensity, 3)
         self.assertEqual((self.fx.fog.FogDensity, self.fx.fog.StartDistance, self.fx.fog.FogMaxOpacity),
-                         (0.14, 3000, 0.82))
-        self.assertEqual((self.fx.reads, self.fx.writes), (2, 4))
-        self.assertIn('APPLIED|map=QuagmireTWLT22026', self.fx.reports[1])
-
-    def test_extra_ambient_fill_is_reduced_without_touching_other_maps_fog(self):
-        for group, baseline, target in [('MinotaurT2', 6, 3), ('BeggarsRunTWLT2', 9, 4)]:
-            with self.subTest(map=group):
-                self.start_candidate()
-                self.tick(self.fx.load(group, f'Arena_{group}_2026_P', baseline))
-                self.assertEqual(self.fx.sky.Intensity, target)
-                self.assertEqual((self.fx.reads, self.fx.writes), (1, 1))
+                         (0.45, 1575, 1))
+        self.assertEqual((self.fx.reads, self.fx.writes), (1, 1))
+        self.assertIn('APPLIED|map=MinotaurT22026', self.fx.reports[1])
 
     def test_unlisted_level_does_not_look_up_actors(self):
         self.tick(self.fx.load('KatabaticT2', 'Arena_KatabaticT2_2026_P', 6))
         self.assertEqual(self.fx.reads, 0)
 
-    def test_waits_for_the_current_world_fog_component(self):
-        state = self.load_quagmire()
-        own_world = self.fx.fogActor.GetWorld
-        self.fx.fogActor.GetWorld = self.lua.eval('function() return {} end')
+    def test_waits_for_the_current_world_sky_component(self):
+        state = self.load_minotaur()
+        own_world = self.fx.skyActor.GetWorld
+        self.fx.skyActor.GetWorld = self.lua.eval('function() return {} end')
         self.tick(state)
         self.assertEqual(self.fx.writes, 0)
-        self.fx.fogActor.GetWorld = own_world
+        self.fx.skyActor.GetWorld = own_world
         self.tick(state)
-        self.assertEqual(self.fx.writes, 4)
+        self.assertEqual(self.fx.writes, 1)
 
     def test_new_authored_values_are_kept(self):
-        state = self.load_quagmire()
-        self.fx.fog.StartDistance = 30000
+        state = self.load_minotaur(intensity=7)
         self.tick(state)
         self.assertEqual(self.fx.writes, 0)
+        self.assertEqual(self.fx.sky.Intensity, 7)
         self.assertIn('authored_values_changed', self.fx.reports[1])
 
     def test_native_signature_mismatch_prevents_all_writes(self):
-        state = self.load_quagmire()
-        self.fx.badSignature = 'SetFogMaxOpacity'
+        state = self.load_minotaur()
+        self.fx.badSignature = 'SetIntensity'
         self.tick(state)
         self.assertEqual(self.fx.writes, 0)
         self.assertIn('UNAVAILABLE', self.fx.reports[1])

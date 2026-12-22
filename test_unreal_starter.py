@@ -21,11 +21,7 @@ from release_installs import STARTER_PAGE_ENV
 class UnrealStarter(unittest.TestCase):
     def test_home_scene_selection_and_fallback(self):
         import phoenix_retail_start as retail
-        from community_maps import BY_ID
-        from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE, read_scene, save_scene
-        import community_maps
-        identities = {**getattr(community_maps, 'retired_identities', lambda: {})(), **BY_ID}
-        self.assertEqual(identities[DESERT_MAP].package, DESERT_PACKAGE)
+        from phoenix_retail_package import HOME_SCENES, read_scene, save_scene
         with TemporaryDirectory() as folder, patch.object(retail, '_store_map') as store, patch.object(retail, 'tell'):
             root = Path(folder)
             self.assertEqual(read_scene(root), 'default')
@@ -33,14 +29,21 @@ class UnrealStarter(unittest.TestCase):
             self.assertEqual(read_scene(root), 'default')
             with self.assertRaises(ValueError):
                 save_scene(root, 'unknown')
-            store.return_value = (DESERT_PACKAGE,)
-            for key in ('bridge', 'oasis'):
-                save_scene(root, key)
-                self.assertEqual(retail._home_map(root, root, 'home', read_scene(root)), (DESERT_PACKAGE,))
-                store.assert_called_with(root, root, DESERT_MAP)
-            for unavailable in (RuntimeError('missing'), ('/Game/Wrong',)):
-                store.side_effect = [unavailable, ('/Game/Home',)]
-                self.assertEqual(retail._home_map(root, root, 'home', 'bridge'), ('/Game/Home',))
+            save_scene(root, 'default')
+            self.assertEqual(read_scene(root), 'default')
+            with patch.object(Path, 'replace', side_effect=PermissionError) as replace:
+                with self.assertRaises(PermissionError):
+                    save_scene(root, 'default')
+                replace.assert_called_once()
+            self.assertFalse(list(root.glob('*.tmp')))
+            # A scene saved by an older client, and no longer offered, reads as the default home.
+            for retired in ('bridge', 'oasis'):
+                self.assertNotIn(retired, HOME_SCENES)
+                (root / 'home-scene.txt').write_text(retired, encoding='ascii')
+                self.assertEqual(read_scene(root), 'default')
+            store.return_value = ('/Game/Home',)
+            for scene in ('default', 'bridge'):
+                self.assertEqual(retail._home_map(root, root, 'home', scene), ('/Game/Home',))
                 store.assert_called_with(root, root, 'home')
             store.side_effect = OSError('failed')
             with self.assertRaises(OSError):
@@ -48,20 +51,22 @@ class UnrealStarter(unittest.TestCase):
 
     def test_scene_changes_camera_without_replacing_travel_package(self):
         import phoenix_retail_start as retail
-        from phoenix_retail_package import DESERT_PACKAGE
         write = Mock()
         with TemporaryDirectory() as folder, patch.dict('sys.modules', {
                 'client': SimpleNamespace(write_launcher_script=write), 'client_support': SimpleNamespace(REL='bin')}):
             game = Path(folder).resolve()
             (game / 'Topaz/Content').mkdir(parents=True)
-            for scene, package, key in (('bridge', DESERT_PACKAGE, '"bridge"'), ('oasis', DESERT_PACKAGE, '"oasis"'),
-                                        ('bridge', '/Game/Home', 'nil')):
-                artifact = game / (scene + key.replace('"', ''))
+            for scene, package in (('bridge', '/Game/Home'), ('default', '/Game/Community/PhoenixMenu/PhoenixOasis')):
+                artifact = game / (scene + package.replace('/', '_'))
                 artifact.mkdir()
                 retail._stage_home(Path(__file__).parent, game, artifact, package, {}, scene=scene)
                 script = write.call_args.args[1]
                 self.assertIn('local MENU_MAP = ' + json.dumps(package), script)
-                self.assertIn('[' + key + ' or MENU_MAP]', script)
+                self.assertIn('[nil or MENU_MAP]', script)
+        # The camera rig is chosen by the travel package itself.
+        scenes = (Path(__file__).parent / 'lua/phoenix_retail_scenes.lua').read_text(encoding='utf-8')
+        for package in ('/Game/Community/PhoenixMenu/PhoenixOasis', '/Game/Community/PhoenixMenu/PhoenixBridge'):
+            self.assertIn('["' + package + '"]=', scenes)
 
     def test_retail_start_preserves_saved_screen_mode_and_vsync(self):
         import phoenix_retail_start as retail

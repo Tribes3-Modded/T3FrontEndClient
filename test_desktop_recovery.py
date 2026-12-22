@@ -36,28 +36,28 @@ class DesktopRecoveryTests(unittest.TestCase):
   def refresh():entered.set();release.wait(3);return old
   self.app.run_async(refresh,self.app.render);self.assertTrue(entered.wait(2))
   try:
-   self.choose('Snowblind');self.app.render(old)
-   self.assert_map_choice('Snowblind')
+   self.choose('Drydock');self.app.render(old)
+   self.assert_map_choice('Drydock')
    self.assertEqual(str(self.app.start_button['state']),'disabled')
    self.app.call_action('start');self.assertNotIn(('start',{}),self.lobby.calls)
   finally:release.set()
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
-  self.assertIn(('map',{'map':'Snowblind'}),self.lobby.calls)
-  self.assertEqual(self.app.room['map'],'Snowblind')
+  self.assertIn(('map',{'map':'Drydock'}),self.lobby.calls)
+  self.assertEqual(self.app.room['map'],'Drydock')
  def test_latest_of_rapid_map_choices_is_applied_after_first_reply(self):
   entered,release=threading.Event(),threading.Event();action=self.lobby.action
   def delayed(operation,**data):
-   if operation=='map'and data['map']=='Snowblind':entered.set();release.wait(3)
+   if operation=='map'and data['map']=='Drydock':entered.set();release.wait(3)
    return copy.deepcopy(action(operation,**data))
-  self.lobby.action=delayed;self.choose('Snowblind');self.assertTrue(entered.wait(2))
+  self.lobby.action=delayed;self.choose('Drydock');self.assertTrue(entered.wait(2))
   try:
-   self.choose('Rollercoaster');self.assert_map_choice('Rollercoaster')
+   self.choose('Torment');self.assert_map_choice('Torment')
   finally:release.set()
   self.wait(lambda:not self.app.busy and self.app.pending_map is None)
-  self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Snowblind','Rollercoaster'])
-  self.assertEqual(self.app.room['map'],'Rollercoaster');self.assert_map_choice('Rollercoaster')
+  self.assertEqual([data['map']for op,data in self.lobby.calls if op=='map'],['Drydock','Torment'])
+  self.assertEqual(self.app.room['map'],'Torment');self.assert_map_choice('Torment')
  def enable_mode_change(self):
-  maps = ['Stonehenge', 'Snowblind']
+  maps = ['Katabatic', 'Drydock']
   self.app.caps.update(roomModeChange=1, lobbyModes={'ctf': maps, 'tdm': maps})
   self.app.render(copy.deepcopy(self.lobby.room))
 
@@ -81,15 +81,15 @@ class DesktopRecoveryTests(unittest.TestCase):
   try:
    self.assertTrue(entered.wait(2))
    self.assertEqual(str(self.app.map_combo['state']), 'disabled')
-   self.choose('Snowblind')
+   self.choose('Drydock')
    self.assertIsNone(self.app.pending_map)
   finally:
    release.set()
   self.wait(lambda: not self.app.busy)
   self.assertEqual(self.app.room['matchMode'], 'tdm')
-  self.assert_map_choice('Stonehenge')
+  self.assert_map_choice('Katabatic')
   self.assertEqual(str(self.app.map_combo['state']), 'readonly')
-  self.assertNotIn(('map', {'map': 'Snowblind'}), self.lobby.calls)
+  self.assertNotIn(('map', {'map': 'Drydock'}), self.lobby.calls)
 
  def test_queued_mode_change_holds_map_picker_until_rejected(self):
   self.enable_mode_change()
@@ -128,9 +128,9 @@ class DesktopRecoveryTests(unittest.TestCase):
   self.assertEqual(self.app.room_mode.get(), MATCH_MODE_LABELS['ctf'])
   self.assertEqual(str(self.app.map_combo['state']), 'readonly')
   self.assertIn('Mode rejected', self.app.status.get())
-  self.choose('Snowblind')
+  self.choose('Drydock')
   self.wait(lambda: not self.app.busy and self.app.pending_map is None)
-  self.assertIn(('map', {'map': 'Snowblind'}), self.lobby.calls)
+  self.assertIn(('map', {'map': 'Drydock'}), self.lobby.calls)
 
  def match_control_fixture(self, *, stop_error=None, reset_error=None):
   match = {'id': 'a' * 32}
@@ -236,7 +236,7 @@ class DesktopRecoveryTests(unittest.TestCase):
   def start(*,expected_map=None):expected.append(expected_map)
   self.game.start=start;self.app.render(dict(self.lobby.room,phase='ready'))
   self.app.join_game();self.wait(lambda:not self.app.busy)
-  self.assertEqual(expected,['Stonehenge'])
+  self.assertEqual(expected,['Katabatic'])
  def test_close_releases_membership_without_blocking_tk(self):
   self.app.close();self.app.close_worker.join(3)
   self.assertFalse(self.app.close_worker.is_alive());self.assertIn(('leave',{}),self.lobby.calls)
@@ -286,12 +286,12 @@ class DesktopRecoveryTests(unittest.TestCase):
    if operation=='map'and not lost:
     lost.append(True);raise CommunityConnectionError('reply lost')
    return result
-  self.lobby.action=action;self.choose('Snowblind')
+  self.lobby.action=action;self.choose('Drydock')
   self.wait(lambda:self.app.map_retry_count==1 and not self.app.busy)
-  self.assert_map_choice('Snowblind')
+  self.assert_map_choice('Drydock')
   self.assertEqual(str(self.app.start_button['state']),'disabled')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
-  self.assertEqual(self.app.room['map'],'Snowblind')
+  self.assertEqual(self.app.room['map'],'Drydock')
   self.assertEqual(sum(op=='map'for op,_ in self.lobby.calls),1)
   self.assertTrue(any(op=='state'for op,_ in self.lobby.calls))
  def test_connection_loss_before_map_post_reads_back_then_applies_choice(self):
@@ -300,31 +300,31 @@ class DesktopRecoveryTests(unittest.TestCase):
    if operation=='map'and not lost:
     lost.append(True);raise CommunityConnectionError('not delivered')
    return copy.deepcopy(original(operation,**data))
-  self.lobby.action=action;self.choose('Snowblind')
+  self.lobby.action=action;self.choose('Drydock')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
-  self.assertEqual(self.app.room['map'],'Snowblind')
+  self.assertEqual(self.app.room['map'],'Drydock')
   operations = [op for op, _ in self.lobby.calls]
   self.assertEqual(operations.count('map'), 1)
   self.assertIn('state', operations[:operations.index('map')])
  def test_persistent_outage_stops_retrying_and_reselecting_can_recover(self):
   original=self.lobby.action;calls=[]
   def offline(operation,**data):calls.append(operation);raise CommunityConnectionError('offline')
-  self.lobby.action=offline;self.choose('Snowblind')
+  self.lobby.action=offline;self.choose('Drydock')
   self.wait(lambda:self.app.map_retry_count==3 and not self.app.busy)
   # Normal periodic refreshes may also read state during the outage.
   self.assertEqual(calls.count('map'),1);self.assertGreaterEqual(calls.count('state'),2)
-  self.assert_map_choice('Snowblind')
+  self.assert_map_choice('Drydock')
   self.assertEqual(str(self.app.start_button['state']),'disabled')
   self.assertEqual(self.app.map_retry_at,float('inf'))
-  self.lobby.action=original;self.choose('Rollercoaster')
+  self.lobby.action=original;self.choose('Torment')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
-  self.assertEqual(self.app.room['map'],'Rollercoaster')
+  self.assertEqual(self.app.room['map'],'Torment')
  def test_server_rejection_does_not_retry_a_denied_selection(self):
   calls=[]
   def denied(operation,**data):calls.append(operation);raise CommunityError('Only leader can choose')
-  self.lobby.action=denied;self.choose('Snowblind')
+  self.lobby.action=denied;self.choose('Drydock')
   self.wait(lambda:self.app.pending_map is None and not self.app.busy)
-  self.assertEqual(calls,['map']);self.assert_map_choice('Stonehenge')
+  self.assertEqual(calls,['map']);self.assert_map_choice('Katabatic')
  def background_refresh(self,reply):
   entered,release=threading.Event(),threading.Event();original=self.lobby.action
   def action(operation,**data):
@@ -393,7 +393,7 @@ class DesktopRecoveryTests(unittest.TestCase):
 
  def test_selected_match_refresh_keeps_counts_and_shows_only_current_lobby_players(self):
   current_id, other_id = 'a'*32, 'b'*32
-  matches = [dict(id=match_id, map='Stonehenge', label=BY_ID['Stonehenge'].label,
+  matches = [dict(id=match_id, map='Katabatic', label=BY_ID['Katabatic'].label,
                   playerCount=count, playerCapacity=24, spectatorCount=0, spectatorCapacity=25,
                   canSpectate=True) for match_id,count in ((current_id,2),(other_id,4))]
   transport = CommunityClient('test.invalid',443,'100.64.0.1',{})
@@ -426,8 +426,8 @@ class DesktopRecoveryTests(unittest.TestCase):
  def test_team_reasons_are_optional_and_scoped_to_listed_matches(self):
   ident = 'a' * 32
   client = CommunityClient('test.invalid', 443, '100.64.0.1', {})
-  client.server_maps = {'Stonehenge': 'Stonehenge'}
-  response = {'matches': [dict(id=ident, map='Stonehenge', label='Stonehenge', playerCount=1,
+  client.server_maps = {'Katabatic': 'Katabatic'}
+  response = {'matches': [dict(id=ident, map='Katabatic', label='Katabatic', playerCount=1,
                                playerCapacity=24, spectatorCount=0, spectatorCapacity=25, canSpectate=True)]}
   client._request = Mock(return_value=response)
   self.assertNotIn('teamBlocks', client.live_matches()[0])
@@ -441,8 +441,8 @@ class DesktopRecoveryTests(unittest.TestCase):
  def test_live_rosters_refresh_when_the_server_catalog_changes_while_browsing(self):
   old, new = 'a' * 32, 'b' * 32
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
-  transport.server_maps = {'Stonehenge': 'Stonehenge'}
-  maps = [{'id': 'Stonehenge', 'label': 'Stonehenge Renamed'}, {'id': 'DraftT2028', 'label': 'New Arena'}]
+  transport.server_maps = {'Katabatic': 'Katabatic'}
+  maps = [{'id': 'Katabatic', 'label': 'Katabatic Renamed'}, {'id': 'DraftT2028', 'label': 'New Arena'}]
   matches = [dict(id=identity, map=option['id'], label=option['label'], playerCount=1, playerCapacity=24,
                   spectatorCount=0, spectatorCapacity=25, canSpectate=True)
              for identity, option in zip((old, new), maps)]
@@ -467,10 +467,10 @@ class DesktopRecoveryTests(unittest.TestCase):
  def test_setup_wire_list_is_separate_from_live_matches_and_join_uses_an_opaque_id(self):
   lobby_id, match_id = 'a' * 32, 'b' * 32
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
-  transport.server_maps = {'Stonehenge': 'Stonehenge'}
-  setup = dict(id=lobby_id, map='Stonehenge', label='Stonehenge', matchMode='ctf',
+  transport.server_maps = {'Katabatic': 'Katabatic'}
+  setup = dict(id=lobby_id, map='Katabatic', label='Katabatic', matchMode='ctf',
                playerCount=1, playerCapacity=24, canJoin=True, joinReason='')
-  match = dict(id=match_id, map='Stonehenge', label='Stonehenge', playerCount=2, playerCapacity=24,
+  match = dict(id=match_id, map='Katabatic', label='Katabatic', playerCount=2, playerCapacity=24,
                spectatorCount=0, spectatorCapacity=25, canSpectate=True)
   joined = {'lobbyId': lobby_id, 'room': {'code': 'ABC234', 'playerId': 'pilot'}, 'token': 'k' * 32}
   transport._request = Mock(return_value={'matches': [match], 'lobbies': [setup]})
@@ -495,12 +495,12 @@ class DesktopRecoveryTests(unittest.TestCase):
 
  def test_live_matches_still_reject_unadvertised_maps_after_one_catalog_refresh(self):
   transport = CommunityClient('test.invalid', 443, '100.64.0.1', {})
-  transport.server_maps = {'Stonehenge': 'Stonehenge'}
+  transport.server_maps = {'Katabatic': 'Katabatic'}
   replies = {'matches': {'matches': [dict(id='a' * 32, map='DraftT2028', label='New Arena', playerCount=0,
                                          playerCapacity=24, spectatorCount=0, spectatorCapacity=25,
                                          canSpectate=True)]},
              'capabilities': {'mapFileSync': CATALOG_VERSION,
-                              'maps': [{'id': 'Stonehenge', 'label': 'Stonehenge'}]}}
+                              'maps': [{'id': 'Katabatic', 'label': 'Katabatic'}]}}
   transport._request = Mock(side_effect=lambda route, **_kwargs: replies[route])
   with self.assertRaisesRegex(CommunityError, 'Invalid live match list'):
    transport.live_matches()

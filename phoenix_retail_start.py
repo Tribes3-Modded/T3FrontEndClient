@@ -353,22 +353,10 @@ def _store_map(root, workspace, map_id):
 
 
 def _home_map(root, workspace, default_id, scene):
-    from phoenix_retail_package import DESERT_MAP, DESERT_PACKAGE
-
-    if scene in ('oasis', 'bridge'):
-        try:
-            result = _store_map(root, workspace, DESERT_MAP)
-            if result[-1] == DESERT_PACKAGE:
-                return result
-            print('The desert scene package changed. Using the default home.', flush=True)
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f'Desert scene unavailable ({type(exc).__name__}). Using the default home.', flush=True)
-        tell('Loading the default home scene…')
     return _store_map(root, workspace, default_id)
 
 
 def _stage_home(root, game, artifact, map_package, assets, *, scene='default'):
-    from phoenix_retail_package import DESERT_PACKAGE
     from client import write_launcher_script
     from client_support import REL
 
@@ -386,7 +374,7 @@ def _stage_home(root, game, artifact, map_package, assets, *, scene='default'):
     scripts = root / 'lua'
     values = {
         'EVENTS': (artifact / 'menu-events.txt').as_posix(), 'EXCHANGE': exchange.as_posix(),
-        'HOME_SCENE': scene if map_package == DESERT_PACKAGE and scene in ('bridge', 'oasis') else None,
+        'HOME_SCENE': None,
         'MAP': map_package, 'STARTER_PANELS': artifact.as_posix(),
         'LOGO': (root / 'branding/phoenix-emblem.png').as_posix(),
         'SHOWCASE': (scripts / 'phoenix_retail_showcase.lua').as_posix(),

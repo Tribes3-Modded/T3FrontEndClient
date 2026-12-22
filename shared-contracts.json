@@ -3,7 +3,7 @@
   "paired_repository": "Tribes3-Modded/T3BackEndServer",
   "files": {
     "testdata/team_switch.json": "001ba26046273636410d205d96d0ea9f2ac6336fe88f32076c2b7a7b18ed8e1b",
-    "community_maps.py": "8daea2817dc95f93ed9088ec24fbcbc35c8996c3c6e1edbe9784db7f408112ef",
+    "community_maps.py": "b32ab7bbb284e581a38653e1ce57845e16dc36eae36518f8ccc12514552e4ed6",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
     "community_transport.py": "b7736d4c325122850a3ba66c7108cfb3464c6058d141218cf8142356674ef284",
     "compare_map_packages.py": "e6c283f8bf9123910afe79e9bf1f2a72097d16daa7367954c88a23c04382da9d",
@@ -40,10 +40,10 @@
     "runtime-fixes/vehicle_mounts.lua": "28ab001099ceff3536fb9a961a3c9bbeef594ac5bafe38aca43600cb4db9adc9"
   },
   "map_runtime": {
-    "lua/community_maps.lua": "c78157033431a50415b433b3e8b2b1f1446ba50198acf040769c5117c59f6ddd",
+    "lua/community_maps.lua": "f32fc291eaf7326abb88b6e911c70b744761f38af1cf195b04eec3fb08252e33",
     "lua/flag_markers.lua": "38b30a081d95246f69212179ad7caa9536856dcb2851832821970d7b258a6d0c",
     "lua/flag_projection.lua": "5320a23dcfd989f00fbeadec4b12025a6da8cb7ca550ab0ccd3d7f5f252e72c4",
-    "lua/geometry_runtime.lua": "6423ac9babe6f122f44e49c82a917cc7ec68267e4c765fe73f4f404abeb1be89",
+    "lua/geometry_runtime.lua": "0048157c5f4db09f02b0a974f5eef228f3d873979a7b255069d0dc17aff136f2",
     "lua/jetpack_input.lua": "b486d30c14e71afed59a3395602ea524077b612afa9921f45fcc60352dc0c701",
     "lua/level_settings.lua": "f929269f8d74b822f83cb9c8938b43ca03fc7a82250660b9fa1a60ed89fda766",
     "lua/snowblind_weather.lua": "1e65d160c201fc7ff26b56266ab2c13b5741a5dd277d4d15e7959126004df217"

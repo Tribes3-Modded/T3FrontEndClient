@@ -21,7 +21,7 @@ from community_maps import BY_ID, MapDefinition, options
 
 class FakeLobby:
     def __init__(self):
-        self.room = {'code':'ABC234','map':'Stonehenge','phase':'setup','playerId':'one',
+        self.room = {'code':'ABC234','map':'Katabatic','phase':'setup','playerId':'one',
                      'players':[{'id':'one','name':'One','team':None,'leader':True},
                                 {'id':'two','name':'Two','team':None,'leader':False}]}
         self.calls = []
@@ -429,7 +429,7 @@ class DesktopTest(unittest.TestCase):
             root.withdraw()
             lobby = FakeLobby()
             match_id = '9'*32
-            match = dict(id=match_id, map='Stonehenge', label='Stonehenge',
+            match = dict(id=match_id, map='Katabatic', label='Katabatic',
                          playerCount=2, playerCapacity=24, spectatorCount=1, spectatorCapacity=25,
                          canSpectate=True, canJoin=True,
                          roster=[dict(name='One', team='blue'), dict(name='Two', team='red')])
@@ -862,7 +862,7 @@ class DesktopTest(unittest.TestCase):
         from map_sync_contract import map_store_catalog
 
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
-        installed = {'id': 'Stonehenge', 'label': 'Stonehenge', 'bytes': 1,
+        installed = {'id': 'CommunityArena', 'label': 'Community Arena', 'bytes': 1,
                      'manifestHash': 'a' * 64, 'contentHash': 'b' * 64}
         local = dict(installed, id='OtherMap', label='Other Map')
         sync.refresh_map_index.return_value = [installed, local]
@@ -873,15 +873,15 @@ class DesktopTest(unittest.TestCase):
         older, newer = '2026.12.06.001', '2026.12.06.002'
         sync.map_store_catalog.return_value = map_store_catalog({
             'format': 1, 'channel': 'test', 'stale': False, 'items': [
-                {'id': 'stonehenge', 'version': newer, 'status': 'refused', 'reason': 'invalid'},
+                {'id': 'communityarena', 'version': newer, 'status': 'refused', 'reason': 'invalid'},
                 {'id': 'FutureMap', 'version': newer, 'status': 'pending'},
                 {'id': 'ListedMap', 'version': newer, 'status': 'unreleased'},
             ],
         })
         lobby = FakeLobby()
         lobby.capabilities = lambda: {'mapFileSync': 2, 'mapSessionSync': 3, 'mapStoreCatalog': 1,
-                                      'maps': [{'id': 'Stonehenge', 'label': 'Stonehenge'}],
-                                      'mapListingVersion': 1, 'mapListing': {'Stonehenge': {'name': 'Stonehenge',
+                                      'maps': [{'id': 'CommunityArena', 'label': 'Community Arena'}],
+                                      'mapListingVersion': 1, 'mapListing': {'CommunityArena': {'name': 'Community Arena',
                                           'game': 'T2', 'source_version': None, 'version': older}}}
         root = tk.Tk()
         root.withdraw()
@@ -896,9 +896,9 @@ class DesktopTest(unittest.TestCase):
                 time.sleep(.01)
             table = app.maps_table
             self.assertEqual(table.heading('store', 'text'), 'Store (test)')
-            self.assertEqual(table.set('Stonehenge', 'version'), older)
-            self.assertEqual(table.set('Stonehenge', 'store'), f'{newer} · released')
-            self.assertEqual(table.set('Stonehenge', 'server'), 'Refused · invalid release')
+            self.assertEqual(table.set('CommunityArena', 'version'), older)
+            self.assertEqual(table.set('CommunityArena', 'store'), f'{newer} · released')
+            self.assertEqual(table.set('CommunityArena', 'server'), 'Refused · invalid release')
             self.assertEqual(table.set('OtherMap', 'store'), 'Local only')
             self.assertEqual(table.set('OtherMap', 'status'), 'Downloaded')
             self.assertEqual(table.set('FutureMap', 'server'), 'Awaiting sync')
@@ -987,7 +987,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_maps_browser_manages_downloads_and_lobby_changes_prefetch_only_the_selection(self):
         sync = Mock(session_enabled=True, cancelled=Event(), status='', progress=None, local_version=0)
-        metadata = {'id':'Stonehenge', 'label':'Stonehenge', 'gameTag':'Community', 'bytes':1048576,
+        metadata = {'id':'CommunityArena', 'label':'Community Arena', 'gameTag':'Community', 'bytes':1048576,
                     'contentHash':'a'*64, 'manifestHash':'b'*64}
         download = dict(metadata, state='Update available', removable=True)
         another = dict(metadata, id='OtherMap', label='Other Map')
@@ -1029,26 +1029,26 @@ class DesktopTest(unittest.TestCase):
             wait(lambda: app.map_rows.get('OtherMap', {}).get('state') == 'Downloaded')
             self.assertEqual(app.maps_table.set('OtherMap', 'status'), 'Downloaded')
             self.assertIn('1/2', app.maps_notice.get())
-            self.assertEqual(app.map_rows['Stonehenge']['state'], 'Checking…')
-            app.maps_table.selection_set('Stonehenge')
+            self.assertEqual(app.map_rows['CommunityArena']['state'], 'Checking…')
+            app.maps_table.selection_set('CommunityArena')
             root.update()
             self.assertEqual(str(app.map_download.cget('state')), 'normal')
             app.map_download.invoke()
             wait(lambda: sync.sync_map.called)
             scan_finished.set()
-            wait(lambda: not app.busy and app.map_rows['Stonehenge']['state'] == 'Downloaded')
-            self.assertEqual(sync.sync_map.call_args.args, ('Stonehenge', 'a'*64, 'b'*64))
-            self.assertEqual(sync.sync_map.call_args.kwargs['notice_target'], 'Stonehenge')
+            wait(lambda: not app.busy and app.map_rows['CommunityArena']['state'] == 'Downloaded')
+            self.assertEqual(sync.sync_map.call_args.args, ('CommunityArena', 'a'*64, 'b'*64))
+            self.assertEqual(sync.sync_map.call_args.kwargs['notice_target'], 'CommunityArena')
             app.map_remove.invoke()
-            wait(lambda: not app.busy and app.map_rows['Stonehenge']['state'] == 'Not downloaded')
-            sync.remove_map.assert_called_once_with('Stonehenge')
+            wait(lambda: not app.busy and app.map_rows['CommunityArena']['state'] == 'Not downloaded')
+            sync.remove_map.assert_called_once_with('CommunityArena')
             original = dict(lobby.room, contentHash='a'*64, manifestHash='b'*64)
             app.render(original)
             app.render(original)
-            changed = dict(original, map='Snowblind', contentHash='c'*64, manifestHash='d'*64)
+            changed = dict(original, map='Drydock', contentHash='c'*64, manifestHash='d'*64)
             app.render(changed)
             self.assertEqual([call.args[0] for call in sync.prefetch.call_args_list], [
-                ('Stonehenge', 'a'*64, 'b'*64), ('Snowblind', 'c'*64, 'd'*64)])
+                ('Katabatic', 'a'*64, 'b'*64), ('Drydock', 'c'*64, 'd'*64)])
         finally:
             scan_finished.set()
             app.close()
@@ -1056,7 +1056,7 @@ class DesktopTest(unittest.TestCase):
 
 
     def test_maps_retries_a_failed_local_scan_with_the_same_verified_catalog(self):
-        row = {'id': 'Stonehenge', 'label': 'Stonehenge', 'gameTag': 'Community', 'bytes': 1,
+        row = {'id': 'CommunityArena', 'label': 'Community Arena', 'gameTag': 'Community', 'bytes': 1,
                'contentHash': 'a'*64, 'manifestHash': 'b'*64}
         for retry in ('refresh', 'automatic'):
             with self.subTest(retry=retry), TemporaryDirectory() as profile:
@@ -1090,8 +1090,8 @@ class DesktopTest(unittest.TestCase):
                         app.show_panel('maps')
                         wait(lambda: 'Local files are busy' in app.maps_notice.get())
                         self.assertFalse(app.map_state_busy)
-                        self.assertEqual(app.maps_table.set('Stonehenge', 'status'), 'Checking…')
-                        app.maps_table.selection_set('Stonehenge')
+                        self.assertEqual(app.maps_table.set('CommunityArena', 'status'), 'Checking…')
+                        app.maps_table.selection_set('CommunityArena')
                         root.update()
                         self.assertEqual(str(app.map_download.cget('state')), 'normal')
                         app.refresh_map_states()
@@ -1101,10 +1101,10 @@ class DesktopTest(unittest.TestCase):
                         else:
                             clock[0] = 30
                             app.refresh_map_states()
-                        wait(lambda: app.maps_table.set('Stonehenge', 'status') == 'Not downloaded')
+                        wait(lambda: app.maps_table.set('CommunityArena', 'status') == 'Not downloaded')
                         self.assertIs(app.map_index_rows, index)
                         self.assertEqual(sync.local_maps.call_count, 2)
-                        self.assertEqual(app.maps_table.selection(), ('Stonehenge',))
+                        self.assertEqual(app.maps_table.selection(), ('CommunityArena',))
                         self.assertEqual(app.maps_notice.get(), '')
                     finally:
                         app.close()
@@ -1114,7 +1114,7 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        offered = options(('Stonehenge', 'HighOctane'))
+        offered = options(('Katabatic', 'DangerousCrossing'))
         added = {'id': 'DraftT2028', 'label': 'Katabatic T2 v002'}
         store_only = {'id': 'StoreOnly', 'label': 'Store-only map'}
         version = {'gameTag': 'T2', 'bytes': 1, 'contentHash': 'a'*64, 'manifestHash': 'b'*64}
@@ -1216,9 +1216,9 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        offered = options(('Stonehenge', 'HighOctane'))
-        stonehenge, high_octane = 'Stonehenge : — : —', 'High Octane : — : —'
-        eligible = ['Stonehenge']
+        offered = options(('Katabatic', 'DangerousCrossing'))
+        katabatic, crossing = 'Katabatic : T3 : Retail', 'Dangerous Crossing : T3 : Retail'
+        eligible = ['Katabatic']
         lobby.capabilities = lambda: {
             'mapFileSync': 2, 'mapSessionSync': 3, 'maps': list(offered),
             'lobbyModes': {TEAM_DEATHMATCH: list(eligible)},
@@ -1242,22 +1242,22 @@ class DesktopTest(unittest.TestCase):
             wait_for_refresh()
             app.create_mode.set(MATCH_MODE_LABELS[TEAM_DEATHMATCH])
             app.render(None)
-            self.assertEqual(app.entry_map['values'], (stonehenge,))
+            self.assertEqual(app.entry_map['values'], (katabatic,))
             app.show_panel('maps')
             wait_for_refresh()
 
-            eligible[:] = ['HighOctane']  # The map inventory itself did not change.
+            eligible[:] = ['DangerousCrossing']  # The map inventory itself did not change.
             app.map_refresh.invoke()
             wait_for_refresh()
-            self.assertEqual(app.entry_map['values'], (high_octane,))
-            self.assertEqual(app.map_combo['values'], (high_octane,))
-            self.assertEqual(app.create_map_name.get(), high_octane)
+            self.assertEqual(app.entry_map['values'], (crossing,))
+            self.assertEqual(app.map_combo['values'], (crossing,))
+            self.assertEqual(app.create_map_name.get(), crossing)
 
             eligible.clear()
             app.map_refresh.invoke()
             wait_for_refresh()
             self.assertFalse(app.tdm_available)
-            self.assertCountEqual(app.entry_map['values'], (stonehenge, high_octane))
+            self.assertCountEqual(app.entry_map['values'], (katabatic, crossing))
         finally:
             app.close()
             app.close_worker.join(2)
@@ -1325,7 +1325,7 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        offered = options(('Stonehenge',))
+        offered = options(('Katabatic',))
         added = {'id': 'DraftT2028', 'label': 'Katabatic T2 v002'}
         store_only = {'id': 'StoreOnly', 'label': 'Store-only map'}
         versions = {'gameTag': 'T2', 'bytes': 1, 'contentHash': 'a'*64, 'manifestHash': 'b'*64}
@@ -1422,14 +1422,14 @@ class DesktopTest(unittest.TestCase):
         root = tk.Tk()
         root.withdraw()
         lobby = FakeLobby()
-        lobby.map_label = lambda _: 'Stonehenge'
+        lobby.map_label = lambda _: 'Katabatic'
         app = Desktop(root, lobby, lambda _: FakeGame())
         try:
             stats = dict.fromkeys(RESULT_STATS, 0)
             stats.update(kills=4, deaths=2, assists=1, captures=3,
                          returns=5, flagGrabs=7, flagHeldSeconds=65.9)
             match_id = '1' * 32
-            result = {'matchId': match_id, 'map': 'Stonehenge', 'scores': {'blue': 3, 'red': 2},
+            result = {'matchId': match_id, 'map': 'Katabatic', 'scores': {'blue': 3, 'red': 2},
                       'players': [{'name': 'One', 'team': 'blue', 'stats': stats}]}
             app.render(dict(lobby.room, phase='ended', match={'id': match_id}, lastResult=result))
             self.assertIn('Blue 3', app.phase.get())
@@ -1575,7 +1575,7 @@ class DesktopTest(unittest.TestCase):
                 enter.call_args.args[0]()
                 create.assert_called_once_with('Player', locked=True)
             match_id = 'a'*32
-            locked = {'id':match_id, 'label':'Stonehenge', 'playerCount':2, 'playerCapacity':24,
+            locked = {'id':match_id, 'label':'Katabatic', 'playerCount':2, 'playerCapacity':24,
                       'spectatorCount':0, 'spectatorCapacity':0, 'canSpectate':False,
                       'locked':True, 'rejoin':False, 'canJoin':False,
                       'joinReason':'Match in progress, lobby locked.', 'teamCounts':{'blue':1,'red':1}}
@@ -1632,7 +1632,7 @@ class DesktopTest(unittest.TestCase):
             app.name.set('Player')
             lobby_id = 'd' * 32
             app.render_live_matches([{
-                'id': lobby_id, 'label': 'Stonehenge', 'playerCount': 1, 'playerCapacity': 24,
+                'id': lobby_id, 'label': 'Katabatic', 'playerCount': 1, 'playerCapacity': 24,
                 'setup': True, 'canJoin': True, 'canSpectate': False, 'joinReason': '',
             }], ping=32)
             app.live_list.selection_set(lobby_id)
@@ -1774,31 +1774,6 @@ class DesktopTest(unittest.TestCase):
             app.close()
             app.close_worker.join(2)
 
-    def test_fullscreen_home_scene_persists_and_recovers_from_write_failure(self):
-        from phoenix_retail_package import HOME_SCENES, read_scene
-        root = tk.Tk()
-        root.withdraw()
-        root._phoenix_embedded = True
-        app = Desktop(root, FakeLobby(), lambda _: FakeGame())
-        try:
-            with TemporaryDirectory() as folder, patch('release_installs.starter_profile', return_value=Path(folder)):
-                picker = app.add_home_scene_setting(root)
-                for key in ('bridge', 'oasis', 'default'):
-                    picker.set(HOME_SCENES[key])
-                    picker.event_generate('<<ComboboxSelected>>')
-                    self.assertEqual(read_scene(Path(folder)), key)
-                with patch.object(Path, 'replace', side_effect=PermissionError) as replace:
-                    picker.current(1)
-                    picker.event_generate('<<ComboboxSelected>>')
-                    replace.assert_called_once()
-                    self.assertEqual(picker.current(), 0)
-                    self.assertEqual(read_scene(Path(folder)), 'default')
-                    self.assertFalse(list(Path(folder).glob('*.tmp')))
-        finally:
-            app.close()
-            app.close_worker.join(timeout=2)
-            self.assertFalse(app.close_worker.is_alive())
-
     def test_fullscreen_settings_import_map_zip_updates_map_status(self):
         root = tk.Tk()
         root.withdraw()
@@ -1817,7 +1792,7 @@ class DesktopTest(unittest.TestCase):
                 button.invoke()
                 self.assertEqual(button.cget('state'), 'disabled')
                 work, complete = fetch.call_args.args
-                sync.import_map_archive.return_value = {'installed': ['Stonehenge'], 'skipped': [], 'rejected': [],
+                sync.import_map_archive.return_value = {'installed': ['CommunityArena'], 'skipped': [], 'rejected': [],
                                                         'preloaded': ['Air Arena 2026.12.11.002'],
                                                         'restored': ['Confusco']}
                 complete(work(), None)
@@ -3045,7 +3020,7 @@ class DesktopTest(unittest.TestCase):
             app.watch_id = None
             wait_until(lambda: len(attempts) == 1 and not app.busy)
             app.maybe_auto_join()
-            self.assertEqual(attempts, [('Stonehenge', match['id'])])
+            self.assertEqual(attempts, [('Katabatic', match['id'])])
 
             self.assertEqual(app.game_button.cget('state'), 'normal')
             app.game_button.invoke()
@@ -3054,7 +3029,7 @@ class DesktopTest(unittest.TestCase):
             lobby.room['match'] = {'id': 'b'*32, 'status': 'ready'}
             app.render(lobby.room)
             wait_until(lambda: len(attempts) == 3 and not app.busy)
-            self.assertEqual(attempts[2], ('Stonehenge', 'b'*32))
+            self.assertEqual(attempts[2], ('Katabatic', 'b'*32))
         finally:
             app.close()
             root.update()
@@ -3102,7 +3077,7 @@ class DesktopTest(unittest.TestCase):
                 state['preparation']={'status':'ready','error':None,'progress':'Game files ready.'}
                 return state
         root=tk.Tk();root.withdraw();lobby,game=FakeLobby(),PreparingGame()
-        lobby.room['preparation']={'status':'ready','map':'Stonehenge','contentHash':'a'*64,'progress':None}
+        lobby.room['preparation']={'status':'ready','map':'Katabatic','contentHash':'a'*64,'progress':None}
         app=Desktop(root,lobby,lambda _:game)
         try:
             end=time.monotonic()+5
@@ -3119,7 +3094,7 @@ class DesktopTest(unittest.TestCase):
 
     def test_packaged_map_label_selection_sends_identity_and_excludes_unavailable_weather(self):
         root=tk.Tk();root.attributes('-alpha',0);lobby,game=FakeLobby(),FakeGame()
-        lobby.room['availableMaps']=options(('Stonehenge','Snowblind','Rollercoaster','Damnation','HighOctane','Scarabrae'))
+        lobby.room['availableMaps']=options(('Katabatic','Drydock','Torment','Hollow','DangerousCrossing','Raindance'))
         app=Desktop(root,lobby,lambda _:game)
         try:
             end=time.monotonic()+5
@@ -3128,20 +3103,20 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(app.busy)
             app.render(lobby.room)
             root.update_idletasks();root.update()
-            self.assertIn('High Octane : — : —', app.map_combo['values'])
-            self.assertNotIn('SnowblindBlizzard', app.map_picker_labels)
-            app.map_name.set('High Octane : — : —')
+            self.assertIn('Dangerous Crossing : T3 : Retail', app.map_combo['values'])
+            self.assertNotIn('Moonrise', app.map_picker_labels)
+            app.map_name.set('Dangerous Crossing : T3 : Retail')
             app.map_combo.event_generate('<<ComboboxSelected>>')
             end=time.monotonic()+5
-            while time.monotonic()<end and ('map',{'map':'HighOctane'}) not in lobby.calls:
+            while time.monotonic()<end and ('map',{'map':'DangerousCrossing'}) not in lobby.calls:
                 root.update();time.sleep(.02)
-            self.assertIn(('map',{'map':'HighOctane'}),lobby.calls)
+            self.assertIn(('map',{'map':'DangerousCrossing'}),lobby.calls)
         finally: app.close()
 
     def test_host_catalog_adds_an_unknown_map_to_the_picker(self):
         root = tk.Tk(); root.withdraw()
         lobby = FakeLobby()
-        maps = options(('Stonehenge',)) + [{'id': 'NewMap', 'label': 'New Map'}]
+        maps = options(('Katabatic',)) + [{'id': 'NewMap', 'label': 'New Map'}]
         lobby.capabilities = lambda: {'mapFileSync': 2, 'maps': maps, 'matchStartEnabled': True, 'gameClientReady': True}
         lobby.room['availableMaps'] = maps
         app = Desktop(root, lobby, lambda _: FakeGame())
@@ -3463,8 +3438,8 @@ class DesktopTest(unittest.TestCase):
             app.rosters[None].selection_set(0)
             app.move_blue.invoke()
             wait(lambda:not app.busy and app.players[1]['team']=='blue')
-            app.call_action('map',map='Snowblind')
-            wait(lambda: not app.busy and app.map_choice_id(app.map_name.get()) == 'Snowblind')
+            app.call_action('map',map='Drydock')
+            wait(lambda: not app.busy and app.map_choice_id(app.map_name.get()) == 'Drydock')
             app.start_button.invoke()
             wait(lambda:not app.busy and app.room['phase']=='ready')
             self.assertEqual(str(app.game_button['state']),'normal')

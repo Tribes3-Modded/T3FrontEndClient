@@ -15,10 +15,10 @@ MAX_BYTES = 32 * 1024**2
 
 
 # Only known camera rigs can be selected. Never pass profile text to Unreal.
-HOME_SCENES = {'default': 'Air Arena (default)', 'oasis': 'Rollercoaster · Oasis',
-               'bridge': 'Rollercoaster · Bridge'}
-DESERT_MAP = 'Rollercoaster2026'
-DESERT_PACKAGE = '/Game/Maps/Community/Rollercoaster/Arena_Rollercoaster_2026_P'
+# FIX(retired-bundled-maps) The Rollercoaster (2026) desert scenes went with that map (#738); a saved "oasis" or
+# "bridge" reads as the default.
+# Depends on: read_scene returning the default for a key HOME_SCENES does not hold.
+HOME_SCENES = {'default': 'Air Arena (default)'}
 
 
 def read_scene(profile):

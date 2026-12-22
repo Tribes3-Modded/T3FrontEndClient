@@ -6680,17 +6680,6 @@ local configure_community_lighting=(function()
         ['/Game/Maps/Community/MinotaurT2/Arena_MinotaurT2_2026_P.Arena_MinotaurT2_2026_P:']={
             map='MinotaurT22026', sky=6, targetSky=3,
         },
-        ['/Game/Maps/Community/BeggarsRunTWLT2/Arena_BeggarsRunTWLT2_2026_P.Arena_BeggarsRunTWLT2_2026_P:']={
-            map='BeggarsRunTWLT22026', sky=9, targetSky=4,
-        },
-        ['/Game/Maps/Community/QuagmireTWLT2/Arena_QuagmireTWLT2_2026_P.Arena_QuagmireTWLT2_2026_P:']={
-            map='QuagmireTWLT22026', sky=6, targetSky=3,
-            fog={
-                {field='FogDensity', setter='SetFogDensity', authored=0.45, target=0.14},
-                {field='StartDistance', setter='SetStartDistance', authored=1575, target=3000},
-                {field='FogMaxOpacity', setter='SetFogMaxOpacity', authored=1, target=0.82},
-            },
-        },
     }
     local attemptedWorld
     local function near(value,expected)
