@@ -3081,7 +3081,7 @@ local function flag_marker_policy(env)
         return dx*dx+dy*dy+dz*dz>wakeDistance*wakeDistance
     end
 
-    local function sync_held_state(widget,seen,seed,camera,now)
+    local function sync_held_state(widget,seen,seed,camera,now,viewerTeam)
         local flag=widget.CachedActor
         if not valid(flag) then return end
         local info=flag:GetHeldBy()
@@ -3112,7 +3112,11 @@ local function flag_marker_policy(env)
         -- Only retry a conflicting cache, never a matching near-hidden icon.
         if not dropped or not stale then seen.dropRetry=nil end
         local retry=dropped and stale and (not seen.dropRetry or now>=seen.dropRetry)
-        if seed or (dropped and not seen.dropped) or (not dropped and stale) or retry then
+        -- FIX(flag-objective-viewer-team) T3BackEndServer#937
+        -- Depends on: refresh passing a confirmed local team. The same holder
+        -- can become friendly or hostile without a new pickup event.
+        local switched=not info.bReturned and seen.viewerTeam and seen.viewerTeam~=viewerTeam
+        if switched or seed or (dropped and not seen.dropped) or (not dropped and stale) or retry then
             widget:OnFlagHeldChanged(flag,info,info)
             seen.wokeAt=now
             if retry and seen.dropped then seen.dropRetry=now+1 end
@@ -3120,6 +3124,7 @@ local function flag_marker_policy(env)
             widget:OnFlagHeldChanged(flag,info,info)
             seen.wokeAt=now
         end
+        seen.viewerTeam=viewerTeam
         seen.dropped=dropped
     end
 
@@ -3310,7 +3315,7 @@ local function flag_marker_policy(env)
         end
     end
 
-    local function refresh_pickups(overlay,world,now,gs)
+    local function refresh_pickups(overlay,world,now,gs,viewerTeam)
         local teams=ctf_flags(world,gs)
         repair_local_stands(overlay.FlagStands,teams)
         sync_local_stands(overlay.FlagStands,teams,now)
@@ -3340,7 +3345,7 @@ local function flag_marker_policy(env)
                     end
                     heldSeen[key]=seen
                     local seed=not seen.seeded and same_object(widget,fallback[widget.CachedActor.r_TeamId])
-                    sync_held_state(widget,seen,seed,camera,now)
+                    sync_held_state(widget,seen,seed,camera,now,viewerTeam)
                     if seen.dropped~=nil then seen.seeded=true end
                 end
             end
@@ -3367,7 +3372,7 @@ local function flag_marker_policy(env)
         local now=gs:GetServerWorldTimeSeconds()
         guarded(localStandState,ensure_local_stands,pc,world,gs,now)
         guarded(standState,refresh_stands,overlay,world,now)
-        guarded(pickupState,refresh_pickups,overlay,world,now,gs)
+        guarded(pickupState,refresh_pickups,overlay,world,now,gs,ps.r_TeamId)
     end
 
     local overlayState={name='overlay'}
