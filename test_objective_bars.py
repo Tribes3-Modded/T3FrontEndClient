@@ -76,7 +76,10 @@ end
 function component(x,y,z)
  local c=object(math.random(1000,999999))
  c.at={X=x,Y=y,Z=z}
- function c:K2_LineTraceComponent(from,to,complex,show,persist,out,normal,bone)
+ function c:K2_LineTraceComponent(...)
+  -- UE4SS refuses any other count (FIX(trace-component-arity)).
+  if select('#',...)~=9 then error('UFunction expected 9 parameters, received '..select('#',...)) end
+  local from,to,complex,show,persist,out=...
   if math.abs(self.at.Y)<1 and math.abs(self.at.Z)<1 and self.at.X>0 and self.at.X<=to.X then
    out.HitLocation={X=self.at.X,Y=0,Z=0}
    return true
