@@ -2460,6 +2460,16 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(profiles.retail_import_queued())
             importer.assert_not_called()
 
+    def test_settings_wheel_routes_windows_and_x11_without_changing_choices(self):
+        canvas = Mock()
+        for delta, num, direction in ((120, '??', -1), (-30, '??', 1), (0, 4, -1), (0, 5, 1)):
+            event = SimpleNamespace(delta=delta, num=num)
+            self.assertEqual(Desktop.scroll_info(canvas, event), 'break')
+            canvas.yview_scroll.assert_called_once_with(direction, 'units')
+            canvas.reset_mock()
+        Desktop.scroll_info(canvas, SimpleNamespace(delta=0, num='??'))
+        canvas.yview_scroll.assert_not_called()
+
     def test_fullscreen_tribes_settings_keep_phoenix_controls(self):
         app = self.new_mutator_starter(MutatorLobby())
         with TemporaryDirectory() as temp:
@@ -2470,6 +2480,11 @@ class DesktopTest(unittest.TestCase):
                 app.show_settings()
             window = app.settings_window
             profile = window._phoenix_game_settings.master.winfo_children()[0]
+            field = window._phoenix_tribes_sections['controls'].fields[0]
+            self.assertTrue(field.bind('<MouseWheel>'))
+            if field.tk.call('tk', 'windowingsystem') == 'x11':
+                self.assertTrue(field.bind('<Button-4>'))
+                self.assertTrue(field.bind('<Button-5>'))
             key = next(b for b in profile.winfo_children() if isinstance(b, tk.Button) and b['text'] == 'Player key')
             key.invoke()
             self.assertEqual((base/'manage-player-key.next').read_bytes(), b'')

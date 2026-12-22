@@ -242,6 +242,18 @@
       "in_game": "pending: compare both score bars during drops, returns and new pickups on Blueshift."
     },
     {
+      "id": "settings-panel-wheel",
+      "issues": [550],
+      "summary": "Scroll embedded Settings over closed pickers without cycling values.",
+      "code": ["desktop_launcher.py"],
+      "depends_on": ["Widget bindings run before the Tk combobox class binding."],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_settings_wheel_routes_windows_and_x11_without_changing_choices",
+        "test_desktop_launcher.DesktopTest.test_fullscreen_tribes_settings_keep_phoenix_controls"
+      ],
+      "in_game": "pending: narrow Settings on Windows and Linux"
+    },
+    {
       "id": "flag-objective-viewer-team",
       "issues": [937],
       "summary": "Refresh moving flag widgets once when the local viewer changes teams.",
