@@ -77,6 +77,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #672 Match preparation never replaces stale community files; it always falls back to a folder of its own
 - [ ] #676 Restart match asks for a reason after the match is over (host + client)
 - [ ] #740 Public lobby: wait in line for a full round (client side of T3BackEndServer#982)
+- [ ] #743 Public queue: a seat granted after Leave queue stays reserved for 5 minutes
 
 ## Progress log
 
@@ -269,3 +270,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-22: #730 (dev/t24085) fetches and verifies the affected Stable profile in Windows CI so the #427 recovery check runs on shallow checkouts. No installed profile changes.
 - 2026-12-22: Public lobby waiting line (#982, client): 'Wait for a seat' on a full round when the host advertises publicQueue, plain-language queue status, automatic join when a seat is ready, waiting players vote when the host allows, and leaving or starting another match cancels a pending join. Local commit on dev/aoakeley, not pushed; unit tests only, not played.
 - 2026-12-22: #742 review fix (#740): a queue join answered after Leave queue, or a current poll still showing a place, sends leave again so the host keeps no ghost; stale polls from before a claim or cancel change nothing. Guarded; unit tests only, not played.
+- 2026-12-22: #743 (client, local on dev/aoakeley, not pushed): a queue join the host answers with a seat after Leave queue now sends leave again, releasing the seat instead of holding it 300 s. Guarded; unit tests only.
