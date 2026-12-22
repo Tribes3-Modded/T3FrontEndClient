@@ -462,6 +462,83 @@ class VehicleClientTests(unittest.TestCase):
                     assert(changes==(mode=='normal' and 2 or 0) and third==(mode=='third'))
                 """)
 
+    EXIT_VIEW = """
+        changes,third=0,false
+        function pc:IsThirdPerson()return third end
+        function pc:ToggleThirdPerson()changes=changes+1;if not stuck then third=not third end end
+        eyes={X=0,Y=0,Z=150};lens={X=0,Y=0,Z=150};p.Mesh={bOwnerNoSee=true}
+        function p:GetPawnViewLocation()return eyes end
+        pc.PlayerCameraManager={GetCameraLocation=function()return lens end}
+        function exits()
+         local out={}
+         for _,e in ipairs(events) do if e:match('^VEHICLE_EXIT_VIEW|') then out[#out+1]=e end end
+         return out
+        end
+        car=vehicle(13,'scout_flier');possess(car);tick();tick()
+    """
+
+    def exit_view_lines(self):
+        return list(self.lua.globals().exits().values())
+
+    def test_exit_view_restores_when_the_ride_ends_before_the_pawn_changes(self):
+        # FIX(vehicle-exit-view) #749: the host may end the ride (here the hull parks) a tick before
+        # the client sees the infantry pawn. The camera is released first; the restore must still run.
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("""
+            assert(camera and not camera.dead)
+            car.CharacterMovement.MovementMode=1;tick()
+            assert(camera.dead and pc.target==car and pc.Pawn==car)
+            possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+            tick();tick();tick()
+            assert(changes==2 and third==false)
+        """)
+        self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1'])
+
+    def test_exit_view_reports_each_skip_once(self):
+        # FIX(vehicle-exit-view) #749: a skipped or failed restore says why, once per exit.
+        cases = {
+            'third': ('third=true', 'skipped|third_person'),
+            'death': ('ps.r_bDead=true', 'skipped|dead'),
+            'external': ('pc.target=object()', 'skipped|other_view'),
+            'cursor': ('pc.bShowMouseCursor=true', 'skipped|timeout|cursor'),
+            'look': ('pc.ignoreLook=true', 'skipped|timeout|look_ignored'),
+            'unacknowledged': ('pc.AcknowledgedPawn=car', 'skipped|timeout|acknowledged'),
+            'toggle': ('stuck=true', 'skipped|toggle_no_effect'),
+        }
+        for mode, (setup, line) in cases.items():
+            with self.subTest(mode=mode):
+                run = self.start()
+                run(self.EXIT_VIEW)
+                run("""
+                    pc.Pawn=nil;tick();assert(camera.dead)
+                    possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+                """)
+                run(setup)
+                run("for _=1,25 do tick() end")
+                self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|' + line])
+
+    def test_exit_view_reports_a_toggle_that_leaves_the_camera_in_the_body(self):
+        # FIX(vehicle-exit-view) #749: the toggles ran but the camera stayed in the chest and the body
+        # stayed visible to its owner. The check line one tick later shows it.
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("""
+            pc.Pawn=nil;tick();assert(camera.dead)
+            possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+            lens={X=0,Y=0,Z=90};p.Mesh.bOwnerNoSee=false
+            for _=1,6 do tick() end
+            assert(changes==2)
+        """)
+        self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=60|body_hidden=0'])
+
+    def test_exit_view_stays_quiet_while_still_seated(self):
+        # FIX(vehicle-exit-view) #749: a ride that ends without an exit (still seated) is not reported.
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("car.CharacterMovement.MovementMode=1;for _=1,60 do tick() end;assert(changes==0)")
+        self.assertEqual(self.exit_view_lines(), [])
+
     def test_mounted_fire_explains_missing_hull_and_input_without_authorizing_shots(self):
         run = self.start(WEAPON_FIXTURE)
         run("""

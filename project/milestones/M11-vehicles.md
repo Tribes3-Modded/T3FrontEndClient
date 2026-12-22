@@ -25,6 +25,8 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #708 TA vehicle station health: recognise the station's hidden radar on the client (host + client)
 - [ ] #747 Vehicles: the Shrike crosshair jumps side to side with each shot
 - [ ] #748 Vehicles: the infantry disc effect stays on screen in vehicle view
+- [ ] #749 Vehicles: first-person view is inside the player's chest after exiting (again)
+- [ ] #751 Vehicle station works like TA: menu on touch, free to move, seated by teleport (host + client, backend #991) - tracking, after the view fixes
 
 ## Progress log
 
@@ -74,3 +76,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-22: #258 (T24085) Show drivers and the tank gunner the local repeat-trigger wait without changing shot timing or masking host refusals (backend #926).
 - 2026-12-22: #258 (T24085) Retry Windows sharing conflicts on the owned event file within the original deadline. Invalidate pending trigger checks on reader exit (backend #926).
 - 2026-12-22: #748 on dev/aoakeley: chase view now hides every visible component under our own first-person gun (any weapon), not two Heavy Spinfusor assets, and restores them on exit; one VEHICLE_GUN_EFFECTS_HIDDEN line per ride. Guards fail on the old fix. #747: TA's TrVehicle.GetWeaponAim converges both barrels on the camera's aim point, while our bore runs parallel, so the fix waits on a bore decision (#927). #708 station bar and damage passed on test .009. Not yet checked in game.
+- 2026-12-22: #749 on dev/aoakeley (PR #750): proven offline that the exit restore never ran when the ride ended a tick before the pawn changed; release() now arms it. Every exit logs one VEHICLE_EXIT_VIEW line (skipped reason, or restored with third person, camera distance and body flag). vehicle-exit-view in game: failed Dec 22; not yet retested.
+- 2026-12-22: #747 interim on dev/aoakeley (PR #750): the guide mark sits at the midpoint of all barrels' bores from the mount data, so it no longer jumps on the Shrike and Grav Cycle; one-barrel seats are unchanged. Shots still land about 0.75 m either side until #927 converges them as in TA. Not checked in game.
+- 2026-12-22: Added #751 (vehicle station works like TA, paired with backend #991) for tracking only; DeadManWalking wants the view fixes (#749, #747) first. #750 (#748) merged into test.

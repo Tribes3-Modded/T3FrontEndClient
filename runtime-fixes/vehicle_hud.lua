@@ -118,13 +118,29 @@ return function(env)
   return false
  end
  -- A chase camera looks down at the craft. The screen centre would
- -- suggest an aim direction the gun cannot reach. Project the next
- -- barrel's bore at 120 metres, in the same DPI units as the game HUD.
+ -- suggest an aim direction the gun cannot reach. Project the bore
+ -- (see vehicle-steady-guide) at 120 metres, in the same DPI units as the game HUD.
  -- FIX(beowulf-seat-aim) #258 (backend #944)
  -- Depends on: the paired host and Starter matching aim records to the active vehicle ID.
+ -- FIX(vehicle-steady-guide) #747, interim until backend #927
+ -- Depends on: vehicle_mounts ray() returning each barrel's bore and its 1-based barrel number
+ -- for shot numbers 0, 1, ... (barrel = shot % barrels + 1).
+ -- Interim: a weapon with several barrels gets one steady mark at the midpoint of their
+ -- bores, from the mount data, instead of following the next barrel. Shots still land about
+ -- 0.75 m to either side until #927 makes them converge on the aim point as in TA.
+ -- One-barrel weapons (the Beowulf seats) keep their own bore and aim.
+ local function bore(role,passenger,body,ray,aim)
+  local sum,count={X=0,Y=0,Z=0},0
+  for shot=0,7 do
+   local _,_,at,barrel=ray(role,passenger,body,shot,12000,aim)
+   if not at or barrel~=shot+1 then break end
+   sum.X,sum.Y,sum.Z,count=sum.X+at.X,sum.Y+at.Y,sum.Z+at.Z,count+1
+  end
+  if count>0 then return {X=sum.X/count,Y=sum.Y/count,Z=sum.Z/count} end
+ end
  local function project(row,passenger,ray,seq,aim)
   if not owned(overlay) or not same(label:GetParent(),panel) or not valid(row.hull.body) then return end
-  local _,_,at=ray(row.role,passenger,row.hull.body,seq,12000,aim)
+  local at=bore(row.role,passenger,row.hull.body,ray,aim)
   local screen={}
   if not at or not pc:ProjectWorldLocationToScreen(at,screen,true) then return end
   screen=screen.ScreenLocation or screen

@@ -1323,20 +1323,44 @@
       "in_game": "pending (#748): in each craft's chase view no first-person weapon effect shows, for every weapon carried, and it is back on exit; the log has one VEHICLE_GUN_EFFECTS_HIDDEN line per ride. Earlier check: on Blueshift, order each craft while an opponent watches; check the pad, moving mesh, return to infantry, weapon effects and late join."
     },
     {
+      "id": "vehicle-steady-guide",
+      "issues": [
+        747
+      ],
+      "summary": "Interim until T3BackEndServer#927: the yellow guide mark followed the next barrel, so on the Shrike and Grav Cycle it jumped side to side with each shot (test-v2026.12.22.001). It now sits at the midpoint of all barrels' bores, from the mount data (ray() for shots 0, 1, ... until the barrel number wraps), with no vehicle names. One-barrel seats (the Beowulf) and the Beowulf aim are unchanged. TA converges each shot from its barrel on the camera's aim point (TrVehicle.GetWeaponAim); until #927 does the same, shots land about 0.75 m to either side of the mark.",
+      "code": [
+        "runtime-fixes/vehicle_hud.lua"
+      ],
+      "in_game": "pending (#747): in the Shrike and the Grav Cycle the yellow mark holds still while firing; the Beowulf mark still follows its turret.",
+      "depends_on": [
+        "vehicle_mounts ray() returning each barrel's bore and its 1-based barrel number, barrel = shot % barrels + 1."
+      ],
+      "guards": [
+        "test_vehicle_shot.ShotVisualTests.test_guide_mark_holds_still_when_the_shot_number_changes",
+        "test_vehicle_shot.ShotVisualTests.test_only_local_crew_projects_steady_bore_mark_and_clears_guide_on_menu"
+      ]
+    },
+    {
       "id": "vehicle-exit-view",
       "issues": [
-        258
+        258,
+        749
       ],
-      "summary": "Refresh first person after acknowledged vehicle exit without replacing another camera.",
+      "summary": "Refresh first person after acknowledged vehicle exit without replacing another camera. #749: the restore was armed only if the chase camera was still active when the pawn changed; when the ride ended a tick earlier (hull parked, seat row gone) it never ran and logged nothing. release() now arms it too, while we still possess the craft. It waits up to 10 s for the pawn change, then the 3 s window. Every exit logs one VEHICLE_EXIT_VIEW line: skipped|<reason>, or restored|third|camera_cm|body_hidden read one tick after the toggles.",
       "code": [
         "runtime-fixes/vehicle_view.lua"
       ],
-      "in_game": "On Blueshift, exit each craft with E. Check the infantry view, retained hull health and teammate re-entry. Repeat with an obstructed exit.",
+      "in_game": "failed Dec 22 on test-v2026.12.22.001, Arx Novena (DeadManWalking, #749): after exiting a Shrike the view was inside the player's chest until a respawn. Retest after the #749 change: exit each craft with E several times; the view must be normal first person at once. Send the VEHICLE_EXIT_VIEW lines from the Starter events log.",
       "depends_on": [
-        "Original hull and controller identity, team checks and acknowledged possession."
+        "Original hull and controller identity, team checks and acknowledged possession.",
+        "TopPlayerController.IsThirdPerson/ToggleThirdPerson refreshing the body, gun and camera; PlayerCameraManager.GetCameraLocation, Pawn.GetPawnViewLocation and Mesh.bOwnerNoSee for the check line."
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_native_first_person_refresh_only_after_acknowledged_infantry_return",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_restores_when_the_ride_ends_before_the_pawn_changes",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_reports_each_skip_once",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_reports_a_toggle_that_leaves_the_camera_in_the_body",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_stays_quiet_while_still_seated",
         "test_vehicle_client.VehicleClientTests.test_e_enters_parked_craft_then_release_required_for_exit"
       ]
     },
