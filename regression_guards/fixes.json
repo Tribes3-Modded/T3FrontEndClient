@@ -2513,6 +2513,28 @@
         "experimental/direct-hosting/test_public_queue.QueuePanelTest.test_a_full_round_offers_the_queue_only_on_hosts_that_advertise_it"
       ],
       "in_game": "pending: public lobby queue (#982)"
+    },
+    {
+      "id": "public-queue-ghost-place",
+      "issues": [
+        982,
+        740
+      ],
+      "summary": "A queue join or a current poll that shows a place after the player left the line sends leave again, so the host keeps no ghost in line; a poll sent before a claim or cancel changes nothing (no second join or queue request).",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "submit() recording when each request left, and the host's public-leave dropping a place in line"
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_after_the_leave_is_left_again",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_before_the_leave_finishes_is_left_again_after_it",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_sent_after_the_wait_ended_that_still_shows_a_place_sends_leave",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_sent_before_a_cancel_or_claim_changes_nothing",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_older_than_the_queue_answer_does_not_ask_again"
+      ],
+      "in_game": "pending: public lobby queue (#982)"
     }
   ]
 }

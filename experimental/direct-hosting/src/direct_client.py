@@ -2192,6 +2192,11 @@ class PublicCTFPanel:
         if action in self.pending:
             return
         self.pending.add(action)
+        # When each request left, so a late answer can be told from a current one (#982). One request per action
+        # is in flight at a time, so its result belongs to this send.
+        if not hasattr(self, 'sent_at'):
+            self.sent_at = {}
+        self.sent_at[action] = time.monotonic()
 
         def run():
             try:
@@ -2240,10 +2245,39 @@ class PublicCTFPanel:
         if self.queued is None:
             return
         self.queued = None
+        self.queue_closed_at = time.monotonic()
         game = self.desktop.game
         if 'start' in self.pending and game is not None and getattr(game, 'role', None) == 'public':
             game.stop()
         self.status.set(message)
+        self.submit('leave', self.lobby.public_leave)
+
+    # FIX(public-queue-ghost-place) #982
+    # Depends on: submit() recording when each request left, and the host's public-leave dropping a place in line.
+    def note_queue_answer(self, action, state, public):
+        """Watch answers for a place this Starter no longer wants (#987 review). A queue join that reaches the host
+        after the leave puts the player back in line; a poll sent after the wait ended still shows it. Either one
+        sends leave again. A poll sent before a claim or a cancel is out of date and changes nothing."""
+        sent = getattr(self, 'sent_at', {}).get(action, 0)
+        if action == 'queue':
+            self.queue_answered_at = time.monotonic()
+        self.state_sent = sent
+        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) or getattr(self, 'queued', None) is not None:
+            return
+        if action == 'queue' or (action == 'poll' and sent > getattr(self, 'queue_closed_at', 0)):
+            self.leave_ghost = True
+
+    def drop_ghost_place(self, public):
+        """Send leave for a place found by note_queue_answer, unless the player has since queued again or is
+        joining or in the public game."""
+        if not getattr(self, 'leave_ghost', False):
+            return
+        if getattr(self, 'queued', None) is not None or public or 'start' in self.pending or 'queue' in self.pending:
+            self.leave_ghost = False
+            return
+        if 'leave' in self.pending:
+            return  # after the leave in flight: it may have reached the host before the late join
+        self.leave_ghost = False
         self.submit('leave', self.lobby.public_leave)
 
     def follow_queue(self, state, game, active, blocked):
@@ -2260,6 +2294,7 @@ class PublicCTFPanel:
         if state.get('team') and state.get('phase') in ('idle', 'playing'):
             name = self.queued['name']
             self.queued = None
+            self.queue_closed_at = time.monotonic()
             if not ui.game:
                 ui.game = ui.game_factory(self.lobby)
             self.status.set('A seat is ready. Joining now…')
@@ -2267,7 +2302,11 @@ class PublicCTFPanel:
             return
         if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) and not state.get('team'):
             # The place was lost (host restart, empty server) or a seat is free: ask again. The host seats the
-            # player when there is room, and otherwise puts them back in line.
+            # player when there is room, and otherwise puts them back in line. Only on an answer to a poll sent
+            # after the last queue answer: an older poll predates the place.
+            answered = getattr(self, 'queue_answered_at', None)
+            if answered is not None and getattr(self, 'state_sent', 0) <= answered:
+                return
             name = self.queued['name']
             self.submit('queue', lambda: self.lobby.public_queue(name))
             return
@@ -2481,6 +2520,7 @@ class PublicCTFPanel:
                         self.state = {}
                     self.status.set(error)
                 elif isinstance(state, dict):
+                    self.note_queue_answer(action, state, public)
                     self.state = state
                     if match_result_for(state):
                         self.result_button.pack(side='left', padx=(8, 0))
@@ -2498,6 +2538,7 @@ class PublicCTFPanel:
                     self.status.set(state.get('error') or f'{summary} · {state["players"]}/{2 * team_size} players')
         except queue.Empty:
             pass
+        self.drop_ghost_place(public)
         state = self.state
         if public and state.get('phase') == 'playing' and state.get('team'):
             current = game.public_round
