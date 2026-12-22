@@ -243,6 +243,8 @@ return function(env)
   for _,item in ipairs(items) do drop(item,'stopped') end
   items,byOwner={},{}
  end
- return {bind=bind,tick=tick,fired=fired,stop=stop,
+ -- FIX(turret-pose-clock) #640
+ -- Depends on: bind adding checked models and stop clearing all bindings on travel.
+ return {bind=bind,tick=tick,fired=fired,stop=stop,active=function() return #items>0 end,
          aim_direction=aim_direction,turn_toward=turn_toward,solve=solve}
 end

@@ -128,6 +128,15 @@ class TurretAimTest(unittest.TestCase):
             anim.tick(.1)
             assert(pose.visible and not source.visible and pose.Yaw and math.abs(pose.Yaw.Rotation.Z)>0)
             assert(events[1]:find('|role=sentry_turret',1,true) and events[2]:find('|role=sentry_turret',1,true))
+            assert(anim.active())
+            local rest=pose.Barrel.Translation.Z
+            anim.fired(owner)
+            anim.tick(.025)
+            assert(math.abs(pose.Barrel.Translation.Z-rest)>.01)
+            for i=1,60 do anim.tick(.025) end
+            assert(math.abs(pose.Barrel.Translation.Z-rest)<.001)
+            anim.stop()
+            assert(not anim.active())
         """)
 
     def test_no_aim_keeps_the_checked_turret_static(self):
@@ -139,6 +148,66 @@ class TurretAimTest(unittest.TestCase):
             local function report(line) events[#events+1]=line end
             """ + dispatch + """
             assert(#events==1 and events[1]:find('|role=sentry_turret|reason=missing_aim',1,true))
+        """)
+
+
+class TurretClockTest(unittest.TestCase):
+    def setUp(self):
+        text = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = text.index(' local function tick_turrets(')
+        self.assertIn('tick_turrets()', text[text.index('   check_pose()'):])
+        self.assertIn('turretTimer=nil', text[text.index(' local function reset()'):text.index(' local function directory()')])
+        self.lua = LuaRuntime()
+        self.lua.execute("""
+            now=0; queue={}; elapsed=0; ticks=0; active=true; owned=true
+            os.clock=function() return now end
+            function scope() assert(owned) end
+            function ExecuteInGameThreadWithDelay(ms,fn)
+                assert(ms==25)
+                if rejected then return nil end
+                queue[#queue+1]=fn
+                return #queue
+            end
+            function pump()
+                now=now+.025
+                table.remove(queue,1)()
+            end
+            local turretClock,turretTimer
+            local turrets={active=function() return active end,
+                tick=function(dt) elapsed=elapsed+dt;ticks=ticks+1 end}
+            function resetTimer() turretTimer=nil;turretClock=nil end
+        """ + text[start:text.index(' local function check_pose()', start)] + """
+            heartbeat=tick_turrets
+        """)
+
+    def test_recoil_advances_between_heartbeats_without_duplicate_timers(self):
+        self.lua.execute("""
+            heartbeat()
+            for i=1,60 do
+                if i==40 then heartbeat() end
+                assert(#queue==1)
+                pump()
+            end
+            assert(math.abs(elapsed-1.5)<.001 and ticks==61)
+            active=false; pump(); assert(#queue==0)
+            heartbeat(); assert(#queue==0)
+        """)
+
+    def test_stale_callbacks_never_drive_a_new_world(self):
+        self.lua.execute("""
+            heartbeat(); resetTimer(); heartbeat()
+            local before=ticks
+            pump(); assert(ticks==before and #queue==1)
+            owned=false; pump(); assert(ticks==before and #queue==0)
+        """)
+
+    def test_dropped_timer_recovers_and_abandoned_loop_expires(self):
+        self.lua.execute("""
+            heartbeat(); queue={}; now=1; heartbeat(); assert(#queue==1)
+            pump(); now=5; local before=ticks; pump()
+            assert(#queue==0 and ticks==before)
+            rejected=true; heartbeat(); assert(#queue==0 and ticks==before+1)
+            rejected=false; heartbeat(); assert(#queue==1)
         """)
 
 
