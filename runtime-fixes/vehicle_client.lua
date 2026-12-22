@@ -280,9 +280,18 @@ return function(env)
    anim('board',id,n,lastTick)
   end
  end
+ -- FIX(vehicle-wreck-visual-order) #258
+ -- Depends on: the host allocating a fresh fleet ID for each new hull in this match.
+ -- Keep recent wrecks across actor/message reordering, separate from real crew and hull state.
+ local wrecked,recentWrecks={},{}
  local function wreck(controller,text)
   if localViewer(controller) and type(text)=='string' and #text<=8 and text:match('^[1-9]%d*$') then
    local id=tonumber(text)
+   if wrecked[id] then return end
+   if #recentWrecks>=64 then wrecked[table.remove(recentWrecks,1)]=nil end
+   recentWrecks[#recentWrecks+1]=id
+   wrecked[id]=true
+   pending[id]=nil
    sound('wreck',id)
    debris('begin',id,lastTick)
   end
@@ -297,6 +306,7 @@ return function(env)
     '^([1-9]%d*)|([a-z_]+)|([12])|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)|(%-?%d+)$')
   if not id or #id>8 or (role~='grav_cycle' and role~='assault_tank' and role~='scout_flier') then return end
   id=tonumber(id)
+  if wrecked[id] then return end
   local dest={tonumber(x),tonumber(y),tonumber(z),tonumber(pitch),tonumber(yaw),tonumber(roll)}
   for i,v in ipairs(dest) do if math.abs(v)>(i<=3 and 2000000 or 360) then return end end
   local r=poses[id]
@@ -315,7 +325,7 @@ return function(env)
  end
  local function observers(now)
   for id,r in pairs(poses) do
-   if now<r.seen or now-r.seen>1.5 or not localViewer(pc) or not env.matchLive()
+   if wrecked[id] or now<r.seen or now-r.seen>1.5 or not localViewer(pc) or not env.matchLive()
        or view.replica(id) then
     clearPose(id,r)
    else
@@ -346,6 +356,7 @@ return function(env)
   end
   if not localViewer(controller) or type(text)~='string' or #text>8 or not text:match('^[1-9]%d*$') then return end
   local id=tonumber(text)
+  if wrecked[id] then return end
   local count=0
   for _ in pairs(pending) do count=count+1 end
   if count<8 and not pending[id] then pending[id]=lastTick+1.25 end
@@ -378,7 +389,7 @@ return function(env)
  end
  local function expire(now)
   for id,fx in pairs(effects) do
-   if not now or now>=fx.untilTime then
+   if not now or wrecked[id] or now>=fx.untilTime then
     effects[id]=nil
     pcall(function()
      if valid(fx.component) and same(fx.component:GetWorld(),world) then fx.component:Deactivate() end
@@ -407,30 +418,64 @@ return function(env)
   end
  end
  local riderState,riderId
+ -- FIX(vehicle-fire-state) backend #926
+ -- Depends on: the current seat, fresh hull receipt and chase camera. Keep
+ -- these local status lines separate from commands and report each once per ride.
+ local fireStates={}
+ local function fireState(code)
+  if not fireStates[code] then
+   fireStates[code]=true
+   pcall(env.report,'VEHICLE_FIRE_STATE|'..code)
+  end
+ end
  -- Do not fire through menus, a camera handoff or an unconfirmed seat.
  -- The host owns the weapon, muzzle, aim and cooldown. Send only the ride ID.
  local function focusedFire(row)
-  if not valid(clock) or clock:IsGamePaused(world)~=false then return end
-  if view.chaseActive and view.chaseActive(pc,row) and not pressed(use) and not pressed(home) and not pressed(back) then
-   return pressed(trigger)
-  end
+  if not valid(clock) then return nil,'input_error' end
+  if clock:IsGamePaused(world)~=false then return nil,'paused' end
+  if not view.chaseActive or not view.chaseActive(pc,row) then return nil,'camera' end
+  if pressed(use) or pressed(home) or pressed(back) then return nil,'leaving' end
+  return pressed(trigger)
  end
- local function fire(row,passenger,enabled,now)
+ local function fire(row,passenger,enabled,seated,now)
   if now<lastTick then nextFire,armedFire=now,false;return false end
-  if weapons and enabled and not exiting and reading and reading.hp>0
-     and (not passenger or row.role=='assault_tank') then
-   local success,down=pcall(focusedFire,row)
-   if success and down~=nil then
-    if not down then armedFire=true
-    elseif armedFire and now>=nextFire then
+  if not seated then
+   if next(fireStates) then fireStates={} end
+   armedFire=false
+   return false
+  end
+  local reason
+  if not enabled then reason='controls'
+  elseif exiting then reason='leaving'
+  elseif passenger and row.role~='assault_tank' then reason='no_weapon'
+  elseif not weapons then reason='no_mounts'
+  elseif not reading then reason='no_hull'
+  elseif reading.hp<=0 then reason='destroyed'
+  else
+   local success,down,blocked=pcall(focusedFire,row)
+   if not success or down==nil then reason=blocked or 'input_error'
+   elseif not down then
+    armedFire=true
+    fireState('armed')
+    return true
+   elseif not armedFire then
+    fireState('release')
+    return true,'Release fire to arm'
+   else
+    if now>=nextFire then
      nextFire=now+1.4
      env.report('VEHICLE_ACTION|fire|'..row.id)
+     fireState('sent')
     end
     return true
    end
   end
   armedFire=false
-  return false
+  fireState(reason)
+  if reason=='no_hull' then return false,'Waiting for hull confirmation' end
+  if reason=='input_error' then return false,'Weapon input unavailable' end
+  if reason=='camera' then return false,'Waiting for chase camera' end
+  return false,fireMessages[reason]
  end
  -- FIX(vehicle-chase-disc) backend #932, Starter #258
  -- Depends on: remembering our infantry before possession and touching only its exact 1P effects.
@@ -533,7 +578,7 @@ return function(env)
    gunWarning=true
    env.report('VEHICLE_GUN_EFFECTS_UNAVAILABLE|'..tostring(why):sub(1,120))
   end
-  local showFire=fire(row,passenger,ok and seated,now)
+  local showFire,localWarning=fire(row,passenger,ok,seated,now)
   lastTick=now
   if row then request=nil end
   if row and action=='exit' then
@@ -575,7 +620,7 @@ return function(env)
     text=status..'\nHull destroyed    •    Exiting vehicle'
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
-    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal
+    local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
     text=warning and (status..'\n'..warning) or status
    end
   end
@@ -588,7 +633,7 @@ return function(env)
    guide(showFire and row or nil,not not passenger,ray,row and serial[row.id] or 0,now)
   end
   local driving=ok and row~=nil and not passenger and action~='exit' and not view.destroyed(row)
-  sound('tick',now,driving and boost and row)
+  sound('tick',now,driving and boost and row,wrecked)
   fx('tick',now)
   lights('tick',now)
   anim('tick',now)

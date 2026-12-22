@@ -2,6 +2,28 @@
   "about": "Confirmed client fixes and what they depend on (#579, after the T3BackEndServer#800 regression analysis; backend T3BackEndServer#801). Each entry names the code that carries its FIX(id) comment, the conditions it relies on, and the tests that fail if it is removed or its dependency changes. tools/check_fix_registry.py checks it in CI. Before a broad change, run: python tools/check_fix_registry.py depends <term>.",
   "fixes": [
     {
+      "id": "inheritance-state-handoff",
+      "issues": [
+        551
+      ],
+      "summary": "Keep the player tick running and resend saved projectile settings once when the local PlayerState changes on the same pawn and team.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The local controller and its replacement state share the match world. A possessed pawn points back to the same state and controller.",
+        "Before spawn only the verified owner may resume loadout selection. Existing one-shot loadout requests stay consumed.",
+        "The game's saved category values and ServerSetProjectileInheritanceSetting signature remain available."
+      ],
+      "guards": [
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_same_team_state_replacement_recovers_the_player_tick_and_settings",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_a_team_change_resends_the_saved_set",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_categories_the_player_never_saved_keep_the_game_default",
+        "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_server_and_remote_controllers_are_left_alone"
+      ],
+      "in_game": "pending: verify assignment and later team changes in Arena. The origin of the extra native default sends is still unknown."
+    },
+    {
       "id": "lift-zone-ownership",
       "issues": [
         609
@@ -201,6 +223,46 @@
         "test_flag_marker_projection.RetailFlagOverlayTest.test_local_stand_widget_uses_its_own_pickup_cache_and_late_team"
       ],
       "in_game": "pending: Arx Novena and Beggars Run join, rejoin, carry, drop and return (#555)"
+    },
+    {
+      "id": "flag-score-late-drop",
+      "issues": [
+        937
+      ],
+      "summary": "A former carrier name cannot persist on a dropped CTF score icon with current holder data.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "minimap-flag-handoff",
+        "ctf-chevrons-reconcile",
+        "The native score icon supplies localized drop text through OnFlagHeldChanged."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_score_repairs_late_carrier_text_with_a_current_drop_cache"
+      ],
+      "in_game": "pending: compare both score bars during drops, returns and new pickups on Blueshift."
+    },
+    {
+      "id": "flag-hud-late-state",
+      "issues": [
+        937
+      ],
+      "summary": "Repair a late carrier or home update on a loose flag and repeated reversals of local CTF stand labels.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "local-stand-flag-pair",
+        "dropped-flag-icon-refresh",
+        "The native widget exposes CachedHolderInfo and the CTF taken switcher uses slots 7 and 8."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_late_carrier_callback_cannot_reclaim_a_dropped_marker",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_unresponsive_drop_cache_retries_at_most_once_per_second_and_allows_return",
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_local_stand_rechecks_a_reversed_taken_label_after_a_second_late_update"
+      ],
+      "in_game": "pending: compare both teams during quick drops, pickups and returns on Blueshift."
     },
     {
       "id": "local-stand-flag-pair",
@@ -1082,6 +1144,27 @@
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
     {
+      "id": "vehicle-wreck-visual-order",
+      "issues": [
+        258
+      ],
+      "summary": "A wreck retires its observer model and spawn effects. Delayed poses and replicas cannot restart that hull's appearance or engine sound.",
+      "depends_on": [
+        "The host sends T3VehicleWreckV1 to the local viewer and assigns each new vehicle a new ID within the match.",
+        "The client passes recent wreck IDs to the audio tick independently of replicated actor arrival."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_wreck_retires_only_its_observer_and_rejects_late_poses",
+        "test_vehicle_client.VehicleClientTests.test_wreck_clears_an_active_spawn_effect_without_stopping_another_vehicle",
+        "test_vehicle_audio.VehicleAudioTests.test_wreck_before_replication_suppresses_spawn_and_engine_for_that_hull_only"
+      ],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_audio.lua"
+      ],
+      "in_game": "pending: observe a destroyed craft and its replacement from a second client"
+    },
+    {
       "id": "vehicle-observer-view",
       "issues": [
         258
@@ -1255,6 +1338,23 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "vehicle-station-missing-pawn",
+      "issues": [
+        638
+      ],
+      "summary": "Skip teammates with missing or invalid pawns so the station still deploys for a later teammate and folds when the last occupant loses their pawn.",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "The Starter valid helper accepts nil or a UObject. A player state may outlive its pawn."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_station_skips_missing_and_invalid_pawns_before_a_live_teammate"
+      ],
+      "in_game": "pending: approach and leave a station while a teammate respawns"
+    },
+    {
       "id": "vehicle-scenery-animation",
       "issues": [
         638
@@ -1419,6 +1519,102 @@
         "test_turret_anim.TurretCollisionClientTest.test_the_retail_capsule_keeps_only_its_floor"
       ],
       "in_game": "pending: T3BackEndServer#872 native match"
+    },
+    {
+      "id": "asset-pack-root-identity",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua finds the turret's root capsule by address and full name, not ==, which never matched two UE4SS wrappers: every turret on Blueshift (test .003, Dec 21) logged floor_kept=0 on host and client and lost its capsule. The same copy keeps the host's explosion-channel Block on that capsule (T3BackEndServer asset-pack-root-explosion). The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "UE4SS giving each call that returns a UObject its own Lua wrapper, with GetAddress and GetFullName on every component.",
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-root-identity, asset-pack-root-explosion; shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_the_root_is_found_through_a_new_wrapper",
+        "test_turret_anim.TurretCollisionClientTest.test_the_retail_capsule_keeps_only_its_floor"
+      ],
+      "in_game": "Verified on test .004 (GS01, Blueshift, Dec 21): DeadManWalking, \"turrets and generator take damage now\"."
+    },
+    {
+      "id": "asset-pack-root-explosion",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua leaves a turret's root capsule its explosion-channel (15) Block, besides its WorldStatic floor. On the host that capsule is where splash damages the non-mesh base turret; DeadManWalking's Spinfusor discs hit TA turrets and did nothing (test .003, Dec 21). The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "asset-pack-root-identity finding the root capsule.",
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-root-explosion; shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_turret_anim.TurretCollisionClientTest.test_the_root_capsule_keeps_an_explosion_block"
+      ],
+      "in_game": "Verified on test .004 (GS01, Blueshift, Dec 21): DeadManWalking, \"turrets and generator take damage now\"."
+    },
+    {
+      "id": "asset-pack-explosion-receiver",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua gives each pack actor exactly one part that answers explosions (channel 15): no copy Blocks it; the turret's root capsule does when the host made it Block channel 15, otherwise one added QueryOnly box around the TA shapes, Blocking only channel 15. The client copies are byte for byte the backend's, so both sides build the same components.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-explosion-receiver; shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
+      ],
+      "in_game": "partial, superseded in part: one receiver per actor and no copy blocking channel 15 hold (generator and turrets took damage on .005 to .007); the WorldStatic box (.005) let no splash reach the sensor and is now WorldDynamic (asset-pack-findable-receiver, verified .007)."
+    },
+    {
+      "id": "asset-pack-retail-root-receiver",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua keeps a pack actor's own retail root part (the radar's ActorMesh, the generator's BoxCollision) collision-enabled as its explosion receiver: QueryOnly, every channel Ignore except a Block on channel 15. The turret keeps its capsule, the generator its volume; the added box is only for an actor without such a root. The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-retail-root-receiver; shared-contracts.json pin).",
+        "The generator's root being its BoxCollision (rootClass BoxComponent, Arx Novena, test server, Dec 15)."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
+      ],
+      "in_game": "partial, superseded for the radar: the generator's root BoxCollision and the turret's root capsule took splash on .006 and still do on .007; the radar's WorldStatic root ActorMesh took none (.006) and is no longer chosen: asset-pack-findable-receiver (verified .007) answers with its SphereCollision."
+    },
+    {
+      "id": "asset-pack-findable-receiver",
+      "issues": [
+        648
+      ],
+      "summary": "T3BackEndServer#945: the shared asset_pack_shapes.lua never makes a WorldStatic part the explosion receiver. In order: the root capsule, the retail root if not WorldStatic, a retail shape part that Blocks channel 15 and is not WorldStatic (the radar's SphereCollision), else one added box, now WorldDynamic. The client copies are byte for byte the backend's.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "depends_on": [
+        "The host's identical copy and its guards (T3BackEndServer asset-pack-findable-receiver; shared-contracts.json pin).",
+        "Test .006 (Blueshift): the radar's root ActorMesh (WorldStatic) took no splash; the generator's root BoxCollision (object 16) did."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_explosion_box_is_one_the_blast_can_find",
+        "test_asset_packs.ClientLuaTest.test_the_shapes_block_like_the_mesh_and_take_hits_like_the_hit_box_on_the_real_generator"
+      ],
+      "in_game": "verified in game: DeadManWalking, test .007 (GS01, Dec 21): \"sensor takes damage now, mortar explodes on turrets\". The radar takes splash on its retail SphereCollision; generators and turrets keep taking damage."
     },
     {
       "id": "turret-team-wait",
@@ -1842,6 +2038,96 @@
       "in_game": "pending: needs the rebuilt TA-BASE on the test store, pinned; then a TA-BASE map with sensors shows the TA sensor, players stop on it, and it spins while powered."
     },
     {
+      "id": "vehicle-delayed-view-target",
+      "issues": [
+        258,
+        926
+      ],
+      "summary": "Pilot and gunner fire can recover when the view target settles after PlayerState on the same vehicle.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-driver-view",
+        "The original one-second PlayerState recovery deadline and an unchanged seat, owner and hull.",
+        "A live foreign view cancels recovery. Fresh health and a released trigger are still required."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_chase_waits_for_the_same_seat_target_after_player_state_recovers",
+        "test_vehicle_client.VehicleClientTests.test_delayed_chase_never_reclaims_a_foreign_view_or_extends_its_deadline",
+        "test_vehicle_client.VehicleClientTests.test_lost_state_never_reclaims_foreign_view_or_changed_seat"
+      ],
+      "in_game": "pending: confirm the pilot and gunner can fire after a delayed view target on Blueshift."
+    },
+    {
+      "id": "vehicle-pilot-camera-handoff",
+      "issues": [
+        258,
+        926
+      ],
+      "summary": "Keep the pilot chase camera through a verified local-to-replicated mesh change so the same driver can rearm after a fresh hull reading.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle-pad-and-binding",
+        "vehicle-driver-view",
+        "vehicle_fleet.lookup returns the unique vehicle for an acknowledged pilot. Only the temporary row supplies pilotPose.",
+        "vehicle_client drops the old hull reading and disarms on a row change."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_pilot_replica_handoff_keeps_chase_and_rearms_only_after_new_hull",
+        "test_vehicle_client.VehicleClientTests.test_pilot_handoff_cannot_claim_a_different_ride_or_view",
+        "test_vehicle_model.VehicleModelTests.test_confirmed_pilot_yields_to_late_replica"
+      ],
+      "in_game": "pending: board each pilot seat on Blueshift, confirm chase view, hull status and five shots after the model arrives."
+    },
+    {
+      "id": "vehicle-fire-state",
+      "issues": [
+        258,
+        926
+      ],
+      "summary": "Explain mounted weapon readiness and dropped trigger records locally without forwarding diagnostics as commands (T3BackEndServer#926).",
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "Current crew attachment, fresh positive hull, chase view and trigger release. A local state is never a binding or fire request.",
+        "The Starter relay accepts only closed status codes from its owned event stream and retains the active session, foreground and age checks."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_mounted_fire_explains_missing_hull_and_input_without_authorizing_shots",
+        "test_vehicle_actions.VehicleEventsTest.test_fire_reports_only_closed_local_codes_once_and_never_forwards_them",
+        "test_vehicle_actions.VehicleEventsTest.test_fire_stops_safely_during_focus_check_busy_worker_or_read_error"
+      ],
+      "in_game": "pending: compare the mounted HUD and launcher outcomes with host shots on the next paired test build."
+    },
+    {
+      "id": "vehicle-fire-during-renewal",
+      "issues": [
+        926
+      ],
+      "summary": "Keep reading fresh mounted shots while a confirmed seat renewal awaits its HTTP reply (T3BackEndServer#926).",
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "The Direct sender uses separate seat and trigger sequences. The host independently checks the current player grant, seat confirmation, possession and cooldown.",
+        "Initial binds, seat changes and exits stay ordered. A renewal result must never rebind a reset seat. The original half-second fire deadline and focus check still apply."
+      ],
+      "guards": [
+        "test_vehicle_actions.DirectVehicleTest.test_shot_written_during_renewal_posts_before_seat_reply",
+        "test_vehicle_actions.DirectVehicleTest.test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity",
+        "test_vehicle_actions.VehicleEventsTest.test_late_renewal_cannot_restore_a_reset_seat",
+        "test_vehicle_actions.VehicleEventsTest.test_failed_renewal_drops_confirmation_and_rejection_stops_reader",
+        "test_vehicle_actions.VehicleEventsTest.test_renewal_thread_start_failure_preserves_ordered_exit",
+        "test_vehicle_actions.VehicleEventsTest.test_suspended_reader_drops_aged_shots_including_partial_lines"
+      ],
+      "in_game": "pending: verify click and held fire through multiple five-second seat renewals on the Dev Starter."
+    },
+    {
       "id": "vehicle-fire-renewal",
       "issues": [
         926
@@ -1984,6 +2270,41 @@
         "test_client_preparation.ClientPreparationTest.test_prepared_join_renders_projectile_settings_and_the_local_flag_marker_size"
       ],
       "in_game": "pending: switch twice on a retail and a custom map, check flags, players, sensors and turrets, pan the full map and relaunch."
+    },
+    {
+      "id": "objective-health-bars",
+      "issues": [
+        692
+      ],
+      "summary": "T3BackEndServer#945: TA's objective overlay on TA-BASE pack maps: while the player aims at a pack generator, base turret or radar sensor (nearest hit on its pack collision, within TrHUD.ObjectiveInfoMaxDist, nothing blocking the view) the client draws TrGameObjective.PostRenderFor's name (Y -40), shield bar (turret and radar, on top) and health bar (Y 30, 75x10; generator 150) at the TA marker point, in TrHUD's friend or enemy colour. Values from Parting Gifts TribesGame.u. A missing or failing objective_bars.lua, or an unreadable value, draws nothing and logs once; it never ends the match.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "lua/client.lua binding each built pack generator, turret and radar with its pack collision components (asset_pack_shapes apply) and source transform, and ticking the bars from the asset-pack tick with the local controller on maps with and without vehicles.",
+        "The replicated retail objectives answering GetHealth/GetHealthMax on the client, and turrets and radars answering GetShields/GetShieldsMax (names in TribesRivals.exe; an unreadable shield draws the health bar only).",
+        "A pack collision component answering K2_LineTraceComponent (as damnation_water.lua uses it) and KismetSystemLibrary LineTraceSingleForObjects over WorldStatic and WorldDynamic for the view check.",
+        "UI_Game_Overlays_C's canvas, found as vehicle_hud.lua finds it, and UMG Image and TextBlock widgets.",
+        "tools/match_runtime_files.RELEASE_ONLY naming objective_bars.lua, so releases carry it and the update index does not."
+      ],
+      "guards": [
+        "test_objective_bars.LayoutTest.test_turret_and_radar_draw_shield_on_top_of_health",
+        "test_objective_bars.LayoutTest.test_the_generator_bar_is_150_wide_and_has_no_shield",
+        "test_objective_bars.LayoutTest.test_ta_friend_enemy_and_shield_colours",
+        "test_objective_bars.LayoutTest.test_fill_is_clamped_and_unknown_roles_draw_nothing",
+        "test_objective_bars.LayoutTest.test_marker_rises_by_ta_marker_offset",
+        "test_objective_bars.AimTest.test_bars_show_only_while_aiming",
+        "test_objective_bars.AimTest.test_the_nearest_objective_wins_and_a_wall_hides_it",
+        "test_objective_bars.AimTest.test_out_of_reach_draws_nothing",
+        "test_objective_bars.AimTest.test_no_bars_without_a_pawn_or_team",
+        "test_objective_bars.AimTest.test_an_unreadable_shield_keeps_the_health_bar_and_logs_once",
+        "test_objective_bars.AimTest.test_a_failing_hud_hides_and_never_raises",
+        "test_objective_bars.WiringTest.test_client_binds_each_role_and_ticks",
+        "test_objective_bars.WiringTest.test_the_release_carries_it_without_the_update_index",
+        "test_objective_bars.WiringTest.test_a_missing_file_draws_no_bars_and_logs_once"
+      ],
+      "in_game": "pending: on a TA-BASE map (Blueshift), aim at an enemy and a friendly generator, turret and radar: name, shield bar on top (turret, radar) and health bar under it appear only while aiming and follow damage; nothing shows through walls. Shield readability (GetShields on the retail turret and radar) is unverified until then."
     },
     {
       "id": "lobby-health-recovery",

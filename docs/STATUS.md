@@ -77,7 +77,9 @@ trigger release. An intervening camera or seat change cancels recovery.
 
 A shot needs the local chase camera and active controls. A menu, expired
 health reading or lost seat disables the trigger. The Starter discards
-stale shots and sends exits independently. On Windows it checks the
+stale shots and sends exits independently of fire requests. While the
+server renews the same confirmed seat, the Starter keeps reading shots.
+Initial seat requests and seat changes still run in order. On Windows it checks the
 foreground game process. Current observers see the host's shot path as
 a light pulse with a third-person bolt trail if resident. The map's fire
 sound can fall back to a short resident Light Spinfusor sound. Confirm

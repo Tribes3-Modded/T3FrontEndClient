@@ -189,6 +189,23 @@ class VehicleAudioTests(unittest.TestCase):
             service.stop();assert(voices[b..'explode'][1].stopped)
         """)
 
+    def test_wreck_before_replication_suppresses_spawn_and_engine_for_that_hull_only(self):
+        self.start("env.player=false;ps.bOnlySpectator=true")("""
+            service.spawned(pc,'15')
+            service.wreck(pc,'15');service.wreck(pc,'16')
+            service.spawned(pc,'16')
+            vehicle(15,'grav_cycle');vehicle(16,'assault_tank');tick()
+            assert(not next(voices))
+            service.spawned(pc,'17')
+            local nextCar=vehicle(17,'grav_cycle');tick()
+            local engine=voices['vehicle.grav_cycle.engine']
+            assert(#engine==1 and engine[1].root==nextCar.RootComponent)
+            assert(#voices['vehicle.grav_cycle.wake']==1 and not voices['vehicle.assault_tank.engine'])
+            visible[17]=nil;tick({},1.2)
+            assert(engine[1].stopped and #engine==1)
+            service.stop()
+        """)
+
     def test_station_uses_local_receipt_and_cannot_play_for_a_foreign_request(self):
         self.start()("""
             tick();tick({F7=true})

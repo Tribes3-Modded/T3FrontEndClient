@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Files only the release builders carry: a new path in the signed update index makes older Starters refuse the
 # whole index (starter_update.decode_index), so lua/client.lua degrades when one of these is absent.
-RELEASE_ONLY = ('runtime-fixes/turret_anim.lua', 'runtime-fixes/objective_anim.lua')
+RELEASE_ONLY = ('runtime-fixes/turret_anim.lua', 'runtime-fixes/objective_anim.lua',
+                'runtime-fixes/objective_bars.lua')
 DIRECT = re.compile(r"(?:directory\(\)|env\.directory)\.\.'([A-Za-z0-9_]+\.lua)'")
 DYNAMIC = re.compile(r"env\.directory\.\.'([a-z]+_)'\.\.name\.\.'\.lua'")
 ENTRY = re.compile(r"'runtime-fixes/([A-Za-z0-9_]+\.lua)'")

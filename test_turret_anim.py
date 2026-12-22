@@ -149,9 +149,12 @@ def turret_rows():
 
 # BP_Topaz_BaseTurret_C as the P1 match logged it on the client (Dec 20): the root capsule and the skeletal mesh.
 TURRET_MOCK = """
-local classes={}
+local classes,addresses={},0
 local function component(kind,enabled,object,base)
- local self={kind=kind,enabled=enabled,base_object=object,base=base,responses={}}
+ addresses=addresses+1
+ local self={kind=kind,enabled=enabled,base_object=object,base=base,responses={},address=addresses}
+ function self:GetAddress() return self.address end
+ function self:GetFullName() return 'Component '..self.kind end
  function self:GetCollisionEnabled() return self.enabled end
  function self:GetCollisionObjectType() return self.object or self.base_object end
  function self:GetCollisionResponseToChannel(c)
@@ -178,7 +181,8 @@ turret.parts={component('CollisionCylinder',3,2,'2222222202222200202200210022222
 function turret:K2_GetComponentsByClass()
  local list={};for i,c in ipairs(self.parts) do list[i]={get=function() return c end} end;return list
 end
-function turret:K2_GetRootComponent() return self.parts[1] end
+-- UE4SS gives every call its own wrapper of the native object (asset-pack-root-identity).
+function turret:K2_GetRootComponent() return setmetatable({},{__index=self.parts[1]}) end
 function turret:AddComponentByClass(class)
  local made=component(class,0,0,'00000000000000000000000000000000');self.added[#self.added+1]=made;return made
 end
@@ -226,6 +230,29 @@ class TurretCollisionClientTest(unittest.TestCase):
         self.assertEqual(capsule.enabled, 3)
         self.assertEqual(''.join(str(capsule.GetCollisionResponseToChannel(capsule, c)) for c in range(32)),
                          '2' + '0' * 31)
+
+    def test_the_root_is_found_through_a_new_wrapper(self):
+        # FIX(asset-pack-root-identity) guard (T3BackEndServer#945): == between two UE4SS wrappers of the root
+        # capsule is false, so every turret logged floor_kept=0 on the test server (Dec 21) and lost its capsule.
+        turret, _ = self.apply()
+        self.assertIsNot(turret.K2_GetRootComponent(turret), turret.parts[1])
+        self.assertEqual(turret.parts[1].enabled, 3)
+
+    def test_the_root_capsule_keeps_an_explosion_block(self):
+        # FIX(asset-pack-root-explosion) guard (T3BackEndServer#945): a root capsule that Blocks the explosion
+        # channel (15) keeps it, so both sides agree with the host, where splash lands on that capsule.
+        import asset_pack_contract as apc
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        api = lua.execute((ROOT / 'runtime-fixes/asset_pack_shapes.lua').read_text(encoding='utf-8'))
+        turret, ue = lua.execute(TURRET_MOCK)
+        capsule = turret.parts[1]
+        capsule.SetCollisionResponseToChannel(capsule, 15, 2)
+        rows = lua.execute('return ' + apc.lua_value(turret_rows()))
+        placement = lua.execute('return {position_cm={0,0,0},rotation_xyzw={0,0,0,1}}')
+        made, _ = api.placement_shapes(rows, 'turret', placement, lua.execute('return {0,0,0}'))
+        api.apply(ue, turret, made)
+        self.assertEqual(''.join(str(capsule.GetCollisionResponseToChannel(capsule, c)) for c in range(32)),
+                         '2' + '0' * 14 + '2' + '0' * 16)
 
     def test_a_turret_waits_for_its_team(self):
         # FIX(turret-team-wait) guard: no turret is matched before its team reads 1 or 2 (P1 saw -1 at 15 s).

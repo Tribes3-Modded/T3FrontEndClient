@@ -264,6 +264,65 @@ assert(blue.binds==1 and red.binds==1)
 return true
 ''')
 
+    def test_score_repairs_late_carrier_text_with_a_current_drop_cache(self):
+        self.run_lua(r'''
+local one,two=f.flag(1),f.flag(2)
+local blue,red=f.score(1),f.score(2)
+local a,b=f.pawn(),f.pawn()
+a:setName('Runner')
+b:setName('Hunter')
+one:take(a)
+two:take(b)
+local function update(now)
+    local flags=assert(hud.prepare(f.pc,f.world))
+    hud.score(blue,flags,1,now)
+    hud.score(red,flags,2,now)
+end
+update(1)
+update(2)
+local icons={blue.FriendlyObjectives:GetChildAt(0),red.EnemyObjectives:GetChildAt(0)}
+for _,icon in ipairs(icons) do
+    assert(icon.Text.value=='Runner')
+    local native=icon.OnFlagHeldChanged
+    icon.calls=0
+    function icon:OnFlagHeldChanged(flag,info,old)
+        self.calls=self.calls+1
+        native(self,flag,info,old)
+        if not info.bReturned and not info.Holder then self.Text.value='ABGELEGT' end
+    end
+    icon.CachedHolderInfo={bReturned=false}
+end
+one:drop(500,true)
+update(3)
+for _,icon in ipairs(icons) do
+    assert(icon.Text.value=='ABGELEGT','stale carrier text on drop')
+    icon.Text.value='Runner'
+end
+update(3.1)
+update(3.9)
+for _,icon in ipairs(icons) do assert(icon.calls==1) end
+update(4)
+update(5)
+for _,icon in ipairs(icons) do
+    assert(icon.Text.value=='ABGELEGT' and icon.calls==2)
+end
+assert(blue.EnemyObjectives:GetChildAt(0).Text.value=='Hunter')
+assert(red.FriendlyObjectives:GetChildAt(0).Text.value=='Hunter')
+blue.FriendlyObjectives:RemoveChildAt(0)
+local replacement=blue:add(one)
+replacement.Text.value='Runner'
+update(5.1)
+assert(replacement.Text.value=='DROPPED' and icons[2].calls==2)
+icons[1]=replacement
+one:reset()
+update(6)
+for _,icon in ipairs(icons) do assert(icon.Text.value=='') end
+one:take(a)
+update(7)
+for _,icon in ipairs(icons) do assert(icon.Text.value=='Runner') end
+return true
+''')
+
     def test_player_markers_rebuild_after_team_and_pawn_changes(self):
         self.run_lua(r'''
 local own,enemy=f.flag(1),f.flag(2)

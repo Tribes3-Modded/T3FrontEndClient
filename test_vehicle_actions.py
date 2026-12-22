@@ -52,6 +52,39 @@ class VehicleEventsTest(unittest.TestCase):
         reader.poll(lambda: True)
         self.assertEqual(self.send.call_args_list, [call('bound', 42), call('exit', 42)])
 
+    def test_fire_reports_only_closed_local_codes_once_and_never_forwards_them(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(b'VEHICLE_ACTION|fire|7\n' + READY +
+                    b'VEHICLE_FIRE_STATE|no_hull\r\nVEHICLE_FIRE_STATE|no_hull\n'
+                    b'VEHICLE_FIRE_STATE|sent|private\nVEHICLE_FIRE_STATE|accepted\n'
+                    b'VEHICLE_FIRE_STATE|private\nVEHICLE_ACTION|fire|8\n')
+        with self.assertLogs('vehicle_actions', level='WARNING') as logged:
+            relay.poll(lambda: True)
+            relay._fire(lambda: True, 7, 0)
+            relay.bound = 7
+            relay._fire(lambda: False, 7, 0)
+            self.append(b'VEHICLE_FIRE_STATE|no_hull\nVEHICLE_FIRE_STATE|armed\n')
+            relay.poll(lambda: True)
+        self.assertEqual([r.getMessage() for r in logged.records],
+                         ['VEHICLE_FIRE|' + code for code in
+                          ('not_ready', 'local_no_hull', 'unbound', 'inactive', 'local_armed')])
+        self.send.assert_not_called()
+
+    def test_fire_stops_safely_during_focus_check_busy_worker_or_read_error(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        relay.bound = 7
+        relay.shot = Mock()
+        relay.shot.is_alive.return_value = True
+        with self.assertLogs('vehicle_actions', level='WARNING') as logged:
+            relay._dispatch(lambda: True, 7, float('inf'))
+            with patch('vehicle_actions._fire_focused', return_value=True):
+                relay._fire(Mock(side_effect=[True, False]), 7, float('inf'))
+            with patch.object(relay, '_read', side_effect=OSError('private path')):
+                relay.watch(Mock(wait=Mock(side_effect=[False, True])), lambda: True)
+        self.assertEqual([r.getMessage() for r in logged.records],
+                         ['VEHICLE_FIRE|' + code for code in ('busy', 'inactive', 'relay_stopped')])
+        self.send.assert_not_called()
+
     def test_fire_requires_exact_current_binding_and_ignores_stale_or_malformed_lines(self):
         focus = self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
         relay = VehicleActions(self.run_dir, self.send)
@@ -107,9 +140,63 @@ class VehicleEventsTest(unittest.TestCase):
         self.append(b'VEHICLE_ACTION|fire|42\nVEHICLE_BOUND|42\n')
         self.assertTrue(relay.poll(lambda: True))
         relay.shot.join(2)
+        self.assertTrue(relay._finish_renewal(wait=True))
         self.assertTrue(fired.is_set())
         self.assertEqual(self.send.call_args_list.count(call('fire', 42)), 1)
         self.assertEqual(self.send.call_args_list.count(call('bound', 42)), 2)
+
+    def test_late_renewal_cannot_restore_a_reset_seat(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|42\n')
+        relay.poll(lambda: True)
+        started, release = threading.Event(), threading.Event()
+
+        def renew(action, instance):
+            started.set()
+            release.wait(2)
+            return True
+
+        self.send.side_effect = renew
+        try:
+            self.append(b'VEHICLE_BOUND|42\n')
+            self.assertTrue(relay.poll(lambda: True))
+            self.assertTrue(started.wait(1))
+            self.append(b'JOIN_REQUESTED\n' + READY + b'VEHICLE_ACTION|fire|42\n')
+            self.assertTrue(relay.poll(lambda: True))
+            self.assertEqual((relay.bound, relay.confirmed), (0, 0))
+        finally:
+            release.set()
+            self.send.side_effect = None
+        self.append(b'VEHICLE_BOUND|17\n')
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertEqual((relay.bound, relay.confirmed), (17, 17))
+        self.assertIsNone(relay.shot)
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('bound', 42), call('bound', 17)])
+
+    def test_failed_renewal_drops_confirmation_and_rejection_stops_reader(self):
+        for result in (False, None, OSError('disconnected')):
+            with self.subTest(result=result):
+                relay = VehicleActions(self.run_dir, self.send)
+                self.send.side_effect = [True, result]
+                self.append(READY + b'VEHICLE_BOUND|42\n')
+                self.assertTrue(relay.poll(lambda: True))
+                self.append(b'VEHICLE_BOUND|42\n')
+                self.assertTrue(relay.poll(lambda: True))
+                relay.renewal.join(2)
+                self.assertFalse(relay.renewal.is_alive())
+                self.assertEqual(relay.poll(lambda: True), result is None)
+                self.assertEqual(relay.confirmed, 0)
+
+    def test_renewal_thread_start_failure_preserves_ordered_exit(self):
+        relay = VehicleActions(self.run_dir, self.send)
+        self.append(READY + b'VEHICLE_BOUND|42\n')
+        relay.poll(lambda: True)
+        self.append(b'VEHICLE_BOUND|42\n')
+        with patch('vehicle_actions.threading.Thread.start', side_effect=RuntimeError('unavailable')):
+            self.assertTrue(relay.poll(lambda: True))
+        self.append(b'VEHICLE_ACTION|exit|42\n')
+        self.assertTrue(relay.poll(lambda: True))
+        self.assertEqual(self.send.call_args_list, [call('bound', 42), call('bound', 42), call('exit', 42)])
 
     def test_unconfirmed_bind_cannot_be_treated_as_a_renewal(self):
         relay = VehicleActions(self.run_dir, self.send)
@@ -400,6 +487,47 @@ class DirectVehicleTest(unittest.TestCase):
                          ['/api/vehicle-action', '/api/vehicle-fire', '/api/vehicle-fire', '/api/vehicle-action'])
         kernel.OpenProcess.assert_called_with(0x101000, False, pid)
         self.assertEqual(kernel.CloseHandle.call_count, 4)
+
+    def test_shot_written_during_renewal_posts_before_seat_reply(self):
+        clock = self.enterContext(patch('vehicle_actions.time', SimpleNamespace(monotonic=Mock(return_value=10))))
+        self.enterContext(patch('vehicle_actions._fire_focused', return_value=True))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        relay = VehicleActions(root, self.client.vehicle_sender(self.target()))
+        started, release, fired = threading.Event(), threading.Event(), threading.Event()
+        requests = []
+
+        def request(method, path, *, body, headers):
+            data = json.loads(body)
+            requests.append((path, data['action'], data['seq']))
+            if data['action'] == 'bound' and data['seq'] == 2:
+                started.set()
+                release.wait(2)
+                clock.monotonic.return_value = 11
+            elif path == '/api/vehicle-fire':
+                fired.set()
+
+        def poll(events):
+            with (root / 'events.txt').open('ab') as stream:
+                stream.write(events)
+            self.assertTrue(relay.poll(lambda: True))
+
+        self.http.request.side_effect = request
+        poll(READY + b'VEHICLE_BOUND|42\n')
+        try:
+            poll(b'VEHICLE_BOUND|42\n')
+            self.assertTrue(started.wait(1))
+            poll(b'VEHICLE_ACTION|fire|42\n')
+            self.assertTrue(fired.wait(1))
+            # A second heartbeat cannot queue an extra renewal or stall the reader.
+            poll(b'VEHICLE_BOUND|42\n')
+            self.assertEqual(clock.monotonic(), 10)
+        finally:
+            release.set()
+            poll(b'VEHICLE_ACTION|exit|42\n')
+            if relay.shot:
+                relay.shot.join(2)
+        self.assertEqual(requests, [('/api/vehicle-action', 'bound', 1), ('/api/vehicle-action', 'bound', 2),
+                                    ('/api/vehicle-fire', 'fire', 1), ('/api/vehicle-action', 'exit', 3)])
 
     def test_fire_route_never_consumes_a_seat_sequence_or_changes_the_bound_identity(self):
         send = self.client.vehicle_sender(self.target())

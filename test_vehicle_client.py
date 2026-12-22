@@ -314,6 +314,33 @@ end
 """.replace('@digest@', TA_VEHICLE_PACK[1])
 
 
+PILOT_HANDOFF = WEAPON_FIXTURE + """
+function pilot(role)
+ local car=vehicle(12,role)
+ local row=visible[12]
+ row.actor.bReplicates=false
+ row.pilotPose=function()end
+ car.bReplicates=true
+ possess(car)
+ pc.AcknowledgedPawn,ps.PawnPrivate=car,car
+ tick()
+ service.health(pc,'12|0|900|900')
+ tick()
+ assert(camera and pc.target==camera)
+ first=camera
+ -- The fleet releases its temporary visual before publishing the verified row.
+ row.actor.dead=true
+ visible[12]=nil
+ local actor=object()
+ actor.bReplicates=true
+ actor.RootComponent=object()
+ actor.RootComponent.RelativeRotation={Pitch=0,Yaw=-90,Roll=0}
+ function actor:GetOwner()return car end
+ replica={id=12,team=2,pawn=car,actor=actor,role=role}
+end
+"""
+
+
 # UE 5.3 restarts a locally possessed Character at its own default movement
 # mode. The normal replicated movement-mode field is simulated-proxy only.
 RESTART_FIXTURE = r"""
@@ -425,6 +452,26 @@ class VehicleClientTests(unittest.TestCase):
                     assert(changes==(mode=='normal' and 2 or 0) and third==(mode=='third'))
                 """)
 
+    def test_mounted_fire_explains_missing_hull_and_input_without_authorizing_shots(self):
+        run = self.start(WEAPON_FIXTURE)
+        run("""
+            possess(vehicle(27,'grav_cycle'));tick();tick(held);tick(held)
+            assert(label.text:find('Waiting for hull confirmation') and #actions==0)
+            service.health(pc,'27|0|900|900');tick(held)
+            assert(label.text:find('Release') and #actions==0)
+            tick();tick(held)
+            assert(not label.text:find('Waiting for hull') and #actions==1)
+            local check=clock.IsGamePaused
+            function clock:IsGamePaused() error('private input error') end
+            tick(held,2);assert(label.text:find('Weapon input unavailable') and #actions==1)
+            clock.IsGamePaused=check
+            tick(held);assert(#actions==1)
+            tick();tick(held);assert(#actions==2)
+        """)
+        states = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_FIRE_STATE|')]
+        self.assertEqual(states, ['VEHICLE_FIRE_STATE|' + code for code in
+                                  ('no_hull', 'release', 'armed', 'sent', 'input_error')])
+
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
         for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
             with self.subTest(role=role):
@@ -474,6 +521,50 @@ class VehicleClientTests(unittest.TestCase):
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|1', 'VEHICLE_ACTION|fire|2'])
 
+    def test_pilot_replica_handoff_keeps_chase_and_rearms_only_after_new_hull(self):
+        for role in ('grav_cycle', 'scout_flier', 'assault_tank'):
+            for delayed in (False, True):
+                with self.subTest(role=role, delayed=delayed):
+                    run = self.start(PILOT_HANDOFF)
+                    run(f"pilot('{role}')")
+                    if delayed:
+                        run("tick(held);tick(held);assert(#actions==0)")
+                    run("""
+                        visible[12]=replica
+                        tick(held)
+                        assert(pc.target==first and not first.dead,'lost chase on pilot handoff')
+                        tick();tick(held);assert(#actions==0)
+                        service.health(pc,'12|0|900|900')
+                        tick(held);assert(#actions==0)
+                        for i=1,5 do tick(nil,1);tick(held,1) end
+                        service.stop()
+                        assert(first.dead and pc.target==pc.Pawn)
+                    """)
+                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|12'] * 5)
+
+    def test_pilot_handoff_cannot_claim_a_different_ride_or_view(self):
+        for change in ('replica.id=13', 'replica.role="scout_flier"', 'replica.team=1',
+                       'replica.actor.bReplicates=false', 'pc.AcknowledgedPawn=p',
+                       'ps.PawnPrivate=p', 'pc.Pawn.RootComponent=object()',
+                       'pc.target=object()', 'tick(held);tick(held,1.2)',
+                       'tick(held);pc.target=object()', 'ps.r_bDead=true',
+                       'ps.bOnlySpectator=true', 'pc.Pawn.Controller=object()',
+                       'first.RootComponent.parent=object()', 'pc.remote=true'):
+            with self.subTest(change=change):
+                run = self.start(PILOT_HANDOFF)
+                run("pilot('grav_cycle')")
+                run(change)
+                run("""
+                    local target=pc.target
+                    visible[replica.id]=replica
+                    tick(held)
+                    assert(first.dead and first==camera)
+                    if target~=first then assert(target==pc.target) end
+                    tick();service.health(pc,'12|0|900|900');tick();tick(held)
+                    assert(#actions==0)
+                    service.stop()
+                """)
+
     def test_chase_and_fire_recover_only_after_same_seat_and_fresh_health(self):
         for role, gunner in (('grav_cycle', False), ('scout_flier', False),
                              ('assault_tank', False), ('assault_tank', True)):
@@ -495,6 +586,54 @@ class VehicleClientTests(unittest.TestCase):
                         tick();tick(held);service.stop();assert(camera.dead)
                     """)
                     self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|77'])
+
+    def test_chase_waits_for_the_same_seat_target_after_player_state_recovers(self):
+        for role, gunner in (('grav_cycle', False), ('scout_flier', False),
+                             ('assault_tank', False), ('assault_tank', True)):
+            for missing in ('pc', 'pc.Pawn'):
+                with self.subTest(role=role, gunner=gunner, missing=missing):
+                    run = self.start(WEAPON_FIXTURE)
+                    run(f"mount(42,'{role}',{str(gunner).lower()});tick();missing={missing}")
+                    run("""
+                        local first=camera
+                        missing.PlayerState=nil;tick(held,.02)
+                        assert(first.dead)
+                        missing.PlayerState=ps
+                        -- The destroyed camera can still be the target until the engine clears it.
+                        tick(held,.02);pc.target=nil;tick(held,.03)
+                        assert(camera==first and #actions==0)
+                        pc.target=pc.Pawn;tick(held,.02)
+                        assert(camera~=first and pc.target==camera,'chase never recovered')
+                        tick();tick(held);assert(#actions==0)
+                        service.health(pc,'42|1|900|900');tick(held)
+                        assert(#actions==0)
+                        for i=1,5 do tick(nil,1);tick(held,1) end
+                        service.stop()
+                        assert(camera.dead and pc.target==pc.Pawn)
+                    """)
+                    self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|42'] * 5)
+
+    def test_delayed_chase_never_reclaims_a_foreign_view_or_extends_its_deadline(self):
+        for change in ('pc.target=object()', 'pc.bShowMouseCursor=true', 'clock.paused=true',
+                       'pc.AcknowledgedPawn=p', 'tick(held,.65)', 'tick(held,-.5)'):
+            with self.subTest(change=change):
+                run = self.start(WEAPON_FIXTURE)
+                run("""
+                    mount(42,'assault_tank',true);tick()
+                    first=camera;pc.PlayerState=nil;tick(held,.02)
+                    pc.PlayerState=ps;pc.target=nil;tick(held,.4)
+                """)
+                run(change)
+                run("""
+                    local before=pc.target
+                    tick(held,.02)
+                    assert(pc.target==before and first.dead)
+                    pc.target=pc.Pawn;pc.bShowMouseCursor=false;clock.paused=false
+                    pc.AcknowledgedPawn=pc.Pawn
+                    tick();service.health(pc,'42|1|900|900');tick();tick(held)
+                    assert(first==camera and pc.target==pc.Pawn and #actions==0)
+                    service.stop()
+                """)
 
     def test_lost_state_never_reclaims_foreign_view_or_changed_seat(self):
         for event in ('pc.target=object()', 'pc.remote=true', 'ps.r_bDead=true',
@@ -737,7 +876,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(pose.dead and not pose.visible and source.visible)
         """)
 
-    def test_spawn_effect_waits_for_matching_replica_expires_and_never_uses_the_source_component(self):
+    def start_with_spawn_effect(self):
         run = self.start()
         run("""
             local library,source,asset=object(),object(),object()
@@ -746,7 +885,8 @@ class VehicleClientTests(unittest.TestCase):
             function source:GetAsset()return asset end
             function asset:GetClass()return {GetFullName=function() return 'Class /Script/Niagara.NiagaraSystem' end} end
             p.JetpackNiagaraStart=source
-            local find,spawns,stops=StaticFindObject,0,0
+            local find=StaticFindObject
+            spawns,stops=0,0
             function StaticFindObject(path)
              if path=='/Script/Niagara.Default__NiagaraFunctionLibrary' then return library end
              return find(path)
@@ -759,6 +899,11 @@ class VehicleClientTests(unittest.TestCase):
              function c:Deactivate()stops=stops+1 end
              return c
             end
+        """)
+        return run
+
+    def test_spawn_effect_waits_for_matching_replica_expires_and_never_uses_the_source_component(self):
+        self.start_with_spawn_effect()("""
             vehicle(1,'scout_flier');tick()
             service.spawned(object(),'1')
             service.spawned(pc,'01');service.spawned(pc,'1|asset')
@@ -770,6 +915,18 @@ class VehicleClientTests(unittest.TestCase):
             assert(spawns==1 and stops==1)
             service.spawned(pc,'1');tick()
             assert(spawns==2 and stops==1)
+            service.stop();assert(stops==2)
+        """)
+
+    def test_wreck_clears_an_active_spawn_effect_without_stopping_another_vehicle(self):
+        self.start_with_spawn_effect()("""
+            vehicle(1,'scout_flier');vehicle(2,'grav_cycle')
+            service.spawned(pc,'1');service.spawned(pc,'2');tick()
+            assert(spawns==2 and stops==0)
+            service.wreck(pc,'1');tick()
+            assert(stops==1 and visible[1] and visible[2])
+            service.wreck(pc,'1');tick()
+            assert(stops==1 and spawns==2)
             service.stop();assert(stops==2)
         """)
 
@@ -966,6 +1123,28 @@ class VehicleClientTests(unittest.TestCase):
             visible[42]=nil;tick()
             send(pc,text);tick();tick({},1.6);assert(drops==2)
             send(pc,text);tick();service.stop();assert(drops==3)
+        """)
+
+    def test_wreck_retires_only_its_observer_and_rejects_late_poses(self):
+        self.start("env.player=false;ps.bOnlySpectator=true")("""
+            local draws,drops={},{}
+            env.fleet.observer=function(role,id)
+             return {observer=function() draws[id]=(draws[id] or 0)+1 end,
+                     release=function() drops[id]=(drops[id] or 0)+1 end}
+            end
+            local function send(id)
+             service.spawned(pc,id..'|assault_tank|1|200|50|30|0|-90|0','t3vehicleposev1')
+            end
+            send(42);send(43);tick()
+            service.wreck(object(),'42');service.wreck(pc,'042');tick()
+            assert(draws[42]==2 and draws[43]==2 and not next(drops))
+            service.wreck(pc,'42');service.wreck(pc,'42')
+            send(42);tick()
+            assert(drops[42]==1 and draws[42]==2 and draws[43]==3 and not drops[43])
+            send(42);send(44);tick()
+            assert(draws[42]==2 and draws[44]==1 and #actions==0 and pc.Pawn==p)
+            service.stop()
+            assert(drops[42]==1 and drops[43]==1 and drops[44]==1)
         """)
 
     def test_observer_mesh_uses_pack_paint_without_creating_a_pawn(self):
