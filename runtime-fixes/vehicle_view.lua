@@ -4,6 +4,9 @@
 return function(env,world,view,probe)
  local valid=env.valid
  local active,attempted,closed,resume
+ -- FIX(vehicle-exit-view) #749: the exit restore, armed by the pawn change or by the ride ending first.
+ -- Depends on: restoreEyes below clearing these on a new ride, an error or close.
+ local returning,checking,clockNow
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  -- FIX(vehicle-driver-view) #258
@@ -40,6 +43,10 @@ return function(env,world,view,probe)
    local p=possessed(s.pc)
    if p and same(s.pc.PlayerState,s.ps) and same(s.pc:GetViewTarget(),s.camera) then
     s.pc:SetViewTargetWithBlend(p,0,0,0,false)
+    -- FIX(vehicle-exit-view) #749: the host can end the ride (seat row, parked hull) a tick
+    -- before the client sees the infantry pawn. Arm the restore now, for the pawn change.
+    -- Depends on: our own chase camera still being the view target when the ride ends.
+    if same(p,s.pawn) then returning={pc=s.pc,ps=s.ps,team=s.team,pawn=s.pawn,armed=clockNow} end
    end
   end)
   s.camera:K2_DestroyActor()
@@ -144,33 +151,77 @@ return function(env,world,view,probe)
   local a,b=pc.PlayerState,s.pawn.PlayerState
   return (not valid(a) and same(b,s.ps)) or (not valid(b) and same(a,s.ps))
  end
- -- FIX(vehicle-exit-view) Starter #258, backend #906
- -- Depends on: the same live local owner acknowledging the infantry pawn after possession.
+ -- FIX(vehicle-exit-view) Starter #258, backend #906, #749
+ -- Depends on: the same live local owner acknowledging the infantry pawn after possession,
+ -- and TopPlayerController.IsThirdPerson/ToggleThirdPerson; GetCameraLocation and
+ -- GetPawnViewLocation for the check line.
  -- A third/first cycle refreshes the native body and gun as well as the camera.
- local returning
+ -- Each exit reports once: VEHICLE_EXIT_VIEW|restored|... or |skipped|<reason>.
+ local function note(s,outcome)
+  if s.noted then return end
+  s.noted=true
+  env.report('VEHICLE_EXIT_VIEW|'..outcome)
+ end
  local function restoreEyes(pc,p,now)
   local s=returning
   if not s then return end
-  if now<s.at or now-s.at>3 or not same(pc,s.pc) or not here(s.ps) or s.ps.r_bDead~=false
-     or s.ps.bIsSpectator or s.ps.bOnlySpectator or s.ps.r_TeamId~=s.team
-     or (valid(pc.PlayerState) and not same(pc.PlayerState,s.ps)) then returning=nil;return end
-  if not p or same(p,s.pawn) then return end
-  if not env.infantry(p) or (s.body and not same(p,s.body)) then returning=nil;return end
+  local function skip(why) returning=nil;note(s,'skipped|'..why) end
+  if not same(pc,s.pc) then return skip('controller') end
+  if not here(s.ps) or (valid(pc.PlayerState) and not same(pc.PlayerState,s.ps)) then return skip('player_state') end
+  if s.ps.r_bDead~=false then return skip('dead') end
+  if s.ps.bIsSpectator or s.ps.bOnlySpectator then return skip('spectator') end
+  if s.ps.r_TeamId~=s.team then return skip('team') end
+  if not s.at then
+   -- Armed when the ride ended: wait for the pawn change. Still seated after 10 s is not an exit.
+   if valid(pc.Pawn) and same(pc.Pawn,s.pawn) then
+    if now<s.armed or now-s.armed>10 then returning=nil end
+    return
+   end
+   s.at=now
+  end
+  if now<s.at or now-s.at>3 then return skip('timeout|'..(s.waiting or 'pawn')) end
+  if not p or same(p,s.pawn) then s.waiting='pawn';return end
+  if not env.infantry(p) then return skip('not_infantry') end
+  if s.body and not same(p,s.body) then return skip('other_body') end
   s.body=p
   local target=pc:GetViewTarget()
-  if valid(target) and not same(target,p) and not same(target,s.pawn) then returning=nil;return end
-  if not same(target,p) or not same(pc.AcknowledgedPawn,p) or not same(s.ps.PawnPrivate,p)
-     or not p.bInitialized or pc.bShowMouseCursor or pc:IsLookInputIgnored() then return end
+  if valid(target) and not same(target,p) and not same(target,s.pawn) then return skip('other_view') end
+  if not same(target,p) then s.waiting='view_target';return end
+  if not same(pc.AcknowledgedPawn,p) then s.waiting='acknowledged';return end
+  if not same(s.ps.PawnPrivate,p) then s.waiting='player_state_pawn';return end
+  if not p.bInitialized then s.waiting='initialized';return end
+  if pc.bShowMouseCursor then s.waiting='cursor';return end
+  if pc:IsLookInputIgnored() then s.waiting='look_ignored';return end
   -- Wait one complete tick for the possession restart to settle.
   if not s.ready then s.ready=true;return end
   returning=nil
   env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
   env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
-  if pc:IsThirdPerson()~=false then return end
+  if pc:IsThirdPerson()~=false then return note(s,'skipped|third_person') end
   pc:ToggleThirdPerson()
-  if same(possessed(pc),p) and same(pc:GetViewTarget(),p) and pc:IsThirdPerson() then
-   pc:ToggleThirdPerson()
-  end
+  if pc:IsThirdPerson()~=true then return note(s,'skipped|toggle_no_effect') end
+  if not (same(possessed(pc),p) and same(pc:GetViewTarget(),p)) then return note(s,'skipped|changed_during_toggle') end
+  pc:ToggleThirdPerson()
+  -- Check one tick later what the player sees, so a live test settles a body that didn't refresh.
+  checking={s=s,pc=pc,p=p,at=now}
+ end
+ local function checkEyes(pc,now)
+  local c=checking
+  if not c or now<=c.at then return end
+  checking=nil
+  local function bit(v) return v==true and '1' or v==false and '0' or '?' end
+  local ok,third,cm,noSee=pcall(function()
+   env.signature('/Script/Engine.PlayerCameraManager:GetCameraLocation',{{'ReturnValue','StructProperty',0}})
+   env.signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
+   local a,b=pc.PlayerCameraManager:GetCameraLocation(),c.p:GetPawnViewLocation()
+   local d=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)
+   local mesh,noSee=c.p.Mesh,nil
+   if valid(mesh) then noSee=mesh.bOwnerNoSee end
+   return pc:IsThirdPerson(),math.floor(d+.5),noSee
+  end)
+  if not ok then return note(c.s,'restored|check_unavailable') end
+  if not same(possessed(pc),c.p) then return note(c.s,'restored|check_changed') end
+  note(c.s,'restored|third='..bit(third)..'|camera_cm='..tostring(cm)..'|body_hidden='..bit(noSee))
  end
  -- FIX(vehicle-pilot-camera-handoff) backend #926, Starter #258
  -- Depends on: vehicle_fleet.lookup returning only the unique verified model for this pawn.
@@ -201,7 +252,9 @@ return function(env,world,view,probe)
   if old and same(old.pc,pc) and here(pc) and not same(pc.Pawn,old.pawn) then
    local target=pc:GetViewTarget()
    if not valid(target) or same(target,old.camera) or same(target,old.pawn) or same(target,pc.Pawn) then
-    returning={pc=pc,ps=old.ps,team=old.team,pawn=old.pawn,at=now}
+    returning={pc=pc,ps=old.ps,team=old.team,pawn=old.pawn,armed=now,at=now}
+   else
+    note({},'skipped|other_view_at_exit')
    end
   end
   local prior=resume
@@ -249,26 +302,29 @@ return function(env,world,view,probe)
   if prior and not valid(target) then resume=prior;return end
   if not same(target,p) then return end
   attempted=p
-  returning=nil
+  returning,checking=nil,nil
   open(pc,p,r)
   adjust(pc,p,r,now)
  end
  local function tick(pc,now)
   if closed then return end
   env.scope()
+  clockNow=now
   local ok,why=pcall(update,pc,now)
   if ok and returning and not active then ok,why=pcall(function()restoreEyes(pc,possessed(pc),now)end) end
+  if ok and checking and not active then ok,why=pcall(checkEyes,pc,now) end
   if not ok then
    release()
-   resume,returning=nil,nil
+   if returning then note(returning,'skipped|error') end
+   resume,returning,checking=nil,nil,nil
    env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
   end
  end
  local function close()
   if closed then return end
   env.scope()
-  closed,resume,returning=true,nil,nil
   release()
+  closed,resume,returning,checking=true,nil,nil,nil
  end
  return {tick=tick,close=close}
 end
