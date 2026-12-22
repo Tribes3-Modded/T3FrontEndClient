@@ -214,6 +214,21 @@ class CommunityGameTest(unittest.TestCase):
         self.lobby.projectile_settings.assert_called_once_with('fixture', {})
         self.assertNotIn('--projectile-inheritance', self.game._run.call_args.args[0])
 
+    def test_retail_rejoin_keeps_profile_already_accepted_for_this_match(self):
+        from unittest.mock import Mock
+        target = dict(self.lobby.match_target(), projectileSettings=True)
+        self.lobby.match_target = lambda: target.copy()
+        self.game.retail_session = Mock(stable=None)
+        self.game._run = Mock()
+        accepted = {'lightspinfusor': [35, 8]}
+        self.lobby.projectile_settings = Mock(return_value=accepted)
+        with patch('player_profile.load_projectile_settings', side_effect=AssertionError('legacy read')):
+            self.assertEqual(self.game.start(), 'starting')
+        self.game.thread.join(2)
+        self.lobby.projectile_settings.assert_called_once_with('fixture', {})
+        argv = self.game._run.call_args.args[0]
+        self.assertEqual(json.loads(argv[argv.index('--projectile-inheritance') + 1]), accepted)
+
     def test_projectile_settings_launch_uses_the_authenticated_host_response(self):
         import json
 
