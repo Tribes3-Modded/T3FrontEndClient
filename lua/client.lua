@@ -551,11 +551,11 @@ local asset_pack_runtime=function(env)
       -- FIX(vehicle-force-field-pass) T3BackEndServer#995: this client predicts only its own player's vehicle, so its
       -- pilot's team is this player's. A failure leaves out no field (blocked, as before) and is reported once.
       -- Depends on: force_field_access's env.vehicle_ignores.
-      fieldIgnores=function(_,_,boxes)
+      fieldIgnores=function(_,_,boxes,delta)
        local ok,result=pcall(function()
         local ps=pc.PlayerState
         if not (mirrorFieldEnv.vehicle_ignores and valid(ps)) then return {} end
-        return mirrorFieldEnv.vehicle_ignores(ps.r_TeamId,boxes)
+        return mirrorFieldEnv.vehicle_ignores(ps.r_TeamId,boxes,delta)
        end)
        if ok then return result end
        if not vehicleFieldFailed then
@@ -4132,7 +4132,8 @@ local force_field_access=function(env)
          ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or ''))
  end
  -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's vehicle sweep leaves out, as the
- -- host's powered_shields vehicle_ignores: every field the pilot's team may pass, and any the hull is already inside.
+ -- host's powered_shields vehicle_ignores: every field the pilot's team may pass, and any the hull is inside while
+ -- the move never heads toward that field's centre on any axis (leave through the nearer side, never drive through).
  -- Depends on: the shared vehicle_ground.lua appending env.fieldIgnores to its ActorsToIgnore, and client.lua handing
  -- this to the vehicle runtime with the local player's team (the pilot of the vehicle it predicts).
  local function quaternion(r)
@@ -4145,7 +4146,13 @@ local force_field_access=function(env)
   local tx,ty,tz=2*(y*v[3]-z*v[2]),2*(z*v[1]-x*v[3]),2*(x*v[2]-y*v[1])
   return {v[1]+w*tx+y*tz-z*ty,v[2]+w*ty+z*tx-x*tz,v[3]+w*tz+x*ty-y*tx}
  end
- function env.vehicle_ignores(team,boxes)
+ local function leaving(q,l,delta)
+  if not delta then return false end
+  local d=unrotate(q,{delta.X or 0,delta.Y or 0,delta.Z or 0})
+  for k=1,3 do if d[k]*l[k]<0 then return false end end
+  return true
+ end
+ function env.vehicle_ignores(team,boxes,delta)
   local out={}
   for _,entry in pairs(fields) do
    if entry and entry.gate.vehicles=='players' and valid(entry.actor) and valid(entry.actor.Box) then
@@ -4154,15 +4161,17 @@ local force_field_access=function(env)
     else
      local box=entry.actor.Box
      local c,e,q=box:K2_GetComponentLocation(),box:GetScaledBoxExtent(),quaternion(box:K2_GetComponentRotation())
+     local inside
      for _,hull in ipairs(boxes or {}) do
       local p,x=hull.component:K2_GetComponentLocation(),hull.extent
       local reach=math.sqrt(x.X*x.X+x.Y*x.Y+x.Z*x.Z)
       local l=unrotate(q,{p.X-c.X,p.Y-c.Y,p.Z-c.Z})
       if math.abs(l[1])<=e.X+reach and math.abs(l[2])<=e.Y+reach and math.abs(l[3])<=e.Z+reach then
-       out[#out+1]=entry.actor
-       break
+       if not leaving(q,l,delta) then inside=false;break end
+       inside=true
       end
      end
+     if inside then out[#out+1]=entry.actor end
     end
    end
   end

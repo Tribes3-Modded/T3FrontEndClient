@@ -274,10 +274,10 @@ return function(env,rangeOnly)
    local types=(occupancy or pivot) and {0,1,2} or {0,1}
    local ignore={pawn,original}
    -- FIX(vehicle-force-field-pass) backend #995, Tribes3MapTool#475: force fields this vehicle may pass (by the
-   -- field's rule and the pilot's team) and any its hull is already inside are left out of the sweep.
-   -- Depends on: env.fieldIgnores(pawn,original,boxes) from the host's powered_shields or the client's field mirror.
+   -- field's rule and the pilot's team), and any its hull is inside while this move heads out, are left out of the sweep.
+   -- Depends on: env.fieldIgnores(pawn,original,boxes,delta) from the host's powered_shields or the client's field mirror.
    if env.fieldIgnores then
-    for _,actor in ipairs(env.fieldIgnores(pawn,original,boxes) or {}) do ignore[#ignore+1]=actor end
+    for _,actor in ipairs(env.fieldIgnores(pawn,original,boxes,delta) or {}) do ignore[#ignore+1]=actor end
    end
    if pivot and not occupancy and env.replica and env.turnCrew and same(pawn,original) then
     local read,crew=pcall(env.turnCrew,pawn)
