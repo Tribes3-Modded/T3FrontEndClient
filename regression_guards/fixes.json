@@ -2228,7 +2228,7 @@
         "test_objective_bars.WiringTest.test_the_release_carries_it_without_the_update_index",
         "test_objective_bars.WiringTest.test_a_missing_file_draws_no_bars_and_logs_once"
       ],
-      "in_game": "passed Dec 21 on test .009, Blueshift (DeadManWalking): \"yes, health bars and all assets work\"; screenshots show the name and bars on aim at a generator, a radar sensor and a base turret (shield on top). Placement covered the target; fixed under objective-bar-placement (#713). Vehicle station bar waits on the #947 host change."
+      "in_game": "passed Dec 21 on test .009, Blueshift (DeadManWalking): \"yes, health bars and all assets work\"; screenshots show the name and bars on aim at a generator, a radar sensor and a base turret (shield on top). Placement covered the target; fixed under objective-bar-placement (#713). The vehicle station bar is live on test .009 (host change T3BackEndServer#958) and waits on a check on a TA-BASE map."
     },
     {
       "id": "client-station-radar",
