@@ -1,0 +1,246 @@
+"""#982: the Starter side of the public lobby's waiting line."""
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+import queue
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
+from direct_client import CommunityError, DirectClient, PublicCTFPanel, queue_status_text
+
+
+def panel(state=None, *, supported=True, game=None, room=None):
+    item = PublicCTFPanel.__new__(PublicCTFPanel)
+    item.pending, item.submitted, item.queued = set(), [], None
+    item.state = state or {}
+    item.status = SimpleNamespace(set=Mock())
+    item.lobby = SimpleNamespace(public_queue_supported=supported, public_queue=Mock(return_value={}),
+                                 public_leave=Mock(), map_label=lambda map_id: {'Crossfire': 'Crossfire'}.get(map_id))
+    item.team_buttons = {'auto': SimpleNamespace(cget=lambda _: 'normal')}
+    item.tooltip = None
+    item.desktop = SimpleNamespace(game=game, room=room, lobby_start=None, watch_id=None,
+                                   player_name_for_action=lambda: 'Warrior',
+                                   game_factory=lambda lobby: SimpleNamespace(start_public=Mock(), role='public',
+                                                                              stop=Mock()))
+
+    def submit(action, work):
+        item.pending.add(action)
+        item.submitted.append((action, work))
+    item.submit = submit
+    return item
+
+
+FULL = {'phase': 'playing', 'mode': 'ta_arena', 'teamSize': 5, 'players': 10, 'queueable': True,
+        'joinChoices': dict.fromkeys(('auto', 'blue', 'red'), 'Arena (Tribes: Ascend) is 5 v 5: this round is full.')}
+
+
+class QueueStatusTextTest(unittest.TestCase):
+    def test_each_state_reads_plainly(self):
+        place = {'position': 2, 'length': 3, 'state': 'waiting', 'grow': True}
+        text = queue_status_text(dict(FULL, queue=place))
+        self.assertEqual(text, "This round is full. Arena (Tribes: Ascend) 5 v 5, 10 of 10 players. You're 2nd in line."
+                               " Stay in the queue: the next map will use a bigger mode and you'll join then.")
+        self.assertIn("You'll join when a seat opens, or at the next map.",
+                      queue_status_text(dict(FULL, queue=dict(place, grow=False))))
+        self.assertEqual(queue_status_text(dict(FULL, phase='voting', seconds=20, queue=dict(place, vote=True))),
+                         "Players are choosing the next map (20 s). You're 2nd in line. Every option on the ballot"
+                         " has room for you.")
+        self.assertEqual(queue_status_text(dict(FULL, queue=dict(place, state='next_map', nextMap='Crossfire',
+                                                                 nextMode='ctf')), lambda _: 'Crossfire'),
+                         'You have a seat on Crossfire (Capture the Flag). Loading the next map…')
+        self.assertEqual(queue_status_text(dict(FULL, queue=dict(place, state='offered'))), 'A seat opened. Joining now…')
+        no_seat = queue_status_text(dict(FULL, queue=dict(place, position=5, length=5, state='no_seat')))
+        self.assertIn("You're 5th in line.", no_seat)
+        self.assertIn("A seat at the next map can't be promised.", no_seat)
+        self.assertIsNone(queue_status_text(FULL))
+
+
+class QueueTransportTest(unittest.TestCase):
+    def test_queue_join_sends_queue_and_bad_queue_status_is_refused(self):
+        sent = []
+        lobby = SimpleNamespace(_request=lambda path, data, **_: sent.append((path, data)) or {
+            'public': dict(FULL, queue={'position': 1, 'length': 1, 'state': 'waiting'})})
+        lobby._public = lambda action, **data: DirectClient._public(lobby, action, **data)
+        self.assertEqual(DirectClient.public_queue(lobby, 'Warrior')['queue']['state'], 'waiting')
+        self.assertEqual(sent, [('public-join', {'name': 'Warrior', 'queue': True})])
+        lobby._request = lambda *_args, **_kwargs: {'public': dict(FULL, queue={'position': 3, 'length': 1,
+                                                                                'state': 'waiting'})}
+        with self.assertRaisesRegex(CommunityError, 'invalid public queue'):
+            DirectClient._public(lobby, 'state')
+
+
+class QueuePanelTest(unittest.TestCase):
+    def test_a_full_round_offers_the_queue_only_on_hosts_that_advertise_it(self):
+        item = panel(FULL)
+        item.start('auto')
+        self.assertEqual([action for action, _ in item.submitted], ['queue'])
+        self.assertEqual(item.queued, {'name': 'Warrior'})
+        old_host = panel(FULL, supported=False)
+        self.assertFalse(old_host.queue_available(FULL))
+        old_host.start('auto')
+        self.assertEqual([action for action, _ in old_host.submitted], ['start'])  # today's join and refusal
+
+    def test_a_ready_seat_is_joined_automatically(self):
+        for state in ({'phase': 'playing', 'team': 'blue', 'queue': {'position': 1, 'length': 1, 'state': 'offered'}},
+                      {'phase': 'playing', 'team': 'red'}):
+            item = panel()
+            item.queued = {'name': 'Warrior'}
+            item.follow_queue(state, None, False, False)
+            self.assertEqual([action for action, _ in item.submitted], ['start'])
+            self.assertIsNone(item.queued)
+
+    def test_a_lost_place_asks_again(self):
+        item = panel()
+        item.queued = {'name': 'Warrior'}
+        item.follow_queue({'phase': 'playing', 'id': 'restarted'}, None, False, False)
+        self.assertEqual([action for action, _ in item.submitted], ['queue'])
+
+    def test_leaving_or_starting_something_else_cancels_a_pending_automatic_join(self):
+        offered = {'phase': 'playing', 'team': 'blue', 'queue': {'position': 1, 'length': 1, 'state': 'offered'}}
+        for blocked, game, active in ((True, None, False),
+                                      (False, SimpleNamespace(role='ranked'), True)):
+            with self.subTest(blocked=blocked, active=active):
+                item = panel(offered)
+                item.queued = {'name': 'Warrior'}
+                item.follow_queue(offered, game, active, blocked)
+                self.assertEqual([action for action, _ in item.submitted], ['leave'])
+                self.assertIsNone(item.queued)
+        # The Leave queue button: no automatic join afterwards.
+        item = panel(offered)
+        item.queued = {'name': 'Warrior'}
+        item.stop()
+        self.assertEqual([action for action, _ in item.submitted], ['leave'])
+        item.pending.clear()
+        item.follow_queue(offered, None, False, False)
+        self.assertEqual([action for action, _ in item.submitted], ['leave'])
+        # A join already starting is stopped.
+        game = SimpleNamespace(role='public', stop=Mock())
+        item = panel(offered, game=game)
+        item.queued = {'name': 'Warrior'}
+        item.pending.add('start')
+        item.cancel_queue()
+        game.stop.assert_called_once()
+
+
+class QueueRaceTest(unittest.TestCase):
+    """#987 review: answers that arrive out of order. Requests run on threads, so a queue join sent before Leave
+    queue can reach the host after the leave, and a poll sent before a claim can be answered after it."""
+
+    PLACE = {'position': 1, 'length': 1, 'state': 'waiting'}
+
+    def setUp(self):
+        self.now = 100.0
+        clock = patch('direct_client.time.monotonic', side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        item = self.item = PublicCTFPanel.__new__(PublicCTFPanel)
+        item.results, item.pending, item.sent = queue.Queue(), set(), []
+        item.poll_at, item.ballot, item.between, item.queued = 10 ** 9, None, None, None
+        item.state = {}
+        item.status = item.format_label = SimpleNamespace(set=lambda _text: None)
+        item.result_button = SimpleNamespace(pack=lambda **_: None, pack_forget=lambda: None)
+        item.render_teams = lambda *_: None
+        item.leave = SimpleNamespace(configure=lambda **_: None)
+        item.refresh_ballot = lambda *_: None
+        item.lobby = SimpleNamespace(public_queue_supported=True, public_queue=lambda name: {},
+                                     public_leave=lambda: None, map_label=lambda map_id: map_id)
+        item.team_buttons = {'auto': SimpleNamespace(cget=lambda _: 'normal')}
+        item.tooltip = None
+        item.desktop = SimpleNamespace(
+            closing=False, game=None, game_status='idle', current_panel='public', entry_open=False,
+            play_entry_mode=None, room=None, lobby_start=None, watch_id=None, status=SimpleNamespace(get=lambda: ''),
+            schedule_ui=lambda *_: None, player_name_for_action=lambda: 'Warrior',
+            game_factory=lambda lobby: SimpleNamespace(role='public', start_public=lambda name: None,
+                                                       stop=lambda: None))
+
+        def submit(action, work):
+            if action in item.pending:
+                return
+            item.pending.add(action)
+            item.sent_at = getattr(item, 'sent_at', {})
+            item.sent_at[action] = self.now
+            item.sent.append(action)
+        item.submit = submit
+
+    def answer(self, action, place=None, **state):
+        """The host's answer to the request in flight for action, then one panel tick."""
+        self.now += 1
+        state = {'id': 'server', 'round': 1, 'map': 'Bunker', 'players': 10, 'phase': 'playing', **state}
+        if place is not None:
+            state['queue'] = place
+        self.item.sent.clear()
+        self.item.results.put((action, state, None))
+        self.item.tick()
+        return list(self.item.sent)
+
+    def queue_up(self):
+        self.item.state = dict(FULL)
+        self.item.start('auto')
+        self.assertEqual(self.item.sent, ['queue'])
+
+    def test_a_queue_join_answered_after_the_leave_is_left_again(self):
+        self.queue_up()
+        self.now += 1
+        self.item.stop()  # Leave queue while the join is still in flight
+        self.assertEqual(self.item.sent[-1], 'leave')
+        self.assertEqual(self.answer('leave'), [])  # the leave reached the host first: nothing to drop yet
+        self.assertEqual(self.answer('queue', self.PLACE, **FULL), ['leave'])  # then the join put them back
+
+    def test_a_queue_join_answered_before_the_leave_finishes_is_left_again_after_it(self):
+        self.queue_up()
+        self.now += 1
+        self.item.stop()
+        self.assertEqual(self.answer('queue', self.PLACE, **FULL), [])  # a leave is still in flight
+        self.assertEqual(self.answer('leave'), ['leave'])  # it may have reached the host first: leave again
+
+    def test_a_poll_sent_after_the_wait_ended_that_still_shows_a_place_sends_leave(self):
+        self.queue_up()
+        self.answer('queue', self.PLACE, **FULL)
+        self.now += 1
+        self.item.stop()
+        self.answer('leave')
+        self.item.submit('poll', None)
+        self.assertEqual(self.answer('poll', self.PLACE, **FULL), ['leave'])
+        self.item.submit('poll', None)
+        self.assertEqual(self.answer('poll', None, **FULL), [])  # gone: nothing more to send
+
+    def test_a_poll_sent_before_a_cancel_or_claim_changes_nothing(self):
+        # Cancel: a poll in flight from before Leave queue still shows the place.
+        self.queue_up()
+        self.answer('queue', self.PLACE, **FULL)
+        self.item.submit('poll', None)
+        self.now += 1
+        self.item.stop()
+        self.answer('leave')
+        self.assertEqual(self.answer('poll', self.PLACE, **FULL), [])
+        # Claim: a poll from before the automatic join, answered after it, shows the offered seat again.
+        self.setUp()
+        self.queue_up()
+        offered = dict(self.PLACE, state='offered')
+        self.answer('queue', self.PLACE, **FULL)
+        self.item.submit('poll', None)  # in flight across the claim
+        self.now += 1
+        self.item.sent.clear()
+        self.item.follow_queue(dict(FULL, team='blue', queue=offered), None, False, False)
+        self.assertEqual(self.item.sent, ['start'])  # the claim
+        self.assertEqual(self.answer('poll', offered, **dict(FULL, team='blue')), [])  # while joining
+        self.item.pending.discard('start')  # the join has gone through; another stale answer arrives
+        self.item.submit('poll', None)
+        self.item.sent_at['poll'] = self.item.queue_closed_at - 1
+        self.assertEqual(self.answer('poll', offered, **dict(FULL, team='blue')), [])  # no second join, queue or leave
+        self.assertIsNone(self.item.queued)
+
+    def test_a_poll_older_than_the_queue_answer_does_not_ask_again(self):
+        self.item.state = dict(FULL)
+        self.item.submit('poll', None)  # a poll leaves first
+        self.now += 1
+        self.item.start('auto')
+        self.answer('queue', self.PLACE, **FULL)
+        self.assertEqual(self.answer('poll', None, **FULL), [])  # sent before the place existed: no new queue request
+        self.item.submit('poll', None)
+        self.assertEqual(self.answer('poll', None, **FULL), ['queue'])  # a current poll without a place asks again
+
+
+if __name__ == '__main__':
+    unittest.main()

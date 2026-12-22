@@ -46,6 +46,16 @@ MATCH_ROSTER_HEADER = 'X-T3-Match-Rosters'
 SETUP_LOBBIES_HEADER = 'X-T3-Setup-Lobbies'
 OPEN_LOBBIES_ROUTE = 'open-lobbies'
 PUBLIC_CTF_TEAM_COUNTS = 'teamCounts'
+# The public lobby's waiting line (#982). A host that advertises capability PUBLIC_QUEUE accepts 'queue': true on
+# public-join for a full round, and shows the waiting player PUBLIC_QUEUE_FIELD in its public state, with 'state' one
+# of the PUBLIC_QUEUE_* values below. Older Starters never send 'queue' and keep the full-round refusal.
+PUBLIC_QUEUE = 'publicQueue'
+PUBLIC_QUEUE_FIELD = 'queue'
+PUBLIC_QUEUE_WAITING = 'waiting'
+PUBLIC_QUEUE_NEXT_MAP = 'next_map'
+PUBLIC_QUEUE_OFFERED = 'offered'
+PUBLIC_QUEUE_NO_SEAT = 'no_seat'
+PUBLIC_QUEUE_STATES = (PUBLIC_QUEUE_WAITING, PUBLIC_QUEUE_NEXT_MAP, PUBLIC_QUEUE_OFFERED, PUBLIC_QUEUE_NO_SEAT)
 WEATHER_HEADER = 'X-T3-Match-Weather'
 # The Starter's release (RELEASE.json), or 'source' for a source build. A host refuses Starters below an
 # asset pack's minClientVersion on maps that use packs (docs/ASSET_PACKS.md, #857); older Starters send none.

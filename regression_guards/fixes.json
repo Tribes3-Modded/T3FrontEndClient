@@ -2495,6 +2495,46 @@
         "test_retired_bundled_maps.RetiredBundledMaps.test_the_client_has_no_special_case_for_them"
       ],
       "in_game": "pending: a client on the release that carries it joins a test host and lists the same maps."
+    },
+    {
+      "id": "public-queue-cancel",
+      "issues": [
+        982
+      ],
+      "summary": "Leaving the public queue, or starting another lobby, match or spectator view, cancels any pending automatic join, so the player is never put into a game they left the queue for.",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "follow_queue running before any automatic join, and the host dropping a left place's seat"
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_queue.QueuePanelTest.test_leaving_or_starting_something_else_cancels_a_pending_automatic_join",
+        "experimental/direct-hosting/test_public_queue.QueuePanelTest.test_a_full_round_offers_the_queue_only_on_hosts_that_advertise_it"
+      ],
+      "in_game": "pending: public lobby queue (#982)"
+    },
+    {
+      "id": "public-queue-ghost-place",
+      "issues": [
+        982,
+        740
+      ],
+      "summary": "A queue join or a current poll that shows a place after the player left the line sends leave again, so the host keeps no ghost in line; a poll sent before a claim or cancel changes nothing (no second join or queue request).",
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "submit() recording when each request left, and the host's public-leave dropping a place in line"
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_after_the_leave_is_left_again",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_queue_join_answered_before_the_leave_finishes_is_left_again_after_it",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_sent_after_the_wait_ended_that_still_shows_a_place_sends_leave",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_sent_before_a_cancel_or_claim_changes_nothing",
+        "experimental/direct-hosting/test_public_queue.QueueRaceTest.test_a_poll_older_than_the_queue_answer_does_not_ask_again"
+      ],
+      "in_game": "pending: public lobby queue (#982)"
     }
   ]
 }

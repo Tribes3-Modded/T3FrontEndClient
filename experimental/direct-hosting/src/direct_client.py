@@ -26,7 +26,8 @@ from direct_network import (ENDPOINT_FIELDS, ENROLL_ROUTE, GROUP_FILE, MATCH_SLO
                             validate_endpoint, validate_group, write_json)
 from direct_network import TOOL_TIPS_ROUTE, TOOL_TIPS_LIMIT, decode_tool_tips
 from community_transport import (CommunityClient, CommunityConnectionError, CommunityError, PinnedHTTPSConnection,
-                                 validated_projectile_settings)
+                                 PUBLIC_QUEUE, PUBLIC_QUEUE_FIELD, PUBLIC_QUEUE_NEXT_MAP, PUBLIC_QUEUE_NO_SEAT,
+                                 PUBLIC_QUEUE_OFFERED, PUBLIC_QUEUE_STATES, validated_projectile_settings)
 from armor_viewport import ArmorViewport, decode_model, read_model
 from community_game import CommunityGame
 from player_names import display_name
@@ -403,6 +404,7 @@ class DirectClient(CommunityClient):
         self.proximity_key, enabled = read_proximity_settings(proximity_settings)
         self._apply_proximity_voice(enabled)
         self.public_supported = self.public_only = False
+        self.public_queue_supported = False
         self.armor_supported = False
         self.skin_studio_supported = self.can_share_designs = False
         self.official_skins = ()
@@ -460,6 +462,8 @@ class DirectClient(CommunityClient):
         self.proximity_supported = os.name == 'nt' and caps.get('proximityVoice') == VOICE_PROTOCOL
         self.public_supported = caps.get('publicCTF') is True
         self.public_only = self.public_supported and caps.get('publicOnly') is True
+        # The waiting line for a full public round (#982): only on hosts that advertise it.
+        self.public_queue_supported = self.public_supported and caps.get(PUBLIC_QUEUE) == 1
         self.armor_supported = caps.get('armorSuits') == 1
         self.skin_studio_supported = type(caps.get('skinStudio')) is int and caps['skinStudio'] == 1
         self.can_share_designs = self.skin_studio_supported and caps.get('canShareDesigns') is True
@@ -547,7 +551,16 @@ class DirectClient(CommunityClient):
         state = response.get('public')
         if not isinstance(state, dict) or state.get('phase') not in ('idle', 'loading', 'playing', 'voting', 'traveling'):
             raise CommunityError('The host returned invalid public lobby status.')
+        place = state.get(PUBLIC_QUEUE_FIELD)
+        if place is not None and not (isinstance(place, dict) and place.get('state') in PUBLIC_QUEUE_STATES
+                                      and type(place.get('position')) is int and type(place.get('length')) is int
+                                      and 1 <= place['position'] <= place['length'] <= 64):
+            raise CommunityError('The host returned an invalid public queue status.')
         return state
+
+    def public_queue(self, name):
+        """Join the public lobby, or wait in its line when the round is full (#982)."""
+        return self._public('join', name=name, queue=True)
 
     def public_join(self, name, *, team='auto'):
         if team == 'auto':
@@ -2018,6 +2031,43 @@ class DirectGame(CommunityGame):
             super()._run(argv, artifacts)
 
 
+def _ordinal(number):
+    suffix = 'th' if 10 <= number % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th')
+    return f'{number}{suffix}'
+
+
+def queue_status_text(state, map_label=lambda map_id: None):
+    """What a player waiting for a full public round is told (#982), from the host's public state."""
+    from community_maps import MATCH_MODE_LABELS
+    place = state.get(PUBLIC_QUEUE_FIELD)
+    if not isinstance(place, dict):
+        return None
+    line = f"You're {_ordinal(place['position'])} in line."
+    if place['state'] == PUBLIC_QUEUE_OFFERED:
+        return 'A seat opened. Joining now…'
+    if place['state'] == PUBLIC_QUEUE_NEXT_MAP:
+        map_id, mode = place.get('nextMap'), place.get('nextMode')
+        name = (map_label(map_id) or map_id) if isinstance(map_id, str) else 'the next map'
+        mode_label = MATCH_MODE_LABELS.get(mode)
+        return f'You have a seat on {name}{f" ({mode_label})" if mode_label else ""}. Loading the next map…'
+    if place['state'] == PUBLIC_QUEUE_NO_SEAT:
+        return ("The server is full. Even its biggest mode can't fit everyone waiting. " + line
+                + " You'll join when a seat opens. A seat at the next map can't be promised.")
+    if state.get('phase') == 'voting':
+        seconds = state.get('seconds') if type(state.get('seconds')) is int else 0
+        return (f'Players are choosing the next map ({seconds} s). ' + line
+                + (' Every option on the ballot has room for you.' if place.get('vote') is True else ''))
+    size = state.get('teamSize')
+    mode_label = MATCH_MODE_LABELS.get(state.get('mode'))
+    players = state.get('players')
+    detail = (f' {mode_label} {size} v {size}, {players} of {2 * size} players.'
+              if mode_label and type(size) is int and type(players) is int else '')
+    if place.get('grow') is True:
+        return ('This round is full.' + detail + ' ' + line
+                + " Stay in the queue: the next map will use a bigger mode and you'll join then.")
+    return 'This round is full.' + detail + ' ' + line + " You'll join when a seat opens, or at the next map."
+
+
 class PublicCTFPanel:
     def __init__(self, tk, desktop, lobby):
         from tkinter import ttk
@@ -2032,6 +2082,8 @@ class PublicCTFPanel:
         # (server id, round) of a finished public round whose seat the host keeps while this Starter is back in
         # the lobby: the native world closes at match end, the vote and next map follow from here (#651).
         self.between = None
+        # {'name': ...} while this Starter waits in the host's line for a full round (#982).
+        self.queued = None
         self.state = {}
         self.status = tk.StringVar(value='Checking the public server…')
         self.format_label = tk.StringVar(value='Bots fill open slots')
@@ -2140,6 +2192,11 @@ class PublicCTFPanel:
         if action in self.pending:
             return
         self.pending.add(action)
+        # When each request left, so a late answer can be told from a current one (#982). One request per action
+        # is in flight at a time, so its result belongs to this send.
+        if not hasattr(self, 'sent_at'):
+            self.sent_at = {}
+        self.sent_at[action] = time.monotonic()
 
         def run():
             try:
@@ -2165,12 +2222,102 @@ class PublicCTFPanel:
         except (SteamIdentityError, ValueError) as exc:
             self.status.set(str(exc))
             return
+        if team == 'auto' and self.queue_available(self.state):
+            self.queued = {'name': name}
+            self.status.set('Joining the queue…')
+            self.submit('queue', lambda: self.lobby.public_queue(name))
+            return
         if not ui.game:
             ui.game = ui.game_factory(self.lobby)
         self.status.set('Reserving a seat… A cold server can take up to three minutes.')
         self.submit('start', lambda: ui.game.start_public(name, team=team))
 
+    def queue_available(self, state):
+        """A full round this host lets the player wait for (#982)."""
+        lobby = getattr(self, 'lobby', None)
+        return (getattr(lobby, 'public_queue_supported', False) is True and getattr(self, 'queued', None) is None
+                and isinstance(state, dict) and state.get('queueable') is True)
+
+    # FIX(public-queue-cancel) #982
+    # Depends on: follow_queue running before any automatic join, and the host dropping a left place's seat.
+    def cancel_queue(self, message='You left the queue.'):
+        """Leave the line. A pending automatic join is cancelled: the player is never put into that game."""
+        if self.queued is None:
+            return
+        self.queued = None
+        self.queue_closed_at = time.monotonic()
+        game = self.desktop.game
+        if 'start' in self.pending and game is not None and getattr(game, 'role', None) == 'public':
+            game.stop()
+        self.status.set(message)
+        self.submit('leave', self.lobby.public_leave)
+
+    # FIX(public-queue-ghost-place) #982
+    # Depends on: submit() recording when each request left, and the host's public-leave dropping a place in line.
+    def note_queue_answer(self, action, state, public):
+        """Watch answers for a place this Starter no longer wants (#987 review). A queue join that reaches the host
+        after the leave puts the player back in line; a poll sent after the wait ended still shows it. Either one
+        sends leave again. A poll sent before a claim or a cancel is out of date and changes nothing."""
+        sent = getattr(self, 'sent_at', {}).get(action, 0)
+        if action == 'queue':
+            self.queue_answered_at = time.monotonic()
+        self.state_sent = sent
+        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) or getattr(self, 'queued', None) is not None:
+            return
+        if action == 'queue' or (action == 'poll' and sent > getattr(self, 'queue_closed_at', 0)):
+            self.leave_ghost = True
+
+    def drop_ghost_place(self, public):
+        """Send leave for a place found by note_queue_answer, unless the player has since queued again or is
+        joining or in the public game."""
+        if not getattr(self, 'leave_ghost', False):
+            return
+        if getattr(self, 'queued', None) is not None or public or 'start' in self.pending or 'queue' in self.pending:
+            self.leave_ghost = False
+            return
+        if 'leave' in self.pending:
+            return  # after the leave in flight: it may have reached the host before the late join
+        self.leave_ghost = False
+        self.submit('leave', self.lobby.public_leave)
+
+    def follow_queue(self, state, game, active, blocked):
+        """While waiting (#982): keep the place, join automatically when a seat is ready, and cancel the wait when
+        the player starts something else."""
+        if getattr(self, 'queued', None) is None:
+            return
+        if blocked or (active and getattr(game, 'role', None) != 'public'):
+            self.cancel_queue('You left the queue to join another match.')
+            return
+        if active or 'start' in self.pending or 'queue' in self.pending or not isinstance(state, dict) or not state:
+            return
+        ui = self.desktop
+        if state.get('team') and state.get('phase') in ('idle', 'playing'):
+            name = self.queued['name']
+            self.queued = None
+            self.queue_closed_at = time.monotonic()
+            if not ui.game:
+                ui.game = ui.game_factory(self.lobby)
+            self.status.set('A seat is ready. Joining now…')
+            self.submit('start', lambda: ui.game.start_public(name))
+            return
+        if not isinstance(state.get(PUBLIC_QUEUE_FIELD), dict) and not state.get('team'):
+            # The place was lost (host restart, empty server) or a seat is free: ask again. The host seats the
+            # player when there is room, and otherwise puts them back in line. Only on an answer to a poll sent
+            # after the last queue answer: an older poll predates the place.
+            answered = getattr(self, 'queue_answered_at', None)
+            if answered is not None and getattr(self, 'state_sent', 0) <= answered:
+                return
+            name = self.queued['name']
+            self.submit('queue', lambda: self.lobby.public_queue(name))
+            return
+        text = queue_status_text(state, self.lobby.map_label)
+        if text:
+            self.status.set(text)
+
     def stop(self):
+        if getattr(self, 'queued', None) is not None:
+            self.cancel_queue()
+            return
         retained = self.between is not None or self.state.get('phase') in ('voting', 'traveling')
         self.between = None
         if self.desktop.game:
@@ -2240,9 +2387,15 @@ class PublicCTFPanel:
         else:
             self.empty_roster.pack_forget()
 
+        waiting = getattr(self, 'queued', None) is not None
+        queue_offer = self.queue_available(state)
         for team, button in self.team_buttons.items():
             reason = (choices.get(team, 'This team choice is unavailable.') if isinstance(choices, dict)
                       else None if team == 'auto' else 'This host only supports automatic team assignment.')
+            if team == 'auto' and queue_offer:
+                reason = None  # a full round: wait in line for a seat (#982)
+            elif team == 'auto' and waiting:
+                reason = "You're in the queue."
             if reason is not None and not isinstance(reason, str):
                 reason = 'This team choice is unavailable.'
             # FIX(public-hover-reason) #718
@@ -2259,14 +2412,16 @@ class PublicCTFPanel:
             self.team_reasons[team] = reason
             enabled = can_join and reason is None
             if team == 'auto':
-                label = 'Rejoin' if rejoin else 'Auto Balance'
+                label = ('Wait for a seat' if queue_offer else 'In queue' if waiting
+                         else 'Rejoin' if rejoin else 'Auto Balance')
             else:
                 label = f'Join {"A" if team == "blue" else "B"}'
                 if has_roster or has_counts:
                     label += f' ({counts[team]})'
             button.configure(text=label, state='normal' if enabled else 'disabled')
             if team == 'auto' and self.play_now is not None:
-                self.play_now.configure(text='REJOIN' if rejoin else 'PLAY NOW',
+                self.play_now.configure(text=('WAIT FOR A SEAT' if queue_offer else 'IN QUEUE' if waiting
+                                              else 'REJOIN' if rejoin else 'PLAY NOW'),
                                         state='normal' if enabled else 'disabled')
 
     def center_ballot(self, ballot):
@@ -2292,7 +2447,10 @@ class PublicCTFPanel:
     def refresh_ballot(self, state, active):
         from desktop_launcher import ACCENT, BG, MUTED, PANEL, TEXT
 
-        show = active and state.get('phase') == 'voting' and state.get('team')
+        place = state.get(PUBLIC_QUEUE_FIELD)
+        # A waiting player votes once every option has room for them (#982).
+        show = active and state.get('phase') == 'voting' and (
+            state.get('team') or (isinstance(place, dict) and place.get('vote') is True))
         # FIX(menu-focus-recovery) #593: the topmost ballot must not cover another app on Alt+Tab.
         # Depends on: PanelWindow.in_foreground counting the ballot's own Tk thread as foreground.
         panels = getattr(self.desktop, 'embedded', None)
@@ -2355,11 +2513,14 @@ class PublicCTFPanel:
             while True:
                 action, state, error = self.results.get_nowait()
                 self.pending.discard(action)
+                if error and action == 'queue':
+                    self.queued = None  # refused (the line is full, or the host changed): nothing is pending
                 if error:
                     if action == 'poll' and not public and self.between is None:
                         self.state = {}
                     self.status.set(error)
                 elif isinstance(state, dict):
+                    self.note_queue_answer(action, state, public)
                     self.state = state
                     if match_result_for(state):
                         self.result_button.pack(side='left', padx=(8, 0))
@@ -2377,6 +2538,7 @@ class PublicCTFPanel:
                     self.status.set(state.get('error') or f'{summary} · {state["players"]}/{2 * team_size} players')
         except queue.Empty:
             pass
+        self.drop_ghost_place(public)
         state = self.state
         if public and state.get('phase') == 'playing' and state.get('team'):
             current = game.public_round
@@ -2388,6 +2550,7 @@ class PublicCTFPanel:
         blocked = ui.room is not None or ui.lobby_start is not None or ui.watch_id is not None
         if not blocked or public:
             self.follow_round(state, game, active, public)
+        self.follow_queue(state, game, active, blocked)
         between = self.between is not None and not active
         continuing = 'continue' in self.pending
         joinable = state.get('phase') in ('idle', 'playing') or (
@@ -2398,11 +2561,13 @@ class PublicCTFPanel:
         elif 'start' in self.pending:
             self.status.set('Joining the public lobby… Startup can take up to three minutes.')
         self.render_teams(state, can_join)
-        self.leave.configure(state='normal' if public or continuing or between else 'disabled')
-        self.refresh_ballot(state, (public and ui.game_status == 'playing') or between)
+        waiting = getattr(self, 'queued', None) is not None
+        self.leave.configure(text='Leave queue' if waiting else 'Leave game',
+                             state='normal' if public or continuing or between or waiting else 'disabled')
+        self.refresh_ballot(state, (public and ui.game_status == 'playing') or between or waiting)
         now = time.monotonic()
         browsing = ui.current_panel == 'lobbies' and ui.entry_open and ui.play_entry_mode not in ('create', 'code')
-        if now >= self.poll_at and (public or between or ui.current_panel == 'public' or browsing):
+        if now >= self.poll_at and (public or between or waiting or ui.current_panel == 'public' or browsing):
             self.poll_at = now + 2
             self.submit('poll', lambda: self.lobby.public_state(renew=public))
         self.desktop.schedule_ui(150, self.tick)
