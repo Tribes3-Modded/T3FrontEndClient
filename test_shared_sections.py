@@ -27,20 +27,32 @@ class SharedSections(unittest.TestCase):
         root = self.checkout('Intro.\n' + RULE)
         self.assertEqual(shared.problems(root), [])
         (root / 'AGENTS.md').write_text('Intro.\n' + RULE.replace('Do it', 'Skip it'), encoding='utf-8')
-        self.assertEqual(shared.problems(root), ['AGENTS.md: "rule" differs.'])
+        self.assertEqual(shared.problems(root), ['here: "rule" differs.'])
 
     def test_a_removed_section_fails_but_text_outside_is_free(self):
         root = self.checkout('Intro.\n' + RULE)
         (root / 'AGENTS.md').write_text('Another intro.\n' + RULE, encoding='utf-8')
         self.assertEqual(shared.problems(root), [])
         (root / 'AGENTS.md').write_text('Intro.\n', encoding='utf-8')
-        self.assertEqual(shared.problems(root), ['AGENTS.md: "rule" is missing.'])
+        self.assertEqual(shared.problems(root), ['here: "rule" is missing.'])
 
     def test_a_repository_that_changed_alone_differs_from_its_peers(self):
         one, two = self.checkout(RULE), self.checkout(RULE.replace('Do it', 'Skip it'))
         self.assertEqual(shared.problems(one), [])
         self.assertEqual(shared.problems(two), [])
         self.assertEqual(len(shared.problems(one, [two])), 1)
+
+    def test_the_contributing_page_is_shared_as_a_whole(self):
+        root = self.checkout(RULE)
+        (root / shared.PAGE).write_text('One.\n', encoding='utf-8')
+        with mock.patch('sys.stdout'):
+            shared.main(['--write'], root)
+        self.assertEqual(shared.problems(root), [])
+        (root / shared.PAGE).write_text('Two.\n', encoding='utf-8')
+        self.assertEqual(shared.problems(root), ['here: "CONTRIBUTING.md" differs.'])
+        (root / shared.PAGE).unlink()
+        self.assertEqual(shared.problems(root), ['here: "CONTRIBUTING.md" is missing.'])
+        self.assertTrue((HERE / shared.PAGE).is_file())
 
     def test_broken_markers_are_refused(self):
         for text in (RULE.replace('<!-- shared: end -->', ''), RULE + RULE, RULE + '<!-- shared: end -->\n',

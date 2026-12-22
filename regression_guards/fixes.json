@@ -2737,6 +2737,7 @@
       "guards": [
         "test_shared_sections.SharedSections.test_this_repository_matches_its_record",
         "test_shared_sections.SharedSections.test_a_change_in_one_copy_fails",
+        "test_shared_sections.SharedSections.test_the_contributing_page_is_shared_as_a_whole",
         "test_shared_sections.SharedSections.test_a_removed_section_fails_but_text_outside_is_free",
         "test_shared_sections.SharedSections.test_a_repository_that_changed_alone_differs_from_its_peers"
       ],
