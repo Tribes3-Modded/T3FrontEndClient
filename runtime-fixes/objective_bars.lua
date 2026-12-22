@@ -211,9 +211,12 @@ return function(env)
   if not valid(entry.actor) then return end
   for _,component in ipairs(entry.components) do
    if valid(component) then
-    local out={}
-    if component:K2_LineTraceComponent(from,to,true,false,false,out,{},{})==true then
-     return point_of(out) or component:K2_GetComponentLocation()
+    -- FIX(trace-component-arity) #692: the retail UE5 K2_LineTraceComponent takes 9 parameters (HitLocation,
+    -- HitNormal, BoneName and OutHit outs); UE4SS refuses 8, which hid every bar on test-v2026.12.21.008.
+    -- Depends on: UPrimitiveComponent::K2_LineTraceComponent's UE5 signature in TribesRivals.exe.
+    local out,hit={},{}
+    if component:K2_LineTraceComponent(from,to,true,false,false,out,{},{},hit)==true then
+     return point_of(out) or point_of(hit.ImpactPoint) or component:K2_GetComponentLocation()
     end
    end
   end

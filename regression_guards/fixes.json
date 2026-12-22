@@ -2151,6 +2151,28 @@
       "in_game": "pending: switch twice on a retail and a custom map, check flags, players, sensors and turrets, pan the full map and relaunch."
     },
     {
+      "id": "trace-component-arity",
+      "issues": [
+        692,
+        710
+      ],
+      "summary": "The retail UE5 K2_LineTraceComponent takes 9 parameters (TraceStart, TraceEnd, bTraceComplex, bShowTrace, bPersistentShowTrace and the HitLocation, HitNormal, BoneName and OutHit outs). objective_bars.lua passed 8, UE4SS refused the call on every tick and no #692 bar ever showed on test-v2026.12.21.008 (Blueshift). Every client Lua call must pass 9; damnation_water.lua is the one known exception (#710).",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "UPrimitiveComponent::K2_LineTraceComponent's UE5 signature in TribesRivals.exe (9 parameters) and UE4SS refusing any other count."
+      ],
+      "guards": [
+        "test_trace_component_arity.TraceComponentArityTest.test_every_client_call_passes_nine_arguments",
+        "test_trace_component_arity.TraceComponentArityTest.test_the_objective_bars_call_passes_nine",
+        "test_trace_component_arity.TraceComponentArityTest.test_known_exceptions_are_still_broken",
+        "test_trace_component_arity.TraceComponentArityTest.test_the_counter_catches_eight_and_reads_nested_tables",
+        "test_objective_bars.AimTest.test_bars_show_only_while_aiming"
+      ],
+      "in_game": "pending: on Blueshift with the next test release, aiming at a generator, turret and radar shows the bars and the event log has no OBJECTIVE_BAR_UNAVAILABLE line."
+    },
+    {
       "id": "objective-health-bars",
       "issues": [692],
       "summary": "T3BackEndServer#945: TA's objective overlay on TA-BASE pack maps: while the player aims at a pack generator, base turret or radar sensor (nearest hit on its pack collision, within TrHUD.ObjectiveInfoMaxDist, nothing blocking the view) the client draws TrGameObjective.PostRenderFor's name (Y -40), shield bar (turret and radar, on top) and health bar (Y 30, 75x10; generator 150) at the TA marker point, in TrHUD's friend or enemy colour. Values from Parting Gifts TribesGame.u. A missing or failing objective_bars.lua, or an unreadable value, draws nothing and logs once; it never ends the match.",

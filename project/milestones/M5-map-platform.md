@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-20
+- Updated: 2026-12-21
 - Target: not set
 - Repos: client, backend
 
@@ -42,6 +42,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
 - [ ] #633 Skeletal asset pack models draw exploded: TA station and pad parts scattered (part of #614)
 - [ ] #627 Starter refuses maps with the TA vehicle station and pad (CLIENT_ROLES)
+- [ ] #710 Water splash and audio stop after the first ski-water crossing (8-argument trace call)
 
 ## Progress log
 
@@ -154,3 +155,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-20: #630: client loads the shared launchers.lua (pinned, identical to backend #883) and launches the local pawn through a converted TA map's launchers, scaled by distance only; map rows carry launchers. Branch dev/aoakeley. Targeted tests on Blueshift's rows and 5 guard revert proofs pass; not run in game, Blueshift republish pending.
 - 2026-12-20: Refs #633, #614. Exploded TA station and pad models (GS01 Blueshift, test .003): source FBX/glTF and the cooked reference skeleton verified correct; the un-animated skeletal component was never posed. Fix (dev/aoakeley): force the reference pose on every skeletal pack model, keep it hidden until each bone matches the mesh's reference pose, remove it otherwise. Unit tests and revert proofs only; not yet seen in game.
 - 2026-12-20: Refs #633, #614. GS01 test .004/.005 (Blueshift): every skeletal pack model fell back to retail and the vehicle pad did not show, because retail has no SetForceRefPose (absent from TribesRivals.exe). Fix (dev/aoakeley): bind with SetSkinnedAssetAndUpdate(mesh, true), set the reflected bForceRefpose flag only as a guarded hint, keep the per-bone pose check mandatory; same in vehicle_scenery.lua. Retail stubs without SetForceRefPose, unit tests and revert proofs only; not yet seen in game.
+- 2026-12-21: Dec 21: opened #710: damnation_water.lua calls K2_LineTraceComponent with 8 of 9 parameters, stopping splash and water audio after the first ski-water crossing (read from code). Listed as the known exception in the #692 arity guard; fix follows as its own PR.
