@@ -47,6 +47,9 @@ FIELDS = (
     ('force_field_players', 'Who passes force fields',
      (('team', 'Own team'), ('enemy', 'The other team'), ('none', 'Nobody'), ('all', 'Everyone'))),
     ('force_field_shots', 'Shots through force fields', (('all', 'All pass'), ('none', 'None pass'))),
+    # FIX(force-field-flag-block) T3BackEndServer#1001: a thrown or dropped flag at a powered field (every game: stopped).
+    # Depends on: community_maps.FORCE_FIELD_CHOICES['force_field_flags'].
+    ('force_field_flags', 'Flags through force fields', (('blocked', 'Stopped'), ('pass', 'Pass'))),
 )
 NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 

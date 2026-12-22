@@ -2645,6 +2645,31 @@
         "test_force_field_access.ForceFieldAccessTest.test_the_vehicle_runtime_gets_the_mirror_with_the_vehicles_fleet_team"
       ],
       "in_game": "pending: no rubber-banding for an owner driving through a TA field"
+    },
+    {
+      "id": "force-field-flag-block",
+      "issues": [
+        754
+      ],
+      "exploit": true,
+      "summary": "EXPLOIT FIX, must always stay active: a thrown or dropped flag no longer passes a powered force field. The field's box blocks the flag sphere's own object type (read from the flags at runtime, never a guessed channel) and takes part in physics, so a simulated flag is stopped as well as one its movement component sweeps. Every game's value is 'blocked' (TA: IgnoreBlockingBy 0xd984e0 lets only its team's pawns through; T2: Item collision masks 0x101610c/0x101612c include ForceFieldObjectType 0x100). A field everyone may pass keeps letting flags through (T2's rule there is not read). A row ('flags') or the lobby (force_field_flags) can choose 'pass'. A loose flag inside a field that blocks flags is put just outside its nearer free face. A carried flag moves with its carrier. The client's field mirror sets the same box responses from its own flags.",
+      "code": [
+        "lua/client.lua",
+        "boundary_controls.py",
+        "community_maps.py"
+      ],
+      "depends_on": [
+        "Host powered_shields.lua block_flags: the same rule and the same conflicts (Pawn on a field everyone passes, the explosion channel 15, a flag that doesn't block WorldStatic 0).",
+        "TopPickup_Flag's CollisionComp being its root on the client too.",
+        "The host's T3ForceFieldRulesV1 notice carrying |flags= only when the lobby chose it."
+      ],
+      "guards": [
+        "test_force_field_access.ForceFieldAccessTest.test_a_field_blocks_this_clients_flag_object_type",
+        "test_force_field_access.ForceFieldAccessTest.test_a_flag_that_arrives_after_the_field_is_blocked_on_the_next_tick",
+        "test_force_field_access.ForceFieldAccessTest.test_flags_pass_where_told_and_a_channel_the_field_must_not_block_is_left_alone",
+        "test_force_field_access.ForceFieldAccessTest.test_the_rules_notice_is_read_strictly"
+      ],
+      "in_game": "pending: throw a flag at a powered field, both teams"
     }
   ]
 }
