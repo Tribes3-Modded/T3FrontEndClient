@@ -111,6 +111,39 @@ assert(#calls==5,'new pawn resends both categories')
 return true
 ''')
 
+    def test_team_sync_recovers_after_interrupted_read(self):
+        self.run_lua(r'''
+config={{'SpinfusorForwardInheritance','0.0'},{'ThumperForwardInheritance','0.5'}}
+pc.PlayerState.r_TeamId=1
+inheritanceSetting(pc)
+local original=settings.SavedSettingsConfig.ForEach
+function settings.SavedSettingsConfig:ForEach(cb)
+ original(self,cb)
+ error('private settings')
+end
+pc.PlayerState.r_TeamId=2
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==2)
+settings.SavedSettingsConfig.ForEach=original
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(#calls==4 and calls[3][2]==0 and calls[4][2]==0.5)
+assert(#reports==1 and reports[1]=='PROJECTILE_INHERITANCE_SETTING_DEFERRED|settings_read')
+return true
+''')
+
+    def test_failed_send_is_not_retried(self):
+        self.run_lua(r'''
+config={{'SpinfusorForwardInheritance','0.0'}}
+local attempts=0
+function pc:ServerSetProjectileInheritanceSetting()
+ attempts=attempts+1
+ error('failed send')
+end
+inheritanceSetting(pc);inheritanceSetting(pc)
+assert(attempts==1 and #reports==1)
+return true
+''')
+
     def test_a_team_change_resends_the_saved_set(self):
         # #740: the host received the game's own default values around team assignment.
         self.run_lua(r'''
