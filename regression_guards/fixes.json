@@ -3097,6 +3097,30 @@
         "test_vehicle_motion.VehicleMotionTests.test_a_wall_ahead_stops_the_vehicle_without_entering_it",
         "test_vehicle_motion.VehicleMotionTests.test_the_host_replays_a_contact_without_a_correction"
       ]
+    },
+    {
+      "id": "release-listing-pages",
+      "issues": [
+        782
+      ],
+      "summary": "The Starter reads GitHub's release list page by page until it finds the newest stable and test release, so stable stays findable however many test releases follow it.",
+      "code": [
+        "release_channel.py",
+        "linux_release.py"
+      ],
+      "in_game": "not needed: Starter release lookup, no game change. Check a Stable and a Beta switch on the next release.",
+      "depends_on": [
+        "GitHub's release listing returning releases newest first, and newest_tag taking the highest version it is given.",
+        "linux_release.switch_channel reading linux_listing, which only counts releases with a Linux install record."
+      ],
+      "guards": [
+        "test_release_listing_pages.ReleaseListingPages.test_stable_beyond_the_first_page_is_found",
+        "test_release_listing_pages.ReleaseListingPages.test_a_rate_limit_on_a_later_page_keeps_what_was_read",
+        "test_release_listing_pages.ReleaseListingPages.test_no_network_is_an_error_the_switch_handles",
+        "test_release_listing_pages.ReleaseListingPages.test_the_lookup_stops_at_the_page_limit",
+        "test_release_listing_pages.LinuxListingPages.test_a_stable_release_without_a_linux_record_does_not_end_the_lookup",
+        "test_release_listing_pages.LinuxListingPages.test_linux_switch_reads_the_paged_listing_by_default"
+      ]
     }
   ]
 }

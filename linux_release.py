@@ -136,18 +136,25 @@ def versions_text(root):
     return ' / '.join(descriptions)
 
 
+def has_linux_record(release):
+    return (isinstance(release, dict) and isinstance(release.get('assets'), list)
+            and any(isinstance(asset, dict) and asset.get('name') == INSTALL_RECORD
+                    and asset.get('state') == 'uploaded' for asset in release['assets']))
+
+
+def linux_listing():
+    """The release listing, read until both channels have a release with a Linux install record (#782)."""
+    # FIX(release-listing-pages) T3FrontEndClient#782: a stable release without a Linux record must not end the lookup.
+    # Depends on: switch_channel reading this listing, and newest_linux_tag filtering with has_linux_record.
+    return github_listing(keep=has_linux_record)
+
+
 def newest_linux_tag(channel, listing):
     """Only include releases whose Linux install record is published."""
     releases = json.loads(listing)
     if not isinstance(releases, list):
         raise InstallError('GitHub returned an unexpected Linux release list.')
-    available = [
-        release for release in releases if isinstance(release, dict)
-        and isinstance(release.get('assets'), list)
-        and any(isinstance(asset, dict) and asset.get('name') == INSTALL_RECORD
-                and asset.get('state') == 'uploaded' for asset in release['assets'])
-    ]
-    return newest_tag(channel, json.dumps(available))
+    return newest_tag(channel, json.dumps([release for release in releases if has_linux_record(release)]))
 
 
 def stage(root, tag, *, progress=None, fetch_record=_record, fetch=store_fetch, reserve_bytes=RESERVE_BYTES):
@@ -182,7 +189,7 @@ def select(root, folder):
     _select(top, tag)
 
 
-def switch_channel(root, channel, *, listing=github_listing, install=stage, progress=None):
+def switch_channel(root, channel, *, listing=linux_listing, install=stage, progress=None):
     """Prepare the latest intact release of a player-selected channel."""
     checked(channel)
     base = base_folder(root)

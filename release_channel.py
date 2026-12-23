@@ -34,8 +34,10 @@ DESCRIPTIONS = {
     'test': 'Test servers and test releases. Beta builds are for testing and can break; '
             'you can switch back to Stable here at any time.',
 }
-RELEASES_API = f'https://api.github.com/repos/{CLIENT_REPOSITORY}/releases?per_page=50'
-MAX_LISTING = 8 * 1024 * 1024
+PAGE_SIZE = 100
+RELEASES_API = f'https://api.github.com/repos/{CLIENT_REPOSITORY}/releases?per_page={PAGE_SIZE}'
+MAX_LISTING = 8 * 1024 * 1024  # one page
+MAX_PAGES = 5  # 500 releases; most lookups need one page (one GitHub request)
 
 
 LAUNCH_ENV = 'PHOENIX_STARTER_CHANNEL'  # a shortcut's --channel, for one launch and its restarts
@@ -83,6 +85,16 @@ def picker_text(channel):
     return f'{label(channel)}: {server_role(channel)} servers'
 
 
+def _releases(listing):
+    try:
+        releases = json.loads(listing)
+    except (TypeError, ValueError):
+        raise ValueError('GitHub returned an unreadable release list.') from None
+    if not isinstance(releases, list):
+        raise ValueError('GitHub returned an unexpected release list.')
+    return releases
+
+
 def newest_tag(channel, listing):
     """The newest published release tag of a channel from GitHub's release listing (JSON), or None.
 
@@ -90,12 +102,10 @@ def newest_tag(channel, listing):
     GitHub's 'latest release' address never finds one; the listing does.
     """
     checked(channel)
-    try:
-        releases = json.loads(listing)
-    except (TypeError, ValueError):
-        raise ValueError('GitHub returned an unreadable release list.') from None
-    if not isinstance(releases, list):
-        raise ValueError('GitHub returned an unexpected release list.')
+    return _newest(channel, _releases(listing))
+
+
+def _newest(channel, releases):
     best = None
     for release in releases:
         if not isinstance(release, dict) or release.get('draft') is not False:
@@ -112,10 +122,34 @@ def newest_tag(channel, listing):
     return best[1] if best else None
 
 
-def github_listing():
-    """Read release discovery metadata. Install records still verify every file a switch installs."""
+def _release_page(page):
     from release_installs import _get
-    return _get(RELEASES_API, MAX_LISTING, github=True, accept_gzip=True)
+    url = RELEASES_API if page == 1 else f'{RELEASES_API}&page={page}'
+    return _get(url, MAX_LISTING, github=True, accept_gzip=True)
+
+
+def github_listing(*, keep=None, fetch_page=None):
+    """Read release discovery metadata. Install records still verify every file a switch installs.
+
+    ``keep(release)`` limits which releases count as found (Linux: those with a Linux install record).
+    """
+    # FIX(release-listing-pages) T3FrontEndClient#782: one fixed page lost stable after 50 test releases.
+    # Depends on: GitHub listing releases newest first, and newest_tag taking the highest version it is given.
+    releases, first = [], None
+    for page in range(1, MAX_PAGES + 1):
+        try:
+            raw = (fetch_page or _release_page)(page)
+            rows = _releases(raw)
+        except (OSError, ValueError, RuntimeError):
+            if page == 1:
+                raise  # no network or no listing: the caller keeps the installed release
+            break  # rate limit or a dropped later page: use the releases already read
+        releases.extend(rows)
+        first = raw if page == 1 else None
+        found = [row for row in releases if isinstance(row, dict) and (keep is None or keep(row))]
+        if len(rows) < PAGE_SIZE or all(_newest(channel, found) for channel in CHANNELS):
+            break
+    return first if first is not None else json.dumps(releases).encode()  # one page: GitHub's bytes as read
 
 
 def needed_release(channel, *, listing=github_listing):
