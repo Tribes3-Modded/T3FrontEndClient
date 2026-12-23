@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parent
 DRAFT = MapDefinition('DraftTA_Blueshift', 'Blueshift (TA)', 'DraftTA_Blueshift', 'Arena_DraftTA_Blueshift_P')
 BLUESHIFT = json.loads((ROOT / 'testdata/launchers/DraftTA_Blueshift.launchers.json').read_text(encoding='utf-8'))
 ROWS = {row['id']: row for row in BLUESHIFT['launchers']}
+JET_CM_S2 = 1500.0  # a fixture value: the live jet limit is open on T3BackEndServer#1009
+BRAKE = dict(id='brake', box_min_cm=[0.0, -500.0, 0.0], box_max_cm=[400.0, 500.0, 600.0], team=0, physics='keep',
+             retrigger_s=0.1, scale=[0.5, 0.5, 0.5])
 
 
 def lua_table(value):
@@ -70,6 +73,14 @@ class LauncherCatalogTest(unittest.TestCase):
                             f'world="{world}",launchers={lua_table(BLUESHIFT["launchers"])}}}\n')
         self.assertEqual(sorted(row.id for row in maps[DRAFT.id].launchers.values()), sorted(ROWS))
 
+    # Guard (ta-velocity-zones): objectives.lua `velocity_zones` reaches the client's map row, even alone.
+    def test_velocity_zones_reach_the_map_row(self):
+        world = f'{DRAFT.package}.{DRAFT.level}:'
+        maps = self.catalog(f'return {{format=1,map_id="{DRAFT.id}",package="{DRAFT.package}",world="{world}",'
+                            f'velocity_zones={lua_table([BRAKE])}}}\n')
+        self.assertEqual([row.id for row in maps[DRAFT.id].velocity_zones.values()], ['brake'])
+        self.assertIsNone(maps[DRAFT.id].launchers)
+
     def test_maps_without_launchers_have_none(self):
         world = f'{DRAFT.package}.{DRAFT.level}:'
         maps = self.catalog(f'return {{format=1,map_id="{DRAFT.id}",package="{DRAFT.package}",world="{world}",'
@@ -78,7 +89,7 @@ class LauncherCatalogTest(unittest.TestCase):
 
 
 class LauncherRuntimeTest(unittest.TestCase):
-    def run_observer(self, scenario):
+    def run_observer(self, scenario, jet=JET_CM_S2):
         """Run the client observer and the real launcher poll with simulated Unreal actors on Blueshift."""
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
 
@@ -95,11 +106,18 @@ class LauncherRuntimeTest(unittest.TestCase):
         lua.globals().gate_out = lua.eval(lua_table(outside(ROWS['triggervolume_1'])))
         lua.globals().gate_in = lua.eval(lua_table(centre(ROWS['triggervolume_1'])))
         lua.globals().gate_velocity = lua.eval(lua_table(ROWS['triggervolume_1']['velocity_cm_s']))
+        lua.globals().zones = lua.eval(lua_table([BRAKE]))
         lua.execute(valid + same + '''
-local errors,timers,fires={},{},{}
+local errors,timers,fires,offs={},{},{},{}
+local clock=0
+function StaticFindObject(path)
+ assert(path=='/Script/Engine.Default__GameplayStatics')
+ return {IsValid=function() return true end,GetTimeSeconds=function() return clock end}
+end
 local function report(text)
  if text:find('ERROR') or text:find('UNAVAILABLE') then table.insert(errors,text) end
- if text:find('LAUNCHER_FIRE') then table.insert(fires,text) end
+ if text:find('LAUNCHER_FIRE') or text:find('VELOCITY_ZONE_FIRE') then table.insert(fires,text) end
+ if text:find('VELOCITY_ZONES_OFF') then table.insert(offs,text) end
 end
 local function scope() end
 local function signature() end
@@ -109,6 +127,7 @@ function ExecuteInGameThreadWithDelay(ms,callback)
 end
 local function poll()
  assert(#timers<=1,'duplicate launcher poll')
+ clock=clock+0.03
  if #timers==1 then table.remove(timers,1)() end
  assert(#errors==0,errors[1])
 end
@@ -117,14 +136,15 @@ local function actor(id,name,world)
   GetAddress=function() return id end,GetFullName=function() return name end,
   GetWorld=function(self) return self.world end,HasAuthority=function() return false end}
 end
-local function map(id,path,launchers)
+local function map(id,path,launchers,velocity_zones)
  local world=actor(id,path)
- return {world=path,launchers=launchers},actor(id+10,'ValGameState '..path..'GS',world)
+ return {world=path,launchers=launchers,velocity_zones=velocity_zones},actor(id+10,'ValGameState '..path..'GS',world)
 end
 local A,gsA=map(1,'/Game/Maps/Community/A/A.A:',rows)
 local B,gsB=map(2,'/Game/Maps/Community/B/B.B:',nil)
 local retail,gsRetail=map(3,'/Game/Maps/Active/C/C.C:',rows)
-local mapDefinitions={A,B,retail}
+local Z,gsZ=map(4,'/Game/Maps/Community/Z/Z.Z:',nil,zones)
+local mapDefinitions={A,B,retail,Z}
 local pc=actor(20,'ValPlayerController',gsA.world)
 function pc:IsLocalPlayerController() return true end
 local function pawn(id,map,gs,team)
@@ -132,6 +152,8 @@ local function pawn(id,map,gs,team)
  p.Controller,p.bInitialized,p.team,p.at=pc,true,team or 1,gate_out
  p.CharacterMovement=actor(id+100,'Movement',gs.world)
  p.CharacterMovement.Velocity={X=0,Y=0,Z=0}
+ p.CharacterMovement.MaxAcceleration=2048
+ function p.CharacterMovement:GetGravityZ() return -980 end
  p.CapsuleComponent=actor(id+200,'Capsule',gs.world)
  function p.CapsuleComponent:GetScaledCapsuleRadius() return 42 end
  function p.CapsuleComponent:GetScaledCapsuleHalfHeight() return 96 end
@@ -142,9 +164,10 @@ local function pawn(id,map,gs,team)
 end
 -- Walk p through the gate: launched is whether its velocity became the gate's.
 local function cross(p,launched)
- p.at,p.CharacterMovement.Velocity=gate_out,{X=0,Y=0,Z=0}
+ local v={X=(gate_in[1]-gate_out[1])/0.03,Y=(gate_in[2]-gate_out[2])/0.03,Z=(gate_in[3]-gate_out[3])/0.03}
+ p.at,p.CharacterMovement.Velocity=gate_out,v
  poll()
- p.at=gate_in
+ p.at,p.CharacterMovement.Velocity=gate_in,{X=v.X,Y=v.Y,Z=v.Z}
  poll()
  local v=p.CharacterMovement.Velocity
  local got=v.X==gate_velocity[1] and v.Y==gate_velocity[2] and v.Z==gate_velocity[3]
@@ -152,7 +175,8 @@ local function cross(p,launched)
 end
 local first=pawn(30,A,gsA)
 pc.Pawn=first
-''' + observer.replace('@@LAUNCHERS@@', 'launcher_file') + '''
+''' + observer.replace('@@LAUNCHERS@@', 'launcher_file').replace(
+            'LAUNCHER_JET_LIMIT_CM_S2=nil', f'LAUNCHER_JET_LIMIT_CM_S2={jet}' if jet else 'LAUNCHER_JET_LIMIT_CM_S2=nil') + '''
 local function activate(p)
  pc.Pawn,pc.world=p,gsA.world
  observe_launchers(pc,gsA)
@@ -200,6 +224,79 @@ cross(pc.Pawn,false)
 cross(first,false)
 ''')
 
+    # Guard (ta-velocity-zones): the local pawn on a map with only velocity zones is braked once per entry, and a
+    # correction that puts it back inside does not brake it again.
+    def test_the_local_pawn_is_braked_once_by_a_zone(self):
+        self.run_observer('''
+local p=pawn(40,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+observe_launchers(pc,gsZ)
+poll()
+p.at={-30,0,300}
+poll()
+assert(p.CharacterMovement.Velocity.X==1500,p.CharacterMovement.Velocity.X)
+assert(#fires==1,#fires)
+p.at,p.CharacterMovement.Velocity={-300,0,300},{X=-3000,Y=0,Z=0}
+poll() -- corrected out (a step the velocity doesn't explain)
+p.CharacterMovement.Velocity={X=0,Y=0,Z=0}
+for _=1,5 do poll() end -- waits outside, past the 0.1 s retrigger delay
+p.at,p.CharacterMovement.Velocity={100,0,300},{X=3000,Y=0,Z=0}
+poll() -- corrected back in: no second brake
+assert(#fires==1,#fires)
+assert(p.CharacterMovement.Velocity.X==3000,p.CharacterMovement.Velocity.X)
+''')
+
+    # Guard (ta-velocity-zones): without the jet limit the local pawn is still launched through a gate as before,
+    # and a zones-only map's zones are off, reported once.
+    def test_without_the_jet_limit_launchers_work_and_zones_are_off(self):
+        self.run_observer('''
+activate(first)
+assert(#fires==1,#fires)
+local p=pawn(41,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+observe_launchers(pc,gsZ)
+poll()
+p.at={-30,0,300}
+poll()
+assert(p.CharacterMovement.Velocity.X==3000,p.CharacterMovement.Velocity.X)
+assert(#offs==1 and offs[1]=='VELOCITY_ZONES_OFF|side=client|reason=jet_limit',offs[1])
+''', jet=None)
+
+    # Guard (ta-velocity-zones): on a map with launchers and zones, a zone tick that fails (here the clock's owner is
+    # missing) turns only the zones off, once; the local pawn is still launched through the gate.
+    def test_a_zone_error_leaves_the_launchers_running(self):
+        self.run_observer('''
+function StaticFindObject() return {IsValid=function() return false end} end
+local AZ,gsAZ=map(5,'/Game/Maps/Community/AZ/AZ.AZ:',rows,zones)
+table.insert(mapDefinitions,AZ)
+local p=pawn(50,AZ,gsAZ)
+pc.Pawn,pc.world=p,gsAZ.world
+observe_launchers(pc,gsAZ)
+cross(p,true)
+assert(#fires==1,#fires)
+assert(#offs==1 and offs[1]:find('VELOCITY_ZONES_OFF|side=client|reason=error|',1,true)==1,offs[1])
+poll() -- the poll keeps running (poll asserts it is scheduled and reports no error)
+assert(#fires==1,#fires)
+''')
+
+    # Guard (ta-launchers): a launcher only sets the velocity, so it fires on a pawn whose Velocity can't be read
+    # (T3BackEndServer#1020).
+    def test_a_launcher_fires_when_the_velocity_cannot_be_read(self):
+        self.run_observer('''
+local p=pawn(60,A,gsA)
+pc.Pawn,pc.world=p,gsA.world
+observe_launchers(pc,gsA)
+p.at,p.CharacterMovement.Velocity=gate_out,nil
+poll()
+p.at=gate_in
+poll()
+local v=p.CharacterMovement.Velocity
+assert(v and v.X==gate_velocity[1] and v.Y==gate_velocity[2] and v.Z==gate_velocity[3],'no launch')
+assert(#fires==1,#fires)
+''')
+
     def test_shared_module_matches_the_contract(self):
         raw = (ROOT / 'runtime-fixes/launchers.lua').read_bytes()
         contract = json.loads((ROOT / 'shared-contracts.json').read_text(encoding='utf-8'))
@@ -209,6 +306,9 @@ cross(first,false)
     def test_client_template_loads_the_module_on_the_local_pawn(self):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertEqual(source.count('@@LAUNCHERS@@'), 1)
+        self.assertIn("rows,zones=row.launchers,row.velocity_zones;break", source)
+        self.assertIn("  service(pawn,rows,zones)\n", source)
+        self.assertIn("now=now,jet_cm_s2=LAUNCHER_JET_LIMIT_CM_S2})", source)
         self.assertIn('        observe_lift_zones(pc,gs)\n        observe_launchers(pc,gs)\n', source)
         self.assertEqual(source.count('        observe_launchers(nil,nil)\n'), 3)
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')

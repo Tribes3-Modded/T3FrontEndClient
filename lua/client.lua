@@ -3478,8 +3478,21 @@ end
 -- FIX(ta-launchers) #630
 -- Depends on: one local controller, pawn and game state in the same world, as for lift zones. Passing nil rows
 -- removes the old pawn from the shared service's delayed poll.
+-- FIX(ta-velocity-zones) Tribes3MapTool#485, #486, T3BackEndServer#1009: the map's velocity_zones go to the same
+-- service, on the game clock, so a host correction after a predicted fling never flings the local pawn again.
+-- Depends on: client_entry.py carrying velocity_zones on the map row, and the jet's acceleration limit read from
+-- the game (open on T3BackEndServer#1009), never tuned.
 local observe_launchers=(function()
  local path,service,failed=@@LAUNCHERS@@,nil,false
+ local LAUNCHER_JET_LIMIT_CM_S2=nil -- OPEN (T3BackEndServer#1009): the jet acceleration limit; until read, velocity zones stay off
+ local gameplay
+ local function now(actor)
+  if not gameplay then
+   gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+   assert(valid(gameplay),'launchers_native_clock_owner_required')
+  end
+  return gameplay:GetTimeSeconds(actor)
+ end
  local owner
  local function clear()
   if owner then
@@ -3502,20 +3515,23 @@ local observe_launchers=(function()
   if not valid(pc) then clear();return end
   local pawn,world=pc.Pawn,pc:GetWorld()
   if not owns(pc,pawn,gs,world) then clear();return end
-  local name,rows=gs:GetFullName()
+  local name,rows,zones=gs:GetFullName()
   if name:find('/Game/Maps/Community/',1,true) then
    for _,row in pairs(mapDefinitions) do
-    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then rows=row.launchers;break end
+    if type(row)=='table' and type(row.world)=='string' and name:find(row.world,1,true) then
+     rows,zones=row.launchers,row.velocity_zones;break
+    end
    end
   end
-  if not rows then clear();return end
+  if not rows and not zones then clear();return end
   if owner and not (same_object(owner.pawn,pawn) and same_object(owner.pc,pc)
       and same_object(owner.gs,gs) and same_object(owner.world,world)) then clear() end
   if not service then
-   service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=poll_scope,side='client'})
+   service=assert(loadfile(path))()({valid=valid,report=report,signature=signature,scope=poll_scope,side='client',
+                                     now=now,jet_cm_s2=LAUNCHER_JET_LIMIT_CM_S2})
   end
   owner={pc=pc,pawn=pawn,gs=gs,world=world}
-  service(pawn,rows)
+  service(pawn,rows,zones)
  end
  return function(pc,gs)
   if path==nil or failed then return end

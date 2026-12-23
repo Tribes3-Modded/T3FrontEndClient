@@ -39,6 +39,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
 - [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
 - [ ] #630 Client: TA launchers (flingers) launch the local pawn - shared launchers.lua with the host (backend #883)
+- [ ] #760 Client: TA velocity zones (one-way launchers, brake zones) on the local pawn - host T3BackEndServer#1009
 - [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
 - [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
 - [ ] #633 Skeletal asset pack models draw exploded: TA station and pad parts scattered (part of #614)
@@ -160,4 +161,8 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-21: Dec 21: #710 fixed on dev/aoakeley: damnation_water.lua now passes all 9 K2_LineTraceComponent arguments; the arity guard's exception is removed and the water test fake refuses other counts. Unit tests only; splashes after a ski crossing not yet heard in game.
 - 2026-12-22: T3BackEndServer#978 (#738): the client drops its special cases for the retired 2026 editions and KatabaticMyrkwood (stock clouds, the Rollercoaster sand tile) with the host's community_maps copies (retired-bundled-maps).
 - 2026-12-22: T3BackEndServer#978 (#738): the client drops the classic maps, the Beggars Run and Quagmire (2026) lighting profiles and the Rollercoaster (2026) desert home scenes; a saved desert scene opens the default home.
+- 2026-12-22: Velocity zones client side (#760, host T3BackEndServer#1009): the shared launchers.lua and the local-pawn observer take velocity_zones and the game clock; local only, not pushed. Client launcher tests and revert proofs pass; the jet limit is still open, and nothing is verified in game.
 - 2026-12-22: #764 (PR #766, after T3BackEndServer#1018): tilted force fields get their team colour, matched by their whole rotation; fields take halves up to 3500 cm, the host's limit; a field row the client can't use is left out on its own with one log line. Tested: 703 targeted tests, fix registry, Lua syntax, revert proofs. Nothing checked in game yet.
+- 2026-12-22: Client velocity zones (#760) merged with current test (fca3147); no conflicts, #766 touched no launcher or zone code. Targeted tests, the fix registry (141) and check_source pass. Local only until the push slot; zones stay off until the jet limit is read (T3BackEndServer#1009).
+- 2026-12-22: Client velocity zones (#760, PR #768): an error in a zone's part of a tick (the clock, GetGravityZ, MaxAcceleration) turns only the zones off and the local pawn's launchers keep running; shared launchers.lua and its contract hash updated with the backend's. Guard test_a_zone_error_leaves_the_launchers_running. Not run in game.
+- 2026-12-22: Launchers never read the pawn's velocity: only the zone step reads it and a zone scale reuses that reading; an unreadable velocity turns only the zones off and a launcher in the same tick still fires. Guards and revert proofs added; every test module that loads launchers.lua passes (dev/aoakeley, #1020/#768). Not verified in game. (client)
