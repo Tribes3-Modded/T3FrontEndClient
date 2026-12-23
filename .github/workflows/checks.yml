@@ -29,6 +29,8 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r requirements-dev.txt
       - run: python tools/check_source.py
+      # Every tracked Lua file compiles as Lua 5.4 (AGENTS.md, "Checks").
+      - run: python tools/check_lua_syntax.py
       # Confirmed fixes keep their FIX comments, dependencies and guard tests (#579, AGENTS.md).
       - run: python tools/check_fix_registry.py
       - run: python -m unittest discover -s . -p "test_*.py" -v
