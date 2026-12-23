@@ -3122,5 +3122,5 @@
         "test_release_listing_pages.LinuxListingPages.test_linux_switch_reads_the_paged_listing_by_default"
       ]
     }
-]
+  ]
 }
