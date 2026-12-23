@@ -2794,6 +2794,28 @@
       "in_game": "Not gameplay: development tools only."
     },
     {
+      "id": "line-endings",
+      "issues": [
+        622
+      ],
+      "summary": "Text is stored in Git with LF in all five repositories, so a tool or a Git setting never turns a small change into a whole changed file (T3BackEndServer#1003).",
+      "code": [
+        "tools/check_line_endings.py"
+      ],
+      "depends_on": [
+        ".gitattributes marking our text as text and exact-byte files as -text."
+      ],
+      "guards": [
+        "test_check_line_endings.LineEndings.test_this_repository_stores_text_with_lf",
+        "test_check_line_endings.LineEndings.test_crlf_and_mixed_text_is_named",
+        "test_check_line_endings.LineEndings.test_a_file_without_a_rule_is_checked_too",
+        "test_check_line_endings.LineEndings.test_exact_bytes_stay_free",
+        "test_check_line_endings.LineEndings.test_the_suggested_command_mends_it",
+        "test_check_line_endings.LineEndings.test_our_own_text_has_a_rule"
+      ],
+      "in_game": "Not gameplay: repository rules only."
+    },
+    {
       "id": "public-wording",
       "issues": [
         622
