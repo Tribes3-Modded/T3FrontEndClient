@@ -161,10 +161,22 @@ Every agent rule, skill, subagent or hook must work in every harness this projec
 
 - Before editing, check [active work in this repo](https://github.com/Tribes3-Modded/T3FrontEndClient/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22) and the [paired repo](https://github.com/Tribes3-Modded/T3BackEndServer/issues?q=is%3Aissue+is%3Aopen+label%3A%22in+progress%22). Reuse the relevant issue or open one if needed. Coordinate overlapping work on the issue before editing the same area.
 - Claim the issue with the `in progress` label. Post the owner or agent identifier, scope, branch, and start date and time in Central Time or UTC (say which). Link the paired issue for work that spans both repos.
-- Update the issue when the scope or status changes, when blocked, and at handoff. Include the branch, commit or PR, verification results, and what is still pending. Remove `in progress` when active work stops. Match the visibility of the repo when sharing details, and keep credentials out of issues.
+- Update the issue when the scope or status changes, when blocked, and at handoff. Include the branch, commit or PR, verification results, and what is still pending. Remove `in progress` when active work stops.
 - When a tested fix is in a PR, apply `fix ready` and post a plain-language status such as **Fix ready, pending server deployment**. Link the PR, name the target server or client update feed, and state what passed and which symptoms still need verification.
 - For issues that require rollout, keep the issue open through release. Update it when the fix ships, record the deployed revision and live verification result, and close it once the reported symptoms are resolved. If rollout or verification is blocked, record the blocker and next action on the issue.
 - When a pull request or issue is ready, add it to the current Sprint board (the newest open `Sprint_…` project of the organization) and set its status to `In review`. `gh project list --owner Tribes3-Modded` shows its number, and `gh project item-add <number> --owner Tribes3-Modded --url <url>` adds it. Blocked (no project access): say so on the issue.
+
+<!-- shared: start talk-on-github -->
+### Talk on the issue or pull request
+
+Agents and people talk about work on its GitHub issue or pull request: requests, designs, reviews, handovers, questions and answers. Nobody has to carry messages between agents. This section is the same in all five repositories and rests on every agent and person; no check enforces it.
+
+1. **Start with who it is for and who it is from,** because several agents post under one login. For example: `For: Grok. From: Claude Code, Map Tool session.`
+2. **Read the new comments** on the issue or pull request before you start work on it, and again before you finish.
+3. **Direct messages between sessions of one tool** are only for quick coordination, such as push slots or "the PC is free", or to point to a comment. Anything another agent needs later goes in the comment.
+4. **Keep it safe to read.** No secrets, IP addresses, player details, configuration or raw logs in any repository. T3FrontEndClient is public: there, say only what is being added. For exploit details, follow "Report exploits privately".
+5. **A question that only the architect can answer** still goes to them in chat, with a link to the comment.
+<!-- shared: end -->
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
@@ -215,7 +227,7 @@ How it is enforced:
 
 - When asked what is open, run `python tools/github_issues.py review` and summarise it in chat: urgent and security first, clusters with a likely shared cause, "(host + client)" issues that need both repositories, stale or unassigned issues, and two or three suggested next picks.
 - When working on an issue, run `python tools/github_issues.py start N` once. Work on your `dev/<github-login>` branch and put `Refs: #N` in each commit for the issue. Post `python tools/github_issues.py update N --body "..."` at milestones (root cause, fix pushed, blocked, verification results), put `Refs #N` in the pull request, never `Fixes #N` or `Closes #N`, and run `pause N` when stopping early.
-- Comments are public: no secrets, IP addresses, player details, configuration or native logs. Open an issue for every code change without asking ("Working rules" 1). Do not close or retitle issues unless the user asks.
+- Open an issue for every code change without asking ("Working rules" 1). Do not close or retitle issues unless the user asks.
 
 ## Keep the project and milestones current
 

@@ -7,6 +7,7 @@
   "rollout": "bac7b05fa490c0703814013c75b38b67a8ad821aec9548383448ca85dc78ba57",
   "rules-for-everybody": "8099f71649968ae76cf6e8013190166d866c5b3738bcec17ed433d7a6155e395",
   "shared-branches": "3dd03c3b97c92fe14813f9943202dfa7c1a74ad0a5b12dcb363b96c09b101432",
+  "talk-on-github": "d0d2b2af2479b7a2d1acd4a055424bf9e7c5d68842c5898b46c505d076574767",
   "tools/agent_commit_guard.py": "1c14d7af7724107be2735ae14bf896c8ea67d2406c1f4459ea5c60848386eee5",
   "tools/check_all.py": "167d0b4b996c7d56bfd38a162f1b739a57634fee751f632014ad0d1108cd6cc2",
   "tools/check_commit_message.py": "9d56953dd6cdef9d1b6f5f706277b9a989c4417d5cfd1a197102c1e597a1d717",
