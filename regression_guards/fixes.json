@@ -2745,6 +2745,131 @@
         "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
       ],
       "in_game": "Not gameplay: CI only."
+    },
+    {
+      "id": "shared-rules-drift",
+      "issues": [622],
+      "summary": "The shared rules in AGENTS.md are the same in all five repositories: a change to one copy fails until it is recorded, and the release check compares the five records (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_shared_sections.py"
+      ],
+      "depends_on": [
+        "The shared start and end markers in AGENTS.md.",
+        "shared-sections.json holding the same hashes in all five repositories."
+      ],
+      "guards": [
+        "test_shared_sections.SharedSections.test_this_repository_matches_its_record",
+        "test_shared_sections.SharedSections.test_a_change_in_one_copy_fails",
+        "test_shared_sections.SharedSections.test_a_removed_section_fails_but_text_outside_is_free",
+        "test_shared_sections.SharedSections.test_a_repository_that_changed_alone_differs_from_its_peers"
+      ],
+      "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "agent-guard-target",
+      "issues": [756],
+      "summary": "The agent guard judges the checkout and branch a command really acts on: quoted names, git -C, cd, nested shells, HEAD, --all, force pushes, API writes and a changed hooks path (T3BackEndServer#1002).",
+      "code": [
+        "tools/agent_commit_guard.py"
+      ],
+      "depends_on": [
+        "Each tool's hook passing the command and its cwd.",
+        "main() running reason_to_block and target_reason."
+      ],
+      "guards": [
+        "test_agent_guard_target.AgentGuardTarget.test_a_shared_branch_is_refused_in_any_checkout_and_spelling",
+        "test_agent_guard_target.AgentGuardTarget.test_commits_are_judged_by_the_checkout_they_land_in",
+        "test_agent_guard_target.AgentGuardTarget.test_hooks_are_never_skipped",
+        "test_agent_guard_target.AgentGuardTarget.test_ordinary_work_and_other_repositories_pass",
+        "test_agent_guard_target.AgentGuardTarget.test_every_tool_gets_both_passes",
+        "test_agent_guard_target.GuardFailsClosed.test_a_broken_or_missing_script_or_python_refuses",
+        "test_agent_guard_target.GuardFailsClosed.test_an_error_inside_the_script_refuses",
+        "test_agent_guard_target.GuardFailsClosed.test_the_tools_are_told_to_block_on_a_failure"
+      ],
+      "in_game": "Not gameplay: development tools only."
+    },
+    {
+      "id": "public-wording",
+      "issues": [
+        622
+      ],
+      "summary": "Text for a public repository is checked for words that point at a weakness: in the commit hook, and in CI for the whole pull request (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_public_wording.py"
+      ],
+      "depends_on": [
+        "The pull request event's title, body, base and head.",
+        "git diffs made without renames."
+      ],
+      "guards": [
+        "test_check_public_wording.PublicWording.test_it_says_where_a_word_is_and_never_repeats_it",
+        "test_check_public_wording.PublicWording.test_removed_lines_and_the_rule_files_are_free",
+        "test_check_public_wording.PublicWording.test_a_new_file_name_counts_even_without_text_lines",
+        "test_check_public_wording.PublicWording.test_only_a_private_repository_is_free_and_unknown_counts_as_public",
+        "test_check_public_wording.PublicWording.test_github_is_asked_only_when_a_word_was_found",
+        "test_check_public_wording.PublicWording.test_the_commands_read_the_message_the_event_and_a_text",
+        "test_check_public_wording.PublicWording.test_a_text_is_checked_in_a_private_repository_too",
+        "test_check_public_wording.PublicWording.test_a_promotion_is_not_stopped_by_text_that_is_already_public",
+        "test_check_public_wording.PublicWording.test_a_promotion_still_has_its_title_and_description_checked",
+        "test_check_public_wording.PublicWording.test_every_other_pull_request_has_its_commits_and_lines_checked",
+        "test_check_public_wording.PublicWording.test_the_hook_and_ci_run_it"
+      ],
+      "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "lua-syntax-check",
+      "issues": [756],
+      "summary": "Every tracked Lua file compiles as Lua 5.4, the version in the game's script loader, before it can reach a match (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_lua_syntax.py"
+      ],
+      "depends_on": [
+        "lupa's Lua 5.4 matching the script loader.",
+        "CI installing requirements-dev.txt before it runs the check."
+      ],
+      "guards": [
+        "test_lua_syntax.LuaSyntax.test_every_tracked_file_compiles",
+        "test_lua_syntax.LuaSyntax.test_an_error_is_found_with_its_file_and_line",
+        "test_lua_syntax.LuaSyntax.test_ci_runs_it"
+      ],
+      "in_game": "Not gameplay: syntax only."
+    },
+    {
+      "id": "client-field-row-isolated",
+      "issues": [
+        764
+      ],
+      "summary": "A host field row the client can't use is left out on its own, with one FORCE_FIELD_ROW_SKIPPED line (map, row, reason); the map's other fields are still mirrored and coloured. Halves go up to FIELD_HALF_LIMIT_CM (3500, the host's limit, declared by the T3_FORCE_FIELD_HALF_LIMIT_CM marker), and pitch and roll within 360 are taken.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "the host's objective_layouts.lua accepting the same rows (T3BackEndServer#1014: FIELD_HALF_LIMIT_CM 3500, pitch_degrees and roll_degrees within 360)"
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_a_bad_field_row_is_left_out_alone",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_the_field_limit_is_one_constant_with_the_hosts_marker"
+      ],
+      "in_game": "pending: a map with one oversized field beside good ones"
+    },
+    {
+      "id": "client-field-full-rotation",
+      "issues": [
+        764,
+        753
+      ],
+      "summary": "A field is matched for its team colour by its whole rotation (pitch, yaw and roll), with its root along the field's own up axis as the host places it, so tilted fields (Permafrost's, rolled -39.4 degrees) get their colour. Upright fields match as before.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) with its root -half+height-143*zScale up the field's own Z axis"
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_a_tilted_field_gets_its_team_colour",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_verified_force_field_layout_colors_only_matching_remote_fields"
+      ],
+      "in_game": "pending: Permafrost after the Map Tool export"
     }
   ]
 }

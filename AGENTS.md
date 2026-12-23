@@ -4,41 +4,87 @@ This is the working source repository for the TRIBES 3 frontend client. The five
 
 Edit this checkout for new work. Legacy research directories and installed packages are reference/deployment inputs, not the development source. Work on your `dev/<github-login>` branch (see "Shared branches are protected"). Preserve source provenance and native process/Job ownership.
 
+<!-- shared: start priority-order -->
+## Priority order
+
+The architect's (DeadManWalking's) order for all work (Dec 22): "first agnostic, then no work arounds, then fix bugs. fix exploits is #1 at all times." It applies to every tool and person, and this section is the same in all five repositories.
+
+1. **Exploits come first, at all times.** An open exploit goes ahead of everything else. Report one as soon as you find it.
+2. **Agnostic code.** No map or game id decides behaviour. A difference between maps or games is data or a setting that any map or game can use.
+3. **No workarounds.** Find and fix the root cause. Don't patch one map or one case, or hide a symptom.
+4. **Then bugs.**
+
+**Bugs in the source games:** conversion is 1:1 with the source game. When the source game itself has a clear bug, don't copy it or fix it on your own: put it to the architect (DeadManWalking) with a recommendation. A fix they approve is recorded as a deliberate difference in the backend's `docs/GAME_PRESETS.md`.
+<!-- shared: end -->
+
+<!-- shared: start rules-for-everybody -->
+## Rules for everybody go in AGENTS.md
+
+When someone with the authority to set rules (the architect or the owner, see "People" in T3BackEndServer's `docs/hosting/LANDSCAPE.md`) gives a rule that applies to everybody, the agent that receives it gets it into the shared `AGENTS.md`. The rule never stays only in private memory, a chat or one harness's file. This binds every agent in every tool: main sessions, side sessions, subagents and any harness added later. This section is the same in all five repositories.
+
+1. **Land it in the same piece of work.** Open or update an issue and add the rule by pull request, in every repository it applies to. Long detail goes in a doc that `AGENTS.md` links to. If you don't hold the branch, report the rule to whoever coordinates the work; they make sure it lands.
+2. **Private memory points, it doesn't hold.** It may keep personal preferences and details of one computer. For a shared rule it keeps only a pointer to the `AGENTS.md` section.
+3. **Brief from the file.** Whoever briefs another agent points it at `AGENTS.md`, so the brief is never the only place a rule exists.
+4. **Name a role, not a person,** when a rule says who approves or does something. LANDSCAPE.md says who holds each role.
+5. **What is checked.** CI in each repository fails when a shared section differs from the recorded text. No machine can tell that a rule was given in a chat or kept in private memory, so rules 1 to 3 rest on every agent and on review.
+<!-- shared: end -->
+
+<!-- shared: start working-rules -->
+## Working rules
+
+These bind everyone who changes this repository: people and AI tools. "Blocked" says what to do when you can't follow a rule.
+
+1. **Every code change has an issue and a pull request.** Before you start, find the issue or open one, and rate its impact. Don't ask whether to open it. Blocked (no access to issues): ask a `T3-Mod-Admins` member to open it, and don't start until it exists.
+2. **Test what you changed.** Before you push, run the test files for the modules you changed, `python tools/check_fix_registry.py` and the guards of any fix you touched. Don't run the full suite for each pull request. Name failures that were there before you; don't rerun them to prove it. Blocked (an import error): use a virtual environment, built from `requirements-dev.txt` where the repository has one, and run again; it isn't a test failure. Blocked (a test needs a game install you don't have): name the test in the pull request.
+3. **The full suite runs once per batch, before a release.** After the batch's last change is merged and before the release is built, whoever builds the release runs the full suite of each repository in it on the exact commit, or confirms that CI did. A repository's own "Checks" may name what counts as this run. Blocked (it fails): fix it or take the change out; don't build the release.
+4. **Read the checks, then merge.** Whoever merges opens the check results first and merges in a separate step, only when every check passed. Never chain a merge behind another command. A check that fails within seconds and ran no steps is a CI problem, not your code. Blocked (a check can't run): ask a `T3-Mod-Admins` member; never merge on "it passed on my computer".
+5. **Everything runs from git.** No step may need a script, file or note that exists on one computer. The only exceptions are the original game installs and operator secrets. Blocked (you find such a step): open an issue and commit the missing piece first.
+6. **List before you delete.** Whoever deletes files names each item first and waits for a yes from their owner. Never delete "everything except". Blocked (nobody knows what it is): keep it.
+7. **Keep searches narrow.** Use known paths or ask where files are. Don't crawl whole drives. Reading every source map needs an OK from the architect first.
+8. **Share the computer.** Before a native match or editor run, ask whoever uses that computer, say how many runs you need, and take the resource gate. A yes covers that number of runs and no more. Keep each run short, close only what you started, and release the gate. Blocked (the gate is held): wait or ask its holder; never remove someone else's lock.
+9. **Ask the source, not a person.** When the source game's scripts, code or data can answer a question, read them and cite where. Someone's memory is a lead to check, not a value. Blocked (the source disagrees with what someone remembers): report both, with the evidence.
+10. **Tell a file's owner first.** `docs/OWNED_FILES.md` in T3BackEndServer lists files that one developer is actively working on. Before you push a change to one, post the diff on the issue named there. Blocked (no answer): ask a `T3-Mod-Admins` member; don't push over the owner's work.
+11. **Report exploits and leaks privately,** by the route in "Report exploits privately". Never describe one in T3FrontEndClient, a public release note or a public chat before the fix is on production. Blocked (the route doesn't answer): tell another `T3-Mod-Admins` member.
+12. **Keep private data out.** Before you commit or post, check for passwords, tokens, keys, IP addresses, email addresses, player details and home folder paths. If a secret was pushed, tell a `T3-Mod-Admins` member at once so it is replaced; deleting the commit isn't enough.
+13. **A block is an answer.** When a ruleset, hook, guard or check refuses you, stop, read its reason and fix the cause. Never go around it with another command, another tool, the web editor, the API or an admin override. If the check is wrong, open an issue about the check.
+<!-- shared: end -->
+
+<!-- shared: start shared-branches -->
 ## Shared branches are protected
 
 Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTool, T3DevKit and T3ServerGroup) has three shared branches: `test`, `production` and `main`. Nobody commits or pushes directly to any of them: not agents, not people, not org owners. Changes move only by pull request, in this order. This applies to every harness (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and has been in effect since Nov 29 (T3BackEndServer#177). This section is the same in all five repositories.
 
 | Pull request | Who approves and merges | Deploys to |
 |---|---|---|
-| `dev/<github-login>` → `test` | The author may approve and merge their own. | Every test server (GameServer01 today) |
-| `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server (atl1 today) |
+| `dev/<github-login>` → `test` | The author may approve and merge their own. | Every test server |
+| `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server |
 | `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the archive and rollback point of each stable release and is never built from (see "Releases"). |
 
-1. Commit on your `dev/<github-login>` branch and push that branch. Contributors with read access (`T3-Mod-Devs`) push the same branch name to their fork.
+1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. `T3-Mod-Devs` have Write on T3BackEndServer and T3FrontEndClient, and Read on Tribes3MapTool, T3DevKit and T3ServerGroup.
 2. Open a pull request into `test`. Promote to `production`, then to `main`, with the pull requests above.
 3. Merge with a merge commit; never squash or rebase. A squash leaves the developer branch's commits off `test`, so they come back in that branch's next pull request and fail the milestone check.
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
 
 How it is enforced:
-- **All five repositories:** GitHub rulesets with no bypass. The private three have them too since Dec 7, when the organization moved to a paid GitHub plan.
-  - "Protect main and production" requires a pull request with one approval from `T3-Mod-Admins` by someone other than the last pusher. In T3DevKit it requires a pull request with no approval, because an admin may approve and merge their own there (GitHub never lets an author approve their own pull request).
-  - "Protect test" requires a pull request with no approval.
-  - "Keep every branch" and "Keep developer branches" block branch deletion.
-  - If GitHub rejects a push, merge or deletion, stop and report it. Never use an admin override or change a ruleset to get past one.
-- **T3BackEndServer, T3DevKit and T3ServerGroup** also run `tools/agent_commit_guard.py`, which blocks agent commits on, and pushes to, the three shared branches before they reach GitHub. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
-- **Everyone else**, including people and agents in tools without hooks (Codex, Copilot), follows the same rules by instruction.
+- **GitHub rulesets**, with no bypass, enforce this in every repository. Shared branches change only by pull request, and no branch can be deleted.
+- **`tools/agent_commit_guard.py`** warns an AI tool before GitHub would refuse it. Claude Code, Cursor and Gemini CLI run it.
+- **Everyone else** follows the same rules by instruction. If GitHub refuses a push or merge, stop and report it.
+<!-- shared: end -->
 
+<!-- shared: start rollout -->
 ## Rollout
 
-Changes stop at `test` until they have been deployed and tested on GameServer01 (the test server). They are then promoted to `production` and deployed to production servers. Only after a release is running on production does it go to `main`, which is the archive and rollback point. Nothing merges straight to `main`.
+Changes stop at `test` until they have been deployed and tested on a test server. They are then promoted to `production` and deployed to production servers. Only after a release is running on production does it go to `main`, the archive and rollback point.
 
-Each kind of server runs exactly one branch.
+Each kind of server runs exactly one branch. T3BackEndServer's [LANDSCAPE.md](https://github.com/Tribes3-Modded/T3BackEndServer/blob/test/docs/hosting/LANDSCAPE.md) lists every server and its kind, so the rules name none.
 
-- **Test servers** run `test`. GameServer01 is the only test server today. There can be more, and every one of them is deployed only from `test`.
-- **Production servers** run `production`. atl1 is the production server today, and every production server added later is deployed only from `production`.
-- **`main`** is the archive and rollback point. Nothing is deployed from it or built from it.
+- **Test servers** run `test`. Every test release goes to every test server, the primary one first. Deploying to a test server needs passing checks but no approval.
+- **Production servers** run `production`. Every stable release goes to every production server, with the approval in "Live server approval" (T3BackEndServer's `AGENTS.md`).
+- **Promotions go in sprints.** `test` moves to `production` in a planned sprint, not one change at a time. A critical fix is the exception.
+- **`main`** is never deployed or built from.
 - **Clients follow the server.** Each server announces the release it runs, and the Starter runs the matching client code set (T3BackEndServer#190). Players on a test server get the test client; everyone else gets stable.
-- **Approval:** a deployment still needs the approval the repository's "Live server approval" rules require.
+- **No server depends on another to run.** A production server never takes packages, player sign-ins, listings or settings from a test server, and no server is a hub for the others (T3BackEndServer#235).
+<!-- shared: end -->
 
 ## Releases
 
@@ -47,6 +93,9 @@ Releases are built from `test` or `production`, never from `main`. `main` is the
 - **Test release:** build from `test`, tag that commit `test-vYYYY.MM.DD.NNN` and publish it as a GitHub pre-release.
 - **Stable release:** every promotion from `test` to `production` is one. Build from `production`, tag that commit `vYYYY.MM.DD.NNN` and publish it as a GitHub release.
 - **Release notes:** list the merged pull requests.
+- **Two current releases, always:** each repository offers one test release (pre-release) and one stable release. They may hold the same content.
+- **Both clients, always:** every test and stable release ships the Windows and the Linux client. Windows decides whether a client change can merge. Every test release is also deployed to and checked on a Linux test server before it is promoted.
+- **A Map Tool change that alters default asset packs isn't rolled out when it merges.** The affected packs are rebuilt from that commit, checked, published and re-pinned in host and client, in the same test release. Steps: T3BackEndServer's `docs/RELEASE_AND_DEPLOY.md`, section 6b.
 - **Archive:** after a stable release is running on production, merge `production` into `main` so the archive holds it.
 - **Rollback:** redeploy an earlier tagged release. Never reset or force-push a branch.
 
@@ -62,6 +111,7 @@ Releases are built from `test` or `production`, never from `main`. `main` is the
 
 Use the [deploy-game-server skill](.claude/skills/deploy-game-server/SKILL.md) when taking a change through PR review or preparing and verifying a production game server release.
 
+<!-- shared: start branch-lifecycle -->
 ### Branches are never deleted
 
 The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch that was later deleted. From Nov 29 no branch is deleted in any Tribes3-Modded repository, by agents or people. This section is the same in all five repositories.
@@ -81,16 +131,27 @@ The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch 
    Leave the branch in place.
 5. **At handoff,** record open PR links and blockers on the linked issue or PR. Branch accounting and issue closure follow their own completion checks.
 
+### One writer at a time
+
+A developer branch belongs to one developer. If several agents work for the same developer:
+- One of them coordinates and hands out a push slot for each repository. Only the slot holder commits to and pushes that branch.
+- Each repository has one open pull request from the branch at a time.
+- Before pushing, fetch, and push only if the branch fast-forwards. If it doesn't, merge the remote branch first. Never force-push.
+- An agent without the slot leaves its work as a patch or in its own worktree, and asks for the slot.
+
+A developer working alone needs none of this beyond "one pull request at a time".
+<!-- shared: end -->
+
 ## Harness parity
 
 Every agent rule, skill, subagent or hook must work in every harness this project uses: Claude Code, Gemini CLI, Cursor, Codex, GitHub Copilot, and any harness added later. Nothing is Claude-only, Cursor-only or Gemini-only.
 
-1. **Rules live in `AGENTS.md`.** Write a new rule here, not in a harness file. `CLAUDE.md` and `GEMINI.md` only import this file, `.github/copilot-instructions.md` points to it, and Codex and Cursor read it directly.
+1. **Rules live in `AGENTS.md`.** Write a new rule here, not in a harness file. `CLAUDE.md` and `GEMINI.md` only import this file, `.github/copilot-instructions.md` points to it, and Codex and Cursor read it directly. Never put a rule only in one harness's file.
 2. **Skills and subagents ship for every harness in the same change.** The full steps live in one plain Markdown file (`.claude/skills/<name>/SKILL.md`, or `.claude/agents/<name>.md`) that any tool can read. The same change adds `.cursor/rules/<name>.mdc` pointing at it and lists it under "Skills" in `GEMINI.md`. If the steps need a command, put it in a script under `tools/` so every harness runs the same code.
 3. **Hooks ship for every harness that supports them.** Put the logic in one script under `tools/`, then wire it into `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json` in the same change. For harnesses without hooks (Codex, Copilot), state the rule in this file so they follow it by instruction.
 4. **Say when a harness can't do it.** If a harness cannot support something, say so in the change and in this file, with what that harness does instead.
 
-The T3BackEndServer repository holds the reference setup (shared skills, the agent commit guard and `test_harness_parity.py`).
+`test_harness_parity.py` fails when a Claude skill, subagent or hook has no Cursor and Gemini counterpart.
 
 ## GitHub coordination
 
@@ -99,6 +160,7 @@ The T3BackEndServer repository holds the reference setup (shared skills, the age
 - Update the issue when the scope or status changes, when blocked, and at handoff. Include the branch, commit or PR, verification results, and what is still pending. Remove `in progress` when active work stops. Match the visibility of the repo when sharing details, and keep credentials out of issues.
 - When a tested fix is in a PR, apply `fix ready` and post a plain-language status such as **Fix ready, pending server deployment**. Link the PR, name the target server or client update feed, and state what passed and which symptoms still need verification.
 - For issues that require rollout, keep the issue open through release. Update it when the fix ships, record the deployed revision and live verification result, and close it once the reported symptoms are resolved. If rollout or verification is blocked, record the blocker and next action on the issue.
+- When a pull request or issue is ready, add it to the current Sprint board (the newest open `Sprint_…` project of the organization) and set its status. Blocked (no project access): say so on the issue.
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
@@ -106,49 +168,48 @@ GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for me
 
 ## Live server approval
 
-Commit the source in the relevant repos and verify the push on GitHub first. Then send Chris the issue and commit or PR links, the target server, what would go live, the verification results, and any restart or player impact. Wait for his explicit approval for that deployment before uploading, staging, or applying changes on a live server or restarting it. Follow the approved scope and timing, and record the approval and live verification on the issue.
+This covers production servers. Test servers need no approval (see "Rollout").
 
-## Explain every change before it commits
+1. **Who approves.** The approver named under "Production approval" in T3BackEndServer's `docs/hosting/LANDSCAPE.md`, and never the person making the change.
+2. **Before you ask:** commit the source, push it and check it on GitHub. Then send the approver the issue and pull request links, the server, what would go live, the test results, and any restart or effect on players.
+3. **Wait for a yes for that deployment** before uploading, staging, changing or restarting anything. A yes covers what was described, nothing more.
+4. **Name the machine.** Before the first change, run a read-only check, say which machine it is as it identifies itself, and say exactly what will change. If someone else is working on it, wait until they have stopped.
+5. **One step at a time,** and report after each.
+6. **Record** the approval and the live result on the issue.
 
-Nobody, human or agent, commits to this repository without explaining the change. These rules apply to every coding tool (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and to people. They match T3BackEndServer's.
+Blocked (no approver answers): don't deploy. If a production server is down, report it at once; restoring it needs the same approval.
+
+## Explain changes in chat; keep commits short
+
+These rules apply to every coding tool (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and to people.
+
+1. **Explain before editing, in the chat.** Before changing any file, say very briefly in the tool's chat what you are about to change and why (a sentence or two). That explanation lives in the conversation, not in the commit message.
+2. **Review what will be committed** with `git status` and `git diff --staged`. Stage only the files that belong to this one change; unrelated edits go in their own commit. Commit only when the user asked for a commit.
+3. **Keep the commit message short.** One subject line of 72 characters or fewer that says what changed. Optionally a blank line and one to three short lines. Then the trailers. Pass it with `-m`, a heredoc or `-F <file>` rather than opening an editor:
+
+   ```
+   <What changed, 72 characters or fewer>
+
+   Refs: <repository>#<issue>
+   Milestone: <M-number, or none>
+   ```
+
+   The pull request says what changed, why, what was tested, what wasn't, and the risk. Repositories without a `project` folder name the backend milestone, or `none`.
+
+4. **Never bypass the check**: no `--no-verify`, `-n` or `-c core.hooksPath=...`. If the hook is not installed, run `python tools/install_git_hooks.py`. If the hook rejects the message, fix the message.
+5. **Report** the commit hash and subject, the checks you ran and their results, and the milestone update to the user in chat. Source checks never prove native gameplay. A commit or push is not a deployment.
 
 How it is enforced:
 
-- `python tools/install_git_hooks.py`, run once per clone, enables `.githooks/commit-msg`. It rejects any commit whose message lacks a subject of 72 characters or fewer, a blank line, and an explanation of at least 15 words saying what changed and why.
+- `python tools/install_git_hooks.py`, run once per clone, enables `.githooks/commit-msg`. It rejects a commit whose subject is missing, longer than 72 characters or a placeholder such as "wip", that has no blank line after the subject, or that lacks a `Milestone:` trailer.
 - CI applies the same check to every commit a push or pull request adds. Cloud agents that never install the hook are still checked there.
-- `tools/agent_commit_guard.py` blocks agent shell commands that would skip the hook, and blocks commits until the hook is installed. Claude Code runs it from `.claude/settings.json` and Cursor from `.cursor/hooks.json`. Gemini CLI, Codex and Copilot have no shell hook here; agents in those tools follow the same rules by instruction.
-
-Steps for any agent before committing:
-
-1. Review what will be committed with `git status` and `git diff --staged`. Stage only the files that belong to this one change; unrelated edits go in their own commit.
-2. Explain the change to the user in chat before committing:
-   - **What** changed: behaviour first, then the files touched.
-   - **Why**: the problem, request or evidence behind it.
-   - **Verification**: the exact checks run and their results, and what was not verified. Source checks never prove native gameplay; say so when gameplay is affected.
-   - **Risk**: shared contracts, the paired T3BackEndServer checkout, Starter release and deployment impact.
-   - **Milestone**: the milestone this advances and what was updated in its file (see "Keep the project and milestones current").
-
-   Commit only when the user asked for a commit. Otherwise stop after the explanation and ask.
-3. Write the commit message from that explanation, passing multi-line messages with a heredoc or `-F <file>` rather than opening an editor:
-
-   ```
-   <Imperative subject, 72 characters or fewer>
-
-   What: <the behaviour or files this changes>
-   Why: <the problem it fixes or the reason it is needed>
-   Verification: <checks run and results, or why none apply>
-
-   Milestone: <M-number from project/milestones, or none>
-   ```
-
-4. Never bypass the check: no `--no-verify`, `-n` or `-c core.hooksPath=...`. If the hook is not installed, run `python tools/install_git_hooks.py`. If the hook rejects the message, fix the message.
-5. Report the commit hash and subject to the user. A commit or push is not a deployment or a Starter release.
+- `tools/agent_commit_guard.py` blocks agent shell commands that would skip the hook, and blocks commits until the hook is installed. Claude Code, Cursor and Gemini CLI run it. Agents in tools without hooks (Codex, Copilot) follow the same rules by instruction.
 
 ## GitHub issues
 
 - When asked what is open, run `python tools/github_issues.py review` and summarise it in chat: urgent and security first, clusters with a likely shared cause, "(host + client)" issues that need both repositories, stale or unassigned issues, and two or three suggested next picks.
 - When working on an issue, run `python tools/github_issues.py start N` once. Work on your `dev/<github-login>` branch and put `Refs #N` in each commit for the issue. Post `python tools/github_issues.py update N --body "..."` at milestones (root cause, fix pushed, blocked, verification results), put `Refs #N` in the pull request, never `Fixes #N` or `Closes #N`, and run `pause N` when stopping early.
-- Comments are public: no secrets, IP addresses, player details, configuration or native logs. Do not close, create or retitle issues unless the user asks.
+- Comments are public: no secrets, IP addresses, player details, configuration or native logs. Open an issue for every code change without asking ("Working rules" 1). Do not close or retitle issues unless the user asks.
 
 ## Keep the project and milestones current
 
@@ -176,9 +237,10 @@ Every setting a player can change (Starter, in-game menu, Linux Starter) takes e
 - A control that does nothing in the current situation says why (for example "Shown only when the lobby has Flag indicators on").
 - A setting that silently waits for the next launch is a bug.
 
+<!-- shared: start private-reports -->
 ## Report exploits privately
 
-An exploit, a leaked secret or a security hole comes before all other work. This section belongs in all five repositories and binds people and AI tools.
+An exploit, a leaked secret or a security hole comes before all other work. This section is the same in all five repositories and binds people and AI tools.
 
 1. **Private route:** tell a `T3-Mod-Admins` member directly.
 2. **Say what they need to act:** what someone can do with it, how to repeat it, which release or commit, and whether it has been used in a match. Never include a password, token or key.
@@ -186,6 +248,36 @@ An exploit, a leaked secret or a security hole comes before all other work. This
 4. **An AI tool** reports to the person or session it works for and stops there. It doesn't open an issue about the exploit itself unless they say where.
 5. **The fix** follows "Protect confirmed fixes": an exploit fix is MAX EFFORT and stays active.
 6. **Blocked** (no admin answers): try another admin. Don't post it to get attention.
+<!-- shared: end -->
+
+## Keep public text neutral
+
+A public repository's code, comments, commits, branch names, pull requests and issues say what a change does, never what was weak. The details go in a private repository.
+
+1. **Before you post,** save the title and text of a pull request or issue to a file and run `python tools/check_public_wording.py --text <file>`. Old versions of a posted text stay readable, so a later edit doesn't take a word back.
+2. **When you commit,** the commit-msg hook checks the message and the staged lines. CI checks the whole pull request, but by then the text is public. For a promotion (`test` to `production`, `production` to `main`) it checks the title and description only, because the rest was checked on its way into `test`.
+3. **If it stops you,** reword the text. It names the place and never repeats the word. A text is always checked; commits and pull requests are checked in public repositories only, and GitHub says which those are.
+4. **It only knows words.** Text without them can still give a weakness away, so read it as a stranger would.
+
+## Maps are data
+
+1. **A new or changed map never needs a host or client code change.** Everything that differs between maps is in the map's own package: objectives, music, sounds, models, power, minimap. If a change seems to need code for one map, stop and propose the data that would carry it.
+2. **Old exports are not patched in code.** When a live map misbehaves because it was exported before a Map Tool change, re-export it and republish it. No default or special case for old data.
+3. **Cleanup never takes a map somebody added themselves,** on a player's computer or on a host. It removes only what our own packages or store installed. A host that syncs with the store removes other maps at start today; that is a bug (T3BackEndServer#1005).
+
+## Gameplay differences are settings
+
+Every way the source games play differently is a lobby setting. T3BackEndServer's [GAME_PRESETS.md](https://github.com/Tribes3-Modded/T3BackEndServer/blob/test/docs/GAME_PRESETS.md) has the full rule and the list.
+
+1. **Record every difference.** Whoever finds or builds one adds a row there in the same piece of work, even when it isn't being implemented: each game's value and where it was read, or "not read". Never guess a value.
+2. **No constant for one game.** Gameplay code takes the value from the lobby setting and never checks which game, map or preset is running.
+
+## Installs stay in place
+
+- A developer computer has at most four TRIBES installs, each at one fixed path: the stable Starter, the test Starter, the dev kit and the retail game. A player has two: the Starter and the retail game.
+- A release updates an install in place, never beside it.
+- Never make a new copy of the game or the kit for each map, match or run. Matches share one game copy. A second fixed copy needs a stated reason.
+- Before anything creates another install or another game program path, stop and say so.
 
 ## Protect confirmed fixes
 
@@ -198,10 +290,14 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 5. **Some fixes must always stay active:** those that protect fair play, security or the match itself. Mark the entry `"must_stay_active": true` and the comment `[MUST STAY ACTIVE]`. Give it at least two guard tests on the exact path, in every runtime copy, plus a test proving the guards fail without the fix. A `gap` never excuses it. **An exploit fix is always one of these, and is MAX EFFORT.** `"exploit": true` is the older spelling of the mark and counts the same. This repository is public: nothing here says that a particular fix closes an exploit.
 6. **Never delete a `FIX(...)` comment, a registry entry or a guard test to make CI pass.** `tools/check_fix_removal.py` compares the registry with the pull request's base and fails when a fix, a must-stay-active mark or a guard is gone. If a fix really is replaced, move its entry and guards to the new code and add a record under `replaced` in `regression_guards/fixes.json`: the old fix, what took over, the issue and the reason. A `T3-Mod-Admins` member other than the author approves it. Only another must-stay-active fix can replace one.
 7. **Every pull request into `test` that changes code registers it** in `regression_guards/fixes.json` (a new or changed entry whose `code` names a changed file), or says why not with a `Guards: none needed - <reason>` line in its description. `tools/check_registry_coverage.py` enforces it in CI (DeadManWalking, Dec 19; T3BackEndServer#869). Promotions and release or refresh pull requests labelled `no-guards-needed` are exempt.
+8. **A merged pull request without guards gets an issue.** Whoever notices opens it in that repository, rates it, links the pull request, lists the unguarded changes and assigns it to the pull request's author. Changes to documents or milestone logs only, releases, and refactors that change no behaviour are exempt.
+9. **Prove the guard.** Before you register a guard, undo the fix and check that the guard fails. The pull request lists what was undone and which guard failed, because CI can't check this.
 
 `python tools/check_fix_registry.py` runs in CI and in the unit tests. It fails when a registered fix's comment, `Depends on:` line or guard test is missing, when a must-stay-active fix has fewer than two guards, or when a `FIX(...)` comment has no entry. T3BackEndServer has the same registry and checker; keep the two checkers in step.
 
 ## Checks
+
+Every tracked Lua file compiles. `python tools/check_lua_syntax.py` checks them all, and CI runs it. It finds syntax errors only.
 
 Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py"`. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.
 

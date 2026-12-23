@@ -29,6 +29,8 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r requirements-dev.txt
       - run: python tools/check_source.py
+      # Every tracked Lua file compiles as Lua 5.4 (AGENTS.md, "Checks").
+      - run: python tools/check_lua_syntax.py
       # Confirmed fixes keep their FIX comments, dependencies and guard tests (#579, AGENTS.md).
       - run: python tools/check_fix_registry.py
       - run: python -m unittest discover -s . -p "test_*.py" -v
@@ -93,6 +95,15 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python tools/check_fix_removal.py --base "$PR_BASE" --head "$PR_HEAD" --pr "$PR_NUMBER"
+      # A public repository's text never points at a weakness (T3BackEndServer#1002, AGENTS.md "Keep public text neutral").
+      # The script reads the title and description from the event file, so they never enter this file.
+      - name: Check the public wording
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python tools/check_public_wording.py --pr-event "$GITHUB_EVENT_PATH" --base "$PR_BASE" --head "$PR_HEAD"
       - name: Check the project milestones were kept current
         # A branch whose commits name a milestone must update that milestone's file.
         shell: bash

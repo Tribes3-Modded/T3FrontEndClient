@@ -405,7 +405,7 @@ class ForceFieldAccessTest(unittest.TestCase):
         self.assertRegex(source, r'local function observe_markers\(pc,ps,gs\)\n(?: .*\n)*? mirror_field_access\(gs,pc\)\n')
         self.assertIn('scope=scope,schedule=function(ms,fn) ExecuteInGameThreadWithDelay(ms,fn) end', source)
         entry = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
-        self.assertIn('  row.shield_access=gates\n', entry)
+        self.assertIn('  row.shield_access=kept\n', entry)
 
 
 if __name__ == '__main__':

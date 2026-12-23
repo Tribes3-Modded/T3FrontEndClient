@@ -1079,15 +1079,32 @@ local configure_force_field_colors=(function()
  local function same(a,b)
   return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()
  end
- local function matches_pose(gate,point,scale,yaw,height_factor)
+ -- FIX(client-field-full-rotation) #764: a field is matched by its whole rotation (pitch, yaw and
+ -- roll), so a tilted field gets its team colour too (TA's Permafrost fields are rolled -39.4 degrees). The root sits
+ -- along the field's own up axis, as the host places it; a field with no pitch or roll matches as before.
+ -- Depends on: the host's powered_shields.lua building the pose as quaternion(pitch,yaw,roll) and putting the root
+ -- -half+height-143*zScale up the field's own Z axis.
+ local function quaternion(pitch,yaw,roll)
+  local p,y,r=math.rad(pitch)*.5,math.rad(yaw)*.5,math.rad(roll)*.5
+  local sp,cp,sy,cy,sr,cr=math.sin(p),math.cos(p),math.sin(y),math.cos(y),math.sin(r),math.cos(r)
+  return {X=cr*sp*sy-sr*cp*cy,Y=-cr*sp*cy-sr*cp*sy,Z=cr*cp*sy-sr*sp*cy,W=cr*cp*cy+sr*sp*sy}
+ end
+ local function rotate(q,v)
+  local tx,ty,tz=2*(q.Y*v[3]-q.Z*v[2]),2*(q.Z*v[1]-q.X*v[3]),2*(q.X*v[2]-q.Y*v[1])
+  return {v[1]+q.W*tx+q.Y*tz-q.Z*ty,v[2]+q.W*ty+q.Z*tx-q.X*tz,v[3]+q.W*tz+q.X*ty-q.Y*tx}
+ end
+ local SAME_TURN=math.cos(math.rad(1)*.5)  -- Within one degree, the tolerance the yaw-only match had.
+ local function matches_pose(gate,point,scale,rotation,height_factor)
   -- Match the grouped host shield's transform, including the weakened height.
   local anchor,half=gate.position_cm,gate.half_size_cm
   local height=half[2]*height_factor
   local z_scale=height/160
-  local root_z=anchor[3]-half[2]+height-143*z_scale
-  local yaw_delta=(yaw-gate.yaw_degrees+180)%360-180
-  return math.abs(yaw_delta)<=1 and math.abs(point.X-anchor[1])<=3
-      and math.abs(point.Y-anchor[2])<=3 and math.abs(point.Z-root_z)<=3
+  local want=quaternion(gate.pitch_degrees or 0,gate.yaw_degrees,gate.roll_degrees or 0)
+  local have=quaternion(rotation.Pitch,rotation.Yaw,rotation.Roll)
+  local turn=math.abs(want.X*have.X+want.Y*have.Y+want.Z*have.Z+want.W*have.W)
+  local root=rotate(want,{0,0,-half[2]+height-143*z_scale})
+  return turn>=SAME_TURN and math.abs(point.X-anchor[1]-root[1])<=3
+      and math.abs(point.Y-anchor[2]-root[2])<=3 and math.abs(point.Z-anchor[3]-root[3])<=3
       and math.abs(scale.X-1)<.02 and math.abs(scale.Y-half[1]/200)<.02
       and math.abs(scale.Z-z_scale)<.02
  end
@@ -1097,11 +1114,10 @@ local configure_force_field_colors=(function()
       or valid(actor:GetInstigator()) then return end
   local point,scale=actor:K2_GetActorLocation(),actor:GetActorScale3D()
   local rotation,team=actor:K2_GetActorRotation(),actor:GetTeamId()
-  if math.abs(rotation.Pitch)>1 or math.abs(rotation.Roll)>1 then return end
   local matched
   for _,gate in ipairs(gates) do
-   if gate.team==team and (matches_pose(gate,point,scale,rotation.Yaw,1)
-       or (gate.on_power_loss=='weaken' and matches_pose(gate,point,scale,rotation.Yaw,.5))) then
+   if gate.team==team and (matches_pose(gate,point,scale,rotation,1)
+       or (gate.on_power_loss=='weaken' and matches_pose(gate,point,scale,rotation,.5))) then
     if matched then return end
     matched=gate
    end
