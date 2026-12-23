@@ -89,7 +89,7 @@ class LauncherCatalogTest(unittest.TestCase):
 
 
 class LauncherRuntimeTest(unittest.TestCase):
-    def run_observer(self, scenario):
+    def run_observer(self, scenario, jet=JET_CM_S2):
         """Run the client observer and the real launcher poll with simulated Unreal actors on Blueshift."""
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
 
@@ -108,7 +108,7 @@ class LauncherRuntimeTest(unittest.TestCase):
         lua.globals().gate_velocity = lua.eval(lua_table(ROWS['triggervolume_1']['velocity_cm_s']))
         lua.globals().zones = lua.eval(lua_table([BRAKE]))
         lua.execute(valid + same + '''
-local errors,timers,fires={},{},{}
+local errors,timers,fires,offs={},{},{},{}
 local clock=0
 function StaticFindObject(path)
  assert(path=='/Script/Engine.Default__GameplayStatics')
@@ -117,6 +117,7 @@ end
 local function report(text)
  if text:find('ERROR') or text:find('UNAVAILABLE') then table.insert(errors,text) end
  if text:find('LAUNCHER_FIRE') or text:find('VELOCITY_ZONE_FIRE') then table.insert(fires,text) end
+ if text:find('VELOCITY_ZONES_OFF') then table.insert(offs,text) end
 end
 local function scope() end
 local function signature() end
@@ -175,7 +176,7 @@ end
 local first=pawn(30,A,gsA)
 pc.Pawn=first
 ''' + observer.replace('@@LAUNCHERS@@', 'launcher_file').replace(
-            'LAUNCHER_JET_LIMIT_CM_S2=nil', f'LAUNCHER_JET_LIMIT_CM_S2={JET_CM_S2}') + '''
+            'LAUNCHER_JET_LIMIT_CM_S2=nil', f'LAUNCHER_JET_LIMIT_CM_S2={jet}' if jet else 'LAUNCHER_JET_LIMIT_CM_S2=nil') + '''
 local function activate(p)
  pc.Pawn,pc.world=p,gsA.world
  observe_launchers(pc,gsA)
@@ -245,6 +246,23 @@ poll() -- corrected back in: no second brake
 assert(#fires==1,#fires)
 assert(p.CharacterMovement.Velocity.X==3000,p.CharacterMovement.Velocity.X)
 ''')
+
+    # Guard (ta-velocity-zones): without the jet limit the local pawn is still launched through a gate as before,
+    # and a zones-only map's zones are off, reported once.
+    def test_without_the_jet_limit_launchers_work_and_zones_are_off(self):
+        self.run_observer('''
+activate(first)
+assert(#fires==1,#fires)
+local p=pawn(41,Z,gsZ)
+pc.Pawn,pc.world=p,gsZ.world
+p.at,p.CharacterMovement.Velocity={-120,0,300},{X=3000,Y=0,Z=0}
+observe_launchers(pc,gsZ)
+poll()
+p.at={-30,0,300}
+poll()
+assert(p.CharacterMovement.Velocity.X==3000,p.CharacterMovement.Velocity.X)
+assert(#offs==1 and offs[1]=='VELOCITY_ZONES_OFF|side=client|reason=jet_limit',offs[1])
+''', jet=None)
 
     def test_shared_module_matches_the_contract(self):
         raw = (ROOT / 'runtime-fixes/launchers.lua').read_bytes()

@@ -16,19 +16,21 @@
 -- so with a value (Hellfire's one-way launchers), then set_cm_s replaces the velocity as a launcher does, or scale
 -- multiplies each axis (Perdition's brake zones). A zone is never a launcher row.
 --
--- Teleports and corrections: between two polls the pawn's path is only swept when the step is one its velocity
--- explains: |b-a-(va+vb)/2*dt| <= |vb-va|*dt/2 + accel*dt^2/2, where accel bounds the pawn's acceleration (gravity,
+-- Launchers keep their own rule (step below, MAX_STEP_CM), unchanged, and never depend on the jet limit.
+-- Zones: between two polls the pawn's path is only swept when the step is one its velocity explains: |b-a-(va+vb)/2*dt| <= |vb-va|*dt/2 + accel*dt^2/2, where accel bounds the pawn's acceleration (gravity,
 -- ground or air acceleration and the jet). The first term holds any one change of velocity in the poll (a landing on
 -- a slope, a jet switched on), so skiing is never a correction. A step it doesn't explain (a respawn, a station or
--- vehicle exit, a server correction on the client) fires nothing: it only records where the pawn now is, so a
--- client corrected after a fling it predicted is not flung a second time. Past MAX_GAP (the time in which a path's
+-- vehicle exit, a server correction on the client) is an arrival, not a path: nothing it jumps across fires. On the
+-- host an arrival inside fires, as a UE3 actor placed into a volume touches it; the client only records it, so a
+-- client corrected after a fling it predicted is not flung a second time (the host's result reaches it anyway). Past MAX_GAP (the time in which a path's
 -- bend from a straight line, accel*dt^2/8, can reach the capsule's radius) a straight sweep can't stand for the
 -- path, so the step is a teleport too.
 -- FIX(ta-launchers) #883: a converted TA map's launchers set the touching player's velocity, as in TA.
 -- Depends on: objective_layouts.lua keeping `launchers` on the map's descriptor, network.lua observing every ready
 -- player's pawn, and Character:LaunchCharacter's parameters (checked by signature on the host).
 -- FIX(ta-velocity-zones) Tribes3MapTool#485, #486, T3BackEndServer#1009: gated and scaled touches fire as TA ran them,
--- and a step the pawn's velocity doesn't explain (a teleport or correction) fires nothing, for launchers and zones.
+-- and nothing a step the pawn's velocity doesn't explain (a teleport or correction) jumps across fires; only the
+-- host fires on such an arrival inside.
 -- Depends on: objective_layouts.lua keeping `velocity_zones` apart from `launchers`, network.lua passing the game
 -- clock and the jet's acceleration limit (open: read from the game, never tuned), and Velocity, MaxAcceleration and
 -- GetGravityZ on the pawn's CharacterMovement.
@@ -38,6 +40,7 @@ local MAX_PLANES=32
 local TOLERANCE_CM=1
 local LIMIT_CM=2000000
 local MAX_SPEED_CM_S=100000
+local MAX_STEP_CM=3000 -- launchers: a longer step between two polls is a respawn or teleport: only where it ends counts
 local MAX_ZONES=32
 local MAX_SCALE=10
 local GATE_OPS={['<']=true,['<=']=true,['>']=true,['>=']=true,['==']=true}
@@ -194,13 +197,40 @@ local function passes(gate,v)
  return value==limit
 end
 
--- Pure policy for one pawn sample: the launchers and zones that fire as the pawn moves from sample a (nil when
+-- Pure policy for one pawn sample: the launchers that fire as the pawn moves from a (nil after a gap) to b.
+-- state holds, per launcher id, whether the pawn was touching and when it last fired for this pawn.
+-- A launcher fires when the pawn enters it or passes through it since the last sample, for its team, once the
+-- pawn's retrigger delay has passed. Staying inside never fires again.
+local function step(state,launchers,a,b,team,now,radius,half)
+ local fired={}
+ if a then
+  local dx,dy,dz=b[1]-a[1],b[2]-a[2],b[3]-a[3]
+  if dx*dx+dy*dy+dz*dz>MAX_STEP_CM*MAX_STEP_CM then a=nil end
+ end
+ for _,launcher in ipairs(launchers) do
+  local row=state[launcher.id]
+  if not row then row={};state[launcher.id]=row end
+  local inside=hits(launcher,b,b,radius,half)
+  local touched=inside or (a~=nil and hits(launcher,a,b,radius,half))
+  if touched and not row.inside and (launcher.team==0 or launcher.team==team)
+     and (row.fired==nil or now-row.fired>=launcher.retrigger) then
+   fired[#fired+1]=launcher
+   row.fired=now
+  end
+  row.inside=inside
+ end
+ return fired
+end
+
+-- Pure policy for one pawn sample: the velocity zones that fire as the pawn moves from sample a (nil when
 -- first seen) to sample b. A sample is {p={x,y,z}, v={x,y,z}, t=seconds}; accel bounds the pawn's acceleration.
+-- arrivals (the host) fires on an arrival inside after a step the velocity doesn't explain; without it (the client)
+-- such a step only records where the pawn is.
 -- state holds, per id, whether the pawn was touching and when it last fired for this pawn.
 -- One fires when the pawn enters it or passes through it since the last sample, for its team, once the pawn's
 -- retrigger delay has passed, and (a zone) when its gate passes on the velocity at entry. Staying inside never
--- fires again. A step the velocity doesn't explain fires nothing; it only records where the pawn is.
-local function step(state,items,a,b,team,radius,half,accel)
+-- fires again. Nothing a step the velocity doesn't explain jumps across ever fires.
+local function zone_step(state,items,a,b,team,radius,half,accel,arrivals)
  local fired={}
  local swept=a~=nil and explained(a.p,b.p,a.v,b.v,b.t-a.t,accel,radius)
  local corrected=a~=nil and not swept
@@ -213,7 +243,7 @@ local function step(state,items,a,b,team,radius,half,accel)
    local through,t=hits(item,a.p,b.p,radius,half)
    if through then touched,at=true,t end
   end
-  if touched and not corrected and not row.inside and (item.team==0 or item.team==team)
+  if touched and (arrivals or not corrected) and not row.inside and (item.team==0 or item.team==team)
      and (row.fired==nil or b.t-row.fired>=item.retrigger) then
    local v=b.v
    if swept then
@@ -245,78 +275,99 @@ local function apply(fired,v)
  return {x,y,z},launch
 end
 
-local api={validate=validate,hits=hits,step=step,apply=apply,explained=explained,max_gap=max_gap,poll_ms=POLL_MS}
+local api={validate=validate,hits=hits,step=step,zone_step=zone_step,apply=apply,explained=explained,max_gap=max_gap,poll_ms=POLL_MS}
 
 return setmetatable(api,{__call=function(_,env)
  local valid,report,scope=assert(env.valid),assert(env.report),assert(env.scope)
  local side=env.side
  assert(side=='host' or side=='client','launchers_side_required')
- -- env.now(pawn): game seconds (GameplayStatics:GetTimeSeconds). env.jet_cm_s2: the jet's acceleration limit.
- local clock=assert(env.now,'launchers_clock_required')
- local jet=env.jet_cm_s2
- assert(type(jet)=='number' and jet>0 and jet<LIMIT_CM,'launchers_jet_limit_required')
  local signature=env.signature
  if signature then
   signature('/Script/Engine.Character:LaunchCharacter',
    {{'LaunchVelocity','StructProperty',0},{'bXYOverride','BoolProperty',24},{'bZOverride','BoolProperty',25}})
   signature('/Script/TeamSupport.WithTeamInterface:GetTeamId',{{'ReturnValue','IntProperty',0}})
  end
+ -- Zones need env.now(pawn) (game seconds) and env.jet_cm_s2 (the jet's acceleration limit, read from the game).
+ -- Without either, zones stay off and launchers run as they always have.
+ local clock,jet=env.now,env.jet_cm_s2
+ local zones_on=type(clock)=='function' and type(jet)=='number' and jet>0 and jet<LIMIT_CM
+ local zones_off_reported=false
  local cache={} -- raw launchers table -> raw zones table -> validated rows
  local tracked={} -- pawn key -> row
  local stopped,scheduled=false,false
- local fires=0
+ local now,fires=0,0
  local none={}
- local function items_for(rows,zones)
+ local function rows_for(rows,zones)
   local by=cache[rows or none]
   if not by then by={};cache[rows or none]=by end
   local hit=by[zones or none]
   if hit then return hit end
   local launchers,skipped=validate(rows)
-  local seen={}
-  for _,launcher in ipairs(launchers) do seen[launcher.id]=true end
-  local valid_zones,skipped_zones=validate(zones,true,seen)
-  local items={}
-  for _,item in ipairs(launchers) do items[#items+1]=item end
-  for _,item in ipairs(valid_zones) do items[#items+1]=item end
-  for _,why in ipairs(skipped_zones) do skipped[#skipped+1]=why end
-  hit={items=items}
+  local valid_zones={}
+  if zones~=nil and zones_on then
+   local seen={}
+   for _,launcher in ipairs(launchers) do seen[launcher.id]=true end
+   local skipped_zones
+   valid_zones,skipped_zones=validate(zones,true,seen)
+   for _,why in ipairs(skipped_zones) do skipped[#skipped+1]=why end
+  elseif zones~=nil and not zones_off_reported then
+   zones_off_reported=true
+   report('VELOCITY_ZONES_OFF|side='..side..'|reason='..(type(clock)~='function' and 'clock' or 'jet_limit'))
+  end
+  hit={launchers=launchers,zones=valid_zones}
   by[zones or none]=hit
   report('LAUNCHERS|side='..side..'|launchers='..#launchers..'|zones='..#valid_zones..'|skipped='
          ..table.concat(skipped,','):sub(1,400))
   return hit
  end
+ local function fire_report(item,row,kind)
+  if fires<MAX_FIRE_REPORTS then
+   fires=fires+1
+   report(kind..'|side='..side..'|'..(kind=='LAUNCHER_FIRE' and 'launcher=' or 'zone=')..item.id..'|physics='
+          ..item.physics..'|pawn='..row.name)
+  end
+ end
  local function tick_row(key,row)
   local pawn=row.pawn
   if not valid(pawn) or pawn:GetAddress()~=row.address or pawn:GetFullName()~=row.name then tracked[key]=nil;return end
-  if not pawn.bInitialized or pawn:GetHealth()<=0 then row.last=nil;return end
+  if not pawn.bInitialized or pawn:GetHealth()<=0 then row.last,row.zone_last=nil,nil;return end
   local movement=pawn.CharacterMovement
   if not valid(movement) then return end
-  local p,v=pawn:K2_GetActorLocation(),movement.Velocity
-  local here={p={p.X,p.Y,p.Z},v={v.X,v.Y,v.Z},t=clock(pawn)}
-  local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
-  local fired=step(row.state,row.items,row.last,here,pawn:GetTeamId(),row.radius,row.half,accel)
+  local p=pawn:K2_GetActorLocation()
+  local here={p.X,p.Y,p.Z}
+  local team=pawn:GetTeamId()
+  local fired=step(row.state,row.launchers,row.last,here,team,now,row.radius,row.half)
   row.last=here
+  if #row.zones>0 then
+   local v=movement.Velocity
+   local sample={p=here,v={v.X,v.Y,v.Z},t=clock(pawn)}
+   local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
+   local entered=zone_step(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
+   row.zone_last=sample
+   for _,item in ipairs(entered) do fired[#fired+1]=item end
+  end
   if #fired==0 then return end
-  local after,launch=apply(fired,here.v)
+  local v=movement.Velocity
+  local after,launch=apply(fired,{v.X,v.Y,v.Z})
   local velocity={X=after[1],Y=after[2],Z=after[3]}
   if launch then
    pawn:LaunchCharacter(velocity,true,true)
   else
    movement.Velocity=velocity
   end
+  -- As before zones: only the launcher whose velocity stays is reported; every zone is.
+  local last
   for _,item in ipairs(fired) do
-   if fires<MAX_FIRE_REPORTS then
-    fires=fires+1
-    local kind=(item.gate or item.scale) and 'VELOCITY_ZONE_FIRE|side='..side..'|zone=' or 'LAUNCHER_FIRE|side='..side..'|launcher='
-    report(kind..item.id..'|physics='..item.physics..'|pawn='..row.name)
-   end
+   if item.gate or item.scale then fire_report(item,row,'VELOCITY_ZONE_FIRE') else last=item end
   end
+  if last then fire_report(last,row,'LAUNCHER_FIRE') end
  end
  local function schedule()
   ExecuteInGameThreadWithDelay(POLL_MS,function()
    if stopped then return end
    local ok,why=pcall(function()
     scope()
+    now=now+POLL_MS/1000
     for key,row in pairs(tracked) do tick_row(key,row) end
     schedule()
    end)
@@ -330,14 +381,14 @@ return setmetatable(api,{__call=function(_,env)
   local key=pawn:GetFullName()..'|'..tostring(pawn:GetAddress())
   local row=tracked[key]
   if rows==nil and zones==nil then tracked[key]=nil;return end
-  local items=items_for(rows,zones).items
-  if #items==0 then tracked[key]=nil;return end
-  if row and row.items==items then return end
+  local hit=rows_for(rows,zones)
+  if #hit.launchers==0 and #hit.zones==0 then tracked[key]=nil;return end
+  if row and row.hit==hit then return end
   local capsule=pawn.CapsuleComponent
   local radius,half=0,0
   if valid(capsule) then radius,half=capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight() end
-  tracked[key]={pawn=pawn,address=pawn:GetAddress(),name=pawn:GetFullName(),items=items,state={},
-                radius=radius,half=half}
+  tracked[key]={pawn=pawn,address=pawn:GetAddress(),name=pawn:GetFullName(),hit=hit,launchers=hit.launchers,
+                zones=hit.zones,state={},zone_state={},radius=radius,half=half}
   if not scheduled then scheduled=true;schedule() end
  end
 end})

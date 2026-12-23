@@ -3468,7 +3468,7 @@ end
 -- the game (open on T3BackEndServer#1009), never tuned.
 local observe_launchers=(function()
  local path,service,failed=@@LAUNCHERS@@,nil,false
- local LAUNCHER_JET_LIMIT_CM_S2=nil -- OPEN (T3BackEndServer#1009): the jet's acceleration limit, not read yet
+ local LAUNCHER_JET_LIMIT_CM_S2=nil -- OPEN (T3BackEndServer#1009): the jet acceleration limit; until read, velocity zones stay off
  local gameplay
  local function now(actor)
   if not gameplay then

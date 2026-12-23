@@ -1285,6 +1285,7 @@
       "guards": [
         "test_launchers.LauncherCatalogTest.test_velocity_zones_reach_the_map_row",
         "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_braked_once_by_a_zone",
+        "test_launchers.LauncherRuntimeTest.test_without_the_jet_limit_launchers_work_and_zones_are_off",
         "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn"
       ],
       "in_game": "pending: the jet limit read from the game, then a run with real network delay (T3BackEndServer#1009)"
