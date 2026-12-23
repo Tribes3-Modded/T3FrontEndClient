@@ -62,3 +62,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-22: Lua syntax check (Tribes3-Modded/T3BackEndServer#1002): tools/check_lua_syntax.py compiles every tracked Lua file as Lua 5.4, and CI is set to run it. Syntax only; the CI step has not run on GitHub yet.
 - 2026-12-22: Public wording (Tribes3-Modded/T3BackEndServer#1002): --text always checks the text, also from a private checkout. Source checks only.
 - 2026-12-22: CONTRIBUTING.md (Tribes3-Modded/T3BackEndServer#1002): one page, the same in all five repositories, from installing Python 3 to the first merged pull request. The drift check covers it. No new contributor has tried it yet.
+- 2026-12-22: Access, private reports and file owners (Tribes3-Modded/T3BackEndServer#1002): GitHub teams decide access; a private report goes to T3BackEndServer, usually through an admin; docs/OWNED_FILES.md there lists the vehicle scripts' owner (DeadManWalking, Dec 22). Documents only.

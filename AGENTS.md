@@ -60,7 +60,7 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 | `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server |
 | `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the archive and rollback point of each stable release and is never built from (see "Releases"). |
 
-1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. `T3-Mod-Devs` have Write on T3BackEndServer and T3FrontEndClient, and Read on Tribes3MapTool, T3DevKit and T3ServerGroup.
+1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. The organization's GitHub teams (`T3-Mod-Admins`, `T3-Mod-Devs`) decide who has which; an admin puts a new developer in the right team.
 2. Open a pull request into `test`. Promote to `production`, then to `main`, with the pull requests above.
 3. Merge with a merge commit; never squash or rebase. A squash leaves the developer branch's commits off `test`, so they come back in that branch's next pull request and fail the milestone check.
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
@@ -242,10 +242,10 @@ Every setting a player can change (Starter, in-game menu, Linux Starter) takes e
 
 An exploit, a leaked secret or a security hole comes before all other work. This section is the same in all five repositories and binds people and AI tools.
 
-1. **Private route:** tell a `T3-Mod-Admins` member directly.
+1. **Where it goes:** an issue in T3BackEndServer, which is private. Usually it goes through an admin: tell a `T3-Mod-Admins` member directly, and they open it. Without access to T3BackEndServer, always tell an admin. Never open it in T3FrontEndClient, which is public.
 2. **Say what they need to act:** what someone can do with it, how to repeat it, which release or commit, and whether it has been used in a match. Never include a password, token or key.
 3. **Nothing in public before the fix runs on every production server.** T3FrontEndClient is public. Its issues, pull requests, commits and branch names, release notes and public chats say what is being added, never what is weak.
-4. **An AI tool** reports to the person or session it works for and stops there. It doesn't open an issue about the exploit itself unless they say where.
+4. **An AI tool** reports to the person or session it works for and stops there. It opens the issue only when they tell it to.
 5. **The fix** follows "Protect confirmed fixes": an exploit fix is MAX EFFORT and stays active.
 6. **Blocked** (no admin answers): try another admin. Don't post it to get attention.
 <!-- shared: end -->

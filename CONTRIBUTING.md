@@ -4,7 +4,7 @@ For people and AI tools. The rules are in `AGENTS.md`; this page is the path thr
 
 **1. Install Python 3 first**, then Git. Use Python 3.13. `python --version` or `python3 --version` must print a 3 before you do anything else. The commit hook, the checks and the agent guard all run on Python. Without it, the guard refuses every shell command an AI tool tries here, so do this step yourself before you open the repository in one.
 
-**2. Check your access.** Run `gh repo view Tribes3-Modded/<repository> --json viewerPermission`. `WRITE`, `MAINTAIN` or `ADMIN` means Write below; `READ` means Read. Without `gh`, ask an admin. An admin (`T3-Mod-Admins`) gives access.
+**2. Check your access.** Run `gh repo view Tribes3-Modded/<repository> --json viewerPermission`. `WRITE`, `MAINTAIN` or `ADMIN` means Write below; `READ` means Read. Without `gh`, ask an admin. Access comes from the organization's GitHub teams: an admin (`T3-Mod-Admins`) puts you in the right one.
 
 **3. Get the code.**
 
