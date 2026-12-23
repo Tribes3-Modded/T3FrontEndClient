@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-22
+- Updated: 2026-12-23
 - Target: not set
 - Repos: client, backend
 
@@ -21,6 +21,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #664 TA station and pad never animate: SetAnimationMode called without its second argument
 - [x] #644 Vehicle station and pad stay drawn and solid with stations off (TA behaviour kept)
 - [ ] #667 Vehicle order before the match starts closes the client (backend #907)
+- [ ] #771 Lobby: setting for how long an empty vehicle stays (backend #1033)
 - [ ] #670 Lobby Reset turns vehicle stations off; the host default is now on (backend #918)
 - [ ] #708 TA vehicle station health: recognise the station's hidden radar on the client (host + client)
 - [ ] #747 Vehicles: the Shrike crosshair jumps side to side with each shot
@@ -79,3 +80,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-22: #749 on dev/aoakeley (PR #750): proven offline that the exit restore never ran when the ride ended a tick before the pawn changed; release() now arms it. Every exit logs one VEHICLE_EXIT_VIEW line (skipped reason, or restored with third person, camera distance and body flag). vehicle-exit-view in game: failed Dec 22; not yet retested.
 - 2026-12-22: #747 interim on dev/aoakeley (PR #750): the guide mark sits at the midpoint of all barrels' bores from the mount data, so it no longer jumps on the Shrike and Grav Cycle; one-barrel seats are unchanged. Shots still land about 0.75 m either side until #927 converges them as in TA. Not checked in game.
 - 2026-12-22: Added #751 (vehicle station works like TA, paired with backend #991) for tracking only; DeadManWalking wants the view fixes (#749, #747) first. #750 (#748) merged into test.
+- 2026-12-23: #771 (backend #1033 step 1), dev/aoakeley: Advanced Rules gains Empty vehicle stays (s); shared community_maps copied with its new pin. Offline dialog tests only; the host applies the setting.

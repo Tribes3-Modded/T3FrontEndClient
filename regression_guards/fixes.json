@@ -2722,6 +2722,24 @@
       "in_game": "pending (host side)"
     },
     {
+      "id": "vehicle-empty-timer",
+      "issues": [
+        1033
+      ],
+      "summary": "The lobby's empty-vehicle time for T3BackEndServer#1033 (vehicle_empty_seconds: until destroyed, or 1 to 600 s); the host applies it, the TA preset (60 s) when it is left on the map default.",
+      "code": [
+        "boundary_controls.py",
+        "community_maps.py"
+      ],
+      "depends_on": [
+        "community_maps.VEHICLE_NUMBERS['vehicle_empty_seconds'], shared with the host, which applies it."
+      ],
+      "guards": [
+        "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override"
+      ],
+      "in_game": "pending (host side)"
+    },
+    {
       "id": "fix-removal-ci",
       "issues": [622],
       "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",

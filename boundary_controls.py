@@ -53,8 +53,14 @@ FIELDS = (
     # FIX(force-field-deployable-block) T3BackEndServer#1004: deploying through or into a powered field (every game:
     # refused). Depends on: community_maps.FORCE_FIELD_CHOICES['force_field_deployables'].
     ('force_field_deployables', 'Deploying through force fields', (('blocked', 'Refused'), ('pass', 'Allowed'))),
+    # FIX(vehicle-empty-timer) T3BackEndServer#1033: how long an empty vehicle stays before it is destroyed. Left on
+    # the map default, the host uses the TA preset (60 s).
+    # Depends on: community_maps.VEHICLE_NUMBERS['vehicle_empty_seconds'], shared with the host, which applies it.
+    ('vehicle_empty_seconds', 'Empty vehicle stays (s)',
+     ((0, 'Until destroyed'), *((n, str(n)) for n in (15, 30, 60, 120)))),
 )
-NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
+NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float,
+           'vehicle_empty_seconds': int}
 
 
 def text_for(key, value):
