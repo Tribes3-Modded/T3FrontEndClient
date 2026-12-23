@@ -45,7 +45,7 @@ These bind everyone who changes this repository: people and AI tools. "Blocked" 
 9. **Ask the source, not a person.** When the source game's scripts, code or data can answer a question, read them and cite where. Someone's memory is a lead to check, not a value. Blocked (the source disagrees with what someone remembers): report both, with the evidence.
 10. **Tell a file's owner first.** `docs/OWNED_FILES.md` in T3BackEndServer lists files that one developer is actively working on. Before you push a change to one, post the diff on the issue named there. Blocked (no answer): ask a `T3-Mod-Admins` member; don't push over the owner's work.
 11. **Report exploits and leaks privately,** by the route in "Report exploits privately". Never describe one in T3FrontEndClient, a public release note or a public chat before the fix is on production. Blocked (the route doesn't answer): tell another `T3-Mod-Admins` member.
-12. **Keep private data out.** Before you commit or post, check for passwords, tokens, keys, IP addresses, email addresses, player details and home folder paths. If a secret was pushed, tell a `T3-Mod-Admins` member at once so it is replaced; deleting the commit isn't enough.
+12. **Keep private data out.** Before you commit or post, check for passwords, tokens, keys, IP addresses, email addresses, player details and home folder paths. If a secret was pushed, tell a `T3-Mod-Admins` member at once so it is replaced; deleting the commit isn't enough. In T3FrontEndClient, GitHub also refuses a push that holds a secret it recognises. Take the secret out; never choose GitHub's option to push it anyway.
 13. **A block is an answer.** When a ruleset, hook, guard or check refuses you, stop, read its reason and fix the cause. Never go around it with another command, another tool, the web editor, the API or an admin override. If the check is wrong, open an issue about the check.
 <!-- shared: end -->
 
@@ -60,13 +60,14 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 | `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server |
 | `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the archive and rollback point of each stable release and is never built from (see "Releases"). |
 
-1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. `T3-Mod-Devs` have Write on T3BackEndServer and T3FrontEndClient, and Read on Tribes3MapTool, T3DevKit and T3ServerGroup.
+1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. The organization's GitHub teams (`T3-Mod-Admins`, `T3-Mod-Devs`) decide who has which; an admin puts a new developer in the right team.
 2. Open a pull request into `test`. Promote to `production`, then to `main`, with the pull requests above.
 3. Merge with a merge commit; never squash or rebase. A squash leaves the developer branch's commits off `test`, so they come back in that branch's next pull request and fail the milestone check.
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
 
 How it is enforced:
 - **GitHub rulesets**, with no bypass, enforce this in every repository. Shared branches change only by pull request, and no branch can be deleted.
+- **Required checks:** GitHub merges into `test`, `production` or `main` only when `checks` and `commit-messages` have passed. In Tribes3MapTool, `checks` alone is required; into `test`, it checks the commit messages too.
 - **`tools/agent_commit_guard.py`** warns an AI tool before GitHub would refuse it. Claude Code, Cursor and Gemini CLI run it.
 - **Everyone else** follows the same rules by instruction. If GitHub refuses a push or merge, stop and report it.
 <!-- shared: end -->
@@ -164,7 +165,7 @@ Every agent rule, skill, subagent or hook must work in every harness this projec
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
-GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for merges into `test`. A PR is required with zero required approvals. Keep the job names in sync with the Protect test ruleset when editing workflows. Run `gh pr checks <number> --required` to diagnose a blocked merge, then check all runs as described above.
+GitHub requires both GitHub Actions jobs (`checks` and `commit-messages`) for merges into `test`, `production` and `main`. A PR into `test` needs no approval; one into `production` or `main` needs one. Keep the job names in sync with the "Protect test" and "Protect main and production" rulesets when editing workflows. Run `gh pr checks <number> --required` to diagnose a blocked merge, then check all runs as described above.
 
 ## Live server approval
 
@@ -242,10 +243,10 @@ Every setting a player can change (Starter, in-game menu, Linux Starter) takes e
 
 An exploit, a leaked secret or a security hole comes before all other work. This section is the same in all five repositories and binds people and AI tools.
 
-1. **Private route:** tell a `T3-Mod-Admins` member directly.
+1. **Where it goes:** an issue in T3BackEndServer, which is private. Usually it goes through an admin: tell a `T3-Mod-Admins` member directly, and they open it. Without access to T3BackEndServer, always tell an admin. Never open it in T3FrontEndClient, which is public. Somebody outside the team can use "Report a vulnerability" on T3FrontEndClient's Security page, which only its admins can read.
 2. **Say what they need to act:** what someone can do with it, how to repeat it, which release or commit, and whether it has been used in a match. Never include a password, token or key.
 3. **Nothing in public before the fix runs on every production server.** T3FrontEndClient is public. Its issues, pull requests, commits and branch names, release notes and public chats say what is being added, never what is weak.
-4. **An AI tool** reports to the person or session it works for and stops there. It doesn't open an issue about the exploit itself unless they say where.
+4. **An AI tool** reports to the person or session it works for and stops there. It opens the issue only when they tell it to.
 5. **The fix** follows "Protect confirmed fixes": an exploit fix is MAX EFFORT and stays active.
 6. **Blocked** (no admin answers): try another admin. Don't post it to get attention.
 <!-- shared: end -->

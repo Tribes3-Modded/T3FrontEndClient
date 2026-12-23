@@ -1,7 +1,7 @@
 """Keep the shared rules in AGENTS.md the same in all five Tribes3-Modded repositories (T3BackEndServer#1002).
 
 A shared section sits between ``<!-- shared: start <name> -->`` and ``<!-- shared: end -->``. shared-sections.json
-holds the SHA-256 of each one, and is the same file in every repository. This file is too.
+holds the SHA-256 of each one, and is the same file in every repository. This file is too. CONTRIBUTING.md is shared as a whole.
 
     python tools/check_shared_sections.py                         this repository's own text matches its record
     python tools/check_shared_sections.py --peer ../T3DevKit ...  and those checkouts hold the same record and text
@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = 'shared-sections.json'
+PAGE = 'CONTRIBUTING.md'  # shared as a whole file
 START, END = re.compile(r'^<!-- shared: start ([a-z0-9-]+) -->$'), '<!-- shared: end -->'
 
 
@@ -49,10 +50,17 @@ def sections(text):
     return found
 
 
+def shared_text(root):
+    """{name: SHA-256} of everything one checkout shares."""
+    found = sections((root / 'AGENTS.md').read_text(encoding='utf-8'))
+    if (root / PAGE).is_file():
+        found[PAGE] = hashlib.sha256((root / PAGE).read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+    return found
+
+
 def read(root):
     """(text hashes, recorded hashes) of one checkout."""
-    text = (root / 'AGENTS.md').read_text(encoding='utf-8')
-    return sections(text), json.loads((root / RECORD).read_text(encoding='utf-8'))
+    return shared_text(root), json.loads((root / RECORD).read_text(encoding='utf-8'))
 
 
 def differences(have, want, where):
@@ -63,13 +71,13 @@ def differences(have, want, where):
 
 def problems(root, peers=()):
     text, record = read(root)
-    found = differences(text, record, 'AGENTS.md')
+    found = differences(text, record, 'here')
     if not record:
         found.append(f'{RECORD} records no shared section.')
     for peer in peers:
         peer_text, peer_record = read(peer)
         found += differences(peer_record, record, f'{peer.name}/{RECORD}')
-        found += differences(peer_text, peer_record, f'{peer.name}/AGENTS.md')
+        found += differences(peer_text, peer_record, f'{peer.name}')
     return found
 
 
@@ -80,7 +88,7 @@ def main(argv=None, root=ROOT):
     args = parser.parse_args(argv)
     try:
         if args.write:
-            text = sections((root / 'AGENTS.md').read_text(encoding='utf-8'))
+            text = shared_text(root)
             (root / RECORD).write_text(json.dumps(text, indent=2, sort_keys=True) + '\n', encoding='utf-8', newline='\n')
             print(f'Recorded {len(text)} shared sections. Make the same change in the other four repositories.')
             return 0

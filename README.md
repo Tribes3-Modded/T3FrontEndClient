@@ -116,6 +116,8 @@ Use **Download and play** for the published installers.
 
 ## Developer setup
 
+New here? Follow [CONTRIBUTING.md](CONTRIBUTING.md), from access to your first merged pull request.
+
 The client repository contains the desktop launcher, player preparation and storage cleanup, signed updates, map sync, and client-side Lua for weather, radar, lighting, and spectating. Clone the [paired backend](https://github.com/T24085/T3BackEndServer) beside this checkout to validate shared protocol files.
 
 Use Python 3.13 and run these commands from the repository root.
