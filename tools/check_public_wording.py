@@ -4,7 +4,8 @@
     python tools/check_public_wording.py --commit MESSAGE_FILE                   the commit-msg hook: message, staged lines
     python tools/check_public_wording.py --text FILE                             before you post a pull request or issue
 
-Only a public repository is checked. GitHub says which those are: the run's event file in CI, `gh` elsewhere, and only
+Commits and pull requests are checked in a public repository only. A text you are about to post is always checked,
+because it may be going to another repository. GitHub says which those are: the run's event file in CI, `gh` elsewhere, and only
 when a word was found. If GitHub can't be asked, the repository counts as public. The output says where the word is and
 never repeats the text. This file is the same in all five repositories.
 
@@ -80,15 +81,16 @@ def is_public(event=None, repo=None):
     return True, 'GitHub could not say, so it counts as public'
 
 
-def report(found, event=None):
+def report(found, event=None, posting=False):
     if not found:
         print('No word that points at a weakness.')
         return 0
-    public, source = is_public(event)
+    public, source = (True, '') if posting else is_public(event)
     if not public:
         print('This repository is private, so its wording is free.')
         return 0
-    print(f'This repository is public ({source}). A word that points at a weakness is in:', file=sys.stderr)
+    where = 'This text may become public' if posting else f'This repository is public ({source})'
+    print(f'{where}. A word that points at a weakness is in:', file=sys.stderr)
     print('\n'.join(f'  - {where}' for where in found), file=sys.stderr)
     print('Say what the change does, not what was weak, and keep the details in the private repository. See "Keep public\n'
           'text neutral" in AGENTS.md. A weakness that is still open goes to a T3-Mod-Admins member first.', file=sys.stderr)
@@ -107,7 +109,7 @@ def main(argv=None):
     diff = ('diff', '--no-ext-diff', '--no-color', '--no-renames', '-U0')
     if args.text:
         found = [f'line {n}' for n, line in enumerate(args.text.read_text(encoding='utf-8').split('\n'), 1) if WORDS.search(line)]
-        return report(found)
+        return report(found, posting=True)
     if args.commit:
         message = '\n'.join(line for line in args.commit.read_text(encoding='utf-8', errors='replace').split('\n')
                             if not line.startswith('#'))

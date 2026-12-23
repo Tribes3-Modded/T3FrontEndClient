@@ -256,7 +256,7 @@ A public repository's code, comments, commits, branch names, pull requests and i
 
 1. **Before you post,** save the title and text of a pull request or issue to a file and run `python tools/check_public_wording.py --text <file>`. Old versions of a posted text stay readable, so a later edit doesn't take a word back.
 2. **When you commit,** the commit-msg hook checks the message and the staged lines. CI checks the whole pull request, but by then the text is public. For a promotion (`test` to `production`, `production` to `main`) it checks the title and description only, because the rest was checked on its way into `test`.
-3. **If it stops you,** reword the text. It names the place and never repeats the word. It checks public repositories only, and asks GitHub which those are.
+3. **If it stops you,** reword the text. It names the place and never repeats the word. A text is always checked; commits and pull requests are checked in public repositories only, and GitHub says which those are.
 4. **It only knows words.** Text without them can still give a weakness away, so read it as a stranger would.
 
 ## Maps are data
