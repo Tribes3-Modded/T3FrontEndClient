@@ -16,6 +16,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 
 ## Issues
 
+- [ ] #764 Team colour on tilted force fields, and larger fields - #766 on its way to test; in-game checks pending
 - [ ] #39 Bug (still present): saved sound levels not applied on join; sounds play at max until Settings is opened
 - [ ] #85 Per-map music hook: play the track named in the map's music field
 - [ ] #273 Map list: show map author credit on hover
@@ -159,3 +160,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-21: Dec 21: #710 fixed on dev/aoakeley: damnation_water.lua now passes all 9 K2_LineTraceComponent arguments; the arity guard's exception is removed and the water test fake refuses other counts. Unit tests only; splashes after a ski crossing not yet heard in game.
 - 2026-12-22: T3BackEndServer#978 (#738): the client drops its special cases for the retired 2026 editions and KatabaticMyrkwood (stock clouds, the Rollercoaster sand tile) with the host's community_maps copies (retired-bundled-maps).
 - 2026-12-22: T3BackEndServer#978 (#738): the client drops the classic maps, the Beggars Run and Quagmire (2026) lighting profiles and the Rollercoaster (2026) desert home scenes; a saved desert scene opens the default home.
+- 2026-12-22: #764 (PR #766, after T3BackEndServer#1018): tilted force fields get their team colour, matched by their whole rotation; fields take halves up to 3500 cm, the host's limit; a field row the client can't use is left out on its own with one log line. Tested: 703 targeted tests, fix registry, Lua syntax, revert proofs. Nothing checked in game yet.
