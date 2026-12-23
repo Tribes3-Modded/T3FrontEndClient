@@ -92,6 +92,14 @@ return function(env,rangeOnly)
   assert(mode==0 or mode==1 or mode==2 or mode==3 or mode==4 or mode==5,'unknown collision mode')
   if response==2 and (mode==1 or mode==3 or mode==5) then return c end
  end
+ -- FIX(vehicle-crowd-clear) #1036: a walking body (a player or bot) is a character whose capsule is its root and was
+ -- hit. A vehicle's own capsule never collides (cast below), so another vehicle is only ever hit by its hull boxes.
+ -- Depends on: pack hull boxes being separate components of the vehicle pawn, never its capsule.
+ local function walker(c)
+  local owner=here(c) and c:GetOwner()
+  if here(owner) and same(owner.CapsuleComponent,c) and same(owner.RootComponent,c)
+     and valid(owner.CharacterMovement) then return owner end
+ end
  -- A shot uses the physical projectile response (WorldDynamic, channel 1).
  -- Keep the first solid surface regardless of team or whether it can take
  -- damage. Never retain a hit, weak pointer or borrowed ImpactPoint.
@@ -135,6 +143,15 @@ return function(env,rangeOnly)
   hits:ForEach(function(_,item)
    seen=seen+1
    if q.ray then contact(q,item:get());return end
+   if q.bodies then
+    local c=blocks(item:get().Component:Get(),q.channel)
+    local body=c and walker(c)
+    if body and not q.seen_bodies[body:GetAddress()] then
+     q.seen_bodies[body:GetAddress()]=true
+     q.bodies[#q.bodies+1]=body
+    end
+    return
+   end
    if q.camera then
     -- ECC_Camera. A multi-object trace can report overlap-only scenery
     -- first. Copy just the nearest blocking fraction inside the callback.
@@ -149,7 +166,7 @@ return function(env,rangeOnly)
    if q.block then return end
    local hit=item:get()
    local c=blocks(hit.Component:Get(),q.channel)
-   if not c then return end
+   if not c or (q.drive and walker(c)) then return end
    q.block=true
    if q.path==box then
     if not blocked then q.name=c:GetFullName() end
@@ -181,7 +198,8 @@ return function(env,rangeOnly)
   assert(here(capsule) and same(capsule:GetOwner(),pawn),'invalid pawn capsule')
   local channel=capsule:GetCollisionObjectType()
   assert(finite(channel) and channel%1==0 and channel>=0 and channel<32,'invalid capsule channel')
-  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail}
+  local q={path=path,pawn=pawn,channel=channel,ray=path==line and detail,camera=path==box and detail==true,
+           drive=path==box and detail=='drive',bodies=path==box and detail=='bodies' and {} or nil,seen_bodies={}}
   local call=path==line and sys.LineTraceMultiForObjects or sys.BoxTraceMultiForObjects
   pending=q
   local ok,found=pcall(call,sys,pawn,...)
@@ -271,7 +289,13 @@ return function(env,rangeOnly)
     pivot=pawn:K2_GetActorLocation()
     assert(xyz(pivot),'invalid turn pivot')
    end
-   local types=(occupancy or pivot) and {0,1,2} or {0,1}
+   -- FIX(vehicle-crowd-clear) #1036: players and bots never stop a moving hull, straight, turning or tilting, on
+   -- the host and in the Starter's prediction alike: TA's Engine.Vehicle.EncroachingOn never lets a pawn stop a
+   -- vehicle. The host clears anyone the hull reaches (vehicle_crowd.lua). Other vehicles' hulls (Pawn boxes),
+   -- walls and objects still block; a clearance check (occupancy) still counts players.
+   -- Depends on: walker() telling a body's capsule from a hull box; vehicle_host.lua clearing the crowd every move.
+   local types={0,1,2}
+   local detail=not occupancy and 'drive' or nil
    local ignore={pawn,original}
    -- FIX(vehicle-force-field-pass) backend #995, Tribes3MapTool#475: force fields this vehicle may pass (by the
    -- field's rule and the pilot's team), and any its hull is inside while this move heads out, are left out of the sweep.
@@ -279,7 +303,9 @@ return function(env,rangeOnly)
    if env.fieldIgnores then
     for _,actor in ipairs(env.fieldIgnores(pawn,original,boxes,delta) or {}) do ignore[#ignore+1]=actor end
    end
-   if pivot and not occupancy and env.replica and env.turnCrew and same(pawn,original) then
+   -- The Starter's own crew stay collidable locally, so every driving sweep (straight ones too, now that they see
+   -- Pawn boxes, #1036) leaves them out, not only turns.
+   if not occupancy and env.replica and env.turnCrew and same(pawn,original) then
     local read,crew=pcall(env.turnCrew,pawn)
     if read and crew then
      for _,actor in ipairs(crew) do ignore[#ignore+1]=actor end
@@ -306,7 +332,7 @@ return function(env,rangeOnly)
      local dest={X=p.X+delta.X*t,Y=p.Y+delta.Y*t,Z=p.Z+delta.Z*t}
      local orientation=turn and turn(j,dest) or r
      assert(xyz(dest),'invalid sweep endpoint')
-     local q=trace(box,pawn,nil,start,dest,e,orientation,types,true,ignore,0,{},true,clear,clear,0)
+     local q=trace(box,pawn,detail,start,dest,e,orientation,types,true,ignore,0,{},true,clear,clear,0)
      if q.block then
       if not blocked and env.report then
        blocked=true
@@ -379,6 +405,109 @@ return function(env,rangeOnly)
   if not ok then unavailable(result);return nil end
   return result
  end
+ -- FIX(vehicle-crowd-clear) #1036: the walking bodies the hull's boxes reach: along the path from the hull's last
+ -- checked spot (path, from the boxes' place now) or, with no path, inside them (the same short upward query as a
+ -- clearance check). Never the hull itself; crew ride with collision off and are never found.
+ -- Depends on: walker(); nil when the query is unavailable (the host then clears nobody this tick).
+ local function crowd(car,boxes,path)
+  if closed or pending then return nil end
+  local ok,result=pcall(function()
+   env.scope()
+   assert(here(car) and #boxes>0 and #boxes<=64,'invalid crowd query')
+   local found,seen={},{}
+   for i=1,#boxes do
+    local c,e=boxes[i].component,boxes[i].extent
+    assert(here(c) and same(c:GetOwner(),car) and xyz(e) and e.X>0 and e.Y>0 and e.Z>0,'invalid box')
+    local p,r=c:K2_GetComponentLocation(),c:K2_GetComponentRotation()
+    assert(xyz(p) and finite(r.Pitch) and finite(r.Yaw) and finite(r.Roll),'invalid box pose')
+    -- Along the move: from where the box was before it to where it is now.
+    local d=path and xyz(path) and (path.X~=0 or path.Y~=0 or path.Z~=0) and path
+    local from=d and {X=p.X-d.X,Y=p.Y-d.Y,Z=p.Z-d.Z} or p
+    local q=trace(box,car,'bodies',from,d and p or {X=p.X,Y=p.Y,Z=p.Z+.5},e,r,{2},true,{car},0,{},true,clear,clear,0)
+    for _,body in ipairs(q.bodies) do
+     if not seen[body:GetAddress()] and not same(body,car) then
+      seen[body:GetAddress()]=true
+      found[#found+1]=body
+     end
+    end
+   end
+   return found
+  end)
+  if not ok then unavailable(result);return nil end
+  return result
+ end
+ -- FIX(vehicle-crowd-exit-corridor) #1036 [MUST STAY ACTIVE]: where a body the hull reached is put. The path
+ -- starts at the body's own position and counts walls, objects, the ground and every force field, so the body stays
+ -- on its own side of them wherever the hull is. It ignores only the body and the hull, never env.fieldIgnores, and
+ -- other players don't count (native movement separates them). The body's own side is tried first, then straight
+ -- out from the hull through the body, then the far side.
+ -- The path box fits inside the capsule (a body touching a wall or a slope doesn't already overlap it), and a start
+ -- that overlaps something anyway (a body standing in a force field) proves nothing: that is unknown, never no room.
+ -- taken: spots already given to other bodies this pass; a spot that close is moved along the hull instead.
+ -- Returns the spot, false when there is no room (every path closed), or nil when a check could not be confirmed.
+ -- Depends on: trace() refusing an unconfirmed query; vehicle_crowd.lua moving a body only to the spot this returns.
+ local function evict(car,body,boxes,taken)
+  if closed or pending then return nil end
+  local ok,result=pcall(function()
+   env.scope()
+   assert(here(car) and here(body) and not same(car,body),'invalid eviction')
+   local cap=body.CapsuleComponent
+   assert(here(cap) and same(cap:GetOwner(),body) and same(cap,body.RootComponent),'invalid body capsule')
+   local radius,half=cap:GetScaledCapsuleRadius(),cap:GetScaledCapsuleHalfHeight()
+   local at,yaw,from=car:K2_GetActorLocation(),car:K2_GetActorRotation().Yaw,body:K2_GetActorLocation()
+   assert(finite(radius) and finite(half) and radius>0 and radius<=150 and half>=radius and half<=250
+          and xyz(at) and finite(yaw) and xyz(from),'invalid eviction pose')
+   local right={X=-math.sin(math.rad(yaw)),Y=math.cos(math.rad(yaw))}
+   local ox,oy=from.X-at.X,from.Y-at.Y
+   local axes={}
+   local side=ox*right.X+oy*right.Y
+   local own=side<0 and {X=-right.X,Y=-right.Y} or right
+   axes[1]=own
+   local n=math.sqrt(ox*ox+oy*oy)
+   if n>1 then axes[2]={X=ox/n,Y=oy/n} end
+   axes[#axes+1]={X=-own.X,Y=-own.Y}
+   local upright={Pitch=0,Yaw=0,Roll=0}
+   -- Inside the capsule: the box's corners stay within the radius even against a wall at 45 degrees.
+   local extent={X=radius*.65,Y=radius*.65,Z=math.max(half-8,half*.5)}
+   local function open(a,b)
+    return not trace(box,body,'drive',a,b,extent,upright,{0,1,2},true,{body,car},0,{},true,clear,clear,0).block
+   end
+   -- Level with the body, or a little up (a step or slope); only from a start that overlaps nothing.
+   local lifts={}
+   for _,lift in ipairs({8,half*.5}) do
+    local start={X=from.X,Y=from.Y,Z=from.Z+lift}
+    if open(start,{X=start.X,Y=start.Y,Z=start.Z+.5}) then lifts[#lifts+1]=start end
+   end
+   if #lifts==0 then return nil end
+   local forward={X=math.cos(math.rad(yaw)),Y=math.sin(math.rad(yaw))}
+   local apart=2*radius+8
+   local function free(pos)
+    for _,s in ipairs(taken or {}) do
+     if xyz(s) and (s.X-pos.X)^2+(s.Y-pos.Y)^2<apart^2 then return false end
+    end
+    return true
+   end
+   for _,axis in ipairs(axes) do
+    local _,_,edge=hull(car,boxes,at,axis,at)
+    assert(finite(edge),'invalid hull edge')
+    local reach=edge+radius+24
+    -- Straight out along the axis from where the body is, keeping its place along the hull.
+    local out=reach-((from.X-at.X)*axis.X+(from.Y-at.Y)*axis.Y)
+    if reach<=800 and out>0 then
+     for _,start in ipairs(lifts) do
+      local base={X=from.X+axis.X*out,Y=from.Y+axis.Y*out,Z=start.Z}
+      for _,k in ipairs({0,1,-1,2,-2}) do
+       local pos={X=base.X+forward.X*apart*k,Y=base.Y+forward.Y*apart*k,Z=base.Z}
+       if free(pos) and open(start,pos) and open(pos,{X=pos.X,Y=pos.Y,Z=pos.Z+20}) then return pos end
+      end
+     end
+    end
+   end
+   return false
+  end)
+  if not ok then unavailable(result);return nil end
+  return result
+ end
  -- Local view only. Reuse the guarded native hook without sweeping
  -- riders as world geometry or consuming a movement collision.
  local function probe(car,from,to)
@@ -396,5 +525,5 @@ return function(env,rangeOnly)
   removeBox()
   assert(ok,why)
  end
- return floor,close,sweep,access,cast,env.replica and probe or nil
+ return floor,close,sweep,access,cast,env.replica and probe or nil,crowd,evict
 end

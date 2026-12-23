@@ -2207,6 +2207,95 @@ class VehicleClientTests(unittest.TestCase):
             service.stop()
         """)
 
+    def test_a_walking_player_never_stops_the_local_prediction_but_a_wall_does(self):
+        # FIX(vehicle-crowd-clear) #1036: the Starter predicts as the host decides: players and bots never stop a
+        # driven hull, straight or turning; the host clears them out of it.
+        # The host disables parked bodies' collision, but bActorEnableCollision
+        # isn't a replicated property. Run the real pilot and hull sweep with
+        # synthetic overlap results that honour the native ignore list.
+        run = self.start("""
+            local boxHook
+            function RegisterHook(path,before,after)
+             if path:find('BoxTrace') then boxHook=after end
+             return 1,2
+            end
+            function UnregisterHook() end
+            local function ref(x)return {get=function()return x end}end
+            function sys:BoxTraceMultiForObjects(who,a,b,e,r,types,complex,ignore)
+             assert(who==car and complex)
+             ignored={}
+             for _,v in ipairs(ignore) do ignored[v]=true end
+             local rows={}
+             for _,v in ipairs(obstacles) do
+              if not ignored[v] and (v==wall or types[3]==2) then rows[#rows+1]=v.RootComponent end
+             end
+             local hits={GetArrayNum=function()return #rows end}
+             function hits:ForEach(fn)
+              for i,c in ipairs(rows) do fn(i,ref({Component={Get=function()return c end}})) end
+             end
+             boxHook(ref(sys),ref(#rows>0),ref(who),nil,nil,nil,nil,nil,nil,nil,nil,ref(hits))
+             return #rows>0
+            end
+            modules.ground=function(ctx)
+             local _,remove,sweep=realGround(ctx)
+             return function()return 0 end,remove,sweep
+            end
+            local bind=modules.spawn
+            modules.spawn=function(ctx)
+             local service=bind(ctx)
+             local raw=service.bind_replica
+             function service.bind_replica(p)
+              local r=raw(p)
+              local box=object()
+              function box:GetOwner()return p end
+              function box:K2_GetComponentRotation()return {Pitch=0,Yaw=0,Roll=0} end
+              function box:K2_GetComponentLocation()return p:K2_GetActorLocation()end
+              r.boxes={{component=box,extent={X=70,Y=70,Z=40}}}
+              return r
+             end
+             return service
+            end
+        """)
+        self.lua.globals().realGround = self.lua.execute((RUNTIME / 'vehicle_ground.lua').read_text('utf8'))
+        run("""
+            car=vehicle(61,'assault_tank');possess(car)
+            car.CapsuleComponent=car.RootComponent
+            function car.RootComponent:GetOwner()return car end
+            function car.RootComponent:GetCollisionObjectType()return 2 end
+            local model=visible[61].actor
+            local root=model.RootComponent
+            root.AttachChildren={GetArrayNum=function(self)return #self end}
+            env.infantry=function(v)return v==p or v.foot==true end
+            function body(socket,foot)
+             local v,c=object(),object()
+             v.RootComponent,v.CapsuleComponent,v.bReplicates,v.foot=c,c,true,foot
+             function v:GetClass()return {GetFullName=function()return 'Class /Script/Engine.Character' end}end
+             function v:GetAttachParentActor()return model end
+             c.parent,c.socket=root,socket
+             function c:GetOwner()return v end
+             function c:GetAttachParent()return self.parent end
+             function c:GetAttachSocketName()return {ToString=function()return self.socket end}end
+             function c:GetCollisionObjectType()return v==wall and 0 or 2 end
+             function c:GetCollisionEnabled()return 1 end
+             function c:GetCollisionResponseToChannel(ch)assert(ch==2);return 2 end
+             if socket then table.insert(root.AttachChildren,c) end
+             return v
+            end
+            pilot,passenger,proxy=body('Driver',true),body('Passenger',true),body('Passenger',false)
+            wall,player=body(nil,false),body(nil,true)
+            player.CharacterMovement=object()
+            obstacles={pilot,passenger,proxy,player}
+            tick();tick({W=true},.04)
+            assert(not car.CharacterMovement.stopped,'a player stopped a straight move: '..table.concat(events,','))
+            tick({D=true},.04)
+            assert(not car.CharacterMovement.stopped and pc.rotation.Yaw>0,'a player stopped a turn')
+            obstacles={pilot,passenger,proxy,player,wall}
+            tick({A=true},.06)
+            assert(car.CharacterMovement.stopped,'a wall must still stop the hull')
+            assert(not table.concat(events,','):find('trace_unavailable',1,true))
+            service.stop()
+        """)
+
     def test_stationary_tank_turn_checks_wall_before_yaw_and_can_reverse(self):
         run = self.start()
         run("""
