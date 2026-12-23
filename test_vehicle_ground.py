@@ -1,0 +1,743 @@
+"""Synthetic world queries for boarding, egress, hull sweeps and mounted shots."""
+from pathlib import Path
+import unittest
+
+from lupa.lua54 import LuaError, LuaRuntime
+
+
+GROUND = (Path(__file__).resolve().parent / 'runtime-fixes/vehicle_ground.lua').read_text('utf-8')
+FIXTURE = """
+function vec(x,y,z) return {X=x,Y=y,Z=z} end
+function rot(yaw,pitch,roll) return {Yaw=yaw or 0,Pitch=pitch or 0,Roll=roll or 0} end
+function object(fields)
+ local o=fields or {}
+ function o:GetAddress() return self end
+ function o:GetWorld() return self.world or world end
+ function o:HasAuthority() return not self.client end
+ function o:GetOwner() return self.owner end
+ function o:GetCollisionEnabled() return self.mode or 1 end
+ function o:GetActorEnableCollision() return not self.disabled end
+ function o:GetCollisionObjectType() return self.channel or 2 end
+ function o:GetCollisionResponseToChannel(c)
+  assert(c==(self.camera and 4 or self.shot and 1 or 2))
+  return self.response or 2
+ end
+ function o:GetFullName() return 'Test object' end
+ function o:K2_GetActorLocation() return self.at end
+ function o:K2_GetActorRotation() return rot(self.yaw) end
+ function o:K2_GetComponentLocation() return self.at end
+ function o:K2_GetComponentRotation() return self.rot end
+ return o
+end
+world,sys=object(),object()
+car=object{at=vec(0,0,200)}
+car.CapsuleComponent=object{owner=car}
+rider=object{at=vec(0,370,200),bInitialized=true,health=100}
+function rider:GetHealth() return self.health end
+cap=object{owner=rider,radius=55,half=110}
+function cap:GetScaledCapsuleRadius() return self.radius end
+function cap:GetScaledCapsuleHalfHeight() return self.half end
+rider.RootComponent,rider.CapsuleComponent=cap,cap
+function shape(at,extent,rotation)
+ return {component=object{owner=car,at=at,rot=rotation or rot()},extent=extent}
+end
+boxes={shape(vec(0,0,250),vec(465,280,120))}
+wall,door,other,trigger=object{channel=0},object{channel=1},object(),object{response=1}
+queries,logs,removed={}, {},0
+local hooks={}
+function RegisterHook(name,pre,post)
+ hooks[name:match(':(.*)$')]=post
+ return 1,2
+end
+function UnregisterHook(name,pre,post)
+ assert(pre==1 and post==2);removed=removed+1
+ hooks[name:match(':(.*)$')]=nil
+end
+function sys:BoxTraceMultiForObjects(p,a,b,e,r,types,complex,ignore,debug,out,skip)
+ assert(self==sys and (p==rider or p==car) and skip and complex and debug==0)
+ if #ignore==1 and table.concat(types,',')=='2' then
+  -- The crowd query: only bodies, from the hull's own boxes.
+  assert(p==car and ignore[1]==car)
+ elseif #ignore==1 then
+  assert(p==car and ignore[1]==car and table.concat(types,',')=='0,1')
+  assert(e.X==14 and e.Y==14 and e.Z==14 and r.Yaw==0 and r.Roll==0 and r.Pitch==0)
+ else
+  assert(#ignore==2 and ignore[1]==p and ignore[2]==car)
+  assert(table.concat(types,',')=='0,1,2')
+ end
+ if p==rider then assert(r.Pitch==0 and r.Yaw==0 and r.Roll==0) end
+ local q={start=a,finish=b,size=e,rotation=r,ignore={table.unpack(ignore)}}
+ queries[#queries+1]=q
+ local rows={}
+ -- An object query returns only objects of the requested types.
+ for _,c in ipairs(responses and responses(q,#queries) or {}) do
+  for _,t in ipairs(types) do if (c.channel or 2)==t then rows[#rows+1]=c;break end end
+ end
+ local active=true
+ local function ref(v) return {get=function()assert(active);return v end} end
+ local hits={}
+ function hits:GetArrayNum()return #rows end
+ function hits:ForEach(fn)
+  for i,c in ipairs(rows) do
+   if not truncated then fn(i,ref({Component={Get=function()return c end},Time=c.time,bStartPenetrating=c.inside})) end
+  end
+ end
+ local found=#rows>0
+ local function fire()
+  hooks.BoxTraceMultiForObjects(ref(sys),ref(found),ref(p),nil,nil,nil,nil,nil,nil,nil,nil,ref(hits))
+ end
+ if not silent then fire() end
+ if duplicate then fire() end
+ active=false
+ if mismatch then return not found end
+ return found
+end
+function sys:LineTraceMultiForObjects(p,a,b,types,complex,ignore,debug,out,skip)
+ assert(self==sys and p==car and skip and complex and debug==0)
+ assert(#ignore==1 and ignore[1]==car)
+ local shooting=#types>1
+ if shooting then assert(table.concat(types,',')=='0,1,2,3,4,5')
+ else assert(#types==1 and types[1]==0) end
+ local q={start=a,finish=b}
+ queries[#queries+1]=q
+ local rows=responses and responses(q,#queries) or {}
+ local active=true
+ local function ref(v) return {get=function()assert(active);return v end} end
+ local hits={}
+ function hits:GetArrayNum()return #rows end
+ function hits:ForEach(fn)
+  for i,h in ipairs(rows) do
+   if h.component then h.component.shot=shooting end
+   local function borrowed(t)
+    if t then return setmetatable({},{__index=function(_,k)assert(active);return t[k] end}) end
+   end
+   if not truncated then fn(i,ref(borrowed({
+    Component={Get=function()assert(active);return h.component end},
+    ImpactPoint=borrowed(h.point),ImpactNormal=borrowed(h.normal),
+    bBlockingHit=not h.weak,bStartPenetrating=h.inside or false}))) end
+  end
+ end
+ local found=#rows>0
+ local function fire()
+  hooks.LineTraceMultiForObjects(ref(sys),not noReturn and ref(found) or nil,
+    ref(wrongCaller or p),nil,nil,nil,nil,nil,nil,ref(hits))
+ end
+ if not silent then fire() end
+ if duplicate then fire() end
+ active=false
+ if afterHook then afterHook() end
+ if mismatch then return not found end
+ return found
+end
+ctx={world=world,sys=sys,valid=function(o)return o and not o.invalid end,
+ scope=function()assert(not expired)end,signature=function()end,report=function(s)logs[#logs+1]=s end}
+floor,close,sweep,access,cast,probe,crowd=factory(ctx)
+function board() return access(car,rider,boxes,true) end
+function exit(destroyed) return access(car,rider,boxes,false,destroyed) end
+function near(a,b)assert(math.abs(a-b)<.0001,tostring(a)..' differs from '..tostring(b))end
+function arm()
+ car.RootComponent=car.CapsuleComponent
+ car.RootComponent.mode=0
+end
+function shot()return cast(car,car.at,vec(1000,0,200))end
+function at(c,x)return {component=c,point=vec(x,0,200)}end
+"""
+
+
+class VehicleGroundTests(unittest.TestCase):
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.lua.globals().factory = self.lua.execute(GROUND)
+        self.lua.execute(FIXTURE)
+
+    def test_local_camera_uses_closest_solid_and_leaves_hull_queries_alone(self):
+        self.lua.execute("""
+            assert(probe==nil);close()
+            ctx.replica=true
+            floor,close,sweep,access,cast,probe=factory(ctx)
+            local function look()return probe(car,car.at,vec(-600,0,400))end
+            assert(not pcall(look) and #queries==0)
+            car.client=true
+            assert(look()==1)
+            local a=object{camera=true,channel=0,time=.72}
+            local b=object{camera=true,channel=1,time=.4}
+            local weak=object{camera=true,channel=1,time=.1,response=1}
+            local solid=object{camera=true,channel=0,time=.15,mode=2}
+            responses=function()return {a,weak,solid,b}end
+            near(look(),.4)
+            a.inside=true;near(look(),0)
+            a.inside=false;a.time=0/0;assert(not pcall(look))
+            responses=function()return {weak,solid}end
+            assert(look()==1)
+            silent=true;assert(not pcall(look));silent=false
+            responses=function()return {wall}end
+            local turn=vec(0,0,0);turn.yaw=1
+            assert(sweep(car,car,boxes,turn)==true)
+            responses=function()return {trigger}end
+            assert(sweep(car,car,boxes,turn)==false and #logs==1 and logs[1]:find('GROUND|blocked'))
+            close();assert(not pcall(look) and removed==4)
+        """)
+
+    def test_mount_cast_clear_overlap_and_ground_probe_stay_separate(self):
+        self.lua.execute("""
+            arm()
+            assert(shot()==false)
+            responses=function()return {at(trigger,10),at(object{mode=2},20),at(object{response=0},50)}end
+            noReturn=true
+            assert(shot()==false)
+            responses=function()return {{component=wall,point=vec(0,0,100),normal=vec(0,0,.9)}}end
+            local z,n=floor(car,0,0,200,10);assert(z==100 and n==.9)
+            responses=nil;assert(shot()==false and #queries==4)
+            close();assert(shot()==nil and #queries==4)
+        """)
+
+    def test_mount_cast_stops_at_first_cover_player_or_physical_hull(self):
+        self.lua.execute("""
+            arm()
+            local friend=object{owner=rider,channel=2}
+            local hull=object{owner=object(),channel=2,mode=1}
+            for _,first in ipairs({wall,door,friend,hull,object{channel=5},object{channel=6},object{channel=7}}) do
+             local contact=at(first,40)
+             responses=function()return {at(trigger,20),contact,at(other,90)}end
+             local hit,c,p=shot()
+             -- Read the copied point after the native callback has expired.
+             contact.point.X=0
+             assert(hit==true and c==first and p.X==40 and p.Y==0 and p.Z==200)
+            end
+            responses=function(q)return {{component=hull,point=vec(-40,60,120)}}end
+            local hit,c,p=cast(car,car.at,vec(-80,120,40))
+            assert(hit and c==hull and p.X==-40 and p.Y==60 and p.Z==120)
+        """)
+
+    def test_mount_cast_no_penetration_or_borrowed_target_on_uncertain_hit(self):
+        self.lua.execute("""
+            arm()
+            for _,first in ipairs({at(nil,10),at(object{invalid=true},10),
+                {component=wall,inside=true,point=vec(10,0,200)},
+                {component=other,weak=true,point=vec(10,0,200)}}) do
+             responses=function()return {first,at(other,80)}end
+             local hit,c,p=shot()
+             assert(hit==true and c==nil and p.X==10)
+            end
+            responses=function()return {at(other,25),at(wall,25)}end
+            local hit,c,p=shot();assert(hit and not c and p.X==25)
+            responses=function()return {{component=wall},at(other,200)}end
+            hit,c,p=shot();assert(hit and not c and not p)
+            responses=function()return {at(other,500)}end
+            afterHook=function()other.invalid=true end
+            hit,c,p=shot();assert(hit and not c and p.X==500)
+        """)
+
+    def test_mount_cast_rejects_bad_callback_or_invalid_world(self):
+        self.lua.execute("""
+            arm()
+            responses=function()return {at(other,500)}end
+            for _,key in ipairs({'mismatch','truncated','silent','duplicate','expired'}) do
+             _G[key]=true;assert(shot()==nil,key);_G[key]=false
+             assert(shot()==true)
+            end
+            wrongCaller=rider;assert(shot()==nil);wrongCaller=nil
+            other.world=sys;assert(shot()==nil);other.world=nil
+            responses=function()return {at(other,50),at(wall,40)}end
+            assert(shot()==nil)
+            responses=function()return {at(other,1001)}end
+            assert(shot()==nil)
+            responses=function()return {{component=other,point=vec(40,12,200)}}end
+            assert(shot()==nil)
+            responses=function()return {at(boxes[1].component,30)}end
+            assert(shot()==nil)
+            responses=function()assert(shot()==nil);return {}end
+            assert(shot()==false)
+            afterHook=function()car.disabled=true end
+            assert(shot()==nil)
+        """)
+
+    def test_mount_cast_requires_authority_disabled_owned_capsule_and_valid_segment(self):
+        self.lua.execute("""
+            assert(shot()==nil)
+            arm()
+            car.client=true;assert(shot()==nil);car.client=false
+            car.disabled=true;assert(shot()==nil);car.disabled=false
+            car.RootComponent.mode=1;assert(shot()==nil);car.RootComponent.mode=0
+            car.RootComponent.owner=rider;assert(shot()==nil);car.RootComponent.owner=car
+            assert(cast(car,car.at,car.at)==nil)
+            assert(cast(car,car.at,vec(0,0/0,0))==nil)
+            assert(cast(car,vec(math.huge,0,0),car.at)==nil and #queries==0)
+        """)
+
+    def test_shrike_tilt_checks_the_wing_arc_even_when_stationary(self):
+        self.lua.execute("""
+            boxes={shape(vec(0,180,200),vec(20,10,5))}
+            -- Level wing clears the ledge, banking 12 degrees drops it through the surface.
+            responses=function(q)
+             if q.start.Z-q.size.Z<175 then return {wall} end
+             return {}
+            end
+            local d={X=0,Y=0,Z=.5}
+            assert(sweep(car,car,boxes,d,true)==false)
+            d.tilt={from=rot(-90),to=rot(-90,12,0)}
+            assert(sweep(car,car,boxes,d,true)==true,'bank clipped the ledge')
+            assert(boxes[1].extent.Z==5)
+            boxes[1].component.at.Z=310
+            assert(sweep(car,car,boxes,d,true)==false)
+            d.tilt.to.Roll=0/0
+            assert(sweep(car,car,boxes,d,true)==true)
+        """)
+
+    def test_rotating_nose_hits_wall_from_rest_and_can_steer_away(self):
+        self.lua.execute("""
+            boxes={shape(vec(240,0,200),vec(40,20,15))}
+            responses=function(q)
+             local a=math.rad(q.rotation.Yaw)
+             local reach=math.abs(math.sin(a))*q.size.X+math.abs(math.cos(a))*q.size.Y
+             if math.max(q.start.Y,q.finish.Y)+reach>25 then return {wall} end
+            end
+            local d=vec(0,0,0);d.yaw=4
+            local hit,i=sweep(car,car,boxes,d)
+            assert(hit and i==1 and #queries==1)
+            d.yaw=-4;assert(sweep(car,car,boxes,d,true)==false and #queries==3)
+            near(queries[3].finish.Y,240*math.sin(math.rad(-4)))
+            near(queries[3].size.Z,15)
+            near(boxes[1].extent.Y,20);near(boxes[1].component.at.Y,0)
+        """)
+
+    def test_translating_turn_covers_intermediate_arcs_and_rotated_corners(self):
+        self.lua.execute("""
+            boxes={shape(vec(100,0,220),vec(50,18,9),rot(20,10,15))}
+            local d=vec(20,-10,2);d.yaw=8
+            assert(sweep(car,car,boxes,d,true)==false and #queries==4)
+            for i,q in ipairs(queries) do
+             local a=math.rad(2*i)
+             near(q.finish.X,100*math.cos(a)+5*i);near(q.finish.Y,100*math.sin(a)-2.5*i)
+             near(q.finish.Z,220+.5*i)
+             near(q.rotation.Yaw,20+2*i-1);near(q.rotation.Pitch,10);near(q.rotation.Roll,15)
+             assert(q.size.X>50 and q.size.Y>18 and q.size.Z>9)
+             if i>1 then assert(q.start==queries[i-1].finish) end
+            end
+            responses=function(q)if q.rotation.Yaw==23 then return {door} end end
+            assert(sweep(car,car,boxes,d,true)==true and #queries==6)
+            d.yaw=0/0;assert(sweep(car,car,boxes,d,true)==true and #queries==6)
+            d.yaw=4;silent=true;assert(sweep(car,car,boxes,d,true)==true and #queries==7)
+        """)
+
+    def test_a_tilt_sweeps_each_box_through_its_whole_arc_from_the_pivot(self):
+        # Guard for shrike-tilt-clearance (#258, #906): the backend copy of vehicle_ground.lua pads every box by its
+        # distance from the vehicle pivot times the tilt angle, so a bank or pitch cannot swing a wing into cover.
+        self.lua.execute("""
+            boxes={shape(vec(100,0,220),vec(50,18,9))}
+            local d=vec(0,0,0)
+            assert(sweep(car,car,boxes,d,true)==false and #queries==1)
+            assert(queries[1].size.X==50 and queries[1].size.Y==18 and queries[1].size.Z==9)
+            d.tilt={from=rot(0,0,0),to=rot(0,10,5)}
+            assert(sweep(car,car,boxes,d,true)==false and #queries==2)
+            local q,o=queries[2],car:K2_GetActorLocation()
+            local radius=math.sqrt((100-o.X)^2+o.Y^2+(220-o.Z)^2)+math.sqrt(50^2+18^2+9^2)
+            near(q.size.X-50,radius*math.rad(15));near(q.size.Y-18,q.size.X-50);near(q.size.Z-9,q.size.X-50)
+            responses=function()return {door} end
+            assert(sweep(car,car,boxes,d,true)==true)
+            responses=nil
+            d.yaw=4;assert(sweep(car,car,boxes,d,true)==true)  -- a tilt is never checked with steering
+        """)
+
+    def test_board_from_a_large_rotated_hull_edge_with_3d_distance_limits(self):
+        self.lua.execute("""
+            boxes[1].component.rot=rot(90)
+            rider.at=vec(0,705,610)
+            assert(board()==true and #queries==1)
+            local q=queries[1]
+            assert(q.start==rider.at and q.finish.Z==250 and q.size.X==55 and q.size.Z>50)
+            rider.at.Y=705.01;assert(not board())
+            rider.at.Y=705;rider.at.Z=610.01;assert(not board())
+            rider.at=vec(520,705,250);assert(not board())
+            rider.at=vec(0,1001,200);assert(not board() and #queries==1)
+            boxes[2]=shape(vec(0,480,300),vec(75,75,70))
+            rider.at=vec(0,630,300)
+            assert(board() and queries[2].finish.Y==480)
+        """)
+
+    def test_boarding_requires_a_clear_path_to_the_hull(self):
+        self.lua.execute("""
+            rider.disabled=true;assert(not board() and #queries==0);rider.disabled=false
+            for _,obstacle in ipairs({wall,door,other}) do
+             responses=function()return {trigger,obstacle}end
+             assert(board()==nil)
+            end
+            responses=function()return {trigger}end
+            assert(board() and #queries==4)
+        """)
+
+    def test_exit_sweeps_upright_capsule_and_overhead_and_allows_midair(self):
+        self.lua.execute("""
+            rider.disabled=true
+            car.at.Z=8200;boxes[1].component.at.Z=8250
+            local pos=exit()
+            assert(pos and #queries==2)
+            near(pos.X,0);near(pos.Y,280+55+24);near(pos.Z,8200+110+8)
+            local q,h=queries[1],queries[2]
+            assert(q.start.X==0 and q.start.Y==0 and q.start.Z==pos.Z and q.finish==pos)
+            assert(q.size.X>=55 and q.size.Y>=55 and q.size.Z>=110)
+            assert(h.start==pos and h.finish.Z>pos.Z and h.finish.Y==pos.Y)
+            assert(car:GetActorEnableCollision() and not rider:GetActorEnableCollision())
+        """)
+
+    def test_opposite_side_after_wall_or_ceiling_never_skips_a_barrier(self):
+        self.lua.execute("""
+            responses=function(q)if q.finish.Y>0 then return {wall}end end
+            near(exit().Y,-359);assert(#queries==3)
+            responses=function(q)if q.finish.Y>0 and q.finish.Z>q.start.Z then return {door}end end
+            near(exit().Y,-359);assert(#queries==7)
+            responses=function(q)return q.finish.Y>0 and {wall} or {other} end
+            assert(not exit() and #queries==9)
+        """)
+
+    def test_wreck_only_tries_fore_and_aft_after_both_side_sweeps_fail(self):
+        self.lua.execute("""
+            rider.disabled=true
+            car.yaw=90
+            boxes[1].component.at.Y=25
+            boxes[1].component.rot=rot(90)
+            near(exit(true).X,-359);assert(#queries==2)
+            responses=function(q)
+             if math.abs(q.finish.X)>1 then return {wall} end
+             if ceiling and q.finish.Y>0 and q.finish.Z>q.start.Z then return {door} end
+            end
+            assert(not exit(false) and not exit(1) and #queries==6)
+            local pos=exit(true)
+            near(pos.X,0);near(pos.Y,465+25+55+24);near(pos.Z,318)
+            assert(#queries==10 and queries[9].finish==pos and queries[10].start==pos)
+            ceiling=true
+            pos=exit(true)
+            near(pos.X,0);near(pos.Y,-465+25-55-24)
+            assert(#queries==16 and queries[15].finish==pos and queries[16].start==pos)
+            for i=11,16 do
+             local q=queries[i]
+             assert(q.size.X>=55 and q.size.Y>=55 and q.size.Z>=110)
+             if i==14 or i==16 then assert(q.finish.Z>q.start.Z)
+             else near(q.start.X,0);near(q.start.Y,0);near(q.start.Z,318) end
+            end
+        """)
+
+    def test_no_wreck_egress_through_solid_or_unconfirmed_paths(self):
+        self.lua.execute("""
+            responses=function()return {other}end
+            assert(not exit(true) and #queries==4)
+            responses=function(q)
+             if q.finish.X>1 then silent=true;return {} end
+             return {wall}
+            end
+            assert(not exit(true) and #queries==7)
+            assert(car:GetActorEnableCollision())
+        """)
+
+    def test_turn_bank_offset_and_capsule_size_change_the_clearance(self):
+        self.lua.execute("""
+            car.at=vec(700,1500,200);car.yaw=90
+            cap.radius,cap.half=37,86
+            boxes={shape(vec(700,1500,200),vec(66,25,20)),
+                   shape(vec(580,1500,270),vec(70,60,130),rot(90,0,30))}
+            local pos=exit()
+            local support=120+60*math.cos(math.rad(30))+130*.5
+            near(pos.X,700-support-37-24);near(pos.Y,1500);near(pos.Z,294)
+            responses=function(q)if q.finish.X<700 then return {wall}end end
+            near(exit().X,700+66+37+24)
+            boxes={shape(car.at,vec(900,120,250))}
+            assert(not exit())
+        """)
+
+    def test_invalid_actors_and_missing_box_data_refuse_both_operations(self):
+        for change in ('rider.health=0', 'rider.health=math.huge', 'rider.bInitialized=false',
+                       'rider.world=sys', 'rider.client=true',
+                       'car.client=true', 'car.disabled=true', 'cap.owner=car', 'cap.half=20', 'cap.radius=0/0',
+                       'boxes={}', 'boxes[1].component.owner=rider', 'boxes[1].component.mode=0',
+                       'boxes[1].component.rot.Pitch=0/0', 'boxes[1].extent.Z=-12', 'car.yaw=0/0'):
+            with self.subTest(change=change):
+                self.lua.execute(FIXTURE)
+                self.lua.execute(change + '\nassert(not board() and not exit() and #queries==0)')
+
+    def test_ambiguous_query_or_death_during_trace_refuses_access(self):
+        self.lua.execute("""
+            responses=function()return {trigger}end
+            for _,key in ipairs({'mismatch','truncated','silent','duplicate','expired'}) do
+             _G[key]=true
+             assert(board()==nil and exit()==nil,key)
+             _G[key]=false
+             assert(board()==true)
+            end
+            responses=function()rider.health=0;return {}end
+            assert(not board());rider.health=100;assert(not exit())
+            close();close();assert(not board() and not exit() and removed==2)
+        """)
+
+
+class VehicleCrowdSweepTests(unittest.TestCase):
+    """FIX(vehicle-crowd-clear) #1036: players never stop a moving hull; the host clears them instead."""
+
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.lua.globals().factory = self.lua.execute(GROUND)
+        self.lua.execute(FIXTURE)
+
+    def test_a_player_never_blocks_a_driving_sweep_but_still_blocks_clearance(self):
+        self.lua.execute("""
+            local body=object{CharacterMovement=object()}
+            local player=object{owner=body,channel=2}
+            body.CapsuleComponent,body.RootComponent=player,player
+            responses=function() return {player} end
+            assert(sweep(car,car,boxes,vec(300,0,0))==false,'straight')
+            local turn=vec(0,0,0);turn.yaw=4
+            assert(sweep(car,car,boxes,turn)==false,'a turn is stopped by a player')
+            local tilt=vec(0,0,.5);tilt.tilt={from=rot(),to=rot(0,10,0)}
+            assert(sweep(car,car,boxes,tilt)==false,'a tilt is stopped by a player')
+            assert(sweep(car,car,boxes,vec(0,0,.5),true)==true,'clearance must still see players')
+            responses=function() return {wall} end
+            assert(sweep(car,car,boxes,vec(300,0,0))==true and sweep(car,car,boxes,turn)==true)
+        """)
+
+    def test_another_vehicles_hull_still_blocks_every_driving_sweep(self):
+        self.lua.execute("""
+            local tank=object{CharacterMovement=object()}
+            tank.CapsuleComponent=object{owner=tank,mode=0}
+            tank.RootComponent=tank.CapsuleComponent
+            local hullBox=object{owner=tank,channel=2}
+            responses=function() return {hullBox} end
+            local turn=vec(0,0,0);turn.yaw=4
+            assert(sweep(car,car,boxes,vec(300,0,0))==true,'straight into another hull')
+            assert(sweep(car,car,boxes,turn)==true,'turning into another hull')
+        """)
+
+    def test_the_crowd_lists_each_walking_body_once_and_never_a_hull(self):
+        self.lua.execute("""
+            local function body()
+             local b=object{CharacterMovement=object()}
+             local c=object{owner=b,channel=2}
+             b.CapsuleComponent,b.RootComponent=c,c
+             return b,c
+            end
+            local one,c1=body()
+            local two,c2=body()
+            local tank=object{CharacterMovement=object()}
+            local hullBox=object{owner=tank,channel=2}
+            boxes={shape(vec(0,0,250),vec(465,280,120)),shape(vec(0,300,250),vec(100,100,100))}
+            responses=function() return {c1,hullBox,c2,c1,wall} end
+            local found=crowd(car,boxes)
+            assert(#found==2 and found[1]==one and found[2]==two)
+            local q=queries[#queries]
+            assert(q.finish.Z-q.start.Z==.5 and q.finish.X==q.start.X and q.finish.Y==q.start.Y)
+        """)
+
+
+class VehicleCrowdPathTests(unittest.TestCase):
+    """FIX(vehicle-crowd-clear) #1036: an accepted move is searched along its whole path, not only at its end."""
+
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.lua.globals().factory = self.lua.execute(GROUND)
+        self.lua.execute(FIXTURE)
+
+    def test_a_path_query_runs_from_where_the_boxes_were_to_where_they_are(self):
+        self.lua.execute("""
+            local before=#queries
+            assert(crowd(car,boxes,vec(300,0,0)))
+            local q=queries[before+1]
+            local at=boxes[1].component.at
+            assert(q.start.X==at.X-300 and q.finish.X==at.X and q.start.Y==at.Y and q.finish.Z==at.Z)
+            before=#queries
+            assert(crowd(car,boxes))
+            q=queries[before+1]
+            assert(q.start.X==at.X and q.finish.X==at.X and q.finish.Z==at.Z+.5,'no path: inside the boxes')
+        """)
+
+
+class VehicleCrowdExitGuardTests(unittest.TestCase):
+    """FIX(vehicle-crowd-exit-corridor) #1036 guard: a body the hull reached is put only where a path from the body
+    itself is clear of walls, objects and force fields, with none of the vehicle's field exceptions, so it stays on
+    its own side of a field wherever the hull is."""
+
+    SOLIDS = """
+        -- Axis-aligned solids against the swept trace box (every eviction trace is upright).
+        solids={}
+        function solid(at,half,c) solids[#solids+1]={at=at,half=half,c=c} end
+        local function crosses(q,s)
+         local t0,t1=0,1
+         for _,k in ipairs({'X','Y','Z'}) do
+          local a,d=q.start[k]-s.at[k],q.finish[k]-q.start[k]
+          local r=s.half[k]+q.size[k]
+          if math.abs(d)<1e-9 then if math.abs(a)>=r then return false end
+          else
+           local u,v=(-r-a)/d,(r-a)/d
+           if u>v then u,v=v,u end
+           t0,t1=math.max(t0,u),math.min(t1,v)
+          end
+         end
+         return t0<t1
+        end
+        -- Upright walls at any angle: n is the wall's unit normal, d its offset, w half its thickness.
+        planes={}
+        function plane(nx,ny,d,w,c) planes[#planes+1]={nx=nx,ny=ny,d=d,w=w,c=c} end
+        local function meets(q,w)
+         local s=q.size.X*math.abs(w.nx)+q.size.Y*math.abs(w.ny)
+         local a=q.start.X*w.nx+q.start.Y*w.ny
+         local b=q.finish.X*w.nx+q.finish.Y*w.ny
+         return math.min(a,b)-s<w.d+w.w and math.max(a,b)+s>w.d-w.w
+        end
+        responses=function(q)
+         local out={}
+         for _,s in ipairs(solids) do if crosses(q,s) then out[#out+1]=s.c end end
+         for _,w in ipairs(planes) do if meets(q,w) then out[#out+1]=w.c end end
+         return out
+        end
+        field=object{channel=1}
+    """
+
+    def setUp(self, ground=None):
+        self.lua = LuaRuntime()
+        self.lua.globals().factory = self.lua.execute(ground or GROUND)
+        self.lua.execute(FIXTURE)
+        self.lua.execute(self.SOLIDS)
+        self.lua.execute("""
+            local fctx={}
+            for k,v in pairs(ctx) do fctx[k]=v end
+            fieldAsked=0
+            fctx.fieldIgnores=function() fieldAsked=fieldAsked+1;return {field} end
+            evict=select(8,factory(fctx))
+        """)
+
+    def test_guard_a_body_beyond_a_field_the_hull_is_through_never_changes_side(self):
+        # The hull (x -465..465) spans a field: its centre on one side, the body on the other.
+        for sign in (1, -1):
+            self.lua.execute(f"""
+                solids={{}}
+                solid(vec({sign}*330,0,200),vec(5,2000,2000),field)
+                rider.at=vec({sign}*430,60,200)
+                local spot=evict(car,rider,boxes)
+                assert(fieldAsked==0,'the eviction took the vehicle field exceptions')
+                assert(spot~=nil,'the check was confirmed')
+                assert(spot==false or {sign}*spot.X>335,'the body must stay on its own side of the field')
+                rider.at=vec({sign}*200,60,200)
+                spot=evict(car,rider,boxes)
+                assert(spot and {sign}*spot.X<325,'a body inside stays inside')
+            """)
+
+    def test_guard_every_eviction_path_starts_at_the_body_and_counts_walls_objects_and_fields(self):
+        self.lua.execute("""
+            rider.at=vec(100,60,200)
+            local before=#queries
+            assert(evict(car,rider,boxes))
+            assert(#queries>before)
+            for i=before+1,#queries do
+             local q=queries[i]
+             assert(#q.ignore==2 and q.ignore[1]==rider and q.ignore[2]==car,'an exception in the eviction path')
+            end
+            assert(queries[before+1].start.X==100 and queries[before+1].start.Y==60,'the path starts at the body')
+            for _,c in ipairs({wall,door,other,field}) do
+             -- Every way out closed, the body's own place free.
+             responses=function(q) if q.start.X~=q.finish.X or q.start.Y~=q.finish.Y then return {c} end return {} end
+             assert(evict(car,rider,boxes)==false,'no room must leave the body where it is')
+            end
+        """)
+
+    # The fixture's body: radius 55, half height 110, inside the hull (x -465..465, y -280..280).
+    def test_guard_a_body_with_its_back_to_a_wall_is_moved_aside(self):
+        self.lua.execute("""
+            rider.at=vec(350,100,200)
+            plane(1,0,406,1,wall)  -- the wall's face 55 cm behind the body: touching
+            local spot=evict(car,rider,boxes)
+            assert(spot,'a body touching a wall, both sides free, had no room')
+            assert(spot.X==350 and spot.Y>280)
+        """)
+
+    def test_guard_a_body_against_a_wall_at_45_degrees_is_moved_aside(self):
+        self.lua.execute("""
+            rider.at=vec(350,100,200)
+            local n=1/math.sqrt(2)
+            plane(n,n,(350+100)*n+56,1,wall)  -- face exactly one radius from the body, at 45 degrees
+            local spot=evict(car,rider,boxes)
+            assert(spot,'a body touching an angled wall had no room')
+            assert((spot.X+spot.Y)*n<(350+100)*n,'moved away from the wall, never into it')
+        """)
+
+    def test_guard_a_body_standing_in_a_field_is_unknown_never_no_room(self):
+        self.lua.execute("""
+            rider.at=vec(350,100,200)
+            plane(1,0,350,5,field)
+            assert(evict(car,rider,boxes)==nil,'a body already in a field must hold the hull, never be crushed')
+        """)
+
+    def test_guard_fails_with_a_box_larger_than_the_body_or_no_start_check(self):
+        # Proof: a box 2 cm larger than the capsule, or no check of the start, fails the three guards above.
+        extent = "local extent={X=radius*.65,Y=radius*.65,Z=math.max(half-8,half*.5)}"
+        start = "    if open(start,{X=start.X,Y=start.Y,Z=start.Z+.5}) then lifts[#lifts+1]=start end"
+        cases = ((GROUND.replace(extent, "local extent={X=radius+2,Y=radius+2,Z=half+4}"),
+                  ('test_guard_a_body_with_its_back_to_a_wall_is_moved_aside',
+                   'test_guard_a_body_against_a_wall_at_45_degrees_is_moved_aside')),
+                 (GROUND.replace(start, "    lifts[#lifts+1]=start"),
+                  ('test_guard_a_body_standing_in_a_field_is_unknown_never_no_room',)))
+        for broken, guards in cases:
+            self.assertNotEqual(broken, GROUND)
+            for guard in guards:
+                self.setUp(broken)
+                with self.assertRaises(LuaError):
+                    getattr(self, guard)()
+
+    def test_two_bodies_side_by_side_get_spots_apart(self):
+        self.lua.execute("""
+            rider.at=vec(100,100,200)
+            local first=evict(car,rider,boxes,{})
+            rider.at=vec(100,190,200)
+            local second=evict(car,rider,boxes,{first})
+            assert(first and second)
+            local d=math.sqrt((first.X-second.X)^2+(first.Y-second.Y)^2)
+            assert(d>=2*55+8,'two bodies put on the same spot')
+            assert(second.Y>280,'still out on its own side')
+        """)
+
+    def test_a_body_is_put_out_on_its_own_side(self):
+        self.lua.execute("""
+            rider.at=vec(100,-150,200)
+            local spot=evict(car,rider,boxes)
+            assert(spot and spot.Y<-280,'left stays left')
+            rider.at=vec(100,150,200)
+            spot=evict(car,rider,boxes)
+            assert(spot and spot.Y>280,'right stays right')
+        """)
+
+    def test_other_players_never_count_as_no_room(self):
+        self.lua.execute("""
+            local other=object{CharacterMovement=object()}
+            local capsule=object{owner=other,channel=2}
+            other.CapsuleComponent,other.RootComponent=capsule,capsule
+            responses=function() return {capsule} end
+            rider.at=vec(100,60,200)
+            assert(evict(car,rider,boxes),'a player beside the hull left no room')
+        """)
+
+    def test_an_unconfirmed_check_is_unknown_not_no_room(self):
+        self.lua.execute("""
+            rider.at=vec(100,60,200)
+            silent=true
+            assert(evict(car,rider,boxes)==nil)
+            silent=false
+            assert(evict(car,rider,boxes))
+        """)
+
+    def test_guard_fails_when_the_eviction_starts_at_the_hull_or_takes_field_exceptions(self):
+        # Proof: each change on its own lets the field guard above catch a body put through the field.
+        start = "    local start={X=from.X,Y=from.Y,Z=from.Z+lift}"
+        pos = "      local pos={X=from.X+axis.X*out,Y=from.Y+axis.Y*out,Z=start.Z}"
+        ignores = "{0,1,2},true,{body,car},0,{},true,clear,clear,0).block"
+        # The hull-centre corridor: the path and the spot worked out from the hull, not from the body.
+        for broken in (GROUND.replace(start, "    local start={X=at.X,Y=at.Y,Z=from.Z+lift}").replace(
+                           pos, "      local pos={X=at.X+axis.X*reach,Y=at.Y+axis.Y*reach,Z=start.Z}"),
+                       GROUND.replace(ignores, "{0,1,2},true,(function() local ig={body,car};for _,x in ipairs("
+                                               "env.fieldIgnores and env.fieldIgnores() or {}) do ig[#ig+1]=x end;"
+                                               "return ig end)(),0,{},true,clear,clear,0).block")):
+            self.assertNotEqual(broken, GROUND)
+            self.setUp(broken)
+            with self.assertRaises(LuaError):
+                self.lua.execute("""
+                    solid(vec(330,0,200),vec(5,2000,2000),field)
+                    rider.at=vec(430,60,200)
+                    local spot=evict(car,rider,boxes)
+                    assert(fieldAsked==0,'the eviction took the vehicle field exceptions')
+                    assert(spot==false or spot.X>335,'the body must stay on its own side of the field')
+                """)

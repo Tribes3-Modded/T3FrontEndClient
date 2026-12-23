@@ -2772,6 +2772,57 @@
       "in_game": "pending (host side)"
     },
     {
+      "id": "vehicle-crowd-clear",
+      "issues": [
+        1036
+      ],
+      "summary": "The Starter predicts a driven hull as the host decides it (T3BackEndServer#1036): players and bots never stop it, straight or turning, while walls, objects and other vehicles' hulls still do; the host clears anyone the hull reaches.",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's walker() telling a body's root capsule from another vehicle's hull boxes.",
+        "ctx.turnCrew (vehicle_station.lua) listing this hull's own crew, left out of every driving sweep."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_a_walking_player_never_stops_the_local_prediction_but_a_wall_does",
+        "test_vehicle_client.VehicleClientTests.test_local_turn_ignores_only_the_current_hulls_attached_crew",
+        "test_vehicle_ground.VehicleCrowdSweepTests.test_a_player_never_blocks_a_driving_sweep_but_still_blocks_clearance",
+        "test_vehicle_ground.VehicleCrowdSweepTests.test_another_vehicles_hull_still_blocks_every_driving_sweep",
+        "test_vehicle_ground.VehicleCrowdPathTests.test_a_path_query_runs_from_where_the_boxes_were_to_where_they_are"
+      ],
+      "in_game": "pending: drive a Grav Cycle into a standing player and turn into them; the hull no longer snaps back on the driver's screen."
+    },
+    {
+      "id": "vehicle-crowd-exit-corridor",
+      "issues": [
+        1036
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: the shared vehicle_ground.lua's evict() places a body a driven hull reached by a path from the body's own position, with a box inside its capsule, counting walls, objects, the ground and force fields, so the body stays on its own side of them. The Starter keeps the file byte for byte (shared-contracts.json).",
+      "code": [
+        "runtime-fixes/vehicle_ground.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's evict() tracing from the body's own position with ignore exactly {body, hull} and every collision type.",
+        "shared-contracts.json pinning vehicle_ground.lua to the host's copy."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_a_body_against_a_wall_at_45_degrees_is_moved_aside",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_a_body_beyond_a_field_the_hull_is_through_never_changes_side",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_a_body_standing_in_a_field_is_unknown_never_no_room",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_a_body_with_its_back_to_a_wall_is_moved_aside",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_every_eviction_path_starts_at_the_body_and_counts_walls_objects_and_fields",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_fails_when_the_eviction_starts_at_the_hull_or_takes_field_exceptions",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_guard_fails_with_a_box_larger_than_the_body_or_no_start_check",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_a_body_is_put_out_on_its_own_side",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_an_unconfirmed_check_is_unknown_not_no_room",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_other_players_never_count_as_no_room",
+        "test_vehicle_ground.VehicleCrowdExitGuardTests.test_two_bodies_side_by_side_get_spots_apart"
+      ],
+      "in_game": "pending: checked on the host (T3BackEndServer#1036); the Starter only keeps the shared file."
+    },
+    {
       "id": "fix-removal-ci",
       "issues": [622],
       "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
