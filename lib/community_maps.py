@@ -39,12 +39,8 @@ MAX_EQUIPMENT_COUNT = 1000
 # Depends on: the host's powered_shields.lua reading rules.deployables, and the client's lobby field offering these values.
 FORCE_FIELD_CHOICES = {'force_field_players': ('team', 'enemy', 'none', 'all'), 'force_field_shots': ('all', 'none'),
                        'force_field_flags': ('blocked', 'pass'), 'force_field_deployables': ('blocked', 'pass')}
-# FIX(vehicle-empty-timer) #1033: vehicle_empty_seconds, how long an empty vehicle stays before it is destroyed
-# (0 keeps it until it is destroyed). VEHICLE_PRESET_TA is TA's value (TrVehicle m_fTimeToReset 60), used when the
-# lobby sends none; other games' rules are in docs/GAME_PRESETS.md.
-# Depends on: match_roster writing vehicle_rules as matchVehicleRules and vehicle_host.lua reading empty_seconds.
-VEHICLE_NUMBERS = {'vehicle_empty_seconds': (0, 600)}
-VEHICLE_PRESET_TA = {'vehicle_empty_seconds': 60}
+# Don't add keys here: a Starter that doesn't know a boundary key refuses the match. New settings go in the host's
+# gameplay_settings.py and travel in the lobby's gameplay field (#992).
 BOUNDARY_FLAGS = ('warn_players', 'flag_pickup_outside', 'apply_flight_ceiling', 'apply_kill_floor')
 BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
     'flag_return_delay_s': (1, 60, True),
@@ -57,7 +53,7 @@ BOUNDARY_NUMBERS = {  # key: (low, high, whole seconds)
 def validated_boundary(value):
     """Validate boundary mutator settings and return a plain copy. Raises ValueError."""
     known = (BOUNDARY_CHOICES.keys() | set(BOUNDARY_FLAGS) | BOUNDARY_NUMBERS.keys() | BASE_POWER_CHOICES.keys()
-             | FORCE_FIELD_CHOICES.keys() | VEHICLE_NUMBERS.keys())
+             | FORCE_FIELD_CHOICES.keys())
     if not isinstance(value, dict) or not value or not value.keys() <= known:
         raise ValueError('Invalid boundary settings.')
     result = {}
@@ -69,10 +65,6 @@ def validated_boundary(value):
             if item not in FORCE_FIELD_CHOICES[key]:
                 raise ValueError(f'Choose a valid {key.replace("_", " ")} setting: '
                                  + ', '.join(FORCE_FIELD_CHOICES[key]) + '.')
-        elif key in VEHICLE_NUMBERS:
-            low, high = VEHICLE_NUMBERS[key]
-            if type(item) is not int or not low <= item <= high:
-                raise ValueError(f'The {key.replace("_", " ")} setting must be a whole number from {low} to {high}.')
         elif key in BOUNDARY_CHOICES:
             if item not in BOUNDARY_CHOICES[key]:
                 raise ValueError(f'Choose a valid boundary {key.replace("_", " ")}.')
@@ -143,12 +135,6 @@ def force_field_choices(lobby=None):
     lobby = lobby or {}
     return {key.removeprefix('force_field_'): lobby[key] for key, states in FORCE_FIELD_CHOICES.items()
             if lobby.get(key) in states}
-
-
-def vehicle_rules(lobby=None):
-    """The vehicle rules for one match: {'empty_seconds': n}. A setting the lobby leaves out takes the TA preset."""
-    lobby = lobby or {}
-    return {key.removeprefix('vehicle_'): lobby.get(key, VEHICLE_PRESET_TA[key]) for key in VEHICLE_NUMBERS}
 
 
 def base_power_choices(radar_power, lobby=None, mode=None, mode_default=None):

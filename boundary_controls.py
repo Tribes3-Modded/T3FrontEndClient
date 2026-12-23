@@ -6,6 +6,7 @@ result at match start (T3BackEndServer#115). Settings and per-game defaults:
 T3BackEndServer docs/BOUNDARY_LAYER.md.
 """
 
+import re
 import tkinter as tk
 from tkinter import ttk
 
@@ -53,14 +54,8 @@ FIELDS = (
     # FIX(force-field-deployable-block) T3BackEndServer#1004: deploying through or into a powered field (every game:
     # refused). Depends on: community_maps.FORCE_FIELD_CHOICES['force_field_deployables'].
     ('force_field_deployables', 'Deploying through force fields', (('blocked', 'Refused'), ('pass', 'Allowed'))),
-    # FIX(vehicle-empty-timer) T3BackEndServer#1033: how long an empty vehicle stays before it is destroyed. Left on
-    # the map default, the host uses the TA preset (60 s).
-    # Depends on: community_maps.VEHICLE_NUMBERS['vehicle_empty_seconds'], shared with the host, which applies it.
-    ('vehicle_empty_seconds', 'Empty vehicle stays (s)',
-     ((0, 'Until destroyed'), *((n, str(n)) for n in (15, 30, 60, 120)))),
 )
-NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float,
-           'vehicle_empty_seconds': int}
+NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 
 
 def text_for(key, value):
@@ -196,3 +191,245 @@ class BoundaryDialog:
             return
         self.window.destroy()
         self.apply(override)
+
+
+# Gameplay settings (T3BackEndServer#992). The host lists the settings it applies in the capabilities reply
+# (``gameplaySettings``), and the lobby's changes travel in ``gameplay``. Nothing here names a setting, so a new one needs
+# no Starter change, and an older host shows none.
+# FIX(gameplay-field) T3BackEndServer#992
+# Depends on: the host checking every key and value itself.
+MAX_ROWS = 256
+
+
+def _number(value):
+    return type(value) in (int, float) and abs(value) <= 1_000_000
+
+
+def _setting_value(value):
+    return type(value) is bool or _number(value) or isinstance(value, str) and 0 < len(value) <= 32
+
+
+def _setting_text(value, limit=80):
+    return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable()
+
+
+def gameplay_rows(caps):
+    """The host's setting descriptions that this Starter can draw; a malformed one is left out."""
+    # FIX(vehicle-empty-timer) T3BackEndServer#1033: the empty-vehicle time is one of these rows.
+    # Depends on: the host describing vehicle_empty_seconds in gameplaySettings (its gameplay_settings.py).
+    rows = (caps or {}).get('gameplaySettings')
+    result = []
+    for row in rows[:MAX_ROWS] if isinstance(rows, list) else ():
+        if (not isinstance(row, dict) or not _setting_text(row.get('key'), 48) or not _setting_text(row.get('label'))
+                or not _setting_text(row.get('section')) or not _setting_value(row.get('default'))
+                or not isinstance(row.get('choices'), list) or not 1 <= len(row['choices']) <= MAX_ROWS
+                or any(not isinstance(choice, list) or len(choice) != 2 or not _setting_value(choice[0])
+                       or not _setting_text(choice[1]) for choice in row['choices'])
+                or any(known['key'] == row['key'] for known in result)):
+            continue
+        number = 'low' in row or 'high' in row
+        if number and not (_number(row.get('low')) and _number(row.get('high')) and row['low'] <= row['high']
+                           and type(row.get('decimals', 0)) is int and 0 <= row.get('decimals', 0) <= 6 and (row.get('unit') is None or _setting_text(row['unit'], 12))):
+            continue
+        applies = row.get('applies', [])
+        if not isinstance(applies, list) or len(applies) > 8 or any(
+                not isinstance(rule, list) or len(rule) != 3 or not _setting_text(rule[0]) or not _setting_text(rule[2])
+                or not isinstance(rule[1], list) or not all(_setting_value(value) for value in rule[1]) for rule in applies):
+            continue
+        result.append(row)
+    return result
+
+
+def gameplay_unused(row, room, choices, rows):
+    """Why a setting does nothing in this lobby, in the host's words, or None where it counts."""
+    for field, accepted, reason in row.get('applies', []):
+        if field.startswith('gameplay.'):
+            key = field.removeprefix('gameplay.')
+            value = choices.get(key, next((other['default'] for other in rows if other['key'] == key), None))
+        else:
+            value = (room or {}).get(field)
+        if not any(_same(value, item) for item in accepted):
+            return reason
+    return None
+
+
+def _same(first, second):
+    return (_number(first) and _number(second) or type(first) is type(second)) and first == second
+
+
+def gameplay_text(row, value):
+    """A value in the host's own words, e.g. 'Until destroyed' or '15 s'."""
+    text = next((text for choice, text in row['choices'] if _same(choice, value)), str(value))
+    return f"{text} {row['unit']}" if row.get('unit') and text == str(value) else text
+
+
+def gameplay_accepts(row, value):
+    if 'low' in row:
+        decimals = row.get('decimals', 0)
+        return (_number(value) and (decimals or type(value) is int) and row['low'] <= value <= row['high']
+                and round(value, decimals) == value)
+    return any(_same(choice, value) for choice, _ in row['choices'])
+
+
+def supported_gameplay(choices, rows):
+    """Split choices into those this host accepts and the keys it doesn't."""
+    known = {row['key']: row for row in rows}
+    kept = {key: value for key, value in (choices or {}).items()
+            if key in known and gameplay_accepts(known[key], value)}
+    return kept, sorted((choices or {}).keys() - kept.keys())
+
+
+def _short_list(items):
+    return items[:4] + [f'and {len(items) - 4} more'] if len(items) > 4 else items
+
+
+def gameplay_summary(choices, rows, room=None):
+    """What the leader changed, e.g. 'Changed: Empty vehicle stays: 15 s', and which settings do nothing here."""
+    changed = [f"{row['label']}: {gameplay_text(row, choices[row['key']])}" for row in rows if row['key'] in choices]
+    text = 'Changed: ' + ' · '.join(_short_list(changed)) if changed else 'Every setting is on its default.'
+    unused = [f"{row['label']} ({reason})" for row in rows if (reason := gameplay_unused(row, room, choices, rows))]
+    return text + ('\nNot used in this lobby: ' + ' · '.join(_short_list(unused)) if unused else '')
+
+
+def gameplay_default(row):
+    return f"Default ({gameplay_text(row, row['default'])})"
+
+
+def parse_gameplay(row, text):
+    """Turn a control's text into a value, or None for the default. Raises ValueError."""
+    text = text.strip()
+    if not text or text == gameplay_default(row):
+        return None
+    for value, _ in row['choices']:
+        if text == gameplay_text(row, value):
+            return value
+    if 'low' in row:
+        digits = text.removesuffix(row.get('unit') or '').strip()
+        if re.fullmatch(r'-?[0-9]{1,7}(\.[0-9]{1,6})?', digits):
+            value = float(digits) if '.' in digits else int(digits)
+            if gameplay_accepts(row, value):
+                return value
+        decimals = row.get('decimals', 0)
+        kind = f'number with up to {decimals} decimals' if decimals else 'whole number'
+        raise ValueError(f"{row['label']}: choose a {kind} from {row['low']} to {row['high']}.")
+    raise ValueError(f"Choose a value for {row['label']}.")
+
+
+class GameplayDialog:
+    """Every gameplay setting the host offers, by section; each can stay on its default. The host marks the detailed ones
+    as advanced, and they show only when the player asks for them."""
+
+    def __init__(self, parent, rows, choices, apply, room=None):
+        self.rows, self.apply, self.room = rows, apply, room
+        self.notes = {}  # key -> the line that says a setting does nothing in this lobby
+        self.window = window = tk.Toplevel(parent)
+        window.title('Gameplay settings')
+        window.transient(parent.winfo_toplevel())
+        window.resizable(False, False)
+        outer = ttk.Frame(window, padding=14)
+        outer.pack(fill='both', expand=True)
+        self.advanced = tk.BooleanVar(window, value=False)
+        if any(row.get('advanced') is True for row in rows):
+            ttk.Checkbutton(outer, text='Show advanced settings', variable=self.advanced, command=self.show).pack(anchor='w')
+        view = ttk.Frame(outer)
+        view.pack(fill='both', expand=True)
+        self.canvas = canvas = tk.Canvas(view, highlightthickness=0, borderwidth=0)
+        self.scroll = ttk.Scrollbar(view, orient='vertical', command=canvas.yview)
+        canvas.configure(yscrollcommand=self.scroll.set)
+        canvas.pack(side='left', fill='both', expand=True)
+        self.body = body = ttk.Frame(canvas)
+        canvas.create_window(0, 0, window=body, anchor='nw')
+        window.bind('<MouseWheel>', self.wheel)
+        self.detail = []  # the widgets of the advanced settings, and of sections that hold nothing else
+        self.fields, line = {}, 0
+        for section in dict.fromkeys(row['section'] for row in rows):
+            heading = ttk.Label(body, text=section, font=('Segoe UI', 10, 'bold'))
+            heading.grid(row=line, column=0, columnspan=2, sticky='w', pady=(8 if line else 0, 2))
+            if all(row.get('advanced') is True for row in rows if row['section'] == section):
+                self.detail.append(heading)
+            line += 1
+            for row in (row for row in rows if row['section'] == section):
+                label = ttk.Label(body, text=row['label'])
+                label.grid(row=line, column=0, sticky='w', padx=(0, 10), pady=2)
+                values = (gameplay_default(row), *(gameplay_text(row, value) for value, _ in row['choices']))
+                box = ttk.Combobox(body, values=values, width=30, state='normal' if 'low' in row else 'readonly')
+                box.set(gameplay_text(row, choices[row['key']]) if row['key'] in choices else values[0])
+                box.grid(row=line, column=1, sticky='w', pady=2)
+                box.bind('<MouseWheel>', self.wheel_over_field)
+                self.fields[row['key']] = box
+                if row.get('advanced') is True:
+                    self.detail += (label, box)
+                line += 1
+                if row.get('applies'):
+                    note = ttk.Label(body, foreground='#8a6d3b', wraplength=420)
+                    note.grid(row=line, column=0, columnspan=2, sticky='w', pady=(0, 2))
+                    self.notes[row['key']] = note
+                    line += 1
+                for event in ('<<ComboboxSelected>>', '<FocusOut>'):
+                    box.bind(event, lambda _event: self.show())
+        self.error = tk.StringVar(window)
+        ttk.Label(outer, textvariable=self.error, foreground='#c0392b', wraplength=420).pack(anchor='w', pady=(6, 0))
+        actions = ttk.Frame(outer)
+        actions.pack(fill='x', pady=(10, 0))
+        ttk.Button(actions, text='Reset to defaults', command=self.reset).pack(side='left')
+        ttk.Button(actions, text='Apply', command=self.submit).pack(side='right')
+        ttk.Button(actions, text='Cancel', command=window.destroy).pack(side='right', padx=6)
+        # A changed advanced setting is never hidden from the leader.
+        self.advanced.set(any(row.get('advanced') is True and row['key'] in choices for row in rows))
+        self.show()
+
+    def show(self):
+        for widget in self.detail:
+            widget.grid() if self.advanced.get() else widget.grid_remove()
+        choices = self.values(strict=False)
+        for row in self.rows:
+            if row['key'] in self.notes:
+                note, reason = self.notes[row['key']], gameplay_unused(row, self.room, choices, self.rows)
+                note.configure(text=f'Not used in this lobby: {reason}.' if reason else '')
+                hidden = row.get('advanced') is True and not self.advanced.get()
+                note.grid() if reason and not hidden else note.grid_remove()
+        self.body.update_idletasks()
+        width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
+        limit = max(200, self.window.winfo_screenheight() - 320)
+        self.canvas.configure(width=width, height=min(height, limit), scrollregion=(0, 0, width, height))
+        if height > limit:
+            self.scroll.pack(side='right', fill='y')
+        else:
+            self.scroll.pack_forget()
+            self.canvas.yview_moveto(0)
+
+    def wheel(self, event):
+        if self.scroll.winfo_manager():
+            self.canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units')
+
+    def wheel_over_field(self, event):
+        self.wheel(event)
+        return 'break'  # Scrolling the list must not change a value.
+
+    def reset(self):
+        for row in self.rows:
+            self.fields[row['key']].set(gameplay_default(row))
+        self.show()
+
+    def values(self, *, strict=True):
+        """The changes in the fields. Text that is no valid value raises ValueError, or is skipped when not strict."""
+        result = {}
+        for row in self.rows:
+            try:
+                value = parse_gameplay(row, self.fields[row['key']].get())
+            except ValueError:
+                if strict:
+                    raise
+                continue
+            if value is not None:
+                result[row['key']] = value
+        return result
+
+    def submit(self):
+        try:
+            values = self.values()
+        except ValueError as error:
+            self.error.set(str(error))
+            return
+        self.window.destroy()
+        self.apply(values)

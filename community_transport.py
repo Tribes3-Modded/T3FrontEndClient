@@ -198,7 +198,7 @@ def projectile_runtime_lua(runtime, *, directory=None, file=None):
             +'},keys={'+keys+'}'+source+'})\n')
 
 
-MAX_RULE_PRESET_BYTES = 8192
+MAX_RULE_PRESET_BYTES = 16384
 
 
 # Optional room.kickEnabled. POST /api/kick takes code, playerId and current matchId (null in setup).
@@ -210,8 +210,30 @@ CONNECT_GRACE_LIMITS = (60, 90, 120, 180, 300)
 CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'inGame': 'In game'}
 
 
+# FIX(gameplay-field) T3BackEndServer#992
+# Depends on: the host checking keys and values itself (its gameplay_settings.py); here only the shape is known.
+MAX_GAMEPLAY_SETTINGS = 256
+GAMEPLAY_KEY = re.compile('[a-z][a-z0-9_]{0,47}')
+
+
+def validated_gameplay_choices(value):
+    """Check the shape of a lobby's gameplay choices ({key: value}, None for no changes) and return a copy.
+
+    The host's own settings list decides which keys and values exist (T3BackEndServer gameplay_settings.py), so a
+    Starter can carry a setting that is newer than itself."""
+    if value is None:
+        return {}
+    if (not isinstance(value, dict) or len(value) > MAX_GAMEPLAY_SETTINGS
+            or any(not isinstance(key, str) or GAMEPLAY_KEY.fullmatch(key) is None for key in value)
+            or any(type(item) is not bool and not (type(item) in (int, float) and abs(item) <= 1_000_000)
+                   and not (isinstance(item, str) and 0 < len(item) <= 32 and item.isprintable())
+                   for item in value.values())):
+        raise ValueError('Invalid gameplay settings.')
+    return dict(value)
+
+
 def validated_match_rule_preset(value):
-    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps'}
+    fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps', 'gameplay'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
             or not (value.keys() & fields) or not value.keys() <= fields | {'version'}):
         raise ValueError('Invalid lobby rule set.')
@@ -229,6 +251,8 @@ def validated_match_rule_preset(value):
         result['weather'] = weather
     if 'boundary' in value:
         result['boundary'] = None if value['boundary'] is None else validated_boundary(value['boundary'])
+    if 'gameplay' in value:
+        result['gameplay'] = validated_gameplay_choices(value['gameplay'])
     if 'teamBalanceLimit' in value:
         limit = value['teamBalanceLimit']
         if type(limit) is not int or not 1 <= limit <= 12:
@@ -381,7 +405,8 @@ class CommunityClient:
         if data is not None:
             method = 'POST'
             body = json.dumps(data, ensure_ascii=True).encode('utf-8')
-            if len(body) > (8192 if path == 'weapon-finishes' and data.get('studio') is True else 4096):
+            limit = 8192 if path == 'weapon-finishes' and data.get('studio') is True else 16384 if path == 'rules' else 4096
+            if len(body) > limit:
                 raise CommunityError('Request is too large.')
             headers.update({'Content-Type':'application/json', 'Origin':self.origin})
             if lobby_token is not None:

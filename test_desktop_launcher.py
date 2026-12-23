@@ -2092,7 +2092,7 @@ class DesktopTest(unittest.TestCase):
                     app.load_rule_preset()
                     call.assert_not_called()
                     self.assertIn('duplicate settings', app.status.get())
-                    path.write_bytes(b'x' * 8193)
+                    path.write_bytes(b'x' * 16385)
                     app.load_rule_preset()
                     call.assert_not_called()
                     self.assertIn('too large', app.status.get())

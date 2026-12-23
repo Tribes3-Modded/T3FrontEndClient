@@ -37,6 +37,7 @@ from community_transport import (
 )
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
+from boundary_controls import GameplayDialog, gameplay_rows, gameplay_summary, supported_gameplay
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -82,6 +83,17 @@ def lobby_speed_caps(room, caps):
     return None
 
 
+def lobby_gameplay(room, caps):
+    """(the host's settings, the lobby's changes to them), or ([], {}) on a host that offers none."""
+    rows = gameplay_rows(caps)
+    if not rows or not room:
+        return [], {}
+    choices = room.get('gameplay')  # left out while every setting is on its default
+    if not isinstance(choices, dict):
+        choices = {}
+    return rows, supported_gameplay(choices, rows)[0]
+
+
 def lobby_rule_snapshot(room, caps, *, defaults=False):
     """Return the v1 fields this room can accept, with confirmed or default values."""
     preset = {'version': 1}
@@ -111,6 +123,9 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
     speed_caps = lobby_speed_caps(room, caps)
     if speed_caps is not None:
         preset['speedCaps'] = dict(DEFAULT_SPEED_CAPS) if defaults else speed_caps
+    settings, choices = lobby_gameplay(room, caps)
+    if settings:
+        preset['gameplay'] = {} if defaults else choices
     return preset
 
 
@@ -1626,6 +1641,17 @@ class Desktop:
                                       style='Mutators.TButton', width=5, state='disabled')
         self.speed_apply.grid(row=2, column=3)
 
+        # FIX(gameplay-field) T3BackEndServer#992
+        # Depends on: the host listing its settings in gameplaySettings and sending the lobby's gameplay changes.
+        self.gameplay_row = tk.Frame(gameplay, bg=PANEL)
+        self.gameplay_row.grid(row=6, column=0, sticky='ew', pady=(8, 0))
+        self.gameplay_button = ttk.Button(self.gameplay_row, text='Gameplay settings…', state='disabled',
+                                          command=self.open_gameplay_settings, style='Mutators.TButton')
+        self.gameplay_button.pack(anchor='w')
+        self.gameplay_text = tk.StringVar(value='')
+        tk.Label(self.gameplay_row, textvariable=self.gameplay_text, bg=PANEL, fg=MUTED, justify='left',
+                 anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
+
         environment = section('Map and environment', 1, 1)
         self.weather_row = tk.Frame(environment, bg=PANEL)
         self.weather_row.grid(row=1, column=0, sticky='ew')
@@ -1652,7 +1678,8 @@ class Desktop:
         self.mutator_sections = (
             (access, (self.spectator_toggle, self.room_lock_toggle, self.balance_row)),
             (match, (self.wait_for_all_toggle, self.limits_row)),
-            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row)),
+            (gameplay, (self.flag_toggle, self.fall_toggle, self.capture_toggle, bots, self.speed_caps_row,
+                        self.gameplay_row)),
             (environment, (self.weather_row, self.stations.widget, self.boundary_row)),
         )
         footer = tk.Frame(window, bg=BG)
@@ -3364,6 +3391,20 @@ class Desktop:
 
         BoundaryDialog(self.mutators_window, room.get('boundaryDefault'), room.get('boundary'), apply)
 
+    def open_gameplay_settings(self):
+        room = self.room
+        rows, choices = lobby_gameplay(room, self.caps)
+        if not rows or not lobby_setup_leader(room) or self.gameplay_button.instate(['disabled']):
+            return
+        code = room['code']
+
+        def apply(changed):
+            current = self.room
+            if lobby_setup_leader(current) and current['code'] == code and lobby_gameplay(current, self.caps)[0]:
+                self.call_action('rules', gameplay=changed)
+
+        GameplayDialog(self.mutators_window, rows, choices, apply, room)
+
     def show_rule_set_status(self, message):
         self.mutator_feedback.set(message)
         self.status.set(message)
@@ -3416,6 +3457,8 @@ class Desktop:
         key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
         saved['matchLimits'] = saved.get(key)
         preset = filter_lobby_rules(saved, supported)
+        if 'gameplay' in preset:
+            preset['gameplay'], _ = supported_gameplay(preset['gameplay'], gameplay_rows(self.caps))
         if 'flagIndicators' in supported.get('rules', {}):
             # Unless the player chose otherwise, turn flag indicators on even when an older host
             # created the room with them off.
@@ -3567,7 +3610,19 @@ class Desktop:
             if 'speedCaps' in preset and lobby_speed_caps(room, self.caps) is None:
                 self.show_rule_set_status('This server does not support armor speed caps.')
                 return
-            self.call_action('rules', preset=preset)
+            left_out = []
+            if 'gameplay' in preset:
+                rows, _ = lobby_gameplay(room, self.caps)
+                kept, left_out = supported_gameplay(preset['gameplay'], rows)
+                if rows:
+                    preset['gameplay'] = kept
+                else:
+                    del preset['gameplay']
+            if preset.keys() - {'version'}:
+                self.call_action('rules', preset=preset)
+            if left_out:
+                names = ', '.join(key.replace('_', ' ') for key in left_out)
+                self.show_rule_set_status(f'This server does not have these settings, so they were left out: {names}.')
 
     def show_speed_caps(self, caps):
         for armor, control in self.speed_inputs.items():
@@ -3662,8 +3717,15 @@ class Desktop:
             self.wait_for_all_toggle.grid_remove()
         match_rules = room is not None and self.caps.get('matchRulesEnabled') is True
         self.render_speed_caps(room, editable)
+        settings, choices = lobby_gameplay(room, self.caps)
+        if settings:
+            self.gameplay_row.grid()
+            self.gameplay_button.configure(state='normal' if editable else 'disabled')
+            self.gameplay_text.set(gameplay_summary(choices, settings, room))
+        else:
+            self.gameplay_row.grid_remove()
         supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool
-                                                or self.confirmed_speed_caps is not None
+                                                or self.confirmed_speed_caps is not None or bool(settings)
                                                 or self.caps.get('matchLimitsEnabled') is True
                                                 or room.get('boundaryOverridesEnabled') is True or type(default) is bool)
         self.rule_presets.configure(state='normal' if editable and supports_presets else 'disabled')

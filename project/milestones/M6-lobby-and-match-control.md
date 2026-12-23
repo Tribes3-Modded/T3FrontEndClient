@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-22
+- Updated: 2026-12-23
 - Target: not set
 - Repos: client, backend
 
@@ -69,6 +69,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #593 Restore the fullscreen menu and game window cleanly after Alt+Tab
 - [ ] #595 Keep the first-person weapon out of third-person and death cameras with custom skins
 - [ ] #597 Keep the fullscreen Play panel inside the game on a scaled laptop display
+- [ ] #773 Gameplay settings window drawn from the host's list (host + client)
 - [ ] #599 Set Light, Medium and Heavy speed caps in Lobby mutators
 - [x] #566 Display confirmed team changes on the in-game HUD (host + client)
 - [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
@@ -271,3 +272,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-22: Public lobby waiting line (#982, client): 'Wait for a seat' on a full round when the host advertises publicQueue, plain-language queue status, automatic join when a seat is ready, waiting players vote when the host allows, and leaving or starting another match cancels a pending join. Local commit on dev/aoakeley, not pushed; unit tests only, not played.
 - 2026-12-22: #742 review fix (#740): a queue join answered after Leave queue, or a current poll still showing a place, sends leave again so the host keeps no ghost; stale polls from before a claim or cancel change nothing. Guarded; unit tests only, not played.
 - 2026-12-22: #743 (client, local on dev/aoakeley, not pushed): a queue join the host answers with a seat after Leave queue now sends leave again, releasing the seat instead of holding it 300 s. Guarded; unit tests only.
+- 2026-12-23: #773 (backend #992): Lobby mutators gains a Gameplay settings window drawn from the settings the host lists, carried in the lobby's gameplay field and in saved rule sets. Offline tests only.
+- 2026-12-23: #773: the Gameplay settings window takes decimals, scrolls, and keeps advanced settings behind their own view. Offline tests only.
+- 2026-12-23: #773: a full set of changed gameplay settings fits in one request; a lobby without the field is on its defaults. Offline tests only.
+- 2026-12-23: #773 review: the Gameplay settings row and window say which settings a lobby doesn't use and why; leader and setup checks have tests. Offline tests only.

@@ -37,6 +37,7 @@ class StarterUpdateTest(unittest.TestCase):
         launcher = bundled_boundary_launcher((root / 'desktop_launcher.py').read_bytes(), root)
         self.assertNotIn(b'from boundary_controls import', launcher)
         self.assertIn(b'class BoundaryDialog:', launcher)
+        self.assertIn(b'class GameplayDialog:', launcher)
         self.assertIn(b'boundary_summary = summary', launcher)
         compile(launcher, 'desktop_launcher.py', 'exec')
 
@@ -77,7 +78,7 @@ class StarterUpdateTest(unittest.TestCase):
                                                 with_launcher_carriers)
         root = Path(__file__).resolve().parent
         launcher = source_payload(root, 'desktop_launcher.py')
-        self.assertLess(len(launcher), 300 * 1024)
+        self.assertLess(len(launcher), 400 * 1024)  # Its artwork alone would add about 850 KiB.
         self.assertNotIn(b'PHOENIX_ART', launcher)
         for name in LAUNCHER_CARRIERS:
             payload = source_payload(root, name)
