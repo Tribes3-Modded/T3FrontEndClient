@@ -281,6 +281,22 @@ poll() -- the poll keeps running (poll asserts it is scheduled and reports no er
 assert(#fires==1,#fires)
 ''')
 
+    # Guard (ta-launchers): a launcher only sets the velocity, so it fires on a pawn whose Velocity can't be read
+    # (T3BackEndServer#1020).
+    def test_a_launcher_fires_when_the_velocity_cannot_be_read(self):
+        self.run_observer('''
+local p=pawn(60,A,gsA)
+pc.Pawn,pc.world=p,gsA.world
+observe_launchers(pc,gsA)
+p.at,p.CharacterMovement.Velocity=gate_out,nil
+poll()
+p.at=gate_in
+poll()
+local v=p.CharacterMovement.Velocity
+assert(v and v.X==gate_velocity[1] and v.Y==gate_velocity[2] and v.Z==gate_velocity[3],'no launch')
+assert(#fires==1,#fires)
+''')
+
     def test_shared_module_matches_the_contract(self):
         raw = (ROOT / 'runtime-fixes/launchers.lua').read_bytes()
         contract = json.loads((ROOT / 'shared-contracts.json').read_text(encoding='utf-8'))

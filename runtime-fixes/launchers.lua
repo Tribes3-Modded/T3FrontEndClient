@@ -339,7 +339,7 @@ return setmetatable(api,{__call=function(_,env)
   local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
   local entered=zone_step(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
   row.zone_last=sample
-  return entered
+  return entered,sample.v
  end
  local function tick_row(key,row)
   local pawn=row.pawn
@@ -352,17 +352,20 @@ return setmetatable(api,{__call=function(_,env)
   local team=pawn:GetTeamId()
   local fired=step(row.state,row.launchers,row.last,here,team,now,row.radius,row.half)
   row.last=here
+  -- Launchers only set the velocity and never read it (#1020): only the zone step reads it, and a zone scale starts
+  -- from that same reading. If the read fails, the zones turn off and a launcher that fired this tick still launches.
+  local start={0,0,0}
   if #row.zones>0 and zones_on then
-   local ok,entered=pcall(zone_part,row,movement,here,team)
+   local ok,entered,v=pcall(zone_part,row,movement,here,team)
    if ok then
+    start=v
     for _,item in ipairs(entered) do fired[#fired+1]=item end
    else
     zones_failed(entered)
    end
   end
   if #fired==0 then return end
-  local v=movement.Velocity
-  local after,launch=apply(fired,{v.X,v.Y,v.Z})
+  local after,launch=apply(fired,start)
   local velocity={X=after[1],Y=after[2],Z=after[3]}
   if launch then
    pawn:LaunchCharacter(velocity,true,true)

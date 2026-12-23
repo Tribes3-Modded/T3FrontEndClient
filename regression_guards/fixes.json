@@ -1265,7 +1265,8 @@
         "test_launchers.LauncherRuntimeTest.test_stale_world_and_maps_without_launchers_do_not_launch",
         "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn",
         "test_launchers.LauncherRuntimeTest.test_module_ships_in_every_client_package",
-        "test_launchers.LauncherRuntimeTest.test_a_zone_error_leaves_the_launchers_running"
+        "test_launchers.LauncherRuntimeTest.test_a_zone_error_leaves_the_launchers_running",
+        "test_launchers.LauncherRuntimeTest.test_a_launcher_fires_when_the_velocity_cannot_be_read"
       ],
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
