@@ -2741,6 +2741,29 @@
         "test_shared_sections.SharedSections.test_a_repository_that_changed_alone_differs_from_its_peers"
       ],
       "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "agent-guard-target",
+      "issues": [756],
+      "summary": "The agent guard judges the checkout and branch a command really acts on: quoted names, git -C, cd, nested shells, HEAD, --all, force pushes, API writes and a changed hooks path (T3BackEndServer#1002).",
+      "code": [
+        "tools/agent_commit_guard.py"
+      ],
+      "depends_on": [
+        "Each tool's hook passing the command and its cwd.",
+        "main() running reason_to_block and target_reason."
+      ],
+      "guards": [
+        "test_agent_guard_target.AgentGuardTarget.test_a_shared_branch_is_refused_in_any_checkout_and_spelling",
+        "test_agent_guard_target.AgentGuardTarget.test_commits_are_judged_by_the_checkout_they_land_in",
+        "test_agent_guard_target.AgentGuardTarget.test_hooks_are_never_skipped",
+        "test_agent_guard_target.AgentGuardTarget.test_ordinary_work_and_other_repositories_pass",
+        "test_agent_guard_target.AgentGuardTarget.test_every_tool_gets_both_passes",
+        "test_agent_guard_target.GuardFailsClosed.test_a_broken_or_missing_script_or_python_refuses",
+        "test_agent_guard_target.GuardFailsClosed.test_an_error_inside_the_script_refuses",
+        "test_agent_guard_target.GuardFailsClosed.test_the_tools_are_told_to_block_on_a_failure"
+      ],
+      "in_game": "Not gameplay: development tools only."
     }
   ]
 }

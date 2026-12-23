@@ -26,8 +26,8 @@ def main():
         'if [ -f tools/merge_milestone_file.py ]; then '
         f'"{Path(sys.executable).as_posix()}" tools/merge_milestone_file.py %O %A %B; '
         'else git merge-file -L ours -L base -L theirs %A %O %B; fi')
-    print('Git hooks installed: commits must explain what changed and why, and commits on an '
-          'issue branch (issue-49-...) are linked to that issue. Milestone files now merge '
+    print('Git hooks installed: commits need a short subject and a Milestone: trailer, and commits '
+          'on an issue branch (issue-49-...) are linked to that issue. Milestone files now merge '
           'their progress logs and issue lists automatically.')
 
 

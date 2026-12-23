@@ -239,10 +239,9 @@ class MilestoneTrailer(unittest.TestCase):
         found = ccm.problems(EXPLAINED + '\nMilestone: M9\n', self.KNOWN)
         self.assertTrue(any('Unknown milestone M9' in f for f in found))
 
-    def test_trailer_does_not_count_as_explanation(self):
-        message = 'Adjust lobby timeout\n\nShort body.\n\nMilestone: ' + ' '.join(['M2'] * 20)
-        self.assertTrue(any('explanation has 2 words' in f
-                            for f in ccm.problems(message, self.KNOWN)))
+    def test_a_subject_and_a_milestone_are_enough(self):
+        # The explanation belongs in the pull request, as in the other repositories (T3BackEndServer#1002).
+        self.assertEqual(ccm.problems('Hold the queue\n\nMilestone: M1\n', {'M1'}), [])
 
     def test_no_tracker_skips_the_rule(self):
         self.assertEqual(ccm.problems(EXPLAINED, None), [])
