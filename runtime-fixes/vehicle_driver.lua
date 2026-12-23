@@ -84,32 +84,37 @@ return function(env,world,view,floor,sweep)
   else
    a=s.accelerate(command,v)
   end
-  -- Saturate once so the predicted sweep matches the direction and magnitude submitted.
-  local magnitude=math.sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z)
-  if not finite(magnitude) then session=nil;return end
-  local scale=math.max(limit,magnitude)
-  local input={X=a.X/scale,Y=a.Y/scale,Z=a.Z/scale}
-  local lead=math.min(.07,math.max(.025,dt*2))
-  local delta={X=(v.X+input.X*limit*lead)*lead,Y=(v.Y+input.Y*limit*lead)*lead,
-               Z=(v.Z+input.Z*limit*lead)*lead}
+  if not (finite(a.X) and finite(a.Y) and finite(a.Z)) then session=nil;return end
   local yaw=pawn:K2_GetActorRotation().Yaw
-  delta.yaw=(command.heading-yaw+180)%360-180
-  if delta.X==0 and delta.Y==0 and delta.Z==0 and delta.yaw==0 then delta.Z=-1 end
-  local blocked=sweep(pawn,pawn,row.hull.boxes,delta)
-  if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then
-   session=nil;return
+  local turn=(command.heading-yaw+180)%360-180
+  -- Check the turn on its own: a refused turn keeps the old heading but never the vehicle's speed.
+  if turn~=0 then
+   local stuck=sweep(pawn,pawn,row.hull.boxes,{X=0,Y=0,Z=.5,yaw=turn})
+   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then session=nil;return end
+   if stuck~=false then
+    if s.yaw~=yaw then pc:SetControlRotation({Pitch=0,Yaw=yaw,Roll=0}) end
+    command.heading,turn=yaw,0
+   end
   end
-  if blocked~=false then
-   move:StopMovementImmediately()
-   -- A host correction may have rejected our previous heading. Start
-   -- the next steering input at the actual hull, not a blocked request.
-   if s.yaw~=yaw then pc:SetControlRotation({Pitch=0,Yaw=yaw,Roll=0}) end
-   s.yaw=yaw
-   if not s.blocked then env.report('VEHICLE_DRIVER|blocked|'..s.id) end
-   s.blocked=true
-   return
-  end
-  s.blocked=false
+  -- FIX(vehicle-contact-slide) #1037
+  -- Depends on: vehicle_ground.lua's sweep returning the nearest blocking contact {t,normal,inside}.
+  local frame=math.max(dt,.004)
+  local lead=math.min(.07,math.max(.025,frame*2))
+  local touched
+  a=env.motion.hold(a,v,frame,s.hover and s.hover.maxSpeed or 9430)
+  a,touched=env.motion.contact(a,v,frame,lead,function(delta)
+   delta.yaw=turn
+   local blocked,_,contact=sweep(pawn,pawn,row.hull.boxes,delta)
+   return blocked,contact
+  end)
+  if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then session=nil;return end
+  if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
+  s.blocked=touched
+  -- FIX(vehicle-steady-speed) #1037
+  -- Depends on: vehicle_station.lua setting env.motion's movement limits on both sides.
+  s.motion=s.motion or {}
+  a=env.motion.submit(s.motion,a,v,frame)
+  local input={X=a.X/limit,Y=a.Y/limit,Z=a.Z/limit}
   -- A local pilot mesh has no replicated pose. Match the host's +Y
   -- mesh basis without writing to a replicated actor or steering the pawn.
   if row.pilotPose then
@@ -135,7 +140,7 @@ return function(env,world,view,floor,sweep)
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=0})
-  if magnitude>0 then pawn:AddMovementInput(input,1,false) end
+  if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end
  return {tick=tick,current=current,close=function()closed=true;session=nil end}
