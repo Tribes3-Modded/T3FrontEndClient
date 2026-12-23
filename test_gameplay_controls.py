@@ -7,7 +7,7 @@ from unittest.mock import patch
 from boundary_controls import (
     GameplayDialog, gameplay_default, gameplay_rows, gameplay_summary, gameplay_text, parse_gameplay, supported_gameplay,
 )
-from community_transport import validated_gameplay_choices
+from community_transport import CommunityClient, CommunityError, validated_gameplay_choices
 from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot
 import test_desktop_launcher
 from test_desktop_launcher import MutatorLobby
@@ -58,10 +58,27 @@ class LogicTests(unittest.TestCase):
     def test_an_older_host_gets_no_gameplay_field(self):
         room = {'map': 'Drydock', 'gameplay': {'vehicle_empty_seconds': 15}}
         self.assertNotIn('gameplay', lobby_rule_snapshot(room, {}))
-        self.assertNotIn('gameplay', lobby_rule_snapshot({'map': 'Drydock'}, CAPS))
+        # A lobby on its defaults has no gameplay field; the host's list is what says it takes changes.
+        self.assertEqual(lobby_rule_snapshot({'map': 'Drydock'}, CAPS)['gameplay'], {})
         saved = {'version': 1, 'gameplay': {'vehicle_empty_seconds': 15}}
         self.assertEqual(filter_lobby_rules(saved, lobby_rule_snapshot(room, {})), {'version': 1})
         self.assertEqual(filter_lobby_rules(saved, lobby_rule_snapshot(room, CAPS)), saved)
+
+    def test_a_change_to_every_setting_leaves_the_starter(self):
+        """About 110 vehicle values are planned (T3BackEndServer#1037); the request limit must let them out."""
+        class Sent(Exception):
+            pass
+
+        client = object.__new__(CommunityClient)
+        client.hostname, client.port, client.server_address, client.origin = 'lobby.test', 443, '127.0.0.1', 'https://lobby.test:443'
+        client.token = client.test_source = client.context = None
+        full = {'gameplay': {f'vehicle_grav_cycle_turn_torque_limit_{n:03}': 1234.567 for n in range(200)}}
+        with (patch.object(CommunityClient, 'request_headers', return_value={}),
+              patch('community_transport.PinnedHTTPSConnection', side_effect=Sent)):
+            with self.assertRaises(Sent):
+                client._request('rules', full)
+            with self.assertRaisesRegex(CommunityError, 'too large'):
+                client._request('team', full)
 
     def test_the_transport_accepts_what_the_dialog_sends(self):
         self.assertEqual(validated_gameplay_choices({'vehicle_empty_seconds': 0, 'sample_rule': 'on'}),
@@ -98,16 +115,15 @@ class AdvancedTests(unittest.TestCase):
 
 class GameplayLobby(MutatorLobby):
     def create(self, name, **options):
-        room = super().create(name, **options)
-        if self.caps.get('gameplaySettings'):
-            room['gameplay'] = {}
-        return room
+        return super().create(name, **options)
 
     def action(self, operation, **data):
         room = super().action(operation, **data)
         settings = data.get('preset', data)
         if operation == 'rules' and 'gameplay' in settings:
-            self.room = room = {**self.room, 'gameplay': settings['gameplay']}
+            self.room = room = {key: value for key, value in self.room.items() if key != 'gameplay'}
+            if settings['gameplay']:
+                room['gameplay'] = settings['gameplay']
         return room
 
 

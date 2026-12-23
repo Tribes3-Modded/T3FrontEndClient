@@ -405,7 +405,8 @@ class CommunityClient:
         if data is not None:
             method = 'POST'
             body = json.dumps(data, ensure_ascii=True).encode('utf-8')
-            if len(body) > (8192 if path == 'weapon-finishes' and data.get('studio') is True else 4096):
+            limit = 8192 if path == 'weapon-finishes' and data.get('studio') is True else 16384 if path == 'rules' else 4096
+            if len(body) > limit:
                 raise CommunityError('Request is too large.')
             headers.update({'Content-Type':'application/json', 'Origin':self.origin})
             if lobby_token is not None:

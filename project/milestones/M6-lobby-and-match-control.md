@@ -274,3 +274,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-22: #743 (client, local on dev/aoakeley, not pushed): a queue join the host answers with a seat after Leave queue now sends leave again, releasing the seat instead of holding it 300 s. Guarded; unit tests only.
 - 2026-12-23: #773 (backend #992): Lobby mutators gains a Gameplay settings window drawn from the settings the host lists, carried in the lobby's gameplay field and in saved rule sets. Offline tests only.
 - 2026-12-23: #773: the Gameplay settings window takes decimals, scrolls, and keeps advanced settings behind their own view. Offline tests only.
+- 2026-12-23: #773: a full set of changed gameplay settings fits in one request; a lobby without the field is on its defaults. Offline tests only.

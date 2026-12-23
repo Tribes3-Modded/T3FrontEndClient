@@ -86,9 +86,11 @@ def lobby_speed_caps(room, caps):
 def lobby_gameplay(room, caps):
     """(the host's settings, the lobby's changes to them), or ([], {}) on a host that offers none."""
     rows = gameplay_rows(caps)
-    choices = room.get('gameplay') if room else None
-    if not rows or not isinstance(choices, dict):
+    if not rows or not room:
         return [], {}
+    choices = room.get('gameplay')  # left out while every setting is on its default
+    if not isinstance(choices, dict):
+        choices = {}
     return rows, supported_gameplay(choices, rows)[0]
 
 
