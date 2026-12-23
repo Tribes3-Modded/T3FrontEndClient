@@ -26,12 +26,9 @@ return function(env)
   local service=env.spawnFactory(ctx)
   local function movement(pawn,role)
    local m=pawn.CharacterMovement
-   local hover=role~='scout_flier' and env.hoverFactory(role,nil,env.rows.cm_per_unit)
    pawn.bUseControllerRotationYaw=true
    m.DefaultLandMovementMode=5
-   m.MaxAcceleration=hover and 7500 or 3738
-   m.BrakingDecelerationFlying=hover and 0 or 1650
-   m.MaxFlySpeed=hover and hover.maxSpeed or 9430
+   env.motion.limits(m)
   end
   if env.host then
    local enter,leave,abandon,evacuate,boardPassenger,passenger,unboard=env.seatFactory(env,world,paired,active)

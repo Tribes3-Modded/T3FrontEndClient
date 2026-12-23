@@ -79,7 +79,7 @@ function sys:BoxTraceMultiForObjects(p,a,b,e,r,types,complex,ignore,debug,out,sk
  function hits:GetArrayNum()return #rows end
  function hits:ForEach(fn)
   for i,c in ipairs(rows) do
-   if not truncated then fn(i,ref({Component={Get=function()return c end},Time=c.time,bStartPenetrating=c.inside})) end
+   if not truncated then fn(i,ref({Component={Get=function()return c end},Time=c.time,Normal=c.normal,bStartPenetrating=c.inside})) end
   end
  end
  local found=#rows>0
@@ -740,4 +740,62 @@ class VehicleCrowdExitGuardTests(unittest.TestCase):
                     local spot=evict(car,rider,boxes)
                     assert(fieldAsked==0,'the eviction took the vehicle field exceptions')
                     assert(spot==false or spot.X>335,'the body must stay on its own side of the field')
+                """)
+
+
+class VehicleContactSweepTests(unittest.TestCase):
+    """FIX(vehicle-contact-slide) #1037: the sweep says where and how the hull touched."""
+
+    def setUp(self):
+        VehicleGroundTests.setUp(self)
+        self.lua.execute("""
+            arm()
+            function solid(time,x,y,z,inside)
+             return object{channel=0,time=time,normal=x and vec(x,y,z),inside=inside,GetFullName=function()return 'w' end}
+            end
+            boxes={boxes[1],boxes[1]}
+        """)
+
+    def test_the_nearest_contact_of_all_boxes_is_returned(self):
+        self.lua.execute("""
+            local far,close=solid(.8,-1,0,0),solid(.25,0,-1,0)
+            responses=function(_,n)return {n==1 and far or close}end
+            local hit,index,c=sweep(car,car,boxes,vec(100,100,0))
+            assert(hit==true and index==2 and #queries==2)
+            assert(c.t==.25 and c.normal.Y==-1 and c.inside==false)
+        """)
+
+    def test_a_clear_sweep_and_a_player_give_no_contact(self):
+        self.lua.execute("""
+            responses=function()return {}end
+            local hit,index,c=sweep(car,car,boxes,vec(100,0,0))
+            assert(hit==false and index==nil and c==nil)
+        """)
+
+    def test_starting_inside_a_surface_is_a_contact_at_once(self):
+        self.lua.execute("""
+            local at,within=solid(.1,-1,0,0),solid(0,0,0,1,true)
+            responses=function(_,n)return {n==1 and at or within}end
+            local hit,_,c=sweep(car,car,boxes,vec(100,0,0))
+            assert(hit==true and c.t==0 and c.inside==true and c.normal.Z==1)
+        """)
+
+    def test_a_turning_sweep_counts_its_steps(self):
+        self.lua.execute("""
+            boxes={boxes[1]}
+            local w=solid(.5,-1,0,0)
+            responses=function(_,n)if n==3 then return {w} end return {} end
+            local d=vec(100,0,0);d.yaw=8
+            local hit,_,c=sweep(car,car,boxes,d)
+            assert(hit==true and math.abs(c.t-2.5/4)<1e-9)
+        """)
+
+    def test_a_contact_that_cannot_be_read_still_blocks(self):
+        for bad in ('solid(.5)', 'solid(0/0,1,0,0)', 'solid(.5,0,0,0)', 'solid(2,1,0,0)'):
+            with self.subTest(bad=bad):
+                self.setUp()
+                self.lua.execute("local w=" + bad + """
+                    responses=function()return {w}end
+                    local hit,index,c=sweep(car,car,boxes,vec(100,0,0))
+                    assert(hit==true and index==1 and c==nil)
                 """)

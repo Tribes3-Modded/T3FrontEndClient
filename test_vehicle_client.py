@@ -8,7 +8,7 @@ from asset_pack_contract import TA_VEHICLE_PACK
 
 
 RUNTIME = Path(__file__).resolve().parent / 'runtime-fixes'
-MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
+MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
 FIXTURE = r"""
 function object()
  local o={}
@@ -181,6 +181,7 @@ modules.ground=function(ctx,rangeOnly)
           return blockTilt==true
          end
          checkedDelta=delta
+         if (delta.yaw or 0)~=0 then turnDelta=delta end
          return wall==true
         end
 end
@@ -2190,10 +2191,9 @@ class VehicleClientTests(unittest.TestCase):
             assert(not car.CharacterMovement.stopped and pc.rotation.Yaw>0,table.concat(events,','))
             assert(ignored[pilot] and ignored[passenger] and ignored[proxy] and ignored[car])
             function blocked(v)
-             car.CharacterMovement.stopped=false
              obstacles={pilot,passenger,proxy,v}
              tick({A=true},.06)
-             assert(car.CharacterMovement.stopped and not ignored[v])
+             assert(pc.rotation.Yaw==0 and not ignored[v],'the refused turn was made')
             end
             blocked(wall);blocked(other)
             -- A stale child on a different hull, or a new player at the
@@ -2289,9 +2289,9 @@ class VehicleClientTests(unittest.TestCase):
             assert(not car.CharacterMovement.stopped,'a player stopped a straight move: '..table.concat(events,','))
             tick({D=true},.04)
             assert(not car.CharacterMovement.stopped and pc.rotation.Yaw>0,'a player stopped a turn')
-            obstacles={pilot,passenger,proxy,player,wall}
+            obstacles={pilot,passenger,proxy,player,wall};car.input=nil
             tick({A=true},.06)
-            assert(car.CharacterMovement.stopped,'a wall must still stop the hull')
+            assert(pc.rotation.Yaw==0 and not car.input,'a wall must still stop the hull')
             assert(not table.concat(events,','):find('trace_unavailable',1,true))
             service.stop()
         """)
@@ -2302,15 +2302,15 @@ class VehicleClientTests(unittest.TestCase):
             local tank=vehicle(300,'assault_tank');possess(tank)
             tank.yaw=179;tick()
             wall=true;tick({D=true},.05)
-            assert(math.abs(checkedDelta.yaw-2.9)<.0001 and tank.CharacterMovement.stopped)
+            assert(math.abs(turnDelta.yaw-2.9)<.0001 and not tank.CharacterMovement.stopped)
             assert(pc.rotation.Yaw==179)
             wall=false;tick({A=true},.05)
-            assert(math.abs(checkedDelta.yaw+2.9)<.0001 and math.abs(pc.rotation.Yaw-176.1)<.0001)
+            assert(math.abs(turnDelta.yaw+2.9)<.0001 and math.abs(pc.rotation.Yaw-176.1)<.0001)
             -- Server corrected the previous turn. Do not accumulate the denied heading.
             tank.yaw=179;wall=true;tick({A=true},.05)
             assert(pc.rotation.Yaw==179)
             wall=false;tick({D=true},.05)
-            assert(math.abs(checkedDelta.yaw-2.9)<.0001)
+            assert(math.abs(turnDelta.yaw-2.9)<.0001)
             tick({BackSpace=true})
         """)
         self.assertEqual(self.actions(), ['VEHICLE_ACTION|exit|300'])

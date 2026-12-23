@@ -169,6 +169,12 @@ return function(env,rangeOnly)
    if not c or (q.drive and walker(c)) then return end
    q.block=true
    if q.path==box then
+    -- FIX(vehicle-contact-slide) #1037: copy where and how the box touched; the hit is only borrowed.
+    -- Depends on: hits arriving nearest first, as the native trace orders them.
+    local at,n=hit.Time,hit.Normal
+    if finite(at) and at>=0 and at<=1 and xyz(n) and math.abs(n.X^2+n.Y^2+n.Z^2-1)<.01 then
+     q.touch={at=at,normal={X=n.X,Y=n.Y,Z=n.Z},inside=hit.bStartPenetrating==true}
+    end
     if not blocked then q.name=c:GetFullName() end
    elseif hit.bBlockingHit==true and hit.bStartPenetrating==false then
     local z,n=hit.ImpactPoint.Z,hit.ImpactNormal.Z
@@ -311,6 +317,7 @@ return function(env,rangeOnly)
      for _,actor in ipairs(crew) do ignore[#ignore+1]=actor end
     end
    end
+   local first,which
    for i=1,#boxes do
     index=i
     local c,e=boxes[i].component,boxes[i].extent
@@ -338,15 +345,21 @@ return function(env,rangeOnly)
        blocked=true
        env.report('GROUND|blocked|box='..i..'|component='..q.name)
       end
-      return true
+      -- A contact that can't be read blocks without saying where, as before.
+      if not q.touch then return true end
+      local at=q.touch.inside and 0 or (j-1+q.touch.at)/steps
+      if not first or at<first.t then first,which={t=at,normal=q.touch.normal,inside=q.touch.inside},i end
+      break
      end
      start=dest
     end
    end
+   if first then index=which;return first end
    return false
   end)
   if not ok then unavailable(hit);return true,index end
-  if hit then return true,index end
+  if hit==true then return true,index end
+  if hit then return true,index,hit end
   return false
  end
  -- An occupied vehicle stays collidable. Only this query ignores it and

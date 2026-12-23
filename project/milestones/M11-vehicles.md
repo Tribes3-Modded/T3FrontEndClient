@@ -23,6 +23,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #667 Vehicle order before the match starts closes the client (backend #907)
 - [ ] #771 Lobby: setting for how long an empty vehicle stays (backend #1033)
 - [ ] #775 Vehicles: drive through players as the host does, and share the run-over settings
+- [ ] #774 Vehicles: Tribes: Ascend handling (host + client)
 - [ ] #670 Lobby Reset turns vehicle stations off; the host default is now on (backend #918)
 - [ ] #708 TA vehicle station health: recognise the station's hidden radar on the client (host + client)
 - [ ] #747 Vehicles: the Shrike crosshair jumps side to side with each shot
@@ -84,3 +85,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: #771 (backend #1033 step 1), dev/aoakeley: Advanced Rules gains Empty vehicle stays (s); shared community_maps copied with its new pin. Offline dialog tests only; the host applies the setting.
 - 2026-12-23: #771 (backend #992): Empty vehicle stays moved from Boundary settings to a new Gameplay settings window drawn from the host's list. Offline tests only.
 - 2026-12-23: #775 (backend #1036): the shared vehicle_ground.lua prediction no longer lets players stop a driven hull and leaves the hull's own crew out of every driving sweep. Local detached worktree, not pushed; source tests only.
+- 2026-12-23: #774 (backend #1037), dev/aoakeley: vehicles hold a steady speed and slide along walls instead of stopping, the same way on the host. New shared vehicle_motion.lua. Offline tests only, not run in game.

@@ -3055,6 +3055,48 @@
         "test_commit_milestone.MilestoneLine.test_with_milestone_files_the_name_must_exist_in_that_commit"
       ],
       "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "vehicle-steady-speed",
+      "issues": [
+        1037
+      ],
+      "summary": "Each vehicle reaches and holds the speed its controls ask for, at every frame rate.",
+      "code": [
+        "runtime-fixes/vehicle_motion.lua"
+      ],
+      "in_game": "pending: compare top speed for each vehicle with the controller's own values.",
+      "depends_on": [
+        "the host and the Starter setting the same movement values."
+      ],
+      "guards": [
+        "test_vehicle_motion.VehicleMotionTests.test_top_speed_is_the_speed_asked_for_at_every_frame_rate",
+        "test_vehicle_motion.VehicleMotionTests.test_no_control_takes_a_vehicle_past_its_top_speed"
+      ]
+    },
+    {
+      "id": "vehicle-contact-slide",
+      "issues": [
+        1037
+      ],
+      "summary": "A vehicle that touches a surface keeps moving along it instead of stopping.",
+      "code": [
+        "runtime-fixes/vehicle_motion.lua",
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "in_game": "pending: scrape a wall, a slope and a corner in each vehicle.",
+      "depends_on": [
+        "vehicle_ground.lua's sweep returning the nearest contact {t,normal,inside} for a move from a clear spot."
+      ],
+      "guards": [
+        "test_vehicle_ground.VehicleContactSweepTests.test_the_nearest_contact_of_all_boxes_is_returned",
+        "test_vehicle_ground.VehicleContactSweepTests.test_starting_inside_a_surface_is_a_contact_at_once",
+        "test_vehicle_ground.VehicleContactSweepTests.test_a_contact_that_cannot_be_read_still_blocks",
+        "test_vehicle_motion.VehicleMotionTests.test_a_glancing_wall_keeps_the_speed_along_it",
+        "test_vehicle_motion.VehicleMotionTests.test_a_wall_ahead_stops_the_vehicle_without_entering_it",
+        "test_vehicle_motion.VehicleMotionTests.test_the_host_replays_a_contact_without_a_correction"
+      ]
     }
   ]
 }

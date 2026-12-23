@@ -53,6 +53,7 @@ return function(env)
  end
  env.fleet=module('fleet')(env,choices,module('model'))
  env.spawnFactory,env.groundFactory,env.hoverFactory=module('spawn'),module('ground'),module('hover')
+ env.motion=module('motion')
  if env.host then
   env.seatFactory,env.poseFactory=module('seat'),module('pose')
  else
