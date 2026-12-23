@@ -74,8 +74,40 @@ class PublicWording(unittest.TestCase):
                 self.assertIn('line 1', text)
                 for title, want in (('Fix the door', 0), ('Fix abuse of the door', 1)):
                     path.write_text(json.dumps({'repository': {'private': False}, 'pull_request':
-                                                {'title': title, 'body': None, 'head': {'ref': 'dev/someone'}}}), encoding='utf-8')
+                                                {'title': title, 'body': None, 'head': {'ref': 'dev/someone'},
+                                                 'base': {'ref': 'test'}}}), encoding='utf-8')
                     self.assertEqual(run('--pr-event', path, '--base', 'a', '--head', 'b')[0], want)
+
+    def check_pull(self, head, base, title='Promote', body=None, message='Stop a cheat', diff='', fork=False):
+        def git(*args):
+            return 'c1\n' if args[0] == 'rev-list' else message if args[0] == 'log' else diff
+        event = {'repository': {'private': False}, 'pull_request': {
+            'title': title, 'body': body, 'base': {'ref': base, 'repo': {'full_name': 'o/r'}},
+            'head': {'ref': head, 'repo': {'full_name': 'fork/r' if fork else 'o/r'}}}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(check, 'git', side_effect=git):
+            path = Path(folder) / 'event'
+            path.write_text(json.dumps(event), encoding='utf-8')
+            return run('--pr-event', path, '--base', 'a', '--head', 'b')[0]
+
+    def test_a_promotion_is_not_stopped_by_text_that_is_already_public(self):
+        for head, base in (('test', 'production'), ('production', 'main')):
+            with self.subTest(base=base):
+                self.assertEqual(self.check_pull(head, base), 0)
+                self.assertEqual(self.check_pull(head, base, message='Fine', diff=DIFF), 0)
+
+    def test_a_promotion_still_has_its_title_and_description_checked(self):
+        for head, base in (('test', 'production'), ('production', 'main')):
+            with self.subTest(base=base):
+                self.assertEqual(self.check_pull(head, base, title='Stop a cheat'), 1)
+                self.assertEqual(self.check_pull(head, base, body='Stops a cheat'), 1)
+
+    def test_every_other_pull_request_has_its_commits_and_lines_checked(self):
+        for head, base, fork in (('dev/someone', 'test', False), ('test', 'test', True), ('dev/someone', 'production', False),
+                                 ('test', 'production', True), ('test', 'main', False)):
+            with self.subTest(head=head, base=base, fork=fork):
+                self.assertEqual(self.check_pull(head, base, fork=fork), 1)
+                self.assertEqual(self.check_pull(head, base, message='Fine', diff=DIFF, fork=fork), 1)
+                self.assertEqual(self.check_pull(head, base, message='Fine', fork=fork), 0)
 
     def test_the_hook_and_ci_run_it(self):
         self.assertIn('check_public_wording.py" --commit "$1"', (ROOT / '.githooks/commit-msg').read_text(encoding='utf-8'))

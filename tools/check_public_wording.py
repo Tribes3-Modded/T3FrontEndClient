@@ -7,6 +7,9 @@
 Only a public repository is checked. GitHub says which those are: the run's event file in CI, `gh` elsewhere, and only
 when a word was found. If GitHub can't be asked, the repository counts as public. The output says where the word is and
 never repeats the text. This file is the same in all five repositories.
+
+A promotion (test to production, production to main) has only its title, description and branch name checked: its commits
+and lines were checked on their way into test, and a public commit message can't be changed.
 """
 from __future__ import annotations
 
@@ -46,12 +49,19 @@ def added(diff):
 
 
 # FIX(public-wording) T3BackEndServer#1002: a word that points at a weakness is stopped before it is public.
-# Depends on: the pull request event's title, body and head.ref, and git diffs made without renames.
+# Depends on: the pull request event's title, body, base and head, and git diffs made without renames.
 def findings(texts, diff=''):
     """Where the words are. texts is [(where, text)]."""
     found = [where for where, text in texts if WORDS.search(text or '')]
     return found + [f'{name}:{n}' if n else f'the name of {name if not WORDS.search(name) else "a new file"}'
                     for name, n, text in added(diff) if name not in RULES and WORDS.search(text)]
+
+
+def is_promotion(pull):
+    """A shared branch of this repository going to the next one. Any other pull request has text nobody checked yet."""
+    ends = [(pull[side].get('repo') or {}).get('full_name') for side in ('head', 'base')]
+    return (pull['head']['ref'], pull['base']['ref']) in (('test', 'production'), ('production', 'main')) \
+        and ends[0] is not None and ends[0] == ends[1]
 
 
 def is_public(event=None, repo=None):
@@ -109,6 +119,8 @@ def main(argv=None):
     event = json.loads(args.pr_event.read_text(encoding='utf-8'))
     pull = event['pull_request']
     texts = [('the title', pull['title']), ('the description', pull['body']), ('the branch name', pull['head']['ref'])]
+    if is_promotion(pull):
+        return report(findings(texts), event)
     for commit in git('rev-list', f'{args.base}..{args.head}').split():
         texts.append((f'the message of commit {commit[:8]}', git('log', '-1', '--format=%B', commit)))
     return report(findings(texts, git(*diff, f'{args.base}...{args.head}')), event)
