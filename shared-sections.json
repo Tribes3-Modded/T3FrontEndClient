@@ -1,10 +1,19 @@
 {
-  "CONTRIBUTING.md": "8dfdcd455edc28d228892d4b929b371cd796f5306125c0ca892e093f409ea4ad",
-  "branch-lifecycle": "d9a4211bba272fdfd92a0d0809e99aedd1f1c55dc4b735287309342d16ad24dc",
+  ".gitmessage": "0ba5487a62303133010bf3449344a1334dc5ad4233645116974cf6e864ad6d1d",
+  "CONTRIBUTING.md": "b1955eabb033b106e3877bc4e93225fbe0e41ab13f2ff95e2dfdecc8ad574284",
+  "branch-lifecycle": "b61b482bc73c423fe5936c6d126a6b6ef1623898611969979941964e428559de",
   "priority-order": "2d22adc0992197388b77b6b57e041eaea3432d8aaa1b2ab6c61a760622eb964d",
   "private-reports": "37476245ac4ad606b79de1f04a029757ec578da871ec879db66af0a75c991fbc",
   "rollout": "bac7b05fa490c0703814013c75b38b67a8ad821aec9548383448ca85dc78ba57",
   "rules-for-everybody": "8099f71649968ae76cf6e8013190166d866c5b3738bcec17ed433d7a6155e395",
-  "shared-branches": "9cf72f69117d1b0c1541754a755e35d0da7b19eb2d374f5df5148a0f03b345e5",
-  "working-rules": "acacc19047ac40b060f42ce8c4e77a49c4f5d1df2c7e72fe83732713b4092140"
+  "shared-branches": "8794300d922a3a95362ec3f121351db44f503b1bef416f0716b27c9637670fa8",
+  "tools/agent_commit_guard.py": "1c14d7af7724107be2735ae14bf896c8ea67d2406c1f4459ea5c60848386eee5",
+  "tools/check_all.py": "167d0b4b996c7d56bfd38a162f1b739a57634fee751f632014ad0d1108cd6cc2",
+  "tools/check_commit_message.py": "8a930a0e2da7f01dfd1e8f453536540642ab886f718b54988c2b0ac6a14937f7",
+  "tools/check_fix_removal.py": "829affa7fd504cd0cd4ba9f134e9a6d5dddaf60ac2e38d2af4b33b240ab29e8d",
+  "tools/check_line_endings.py": "f0de32c0da875bdb1ba59e3ffc6c4b93dd58f4663854206423db83e051f60ea7",
+  "tools/check_public_wording.py": "117d37aafdaa62b808c70134a46e9a57c6f37b263313680df13d7afca2a5690a",
+  "tools/check_shared_sections.py": "78f84a9a1b157c03237d4b50d0709834392c5b676d4bd14c0858e5b3abcee5e9",
+  "tools/install_git_hooks.py": "d84c3c4f3eb7dcd40252228ea2aa75f116a79d9eda68f8760a34b8337c40206e",
+  "working-rules": "0a3bead7d4fb863fd2df191bc5aa234a2197647570041cc51a67aa13088780ff"
 }

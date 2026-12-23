@@ -52,7 +52,7 @@ Without this line you get the Classic launcher instead of the in-game menu. Upda
 
 The launcher verifies the original Steam files on first use and can reuse verified files later. An enrolled launcher receives signed updates for its platform and verifies required maps from the host.
 
-The [GitHub Community Starter r12 prerelease](https://github.com/T24085/T3FrontEndClient/releases/tag/windows-2026.11.08-r12) contains the November 8 Windows and Linux/Proton packages. Use the instructions and server access for that release.
+The [GitHub Community Starter r12 prerelease](https://github.com/Tribes3-Modded/T3FrontEndClient/releases/tag/windows-2026.11.08-r12) contains the November 8 Windows and Linux/Proton packages. Use the instructions and server access for that release.
 
 ## Play and spectate
 
@@ -67,24 +67,10 @@ The November 22 Direct rollout was verified with Windows Starter r76 and Ubuntu 
 
 | Platform | Published source |
 | :--- | :--- |
-| Windows Starter r76 | [Windows release changes](https://github.com/T24085/T3FrontEndClient/commit/c13f455fc92f119fbdc6cd30d8e7e49392b4a6f5) |
-| Ubuntu Preview 7 update 9 | [Ubuntu release changes](https://github.com/T24085/T3FrontEndClient/commit/34efaa9) |
+| Windows Starter r76 | [Windows release changes](https://github.com/Tribes3-Modded/T3FrontEndClient/commit/c13f455fc92f119fbdc6cd30d8e7e49392b4a6f5) |
+| Ubuntu Preview 7 update 9 | [Ubuntu release changes](https://github.com/Tribes3-Modded/T3FrontEndClient/commit/34efaa9) |
 
-The [paired backend](https://github.com/T24085/T3BackEndServer) documents host setup and the server components used for the rollout.
-
-## Source preview
-
-The November 24 source sync brings together the ranked launcher, Starter skins,
-native Ubuntu handoff changes, radar and mission-boundary client support, and
-water splash fixes in the [current client preview](https://github.com/T24085/T3FrontEndClient/tree/sync/current-source-2026-11-24).
-See the [paired host preview](https://github.com/T24085/T3BackEndServer/tree/sync/current-source-2026-11-24)
-and the [client validation notes](https://github.com/T24085/T3FrontEndClient/blob/sync/current-source-2026-11-24/docs/STATUS.md).
-
-- [Bot training and dashboard source](https://github.com/T24085/T3FrontEndClient/tree/sync/2026-11-24/feat/local-bot-training/tools/bot_training)
-- [Regional Starter](https://github.com/T24085/T3FrontEndClient/tree/feat/regional-friend-host)
-- [Native Ubuntu join diagnostics](https://github.com/T24085/T3FrontEndClient/tree/sync/2026-11-24/feat/native-ubuntu-starter)
-- [Rust and Unreal client experiments](https://github.com/T24085/T3FrontEndClient/tree/feat/rust-unreal-client)
-- [November 24 worktree snapshots](https://github.com/T24085/T3FrontEndClient/branches/all?query=sync%2F2026-11-24)
+The [paired backend](https://github.com/Tribes3-Modded/T3BackEndServer) documents host setup and the server components used for the rollout.
 
 Use **Download and play** for the published installers.
 
@@ -118,14 +104,14 @@ Use **Download and play** for the published installers.
 
 New here? Follow [CONTRIBUTING.md](CONTRIBUTING.md), from access to your first merged pull request.
 
-The client repository contains the desktop launcher, player preparation and storage cleanup, signed updates, map sync, and client-side Lua for weather, radar, lighting, and spectating. Clone the [paired backend](https://github.com/T24085/T3BackEndServer) beside this checkout to validate shared protocol files.
+The client repository contains the desktop launcher, player preparation and storage cleanup, signed updates, map sync, and client-side Lua for weather, radar, lighting, and spectating. Clone the [paired backend](https://github.com/Tribes3-Modded/T3BackEndServer) beside this checkout to validate shared protocol files.
 
-Use Python 3.13 and run these commands from the repository root.
+Use Python 3.13 and run these commands from the repository root. CI runs every test.
 
 ```powershell
 python -m pip install -r requirements-dev.txt
 python tools/check_source.py --peer ../T3BackEndServer
-python -m unittest discover -s . -p "test_*.py" -v
+python -m unittest <the test file for what you changed, without .py> -v
 ```
 
 [Development and release inputs](docs/DEVELOPMENT.md) · [Player release verification](docs/PLAYER-RELEASES.md) · [Current validation and known issues](docs/STATUS.md)

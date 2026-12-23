@@ -5,7 +5,7 @@ description: Use when taking a TRIBES 3 change through PR review, preparing a re
 
 # Merge and deploy a production release
 
-Read the workspace `PROJECT_KNOWLEDGE.md` if available and the current GitHub `main` copy of `AGENTS.md` and `docs/STATUS.md` in each affected repository. The canonical organization is `Tribes3-Modded`. T3BackEndServer owns the host, T3FrontEndClient owns Starter and its update feeds, and Tribes3MapTool owns authoring tools. A Map Tool merge only needs a game server release when the approved change also includes deployable map content, a host catalog change, or runtime changes. Use the owning repo's map intake, cook and manifest workflow for map outputs.
+Read the current GitHub `test` copy of `AGENTS.md` and `docs/STATUS.md` in each affected repository. The canonical organization is `Tribes3-Modded`. T3BackEndServer owns the host, T3FrontEndClient owns Starter and its update feeds, and Tribes3MapTool owns authoring tools. A Map Tool merge only needs a game server release when the approved change also includes deployable map content, a host catalog change, or runtime changes. Use the owning repo's map intake, cook and manifest workflow for map outputs.
 
 ## From developer branch to reviewed production
 
