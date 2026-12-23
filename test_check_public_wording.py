@@ -78,6 +78,14 @@ class PublicWording(unittest.TestCase):
                                                  'base': {'ref': 'test'}}}), encoding='utf-8')
                     self.assertEqual(run('--pr-event', path, '--base', 'a', '--head', 'b')[0], want)
 
+    def test_a_text_is_checked_in_a_private_repository_too(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(check, 'git', return_value=''), \
+                mock.patch.object(check, 'is_public', return_value=(False, 'GitHub')):
+            path = Path(folder) / 'f'
+            path.write_text('Fix the loophole\n', encoding='utf-8')
+            self.assertEqual(run('--text', path)[0], 1)
+            self.assertEqual(run('--commit', path)[0], 0)
+
     def check_pull(self, head, base, title='Promote', body=None, message='Stop a cheat', diff='', fork=False):
         def git(*args):
             return 'c1\n' if args[0] == 'rev-list' else message if args[0] == 'log' else diff

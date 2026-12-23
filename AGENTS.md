@@ -256,7 +256,7 @@ A public repository's code, comments, commits, branch names, pull requests and i
 
 1. **Before you post,** save the title and text of a pull request or issue to a file and run `python tools/check_public_wording.py --text <file>`. Old versions of a posted text stay readable, so a later edit doesn't take a word back.
 2. **When you commit,** the commit-msg hook checks the message and the staged lines. CI checks the whole pull request, but by then the text is public. For a promotion (`test` to `production`, `production` to `main`) it checks the title and description only, because the rest was checked on its way into `test`.
-3. **If it stops you,** reword the text. It names the place and never repeats the word. It checks public repositories only, and asks GitHub which those are.
+3. **If it stops you,** reword the text. It names the place and never repeats the word. A text is always checked; commits and pull requests are checked in public repositories only, and GitHub says which those are.
 4. **It only knows words.** Text without them can still give a weakness away, so read it as a stranger would.
 
 ## Maps are data
@@ -296,6 +296,8 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 `python tools/check_fix_registry.py` runs in CI and in the unit tests. It fails when a registered fix's comment, `Depends on:` line or guard test is missing, when a must-stay-active fix has fewer than two guards, or when a `FIX(...)` comment has no entry. T3BackEndServer has the same registry and checker; keep the two checkers in step.
 
 ## Checks
+
+Every tracked Lua file compiles. `python tools/check_lua_syntax.py` checks them all, and CI runs it. It finds syntax errors only.
 
 Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py"`. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.
 
