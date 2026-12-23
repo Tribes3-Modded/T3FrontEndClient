@@ -332,6 +332,97 @@ return {{format=1,map_id="{KATA.id}",package="{KATA.package}",world="{world}",
         color_fields(other_state)
         self.assertEqual(actors[1].CachedMID.writes, 2)
 
+    def field_catalog(self, rows):
+        world = f'{KATA.package}.{KATA.level}:'
+        adapter = self.add_adapter(f'''return {{editor_layout={{format=1,map_id={KATA.id!r},
+            package={KATA.package!r},world={world!r},layout={{
+                power_groups={{T2Group1={{mode='always'}}}}, powered_shields={{{','.join(rows)}}}
+            }} }} }}''')
+        printed = []
+        self.lua.globals().print = lambda *items: printed.append(' '.join(str(item) for item in items))
+        return self.catalog([adapter]), printed
+
+    def test_a_bad_field_row_is_left_out_alone(self):
+        # FIX(client-field-row-isolated) #764, T3BackEndServer#1014: one bad row never drops the map's other fields.
+        good = "{team=1,power_group='T2Group1',passable='team',position_cm={0,0,0},half_size_cm={100,160},yaw_degrees=0}"
+        bella = ("{team=2,power_group='T2Group1',passable='team',position_cm={0,0,0},half_size_cm={3172.5,1131.5},"
+                 "yaw_degrees=0,roll_degrees=-39.4}")
+        too_big = "{team=1,power_group='T2Group1',passable='team',position_cm={0,0,0},half_size_cm={3500.5,100},yaw_degrees=0}"
+        bad_roll = "{team=1,power_group='T2Group1',passable='team',position_cm={0,0,0},half_size_cm={100,100},yaw_degrees=0,roll_degrees=400}"
+        maps, printed = self.field_catalog([good, too_big, bella, bad_roll])
+        fields = maps[KATA.id].force_fields
+        self.assertEqual([fields[i].team for i in range(1, len(fields) + 1)], [1, 2])
+        self.assertEqual(fields[2].half_size_cm[1], 3172.5)
+        self.assertEqual(len(maps[KATA.id].shield_access), 2)
+        self.assertEqual([line for line in printed if line.startswith('FORCE_FIELD_ROW_SKIPPED|')],
+                         [f'FORCE_FIELD_ROW_SKIPPED|map={KATA.id}|row=2|reason=extent',
+                          f'FORCE_FIELD_ROW_SKIPPED|map={KATA.id}|row=4|reason=rotation'])
+
+    def test_the_field_limit_is_one_constant_with_the_hosts_marker(self):
+        import re
+        source = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        self.assertEqual((re.findall(r'^local FIELD_HALF_LIMIT_CM=(\d+)$', source, re.M),
+                          re.findall(r'^-- T3_FORCE_FIELD_HALF_LIMIT_CM (\d+)$', source, re.M)), (['3500'], ['3500']))
+        self.assertEqual(re.findall(r'in_range\(half\[[12]\],0,(\w+)\)', source), ['FIELD_HALF_LIMIT_CM'] * 2)
+
+    def test_a_tilted_field_gets_its_team_colour(self):
+        # FIX(client-field-full-rotation) #764: Permafrost's fields are rolled -39.4 degrees.
+        import math
+        rolled = ("{team=1,power_group='T2Group1',passable='team',position_cm={1000,0,500},half_size_cm={300,325},"
+                  "yaw_degrees=90,roll_degrees=-39.4}")
+        maps, _ = self.field_catalog([rolled])
+        self.lua.globals().mapDefinitions = maps
+        self.lua.globals().fieldWorldPrefix = f'{KATA.package}.{KATA.level}:'
+        self.lua.execute('''
+            function valid(object) return object ~= nil end
+            function FName(value) return value end
+            function report(message) error(message) end
+            local function object() return {GetAddress=function(self) return self end} end
+            local world = object()
+            gs = object()
+            function gs:GetWorld() return world end
+            function gs:GetFullName() return 'GameState ' .. fieldWorldPrefix .. 'PersistentLevel.State' end
+            function shield(x, y, z, pitch, yaw, roll)
+                local actor, material, mesh = object(), object(), object()
+                actor.ForceFieldMesh, actor.CachedMID = mesh, material
+                function actor:GetClass()
+                    return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Abilities/Packs/ForceField/BP_Deployed_ForceField.BP_Deployed_ForceField_C' end}
+                end
+                function actor:GetWorld() return world end
+                function actor:HasAuthority() return false end
+                function actor:GetOwner() return nil end
+                function actor:GetInstigator() return nil end
+                function actor:GetTeamId() return 1 end
+                function actor:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
+                function actor:K2_GetActorRotation() return {Pitch=pitch,Roll=roll,Yaw=yaw} end
+                function actor:GetActorScale3D() return {X=1,Y=1.5,Z=325/160} end
+                function mesh:GetOwner() return actor end
+                function mesh:GetMaterial(index) return material end
+                material.color, material.writes = {R=.07,G=.08,B=.09,A=.75}, 0
+                function material:K2_GetVectorParameterValue(name) return self.color end
+                function material:SetVectorParameterValue(name, color) self.writes, self.color = self.writes+1, color end
+                return actor
+            end
+        ''')
+        # The host's root: 143 cm (scaled) down the field's own up axis from its centre. UE's FRotationMatrix Z axis
+        # at pitch 0 is (-sin(roll) sin(yaw), cos(yaw) sin(roll), cos(roll)).
+        roll, yaw = math.radians(-39.4), math.radians(90)
+        drop = -143 * 325 / 160
+        x, y, z = (1000 - drop * math.sin(roll) * math.sin(yaw), drop * math.cos(yaw) * math.sin(roll),
+                   500 + drop * math.cos(roll))
+        actors = self.lua.eval('function(...) return {...} end')(
+            self.lua.globals().shield(x, y, z, 0, 90, -39.4),
+            self.lua.globals().shield(1000, 0, 500 + drop, 0, 90, 0))
+        self.lua.globals().actors = actors
+        self.lua.execute("function FindAllOf(class) return actors end")
+        source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        start = source.index('local configure_force_field_colors=') + len('local configure_force_field_colors=')
+        color_fields = self.lua.execute('return ' + source[start:source.index('\nlocal allowedMaps=', start)])
+        color_fields(self.lua.globals().gs)
+        self.assertEqual(actors[1].CachedMID.writes, 1)
+        self.assertEqual((actors[1].CachedMID.color.R, actors[1].CachedMID.color.G), (.28, .89))
+        self.assertEqual(actors[2].CachedMID.writes, 0)  # Upright where the field is rolled: another field.
+
     def test_unverified_or_legacy_force_field_layout_does_not_color_runtime_fields(self):
         world = f'{KATA.package}.{KATA.level}:'
         cases = ((world, '{}', "passable='all',"),

@@ -731,7 +731,14 @@ local function apply_turret_count(row,layout)
  if type(count)=='number' and count%1==0 and count>=1 and count<=10 then row.turrets_per_team=count end
 end
 
-local function apply_force_fields(row,layout)
+-- FIX(client-field-row-isolated) #764, T3BackEndServer#1014: a field row that fails these checks is left out on its own, with
+-- one line naming the map, the row and the reason; the map's other fields are still mirrored and coloured. Halves
+-- go up to FIELD_HALF_LIMIT_CM, and pitch and roll are taken, as the host takes them.
+-- Depends on: the host's objective_layouts.lua accepting the same rows (FIELD_HALF_LIMIT_CM, pitch_degrees and
+-- roll_degrees within 360), so a row the host plays is never left out here.
+-- T3_FORCE_FIELD_HALF_LIMIT_CM 3500
+local FIELD_HALF_LIMIT_CM=3500
+local function apply_force_fields(row,layout,id)
  if type(layout)~='table' or type(layout.power_groups)~='table' then return end
  local gates=layout.powered_shields
  if type(gates)~='table' or #gates==0 or #gates>32 then return end
@@ -739,27 +746,37 @@ local function apply_force_fields(row,layout)
   return type(value)=='number' and value>=minimum and value<=maximum
  end
  local modes={team=true,all=true,enemy=true,none=true}
- local has_access_type=false
  for index in pairs(gates) do
   if math.type(index)~='integer' or index<1 or index>#gates then return end
  end
+ local function problem(gate)
+  if type(gate)~='table' or (gate.team~=1 and gate.team~=2)
+      or type(gate.power_group)~='string' or layout.power_groups[gate.power_group]==nil then return 'identity' end
+  if not in_range(gate.yaw_degrees,-360,360)
+      or (gate.pitch_degrees~=nil and not in_range(gate.pitch_degrees,-360,360))
+      or (gate.roll_degrees~=nil and not in_range(gate.roll_degrees,-360,360)) then return 'rotation' end
+  if gate.passable~=nil and modes[gate.passable]~=true then return 'passable' end
+  local point,half=gate.position_cm,gate.half_size_cm
+  if type(point)~='table' or #point~=3 or not in_range(point[1],-2e6,2e6) or not in_range(point[2],-2e6,2e6)
+      or not in_range(point[3],-2e6,2e6) then return 'position' end
+  if type(half)~='table' or #half~=2 or not in_range(half[1],0,FIELD_HALF_LIMIT_CM) or half[1]==0
+      or not in_range(half[2],0,FIELD_HALF_LIMIT_CM) or half[2]==0 then return 'extent' end
+ end
+ local kept,has_access_type={},false
  for index=1,#gates do
   local gate=gates[index]
-  if type(gate)~='table' or (gate.team~=1 and gate.team~=2)
-      or type(gate.power_group)~='string' or layout.power_groups[gate.power_group]==nil
-      or not in_range(gate.yaw_degrees,-360,360)
-      or (gate.passable~=nil and modes[gate.passable]~=true) then return end
-  local point,half=gate.position_cm,gate.half_size_cm
-  if type(point)~='table' or #point~=3 or type(half)~='table' or #half~=2
-      or not in_range(point[1],-2e6,2e6) or not in_range(point[2],-2e6,2e6)
-      or not in_range(point[3],-2e6,2e6) or not in_range(half[1],0,1000) or half[1]==0
-      or not in_range(half[2],0,1000) or half[2]==0 then return end
-  has_access_type=has_access_type or gate.passable~=nil
+  local reason=problem(gate)
+  if reason then
+   print(('FORCE_FIELD_ROW_SKIPPED|map=%s|row=%d|reason=%s'):format(tostring(id),index,reason))
+  else
+   kept[#kept+1]=gate
+   has_access_type=has_access_type or gate.passable~=nil
+  end
  end
  if has_access_type then
-  row.force_fields=gates
+  row.force_fields=kept
   -- The host's own rows, kept apart from a source-game style's force_fields: client.lua mirrors who may pass.
-  row.shield_access=gates
+  row.shield_access=kept
  end
 end
 
@@ -776,7 +793,7 @@ local function apply_weather(id,path)
      and editor.package==row.package and editor.world==row.world
  if own_editor then
   apply_turret_count(row,editor.layout)
-  apply_force_fields(row,editor.layout)
+  apply_force_fields(row,editor.layout,id)
  end
  -- A Map Tool export keeps its layout in editor_layout and its sound set, liquids, music and weather at the top
  -- level (Quagmire T2 v004, Dec 2: without this the draft lost its T2 sounds and splashes). Decide it from the data,

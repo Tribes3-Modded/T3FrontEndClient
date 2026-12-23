@@ -2791,6 +2791,43 @@
         "test_check_public_wording.PublicWording.test_the_hook_and_ci_run_it"
       ],
       "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "client-field-row-isolated",
+      "issues": [
+        764
+      ],
+      "summary": "A host field row the client can't use is left out on its own, with one FORCE_FIELD_ROW_SKIPPED line (map, row, reason); the map's other fields are still mirrored and coloured. Halves go up to FIELD_HALF_LIMIT_CM (3500, the host's limit, declared by the T3_FORCE_FIELD_HALF_LIMIT_CM marker), and pitch and roll within 360 are taken.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "the host's objective_layouts.lua accepting the same rows (T3BackEndServer#1014: FIELD_HALF_LIMIT_CM 3500, pitch_degrees and roll_degrees within 360)"
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_a_bad_field_row_is_left_out_alone",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_the_field_limit_is_one_constant_with_the_hosts_marker"
+      ],
+      "in_game": "pending: a map with one oversized field beside good ones"
+    },
+    {
+      "id": "client-field-full-rotation",
+      "issues": [
+        764,
+        753
+      ],
+      "summary": "A field is matched for its team colour by its whole rotation (pitch, yaw and roll), with its root along the field's own up axis as the host places it, so tilted fields (Permafrost's, rolled -39.4 degrees) get their colour. Upright fields match as before.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "the host's powered_shields.lua posing the field as quaternion(pitch,yaw,roll) with its root -half+height-143*zScale up the field's own Z axis"
+      ],
+      "guards": [
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_a_tilted_field_gets_its_team_colour",
+        "test_packaged_map_weather.PackagedMapWeatherTest.test_verified_force_field_layout_colors_only_matching_remote_fields"
+      ],
+      "in_game": "pending: Permafrost after the Map Tool export"
     }
   ]
 }
