@@ -77,6 +77,20 @@ class CheckerTest(unittest.TestCase):
         errors, _ = self.run_check(dict(self.entry, code=['code.lua', 'entry.py']))
         self.assertEqual(errors, [])
 
+    def test_a_marked_fix_needs_two_guards_and_no_gap_excuses_it(self):
+        (self.root / 'test_sample.py').write_text(
+            'import unittest\nclass Sample(unittest.TestCase):\n    def test_guard(self):\n        pass\n'
+            '    def test_second(self):\n        pass\n', encoding='utf-8')
+        both = ['test_sample.Sample.test_guard', 'test_sample.Sample.test_second']
+        for mark in ('must_stay_active', 'exploit'):
+            with self.subTest(mark=mark):
+                marked = dict(self.entry, **{mark: True}, guards=both[:1])
+                self.assertIn('at least 2 guard tests', ' '.join(self.run_check(marked)[0]))
+                self.assertIn('at least 2 guard tests', ' '.join(self.run_check(dict(marked, guards=[], gap='Later.'))[0]))
+                self.assertEqual(self.run_check(dict(marked, guards=both)), ([], []))
+                self.assertIn('true or false', ' '.join(self.run_check(dict(marked, **{mark: 'yes'}, guards=both))[0]))
+                self.assertEqual(self.run_check(dict(self.entry, **{mark: False})), ([], []))
+
     def test_repeated_id_fails(self):
         self.assertIn('repeated', ' '.join(self.run_check(self.entry, self.entry)[0]))
 

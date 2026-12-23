@@ -7,6 +7,8 @@ it depends on, and the guard tests that fail if it is removed or its dependency 
 - that comment has no ``Depends on:`` line in the same comment block;
 - a guard test named by an entry no longer exists;
 - an entry has no guard test and does not say why under ``gap``;
+- a fix marked ``"must_stay_active": true`` has fewer than two guard tests (``"exploit": true`` is the older spelling
+  and counts the same). A ``gap`` never excuses it;
 - a ``FIX(<id>)`` comment in a tracked file has no registry entry.
 
 Before a broad change (one switch that affects many classes, maps or systems), list what depends on it:
@@ -32,6 +34,7 @@ REGISTRY = Path('regression_guards/fixes.json')
 MARKER = re.compile(r'(?:--|#|//)\s*FIX\(([a-z0-9-]+)\)')
 COMMENT = re.compile(r'^\s*(?:--|#|//)')
 ID = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
+MARKED_MIN_GUARDS = 2  # for a fix that must always stay active
 # The client's Lua and Python, the Starter's .pyw entry points and its shell and PowerShell scripts.
 SCANNED_SUFFIXES = {'.lua', '.py', '.pyw', '.ps1', '.sh', '.js', '.ts'}
 # This checker and its test spell the marker out on purpose.
@@ -40,6 +43,11 @@ SKIP_FILES = {'tools/check_fix_registry.py', 'test_fix_registry.py'}
 
 def load(root=ROOT):
     return json.loads((root / REGISTRY).read_text(encoding='utf-8'))
+
+
+def stays_active(entry):
+    """The fix must always stay active. "exploit" is the older spelling of the same mark."""
+    return entry.get('must_stay_active') is True or entry.get('exploit') is True
 
 
 def tracked_files(root=ROOT):
@@ -108,6 +116,11 @@ def check(root=ROOT, files=None):
                 if not any('Depends on:' in line for line in comment_block(lines, i)):
                     errors.append(f'{fix}: the FIX({fix}) comment in {name}:{i + 1} has no "Depends on:" line.')
         guards = entry.get('guards', [])
+        for mark in ('must_stay_active', 'exploit'):
+            if not isinstance(entry.get(mark, False), bool):
+                errors.append(f'{fix}: {mark} must be true or false.')
+        if stays_active(entry) and len(guards) < MARKED_MIN_GUARDS:
+            errors.append(f'{fix}: a must-stay-active fix needs at least {MARKED_MIN_GUARDS} guard tests; it has {len(guards)}.')
         if not guards and not entry.get('gap'):
             errors.append(f'{fix}: no guard test, and no gap saying why.')
         if not guards and entry.get('gap'):
@@ -153,7 +166,8 @@ def main(argv=None):
         rows = depends(args.term)
         for entry in rows:
             issues = ' '.join(f'#{n}' for n in entry['issues'])
-            print(f"{entry['id']} {issues}: {entry['summary']}")
+            marker = ' [MUST STAY ACTIVE]' if stays_active(entry) else ''
+            print(f"{entry['id']} {issues}{marker}: {entry['summary']}")
             for item in entry['depends_on']:
                 print(f'  depends on: {item}')
             print(f"  code: {', '.join(entry['code'])}")
