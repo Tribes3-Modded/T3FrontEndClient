@@ -2722,6 +2722,25 @@
         "test_check_fix_removal.ApprovalLookup.test_a_refused_or_empty_role_is_reported_and_never_raises"
       ],
       "in_game": "Not gameplay: CI only."
+    },
+    {
+      "id": "shared-rules-drift",
+      "issues": [622],
+      "summary": "The shared rules in AGENTS.md are the same in all five repositories: a change to one copy fails until it is recorded, and the release check compares the five records (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_shared_sections.py"
+      ],
+      "depends_on": [
+        "The shared start and end markers in AGENTS.md.",
+        "shared-sections.json holding the same hashes in all five repositories."
+      ],
+      "guards": [
+        "test_shared_sections.SharedSections.test_this_repository_matches_its_record",
+        "test_shared_sections.SharedSections.test_a_change_in_one_copy_fails",
+        "test_shared_sections.SharedSections.test_a_removed_section_fails_but_text_outside_is_free",
+        "test_shared_sections.SharedSections.test_a_repository_that_changed_alone_differs_from_its_peers"
+      ],
+      "in_game": "Not gameplay: repository rules only."
     }
   ]
 }
