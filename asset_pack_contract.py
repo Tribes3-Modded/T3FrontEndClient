@@ -62,7 +62,7 @@ OWN_RECEIVER_ROLES = frozenset({'sensor'})
 # deployable or the HD with body block"). TA agrees: no component on TrCTFBase blocks, so the pack builder writes
 # no gameplay.collision for it, role_gameplay returns no row, and the client never has a flag_stand role to refuse.
 # Nothing places one either: retail flag stands keep their capture box and the Heavy Defense stand perk with its
-# exploit fix (flag-stand-perk-recovery, #821).
+# fix (flag-stand-perk-recovery, #821).
 BUILT_TURRET_ROLES = frozenset({'base_turret'})
 DEFAULT_STYLE = 'source_game_default'
 STATION_STYLE = 'ta_station_vehicles'
