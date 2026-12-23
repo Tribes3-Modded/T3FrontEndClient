@@ -4,6 +4,10 @@ Players download the complete Windows ZIP from the repository's Releases section
 
 The first GitHub player release is `windows-2026.11.04-r5`, retaining the existing complete Windows r5 artifact. It is a playtest prerelease because multiplayer join and loadout-menu defects remain open. Publishing it does not deploy a server fix.
 
+## Install steps on every release page
+
+Every client release page and the client README carry complete, separate steps for Windows and Linux. Linux includes the install command in a copy box, the Steam launch option line, and the steps to paste it (Steam Setup, Copy Launch Option, the game's Properties, Launch Options) and to force Proton.
+
 ## Verify before publishing
 
 Use a fresh read-only `map_catalog.verified_catalog(host_package)` result from the intended server. Save an object containing `verified_map_catalog` and `host_manifest_sha256` outside Git. Then run:
