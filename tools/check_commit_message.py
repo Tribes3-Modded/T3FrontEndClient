@@ -297,8 +297,10 @@ def main(argv=None):
     if found:
         report('Commit rejected: the message does not follow the rules', found)
         print('\n' + TEMPLATE, file=sys.stderr)
-        print('Your message was kept in .git/COMMIT_EDITMSG; reuse it with '
-              '"git commit -e -F .git/COMMIT_EDITMSG".', file=sys.stderr)
+        # FIX(kept-message-path) The hint names the file Git gave the hook. In a second worktree .git is a file.
+        # Depends on: .githooks/commit-msg passing Git's own path to the message.
+        kept = args.message_file.as_posix()
+        print(f'Your message was kept in {kept}; reuse it with \'git commit -e -F "{kept}"\'.', file=sys.stderr)
         return 1
     return 0
 

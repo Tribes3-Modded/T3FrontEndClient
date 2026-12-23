@@ -2902,6 +2902,23 @@
       "in_game": "pending: Permafrost after the Map Tool export"
     },
     {
+      "id": "kept-message-path",
+      "issues": [
+        622
+      ],
+      "summary": "When the commit hook refuses a message, its hint names the file where Git kept it. In a second worktree the old hint named a path that doesn't exist (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_commit_message.py"
+      ],
+      "depends_on": [
+        ".githooks/commit-msg passing Git's own path to the message."
+      ],
+      "guards": [
+        "test_commit_milestone.MilestoneLine.test_a_refused_message_is_named_where_git_kept_it"
+      ],
+      "in_game": "Not gameplay: repository rules only."
+    },
+    {
       "id": "milestone-line-everywhere",
       "issues": [
         622

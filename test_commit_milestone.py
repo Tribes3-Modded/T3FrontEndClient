@@ -47,6 +47,15 @@ class MilestoneLine(unittest.TestCase):
             message.write_text(text, encoding='utf-8')
             self.assertEqual(self.run_check(str(message)), code, text)
 
+    def test_a_refused_message_is_named_where_git_kept_it(self):
+        kept = self.root / 'main' / '.git' / 'worktrees' / 'next' / 'COMMIT_EDITMSG'  # a second worktree's path
+        kept.parent.mkdir(parents=True)
+        kept.write_text(WITHOUT, encoding='utf-8')
+        shown = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(shown):
+            self.assertEqual(check.main([str(kept)]), 1)
+        self.assertIn(f'git commit -e -F "{kept.as_posix()}"', shown.getvalue())
+
     def test_ci_asks_for_it_without_milestone_files(self):
         base = self.commit('Start\n', check.SINCE)
         self.commit(WITH.format('none'))

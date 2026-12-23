@@ -3,7 +3,7 @@
 # line and 1-3 short lines. Explain the change in your coding tool's chat before
 # editing, not here. Lines starting with # are dropped.
 #
-# End with both lines. Another repository's issue: Refs: Tribes3-Modded/<name>#12
+# End with both lines; a Co-Authored-By line may follow. Another repository's issue: Refs: Tribes3-Modded/<name>#12
 # A milestone is an ID from project/milestones, or "none". A repository without
 # that folder names the backend's milestone, or "none".
 # Refs: #12

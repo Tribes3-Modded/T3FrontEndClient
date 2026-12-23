@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-22
+- Updated: 2026-12-23
 - Target: not set
 - Repos: client, backend
 
@@ -64,5 +64,6 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-22: CONTRIBUTING.md (Tribes3-Modded/T3BackEndServer#1002): one page, the same in all five repositories, from installing Python 3 to the first merged pull request. The drift check covers it. No new contributor has tried it yet.
 - 2026-12-22: Access, private reports and file owners (Tribes3-Modded/T3BackEndServer#1002): GitHub teams decide access; a private report goes to T3BackEndServer, usually through an admin; docs/OWNED_FILES.md there lists the vehicle scripts' owner (DeadManWalking, Dec 22). Documents only.
 - 2026-12-22: GitHub settings (Tribes3-Modded/T3BackEndServer#1002): the rules now say that required checks are on for test, production and main, and that the client has secret scanning, push protection and a private way to report (DeadManWalking, Dec 22). Settings read back from GitHub; documents only.
-- 2026-12-22: Line endings (Tribes3-Modded/T3BackEndServer#1003): tools/check_line_endings.py fails when a text file is stored with CRLF, and the tests run it. Not merged yet; source checks only.
-- 2026-12-22: Contributor guide (Tribes3-Modded/T3BackEndServer#1002): fixed the 26 places where a fresh agent had to guess, added tools/check_all.py, and the drift check now covers the scripts that all five repositories share. Not merged yet; source checks only.
+- 2026-12-22: Line endings (Tribes3-Modded/T3BackEndServer#1003): tools/check_line_endings.py fails when a text file is stored with CRLF, and the tests run it. Merged; source checks only.
+- 2026-12-22: Contributor guide (Tribes3-Modded/T3BackEndServer#1002): fixed the 26 places where a fresh agent had to guess, added tools/check_all.py, and the drift check now covers the scripts that all five repositories share. Merged; source checks only.
+- 2026-12-23: Contributor guide (Tribes3-Modded/T3BackEndServer#1002): fixed the 21 places where a fresh agent in the Map Tool had to guess. The guide now has the commands for a second change while a pull request is open, tried from start to end in a throwaway copy. Every bug fix gets a guard entry. Source checks only.
