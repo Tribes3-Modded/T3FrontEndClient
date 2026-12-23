@@ -81,3 +81,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-22: #747 interim on dev/aoakeley (PR #750): the guide mark sits at the midpoint of all barrels' bores from the mount data, so it no longer jumps on the Shrike and Grav Cycle; one-barrel seats are unchanged. Shots still land about 0.75 m either side until #927 converges them as in TA. Not checked in game.
 - 2026-12-22: Added #751 (vehicle station works like TA, paired with backend #991) for tracking only; DeadManWalking wants the view fixes (#749, #747) first. #750 (#748) merged into test.
 - 2026-12-23: #771 (backend #1033 step 1), dev/aoakeley: Advanced Rules gains Empty vehicle stays (s); shared community_maps copied with its new pin. Offline dialog tests only; the host applies the setting.
+- 2026-12-23: #771 (backend #992): Empty vehicle stays moved from Boundary settings to a new Gameplay settings window drawn from the host's list. Offline tests only.

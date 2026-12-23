@@ -2726,16 +2726,43 @@
       "issues": [
         1033
       ],
-      "summary": "The lobby's empty-vehicle time for T3BackEndServer#1033 (vehicle_empty_seconds: until destroyed, or 1 to 600 s); the host applies it, the TA preset (60 s) when it is left on the map default.",
+      "summary": "The lobby's empty-vehicle time for T3BackEndServer#1033 (vehicle_empty_seconds: until destroyed, or 1 to 600 s); the host applies it, the TA preset (60 s) when it is left on its default.",
       "code": [
-        "boundary_controls.py",
-        "community_maps.py"
+        "boundary_controls.py"
       ],
       "depends_on": [
-        "community_maps.VEHICLE_NUMBERS['vehicle_empty_seconds'], shared with the host, which applies it."
+        "The host describing vehicle_empty_seconds in gameplaySettings (its gameplay_settings.py)."
       ],
       "guards": [
-        "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override"
+        "test_boundary_controls.LogicTests.test_dialog_fields_become_a_validated_override",
+        "test_gameplay_controls.LogicTests.test_text_becomes_a_value_and_back"
+      ],
+      "in_game": "pending (host side)"
+    },
+    {
+      "id": "gameplay-field",
+      "issues": [
+        773
+      ],
+      "summary": "Gameplay settings are drawn from the host's own list and travel in the lobby's gameplay field (T3BackEndServer#992); a host without the list shows none.",
+      "code": [
+        "desktop_launcher.py",
+        "boundary_controls.py",
+        "community_transport.py",
+        "tools/build_starter_update.py"
+      ],
+      "depends_on": [
+        "The host listing its settings in gameplaySettings and checking every key and value itself."
+      ],
+      "guards": [
+        "test_gameplay_controls.LogicTests.test_only_complete_descriptions_are_drawn",
+        "test_gameplay_controls.LogicTests.test_text_becomes_a_value_and_back",
+        "test_gameplay_controls.LogicTests.test_choices_the_host_lacks_are_split_off",
+        "test_gameplay_controls.LogicTests.test_an_older_host_gets_no_gameplay_field",
+        "test_gameplay_controls.LauncherTests.test_the_dialog_sends_only_what_changed",
+        "test_gameplay_controls.LauncherTests.test_the_row_follows_the_host",
+        "test_gameplay_controls.LauncherTests.test_a_choice_is_saved_restored_and_left_out_where_unknown",
+        "test_starter_update.StarterUpdateTest.test_signed_launcher_includes_boundary_controls_without_a_new_update_path"
       ],
       "in_game": "pending (host side)"
     },

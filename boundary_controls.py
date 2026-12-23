@@ -6,6 +6,7 @@ result at match start (T3BackEndServer#115). Settings and per-game defaults:
 T3BackEndServer docs/BOUNDARY_LAYER.md.
 """
 
+import re
 import tkinter as tk
 from tkinter import ttk
 
@@ -53,14 +54,8 @@ FIELDS = (
     # FIX(force-field-deployable-block) T3BackEndServer#1004: deploying through or into a powered field (every game:
     # refused). Depends on: community_maps.FORCE_FIELD_CHOICES['force_field_deployables'].
     ('force_field_deployables', 'Deploying through force fields', (('blocked', 'Refused'), ('pass', 'Allowed'))),
-    # FIX(vehicle-empty-timer) T3BackEndServer#1033: how long an empty vehicle stays before it is destroyed. Left on
-    # the map default, the host uses the TA preset (60 s).
-    # Depends on: community_maps.VEHICLE_NUMBERS['vehicle_empty_seconds'], shared with the host, which applies it.
-    ('vehicle_empty_seconds', 'Empty vehicle stays (s)',
-     ((0, 'Until destroyed'), *((n, str(n)) for n in (15, 30, 60, 120)))),
 )
-NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float,
-           'vehicle_empty_seconds': int}
+NUMBERS = {'flag_return_delay_s': int, 'grace_s': float, 'alert_interval_s': float, 'damage_per_s': float}
 
 
 def text_for(key, value):
@@ -196,3 +191,138 @@ class BoundaryDialog:
             return
         self.window.destroy()
         self.apply(override)
+
+
+# Gameplay settings (T3BackEndServer#992). The host lists the settings it applies in the capabilities reply
+# (``gameplaySettings``), and the lobby's changes travel in ``gameplay``. Nothing here names a setting, so a new one needs
+# no Starter change, and an older host shows none.
+# FIX(gameplay-field) T3BackEndServer#992
+# Depends on: the host checking every key and value itself.
+MAX_ROWS = 64
+
+
+def _setting_value(value):
+    return type(value) in (bool, int) or isinstance(value, str) and 0 < len(value) <= 32
+
+
+def _setting_text(value, limit=80):
+    return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable()
+
+
+def gameplay_rows(caps):
+    """The host's setting descriptions that this Starter can draw; a malformed one is left out."""
+    # FIX(vehicle-empty-timer) T3BackEndServer#1033: the empty-vehicle time is one of these rows.
+    # Depends on: the host describing vehicle_empty_seconds in gameplaySettings (its gameplay_settings.py).
+    rows = (caps or {}).get('gameplaySettings')
+    result = []
+    for row in rows[:MAX_ROWS] if isinstance(rows, list) else ():
+        if (not isinstance(row, dict) or not _setting_text(row.get('key'), 48) or not _setting_text(row.get('label'))
+                or not _setting_text(row.get('section')) or not _setting_value(row.get('default'))
+                or not isinstance(row.get('choices'), list) or not 1 <= len(row['choices']) <= MAX_ROWS
+                or any(not isinstance(choice, list) or len(choice) != 2 or not _setting_value(choice[0])
+                       or not _setting_text(choice[1]) for choice in row['choices'])
+                or any(known['key'] == row['key'] for known in result)):
+            continue
+        number = 'low' in row or 'high' in row
+        if number and not (type(row.get('low')) is int and type(row.get('high')) is int
+                           and row['low'] <= row['high'] and (row.get('unit') is None or _setting_text(row['unit'], 12))):
+            continue
+        result.append(row)
+    return result
+
+
+def _same(first, second):
+    return type(first) is type(second) and first == second
+
+
+def gameplay_text(row, value):
+    """A value in the host's own words, e.g. 'Until destroyed' or '15 s'."""
+    text = next((text for choice, text in row['choices'] if _same(choice, value)), str(value))
+    return f"{text} {row['unit']}" if row.get('unit') and text == str(value) else text
+
+
+def gameplay_accepts(row, value):
+    if 'low' in row:
+        return type(value) is int and row['low'] <= value <= row['high']
+    return any(_same(choice, value) for choice, _ in row['choices'])
+
+
+def supported_gameplay(choices, rows):
+    """Split choices into those this host accepts and the keys it doesn't."""
+    known = {row['key']: row for row in rows}
+    kept = {key: value for key, value in (choices or {}).items()
+            if key in known and gameplay_accepts(known[key], value)}
+    return kept, sorted((choices or {}).keys() - kept.keys())
+
+
+def gameplay_summary(choices, rows):
+    """What the leader changed, e.g. 'Changed: Empty vehicle stays: 15 s'."""
+    changed = [f"{row['label']}: {gameplay_text(row, choices[row['key']])}" for row in rows if row['key'] in choices]
+    return 'Changed: ' + ' · '.join(changed) if changed else 'Every setting is on its default.'
+
+
+def gameplay_default(row):
+    return f"Default ({gameplay_text(row, row['default'])})"
+
+
+def parse_gameplay(row, text):
+    """Turn a control's text into a value, or None for the default. Raises ValueError."""
+    text = text.strip()
+    if not text or text == gameplay_default(row):
+        return None
+    for value, _ in row['choices']:
+        if text == gameplay_text(row, value):
+            return value
+    if 'low' in row:
+        digits = text.removesuffix(row.get('unit') or '').strip()
+        if re.fullmatch(r'-?[0-9]{1,7}', digits) and row['low'] <= int(digits) <= row['high']:
+            return int(digits)
+        raise ValueError(f"{row['label']}: choose a whole number from {row['low']} to {row['high']}.")
+    raise ValueError(f"Choose a value for {row['label']}.")
+
+
+class GameplayDialog:
+    """Every gameplay setting the host offers, by section; each can stay on its default."""
+
+    def __init__(self, parent, rows, choices, apply):
+        self.rows, self.apply = rows, apply
+        self.window = window = tk.Toplevel(parent)
+        window.title('Gameplay settings')
+        window.transient(parent.winfo_toplevel())
+        window.resizable(False, False)
+        body = ttk.Frame(window, padding=14)
+        body.pack(fill='both', expand=True)
+        self.fields, line = {}, 0
+        for section in dict.fromkeys(row['section'] for row in rows):
+            ttk.Label(body, text=section, font=('Segoe UI', 10, 'bold')).grid(
+                row=line, column=0, columnspan=2, sticky='w', pady=(8 if line else 0, 2))
+            line += 1
+            for row in (row for row in rows if row['section'] == section):
+                ttk.Label(body, text=row['label']).grid(row=line, column=0, sticky='w', padx=(0, 10), pady=2)
+                values = (gameplay_default(row), *(gameplay_text(row, value) for value, _ in row['choices']))
+                box = ttk.Combobox(body, values=values, width=30, state='normal' if 'low' in row else 'readonly')
+                box.set(gameplay_text(row, choices[row['key']]) if row['key'] in choices else values[0])
+                box.grid(row=line, column=1, sticky='w', pady=2)
+                self.fields[row['key']] = box
+                line += 1
+        self.error = tk.StringVar(window)
+        ttk.Label(body, textvariable=self.error, foreground='#c0392b', wraplength=420).grid(
+            row=line, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        actions = ttk.Frame(body)
+        actions.grid(row=line + 1, column=0, columnspan=2, sticky='ew', pady=(10, 0))
+        ttk.Button(actions, text='Reset to defaults', command=self.reset).pack(side='left')
+        ttk.Button(actions, text='Apply', command=self.submit).pack(side='right')
+        ttk.Button(actions, text='Cancel', command=window.destroy).pack(side='right', padx=6)
+
+    def reset(self):
+        for row in self.rows:
+            self.fields[row['key']].set(gameplay_default(row))
+
+    def submit(self):
+        try:
+            values = {row['key']: parse_gameplay(row, self.fields[row['key']].get()) for row in self.rows}
+        except ValueError as error:
+            self.error.set(str(error))
+            return
+        self.window.destroy()
+        self.apply({key: value for key, value in values.items() if value is not None})

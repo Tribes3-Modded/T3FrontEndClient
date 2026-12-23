@@ -56,8 +56,12 @@ def bundled_boundary_launcher(raw, root):
         raise ValueError('Linked source is not permitted: boundary controls')
     marker = (b'from boundary_controls import BoundaryDialog, mode_selection, mode_values, '
               b'summary as boundary_summary, with_mode')
-    if raw.count(marker) != 1:
+    # FIX(gameplay-field) T3BackEndServer#992
+    # Depends on: desktop_launcher.py importing both lines exactly as written here.
+    gameplay = b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_summary, supported_gameplay'
+    if raw.count(marker) != 1 or raw.count(gameplay) != 1:
         raise ValueError('Missing canonical launcher boundary import.')
+    raw = raw.replace(gameplay, b'', 1)  # The same bundled source defines these.
     return raw.replace(marker, source.read_bytes() + b'\nboundary_summary = summary', 1)
 
 

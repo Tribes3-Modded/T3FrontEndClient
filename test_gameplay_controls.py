@@ -1,0 +1,150 @@
+"""FIX(gameplay-field) T3BackEndServer#992: the Starter draws the settings its host lists, and only those."""
+import json
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from boundary_controls import (
+    GameplayDialog, gameplay_default, gameplay_rows, gameplay_summary, gameplay_text, parse_gameplay, supported_gameplay,
+)
+from community_transport import validated_gameplay_choices
+from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot
+import test_desktop_launcher
+from test_desktop_launcher import MutatorLobby
+
+EMPTY = {'key': 'vehicle_empty_seconds', 'label': 'Empty vehicle stays', 'section': 'Vehicles', 'default': 60,
+         'low': 0, 'high': 600, 'unit': 's',
+         'choices': [[0, 'Until destroyed'], [15, '15'], [30, '30'], [60, '60'], [120, '120']]}
+SAMPLE = {'key': 'sample_rule', 'label': 'Sample rule', 'section': 'Sample', 'default': 'off',
+          'choices': [['off', 'Off'], ['on', 'On']]}
+CAPS = {'gameplaySettings': [EMPTY, SAMPLE]}
+
+
+class LogicTests(unittest.TestCase):
+    def test_only_complete_descriptions_are_drawn(self):
+        self.assertEqual(gameplay_rows(CAPS), [EMPTY, SAMPLE])
+        for none in ({}, None, {'gameplaySettings': None}, {'gameplaySettings': {}}):
+            self.assertEqual(gameplay_rows(none), [])
+        bad = (None, {}, dict(EMPTY, key=''), dict(EMPTY, label='two\nlines'), dict(EMPTY, choices=[]), dict(EMPTY, choices=[[1]]),
+               dict(EMPTY, low=None), dict(EMPTY, low=9, high=1), dict(EMPTY, default=1.5), dict(EMPTY, unit='x' * 13))
+        self.assertEqual(gameplay_rows({'gameplaySettings': [*bad, SAMPLE, SAMPLE]}), [SAMPLE])
+
+    def test_text_becomes_a_value_and_back(self):
+        self.assertEqual(gameplay_default(EMPTY), 'Default (60 s)')
+        for text, value in (('Until destroyed', 0), ('15 s', 15), ('90', 90), ('90 s', 90), ('', None), ('Default (60 s)', None)):
+            with self.subTest(text=text):
+                self.assertEqual(parse_gameplay(EMPTY, text), value)
+        self.assertEqual(gameplay_text(EMPTY, 90), '90 s')
+        self.assertEqual(parse_gameplay(SAMPLE, 'On'), 'on')
+        for row, text in ((EMPTY, '601'), (EMPTY, '-1'), (EMPTY, '2.5'), (EMPTY, 'soon'), (SAMPLE, 'Maybe')):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_gameplay(row, text)
+
+    def test_choices_the_host_lacks_are_split_off(self):
+        self.assertEqual(supported_gameplay({'vehicle_empty_seconds': 15, 'sample_rule': 'on', 'newer': 1}, [EMPTY, SAMPLE]),
+                         ({'vehicle_empty_seconds': 15, 'sample_rule': 'on'}, ['newer']))
+        self.assertEqual(supported_gameplay({'vehicle_empty_seconds': 999, 'sample_rule': True}, [EMPTY, SAMPLE]),
+                         ({}, ['sample_rule', 'vehicle_empty_seconds']))
+        self.assertEqual(gameplay_summary({}, [EMPTY]), 'Every setting is on its default.')
+        self.assertEqual(gameplay_summary({'vehicle_empty_seconds': 0}, [EMPTY]), 'Changed: Empty vehicle stays: Until destroyed')
+
+    def test_an_older_host_gets_no_gameplay_field(self):
+        room = {'map': 'Drydock', 'gameplay': {'vehicle_empty_seconds': 15}}
+        self.assertNotIn('gameplay', lobby_rule_snapshot(room, {}))
+        self.assertNotIn('gameplay', lobby_rule_snapshot({'map': 'Drydock'}, CAPS))
+        saved = {'version': 1, 'gameplay': {'vehicle_empty_seconds': 15}}
+        self.assertEqual(filter_lobby_rules(saved, lobby_rule_snapshot(room, {})), {'version': 1})
+        self.assertEqual(filter_lobby_rules(saved, lobby_rule_snapshot(room, CAPS)), saved)
+
+    def test_the_transport_accepts_what_the_dialog_sends(self):
+        self.assertEqual(validated_gameplay_choices({'vehicle_empty_seconds': 0, 'sample_rule': 'on'}),
+                         {'vehicle_empty_seconds': 0, 'sample_rule': 'on'})
+
+
+class GameplayLobby(MutatorLobby):
+    def create(self, name, **options):
+        room = super().create(name, **options)
+        if self.caps.get('gameplaySettings'):
+            room['gameplay'] = {}
+        return room
+
+    def action(self, operation, **data):
+        room = super().action(operation, **data)
+        settings = data.get('preset', data)
+        if operation == 'rules' and 'gameplay' in settings:
+            self.room = room = {**self.room, 'gameplay': settings['gameplay']}
+        return room
+
+
+class LauncherTests(unittest.TestCase):
+    setUp = test_desktop_launcher.DesktopTest.setUp
+    new_mutator_starter = test_desktop_launcher.DesktopTest.new_mutator_starter
+    wait_for_mutator_response = test_desktop_launcher.DesktopTest.wait_for_mutator_response
+
+    def dialog(self, app):
+        app.open_gameplay_settings()
+        window = next(child for child in app.mutators_window.winfo_children()
+                      if isinstance(child, tk.Toplevel) and child.title() == 'Gameplay settings')
+        return window
+
+    def test_the_dialog_sends_only_what_changed(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        applied = []
+        dialog = GameplayDialog(root, [EMPTY, SAMPLE], {'sample_rule': 'on'}, applied.append)
+        self.assertEqual(dialog.fields['sample_rule'].get(), 'On')
+        dialog.fields['vehicle_empty_seconds'].set('700')
+        dialog.submit()
+        self.assertIn('0 to 600', dialog.error.get())
+        dialog.fields['vehicle_empty_seconds'].set('15 s')
+        dialog.submit()
+        dialog = GameplayDialog(root, [EMPTY, SAMPLE], applied[-1], applied.append)
+        dialog.reset()
+        dialog.submit()
+        self.assertEqual(applied, [{'vehicle_empty_seconds': 15, 'sample_rule': 'on'}, {}])
+
+    def test_the_row_follows_the_host(self):
+        for caps in (CAPS, {}):
+            with self.subTest(caps=bool(caps)):
+                lobby = GameplayLobby(**caps)
+                app = self.new_mutator_starter(lobby)
+                app.render(lobby.create('One'))
+                self.assertEqual(bool(app.gameplay_row.winfo_manager()), bool(caps))
+
+    def test_a_choice_is_saved_restored_and_left_out_where_unknown(self):
+        lobby = GameplayLobby(**CAPS)
+        app = self.new_mutator_starter(lobby)
+        app.create()
+        self.wait_for_mutator_response(app, lambda: app.room is not None)
+        app.call_action('rules', gameplay={'vehicle_empty_seconds': 15})
+        self.wait_for_mutator_response(app, lambda: app.room.get('gameplay') == {'vehicle_empty_seconds': 15})
+        self.assertIn('15 s', app.gameplay_text.get())
+        path = app.lobby_rules_path.with_name('hybrid.json')
+        with patch('desktop_launcher.filedialog.asksaveasfilename', return_value=str(path)):
+            app.save_rule_preset()
+        saved = json.loads(path.read_bytes())
+        self.assertEqual(saved['gameplay'], {'vehicle_empty_seconds': 15})
+        saved['gameplay']['newer'] = 1
+        path.write_text(json.dumps(saved), encoding='utf-8')
+        with (patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)),
+              patch.object(app, 'call_action') as call):
+            app.load_rule_preset()
+            self.assertEqual(call.call_args.kwargs['preset']['gameplay'], {'vehicle_empty_seconds': 15})
+            self.assertIn('left out: newer', app.mutator_feedback.get())
+            call.reset_mock()
+            app.caps.pop('gameplaySettings')
+            app.render(app.room)
+            app.load_rule_preset()
+            self.assertNotIn('gameplay', call.call_args.kwargs['preset'])
+            self.assertIn('vehicle empty seconds', app.mutator_feedback.get())
+        app.close()
+        app.close_worker.join(2)
+        again = self.new_mutator_starter(GameplayLobby(**CAPS))
+        again.create()
+        self.wait_for_mutator_response(again, lambda: again.room is not None)
+        self.assertEqual(again.room['gameplay'], {'vehicle_empty_seconds': 15})
+
+
+if __name__ == '__main__':
+    unittest.main()
