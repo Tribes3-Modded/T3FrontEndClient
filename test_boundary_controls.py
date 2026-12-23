@@ -71,6 +71,16 @@ class LogicTests(unittest.TestCase):
                      force_field_shots=default_label('force_field_shots', T1),
                      force_field_flags=default_label('force_field_flags', T1),
                      force_field_deployables=default_label('force_field_deployables', T1))
+        # The empty-vehicle time travels with it, in whole seconds (T3BackEndServer#1033).
+        for text, seconds in (('15', 15), ('Until destroyed', 0), ('90', 90)):
+            texts.update(vehicle_empty_seconds=text)
+            self.assertEqual(override_from_fields(texts, T1)['vehicle_empty_seconds'], seconds)
+        for bad in ('2.5', '601'):
+            texts.update(vehicle_empty_seconds=bad)
+            with self.assertRaises(ValueError):
+                override_from_fields(texts, T1)
+        texts.update(vehicle_empty_seconds=default_label('vehicle_empty_seconds', T1))
+        self.assertNotIn('vehicle_empty_seconds', override_from_fields(texts, T1))
         texts.update(grace_s='99')
         with self.assertRaises(ValueError):
             override_from_fields(texts, T1)
