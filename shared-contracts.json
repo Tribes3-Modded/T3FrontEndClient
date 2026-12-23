@@ -33,11 +33,11 @@
     "runtime-fixes/vehicle_fleet.lua": "e478d188dadc48a1ca57f7d3427b5688421882357df5a3c5de2eabd71c531f8a",
     "runtime-fixes/vehicle_ground.lua": "3c9f3e47c547dc9047814b98fc4d387cdab65d31f1718c1f4c96190e03178535",
     "runtime-fixes/vehicle_hover.lua": "350cc5189988db7471f6697dbacc96aa63784cf30222f79b910e965d64186989",
-    "runtime-fixes/vehicle_motion.lua": "4d84bdef89f5b6f9b84a4995dc4426067c294c37b1d6ed99b1883fd882981612",
+    "runtime-fixes/vehicle_motion.lua": "a2b465e09b972d06346ec6ea7fa58d858865baae11068470b2e17ac2a5003496",
     "runtime-fixes/vehicle_model.lua": "2d7ca4c216a7e048ad038b08477928bccc93fd84ac8723bd7311efc5dcb89936",
     "runtime-fixes/vehicle_runtime.lua": "f17ee41e8cafafd85685666d1a83684cfe5068280ff848c7098540e26452221b",
     "runtime-fixes/vehicle_spawn.lua": "fc19b7c8a0adc5c3978571b5543e02b1900e794a9ef44e4edbe7cc5307e0eb57",
-    "runtime-fixes/vehicle_station.lua": "ca62d123d19e4a88c0649c49d0cc4132493fd9408c82cf1e13171fd30d8abdfc",
+    "runtime-fixes/vehicle_station.lua": "2164c0d81304cf00eaa3d3044b1e0984398b7d50a297c648c3ccf401c92f6495",
     "runtime-fixes/vehicle_mounts.lua": "28ab001099ceff3536fb9a961a3c9bbeef594ac5bafe38aca43600cb4db9adc9"
   },
   "map_runtime": {

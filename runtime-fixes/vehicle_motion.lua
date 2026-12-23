@@ -26,6 +26,14 @@ function M.hold(want,v,dt,top)
  if speed<=most then return want end
  return add(want,nextV,(most/speed-1)/dt)
 end
+-- FIX(vehicle-empty-coast) T3BackEndServer#1035: what slows a flying hull with no throttle: a little along its nose
+-- (forward, a unit vector), more across it. The Starter's Shrike and the host's empty one use the same.
+-- Depends on: vehicle_controls.lua and vehicle_coast.lua both calling this.
+function M.glide(forward,v)
+ local along=dot(v,forward)
+ local a=add({X=0,Y=0,Z=0},forward,-along*.13)
+ return add(a,add(v,forward,-along),-.44)
+end
 -- state.owed carries what one frame could not express into the next.
 function M.submit(state,want,v,dt)
  local owed=state.owed or {X=0,Y=0,Z=0}
