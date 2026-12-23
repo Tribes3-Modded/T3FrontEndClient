@@ -198,7 +198,7 @@ def projectile_runtime_lua(runtime, *, directory=None, file=None):
             +'},keys={'+keys+'}'+source+'})\n')
 
 
-MAX_RULE_PRESET_BYTES = 8192
+MAX_RULE_PRESET_BYTES = 16384
 
 
 # Optional room.kickEnabled. POST /api/kick takes code, playerId and current matchId (null in setup).
@@ -212,7 +212,7 @@ CONNECT_GRACE_STATES = {'waiting': 'Not connected yet', 'loading': 'Loading', 'i
 
 # FIX(gameplay-field) T3BackEndServer#992
 # Depends on: the host checking keys and values itself (its gameplay_settings.py); here only the shape is known.
-MAX_GAMEPLAY_SETTINGS = 64
+MAX_GAMEPLAY_SETTINGS = 256
 GAMEPLAY_KEY = re.compile('[a-z][a-z0-9_]{0,47}')
 
 
@@ -225,7 +225,7 @@ def validated_gameplay_choices(value):
         return {}
     if (not isinstance(value, dict) or len(value) > MAX_GAMEPLAY_SETTINGS
             or any(not isinstance(key, str) or GAMEPLAY_KEY.fullmatch(key) is None for key in value)
-            or any(type(item) is not bool and not (type(item) is int and abs(item) <= 1_000_000)
+            or any(type(item) is not bool and not (type(item) in (int, float) and abs(item) <= 1_000_000)
                    and not (isinstance(item, str) and 0 < len(item) <= 32 and item.isprintable())
                    for item in value.values())):
         raise ValueError('Invalid gameplay settings.')

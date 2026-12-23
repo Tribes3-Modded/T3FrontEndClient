@@ -2760,6 +2760,7 @@
         "test_gameplay_controls.LogicTests.test_choices_the_host_lacks_are_split_off",
         "test_gameplay_controls.LogicTests.test_an_older_host_gets_no_gameplay_field",
         "test_gameplay_controls.LauncherTests.test_the_dialog_sends_only_what_changed",
+        "test_gameplay_controls.AdvancedTests.test_advanced_settings_wait_behind_their_own_view",
         "test_gameplay_controls.LauncherTests.test_the_row_follows_the_host",
         "test_gameplay_controls.LauncherTests.test_a_choice_is_saved_restored_and_left_out_where_unknown",
         "test_starter_update.StarterUpdateTest.test_signed_launcher_includes_boundary_controls_without_a_new_update_path"

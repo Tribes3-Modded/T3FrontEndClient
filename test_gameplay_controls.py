@@ -17,6 +17,8 @@ EMPTY = {'key': 'vehicle_empty_seconds', 'label': 'Empty vehicle stays', 'sectio
          'choices': [[0, 'Until destroyed'], [15, '15'], [30, '30'], [60, '60'], [120, '120']]}
 SAMPLE = {'key': 'sample_rule', 'label': 'Sample rule', 'section': 'Sample', 'default': 'off',
           'choices': [['off', 'Off'], ['on', 'On']]}
+DRAG = {'key': 'sample_drag', 'label': 'Sample drag', 'section': 'Detail', 'default': 0.15, 'advanced': True, 'decimals': 2,
+        'low': 0, 'high': 5, 'unit': 'x', 'choices': [[0.15, '0.15'], [1, '1']]}
 CAPS = {'gameplaySettings': [EMPTY, SAMPLE]}
 
 
@@ -26,7 +28,7 @@ class LogicTests(unittest.TestCase):
         for none in ({}, None, {'gameplaySettings': None}, {'gameplaySettings': {}}):
             self.assertEqual(gameplay_rows(none), [])
         bad = (None, {}, dict(EMPTY, key=''), dict(EMPTY, label='two\nlines'), dict(EMPTY, choices=[]), dict(EMPTY, choices=[[1]]),
-               dict(EMPTY, low=None), dict(EMPTY, low=9, high=1), dict(EMPTY, default=1.5), dict(EMPTY, unit='x' * 13))
+               dict(EMPTY, low=None), dict(EMPTY, low=9, high=1), dict(EMPTY, default=float('nan')), dict(DRAG, decimals=9), dict(DRAG, high=float('inf')), dict(EMPTY, unit='x' * 13))
         self.assertEqual(gameplay_rows({'gameplaySettings': [*bad, SAMPLE, SAMPLE]}), [SAMPLE])
 
     def test_text_becomes_a_value_and_back(self):
@@ -35,6 +37,11 @@ class LogicTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(parse_gameplay(EMPTY, text), value)
         self.assertEqual(gameplay_text(EMPTY, 90), '90 s')
+        for text, value in (('0.4', 0.4), ('0.15 x', 0.15), ('2', 2), ('1 x', 1)):
+            self.assertEqual(parse_gameplay(DRAG, text), value)
+        for text in ('0.155', '5.1', '1e1', 'nan'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_gameplay(DRAG, text)
         self.assertEqual(parse_gameplay(SAMPLE, 'On'), 'on')
         for row, text in ((EMPTY, '601'), (EMPTY, '-1'), (EMPTY, '2.5'), (EMPTY, 'soon'), (SAMPLE, 'Maybe')):
             with self.subTest(text=text), self.assertRaises(ValueError):
@@ -59,6 +66,34 @@ class LogicTests(unittest.TestCase):
     def test_the_transport_accepts_what_the_dialog_sends(self):
         self.assertEqual(validated_gameplay_choices({'vehicle_empty_seconds': 0, 'sample_rule': 'on'}),
                          {'vehicle_empty_seconds': 0, 'sample_rule': 'on'})
+
+
+class AdvancedTests(unittest.TestCase):
+    def test_advanced_settings_wait_behind_their_own_view(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        many = [dict(DRAG, key=f'drag_{n}') for n in range(120)]
+        applied = []
+        dialog = GameplayDialog(root, [EMPTY, *many], {}, applied.append)
+        first = dialog.fields['drag_0']
+        self.assertFalse(dialog.advanced.get())
+        self.assertFalse(first.winfo_manager())
+        self.assertTrue(dialog.fields['vehicle_empty_seconds'].winfo_manager())
+        self.assertFalse(dialog.scroll.winfo_manager())
+        dialog.advanced.set(True)
+        dialog.show()
+        self.assertTrue(first.winfo_manager())
+        self.assertTrue(dialog.scroll.winfo_manager())  # 120 settings scroll instead of leaving the screen
+        self.assertLess(int(dialog.canvas['height']), root.winfo_screenheight())
+        first.set('0.4')
+        dialog.submit()
+        self.assertEqual(applied, [{'drag_0': 0.4}])
+        self.assertTrue(GameplayDialog(root, [EMPTY, *many], applied[0], applied.append).advanced.get())
+
+    def test_many_changes_are_counted(self):
+        rows = [dict(DRAG, key=f'drag_{n}') for n in range(6)]
+        self.assertTrue(gameplay_summary({row['key']: 1 for row in rows}, rows).endswith('and 2 more'))
 
 
 class GameplayLobby(MutatorLobby):
