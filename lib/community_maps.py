@@ -31,10 +31,10 @@ MAX_EQUIPMENT_COUNT = 1000
 # without the setting plays as before. Shot values a host can't build on collision channels yet (only one team's
 # shots, splash) are listed in docs/GAME_PRESETS.md and refused here.
 # Depends on: match_roster writing the choices as matchForceFields and powered_shields.lua reading them as env.rules.
-# FIX(force-field-flag-block) #1001 [EXPLOIT: must always stay active]: force_field_flags, whether a thrown or dropped
+# FIX(force-field-flag-block) #1001 [MUST STAY ACTIVE]: force_field_flags, whether a thrown or dropped
 # flag passes a powered field; every game's value is 'blocked'.
 # Depends on: the host's powered_shields.lua reading rules.flags, and the client's lobby field offering these values.
-# FIX(force-field-deployable-block) #1004 [EXPLOIT: must always stay active]: force_field_deployables, whether a
+# FIX(force-field-deployable-block) #1004 [MUST STAY ACTIVE]: force_field_deployables, whether a
 # deployable may be placed through or into a powered field; every game's value is 'blocked'.
 # Depends on: the host's powered_shields.lua reading rules.deployables, and the client's lobby field offering these values.
 FORCE_FIELD_CHOICES = {'force_field_players': ('team', 'enemy', 'none', 'all'), 'force_field_shots': ('all', 'none'),

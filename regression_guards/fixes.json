@@ -2630,8 +2630,8 @@
       "issues": [
         753
       ],
-      "exploit": true,
-      "summary": "Owning team's vehicles pass a TA force field (TA IgnoreBlockingBy 0xd984e0 takes GetAPawn's team; in T3 that is the vehicle's own fleet team, since seats are same-team only, a flag carrier can't board and a vacated hull stops). The vehicle hull sweep leaves out every field whose row says vehicles='players' (or the lobby chose who passes) and that the vehicle's team may pass, read live on every sweep. A field the hull is inside is left out only for moves that never head toward its centre, so a vehicle can leave through the nearer side but never drive through. Every other field (T2's rows) still stops vehicles of both teams, as before. A failure leaves out nothing and is reported once. The client's prediction sweep uses the same list from its field mirror, with the same fleet team.",
+      "must_stay_active": true,
+      "summary": "Vehicles and force fields: the client predicts the same list of fields a vehicle may pass as the host, from its field mirror and the vehicle's fleet team. The backend entry has the full description (T3BackEndServer#995).",
       "code": [
         "lua/client.lua",
         "runtime-fixes/vehicle_ground.lua",
@@ -2653,8 +2653,8 @@
       "issues": [
         754
       ],
-      "exploit": true,
-      "summary": "EXPLOIT FIX, must always stay active: a thrown or dropped flag no longer passes a powered force field. The field's box blocks the flag sphere's own object type (read from the flags at runtime, never a guessed channel) and takes part in physics, so a simulated flag is stopped as well as one its movement component sweeps. Every game's value is 'blocked' (TA: IgnoreBlockingBy 0xd984e0 lets only its team's pawns through; T2: Item collision masks 0x101610c/0x101612c include ForceFieldObjectType 0x100). Every row stops flags, a field everyone may pass (T2's All Slow) included; such a field still lets every player and shot through. A row ('flags') or the lobby (force_field_flags) can choose 'pass'. A loose flag inside a field that blocks flags is put just outside its nearer free face. A carried flag moves with its carrier. The client's field mirror sets the same box responses from its own flags.",
+      "must_stay_active": true,
+      "summary": "Flags and force fields: the client's field mirror gives each field the same flag response as the host, from the row or the lobby's choice. The backend entry has the full description (T3BackEndServer#1001).",
       "code": [
         "lua/client.lua",
         "boundary_controls.py",
@@ -2681,7 +2681,6 @@
       "issues": [
         1004
       ],
-      "exploit": false,
       "summary": "The lobby's choice for T3BackEndServer#1004 (force_field_deployables: Refused, Allowed); the host refuses the placement.",
       "code": [
         "boundary_controls.py",

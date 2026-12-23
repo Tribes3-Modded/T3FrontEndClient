@@ -4121,7 +4121,7 @@ local force_field_access=function(env)
   env.schedule(SLOW_MS,step)
  end
  -- The host's blocker (powered_shields.lua create): blocks pawns only, queries only, off for 'all'.
- -- FIX(force-field-flag-block) T3BackEndServer#1001 [EXPLOIT: must always stay active]: as the host, a field
+ -- FIX(force-field-flag-block) T3BackEndServer#1001 [MUST STAY ACTIVE]: as the host, a field
  -- blocks each flag sphere's own object type (read from this client's flags every tick, never guessed or cached as a
  -- failure) unless its row or the lobby lets flags pass, and takes part in physics so a simulated flag is stopped too.
  -- The box's side is harmless on its own, so a type is blocked as soon as it is seen, whatever the flag answers
@@ -4186,7 +4186,7 @@ local force_field_access=function(env)
          ..'|slow='..tostring(gate.slow or 'none')..(gate.shots=='none' and '|shots=none' or '')
          ..(gate.flags=='blocked' and '|flags=blocked' or ''))
  end
- -- FIX(vehicle-force-field-pass) T3BackEndServer#995 [EXPLOIT: must always stay active]: the fields this client's
+ -- FIX(vehicle-force-field-pass) T3BackEndServer#995 [MUST STAY ACTIVE]: the fields this client's
  -- vehicle sweep leaves out, as the
  -- host's powered_shields vehicle_ignores: every field the vehicle's team may pass, and any the hull is inside while
  -- the move never heads toward that field's centre on any axis (leave through the nearer side, never drive through).

@@ -231,7 +231,7 @@ class ForceFieldAccessTest(unittest.TestCase):
                                                 'FORCE_FIELD_ACCESS|gate=A|passable=enemy|slow=none|shots=none|flags=blocked',
                                                 'ignore c1 f false'])
 
-    # force-field-flag-block (T3BackEndServer#1001, exploit): the client's field stops the flag's own object type.
+    # force-field-flag-block (T3BackEndServer#1001): the client's field stops the flag's own object type.
     TA_ROW = ('{id="TA",team=1,power_group="G1",passable="team",shots="none",position_cm={0,0,100},'
               'yaw_degrees=0,half_size_cm={300,200}}')
 

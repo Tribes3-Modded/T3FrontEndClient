@@ -3,7 +3,7 @@
   "paired_repository": "Tribes3-Modded/T3BackEndServer",
   "files": {
     "testdata/team_switch.json": "001ba26046273636410d205d96d0ea9f2ac6336fe88f32076c2b7a7b18ed8e1b",
-    "community_maps.py": "1c64bbfccaa8d999d3987bdfefc7e29fdbc73295a0e624a2ad29112aa5417257",
+    "community_maps.py": "5ac19f9854220f27ce9b62fd173a95d2ace5098d7c86c5017fb96fa35a6008d7",
     "runtime-fixes/projectile_inheritance.lua": "7fbca2429fdebc0cda2a37c7bac1a109a5a948f734b99180ed77268ec8a859dc",
     "community_transport.py": "b7736d4c325122850a3ba66c7108cfb3464c6058d141218cf8142356674ef284",
     "compare_map_packages.py": "e6c283f8bf9123910afe79e9bf1f2a72097d16daa7367954c88a23c04382da9d",
@@ -27,7 +27,7 @@
     "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
     "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746",
     "skin_contract.py": "eb8eb709352c3cedf8bcc414c446a2da12b5a90c5de6ee0f4c7b72af0d142514",
-    "asset_pack_contract.py": "0620e06b8d4901bf9592634eb752e49082fbaebb7f3f4cbb04808450107ffe2c",
+    "asset_pack_contract.py": "8e3944fe01381e643d0d6db676627bc28a708b0a3e5d7325ff2b52a2b4bdb54d",
     "runtime-fixes/asset_pack_shapes.lua": "97f8606a3093d57dda4cd603efbd1c470bb2ff2123e52862cbfbeada2ecd1af4",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
     "runtime-fixes/vehicle_fleet.lua": "e478d188dadc48a1ca57f7d3427b5688421882357df5a3c5de2eabd71c531f8a",
