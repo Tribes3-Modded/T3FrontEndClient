@@ -1,8 +1,11 @@
-"""Reject commits whose message does not explain the change.
+"""Reject commits whose message is not a short summary with a milestone.
 
-Every commit needs a short subject line, a body that says what changed and why,
-and a "Milestone:" trailer naming the project milestone it advances (an ID from
-project/milestones, or "none"). The same rules run in three places:
+Every commit needs a short subject line summarising the issue, milestone or
+project update it makes (optionally followed by a blank line and 1-3 short
+lines) and a "Milestone:" trailer naming the project milestone it advances (an
+ID from project/milestones, or "none"). Explaining a change happens in the
+coding tool's chat before editing, not in the commit message. The same rules
+run in three places:
 
 * locally, from .githooks/commit-msg (install with tools/install_git_hooks.py);
 * for coding agents, guarded by tools/agent_commit_guard.py (Claude Code and Cursor);
@@ -26,28 +29,21 @@ import sys
 from pathlib import Path
 
 MAX_SUBJECT = 72
-MIN_BODY_WORDS = 15
 SCISSORS = '# ------------------------ >8 ------------------------'
-TRAILER = re.compile(
-    r'^(co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by|'
-    r'helped-by|suggested-by|refs?|fixes|closes|change-id|milestones?)\s*:', re.IGNORECASE)
 MILESTONE_TRAILER = re.compile(r'^milestones?\s*:(.*)$', re.IGNORECASE)
 MILESTONE_TOKEN = re.compile(r'\b(M\d+|none)\b', re.IGNORECASE)
 MILESTONE_FILE = re.compile(r'^(M\d+)-[^/]*\.md$')
 TRACKER = 'project/milestones'
 ROOT = Path(__file__).resolve().parents[1]
-CHERRY_PICK = re.compile(r'^\(cherry picked from commit [0-9a-f]+\)$')
 PLACEHOLDER = re.compile(
     r'^(wip|fix(es|ed)?|update[sd]?|changes?|misc|stuff|temp|tmp|test(ing)?|'
     r'cleanup|tweaks?|minor|edits?|commit|save|\.+|-+)$', re.IGNORECASE)
 TEMPLATE = """\
 Expected format:
 
-  <Imperative subject, 72 characters or fewer>
+  <Short summary of the issue/milestone/project update, 72 characters or fewer>
 
-  What: the behaviour or files this changes, in plain words.
-  Why: the problem it fixes or the reason it is needed.
-  Verification: the checks you ran, or why none apply.
+  <Optional: 1-3 short lines>
 
   Milestone: M2   (the milestone in project/milestones this advances, or "none")
 """
@@ -114,14 +110,7 @@ def problems(message, milestones=None):
     if PLACEHOLDER.match(subject.rstrip('.!')):
         found.append(f'The subject "{subject}" does not describe the change.')
     if len(lines) > 1 and lines[1].strip():
-        found.append('Leave a blank line between the subject and the explanation.')
-    body = [line for line in lines[1:]
-            if not TRAILER.match(line.strip()) and not CHERRY_PICK.match(line.strip())]
-    words = len(' '.join(body).split())
-    if words < MIN_BODY_WORDS:
-        found.append(
-            f'The explanation has {words} words; describe what changed and why in at least '
-            f'{MIN_BODY_WORDS} words below the subject line.')
+        found.append('Leave a blank line between the subject and the rest of the message.')
     if milestones is not None:
         found += milestone_problems(message, milestones)
     return found
@@ -185,10 +174,10 @@ def check_range(spec):
             subject = (clean(message) or [''])[0]
             report(f'{sha[:12]} {subject}', found)
     if failed:
-        print(f'\n{failed} of {checked} commit(s) do not explain their change.\n', file=sys.stderr)
+        print(f'\n{failed} of {checked} commit(s) do not follow the commit message rules.\n', file=sys.stderr)
         print(TEMPLATE, file=sys.stderr)
         return 1
-    print(f'{checked} commit message(s) explain their change.')
+    print(f'{checked} commit message(s) follow the rules.')
     return 0
 
 
@@ -205,7 +194,8 @@ def tracker_problems(base, head):
                if (m := MILESTONE_FILE.match(path.rsplit('/', 1)[-1]))}
     return [f'Commits name {m} but {TRACKER}/{m}-*.md was not updated on this branch; add a '
             f'progress-log line (python tools/project_milestones.py log {m} "...") and update '
-            'its issues and status.' for m in sorted(named - touched, key=lambda i: int(i[1:]))]
+            'its issues and status, then run python tools/project_milestones.py sync-github.'
+            for m in sorted(named - touched, key=lambda i: int(i[1:]))]
 
 
 def check_tracker(base, head):
@@ -237,7 +227,7 @@ def main(argv=None):
     found = problems(args.message_file.read_text(encoding='utf-8', errors='replace'),
                      working_tree_milestones())
     if found:
-        report('Commit rejected: the message must explain the change', found)
+        report('Commit rejected: the message does not follow the rules', found)
         print('\n' + TEMPLATE, file=sys.stderr)
         print('Your message was kept in .git/COMMIT_EDITMSG; reuse it with '
               '"git commit -e -F .git/COMMIT_EDITMSG".', file=sys.stderr)

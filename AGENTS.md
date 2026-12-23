@@ -49,6 +49,7 @@ These bind everyone who changes this repository: people and AI tools. "Blocked" 
 13. **A block is an answer.** When a ruleset, hook, guard or check refuses you, stop, read its reason and fix the cause. Never go around it with another command, another tool, the web editor, the API or an admin override. If the check is wrong, open an issue about the check.
 <!-- shared: end -->
 
+<!-- shared: start shared-branches -->
 ## Shared branches are protected
 
 Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTool, T3DevKit and T3ServerGroup) has three shared branches: `test`, `production` and `main`. Nobody commits or pushes directly to any of them: not agents, not people, not org owners. Changes move only by pull request, in this order. This applies to every harness (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and has been in effect since Nov 29 (T3BackEndServer#177). This section is the same in all five repositories.
@@ -65,13 +66,10 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
 
 How it is enforced:
-- **All five repositories:** GitHub rulesets with no bypass. The private three have them too since Dec 7, when the organization moved to a paid GitHub plan.
-  - "Protect main and production" requires a pull request with one approval from `T3-Mod-Admins` by someone other than the last pusher. In T3DevKit it requires a pull request with no approval, because an admin may approve and merge their own there (GitHub never lets an author approve their own pull request).
-  - "Protect test" requires a pull request with no approval.
-  - "Keep every branch" and "Keep developer branches" block branch deletion.
-  - If GitHub rejects a push, merge or deletion, stop and report it. Never use an admin override or change a ruleset to get past one.
-- **T3BackEndServer, T3DevKit and T3ServerGroup** also run `tools/agent_commit_guard.py`, which blocks agent commits on, and pushes to, the three shared branches before they reach GitHub. Claude Code, Cursor and Gemini CLI run it from `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json`.
-- **Everyone else**, including people and agents in tools without hooks (Codex, Copilot), follows the same rules by instruction.
+- **GitHub rulesets**, with no bypass, enforce this in every repository. Shared branches change only by pull request, and no branch can be deleted.
+- **`tools/agent_commit_guard.py`** warns an AI tool before GitHub would refuse it. Claude Code, Cursor and Gemini CLI run it.
+- **Everyone else** follows the same rules by instruction. If GitHub refuses a push or merge, stop and report it.
+<!-- shared: end -->
 
 <!-- shared: start rollout -->
 ## Rollout
@@ -148,12 +146,12 @@ A developer working alone needs none of this beyond "one pull request at a time"
 
 Every agent rule, skill, subagent or hook must work in every harness this project uses: Claude Code, Gemini CLI, Cursor, Codex, GitHub Copilot, and any harness added later. Nothing is Claude-only, Cursor-only or Gemini-only.
 
-1. **Rules live in `AGENTS.md`.** Write a new rule here, not in a harness file. `CLAUDE.md` and `GEMINI.md` only import this file, `.github/copilot-instructions.md` points to it, and Codex and Cursor read it directly.
+1. **Rules live in `AGENTS.md`.** Write a new rule here, not in a harness file. `CLAUDE.md` and `GEMINI.md` only import this file, `.github/copilot-instructions.md` points to it, and Codex and Cursor read it directly. Never put a rule only in one harness's file.
 2. **Skills and subagents ship for every harness in the same change.** The full steps live in one plain Markdown file (`.claude/skills/<name>/SKILL.md`, or `.claude/agents/<name>.md`) that any tool can read. The same change adds `.cursor/rules/<name>.mdc` pointing at it and lists it under "Skills" in `GEMINI.md`. If the steps need a command, put it in a script under `tools/` so every harness runs the same code.
 3. **Hooks ship for every harness that supports them.** Put the logic in one script under `tools/`, then wire it into `.claude/settings.json`, `.cursor/hooks.json` and `.gemini/settings.json` in the same change. For harnesses without hooks (Codex, Copilot), state the rule in this file so they follow it by instruction.
 4. **Say when a harness can't do it.** If a harness cannot support something, say so in the change and in this file, with what that harness does instead.
 
-The T3BackEndServer repository holds the reference setup (shared skills, the agent commit guard and `test_harness_parity.py`).
+`test_harness_parity.py` fails when a Claude skill, subagent or hook has no Cursor and Gemini counterpart.
 
 ## GitHub coordination
 
@@ -181,41 +179,31 @@ This covers production servers. Test servers need no approval (see "Rollout").
 
 Blocked (no approver answers): don't deploy. If a production server is down, report it at once; restoring it needs the same approval.
 
-## Explain every change before it commits
+## Explain changes in chat; keep commits short
 
-Nobody, human or agent, commits to this repository without explaining the change. These rules apply to every coding tool (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and to people. They match T3BackEndServer's.
+These rules apply to every coding tool (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and to people.
+
+1. **Explain before editing, in the chat.** Before changing any file, say very briefly in the tool's chat what you are about to change and why (a sentence or two). That explanation lives in the conversation, not in the commit message.
+2. **Review what will be committed** with `git status` and `git diff --staged`. Stage only the files that belong to this one change; unrelated edits go in their own commit. Commit only when the user asked for a commit.
+3. **Keep the commit message short.** One subject line of 72 characters or fewer that says what changed. Optionally a blank line and one to three short lines. Then the trailers. Pass it with `-m`, a heredoc or `-F <file>` rather than opening an editor:
+
+   ```
+   <What changed, 72 characters or fewer>
+
+   Refs: <repository>#<issue>
+   Milestone: <M-number, or none>
+   ```
+
+   The pull request says what changed, why, what was tested, what wasn't, and the risk. Repositories without a `project` folder name the backend milestone, or `none`.
+
+4. **Never bypass the check**: no `--no-verify`, `-n` or `-c core.hooksPath=...`. If the hook is not installed, run `python tools/install_git_hooks.py`. If the hook rejects the message, fix the message.
+5. **Report** the commit hash and subject, the checks you ran and their results, and the milestone update to the user in chat. Source checks never prove native gameplay. A commit or push is not a deployment.
 
 How it is enforced:
 
-- `python tools/install_git_hooks.py`, run once per clone, enables `.githooks/commit-msg`. It rejects any commit whose message lacks a subject of 72 characters or fewer, a blank line, and an explanation of at least 15 words saying what changed and why.
+- `python tools/install_git_hooks.py`, run once per clone, enables `.githooks/commit-msg`. It rejects a commit whose subject is missing, longer than 72 characters or a placeholder such as "wip", that has no blank line after the subject, or that lacks a `Milestone:` trailer.
 - CI applies the same check to every commit a push or pull request adds. Cloud agents that never install the hook are still checked there.
-- `tools/agent_commit_guard.py` blocks agent shell commands that would skip the hook, and blocks commits until the hook is installed. Claude Code runs it from `.claude/settings.json` and Cursor from `.cursor/hooks.json`. Gemini CLI, Codex and Copilot have no shell hook here; agents in those tools follow the same rules by instruction.
-
-Steps for any agent before committing:
-
-1. Review what will be committed with `git status` and `git diff --staged`. Stage only the files that belong to this one change; unrelated edits go in their own commit.
-2. Explain the change to the user in chat before committing:
-   - **What** changed: behaviour first, then the files touched.
-   - **Why**: the problem, request or evidence behind it.
-   - **Verification**: the exact checks run and their results, and what was not verified. Source checks never prove native gameplay; say so when gameplay is affected.
-   - **Risk**: shared contracts, the paired T3BackEndServer checkout, Starter release and deployment impact.
-   - **Milestone**: the milestone this advances and what was updated in its file (see "Keep the project and milestones current").
-
-   Commit only when the user asked for a commit. Otherwise stop after the explanation and ask.
-3. Write the commit message from that explanation, passing multi-line messages with a heredoc or `-F <file>` rather than opening an editor:
-
-   ```
-   <Imperative subject, 72 characters or fewer>
-
-   What: <the behaviour or files this changes>
-   Why: <the problem it fixes or the reason it is needed>
-   Verification: <checks run and results, or why none apply>
-
-   Milestone: <M-number from project/milestones, or none>
-   ```
-
-4. Never bypass the check: no `--no-verify`, `-n` or `-c core.hooksPath=...`. If the hook is not installed, run `python tools/install_git_hooks.py`. If the hook rejects the message, fix the message.
-5. Report the commit hash and subject to the user. A commit or push is not a deployment or a Starter release.
+- `tools/agent_commit_guard.py` blocks agent shell commands that would skip the hook, and blocks commits until the hook is installed. Claude Code, Cursor and Gemini CLI run it. Agents in tools without hooks (Codex, Copilot) follow the same rules by instruction.
 
 ## GitHub issues
 
@@ -261,6 +249,15 @@ An exploit, a leaked secret or a security hole comes before all other work. This
 5. **The fix** follows "Protect confirmed fixes": an exploit fix is MAX EFFORT and stays active.
 6. **Blocked** (no admin answers): try another admin. Don't post it to get attention.
 <!-- shared: end -->
+
+## Keep public text neutral
+
+A public repository's code, comments, commits, branch names, pull requests and issues say what a change does, never what was weak. The details go in a private repository.
+
+1. **Before you post,** save the title and text of a pull request or issue to a file and run `python tools/check_public_wording.py --text <file>`. Old versions of a posted text stay readable, so a later edit doesn't take a word back.
+2. **When you commit,** the commit-msg hook checks the message and the staged lines. CI checks the whole pull request, but by then the text is public. For a promotion (`test` to `production`, `production` to `main`) it checks the title and description only, because the rest was checked on its way into `test`.
+3. **If it stops you,** reword the text. It names the place and never repeats the word. It checks public repositories only, and asks GitHub which those are.
+4. **It only knows words.** Text without them can still give a weakness away, so read it as a stranger would.
 
 ## Maps are data
 
