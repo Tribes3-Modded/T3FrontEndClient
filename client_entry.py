@@ -801,7 +801,7 @@ local function apply_weather(id,path)
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
  elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
-     or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+     or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -810,7 +810,7 @@ local function apply_weather(id,path)
   layout=authored.layout
  else return end
  if draft then
-  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones','launchers',
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones','launchers','velocity_zones',
                    'force_field_source','force_fields','weather','weather_drawn','emergency_lighting',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
@@ -848,6 +848,9 @@ local function apply_weather(id,path)
  if type(authored.lift_zones)=='table' then row.lift_zones=authored.lift_zones end
  -- TA launchers (T3BackEndServer#883): runtime-fixes/launchers.lua validates the rows in game.
  if type(authored.launchers)=='table' then row.launchers=authored.launchers end
+ -- FIX(ta-velocity-zones) T3BackEndServer#1009: velocity zones ride beside the launchers, validated in game by the
+ -- same module. Depends on: lua/client.lua passing row.velocity_zones to runtime-fixes/launchers.lua.
+ if type(authored.velocity_zones)=='table' then row.velocity_zones=authored.velocity_zones end
  -- Source-game force-field styles (T3BackEndServer#338): client.lua checks each row before drawing it.
  if type(authored.force_field_source)=='string' and type(authored.force_fields)=='table' then
   row.force_field_source=authored.force_field_source

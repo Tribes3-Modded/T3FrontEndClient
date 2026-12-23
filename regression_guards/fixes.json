@@ -1268,6 +1268,28 @@
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
     {
+      "id": "ta-velocity-zones",
+      "issues": [
+        760
+      ],
+      "summary": "A converted TA map's velocity zones (T3BackEndServer#1009: one-way launchers and brake zones) act on the local pawn as the host does, on the game clock, and a host correction after a predicted fling never fires a zone or launcher again.",
+      "code": [
+        "lua/client.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "The shared runtime-fixes/launchers.lua, pinned in shared-contracts.json and identical to the backend's.",
+        "objectives.lua `velocity_zones` reaching the map row in client_entry.py.",
+        "The jet's acceleration limit read from the game (open on T3BackEndServer#1009)."
+      ],
+      "guards": [
+        "test_launchers.LauncherCatalogTest.test_velocity_zones_reach_the_map_row",
+        "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_braked_once_by_a_zone",
+        "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn"
+      ],
+      "in_game": "pending: the jet limit read from the game, then a run with real network delay (T3BackEndServer#1009)"
+    },
+    {
       "id": "vehicle-wreck-visual-order",
       "issues": [258],
       "summary": "A wreck retires its observer model and spawn effects. Delayed poses and replicas cannot restart that hull's appearance or engine sound.",

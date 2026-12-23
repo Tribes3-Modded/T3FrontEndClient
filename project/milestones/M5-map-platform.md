@@ -38,6 +38,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #577 Regression: T2 Map Tool maps lost emergency lighting after the id change (DraftT2 name checks)
 - [x] #609 Stop old lift zones refunding jet energy after a map or pawn change
 - [ ] #630 Client: TA launchers (flingers) launch the local pawn - shared launchers.lua with the host (backend #883)
+- [ ] #760 Client: TA velocity zones (one-way launchers, brake zones) on the local pawn - host T3BackEndServer#1009
 - [ ] #614 Asset packs step 1: read TA-BASE pack.json, build generator collision, draw model (client side of backend #857)
 - [ ] #629 Asset pack models are not drawn: install, stage and draw the skeletal TA-BASE models (part of #614)
 - [ ] #633 Skeletal asset pack models draw exploded: TA station and pad parts scattered (part of #614)
@@ -159,3 +160,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-21: Dec 21: #710 fixed on dev/aoakeley: damnation_water.lua now passes all 9 K2_LineTraceComponent arguments; the arity guard's exception is removed and the water test fake refuses other counts. Unit tests only; splashes after a ski crossing not yet heard in game.
 - 2026-12-22: T3BackEndServer#978 (#738): the client drops its special cases for the retired 2026 editions and KatabaticMyrkwood (stock clouds, the Rollercoaster sand tile) with the host's community_maps copies (retired-bundled-maps).
 - 2026-12-22: T3BackEndServer#978 (#738): the client drops the classic maps, the Beggars Run and Quagmire (2026) lighting profiles and the Rollercoaster (2026) desert home scenes; a saved desert scene opens the default home.
+- 2026-12-22: Velocity zones client side (#760, host T3BackEndServer#1009): the shared launchers.lua and the local-pawn observer take velocity_zones and the game clock; local only, not pushed. Client launcher tests and revert proofs pass; the jet limit is still open, and nothing is verified in game.
