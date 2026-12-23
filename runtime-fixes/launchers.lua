@@ -312,7 +312,7 @@ return setmetatable(api,{__call=function(_,env)
    for _,why in ipairs(skipped_zones) do skipped[#skipped+1]=why end
   elseif zones~=nil and not zones_off_reported then
    zones_off_reported=true
-   report('VELOCITY_ZONES_OFF|side='..side..'|reason='..(type(clock)~='function' and 'clock' or 'jet_limit'))
+   report('VELOCITY_ZONES_OFF|side='..side..'|reason='..((type(jet)~='number' or jet<=0 or jet>=LIMIT_CM) and 'jet_limit' or 'clock'))
   end
   hit={launchers=launchers,zones=valid_zones}
   by[zones or none]=hit
@@ -327,6 +327,20 @@ return setmetatable(api,{__call=function(_,env)
           ..item.physics..'|pawn='..row.name)
   end
  end
+ -- The zones never stop the launchers: an error in a zone's part of a tick (the clock, GetGravityZ, MaxAcceleration)
+ -- turns the zones off for this service, once, and the launchers keep running (as zones_on false does).
+ local function zones_failed(why)
+  zones_on,zones_off_reported=false,true
+  report('VELOCITY_ZONES_OFF|side='..side..'|reason=error|'..tostring(why):sub(1,300))
+ end
+ local function zone_part(row,movement,here,team)
+  local v=movement.Velocity
+  local sample={p=here,v={v.X,v.Y,v.Z},t=clock(row.pawn)}
+  local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
+  local entered=zone_step(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
+  row.zone_last=sample
+  return entered
+ end
  local function tick_row(key,row)
   local pawn=row.pawn
   if not valid(pawn) or pawn:GetAddress()~=row.address or pawn:GetFullName()~=row.name then tracked[key]=nil;return end
@@ -338,13 +352,13 @@ return setmetatable(api,{__call=function(_,env)
   local team=pawn:GetTeamId()
   local fired=step(row.state,row.launchers,row.last,here,team,now,row.radius,row.half)
   row.last=here
-  if #row.zones>0 then
-   local v=movement.Velocity
-   local sample={p=here,v={v.X,v.Y,v.Z},t=clock(pawn)}
-   local accel=math.abs(movement:GetGravityZ())+movement.MaxAcceleration+jet
-   local entered=zone_step(row.zone_state,row.zones,row.zone_last,sample,team,row.radius,row.half,accel,side=='host')
-   row.zone_last=sample
-   for _,item in ipairs(entered) do fired[#fired+1]=item end
+  if #row.zones>0 and zones_on then
+   local ok,entered=pcall(zone_part,row,movement,here,team)
+   if ok then
+    for _,item in ipairs(entered) do fired[#fired+1]=item end
+   else
+    zones_failed(entered)
+   end
   end
   if #fired==0 then return end
   local v=movement.Velocity

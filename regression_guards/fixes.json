@@ -1256,14 +1256,16 @@
       "depends_on": [
         "The shared runtime-fixes/launchers.lua, pinned in shared-contracts.json and identical to the backend's.",
         "objectives.lua `launchers` reaching the map row in client_entry.py.",
-        "The client tick observing the local pawn and detaching on travel and missing state, as for lift zones."
+        "The client tick observing the local pawn and detaching on travel and missing state, as for lift zones.",
+        "Never on the velocity zones: launchers.lua turns only the zones off when a zone's part of a tick fails (the clock, GetGravityZ, MaxAcceleration), so the launchers keep running (#677 pattern)."
       ],
       "guards": [
         "test_launchers.LauncherCatalogTest.test_factory_adapter_metadata_with_only_launchers",
         "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_launched_through_a_gate",
         "test_launchers.LauncherRuntimeTest.test_stale_world_and_maps_without_launchers_do_not_launch",
         "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn",
-        "test_launchers.LauncherRuntimeTest.test_module_ships_in_every_client_package"
+        "test_launchers.LauncherRuntimeTest.test_module_ships_in_every_client_package",
+        "test_launchers.LauncherRuntimeTest.test_a_zone_error_leaves_the_launchers_running"
       ],
       "in_game": "pending: Blueshift republished after Tribes3MapTool#405, host T3BackEndServer#885 deployed to a test server"
     },
@@ -1286,7 +1288,8 @@
         "test_launchers.LauncherCatalogTest.test_velocity_zones_reach_the_map_row",
         "test_launchers.LauncherRuntimeTest.test_the_local_pawn_is_braked_once_by_a_zone",
         "test_launchers.LauncherRuntimeTest.test_without_the_jet_limit_launchers_work_and_zones_are_off",
-        "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn"
+        "test_launchers.LauncherRuntimeTest.test_client_template_loads_the_module_on_the_local_pawn",
+        "test_launchers.LauncherRuntimeTest.test_a_zone_error_leaves_the_launchers_running"
       ],
       "in_game": "pending: the jet limit read from the game, then a run with real network delay (T3BackEndServer#1009)"
     },

@@ -264,6 +264,23 @@ assert(p.CharacterMovement.Velocity.X==3000,p.CharacterMovement.Velocity.X)
 assert(#offs==1 and offs[1]=='VELOCITY_ZONES_OFF|side=client|reason=jet_limit',offs[1])
 ''', jet=None)
 
+    # Guard (ta-velocity-zones): on a map with launchers and zones, a zone tick that fails (here the clock's owner is
+    # missing) turns only the zones off, once; the local pawn is still launched through the gate.
+    def test_a_zone_error_leaves_the_launchers_running(self):
+        self.run_observer('''
+function StaticFindObject() return {IsValid=function() return false end} end
+local AZ,gsAZ=map(5,'/Game/Maps/Community/AZ/AZ.AZ:',rows,zones)
+table.insert(mapDefinitions,AZ)
+local p=pawn(50,AZ,gsAZ)
+pc.Pawn,pc.world=p,gsAZ.world
+observe_launchers(pc,gsAZ)
+cross(p,true)
+assert(#fires==1,#fires)
+assert(#offs==1 and offs[1]:find('VELOCITY_ZONES_OFF|side=client|reason=error|',1,true)==1,offs[1])
+poll() -- the poll keeps running (poll asserts it is scheduled and reports no error)
+assert(#fires==1,#fires)
+''')
+
     def test_shared_module_matches_the_contract(self):
         raw = (ROOT / 'runtime-fixes/launchers.lua').read_bytes()
         contract = json.loads((ROOT / 'shared-contracts.json').read_text(encoding='utf-8'))
