@@ -20,9 +20,14 @@ Usage:
       project/milestones the branch never changed.
 
 The milestone rules apply only to commits whose tree already contains
-project/milestones, so history from before the rule is not rejected.
+project/milestones, so history from before the rule is not rejected. A
+repository without that folder still needs the trailer, but any ID will do. Its
+older commits, from before tools/check_all.py, are not rejected either.
+
+This file is the same in all five Tribes3-Modded repositories.
 """
 import argparse
+import io
 import re
 import subprocess
 import sys
@@ -34,6 +39,8 @@ MILESTONE_TRAILER = re.compile(r'^milestones?\s*:(.*)$', re.IGNORECASE)
 MILESTONE_TOKEN = re.compile(r'\b(M\d+|none)\b', re.IGNORECASE)
 MILESTONE_FILE = re.compile(r'^(M\d+)-[^/]*\.md$')
 TRACKER = 'project/milestones'
+ANY = object()  # This repository has no milestone files, so the trailer may name any milestone.
+SINCE = 'tools/check_all.py'  # Commits that hold this file came after the rule for such repositories.
 ROOT = Path(__file__).resolve().parents[1]
 PLACEHOLDER = re.compile(
     r'^(wip|fix(es|ed)?|update[sd]?|changes?|misc|stuff|temp|tmp|test(ing)?|'
@@ -72,12 +79,14 @@ def named_milestones(message):
 
 
 def milestone_problems(message, known):
-    """Reasons the Milestone trailer is missing or wrong; known is the set of valid IDs."""
+    """Reasons the Milestone trailer is missing or wrong; known is the set of valid IDs, or ANY."""
     named = named_milestones(message)
     if not named:
         return ['Add a "Milestone: M<n>" trailer naming the milestone this change advances '
                 '(python tools/project_milestones.py list), or "Milestone: none" when it is '
                 'outside every milestone.']
+    if known is ANY:
+        return []
     unknown = sorted({n for n in named if n != 'none' and n not in known})
     if unknown:
         return [f'Unknown milestone {", ".join(unknown)}; valid IDs are '
@@ -85,11 +94,13 @@ def milestone_problems(message, known):
     return []
 
 
+# FIX(milestone-line-everywhere) T3BackEndServer#1002: a commit needs its Milestone line without milestone files too.
+# Depends on: the hook reading ANY from here, and check_range giving ANY to commits that hold SINCE.
 def working_tree_milestones():
-    """Milestone IDs defined in this checkout, or None when there is no tracker."""
+    """Milestone IDs defined in this checkout, or ANY when it has no milestone files."""
     folder = ROOT / TRACKER
     if not folder.is_dir():
-        return None
+        return ANY
     return {m.group(1) for p in folder.iterdir() if (m := MILESTONE_FILE.match(p.name))}
 
 
@@ -154,21 +165,78 @@ def commits(revisions):
             yield tuple(record.split('\x00', 1))
 
 
+def tree_milestones(data, oid_bytes):
+    """Read direct children only. A Git tree stores mode, space, name, NUL, raw object ID."""
+    ids = set()
+    offset = 0
+    while offset < len(data):
+        start = data.index(b' ', offset) + 1
+        end = data.index(b'\0', start)
+        match = MILESTONE_FILE.match(data[start:end].decode('utf-8', errors='replace'))
+        if match:
+            ids.add(match.group(1))
+        # Binary IDs can contain NULs and newlines. Skip by width, not delimiter.
+        offset = end + 1 + oid_bytes
+        if offset > len(data):
+            raise ValueError('Truncated milestone tree entry')
+    return ids
+
+
+def milestone_history(shas):
+    # FIX(milestone-history-batch) #956
+    # Depends on: git cat-file --batch returning each commit's own tracker in request order.
+    requests = [f'{sha}:{TRACKER}'.encode('ascii') for sha in shas]
+    if not requests:
+        return
+    result = subprocess.run(['git', 'cat-file', '--batch'], check=True, capture_output=True,
+                            input=b'\n'.join(requests) + b'\n')
+    stream = io.BytesIO(result.stdout)
+    for request in requests:
+        header = stream.readline()
+        if header == request + b' missing\n':
+            yield None  # Before the tracker existed.
+            continue
+        oid, kind, size = header.split()
+        if kind != b'tree' or len(oid) not in (40, 64):
+            raise ValueError(f'Expected a milestone tree for {request!r}')
+        data = stream.read(int(size))
+        if stream.read(1) != b'\n':
+            raise ValueError(f'Incomplete milestone tree for {request!r}')
+        yield tree_milestones(data, len(oid) // 2) if data else None
+
+
 def commit_milestones(sha):
     """Milestone IDs defined in a commit's own tree, or None if it predates the tracker."""
-    names = git('ls-tree', '--name-only', sha, TRACKER + '/').split()
-    if not names:
-        return None
-    return {m.group(1) for n in names if (m := MILESTONE_FILE.match(n.rsplit('/', 1)[-1]))}
+    return next(milestone_history([sha]))
+
+
+def holding(shas, path):
+    """The commits whose own tree holds path."""
+    if not shas:
+        return set()
+    result = subprocess.run(['git', 'cat-file', '--batch-check'], check=True, capture_output=True, text=True,
+                            encoding='utf-8', input=''.join(f'{sha}:{path}\n' for sha in shas)).stdout
+    return {sha for sha, line in zip(shas, result.splitlines(), strict=True) if not line.endswith(' missing')}
+
+
+def tracked_commits(revisions):
+    history = list(commits(revisions))
+    trees = milestone_history(sha for sha, _ in history)
+    for (sha, message), milestones in zip(history, trees, strict=True):
+        yield sha, message, milestones
 
 
 def check_range(spec):
     revisions = spec if isinstance(spec, list) else [spec]
     failed = 0
     checked = 0
-    for sha, message in commits(revisions):
+    history = list(tracked_commits(revisions))
+    ruled = holding([sha for sha, _, _ in history], SINCE) if working_tree_milestones() is ANY else set()
+    for sha, message, milestones in history:
         checked += 1
-        found = problems(message, commit_milestones(sha))
+        if milestones is None and sha in ruled:
+            milestones = ANY
+        found = problems(message, milestones)
         if found:
             failed += 1
             subject = (clean(message) or [''])[0]
@@ -184,8 +252,8 @@ def check_range(spec):
 def tracker_problems(base, head):
     """Milestones named by commits in base..head whose file the branch never changed."""
     named = set()
-    for sha, message in commits([f'{base}..{head}']):
-        if commit_milestones(sha) is not None:
+    for _, message, milestones in tracked_commits([f'{base}..{head}']):
+        if milestones is not None:
             named |= {n for n in named_milestones(message) if n != 'none'}
     if not named:
         return []

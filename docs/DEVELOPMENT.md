@@ -2,7 +2,7 @@
 
 Player downloads are published as complete GitHub Release assets. See [player release verification](PLAYER-RELEASES.md). Cooked assets remain outside Git history and travel with their exact versioned player package.
 
-Use Python 3.13. Install test dependencies with `python -m pip install -r requirements-dev.txt`. Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py" -v`. These checks use synthetic data and loopback HTTP fixtures; they do not launch the original game.
+Use Python 3.13. Install test dependencies with `python -m pip install -r requirements-dev.txt`. Run the tests for what you changed and `python tools/check_all.py`; CI runs every test. These checks use synthetic data and loopback HTTP fixtures; they do not launch the original game.
 
 Clone the paired repository alongside this checkout. Both repositories keep the shared modules
 listed in `shared-contracts.json` so each source checkout can run tests and package its own files.
@@ -14,7 +14,7 @@ their files with `python tools/check_source.py --peer ../T3BackEndServer`. The p
 same paths, pins, and bytes in both checkouts. Running clients and hosts negotiate compatibility
 through release versions, protocol versions, and capabilities.
 
-Use a feature branch for a fix, commit its focused tests and validation scope, and open a PR when review is useful. Record source commit IDs for both repositories in each release's provenance. Do not edit an installed package as the only copy of a fix.
+Follow [CONTRIBUTING.md](../CONTRIBUTING.md) for every change. Record source commit IDs for both repositories in each release's provenance. Do not edit an installed package as the only copy of a fix.
 
 The original Steam installation, verified host/client content packages, portable Python/Tk runtime, UE4SS binaries, cooked map payloads, TLS keys and populated configuration stay outside Git. Existing builders consume explicitly supplied verified package paths and SHA-256 manifests. Some historical default paths still refer to the research workstation; provide explicit --source/--output paths. The Windows desktop builder also expects its external runtime-sources prerequisites. This is a source baseline, not a fresh game installation or a claim that a clone alone can launch a match.
 

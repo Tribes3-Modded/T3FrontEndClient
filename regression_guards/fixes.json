@@ -2764,6 +2764,9 @@
       "guards": [
         "test_shared_sections.SharedSections.test_this_repository_matches_its_record",
         "test_shared_sections.SharedSections.test_a_change_in_one_copy_fails",
+        "test_shared_sections.SharedSections.test_a_script_that_changes_in_one_repository_fails",
+        "test_shared_sections.SharedSections.test_every_listed_file_is_here_and_recorded",
+        "test_shared_sections.SharedSections.test_a_script_that_says_it_is_the_same_everywhere_is_listed",
         "test_shared_sections.SharedSections.test_the_contributing_page_is_shared_as_a_whole",
         "test_shared_sections.SharedSections.test_a_removed_section_fails_but_text_outside_is_free",
         "test_shared_sections.SharedSections.test_a_repository_that_changed_alone_differs_from_its_peers"
@@ -2792,6 +2795,28 @@
         "test_agent_guard_target.GuardFailsClosed.test_the_tools_are_told_to_block_on_a_failure"
       ],
       "in_game": "Not gameplay: development tools only."
+    },
+    {
+      "id": "line-endings",
+      "issues": [
+        622
+      ],
+      "summary": "Text is stored in Git with LF in all five repositories, so a tool or a Git setting never turns a small change into a whole changed file (T3BackEndServer#1003).",
+      "code": [
+        "tools/check_line_endings.py"
+      ],
+      "depends_on": [
+        ".gitattributes marking our text as text and exact-byte files as -text."
+      ],
+      "guards": [
+        "test_check_line_endings.LineEndings.test_this_repository_stores_text_with_lf",
+        "test_check_line_endings.LineEndings.test_crlf_and_mixed_text_is_named",
+        "test_check_line_endings.LineEndings.test_a_file_without_a_rule_is_checked_too",
+        "test_check_line_endings.LineEndings.test_exact_bytes_stay_free",
+        "test_check_line_endings.LineEndings.test_the_suggested_command_mends_it",
+        "test_check_line_endings.LineEndings.test_our_own_text_has_a_rule"
+      ],
+      "in_game": "Not gameplay: repository rules only."
     },
     {
       "id": "public-wording",
@@ -2875,6 +2900,43 @@
         "test_packaged_map_weather.PackagedMapWeatherTest.test_verified_force_field_layout_colors_only_matching_remote_fields"
       ],
       "in_game": "pending: Permafrost after the Map Tool export"
+    },
+    {
+      "id": "milestone-line-everywhere",
+      "issues": [
+        622
+      ],
+      "summary": "A commit needs its Milestone line in every repository, also where there are no milestone files. Commits from before the rule still pass (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_commit_message.py"
+      ],
+      "depends_on": [
+        "The commit-msg hook and CI both running tools/check_commit_message.py.",
+        "tools/check_all.py existing in every commit that the rule covers."
+      ],
+      "guards": [
+        "test_commit_milestone.MilestoneLine.test_the_hook_asks_for_it_without_milestone_files",
+        "test_commit_milestone.MilestoneLine.test_ci_asks_for_it_without_milestone_files",
+        "test_commit_milestone.MilestoneLine.test_commits_from_before_the_rule_pass"
+      ],
+      "in_game": "Not gameplay: repository rules only."
+    },
+    {
+      "id": "milestone-history-batch",
+      "issues": [
+        622
+      ],
+      "summary": "Check old commits' milestones without starting Git once per commit. Each commit is judged by the milestones it held itself (T3BackEndServer#956).",
+      "code": [
+        "tools/check_commit_message.py"
+      ],
+      "depends_on": [
+        "git cat-file --batch returning trees in request order, with a missing record for a commit without milestones."
+      ],
+      "guards": [
+        "test_commit_milestone.MilestoneLine.test_with_milestone_files_the_name_must_exist_in_that_commit"
+      ],
+      "in_game": "Not gameplay: repository rules only."
     }
   ]
 }

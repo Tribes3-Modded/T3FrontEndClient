@@ -428,7 +428,7 @@ def sync_project(cli, repo, owner, milestones, current, title=PROJECT_TITLE):
             if issue in current and issue not in present:
                 cli.call('project', 'item-add', number, '--owner', owner, '--url',
                          f'https://github.com/{repo}/issues/{issue}', write=True)
-                print(f'Added #{issue} to the Project')
+                print(f'{"Would add" if cli.dry_run else "Added"} #{issue} to the Project')
     return 0
 
 

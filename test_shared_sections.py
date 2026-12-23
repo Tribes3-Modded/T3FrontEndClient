@@ -1,5 +1,6 @@
 """Guards for tools/check_shared_sections.py (shared-rules-drift, T3BackEndServer#1002)."""
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / 'tools'))
 import check_shared_sections as shared  # noqa: E402
 
+PAGE = 'CONTRIBUTING.md'
 RULE = '<!-- shared: start rule -->\n## Rule\n\nDo it.\n<!-- shared: end -->\n'
 
 
@@ -44,15 +46,39 @@ class SharedSections(unittest.TestCase):
 
     def test_the_contributing_page_is_shared_as_a_whole(self):
         root = self.checkout(RULE)
-        (root / shared.PAGE).write_text('One.\n', encoding='utf-8')
+        (root / PAGE).write_text('One.\n', encoding='utf-8')
         with mock.patch('sys.stdout'):
             shared.main(['--write'], root)
         self.assertEqual(shared.problems(root), [])
-        (root / shared.PAGE).write_text('Two.\n', encoding='utf-8')
+        (root / PAGE).write_text('Two.\n', encoding='utf-8')
         self.assertEqual(shared.problems(root), ['here: "CONTRIBUTING.md" differs.'])
-        (root / shared.PAGE).unlink()
+        (root / PAGE).unlink()
         self.assertEqual(shared.problems(root), ['here: "CONTRIBUTING.md" is missing.'])
-        self.assertTrue((HERE / shared.PAGE).is_file())
+        self.assertTrue((HERE / PAGE).is_file())
+
+    def test_a_script_that_changes_in_one_repository_fails(self):
+        root = self.checkout(RULE)
+        (root / 'tools').mkdir()
+        script = root / 'tools' / 'check_all.py'
+        script.write_text('one\n', encoding='utf-8')
+        with mock.patch('sys.stdout'):
+            shared.main(['--write'], root)
+        self.assertEqual(shared.problems(root), [])
+        script.write_bytes(b'one\r\n')
+        self.assertEqual(shared.problems(root), [])
+        script.write_text('two\n', encoding='utf-8')
+        self.assertEqual(shared.problems(root), ['here: "tools/check_all.py" differs.'])
+
+    def test_every_listed_file_is_here_and_recorded(self):
+        record = shared.read(HERE)[1]
+        for name in shared.FILES:
+            self.assertTrue((HERE / name).is_file(), name)
+            self.assertIn(name, record)
+
+    def test_a_script_that_says_it_is_the_same_everywhere_is_listed(self):
+        for path in (HERE / 'tools').glob('*.py'):
+            if re.search(r'same in all five', path.read_text(encoding='utf-8')[:3000]):
+                self.assertIn(f'tools/{path.name}', shared.FILES)
 
     def test_broken_markers_are_refused(self):
         for text in (RULE.replace('<!-- shared: end -->', ''), RULE + RULE, RULE + '<!-- shared: end -->\n',

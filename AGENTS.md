@@ -34,8 +34,8 @@ When someone with the authority to set rules (the architect or the owner, see "P
 
 These bind everyone who changes this repository: people and AI tools. "Blocked" says what to do when you can't follow a rule.
 
-1. **Every code change has an issue and a pull request.** Before you start, find the issue or open one, and rate its impact. Don't ask whether to open it. Blocked (no access to issues): ask a `T3-Mod-Admins` member to open it, and don't start until it exists.
-2. **Test what you changed.** Before you push, run the test files for the modules you changed, `python tools/check_fix_registry.py` and the guards of any fix you touched. Don't run the full suite for each pull request. Name failures that were there before you; don't rerun them to prove it. Blocked (an import error): use a virtual environment, built from `requirements-dev.txt` where the repository has one, and run again; it isn't a test failure. Blocked (a test needs a game install you don't have): name the test in the pull request.
+1. **Every code change has an issue and a pull request.** Before you start, find the issue or open one in the repository whose files change, and rate its impact. Don't ask whether to open it. `CONTRIBUTING.md` step 6 has the commands. Blocked (no access to issues): ask a `T3-Mod-Admins` member to open it, and don't start until it exists.
+2. **Test what you changed.** Before you push, run the test files for the modules you changed, `python tools/check_fix_registry.py` and the guards of any fix you touched. Don't run the full suite for each pull request. CI runs tests too, but not the same ones in every repository: "Checks" says what it runs here. Name failures that were there before you; don't rerun them to prove it. Blocked (an import error): use a virtual environment, built from `requirements-dev.txt` where the repository has one, and run again; it isn't a test failure. Blocked (a test needs a game install you don't have): name the test in the pull request.
 3. **The full suite runs once per batch, before a release.** After the batch's last change is merged and before the release is built, whoever builds the release runs the full suite of each repository in it on the exact commit, or confirms that CI did. A repository's own "Checks" may name what counts as this run. Blocked (it fails): fix it or take the change out; don't build the release.
 4. **Read the checks, then merge.** Whoever merges opens the check results first and merges in a separate step, only when every check passed. Never chain a merge behind another command. A check that fails within seconds and ran no steps is a CI problem, not your code. Blocked (a check can't run): ask a `T3-Mod-Admins` member; never merge on "it passed on my computer".
 5. **Everything runs from git.** No step may need a script, file or note that exists on one computer. The only exceptions are the original game installs and operator secrets. Blocked (you find such a step): open an issue and commit the missing piece first.
@@ -47,6 +47,8 @@ These bind everyone who changes this repository: people and AI tools. "Blocked" 
 11. **Report exploits and leaks privately,** by the route in "Report exploits privately". Never describe one in T3FrontEndClient, a public release note or a public chat before the fix is on production. Blocked (the route doesn't answer): tell another `T3-Mod-Admins` member.
 12. **Keep private data out.** Before you commit or post, check for passwords, tokens, keys, IP addresses, email addresses, player details and home folder paths. If a secret was pushed, tell a `T3-Mod-Admins` member at once so it is replaced; deleting the commit isn't enough. In T3FrontEndClient, GitHub also refuses a push that holds a secret it recognises. Take the secret out; never choose GitHub's option to push it anyway.
 13. **A block is an answer.** When a ruleset, hook, guard or check refuses you, stop, read its reason and fix the cause. Never go around it with another command, another tool, the web editor, the API or an admin override. If the check is wrong, open an issue about the check.
+14. **Change a shared file in all five repositories.** `CONTRIBUTING.md`, the sections marked as shared in this file and the scripts listed in `tools/check_shared_sections.py` are the same everywhere. Use one issue and one pull request per repository, linked to each other, and run `python tools/check_shared_sections.py --write` in each. CI fails when a shared file no longer matches its record. Blocked (no access to one of them): say so on the issue, and an admin does it.
+15. **Close an issue when its result is confirmed.** A tool or a document: once it is in `test` and somebody has used it there. Anything that runs on a server or in the game: after it is deployed and confirmed live. An AI tool closes or retitles an issue only when its person asks.
 <!-- shared: end -->
 
 <!-- shared: start shared-branches -->
@@ -60,7 +62,7 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 | `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server |
 | `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the archive and rollback point of each stable release and is never built from (see "Releases"). |
 
-1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. The organization's GitHub teams (`T3-Mod-Admins`, `T3-Mod-Devs`) decide who has which; an admin puts a new developer in the right team.
+1. Commit on your `dev/<github-login>` branch and push it. With Write access, push the branch to the repository. With Read access, push the same branch name to your fork. GitHub runs no checks on a fork's pull request in the four private repositories, so ask an admin before you start there. The organization's GitHub teams (`T3-Mod-Admins`, `T3-Mod-Devs`) decide who has which; an admin puts a new developer in the right team.
 2. Open a pull request into `test`. Promote to `production`, then to `main`, with the pull requests above.
 3. Merge with a merge commit; never squash or rebase. A squash leaves the developer branch's commits off `test`, so they come back in that branch's next pull request and fail the milestone check.
 4. Never push to `test`, `production` or `main` (`git push origin test`, `HEAD:production`, `+x:main`, or a bare `git push` while one is checked out). Never commit while one is checked out, never write to one through the GitHub API or web editor, and never reset or force-push a branch.
@@ -110,7 +112,7 @@ Releases are built from `test` or `production`, never from `main`. `main` is the
 
 ## PR branch lifecycle
 
-Use the [deploy-game-server skill](.claude/skills/deploy-game-server/SKILL.md) when taking a change through PR review or preparing and verifying a production game server release.
+For a pull request into `test`, follow [CONTRIBUTING.md](CONTRIBUTING.md). Use the [deploy-game-server skill](.claude/skills/deploy-game-server/SKILL.md) to prepare or verify a release.
 
 <!-- shared: start branch-lifecycle -->
 ### Branches are never deleted
@@ -118,7 +120,7 @@ Use the [deploy-game-server skill](.claude/skills/deploy-game-server/SKILL.md) w
 The Nov 25 rollback (T3BackEndServer#168) lost work that lived only on a branch that was later deleted. From Nov 29 no branch is deleted in any Tribes3-Modded repository, by agents or people. This section is the same in all five repositories.
 
 1. **The expected branches** in each repository are `main`, `test`, `production` and one developer branch `dev/<github-login>` per contributor with write access (lowercase login). Contributors with read access use the same naming in their own forks. Changes flow between them as described in "Shared branches are protected".
-2. **Work on your developer branch.** Don't create issue, feature, chore or maintenance branches, and don't stack PRs. A developer branch carries one review scope at a time. Before reusing it, check that its previous PR reached `test`, then fast-forward or merge current `test` into it.
+2. **Work on your developer branch.** Don't create issue, feature, chore or maintenance branches, and don't stack PRs. A developer branch carries one review scope at a time. Before reusing it, check that its previous PR reached `test`, then fast-forward or merge current `test` into it. While its pull request is open, keep other work in your own clone or worktree and don't push it.
 3. **Never delete a branch.** Don't use `git push --delete` or `-d`, `git push <remote> :<branch>`, `gh pr merge --delete-branch` or `-d`, a GitHub API ref delete, or the web UI's delete button.
    - **Merged PRs:** GitHub's "Automatically delete head branches" is off in all five repositories.
    - **All five repositories:** a "Keep every branch" ruleset (no deletion, no bypass).
@@ -139,6 +141,7 @@ A developer branch belongs to one developer. If several agents work for the same
 - Each repository has one open pull request from the branch at a time.
 - Before pushing, fetch, and push only if the branch fast-forwards. If it doesn't, merge the remote branch first. Never force-push.
 - An agent without the slot leaves its work as a patch or in its own worktree, and asks for the slot.
+- An agent that doesn't know whether another one holds the branch asks the person it works for.
 
 A developer working alone needs none of this beyond "one pull request at a time".
 <!-- shared: end -->
@@ -161,7 +164,7 @@ Every agent rule, skill, subagent or hook must work in every harness this projec
 - Update the issue when the scope or status changes, when blocked, and at handoff. Include the branch, commit or PR, verification results, and what is still pending. Remove `in progress` when active work stops. Match the visibility of the repo when sharing details, and keep credentials out of issues.
 - When a tested fix is in a PR, apply `fix ready` and post a plain-language status such as **Fix ready, pending server deployment**. Link the PR, name the target server or client update feed, and state what passed and which symptoms still need verification.
 - For issues that require rollout, keep the issue open through release. Update it when the fix ships, record the deployed revision and live verification result, and close it once the reported symptoms are resolved. If rollout or verification is blocked, record the blocker and next action on the issue.
-- When a pull request or issue is ready, add it to the current Sprint board (the newest open `Sprint_…` project of the organization) and set its status. Blocked (no project access): say so on the issue.
+- When a pull request or issue is ready, add it to the current Sprint board (the newest open `Sprint_…` project of the organization) and set its status to `In review`. `gh project list --owner Tribes3-Modded` shows its number, and `gh project item-add <number> --owner Tribes3-Modded --url <url>` adds it. Blocked (no project access): say so on the issue.
 
 Verify pull request checks in `Tribes3-Modded` after opening a PR, after each push or base update, and immediately before merge. Use `gh pr checks <number> -R Tribes3-Modded/<repo>` and confirm the checks belong to the current PR head and target. Wait for pending required checks. If a check fails, read the failing job log, fix and recheck failures within your scope, and record any unresolved check with its run link and next action. Never mark a PR ready or merge while a required check is pending or failing. For paired PRs, verify both sides.
 
@@ -184,16 +187,18 @@ Blocked (no approver answers): don't deploy. If a production server is down, rep
 
 These rules apply to every coding tool (Claude Code, Cursor, Grok, Codex, Copilot, Gemini and others) and to people.
 
-1. **Explain before editing, in the chat.** Before changing any file, say very briefly in the tool's chat what you are about to change and why (a sentence or two). That explanation lives in the conversation, not in the commit message.
-2. **Review what will be committed** with `git status` and `git diff --staged`. Stage only the files that belong to this one change; unrelated edits go in their own commit. Commit only when the user asked for a commit.
+1. **Explain before editing, in the chat.** Before changing any file, say very briefly in the tool's chat what you are about to change and why (a sentence or two). That explanation lives in the conversation, not in the commit message. Somebody who works without an AI tool writes it on the issue.
+2. **Review what will be committed** with `git status` and `git diff --staged`. Stage only the files that belong to this one change; unrelated edits go in their own commit. An AI tool commits only when its person asked for the change to be committed.
 3. **Keep the commit message short.** One subject line of 72 characters or fewer that says what changed. Optionally a blank line and one to three short lines. Then the trailers. Pass it with `-m`, a heredoc or `-F <file>` rather than opening an editor:
 
    ```
    <What changed, 72 characters or fewer>
 
-   Refs: <repository>#<issue>
+   Refs: #<issue>
    Milestone: <M-number, or none>
    ```
+
+   For an issue in another repository, write `Refs: Tribes3-Modded/<repository>#<issue>`. The hook doesn't add these lines, so type both. You may amend a commit until you push it.
 
    The pull request says what changed, why, what was tested, what wasn't, and the risk. Repositories without a `project` folder name the backend milestone, or `none`.
 
@@ -209,7 +214,7 @@ How it is enforced:
 ## GitHub issues
 
 - When asked what is open, run `python tools/github_issues.py review` and summarise it in chat: urgent and security first, clusters with a likely shared cause, "(host + client)" issues that need both repositories, stale or unassigned issues, and two or three suggested next picks.
-- When working on an issue, run `python tools/github_issues.py start N` once. Work on your `dev/<github-login>` branch and put `Refs #N` in each commit for the issue. Post `python tools/github_issues.py update N --body "..."` at milestones (root cause, fix pushed, blocked, verification results), put `Refs #N` in the pull request, never `Fixes #N` or `Closes #N`, and run `pause N` when stopping early.
+- When working on an issue, run `python tools/github_issues.py start N` once. Work on your `dev/<github-login>` branch and put `Refs: #N` in each commit for the issue. Post `python tools/github_issues.py update N --body "..."` at milestones (root cause, fix pushed, blocked, verification results), put `Refs #N` in the pull request, never `Fixes #N` or `Closes #N`, and run `pause N` when stopping early.
 - Comments are public: no secrets, IP addresses, player details, configuration or native logs. Open an issue for every code change without asking ("Working rules" 1). Do not close or retitle issues unless the user asks.
 
 ## Keep the project and milestones current
@@ -219,12 +224,12 @@ How it is enforced:
 1. **Read first.** Before starting work, run `python tools/project_milestones.py list` and find the milestone the work belongs to (`python tools/project_milestones.py find N` for issue N).
 2. **Update the milestone in the same change.** Any branch that changes code, scripts, runtime Lua, Starter packaging or docs for a milestone also edits that milestone's file before it is pushed for review:
    - add a dated line to its progress log (`python tools/project_milestones.py log M6 "..."`) saying what changed, on which branch or PR, and what was and was not verified;
-   - tick an issue only when it is resolved and verified (`python tools/project_milestones.py issue N --done`), and add newly found issues to the right milestone;
+   - tick an issue when it is closed (`python tools/project_milestones.py issue N --done`), and add a new one by hand under `## Issues`, as `- [ ] #N Title`. Changes to tools or rules belong to M0;
    - change the status (`planned`, `in progress`, `blocked`, `done`) or the "Done when" list when they change. A milestone is `done` only when its "Done when" list is met; source checks never prove native gameplay, and a merge, push or Starter build is not a release.
 3. **Name the milestone in every commit** with a `Milestone: M6` trailer (`Milestone: M6, M8` for several, `Milestone: none` for work outside every milestone, such as a typo fix). The commit-msg hook rejects commits without it. Work on your `dev/<github-login>` branch and put `Refs: #N` in each commit for the issue when one applies.
-4. **Update the issues too, when there are any.** The milestone file's issue line and the issue itself are updated together, and every open issue belongs to exactly one milestone. Run `python tools/project_milestones.py audit` to find open issues in no milestone and ticks that disagree with GitHub.
+4. **Update the issues too, when there are any.** The milestone file's issue line and the issue itself are updated together, and every open issue belongs to exactly one milestone. Run `python tools/project_milestones.py audit` to find open issues in no milestone and ticks that disagree with GitHub. It lists many old differences; look only for your own issue.
 5. **New work, new milestone.** When work fits no milestone, add `project/milestones/M<next>-short-name.md` in the same shape and a row to the table in `project/README.md`, and say so to the user. If the backend has the same kind of work, use its milestone ID instead.
-6. **Mirror it to GitHub.** The files are the source of truth; GitHub shows the same plan as [milestones](https://github.com/Tribes3-Modded/T3FrontEndClient/milestones) (one per file, `M8 - Title`). After every change to a milestone file (new issue, tick, status, new milestone), run `python tools/project_milestones.py sync-github` so each GitHub milestone and each listed issue's milestone match. It is safe to rerun, and `--dry-run` shows what it would do. The client has no Project board of its own; `--project "<title>"` also adds the listed issues to a named board. If you cannot run it (no `gh`, no access), say so to the user so someone else does.
+6. **Mirror it to GitHub.** The files are the source of truth; GitHub shows the same plan as [milestones](https://github.com/Tribes3-Modded/T3FrontEndClient/milestones) (one per file, `M8 - Title`). After a pull request that changes a milestone file is merged, run `python tools/project_milestones.py sync-github` so each GitHub milestone and each listed issue's milestone match. It is safe to rerun, and `--dry-run` shows what it would do. The client has no Project board of its own; `--project "<title>"` also adds the listed issues to a named board. If you cannot run it (no `gh`, no access), say so to the user so someone else does.
 
 **Merging milestone files.** `python tools/install_git_hooks.py` registers a merge driver (`tools/merge_milestone_file.py`, selected in `.gitattributes`) that keeps both sides' log lines in date order, the later `Updated` date and one line per issue. A real disagreement, such as two different `Status` values, stays a conflict for a person to decide. GitHub's web conflict editor does not run the driver, so resolve milestone conflicts in a local checkout. Never pick one side's progress log.
 
@@ -300,6 +305,6 @@ Confirmed fixes were undone by later changes 29 times between Nov 20 and Dec 17 
 
 Every tracked Lua file compiles. `python tools/check_lua_syntax.py` checks them all, and CI runs it. It finds syntax errors only.
 
-Run `python tools/check_source.py` and `python -m unittest discover -s . -p "test_*.py"`. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.
+CI runs every test on each pull request, except those that need a game install. Run the test files for what you changed yourself, and `python tools/check_all.py` for the quick checks. Shared protocol changes must update the paired checkout and shared-contracts.json together; verify with `python tools/check_source.py --peer ../T3BackEndServer`. Never infer native gameplay success from these source checks. Keep game/editor/native qualification isolated and use native_resource_gate.py. Keep secrets, populated connection/configuration files, original game files, large cooked content and native logs outside Git. A Git push is not a deployment.
 
 The public Windows release includes Lobbies, Live matches, Public CTF, and Armor. Put `Start Clan Wars.bat` at the top level of the ZIP. Verify the exact archive with a fresh device profile against the live service before publishing. A Public CTF-only release requires an explicit request.

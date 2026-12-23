@@ -126,7 +126,7 @@ def cmd_current(_args):
     branch = current_branch()
     number = issue_from_branch(branch)
     if number is None:
-        print(f'Branch "{branch}" does not name an issue (use e.g. issue-49-short-name).')
+        print(f'Branch "{branch}" does not name an issue. That is normal on dev/<login>: put "Refs: #N" in the commit.')
         return 1
     print(number)
     return 0
@@ -142,9 +142,6 @@ def cmd_start(args):
     gh('issue', 'edit', str(args.number), '--add-assignee', '@me', '--add-label', IN_PROGRESS)
     branch = current_branch()
     body = f'Work started on branch `{branch}`.'
-    if issue_from_branch(branch) != args.number:
-        body += (f' (This branch name does not include #{args.number}; commits only link here '
-                 'automatically from a branch such as `issue-%d-short-name`.)' % args.number)
     if args.body:
         body += '\n\n' + args.body
     gh('issue', 'comment', str(args.number), '--body', body)
