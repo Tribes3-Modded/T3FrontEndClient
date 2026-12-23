@@ -3403,7 +3403,7 @@ class Desktop:
             if lobby_setup_leader(current) and current['code'] == code and lobby_gameplay(current, self.caps)[0]:
                 self.call_action('rules', gameplay=changed)
 
-        GameplayDialog(self.mutators_window, rows, choices, apply)
+        GameplayDialog(self.mutators_window, rows, choices, apply, room)
 
     def show_rule_set_status(self, message):
         self.mutator_feedback.set(message)
@@ -3721,7 +3721,7 @@ class Desktop:
         if settings:
             self.gameplay_row.grid()
             self.gameplay_button.configure(state='normal' if editable else 'disabled')
-            self.gameplay_text.set(gameplay_summary(choices, settings))
+            self.gameplay_text.set(gameplay_summary(choices, settings, room))
         else:
             self.gameplay_row.grid_remove()
         supports_presets = room is not None and (match_rules or balance or type(wait_for_all) is bool

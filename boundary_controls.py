@@ -231,8 +231,26 @@ def gameplay_rows(caps):
         if number and not (_number(row.get('low')) and _number(row.get('high')) and row['low'] <= row['high']
                            and type(row.get('decimals', 0)) is int and 0 <= row.get('decimals', 0) <= 6 and (row.get('unit') is None or _setting_text(row['unit'], 12))):
             continue
+        applies = row.get('applies', [])
+        if not isinstance(applies, list) or len(applies) > 8 or any(
+                not isinstance(rule, list) or len(rule) != 3 or not _setting_text(rule[0]) or not _setting_text(rule[2])
+                or not isinstance(rule[1], list) or not all(_setting_value(value) for value in rule[1]) for rule in applies):
+            continue
         result.append(row)
     return result
+
+
+def gameplay_unused(row, room, choices, rows):
+    """Why a setting does nothing in this lobby, in the host's words, or None where it counts."""
+    for field, accepted, reason in row.get('applies', []):
+        if field.startswith('gameplay.'):
+            key = field.removeprefix('gameplay.')
+            value = choices.get(key, next((other['default'] for other in rows if other['key'] == key), None))
+        else:
+            value = (room or {}).get(field)
+        if not any(_same(value, item) for item in accepted):
+            return reason
+    return None
 
 
 def _same(first, second):
@@ -261,12 +279,16 @@ def supported_gameplay(choices, rows):
     return kept, sorted((choices or {}).keys() - kept.keys())
 
 
-def gameplay_summary(choices, rows):
-    """What the leader changed, e.g. 'Changed: Empty vehicle stays: 15 s'."""
+def _short_list(items):
+    return items[:4] + [f'and {len(items) - 4} more'] if len(items) > 4 else items
+
+
+def gameplay_summary(choices, rows, room=None):
+    """What the leader changed, e.g. 'Changed: Empty vehicle stays: 15 s', and which settings do nothing here."""
     changed = [f"{row['label']}: {gameplay_text(row, choices[row['key']])}" for row in rows if row['key'] in choices]
-    if len(changed) > 4:
-        changed[4:] = [f'and {len(changed) - 4} more']
-    return 'Changed: ' + ' · '.join(changed) if changed else 'Every setting is on its default.'
+    text = 'Changed: ' + ' · '.join(_short_list(changed)) if changed else 'Every setting is on its default.'
+    unused = [f"{row['label']} ({reason})" for row in rows if (reason := gameplay_unused(row, room, choices, rows))]
+    return text + ('\nNot used in this lobby: ' + ' · '.join(_short_list(unused)) if unused else '')
 
 
 def gameplay_default(row):
@@ -297,8 +319,9 @@ class GameplayDialog:
     """Every gameplay setting the host offers, by section; each can stay on its default. The host marks the detailed ones
     as advanced, and they show only when the player asks for them."""
 
-    def __init__(self, parent, rows, choices, apply):
-        self.rows, self.apply = rows, apply
+    def __init__(self, parent, rows, choices, apply, room=None):
+        self.rows, self.apply, self.room = rows, apply, room
+        self.notes = {}  # key -> the line that says a setting does nothing in this lobby
         self.window = window = tk.Toplevel(parent)
         window.title('Gameplay settings')
         window.transient(parent.winfo_toplevel())
@@ -337,6 +360,13 @@ class GameplayDialog:
                 if row.get('advanced') is True:
                     self.detail += (label, box)
                 line += 1
+                if row.get('applies'):
+                    note = ttk.Label(body, foreground='#8a6d3b', wraplength=420)
+                    note.grid(row=line, column=0, columnspan=2, sticky='w', pady=(0, 2))
+                    self.notes[row['key']] = note
+                    line += 1
+                for event in ('<<ComboboxSelected>>', '<FocusOut>'):
+                    box.bind(event, lambda _event: self.show())
         self.error = tk.StringVar(window)
         ttk.Label(outer, textvariable=self.error, foreground='#c0392b', wraplength=420).pack(anchor='w', pady=(6, 0))
         actions = ttk.Frame(outer)
@@ -351,15 +381,22 @@ class GameplayDialog:
     def show(self):
         for widget in self.detail:
             widget.grid() if self.advanced.get() else widget.grid_remove()
+        choices = self.values(strict=False)
+        for row in self.rows:
+            if row['key'] in self.notes:
+                note, reason = self.notes[row['key']], gameplay_unused(row, self.room, choices, self.rows)
+                note.configure(text=f'Not used in this lobby: {reason}.' if reason else '')
+                hidden = row.get('advanced') is True and not self.advanced.get()
+                note.grid() if reason and not hidden else note.grid_remove()
         self.body.update_idletasks()
         width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
         limit = max(200, self.window.winfo_screenheight() - 320)
         self.canvas.configure(width=width, height=min(height, limit), scrollregion=(0, 0, width, height))
-        self.canvas.yview_moveto(0)
         if height > limit:
             self.scroll.pack(side='right', fill='y')
         else:
             self.scroll.pack_forget()
+            self.canvas.yview_moveto(0)
 
     def wheel(self, event):
         if self.scroll.winfo_manager():
@@ -372,12 +409,27 @@ class GameplayDialog:
     def reset(self):
         for row in self.rows:
             self.fields[row['key']].set(gameplay_default(row))
+        self.show()
+
+    def values(self, *, strict=True):
+        """The changes in the fields. Text that is no valid value raises ValueError, or is skipped when not strict."""
+        result = {}
+        for row in self.rows:
+            try:
+                value = parse_gameplay(row, self.fields[row['key']].get())
+            except ValueError:
+                if strict:
+                    raise
+                continue
+            if value is not None:
+                result[row['key']] = value
+        return result
 
     def submit(self):
         try:
-            values = {row['key']: parse_gameplay(row, self.fields[row['key']].get()) for row in self.rows}
+            values = self.values()
         except ValueError as error:
             self.error.set(str(error))
             return
         self.window.destroy()
-        self.apply({key: value for key, value in values.items() if value is not None})
+        self.apply(values)

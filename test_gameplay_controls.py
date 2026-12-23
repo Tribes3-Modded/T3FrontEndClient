@@ -2,10 +2,11 @@
 import json
 import tkinter as tk
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from boundary_controls import (
-    GameplayDialog, gameplay_default, gameplay_rows, gameplay_summary, gameplay_text, parse_gameplay, supported_gameplay,
+    GameplayDialog, gameplay_default, gameplay_rows, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, supported_gameplay,
 )
 from community_transport import CommunityClient, CommunityError, validated_gameplay_choices
 from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot
@@ -85,6 +86,52 @@ class LogicTests(unittest.TestCase):
                          {'vehicle_empty_seconds': 0, 'sample_rule': 'on'})
 
 
+STATIONS = dict(EMPTY, applies=[['stationVehicles', [True], 'vehicle stations are off']])
+DEEP = dict(DRAG, applies=[['stationVehicles', [True], 'vehicle stations are off'], ['gameplay.sample_rule', ['on'], 'only with Sample rule on']])
+
+
+class UnusedTests(unittest.TestCase):
+    def test_a_setting_that_does_nothing_here_says_so(self):
+        rows = [STATIONS, SAMPLE, DEEP]
+        self.assertEqual(gameplay_rows({'gameplaySettings': rows}), rows)
+        for room in ({}, {'stationVehicles': False}, None):
+            self.assertEqual(gameplay_unused(STATIONS, room, {}, rows), 'vehicle stations are off')
+        on = {'stationVehicles': True}
+        self.assertIsNone(gameplay_unused(STATIONS, on, {}, rows))
+        self.assertIsNone(gameplay_unused(SAMPLE, {}, {}, rows))
+        # A setting may depend on another one: its default counts until the leader changes it.
+        self.assertEqual(gameplay_unused(DEEP, on, {}, rows), 'only with Sample rule on')
+        self.assertIsNone(gameplay_unused(DEEP, on, {'sample_rule': 'on'}, rows))
+        text = gameplay_summary({'vehicle_empty_seconds': 15}, rows, {})
+        self.assertIn('Changed: Empty vehicle stays: 15 s\nNot used in this lobby: Empty vehicle stays (vehicle stations are off)', text)
+        self.assertNotIn('Not used', gameplay_summary({'vehicle_empty_seconds': 15}, [STATIONS], on))
+        for bad in ('x', [[]], [['a', 'b', 'c']], [['a', [None], 'c']], [['a', [1], '']]):
+            self.assertEqual(gameplay_rows({'gameplaySettings': [dict(EMPTY, applies=bad)]}), [])
+
+    def test_the_window_says_so_and_follows_the_choices(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        dialog = GameplayDialog(root, [STATIONS, SAMPLE, DEEP], {'sample_drag': 1}, lambda _: None, {'stationVehicles': True})
+        first, deep = dialog.notes['vehicle_empty_seconds'], dialog.notes['sample_drag']
+        self.assertFalse(first.winfo_manager())
+        self.assertEqual(deep.cget('text'), 'Not used in this lobby: only with Sample rule on.')
+        self.assertTrue(deep.winfo_manager())
+        dialog.fields['sample_rule'].set('On')
+        dialog.fields['sample_rule'].event_generate('<<ComboboxSelected>>')
+        self.assertFalse(deep.winfo_manager())
+        dialog = GameplayDialog(root, [STATIONS], {}, lambda _: None, {})
+        self.assertTrue(dialog.notes['vehicle_empty_seconds'].winfo_manager())
+
+    def test_scrolling_over_a_field_never_changes_it(self):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        dialog = GameplayDialog(root, [EMPTY], {}, lambda _: None)
+        self.assertTrue(dialog.fields['vehicle_empty_seconds'].bind('<MouseWheel>'))
+        self.assertEqual(dialog.wheel_over_field(SimpleNamespace(delta=-120)), 'break')
+
+
 class AdvancedTests(unittest.TestCase):
     def test_advanced_settings_wait_behind_their_own_view(self):
         root = tk.Tk()
@@ -154,6 +201,31 @@ class LauncherTests(unittest.TestCase):
         dialog.reset()
         dialog.submit()
         self.assertEqual(applied, [{'vehicle_empty_seconds': 15, 'sample_rule': 'on'}, {}])
+
+    def test_only_the_leader_changes_settings_and_only_during_setup(self):
+        lobby = GameplayLobby(**CAPS)
+        app = self.new_mutator_starter(lobby)
+        room = lobby.create('One')
+        app.render(room)
+        self.assertFalse(app.gameplay_button.instate(['disabled']))
+        with patch('desktop_launcher.GameplayDialog') as window, patch.object(app, 'call_action') as call:
+            app.open_gameplay_settings()
+            apply = window.call_args.args[3]
+            apply({'vehicle_empty_seconds': 15})
+            call.assert_called_once_with('rules', gameplay={'vehicle_empty_seconds': 15})
+            for changed in ({'players': [dict(room['players'][0], leader=False)]}, {'phase': 'starting'}, {'code': 'ZZZ234'}):
+                with self.subTest(changed=changed):
+                    call.reset_mock()
+                    window.reset_mock()
+                    app.room = {**room, **changed}  # the lobby changed while the window was open
+                    apply({'vehicle_empty_seconds': 15})
+                    call.assert_not_called()
+            for changed in ({'players': [dict(room['players'][0], leader=False)]}, {'phase': 'starting'}):
+                with self.subTest(button=changed):
+                    app.render({**room, **changed})
+                    self.assertTrue(app.gameplay_button.instate(['disabled']))
+                    app.open_gameplay_settings()
+                    window.assert_not_called()
 
     def test_the_row_follows_the_host(self):
         for caps in (CAPS, {}):

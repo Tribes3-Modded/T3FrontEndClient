@@ -2763,6 +2763,9 @@
         "test_gameplay_controls.AdvancedTests.test_advanced_settings_wait_behind_their_own_view",
         "test_gameplay_controls.LogicTests.test_a_change_to_every_setting_leaves_the_starter",
         "test_gameplay_controls.LauncherTests.test_the_row_follows_the_host",
+        "test_gameplay_controls.LauncherTests.test_only_the_leader_changes_settings_and_only_during_setup",
+        "test_gameplay_controls.UnusedTests.test_a_setting_that_does_nothing_here_says_so",
+        "test_gameplay_controls.UnusedTests.test_the_window_says_so_and_follows_the_choices",
         "test_gameplay_controls.LauncherTests.test_a_choice_is_saved_restored_and_left_out_where_unknown",
         "test_starter_update.StarterUpdateTest.test_signed_launcher_includes_boundary_controls_without_a_new_update_path"
       ],
