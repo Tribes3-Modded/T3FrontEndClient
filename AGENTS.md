@@ -250,6 +250,15 @@ An exploit, a leaked secret or a security hole comes before all other work. This
 6. **Blocked** (no admin answers): try another admin. Don't post it to get attention.
 <!-- shared: end -->
 
+## Keep public text neutral
+
+A public repository's code, comments, commits, branch names, pull requests and issues say what a change does, never what was weak. The details go in a private repository.
+
+1. **Before you post,** save the title and text of a pull request or issue to a file and run `python tools/check_public_wording.py --text <file>`. Old versions of a posted text stay readable, so a later edit doesn't take a word back.
+2. **When you commit,** the commit-msg hook checks the message and the staged lines. CI checks the whole pull request, but by then the text is public.
+3. **If it stops you,** reword the text. It names the place and never repeats the word. It checks public repositories only, and asks GitHub which those are.
+4. **It only knows words.** Text without them can still give a weakness away, so read it as a stranger would.
+
 ## Maps are data
 
 1. **A new or changed map never needs a host or client code change.** Everything that differs between maps is in the map's own package: objectives, music, sounds, models, power, minimap. If a change seems to need code for one map, stop and propose the data that would carry it.

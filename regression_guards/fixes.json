@@ -2764,6 +2764,30 @@
         "test_agent_guard_target.GuardFailsClosed.test_the_tools_are_told_to_block_on_a_failure"
       ],
       "in_game": "Not gameplay: development tools only."
+    },
+    {
+      "id": "public-wording",
+      "issues": [
+        622
+      ],
+      "summary": "Text for a public repository is checked for words that point at a weakness: in the commit hook, and in CI for the whole pull request (T3BackEndServer#1002).",
+      "code": [
+        "tools/check_public_wording.py"
+      ],
+      "depends_on": [
+        "The pull request event's title, body and head.ref.",
+        "git diffs made without renames."
+      ],
+      "guards": [
+        "test_check_public_wording.PublicWording.test_it_says_where_a_word_is_and_never_repeats_it",
+        "test_check_public_wording.PublicWording.test_removed_lines_and_the_rule_files_are_free",
+        "test_check_public_wording.PublicWording.test_a_new_file_name_counts_even_without_text_lines",
+        "test_check_public_wording.PublicWording.test_only_a_private_repository_is_free_and_unknown_counts_as_public",
+        "test_check_public_wording.PublicWording.test_github_is_asked_only_when_a_word_was_found",
+        "test_check_public_wording.PublicWording.test_the_commands_read_the_message_the_event_and_a_text",
+        "test_check_public_wording.PublicWording.test_the_hook_and_ci_run_it"
+      ],
+      "in_game": "Not gameplay: repository rules only."
     }
   ]
 }
