@@ -3319,6 +3319,28 @@
       "in_game": "No playback yet; placement data and validation only."
     },
     {
+      "id": "map-sounds-extension-rules",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657: the sounds.json extension rules. in_level is true only and never on a sound heard everywhere, so a row placed as a level actor is skipped by playback and never plays twice; Tribes 2 rows follow the engine (rain has no outside_only, a room plays at 1.0, water ranks below interiors); cues, sounds heard everywhere and hull planes are checked.",
+      "code": [
+        "map_sounds.py"
+      ],
+      "depends_on": [
+        "The Map Tool setting in_level only from the actors it placed (Tribes3MapTool#549)."
+      ],
+      "guards": [
+        "test_map_sounds.ExtensionTests.test_a_row_placed_in_the_level_says_so_with_true_only",
+        "test_map_sounds.ExtensionTests.test_a_sound_heard_everywhere_has_no_place",
+        "test_map_sounds.ExtensionTests.test_tribes_2_rows_follow_the_engine",
+        "test_map_sounds.ExtensionTests.test_bad_cues_are_refused",
+        "test_map_sounds.ExtensionTests.test_hull_planes_match_their_pieces",
+        "test_map_sounds.ExtensionTests.test_the_new_rows_validate_and_old_files_stay_valid"
+      ],
+      "in_game": "No playback yet; validation only."
+    },
+    {
       "id": "map-sounds-refuse-by-name",
       "issues": [
         657
@@ -3355,6 +3377,42 @@
         "test_soundtrack_names.SoundtrackNameTests.test_a_package_holding_the_former_name_still_plays_it"
       ],
       "in_game": "Not played: needs a volcanic T2 map re-exported."
+    },
+    {
+      "id": "map-fields-forward-compatible",
+      "issues": [],
+      "summary": "Tribes3MapTool#564 and #549: map data added before the full rebuild goes in new top-level objectives keys (music_cues, weather_camera), which a Starter that does not read them ignores, so the map keeps its sound pack, music and layout. A key inside music is refused and costs the map its music and pack request, which is why TA music is not music.cues.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "music_route accepting only track, playlist and first.",
+        "Objectives' top-level keys read by name."
+      ],
+      "guards": [
+        "test_map_field_compat.MapFieldCompatTest.test_an_unknown_top_level_field_leaves_the_map_its_sound_pack_and_music",
+        "test_map_field_compat.MapFieldCompatTest.test_a_key_inside_music_is_what_a_starter_refuses"
+      ],
+      "in_game": "Not played; checked against today's stable Starter code (origin/production c2a8edf) in a scratch run, Dec 23."
+    },
+    {
+      "id": "music-cues-only-silence-music",
+      "issues": [],
+      "summary": "Tribes3MapTool#564: a map's TA music (top-level music_cues) is checked in apply_pack after the sound pack is chosen. A bad block silences only that map's music and is named (MUSIC_CUES_SKIPPED); it never raises into apply_weather's fallback, which would drop the map's sound pack. Unknown keys and an unknown intensity rule are ignored and named.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "apply_pack running after the map's other objectives fields.",
+        "music_cues_contract never raising."
+      ],
+      "guards": [
+        "test_map_music_cues.MusicCuesTest.test_a_bad_block_silences_only_the_music",
+        "test_map_music_cues.MusicCuesTest.test_unknown_keys_and_rules_are_ignored_and_named",
+        "test_map_music_cues.MusicCuesTest.test_a_good_block_is_kept_with_its_rule",
+        "test_map_music_cues.MusicCuesTest.test_unknown_names_inside_a_block_keep_the_rest"
+      ],
+      "in_game": "Not played; nothing plays music_cues yet (validator only)."
     }
 ]
 }

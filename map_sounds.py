@@ -1,7 +1,8 @@
 """Map sounds: lua/<id>/sounds.json beside a map's map.json (T3BackEndServer#657, Tribes3MapTool#556).
 
-Where a converted map's sounds are placed and how each one plays, as the source game set them: placed emitters,
-reverb and interior zones, and the triggers that start, stop or toggle emitters. The file holds data only, never
+Where a converted map's sounds are placed and how each one plays, as the source game set them: placed emitters
+(or sounds heard everywhere), reverb and interior zones, the triggers that start, stop or toggle emitters, and the
+cues an effect plays at a point it chooses during play (thunder, lightning hits). The file holds data only, never
 audio. Every sound is named by its source id (a cue or wave object path, or a Tribes 2 audio path), which the
 map's game pack resolves to its own asset (docs/SOUND_PACKS.md), so a pack can be rebuilt without re-exporting
 maps. docs/MAP_SOUNDS.md describes every field.
@@ -27,10 +28,12 @@ MAX_BYTES = 4 * 1024 * 1024
 MAX_EMITTERS = 8192
 MAX_ZONES = 512
 MAX_TRIGGERS = 4096
+MAX_CUES = 1024
 MAX_NOT_CARRIED = 8192
 MAX_CHOICES = 32
 MAX_PIECES = 64
 MAX_POINTS = 256
+MAX_PLANES = 2 * MAX_POINTS - 4  # the most faces a convex hull of MAX_POINTS points can have
 MAX_TARGETS = 512
 MAX_CM = 1e8  # 1,000 km: far beyond any map, but finite
 SETS = {'T1': 'tribes1', 'T2': 'tribes2', 'TV': 'vengeance', 'TA': 'ascend', 'T3': 'tribes3', 'CW': 'custom'}
@@ -47,11 +50,16 @@ PRESET = re.compile(r'[A-Za-z0-9_]{1,40}')
 TEXT = re.compile(r'[^\x00-\x1f\x7f]{1,240}')
 
 TOP = {'format', 'set', 'source_game', 'emitters', 'zones', 'triggers', 'not_carried'}
+TOP_OPTIONAL = {'cues'}
 EMITTER_REQUIRED = {'id', 'position_cm', 'sound', 'volume', 'pitch', 'distance', 'play', 'start'}
 EMITTER_OPTIONAL = {'kind', 'level', 'rotation', 'sound_class', 'high_frequency_gain', 'fade', 'attached_to',
-                    'relative_cm', 'relative_rotation', 'cone', 'outside_only'}
+                    'relative_cm', 'relative_rotation', 'cone', 'outside_only', 'with_weather', 'in_level'}
+PLACED_ONLY = ('rotation', 'attached_to', 'relative_cm', 'relative_rotation', 'cone')
 DISTANCE_KEYS = {'attenuate', 'spatial', 'model', 'inner_cm', 'outer_cm', 'lpf'}
-ZONE_KEYS = {'id', 'kind', 'enabled', 'priority', 'hull', 'reverb', 'interior'}
+ZONE_KEYS = {'id', 'kind', 'enabled', 'priority', 'hull', 'reverb'}
+ZONE_OPTIONAL = {'interior'}
+CUE_REQUIRED = {'id', 'sound', 'volume', 'pitch', 'distance'}
+CUE_OPTIONAL = {'delay'}
 
 
 class MapSoundsError(ValueError):
@@ -109,21 +117,28 @@ def check_sound(where, sound):
         if not isinstance(value, list) or not 1 <= len(value) <= MAX_CHOICES:
             fail(where, f'choices needs 1 to {MAX_CHOICES} entries')
         for choice in value:
-            keys(where + ' choice', choice, {'wave', 'weight', 'volume', 'pitch'})
-            if (not source_id(choice['wave']) or not number(choice['weight'], 0, 1e6)
+            # A choice is a TA wave (source id) or a Tribes 2 clip (lowercase path), never both.
+            keys(where + ' choice', choice, {'weight', 'volume', 'pitch'}, {'wave', 'clip'})
+            if ('wave' in choice) == ('clip' in choice):
+                fail(where, 'a choice names exactly one of wave or clip')
+            named = source_id(choice['wave']) if 'wave' in choice else (
+                text(choice['clip'], CLIP) and '..' not in choice['clip'].split('/'))
+            if (not named or not number(choice['weight'], 0, 1e6)
                     or not number(choice['volume'], 0, 16) or not number(choice['pitch'], 0.01, 16)):
                 fail(where, 'invalid choice')
+        if len({'wave' in choice for choice in value}) != 1:
+            fail(where, 'the choices of one sound are all waves or all clips')
         if not any(choice['weight'] > 0 for choice in value):
             fail(where, 'choices needs a positive weight')
     else:
         fail(where, 'sound names exactly one of event, choices or clip')
 
 
-def check_distance(where, distance, event):
+def check_distance(where, distance, event, everywhere=False):
     if distance is None:
-        if not event:
-            fail(where, 'only an event sound may leave distance null')
-        return  # the event's own attenuation decides
+        if not event and not everywhere:
+            fail(where, 'only an event sound or a sound heard everywhere may leave distance null')
+        return  # the event's own attenuation decides, or the sound has no position
     keys(where + ' distance', distance, DISTANCE_KEYS, {'db_at_max'})
     if (type(distance['attenuate']) is not bool or type(distance['spatial']) is not bool
             or distance['model'] not in DISTANCE_MODELS
@@ -156,13 +171,17 @@ def check_play(where, play, event):
 def check_emitter(row, index):
     where = f'emitters[{index}]'
     keys(where, row, EMITTER_REQUIRED, EMITTER_OPTIONAL)
-    if not source_id(row['id']) or not vector(row['position_cm']):
+    # A sound heard everywhere (Tribes 2 rain) has no position and no distance: it plays unspatialized.
+    everywhere = row['position_cm'] is None
+    if not source_id(row['id']) or not (everywhere or vector(row['position_cm'])):
         fail(where, 'invalid id or position_cm')
+    if everywhere and (row['distance'] is not None or any(name in row for name in PLACED_ONLY)):
+        fail(where, 'a sound heard everywhere has no distance, rotation, mover or cone')
     check_sound(where, row['sound'])
     if not span(row['volume'], 0, 16) or not span(row['pitch'], 0.01, 16):
         fail(where, 'invalid volume or pitch range')
     event = isinstance(row['sound'], dict) and 'event' in row['sound']
-    check_distance(where, row['distance'], event)
+    check_distance(where, row['distance'], event, everywhere)
     check_play(where, row['play'], event)
     if row['start'] not in STARTS:
         fail(where, 'invalid start')
@@ -178,8 +197,18 @@ def check_emitter(row, index):
             fail(where, 'invalid ' + name)
     if 'high_frequency_gain' in row and not number(row['high_frequency_gain'], 0, 16):
         fail(where, 'invalid high_frequency_gain')
-    if 'outside_only' in row and type(row['outside_only']) is not bool:
-        fail(where, 'invalid outside_only')
+    for name in ('outside_only', 'with_weather'):
+        if name in row and type(row[name]) is not bool:
+            fail(where, 'invalid ' + name)
+    # Placed in the level by the export as well (Tribes 2's mission emitters): a Starter skips the row, so no sound
+    # plays twice. Only ``true``; a row the Starter plays leaves the field out.
+    # FIX(map-sounds-extension-rules) #657 A row the export also places as a level actor says in_level: true, and a
+    # sound heard everywhere never does, so playback skips placed rows and nothing plays twice.
+    # Depends on: the Map Tool setting in_level only from the actors it placed (Tribes3MapTool#549).
+    if 'in_level' in row and row['in_level'] is not True:
+        fail(where, 'invalid in_level')
+    if 'in_level' in row and row['position_cm'] is None:
+        fail(where, 'a sound heard everywhere is never placed in the level')  # rain comes from the weather
     if 'fade' in row:
         keys(where + ' fade', row['fade'], {'in_s', 'in_volume', 'out_s', 'out_volume'})
         if not all(number(row['fade'][name], 0, 600) for name in ('in_s', 'out_s')) \
@@ -196,24 +225,58 @@ def check_emitter(row, index):
 
 def check_zone(row, index):
     where = f'zones[{index}]'
-    keys(where, row, ZONE_KEYS)
+    keys(where, row, ZONE_KEYS, ZONE_OPTIONAL)
     if not source_id(row['id']) or row['kind'] not in ZONE_KINDS or type(row['enabled']) is not bool \
             or not number(row['priority'], -1e6, 1e6):
         fail(where, 'invalid id, kind, enabled or priority')
-    keys(where + ' hull', row['hull'], {'pieces'})
+    keys(where + ' hull', row['hull'], {'pieces'}, {'planes'})
     pieces = row['hull']['pieces']
     if not isinstance(pieces, list) or not 1 <= len(pieces) <= MAX_PIECES or any(
             not isinstance(piece, list) or not 4 <= len(piece) <= MAX_POINTS or not all(map(vector, piece))
             for piece in pieces):
         fail(where, f'hull needs 1 to {MAX_PIECES} pieces of 4 to {MAX_POINTS} points')
+    if 'planes' in row['hull']:
+        # Each piece's outward planes [nx, ny, nz, d] (n.p <= d inside): the inside test the game runs.
+        planes = row['hull']['planes']
+        if not isinstance(planes, list) or len(planes) != len(pieces) or any(
+                not isinstance(piece, list) or not 4 <= len(piece) <= MAX_PLANES or not all(map(plane, piece))
+                for piece in planes):
+            fail(where, f'hull planes need one list of 4 to {MAX_PLANES} unit planes per piece')
+        # The planes are the piece's own: every corner is inside them, within 1 cm, or the zone could never match.
+        for piece, faces in zip(pieces, planes):
+            if any(nx * x + ny * y + nz * z > d + 1 for x, y, z in piece for nx, ny, nz, d in faces):
+                fail(where, 'hull planes leave out a corner of their piece')
     reverb = row['reverb']
     keys(where + ' reverb', reverb, {'apply', 'preset', 'volume', 'fade_s'})
     if type(reverb['apply']) is not bool or not text(reverb['preset'], PRESET) \
             or not number(reverb['volume'], 0, 16) or not number(reverb['fade_s'], 0, 600):
         fail(where, 'invalid reverb')
-    keys(where + ' interior', row['interior'], set(INTERIOR))
-    if not all(number(row['interior'][name], 0, 600) for name in INTERIOR):
-        fail(where, 'invalid interior')
+    if 'interior' in row:
+        keys(where + ' interior', row['interior'], set(INTERIOR))
+        if not all(number(row['interior'][name], 0, 600) for name in INTERIOR):
+            fail(where, 'invalid interior')
+
+
+def plane(value):
+    return (isinstance(value, list) and len(value) == 4 and all(number(part, -1.0001, 1.0001) for part in value[:3])
+            and number(value[3], -MAX_CM, MAX_CM)
+            and abs(math.sqrt(value[0] ** 2 + value[1] ** 2 + value[2] ** 2) - 1) <= 1e-3)
+
+
+def check_cue(row, index):
+    """A sound an effect plays at a point it chooses during play (Tribes 2 thunder and lightning hits)."""
+    where = f'cues[{index}]'
+    keys(where, row, CUE_REQUIRED, CUE_OPTIONAL)
+    if not source_id(row['id']):
+        fail(where, 'invalid id')
+    check_sound(where, row['sound'])
+    if not span(row['volume'], 0, 16) or not span(row['pitch'], 0.01, 16):
+        fail(where, 'invalid volume or pitch range')
+    check_distance(where, row['distance'], True)  # null: unspatialized at the chosen point
+    if 'delay' in row:
+        keys(where + ' delay', row['delay'], {'speed_m_s', 'horizontal'})
+        if not number(row['delay']['speed_m_s'], 1, 1e6) or type(row['delay']['horizontal']) is not bool:
+            fail(where, 'invalid delay')
 
 
 def check_trigger(row, index, emitters):
@@ -256,7 +319,7 @@ def validate(doc):
     """Return doc after checking every rule; raise MapSoundsError otherwise."""
     if not isinstance(doc, dict) or type(doc.get('format')) is not int or doc['format'] != FORMAT:
         raise MapSoundsError('Map sounds need "format": 1.')
-    keys('map sounds', doc, TOP)
+    keys('map sounds', doc, TOP, TOP_OPTIONAL)
     if SETS.get(doc['set']) != doc['source_game']:
         fail('map sounds', 'set and source_game do not match')
     for name, cap in (('emitters', MAX_EMITTERS), ('zones', MAX_ZONES), ('triggers', MAX_TRIGGERS),
@@ -281,6 +344,15 @@ def validate(doc):
         if row['id'] in trigger_ids:
             fail(f'triggers[{index}]', 'duplicate id')
         trigger_ids.add(row['id'])
+    if 'cues' in doc:
+        if not isinstance(doc['cues'], list) or len(doc['cues']) > MAX_CUES:
+            fail('map sounds', f'cues must be a list of at most {MAX_CUES}')
+        cue_ids = set()
+        for index, row in enumerate(doc['cues']):
+            check_cue(row, index)
+            if row['id'] in cue_ids:
+                fail(f'cues[{index}]', 'duplicate id')
+            cue_ids.add(row['id'])
     for index, row in enumerate(doc['not_carried']):
         keys(f'not_carried[{index}]', row, {'object', 'property', 'reason'})
         if not all(text(row[name]) for name in ('object', 'property', 'reason')):
