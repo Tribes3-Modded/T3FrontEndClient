@@ -18,9 +18,10 @@ local records={}
 local recordCount=0
 local written=0
 local function valid(o) return o~=nil and o:IsValid() end
--- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. While a player drives or rides, their
--- pawn is the hull, a plain Character with no GetTeamId; it answers with the PlayerState that possesses it (its
--- driver's). Calling GetTeamId on it broke the minimap and score-bar player refresh for the whole ride (the arrow stayed
+-- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. A ValCharacter answers itself; any
+-- other pawn answers with the PlayerState that possesses it. That is the rule, not a vehicle rule: a driven hull (a
+-- plain Character with no GetTeamId) gives its driver's team, a spectator pawn the spectator's, a possessed seat its
+-- occupant's. Calling GetTeamId on it broke the minimap and score-bar player refresh for the whole ride (the arrow stayed
 -- where the player boarded) and would switch force-field access off for the match.
 -- Depends on: the hull's replicated PlayerState being its driver's, as the host's possession gives it.
 local valCharacterClass
