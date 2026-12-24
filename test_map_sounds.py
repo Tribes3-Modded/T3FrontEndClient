@@ -316,6 +316,12 @@ class ExtensionTests(unittest.TestCase):
             doc['emitters'][0]['in_level'] = bad
             with self.subTest(bad=bad), self.assertRaises(MapSoundsError):
                 validate(doc)
+        # A sound heard everywhere (Tribes 2 rain) comes from the weather, never from a placed actor.
+        doc['emitters'][0]['in_level'] = True
+        rain = next(row for row in doc['emitters'] if row['position_cm'] is None)
+        rain['in_level'] = True
+        with self.assertRaises(MapSoundsError):
+            validate(doc)
 
     def test_tribes_2_rows_follow_the_engine(self):
         # Grok's T2 review on #657: rain follows only the Weather setting (no outside_only), a room plays at level 1.0

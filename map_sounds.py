@@ -204,6 +204,8 @@ def check_emitter(row, index):
     # plays twice. Only ``true``; a row the Starter plays leaves the field out.
     if 'in_level' in row and row['in_level'] is not True:
         fail(where, 'invalid in_level')
+    if 'in_level' in row and row['position_cm'] is None:
+        fail(where, 'a sound heard everywhere is never placed in the level')  # rain comes from the weather
     if 'fade' in row:
         keys(where + ' fade', row['fade'], {'in_s', 'in_volume', 'out_s', 'out_volume'})
         if not all(number(row['fade'][name], 0, 600) for name in ('in_s', 'out_s')) \
