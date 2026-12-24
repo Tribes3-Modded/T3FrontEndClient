@@ -376,14 +376,26 @@ local asset_pack_runtime=function(env)
           ..(ok and '' or '|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)))
   end
  end
- local function draw_model(row,owner,roleName,placement,model,hide_retail)
+ -- FIX(asset-pack-team-looks) #817: the look of the placement's team (1, 2 or the neutral 255), as asset_packs.py
+ -- builds it: that team's own mesh, or the role's mesh with that team's material slots set. A team with no row draws
+ -- the role's model; a slot whose material can't be loaded keeps the mesh's own and is reported, never fatal.
+ -- Depends on: asset_packs._team_looks rows {team, mesh?, kind?, materials}; callers passing the layout entry's or
+ -- the pack actor's team.
+ local function team_look(model,team)
+  for _,look in ipairs(type(model.teams)=='table' and model.teams or {}) do
+   if look.team==team then return look end
+  end
+ end
+ local function draw_model(row,owner,roleName,placement,model,hide_retail,team)
   local role=row.asset_pack_gameplay.roles[roleName]
   local frame=role and module().source_transform(placement)
-  if not frame or not MODEL_CLASSES[model.kind] then return nil,'model_kind' end
-  local mesh=env.load_asset(model.mesh)
+  local look=team_look(model,team)
+  local kind=look and look.mesh and look.kind or model.kind
+  if not frame or not MODEL_CLASSES[kind] then return nil,'model_kind' end
+  local mesh=env.load_asset(look and look.mesh or model.mesh)
   if not valid(mesh) then return nil,'model_mesh' end
   local primitive=env.load_class('/Script/Engine.PrimitiveComponent')
-  local class=env.load_class(MODEL_CLASSES[model.kind])
+  local class=env.load_class(MODEL_CLASSES[kind])
   if not valid(primitive) or not valid(class) then return nil,'model_class' end
   local retail=hide_retail and owner:K2_GetComponentsByClass(primitive) or {}
   local component=owner:AddComponentByClass(class,true,{Rotation={X=0,Y=0,Z=0,W=1},
@@ -396,7 +408,7 @@ local asset_pack_runtime=function(env)
    local offset=module().rotate(frame.rotation,{role.pivot[1]*size,role.pivot[2]*size,role.pivot[3]*size})
    component:SetCollisionEnabled(0)
    component:SetAbsolute(true,true,true)
-   if model.kind=='skeletal' then
+   if kind=='skeletal' then
     -- FIX(asset-pack-skeletal-ref-pose) #633
     -- Depends on: SkinnedMeshComponent:SetSkinnedAssetAndUpdate(mesh,true) reinitialising the pose, and the pose
     -- check below (GetNumBones, GetBoneName, GetRefPoseTransform, GetSocketTransform in parent bone space). No
@@ -415,11 +427,16 @@ local asset_pack_runtime=function(env)
    else
     assert(component:SetStaticMesh(mesh)~=false,'model_set_mesh')
    end
+   for _,slot in ipairs(look and look.materials or {}) do
+    local material=env.load_asset(slot.asset)
+    if valid(material) then component:SetMaterial(slot.slot,material)
+    else report('ASSET_PACK_TEAM_MATERIAL_MISSING|role='..roleName..'|team='..tostring(team)..'|slot='..tostring(slot.slot)) end
+   end
    component:K2_SetWorldTransform({Rotation=frame.rotation,Translation={X=frame.position[1]+offset[1],
      Y=frame.position[2]+offset[2],Z=frame.position[3]+offset[3]},Scale3D={X=scale,Y=scale,Z=scale}},false,{},true)
    -- UE4SS returns this array as remote params; read each with :get() (asset_pack_shapes.native_element).
    -- A skeletal model hides retail only once its pose is checked (check_pose).
-   for i=1,model.kind=='skeletal' and 0 or #retail do
+   for i=1,kind=='skeletal' and 0 or #retail do
     local part=module().native_element(retail[i])
     if valid(part) and part:IsVisible() and not is_overlay(part) then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
    end
@@ -429,8 +446,8 @@ local asset_pack_runtime=function(env)
    if valid(component) then component:K2_DestroyComponent(owner) end
    return nil,'model_'..tostring(why):sub(1,120)
   end
-  if model.kind~='skeletal' then keep_overlays(retail,component,roleName) end
-  return component,nil,retail
+  if kind~='skeletal' then keep_overlays(retail,component,roleName) end
+  return component,nil,retail,kind
  end
  -- The worst bone difference between the component's evaluated pose and the mesh's own reference pose:
  -- (translation cm, rotation 1-|dot|, bones). An exploded draw shows here before anyone sees it.
@@ -528,12 +545,12 @@ local asset_pack_runtime=function(env)
  end
  local modelReported={}
  -- Draw a role's model, reporting it per actor, or the retail fallback once per pack and role.
- local function show_model(row,owner,id,roleName,placement,hide_retail)
+ local function show_model(row,owner,id,roleName,placement,hide_retail,team)
   local model=type(row.asset_pack_models)=='table' and row.asset_pack_models[roleName]
   if not model then return end
-  local drawn,missing,retail=draw_model(row,owner,roleName,placement,model,hide_retail)
+  local drawn,missing,retail,kind=draw_model(row,owner,roleName,placement,model,hide_retail,team)
   if drawn then
-   if model.kind=='skeletal' then
+   if kind=='skeletal' then
     await_pose(drawn,owner,retail,id,roleName,model,row.asset_pack_gameplay)
    elseif model.turret then
     report('ASSET_PACK_TURRET_STATIC|id='..tostring(id)..'|role='..roleName..'|reason=static_mesh')
@@ -598,7 +615,7 @@ local asset_pack_runtime=function(env)
      -- Depends on: the host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles
      -- (asset-pack-plain-actors), and asset_pack_shapes.pack_actors never reading gameplay.vehicles.
      if not row.asset_pack_gameplay.vehicles or not vehicleScenery then
-      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false)
+      show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team)
      end
     end
    end
@@ -701,7 +718,7 @@ local asset_pack_runtime=function(env)
       used[slot],built[address]=true,true
       if components then
        report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=generator|shapes='..#components)
-       show_model(row,generator,entry.id,'generator',entry.source_transform,true)
+       show_model(row,generator,entry.id,'generator',entry.source_transform,true,entry.team)
        objective_bars().bind(entry.id,'generator',generator,components,module().source_transform(entry.source_transform),
                              row.asset_pack_gameplay.cm_per_unit)
       else
@@ -745,7 +762,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=turret|shapes='..#components)
-        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true)
+        show_model(row,turret,entry.id,'base_turret',entry.source_transform,true,entry.team)
         objective_bars().bind(entry.id,'base_turret',turret,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        else
@@ -805,7 +822,7 @@ local asset_pack_runtime=function(env)
        used[slot],built[address]=true,true
        if components then
         report('ASSET_PACK_PLACEMENT|id='..tostring(entry.id)..'|kind=radar|shapes='..#components)
-        show_model(row,radar,entry.id,'sensor',entry.source_transform,true)
+        show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)
         objective_bars().bind(entry.id,'sensor',radar,components,module().source_transform(entry.source_transform),
                               row.asset_pack_gameplay.cm_per_unit)
        else

@@ -461,6 +461,7 @@ local function component(kind,enabled)
  function self:K2_SetWorldTransform(t) self.transform=t end
  function self:SetBoxExtent(e) self.extent=e end
  function self:SetStaticMesh(m) self.mesh=m end
+ function self:SetMaterial(slot,m) self.materials=self.materials or {};self.materials[slot]=m end
  function self:SetSkeletalMeshAsset(m) self.mesh=m;self.SkeletalMesh=m end
  -- As retail TRIBES 3: SetSkinnedAssetAndUpdate and the reflected bForceRefpose flag, but no SetForceRefPose
  -- (absent from TribesRivals.exe; calling it removed every model on GS01, #633). FLAG='missing' makes the flag

@@ -3977,6 +3977,28 @@
         "test_asset_pack_roles.ClientPlacementTest.test_only_the_station_and_pad_take_vehicle_scenery"
       ],
       "in_game": "Not checked in game; needs the full TA-BASE build (Tribes3MapTool#549, #586) and a map placing a neutral station."
+    },
+    {
+      "id": "asset-pack-team-looks",
+      "issues": [
+        817
+      ],
+      "summary": "The Starter draws a pack role's look for the placement's team (1, 2 or the neutral 255): asset_packs._model builds a teams row from team_variants[team].model (its own mesh, or only material rows) and model.team_materials[team], and lua/client.lua draw_model draws that team's mesh or sets those slots. Retail placements pass their layout entry's team, plain pack actors their own. A team whose look is out of shape draws the role's model; a slot whose material can't be loaded keeps the mesh's own and is reported.",
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "T3BackEndServer asset-pack-team-looks: the validator's row form for team_materials and team_variants.",
+        "Layout entries and pack actors carrying team."
+      ],
+      "guards": [
+        "test_asset_pack_roles.TeamLookRowsTest.test_each_team_gets_its_mesh_or_its_slots",
+        "test_asset_pack_roles.TeamLookRowsTest.test_a_bad_team_look_drops_only_that_team",
+        "test_asset_pack_roles.TeamLookDrawTest.test_a_neutral_station_draws_its_own_slots_and_a_team_one_the_role_mesh",
+        "test_asset_pack_roles.TeamLookDrawTest.test_retail_placements_pass_their_layout_team"
+      ],
+      "in_game": "Not checked in game; needs the full TA-BASE build with team looks (Tribes3MapTool#549, #586)."
     }
 ]
 }
