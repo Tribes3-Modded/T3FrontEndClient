@@ -2454,6 +2454,30 @@
       "in_game": "passed on test-v2026.12.21.011 (DeadManWalking, #715): bars stayed locked to the target and frame rate was fine. See https://github.com/Tribes3-Modded/T3FrontEndClient/issues/715#issuecomment-7937505547"
     },
     {
+      "id": "objective-bars-yield-to-game",
+      "issues": [
+        780,
+        692
+      ],
+      "summary": "T24085 saw the game's own objective bars and ours on the same objective. Each retail objective's TopOverlayComponent holds the game's widget (BP_OverlayWidget_Generator_C, _Turret_C, _Radar_C; probe run 2, local Katabatic, Dec 23). Ours now stays hidden while the game's bar for that objective is really on screen: the component visible and not hidden in game, its widget visible, and its HealthWidget (or FocusedGroup) visible with every parent up to the widget's root. It is checked on every aim poll and every frame ours is drawn, so the two never show together. Anything missing or unreadable counts as not on screen, so ours draws (logged once) and no objective is left without a bar; the vehicle station's radar overlay is off (#947), so ours stays there.",
+      "code": [
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The retail objective's TopOverlayComponent holding the game's widget in OverlayWidget or as the WidgetComponent's user widget, that widget naming its bar HealthWidget (or FocusedGroup) for UserWidget.GetWidgetFromName, and UWidget.GetParent reaching the widget's root."
+      ],
+      "guards": [
+        "test_objective_bars.YieldToGameTest.test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back",
+        "test_objective_bars.YieldToGameTest.test_never_both_over_a_scripted_run",
+        "test_objective_bars.YieldToGameTest.test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen",
+        "test_objective_bars.YieldToGameTest.test_an_overlay_without_a_widget_or_node_leaves_ours_drawing",
+        "test_objective_bars.YieldToGameTest.test_a_hidden_component_or_no_overlay_leaves_ours_drawing",
+        "test_objective_bars.YieldToGameTest.test_a_read_error_leaves_ours_drawing_and_logs_once",
+        "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible"
+      ],
+      "in_game": "not checked in game"
+    },
+    {
       "id": "objective-bar-placement",
       "issues": [
         713,

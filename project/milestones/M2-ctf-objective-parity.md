@@ -1,7 +1,7 @@
 # M2: CTF objective parity: flags, turrets, scoring (client side)
 
 - Status: in progress
-- Updated: 2026-12-22
+- Updated: 2026-12-23
 - Target: not set
 - Repos: client, backend
 
@@ -39,6 +39,7 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - [ ] #648 Draw TA's base turret on retail turrets: model, live aim, fire and impact effects
 - [ ] #660 Client release lacks turret_anim.lua; players dropped from TA-BASE maps
 - [ ] #692 TA-BASE maps: no health bar on base objectives (TA draws one per objective)
+- [ ] #780 Retail maps show two objective health bars; use the game's own widget instead of ours
 - [ ] #713 Objective health bars cover the target; move them above its on-screen top
 - [ ] #715 Objective bars trail the target when the view moves (updated once a second)
 - [ ] #753 TA force fields: owners see a field they can pass, rolled fields colour-matched; lobby force field rules (T3BackEndServer#995)
@@ -113,3 +114,4 @@ The client shows CTF objectives, flags and scores the way the host reports them,
 - 2026-12-22: #753 on dev/aoakeley: the client mirrors the host's force field rules (shots 'none' Box responses, lobby rules from T3ForceFieldRulesV1), so owners don't rubber-band. Unit tests and revert proofs pass; not verified in game.
 - 2026-12-22: Client mirror of the vehicle force field pass (T3BackEndServer#995): the prediction sweep leaves out the same fields as the host, with this player as pilot. Not verified in game.
 - 2026-12-22: T3BackEndServer#1004 on dev/aoakeley: the lobby offers "Deploying through force fields" (Refused, Allowed), shared community_maps.py re-pinned. The host refuses the placement. Unit tests pass; not proven in game.
+- 2026-12-23: #780: our objective bars step aside while the game's own bar for that objective is on screen (component, widget and every parent group visible), checked each aim poll and frame; anything missing or unreadable keeps ours. Registry objective-bars-yield-to-game, 7 guards. Local branch work-780 only, not pushed. Verified: unit tests, registry check; not in game.

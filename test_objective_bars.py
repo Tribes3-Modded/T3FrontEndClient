@@ -525,6 +525,141 @@ class FrameLoopTest(unittest.TestCase):
         self.assertIn('pcall(start,{valid=valid,report=report,schedule=schedule})', source)
 
 
+
+# The game's own objective widget (#780, probe run 2): TopOverlayComponent -> BP_OverlayWidget_*_C, whose
+# HealthWidget sits in HealthGroup < FocusedGroup < DisplayGroup < CachedContainer < CanvasPanel < the widget.
+GAME = r"""
+FName=function(s) return s end
+local plainFind=StaticFindObject
+actorComponent={name='ActorComponent'}
+function StaticFindObject(p)
+ if p=='/Script/Engine.ActorComponent' then return actorComponent end
+ return plainFind(p)
+end
+local function node(name,parent)
+ local n={name=name,parent=parent,vis=true}
+ function n:IsVisible() if self.fail then error('read failed') end return self.vis end
+ function n:GetParent() return self.parent end
+ return n
+end
+function game_widget(withHealth)
+ local root=node('BP_OverlayWidget_Turret_C',nil)
+ local nodes={}
+ local parent=root
+ for _,name in ipairs({'CanvasPanel','CachedContainer','DisplayGroup','FocusedGroup','HealthGroup','HealthWidget'}) do
+  if name~='HealthWidget' or withHealth~=false then parent=node(name,parent);nodes[name]=parent end
+ end
+ function root:GetWidgetFromName(n) return nodes[n] end
+ root.nodes=nodes
+ return root
+end
+function overlay_component(widget)
+ local c={vis=true,bHiddenInGame=false,OverlayWidget=widget}
+ function c:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
+ function c:IsVisible() return self.vis end
+ function c:GetUserWidgetObject() return nil end
+ return c
+end
+-- The turret the loop's tests aim at, with its game overlay; the game's bars start hidden (FocusedGroup off).
+gw=game_widget()
+gw.nodes.FocusedGroup.vis=false
+gc=overlay_component(gw)
+target=objective(2,1000,4000,500,1000)
+target.K2_GetComponentsByClass=function(self,cls) assert(cls==actorComponent);return {gc} end
+bars.bind('t','base_turret',target,{component(5000,0,0)},frame(5000),2.5)
+both=0
+function game_on() local n=gw.nodes.HealthWidget or gw.nodes.FocusedGroup
+ while n do if not n.vis then return false end n=n.parent end
+ return gw.vis and gc.vis and not gc.bHiddenInGame end
+function step() pump();if game_on() and #shown()>0 then both=both+1 end end
+"""
+
+
+def game_loop():
+    lua = looped()
+    lua.execute(GAME)
+    lua.execute('bars.tick(pc,2.5)')
+    return lua
+
+
+class YieldToGameTest(unittest.TestCase):
+    """FIX(objective-bars-yield-to-game) guard (#780): ours never shows while the game's own bar for that objective
+    is really on screen; anything missing or unreadable leaves ours drawing."""
+
+    def test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back(self):
+        lua = game_loop()
+        lua.execute('for i=1,5 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 5)  # the game's bars are off: ours draws
+        # The game's FocusedGroup turns on between two aim polls: ours is gone on the very next frame.
+        lua.execute('gw.nodes.FocusedGroup.vis=true;step()')
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        lua.execute('for i=1,40 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertIn('OBJECTIVE_BAR_GAME_SHOWN|role=base_turret', list(lua.eval('log').values()))
+        lua.execute('gw.nodes.FocusedGroup.vis=false;for i=1,10 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        self.assertEqual(lua.eval('both'), 0)
+
+    def test_never_both_over_a_scripted_run(self):
+        lua = game_loop()
+        lua.execute("""
+for i=1,600 do
+ if i%37==0 then gw.nodes.FocusedGroup.vis=not gw.nodes.FocusedGroup.vis end
+ if i%53==0 then gw.nodes.DisplayGroup.vis=not gw.nodes.DisplayGroup.vis end
+ if i%71==0 then gc.vis=not gc.vis end
+ step()
+end
+""")
+        self.assertEqual(lua.eval('both'), 0)
+
+    def test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen(self):
+        # Run 2's mistake: HealthWidget and FocusedGroup visible, but DisplayGroup hidden. Nothing is on screen.
+        lua = game_loop()
+        lua.execute('gw.nodes.FocusedGroup.vis=true;gw.nodes.DisplayGroup.vis=false;for i=1,10 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 5)
+
+    def test_an_overlay_without_a_widget_or_node_leaves_ours_drawing(self):
+        lua = game_loop()
+        lua.execute('gc.OverlayWidget=nil;for i=1,10 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        lua = game_loop()  # no HealthWidget: FocusedGroup decides
+        lua.execute("""
+gw=game_widget(false);gc.OverlayWidget=gw;gw.nodes.FocusedGroup.vis=false
+for i=1,10 do step() end
+""")
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        lua.execute('gw.nodes.FocusedGroup.vis=true;step()')
+        self.assertEqual(len(lua.eval('shown()')), 0)
+
+    def test_a_hidden_component_or_no_overlay_leaves_ours_drawing(self):
+        lua = game_loop()
+        lua.execute('gw.nodes.FocusedGroup.vis=true;gc.bHiddenInGame=true;for i=1,10 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 5)  # the vehicle station's radar overlay is off (#947)
+        lua = game_loop()
+        lua.execute("target.K2_GetComponentsByClass=function() return {} end;gw.nodes.FocusedGroup.vis=true")
+        lua.execute("bars.bind('t','base_turret',target,{component(5000,0,0)},frame(5000),2.5);for i=1,10 do step() end")
+        self.assertEqual(len(lua.eval('shown()')), 5)
+
+    def test_a_read_error_leaves_ours_drawing_and_logs_once(self):
+        lua = game_loop()
+        lua.execute('gw.nodes.HealthGroup.fail=true;for i=1,30 do step() end')
+        self.assertEqual(len(lua.eval('shown()')), 5)
+        lines = [l for l in lua.eval('log').values() if l.startswith('OBJECTIVE_BAR_GAME_UNREADABLE')]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('OBJECTIVE_BAR_GAME_UNREADABLE|role=base_turret|reason='))
+
+    def test_on_screen_needs_every_parent_visible(self):
+        lua = runtime()
+        chain = lua.eval("""function(hidden)
+ local root={v=true};local a={v=true,p=root};local b={v=true,p=a}
+ if hidden then ({root=root,a=a,b=b})[hidden].v=false end
+ return bars.chain_visible(b,function(n) return n.p end,function(n) return n.v end)
+end""")
+        self.assertTrue(chain(None))
+        for hidden in ('root', 'a', 'b'):
+            self.assertFalse(chain(hidden))
+        self.assertFalse(lua.eval('bars.chain_visible(nil,function() end,function() return true end)'))
+
 class WiringTest(unittest.TestCase):
     """FIX(objective-health-bars) guard: client.lua binds every pack objective, ticks the bars and ships the file."""
 
