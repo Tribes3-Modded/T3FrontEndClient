@@ -3933,6 +3933,50 @@
         "test_asset_pack_fixed_base.FixedBaseTest.test_guard_fixed_parts_still_stop_players_and_shots",
         "test_asset_pack_fixed_base.FixedBaseTest.test_guards_fail_while_parts_stay_movable"
       ]
+    },
+    {
+      "id": "asset-pack-held-role",
+      "issues": [
+        1112
+      ],
+      "summary": "T3BackEndServer#1112: a held pack role (TA's repair tool) is a model a player carries. The shared contract never makes a runtime row for it and the shared runtime never places it, so this Starter builds no collision or actor for it.",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.HELD_ROLES naming repair_tool, and role_gameplay returning no row for it (shared with the host)."
+      ],
+      "guards": [
+        "test_asset_pack_roles.SharedRulesTest.test_a_held_tool_is_never_a_row",
+        "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
+      ],
+      "in_game": "Not checked in game; no pack carries the repair tool yet (Tribes3MapTool#586)."
+    },
+    {
+      "id": "asset-pack-neutral-team",
+      "issues": [
+        1112
+      ],
+      "summary": "T3BackEndServer#1112: TA's neutral team 255 only on inventory_station, repair_station, base_turret and sensor. Stations and neutral objects are unlinked plain pack actors this client builds itself and draws with their pack model; only the vehicle station and pad take the vehicle scenery, and plain actors never count as a vehicle station pair. Today's TA-BASE gives the same rows.",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The shared contract and runtime matching the host byte for byte (shared-contracts.json).",
+        "asset_pack_shapes ACTOR_ROLES naming only the vehicle station and pad.",
+        "pack_actors returning the station pair count third, read by vehicle_runtime.lua."
+      ],
+      "guards": [
+        "test_asset_pack_roles.SharedRulesTest.test_the_fixture_gives_the_same_rows",
+        "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role",
+        "test_asset_pack_roles.ClientPlacementTest.test_a_neutral_station_is_placed_once_and_stands_there",
+        "test_asset_pack_roles.ClientPlacementTest.test_only_the_station_and_pad_take_vehicle_scenery"
+      ],
+      "in_game": "Not checked in game; needs the full TA-BASE build (Tribes3MapTool#549, #586) and a map placing a neutral station."
     }
 ]
 }

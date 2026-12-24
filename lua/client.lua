@@ -575,7 +575,11 @@ local asset_pack_runtime=function(env)
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
      if packActor.role=='vehicle_station' then stationShapes[packActor.id]=problem end
-     if row.asset_pack_gameplay.vehicles then
+     -- FIX(asset-pack-neutral-team) T3BackEndServer#1112: stations and neutral objects are plain actors too. Only the
+     -- vehicle station and pad take the vehicle scenery; every other plain actor draws its pack model as it stands.
+     -- Depends on: asset_pack_shapes ACTOR_ROLES naming only the station and pad.
+     local vehicleScenery=module().ACTOR_ROLES[packActor.role]~=nil
+     if row.asset_pack_gameplay.vehicles and vehicleScenery then
       local draw=assert(loadfile(directory()..'vehicle_scenery.lua'))()
       local mesh=draw({valid=valid,report=report,load=env.load_asset,rows=row.asset_pack_gameplay,
                        shapes=module()},actor,packActor)
@@ -593,7 +597,7 @@ local asset_pack_runtime=function(env)
      -- chose to keep that, Dec 20). Their plain actor and its collision above, and this model, never test the setting.
      -- Depends on: the host's apply_asset_pack_collision placing the same plain actors without gameplay.vehicles
      -- (asset-pack-plain-actors), and asset_pack_shapes.pack_actors never reading gameplay.vehicles.
-     if not row.asset_pack_gameplay.vehicles then
+     if not row.asset_pack_gameplay.vehicles or not vehicleScenery then
       show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false)
      end
     end

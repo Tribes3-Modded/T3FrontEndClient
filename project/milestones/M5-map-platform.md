@@ -47,6 +47,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #627 Starter refuses maps with the TA vehicle station and pad (CLIENT_ROLES)
 - [ ] #710 Water splash and audio stop after the first ski-water crossing (8-argument trace call)
 - [ ] #807 Map sounds join the map objectives at preparation and would stop the map (backend #657)
+- [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
 
 ## Progress log
 
@@ -176,3 +177,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-24: T3FrontEndClient#807 (T3BackEndServer#657 step 1 follow-up): client preparation now stages a map's sounds.json apart as map-sounds.json and records it as map_sounds, never as map objectives, which the launcher would have refused. Guard test and registry entry map-sounds-staged-apart; mutation checked. Not played in game; no published map has sounds.json yet.
 - 2026-12-24: T3BackEndServer#657 step 2 (local branch reference/657-step2, on top of #807): the launcher reads the staged map-sounds.json through the shared contract and gives the map's Lua row map_sounds; a new player beside pack_ambience plays placed emitters (continuous, once, repeat, event; everywhere rows flat) and stops every voice on a map change, lost controller or empty map (guard map-sounds-stop-on-map-change). Left-out rows are counted by reason. map_sounds.py is not yet in the player kit or update list (needs Releases); without it the map keeps today's sounds. Not played in game.
 - 2026-12-24: T3BackEndServer#657 step 2 (local reference/657-step2-play): map_sounds.py now ships in every Starter file list (release tree, player kit, desktop and dynamic builds, update ALLOWED), as Releases advised (no allow-ahead needed for versioned installs); the launcher's import bridge is gone and a built-kit test checks the module byte for byte. Review must-fix (zero playable rows keep today's ambients) and repeat gap on re-entry are in. Not played in game.
+- 2026-12-24: Dec 24: shared asset pack contract learns repair_station, the held repair_tool and neutral team 255; this Starter places station and neutral plain actors with their own model, never the vehicle scenery (#816, backend #1112), branch dev/aoakeley; targeted tests pass, nothing native checked.

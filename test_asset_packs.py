@@ -1061,7 +1061,7 @@ class PlainActorClientTest(unittest.TestCase):
         client = (Path(__file__).resolve().parent / 'lua/client.lua').read_text(encoding='utf-8')
         block = client[client.index("This client's own plain actors"):client.index('FIX(vehicle-stations-off-keep-pads)')]
         self.assertIn('module().place_actor(ue,row.asset_pack_gameplay,packActor)', block)
-        self.assertLess(block.index('place_actor'), block.index('if row.asset_pack_gameplay.vehicles then'))
+        self.assertLess(block.index('place_actor'), block.index('if row.asset_pack_gameplay.vehicles and vehicleScenery then'))
 
     def test_the_rebuilt_terminal_keeps_its_own_render_bounds(self):
         # Guard for ta-base-station-repin: TA-BASE 2026.12.21.002's terminal is cooked as TA drew it

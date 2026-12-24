@@ -27,7 +27,11 @@ return function(env)
  assert(env.worldMatches(world) and env.scope():IsServer(world)==env.host,'vehicle network world required')
  local shapes=env.shapes or assert(loadfile(env.directory..'asset_pack_shapes.lua'))()
  env.shapes=shapes
- assert(assert(shapes.pack_actors(rows,env.actors))>0,'missing vehicle station pair')
+ -- FIX(asset-pack-neutral-team) #1112: plain station and neutral actors are no vehicle station; count only pairs.
+ -- Depends on: asset_pack_shapes.pack_actors returning the station pair count third.
+ local actorCount,actorProblem,stationPairs=shapes.pack_actors(rows,env.actors)
+ assert(actorCount,actorProblem)
+ assert((stationPairs or 0)>0,'missing vehicle station pair')
  local byId={}
  for _,row in ipairs(env.actors) do byId[row.id]=row end
  local terminals={}
