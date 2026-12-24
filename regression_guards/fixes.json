@@ -3548,6 +3548,25 @@
       "in_game": "Not played; nothing plays sounds.json yet (step 2)."
     },
     {
+      "id": "map-sounds-staged-apart",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657: client preparation stages the selected map's sounds.json as map-sounds.json beside the session and records it as map_sounds, never as map objectives, because the launcher takes one objectives file per map and refused the map otherwise. A copy that fails or differs drops only the sounds.",
+      "code": [
+        "client_preparation.py"
+      ],
+      "depends_on": [
+        "map_sync.overlay listing the sounds row as lua/<id>/sounds.json (map_sync_contract.sounds_row)."
+      ],
+      "guards": [
+        "test_client_preparation.ClientPreparationTest.test_map_sounds_are_staged_apart_from_the_objectives_and_a_bad_copy_drops_only_them",
+        "test_client_preparation.ClientPreparationTest.test_only_objectives_lua_joins_the_map_objectives",
+        "test_client_preparation.ClientPreparationTest.test_stable_shared_objective_cache_takes_the_map_sounds_apart"
+      ],
+      "in_game": "Not played; no published map has sounds.json yet."
+    },
+    {
       "id": "map-sounds-extension-rules",
       "issues": [
         657
