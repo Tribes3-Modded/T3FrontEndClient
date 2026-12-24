@@ -59,6 +59,19 @@ def actor_team_allowed(role, team):
     return team in TEAMS or team == NEUTRAL_TEAM
 
 
+# FIX(asset-pack-dressing-pad) #1125, Tribes3MapTool#592: a vehicle pad that no station names, marked dressing by
+# the Map Tool (TA's Whiteout pad): placed with the pack's shapes, never a pair or a spawn. The mark is exact; any
+# other use of dressing is refused, and an unmarked lone pad stays refused.
+# Depends on: asset_pack_shapes.lua dressing_pad naming the same rule in every Lua copy.
+DRESSING_ROLES = frozenset({'vehicle_pad'})
+
+
+def dressing_pad(row):
+    """Whether a pack actor row is a valid dressing pad (vehicle_pad, team 255, dressing true, no linked)."""
+    return (row.get('dressing') is True and row.get('role') in DRESSING_ROLES and type(row.get('team')) is int
+            and row['team'] == NEUTRAL_TEAM and 'linked' not in row)
+
+
 def team_keys(role):
     """The team keys a role's team_materials and team_variants may use."""
     return {'1', '2', str(NEUTRAL_TEAM)} if role in NEUTRAL_ROLES else {'1', '2'}
@@ -170,7 +183,7 @@ _STATION_TABLE = re.compile(r'\["pack_actors"\]\s*=\s*\{')
 _LAYOUT_FIELD = re.compile(r'\["layout"\]\s*=\s*\{')
 _LAYOUT_TOKENS = re.compile(r'"(?:[^"\\\r\n]|\\.)*"|[{}"\r\n]|--')
 _STATION_FIELD = re.compile(r'\s*\["([a-z_]+)"\]\s*=\s*')
-_STATION_VALUE = re.compile(r'"[A-Za-z0-9_:-]{1,64}"|(?:255|[12])(?![.\d])|\{[-+.,eE0-9\s]{1,160}\}')
+_STATION_VALUE = re.compile(r'"[A-Za-z0-9_:-]{1,64}"|(?:255|[12])(?![.\d])|true(?![\w])|\{[-+.,eE0-9\s]{1,160}\}')
 
 
 def _station_fields(text, start, transform=False):
@@ -233,11 +246,15 @@ def station_pairs(text):
         for _ in range(MAX_PACK_ACTORS):
             row, at = _station_fields(text, at)
             name, frame = row['id'], row['source_transform']
-            linked = row['role'] in LINKED_ACTOR_ROLES
+            # asset-pack-dressing-pad: an exact dressing pad is a plain actor here (not a pair); any other mark refuses.
+            if 'dressing' in row and not dressing_pad(row):
+                return False
+            linked = row['role'] in LINKED_ACTOR_ROLES and 'dressing' not in row
             # FIX(asset-pack-plain-actor-skip) #1117: a bad plain actor is skipped by host and Starter, so it never
             # refuses the vehicles opt-in either; a bad station or pad, or an unknown role, still does.
             # Depends on: asset_pack_shapes.pack_actors skipping the same plain rows.
-            if not isinstance(name, str) or name in actors or not (linked or row['role'] in PLAIN_ACTOR_ROLES):
+            if not isinstance(name, str) or name in actors or not (linked or row['role'] in PLAIN_ACTOR_ROLES
+                                                                  or 'dressing' in row):
                 return False
             if linked and (not actor_team_allowed(row['role'], row['team']) or not isinstance(row['linked'], str)
                            or not isinstance(frame, dict) or not vector(frame['position_cm'])):
@@ -256,7 +273,7 @@ def station_pairs(text):
             return False
         pairs = 0
         for name, row in actors.items():
-            if row['role'] not in LINKED_ACTOR_ROLES:
+            if row['role'] not in LINKED_ACTOR_ROLES or 'dressing' in row:
                 continue
             peer = actors[row['linked']]
             if (peer['linked'] != name or peer['team'] != row['team']

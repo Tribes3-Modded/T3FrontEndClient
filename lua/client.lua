@@ -615,7 +615,7 @@ local asset_pack_runtime=function(env)
     end
     for _,packActor in ipairs(module().kept_actors(row.asset_pack_actors,skipped)) do
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
-     if not actor and module().PLAIN_ROLES[packActor.role] then
+     if not actor and (module().PLAIN_ROLES[packActor.role] or packActor.dressing==true) then
       -- An engine failure on this side only: reported, the match goes on. The host still blocks there, so draw the
       -- model on a bare actor with no collision: the player sees what stops them, never an invisible wall.
       report('ASSET_PACK_ACTOR_SKIPPED|id='..tostring(packActor.id)..'|role='..packActor.role..'|reason=spawn_'..tostring(problem):sub(1,120))
@@ -630,7 +630,10 @@ local asset_pack_runtime=function(env)
      -- FIX(asset-pack-neutral-team) T3BackEndServer#1112: stations and neutral objects are plain actors too. Only the
      -- vehicle station and pad take the vehicle scenery; every other plain actor draws its pack model as it stands.
      -- Depends on: asset_pack_shapes ACTOR_ROLES naming only the station and pad.
-     local vehicleScenery=module().ACTOR_ROLES[packActor.role]~=nil
+     -- FIX(asset-pack-dressing-pad) T3BackEndServer#1125: a dressing pad (no station) draws its pack model as it
+     -- stands and never joins the vehicle pads (lights, debris, shots, spawn): it is decoration, as in TA.
+     -- Depends on: asset_pack_shapes.pack_actors accepting dressing only on an exact neutral vehicle_pad.
+     local vehicleScenery=module().ACTOR_ROLES[packActor.role]~=nil and packActor.dressing~=true
      if row.asset_pack_gameplay.vehicles and vehicleScenery then
       local draw=assert(loadfile(directory()..'vehicle_scenery.lua'))()
       local mesh=draw({valid=valid,report=report,load=env.load_asset,rows=row.asset_pack_gameplay,

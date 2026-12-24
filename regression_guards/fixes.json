@@ -4055,6 +4055,30 @@
       "in_game": "Not checked in game; needs the full TA-BASE build placing these objects."
     },
     {
+      "id": "asset-pack-dressing-pad",
+      "issues": [
+        822
+      ],
+      "summary": "T3BackEndServer#1125: a vehicle pad with no station, marked dressing by the Map Tool (TA's Whiteout pad), is accepted by the shared check only with the exact mark (vehicle_pad, team 255, dressing=true, no linked), placed with the pack's shapes and drawn as it stands; it never joins the vehicle scenery or the vehicle pads (lights, debris, shots, spawn), and an engine failure spawning one is a skip, as for a plain actor.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared asset_pack_shapes.pack_actors accepting dressing only on an exact neutral vehicle_pad (byte for byte the host's).",
+        "vehiclePads and padMeshes filled only for actors that take the vehicle scenery."
+      ],
+      "guards": [
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_an_exact_dressing_pad_is_kept_and_is_no_pair",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_any_other_mark_and_an_unmarked_lone_pad_are_refused",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_it_is_drawn_as_it_stands_and_never_joins_the_vehicle_pads",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_the_guard_fails_without_the_rule"
+      ],
+      "in_game": "Not checked in game; needs Whiteout exported with the dressing row."
+    },
+    {
       "id": "vehicle-held-prediction",
       "issues": [
         775

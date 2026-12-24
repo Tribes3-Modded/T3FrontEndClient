@@ -546,6 +546,20 @@ local function team_allowed(role,team)
  if rule=='neutral' then return team==NEUTRAL_TEAM end
  return rule=='any' and (team==1 or team==2 or team==NEUTRAL_TEAM)
 end
+-- FIX(asset-pack-dressing-pad) #1125, Tribes3MapTool#592: a vehicle pad that no station names, marked dressing by
+-- the Map Tool (TA's Whiteout pad: a solid platform that never spawns). It is placed like a plain actor: the pack's pad
+-- shapes and collision, no team, no spawn, never a station pair. The mark must be exact (vehicle_pad, team 255,
+-- dressing=true, no linked); any other use of dressing refuses the map, and an unmarked lone pad stays refused, so a
+-- pad that lost its station in a conversion is never taken for dressing.
+-- Depends on: the vehicle code reaching a pad only through its station's link (vehicle_pad.lua, the station
+-- tickets); asset_pack_contract.dressing_pad naming the same rule.
+local function dressing_pad(actor)
+ return actor.dressing==true and actor.role=='vehicle_pad' and actor.team==NEUTRAL_TEAM and actor.linked==nil
+end
+local function actor_allowed(actor)
+ if actor.dressing~=nil then return dressing_pad(actor) end
+ return team_allowed(actor.role,actor.team)
+end
 local function measured(object,enabled,base)
  local responses={}
  for channel=0,CHANNELS-1 do responses[channel]=tonumber(base:sub(channel+1,channel+1)) end
@@ -556,8 +570,8 @@ local MEASURED={measured(0,QUERY_AND_PHYSICS,'22222222022222222022202200222222')
 
 -- A map's pack actors (editor_layout pack_actors), checked against its rows: the count of actors to place, or nil and
 -- why, then the number of vehicle station and pad pairs, then the actors to skip ({id=reason}). Each is {id, role,
--- team, source_transform, linked}: a station and its pad name each other and share a team. A plain actor
--- (PLAIN_ROLES) names no link.
+-- team, source_transform, linked, dressing}: a station and its pad name each other and share a team. A plain actor
+-- (PLAIN_ROLES) and a dressing pad name no link.
 -- FIX(asset-pack-plain-actor-skip) #1117: a plain actor whose team, role row or shapes are bad is skipped, not the
 -- match: it is a decoration with no gameplay yet (#1103). Host and Starter run this on the same rows, so they skip
 -- the same actors and build collision for the same set. A bad station or pad, or a malformed table, still refuses
@@ -577,7 +591,10 @@ local function pack_actors(rows,actors)
    return nil,'actor_'..index
   end
   byId[actor.id]=actor
-  if PLAIN_ROLES[actor.role] then
+  if actor.dressing~=nil then
+   if not dressing_pad(actor) then return nil,'actor_'..index end
+   if not rows.roles[actor.role] then skipped[actor.id]='role_missing' end
+  elseif PLAIN_ROLES[actor.role] then
    if actor.linked~=nil then skipped[actor.id]='linked'
    elseif not team_allowed(actor.role,actor.team) then skipped[actor.id]='team'
    elseif not rows.roles[actor.role] then skipped[actor.id]='role_missing' end
@@ -590,7 +607,7 @@ local function pack_actors(rows,actors)
  for index,actor in ipairs(actors) do
   if skipped[actor.id] then
    -- already skipped
-  elseif PLAIN_ROLES[actor.role] then
+  elseif PLAIN_ROLES[actor.role] or actor.dressing then
    local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
    if shapes then count=count+1 else skipped[actor.id]='shapes_'..tostring(why) end
   else
@@ -621,7 +638,7 @@ end
 -- failure nothing is left in the world.
 local function place_actor(ue,rows,actor)
  local role=type(rows)=='table' and type(rows.roles)=='table' and type(actor)=='table' and rows.roles[actor.role]
- if not role or not team_allowed(actor.role,actor.team) then return nil,'actor_role' end
+ if not role or not actor_allowed(actor) then return nil,'actor_role' end
  local shapes,why=world_shapes(role,actor.source_transform,rows.cm_per_unit)
  if not shapes then return nil,why end
  local frame=source_transform(actor.source_transform)
@@ -642,4 +659,4 @@ return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
         pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,
-        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors}
+        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors,dressing_pad=dressing_pad}
