@@ -1559,7 +1559,7 @@
     {
       "id": "vehicle-anim-flipbooks",
       "issues": [1070],
-      "summary": "vehicle_anim.lua shows a flipbook's entry for its driving thread's time (clip position plus the sequence's start), wrapping only past the total, each entry running to its end time inclusive, entry 0 with no driving thread; the driving thread is the first listing the slot by non-blend, priority, then sequence name. A frame is a texture swap on a dynamic material instance, on every parameter the slot lists (diffuse and emissive), only when the entry changes; a flipbook that fails is reported and dropped, never the model (T3BackEndServer#1070).",
+      "summary": "vehicle_anim.lua shows a flipbook's entry for its driving thread's time (clip position plus the sequence's start), wrapping only past the total, each entry running to its end time inclusive, entry 0 with no driving thread; the driving thread is the first listing the slot by non-blend, priority, then sequence name. A frame is a texture swap on a dynamic material instance, on every parameter the slot lists (diffuse and emissive), only when the entry changes; a flipbook that fails is reported with its slot and dropped alone, never the other slots or the model (T3BackEndServer#1070).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
       ],
@@ -1571,7 +1571,8 @@
         "test_vehicle_anim.VehicleAnimationTests.test_a_flipbook_shows_the_entry_for_its_driving_clips_time",
         "test_vehicle_anim.VehicleAnimationTests.test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0",
         "test_vehicle_anim.VehicleAnimationTests.test_threads_keep_their_own_clocks_and_the_flipbook_follows_the_first_thread",
-        "test_vehicle_anim.VehicleAnimationTests.test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on"
+        "test_vehicle_anim.VehicleAnimationTests.test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on",
+        "test_vehicle_anim.VehicleAnimationTests.test_one_flipbook_that_fails_leaves_only_its_own_slot"
       ],
       "in_game": "pending: no published pack carries flipbooks yet; CreateDynamicMaterialInstance with no source material and SetTextureParameterValue through UE4SS are not checked natively"
     },

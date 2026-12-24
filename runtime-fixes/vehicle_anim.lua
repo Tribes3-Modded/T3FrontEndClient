@@ -119,9 +119,7 @@ return function(env)
   for k,e in ipairs(f.ends) do if time<=e+1e-6 then return k end end
   return #f.ends
  end
- local function flipbooks(item,c)
-  local list={}
-  for _,row in ipairs(item.spec.flipbooks) do
+ local function flipbook(row,c)
    local f={slot=row.slot,parameters={},ends=row.ends,frames=row.frames,total=row.total,textures={}}
    for i,name in ipairs(row.parameters) do f.parameters[i]=FName(name) end
    assert(#f.parameters>0,'flipbook_parameters')
@@ -134,9 +132,19 @@ return function(env)
    end
    f.mid=c:CreateDynamicMaterialInstance(row.slot,nil,FName('None'))
    assert(valid(f.mid),'flipbook_material='..tostring(row.slot))
-   list[#list+1]=f
+   return f
+ end
+ -- Art on art: a flipbook that can't be set up leaves its own slot as cooked, never the others or the model.
+ local function flipbooks(item,c)
+  local list={}
+  for _,row in ipairs(item.spec.flipbooks) do
+   local ok,f=pcall(flipbook,row,c)
+   if ok then list[#list+1]=f
+   else
+    report(item,'ASSET_PACK_FLIPBOOK_STATIC','|reason='..tostring(f):gsub('[\r\n|]',' '):sub(1,120)..'|slot='..tostring(row.slot))
+   end
   end
-  return list
+  return #list>0 and list or nil
  end
  local function flip(item,now)
   for _,f in ipairs(item.flips) do
@@ -193,12 +201,7 @@ return function(env)
    item.anims[row.name]={path=row.asset,length=row.length,rate=row.rate,thread=row.thread and row.thread.name or 'main'}
    item.threaded=item.threaded or row.thread~=nil
   end
-  if item.spec.flipbooks then
-   -- Art on art: a flipbook that can't be set up leaves its slot as cooked, never the model static.
-   local ok,list=pcall(flipbooks,item,c)
-   if ok then item.flips=list
-   else report(item,'ASSET_PACK_FLIPBOOK_STATIC','|reason='..tostring(list):gsub('[\r\n|]',' '):sub(1,120)) end
-  end
+  if item.spec.flipbooks then item.flips=flipbooks(item,c) end
   pcall(function() c.bForceRefpose=false end)
   play(item,item.spec.rest,now)
   item.checks=0

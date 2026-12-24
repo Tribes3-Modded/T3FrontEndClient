@@ -270,7 +270,7 @@ class VehicleAnimationTests(unittest.TestCase):
 
     FLIPBOOK = """
         swaps={}
-        local folder='/Game/Community/AssetPacks/T2/BASE/VehicleStation/'
+        folder='/Game/Community/AssetPacks/T2/BASE/VehicleStation/'
         function tex(name)
          local full=folder..name..'.'..name
          assets[full]=object('Texture2D '..full)
@@ -279,7 +279,7 @@ class VehicleAnimationTests(unittest.TestCase):
         function stationMesh:CreateDynamicMaterialInstance(...)
          assert(select('#',...)==3,'CreateDynamicMaterialInstance needs 3 arguments')
          local slot,source,name=...
-         assert(slot==1 and source==nil and name=='None')
+         assert((slot==1 or slot==2) and source==nil and name=='None')
          local mid=object('MID'..slot)
          -- Both bindings of the slot's texture change together: the glow follows the diffuse.
          function mid:SetTextureParameterValue(p,t)
@@ -417,6 +417,23 @@ class VehicleAnimationTests(unittest.TestCase):
                      assert(swaps[#swaps]=='Diffuse:'..expected(p0+now-t0),table.concat(swaps,',')..' at '..(p0+now-t0))
                     end
                 """, setup)
+
+    def test_one_flipbook_that_fails_leaves_only_its_own_slot(self):
+        # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): slot 1's frame texture is missing; slot 2 plays.
+        setup = self.FLIPBOOK + """
+            station.flipbooks[2]={slot=2,parameters={'DiffuseColor:T_blink','EmissiveColor:T_blink'},
+                                  textures={tex('T_a'),tex('T_b')},ends={3/30,7/30},frames={1,2},total=7/30}
+            station.flipbooks[1].textures={tex('T_a'),folder..'T_gone'}
+            station.sequences[2].flipbooks.slots={1,2}
+        """
+        self.run_lua("""
+            ready();step()
+            assert(seen('ASSET_PACK_FLIPBOOK_STATIC|id=st1|role=vehicle_station|reason='),table.concat(events,'\\n'))
+            assert(seen('|slot=1') and not seen('|slot=2') and not seen('ASSET_PACK_ANIM_STATIC'),table.concat(events,'\\n'))
+            assert(swaps[1]=='Diffuse:T_a',table.concat(swaps,','))
+            player(1,1000+120+42-1,0,20+96);step(.2);step(.03);step(.03)
+            assert(swaps[2]=='Diffuse:T_b',table.concat(swaps,','))
+        """, setup)
 
     def test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): art on art never stops the model.
