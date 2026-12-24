@@ -193,5 +193,34 @@ class MapSoundRowsTests(unittest.TestCase):
                 self.assertIn('MAP_SOUNDS_SKIPPED|map=KataTA|reason=', out)
 
 
+
+class MapSoundsShippingTests(unittest.TestCase):
+    """The import guard in client_entry is only a bridge until the Starter ships map_sounds.py (#657, Releases)."""
+    MODULE = 'map_sounds.py'
+
+    def places(self):
+        import starter_update
+        from tools.build_player_release import NEW_SOURCE_MEMBERS
+        return {
+            'starter_update.ALLOWED': self.MODULE in starter_update.ALLOWED,
+            'tools/build_player_release.py': self.MODULE in NEW_SOURCE_MEMBERS,
+            'build_desktop_client.py': repr(self.MODULE) in (ROOT / 'build_desktop_client.py').read_text(encoding='utf-8'),
+        }
+
+    def test_the_contract_ships_in_every_file_list_or_in_none(self):
+        # A module in the kits but not allowed in the update (or the other way) would leave some players on
+        # MAP_SOUNDS_SKIPPED|reason=ImportError without anyone noticing.
+        places = self.places()
+        self.assertEqual(len(set(places.values())), 1, places)
+
+    def test_once_shipped_the_launcher_has_no_import_bridge(self):
+        source = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
+        bridged = "reason=ImportError" in source
+        if all(self.places().values()):
+            self.assertFalse(bridged, 'map_sounds.py ships now: drop the import guard so a missing module fails loudly')
+        else:
+            self.assertTrue(bridged, 'map_sounds.py does not ship yet: the launcher must keep today\'s sounds without it')
+
+
 if __name__ == '__main__':
     unittest.main()
