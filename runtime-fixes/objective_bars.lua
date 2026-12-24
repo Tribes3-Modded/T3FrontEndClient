@@ -313,7 +313,8 @@ return function(env)
  -- FIX(objective-bars-yield-to-game) #780: the game's own objective widget (BP_OverlayWidget_Generator_C, _Turret_C,
  -- _Radar_C in each retail objective's TopOverlayComponent) can show its bars for the same objective; T24085 saw
  -- both. Ours stays hidden while the game's bar for that objective is really on screen, checked on every frame ours
- -- is drawn. The game may turn its bar on later in the same frame, so both can show for that one frame; never longer.
+ -- is drawn. The game may turn its bar on later in the same frame, so both can show for that one frame; an overlay
+ -- that appears or is replaced later is found on the next aim poll, so both can show for up to one poll (100 ms).
  -- Anything missing or unreadable counts as not on screen, so ours draws and no objective is left without a bar.
  -- Depends on: the objective's TopOverlayComponent holding the widget (OverlayWidget, or the WidgetComponent's own),
  -- the widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName,
@@ -391,8 +392,11 @@ return function(env)
  local function game_shows(entry,search,view)
   if not valid(entry.actor) then return false end
   local ok,components=pcall(overlay_components,entry,search)
-  if not ok then components={};note('game_'..entry.role,'OBJECTIVE_BAR_GAME_UNREADABLE|role='..entry.role..'|reason='
-                                     ..tostring(components):gsub('[\r\n|]',' '):sub(1,120)) end
+  if not ok then
+   note('game_'..entry.role,'OBJECTIVE_BAR_GAME_UNREADABLE|role='..entry.role..'|reason='
+        ..tostring(components):gsub('[\r\n|]',' '):sub(1,120))
+   components={}
+  end
   for _,component in ipairs(type(components)=='table' and components or {}) do
    local read,result=pcall(component_shows,component,view)
    if not read then
@@ -418,7 +422,7 @@ return function(env)
   local from,rotation=camera:GetCameraLocation(),camera:GetCameraRotation()
   local entry=M.aimed(entries,from,M.forward(rotation),M.REACH_UNITS*cm_per_unit,native_hit,native_clear(pc,pawn,sys))
   if not entry then return end
-  pcall(overlay_components,entry,true)  -- look for the game's overlay again (objective-bars-yield-to-game)
+  game_shows(entry,true,nil)  -- look for the game's overlay again; a failing search is logged (objective-bars-yield-to-game)
   local health,max,shield,shieldMax=read_health(entry)
   if not health then return end
   local team=team_of(entry.actor)

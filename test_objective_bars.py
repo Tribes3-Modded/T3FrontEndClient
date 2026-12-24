@@ -534,12 +534,13 @@ FName=function(s) return s end
 local plainFind=StaticFindObject
 actorComponent={name='ActorComponent'}
 topazOverlay=nil  -- set to a class to answer '/Script/Topaz.TopOverlayComponent'
+viewportSize={X=3840,Y=2160}
 function StaticFindObject(p)
  if p=='/Script/Engine.ActorComponent' then return actorComponent end
  if p=='/Script/Topaz.TopOverlayComponent' then return topazOverlay end
  local found=plainFind(p)
  if p=='/Script/UMG.Default__WidgetLayoutLibrary' and found then
-  found.GetViewportSize=function() return {X=3840,Y=2160} end
+  found.GetViewportSize=function() return viewportSize end
  end
  return found
 end
@@ -746,6 +747,36 @@ gw.nodes.FocusedGroup.vis=true;overlays={gc};for i=1,7 do step() end""")
         lines = [l for l in lua.eval('log').values() if l.startswith('OBJECTIVE_BAR_GAME_UNREADABLE')]
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('OBJECTIVE_BAR_GAME_UNREADABLE|role=base_turret|reason='))
+
+    def test_a_failing_search_is_logged(self):
+        # Second review: K2_GetComponentsByClass raising must leave a line saying why the game's bar is not seen.
+        lua = game_loop()
+        lua.execute("""target.K2_GetComponentsByClass=function() error('search failed') end
+bars.bind('t','base_turret',target,{component(5000,0,0)},frame(5000),2.5)
+gw.nodes.FocusedGroup.vis=true;for i=1,20 do step() end""")
+        lines = [l for l in lua.eval('log').values() if l.startswith('OBJECTIVE_BAR_GAME_UNREADABLE')]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn('search failed', lines[0])
+
+    def test_an_unreadable_viewport_size_counts_as_on_screen(self):
+        # Unknown: never both. A NaN viewport size leaves the game's bar in charge.
+        lua = game_loop()
+        lua.execute('viewportSize={X=0/0,Y=0/0};gw.nodes.FocusedGroup.vis=true;for i=1,10 do step() end')
+        self.assertEqual(self.drawn(lua), 0)
+
+    def test_another_component_class_is_not_the_game_overlay(self):
+        # Without the Topaz class the search takes every ActorComponent; only TopOverlayComponent counts.
+        lua = game_loop()
+        lua.execute("""gc.GetClass=function() return {GetFName=function() return {ToString=function() return 'WidgetComponent' end} end} end
+bars.bind('t','base_turret',target,{component(5000,0,0)},frame(5000),2.5)
+gw.nodes.FocusedGroup.vis=true;for i=1,10 do step() end""")
+        self.assertEqual(self.drawn(lua), 5)
+
+    def test_an_unreadable_opacity_leaves_visibility_to_decide(self):
+        lua = game_loop()
+        lua.execute("""gw.nodes.FocusedGroup.GetRenderOpacity=function() error('no opacity') end
+gw.nodes.FocusedGroup.vis=true;for i=1,10 do step() end""")
+        self.assertEqual(self.drawn(lua), 0)
 
     def test_one_components_read_error_does_not_hide_the_next(self):
         # Review point 4: the first component fails every read, the second shows the game's bar.
