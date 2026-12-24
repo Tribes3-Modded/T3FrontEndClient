@@ -2,6 +2,7 @@
   ".gitmessage": "19579f8726f3517d3201ce2ca1470d16ee97838cceda6d73df1e1c581c339c1c",
   "CONTRIBUTING.md": "5033ffd8b5772682fe592121e60e8e9c7598531001ef1599e74d55d1950a7ef5",
   "branch-lifecycle": "210a1f143a61e961ce60574ad9bca2af299fad3b90e7af789bf6073006a9b3c2",
+  "one-session-per-module": "47d76bba715fe0cacbb3455499ef04e658902ed3f721b792f3c94c5f9ece6074",
   "priority-order": "2d22adc0992197388b77b6b57e041eaea3432d8aaa1b2ab6c61a760622eb964d",
   "private-reports": "37476245ac4ad606b79de1f04a029757ec578da871ec879db66af0a75c991fbc",
   "rollout": "bac7b05fa490c0703814013c75b38b67a8ad821aec9548383448ca85dc78ba57",
@@ -16,5 +17,5 @@
   "tools/check_public_wording.py": "117d37aafdaa62b808c70134a46e9a57c6f37b263313680df13d7afca2a5690a",
   "tools/check_shared_sections.py": "78f84a9a1b157c03237d4b50d0709834392c5b676d4bd14c0858e5b3abcee5e9",
   "tools/install_git_hooks.py": "d84c3c4f3eb7dcd40252228ea2aa75f116a79d9eda68f8760a34b8337c40206e",
-  "working-rules": "30a0210a9fb4554f1b7a0d0c379a2a258a07404fbdcf004703399fd2be603fa2"
+  "working-rules": "779a2568abc4f26bc12a9ce8235938c0844ac65f1c4d24d5a4405f29cb6022cb"
 }
