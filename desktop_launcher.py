@@ -49,6 +49,7 @@ except ImportError:  # an install from before map credits: maps list and launch 
 
 LAST_LOBBY_RULES = 'last-lobby-rules.json'
 LAST_LOBBY_ACCESS = 'last-lobby-access.json'
+TOLD_CHOICES = 'told-lobby-choices.json'  # why a choice isn't in use, as the player was told (#829)
 CHOICES_RETRY_SECONDS = 2  # after a lost reply, before the player's choices are sent again
 DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
 # Match phases after the match is over: Restart starts a rematch at once, no reason asked (T3BackEndServer#933).
@@ -74,6 +75,30 @@ def read_lobby_preferences(path):
     except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+# FIX(lobby-choices-named-once) #829
+# Depends on: Desktop calling this before anything saves lobby settings, and flush_lobby_choices keeping choices_told.
+def set_aside_damaged(path):
+    """Keep a settings file that can't be read under another name, before the next save replaces it (#829).
+
+    Returns the line for the player, or None when nothing is wrong."""
+    try:
+        raw = path.read_bytes()
+        value = json.loads(raw) if len(raw) <= MAX_RULE_PRESET_BYTES else None
+    except OSError:
+        return None  # No file yet, or Windows holds it for a moment.
+    except (ValueError, RecursionError):
+        value = None
+    if isinstance(value, dict):
+        return None
+    copy = path.with_suffix('.bad.json')
+    try:
+        path.replace(copy)
+    except OSError:
+        return None
+    print(f'LOBBY_SETTING|damaged file kept|{copy.name}|null', flush=True)
+    return 'Saved lobby settings', 'Unknown', "The server's defaults", f'The file was damaged. A copy is kept as {copy.name}.'
 
 
 def lobby_speed_caps(room, caps):
@@ -1200,7 +1225,13 @@ class Desktop:
         self.lobby_access_path = name_settings / LAST_LOBBY_ACCESS
         self.choices_due = None  # the lobby that still has to get the player's choices back (#826)
         self.choices_code = None  # the lobby this player created
-        self.choices_told = set()  # what the player was already told isn't available
+        self.told_choices_path = name_settings / TOLD_CHOICES
+        told = read_lobby_preferences(self.told_choices_path).get('told')
+        # (setting, your value, the server's value or '', why), oldest first: said once, until one changes (#829).
+        self.choices_told = [tuple(seen) for seen in told if isinstance(seen, list) and len(seen) == 4
+                             and all(isinstance(part, str) for part in seen)] if isinstance(told, list) else []
+        self.damaged_settings = [line for path in (self.lobby_rules_path, self.lobby_access_path)
+                                 if (line := set_aside_damaged(path))]
         self.choices_notice = None
         self.window_settings_path = (Path(window_settings_dir) if window_settings_dir is not None
                                      else name_settings) / WINDOW_SETTINGS_FILE
@@ -3578,6 +3609,7 @@ class Desktop:
             return
         for name, value in {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}.items():
             log_choice('chosen', name, value)
+        self.forget_told({*applied, *rules, *('gameplay.' + key for key in gameplay)})
         saved = read_lobby_preferences(self.lobby_rules_path)
         for group, values in (('rules', rules), ('gameplay', gameplay)):
             if values:
@@ -3589,6 +3621,16 @@ class Desktop:
                 saved[key] = limits
         saved.update(applied, version=1)
         self.write_lobby_preferences(self.lobby_rules_path, saved)
+
+    def keep_told(self):
+        self.write_lobby_preferences(self.told_choices_path, {'version': 1, 'told': self.choices_told[-50:]})
+
+    def forget_told(self, names, *, replies=False):
+        """Something about these settings changed, so the next reason is news. ``replies``: only the server's answers."""
+        still = [line for line in self.choices_told if line[0] not in names or replies and not line[2]]
+        if len(still) < len(self.choices_told):
+            self.choices_told = still
+            self.keep_told()
 
     def chosen_for(self, room):
         """The player's saved choices as they count in this room's mode."""
@@ -3631,14 +3673,16 @@ class Desktop:
         def told(name, value, now, reason):
             return choice_label(name, rows), choice_text(name, value, rows), now, reason
 
-        unavailable = []
+        unavailable, self.damaged_settings = self.damaged_settings, []
         for name, reason in unused.items():
-            seen = (name, repr(chosen[name]), reason)
+            seen = (name, json.dumps(chosen[name], sort_keys=True), '', reason)
             if seen not in self.choices_told:
-                self.choices_told.add(seen)
+                self.choices_told.append(seen)
                 unavailable.append(told(name, chosen[name], choice_text(name, current[name], rows)
                                         if name in current else 'Not used here', reason))
                 log_choice('unavailable', name, chosen[name])
+        if unavailable:
+            self.keep_told()
         if not todo:
             self.choices_due = None
             self.show_choices_notice(unavailable)
@@ -3654,21 +3698,30 @@ class Desktop:
             confirmed, refused = result
             self.confirmed_speed_caps = None
             self.render(confirmed)
-            values, entries, lost = lobby_values(confirmed, caps), [], False
+            values, entries, answers, lost = lobby_values(confirmed, caps), [], [], False
             for name, value in todo.items():
                 if name in values and same_choice(values[name], value):
                     log_choice('restored', name, value)
+                    self.forget_told({name}, replies=True)
                     continue
                 reason = refused.get(name, KEPT_ANOTHER)
                 lost = lost or reason == NOT_CONFIRMED
                 log_choice('not confirmed' if reason == NOT_CONFIRMED else 'refused', name, value)
                 log_choice('now', name, values.get(name))
-                entries.append(told(name, value, choice_text(name, values[name], rows) if name in values
-                                    else 'Not used here', reason))
+                now = choice_text(name, values[name], rows) if name in values else 'Not used here'
+                seen = (name, json.dumps(value, sort_keys=True), now, reason)
+                if seen in self.choices_told:
+                    continue  # The server gave the same answer before.
+                if reason != NOT_CONFIRMED:
+                    answers.append(seen)
+                entries.append(told(name, value, now, reason))
             if lost and due['tries'] < 2:  # Sending a choice twice does no harm, so ask again before giving up.
                 self.choices_due = {**due, 'tries': due['tries'] + 1, 'at': time.monotonic() + CHOICES_RETRY_SECONDS}
                 self.show_choices_notice(unavailable)
                 return
+            if answers:  # Only now does the player see them.
+                self.choices_told += answers
+                self.keep_told()
             self.show_choices_notice(unavailable + entries)
 
         if self.run_async(work, done):

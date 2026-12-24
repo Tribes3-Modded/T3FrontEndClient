@@ -4431,6 +4431,28 @@
         "test_vehicle_client.VehicleClientTests.test_guard_the_hold_always_ends"
       ],
       "in_game": "pending: on GS01, step onto a vehicle station: you stop for about 1 s, the menu opens, pick, walk off the station, and you should be seated in the vehicle when it is ready."
+    },
+    {
+      "id": "lobby-choices-named-once",
+      "issues": [
+        829
+      ],
+      "summary": "A damaged lobby settings file is kept under another name and named once, and a setting that isn't in use is named again only when the choice, the server's value or the reason changes, also across restarts.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "Desktop calling set_aside_damaged before anything saves lobby settings.",
+        "flush_lobby_choices adding a line to choices_told only when it shows it, and forget_told running for each new choice and each setting that works again."
+      ],
+      "guards": [
+        "test_lobby_choices.LobbyTests.test_guard_a_damaged_file_is_kept_and_named_once",
+        "test_lobby_choices.LobbyTests.test_guard_the_same_refusal_is_named_once",
+        "test_lobby_choices.LobbyTests.test_guard_the_newest_lines_are_the_ones_kept",
+        "test_lobby_choices.LobbyTests.test_guard_a_refusal_before_a_lost_reply_is_still_named",
+        "test_lobby_choices.LobbyTests.test_a_setting_nobody_here_has_is_named_once_across_restarts"
+      ],
+      "in_game": "Not confirmed yet: needs a server that refuses one saved setting."
     }
 ]
 }
