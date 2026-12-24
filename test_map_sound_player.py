@@ -218,32 +218,45 @@ class MapSoundRowsTests(unittest.TestCase):
 
 
 class MapSoundsShippingTests(unittest.TestCase):
-    """The import guard in client_entry is only a bridge until the Starter ships map_sounds.py (#657, Releases)."""
+    """client_entry imports the shared contract map_sounds.py, so every Starter build carries it (#657)."""
     MODULE = 'map_sounds.py'
 
-    def places(self):
+    def test_every_starter_file_list_carries_the_contract(self):
         import starter_update
-        from tools.build_player_release import NEW_SOURCE_MEMBERS
-        return {
-            'starter_update.ALLOWED': self.MODULE in starter_update.ALLOWED,
-            'tools/build_player_release.py': self.MODULE in NEW_SOURCE_MEMBERS,
-            'build_desktop_client.py': repr(self.MODULE) in (ROOT / 'build_desktop_client.py').read_text(encoding='utf-8'),
-        }
+        from tools.build_client_release import RELEASE_FILES
+        from tools.build_player_release import NEW_SOURCE_MEMBERS, SOURCE_MEMBERS
+        self.assertEqual(RELEASE_FILES[self.MODULE], self.MODULE)
+        self.assertEqual(SOURCE_MEMBERS[self.MODULE], self.MODULE)
+        self.assertIn(self.MODULE, NEW_SOURCE_MEMBERS)
+        for channel, (_, allowed) in starter_update.UPDATE_CHANNELS.items():
+            self.assertIn(self.MODULE, allowed, channel)
+        for builder in ('build_desktop_client.py', 'build_dynamic_client.py'):
+            self.assertIn(repr(self.MODULE).replace('"', "'"), (ROOT / builder).read_text(encoding='utf-8'), builder)
 
-    def test_the_contract_ships_in_every_file_list_or_in_none(self):
-        # A module in the kits but not allowed in the update (or the other way) would leave some players on
-        # MAP_SOUNDS_SKIPPED|reason=ImportError without anyone noticing.
-        places = self.places()
-        self.assertEqual(len(set(places.values())), 1, places)
+    def test_the_launcher_has_no_import_bridge(self):
+        # A missing module must fail the build's tests, never ship as a quiet MAP_SOUNDS_SKIPPED|reason=ImportError.
+        self.assertNotIn('reason=ImportError', (ROOT / 'client_entry.py').read_text(encoding='utf-8'))
 
-    def test_once_shipped_the_launcher_has_no_import_bridge(self):
-        source = (ROOT / 'client_entry.py').read_text(encoding='utf-8')
-        bridged = "reason=ImportError" in source
-        if all(self.places().values()):
-            self.assertFalse(bridged, 'map_sounds.py ships now: drop the import guard so a missing module fails loudly')
-        else:
-            self.assertTrue(bridged, 'map_sounds.py does not ship yet: the launcher must keep today\'s sounds without it')
-
+    def test_a_built_player_kit_carries_the_contract_byte_for_byte(self):
+        from test_player_release import PlayerReleaseTests
+        from tools.build_player_release import SOURCE_MEMBERS, build
+        from starter_update import INVENTORY
+        fixture = PlayerReleaseTests('test_real_hash_audit_and_catalog_match')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.rebuild()
+        base = fixture.archive()
+        output = build(base, sha256(base.read_bytes()).hexdigest(), fixture.server, fixture.root / 'out', source=ROOT,
+                       frontend_ref='a' * 40, backend_ref='b' * 40, tag='test', release_id='test',
+                       archive_name='test.zip', source_members={self.MODULE: SOURCE_MEMBERS[self.MODULE]})
+        from zipfile import ZipFile
+        with ZipFile(output) as archive:
+            prefix = 'TRIBES3-Community-Starter/'
+            data = (ROOT / self.MODULE).read_bytes()
+            self.assertEqual(archive.namelist().count(prefix + self.MODULE), 1)
+            self.assertEqual(archive.read(prefix + self.MODULE), data)
+            rows = json.loads(archive.read(prefix + INVENTORY))['files']
+            self.assertEqual([r['sha256'] for r in rows if r['path'] == self.MODULE], [sha256(data).hexdigest()])
 
 if __name__ == '__main__':
     unittest.main()

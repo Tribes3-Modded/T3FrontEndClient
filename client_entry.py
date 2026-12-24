@@ -689,11 +689,8 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     from client_preparation import MAP_SOUNDS_STAGED
     from map_sync_contract import sounds_row
 
-    try:
-        from map_sounds import MapSoundsError, load as load_map_sounds
-    except ImportError:  # a client package without the shared contract keeps today's sounds
-        print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=ImportError', flush=True)
-        return []
+    from map_sounds import MapSoundsError, load as load_map_sounds
+
     try:
         row = sounds_row(map_id, row)
         path = run / MAP_SOUNDS_STAGED
