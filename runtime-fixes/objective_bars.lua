@@ -310,6 +310,106 @@ return function(env)
   end
   return health,max,shield,shieldMax
  end
+ -- FIX(objective-bars-yield-to-game) #780: the game's own objective widget (BP_OverlayWidget_Generator_C, _Turret_C,
+ -- _Radar_C in each retail objective's TopOverlayComponent) can show its bars for the same objective; T24085 saw
+ -- both. Ours stays hidden while the game's bar for that objective is really on screen, checked on every frame ours
+ -- is drawn. The game may turn its bar on later in the same frame, so both can show for that one frame; an overlay
+ -- that appears or is replaced later is found on the next aim poll, so both can show for up to one poll (100 ms).
+ -- Anything missing or unreadable counts as not on screen, so ours draws and no objective is left without a bar.
+ -- Depends on: the objective's TopOverlayComponent holding the widget (OverlayWidget, or the WidgetComponent's own),
+ -- the widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName,
+ -- UWidget.GetParent reaching the root of the widget tree, and the component's location projecting where the
+ -- widget is drawn (probe run 2, local Katabatic, Dec 23; Lobby mutators review, Dec 23).
+ M.GAME_NODES={'FocusedGroup','HealthWidget'}  -- FocusedGroup holds the shield, health, offline and percentage parts
+ M.GAME_OPACITY=0.01  -- at or below this a node is see-through: hidden
+ -- True only when node and every parent above it answers visible(node)==true (bounded walk).
+ function M.chain_visible(node,parent_of,visible,limit)
+  local n=0
+  while node~=nil do
+   if visible(node)~=true then return false end
+   n=n+1
+   if n>(limit or 32) then return false end
+   node=parent_of(node)
+  end
+  return n>0
+ end
+ local function element(e)
+  if type(e)=='userdata' or type(e)=='table' then
+   local ok,get=pcall(function() return e.get end)
+   if ok and type(get)=='function' then return e:get() end
+  end
+  return e
+ end
+ -- The objective's overlay components. Invalid ones are dropped; with none left, search again (search=true on each
+ -- aim poll, so a component created or replaced later is found within one poll).
+ local function overlay_components(entry,search)
+  local g=entry.game or {components={}}
+  entry.game=g
+  local kept={}
+  for _,c in ipairs(g.components) do if valid(c) then kept[#kept+1]=c end end
+  g.components=kept
+  if #kept>0 or not search then return kept end
+  local own=StaticFindObject('/Script/Topaz.TopOverlayComponent')
+  local base=valid(own) and own or StaticFindObject('/Script/Engine.ActorComponent')
+  if not valid(base) then return kept end
+  local found=entry.actor:K2_GetComponentsByClass(base) or {}
+  for i=1,#found do
+   local c=element(found[i])  -- UE4SS hands this array back as remote params
+   if valid(c) and (base==own or c:GetClass():GetFName():ToString()=='TopOverlayComponent') then kept[#kept+1]=c end
+  end
+  return kept
+ end
+ local function visible(w)
+  if w:IsVisible()~=true then return false end
+  local ok,opacity=pcall(function() return w:GetRenderOpacity() end)
+  return not (ok and type(opacity)=='number' and opacity<=M.GAME_OPACITY)
+ end
+ local function parent_of(w)
+  local p=w:GetParent()
+  if valid(p) then return p end
+ end
+ -- The widget is drawn at the component's projected location and clipped by the screen: off screen is not shown.
+ local function in_view(component,view)
+  if not view then return true end
+  local at=component:K2_GetComponentLocation()
+  local ok,inside=pcall(view,at)
+  if not ok or inside==nil then return true end  -- unknown: never both
+  return inside
+ end
+ local function component_shows(component,view)
+  if not valid(component) or component:IsVisible()~=true or component.bHiddenInGame==true then return false end
+  local widget=component.OverlayWidget
+  if not valid(widget) then widget=component:GetUserWidgetObject() end
+  if not valid(widget) or not visible(widget) then return false end
+  for _,name in ipairs(M.GAME_NODES) do
+   local node=widget:GetWidgetFromName(FName(name))
+   if valid(node) then return M.chain_visible(node,parent_of,visible) and in_view(component,view) end
+  end
+  return false
+ end
+ -- Whether the game's own bar for this objective is on screen; each component is read on its own, and a failing
+ -- read counts as not shown (ours draws). view(point) says whether a world point is inside the viewport.
+ local function game_shows(entry,search,view)
+  if not valid(entry.actor) then return false end
+  local ok,components=pcall(overlay_components,entry,search)
+  if not ok then
+   note('game_'..entry.role,'OBJECTIVE_BAR_GAME_UNREADABLE|role='..entry.role..'|reason='
+        ..tostring(components):gsub('[\r\n|]',' '):sub(1,120))
+   components={}
+  end
+  for _,component in ipairs(type(components)=='table' and components or {}) do
+   local read,result=pcall(component_shows,component,view)
+   if not read then
+    note('game_'..entry.role,'OBJECTIVE_BAR_GAME_UNREADABLE|role='..entry.role..'|reason='
+         ..tostring(result):gsub('[\r\n|]',' '):sub(1,120))
+   elseif result then
+    note('game_shown_'..entry.role,'OBJECTIVE_BAR_GAME_SHOWN|role='..entry.role)
+    return true
+   end
+  end
+  return false
+ end
+ M._game_shows=game_shows
  -- The aim poll (every AIM_SECONDS): the traces that pick or clear the target, its health and its layout.
  local function aim(pc,cm_per_unit)
   local pawn,ps=pc.Pawn,pc.PlayerState
@@ -322,6 +422,7 @@ return function(env)
   local from,rotation=camera:GetCameraLocation(),camera:GetCameraRotation()
   local entry=M.aimed(entries,from,M.forward(rotation),M.REACH_UNITS*cm_per_unit,native_hit,native_clear(pc,pawn,sys))
   if not entry then return end
+  game_shows(entry,true,nil)  -- look for the game's overlay again; a failing search is logged (objective-bars-yield-to-game)
   local health,max,shield,shieldMax=read_health(entry)
   if not health then return end
   local team=team_of(entry.actor)
@@ -343,8 +444,20 @@ return function(env)
    local screen=out.ScreenLocation or out
    if finite(screen.X) and finite(screen.Y) then return {X=screen.X/dpi,Y=screen.Y/dpi} end
   end
+  if not valid(entry.actor) then return end  -- destroyed while aimed: gone at once
   local at=M.anchor(entry.box,entry.marker,project)
   if not at then return end
+  -- objective-bars-yield-to-game, every frame: a game bar that turns on between aim polls hides ours on the next one.
+  local size
+  local function view(point)
+   size=size or layout:GetViewportSize(pc)
+   local out={}
+   if not pc:ProjectWorldLocationToScreen(point,out,false) then return false end
+   local screen=out.ScreenLocation or out
+   if not (finite(screen.X) and finite(screen.Y) and finite(size.X) and finite(size.Y)) then return nil end
+   return screen.X>=0 and screen.Y>=0 and screen.X<=size.X and screen.Y<=size.Y
+  end
+  if game_shows(entry,false,view) then return end
   draw(pc,at,parts)
   if shownRole~=entry.role then
    shownRole=entry.role
