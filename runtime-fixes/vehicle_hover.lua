@@ -111,7 +111,8 @@ return function(role,floor,cmPerUnit,rule,lean)
   local fx=clamp((target-forward)*(command.thrust==0 and 2.6 or 2),p.accel)
   local fy=clamp(-side*3,p.accel)
   local up,tilt,bank=-FALL,0,0
-  local stick=clamp(command.stick or 0,1)
+  local stick=command.stick or 0
+  stick=stick==stick and clamp(stick,1) or 0 -- not a number: no tilt
   local gap=ground and at.Z-ground.z+p.clearance or nil
   if gap and gap<p.clearance+240 then
    tilt=math.deg(math.atan(ground.slope))+math.deg(math.asin(clamp(stick*(lean.ground or 0),1)))
