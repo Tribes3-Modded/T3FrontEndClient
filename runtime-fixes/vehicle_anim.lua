@@ -113,10 +113,14 @@ return function(env)
  -- to (a self-illuminating slot binds it as diffuse and emissive, so the glow changes with it).
  -- Depends on: asset_pack_contract._scenery_flipbooks passing ends, frames (1-based texture indices), total,
  -- parameters and textures; the dynamic instances being made before the spin copy takes the component's materials.
+ -- The pack writes start and duration in seconds to 6 decimals, so a clip's end can land a few microseconds past an
+ -- end time that is a whole number of ticks in the source (T2's plasma barrel Fire: 1.666667 + 0.766668 against
+ -- 73/30). TICK_SLACK absorbs that rounding and stays far below one tick at 120 per second (8.3 ms).
+ local TICK_SLACK=1e-5
  local function entryAt(f,time)
   -- Only a time past the total wraps (T2 truncates toward zero), so a time before the list shows entry 0.
-  if f.total>0 and time>f.total then time=time-f.total*math.floor(time/f.total) end
-  for k,e in ipairs(f.ends) do if time<=e+1e-6 then return k end end
+  if f.total>0 and time>f.total+TICK_SLACK then time=time-f.total*math.floor(time/f.total) end
+  for k,e in ipairs(f.ends) do if time<=e+TICK_SLACK then return k end end
   return #f.ends
  end
  local function flipbook(row,c)

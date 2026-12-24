@@ -321,6 +321,33 @@ class VehicleAnimationTests(unittest.TestCase):
             assert(glows==#swaps,'every swap reaches the emissive binding too')
         """, setup)
 
+    def test_a_clip_without_a_thread_ends_on_the_last_entry_despite_6_decimal_rounding(self):
+        # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): T2's plasma barrel Fire carries no thread (the
+        # weapon image's own thread has no script name) and its flipbook follows the clip. start + duration is
+        # 1.666667 + 0.766668 = 2.433335 s against a 73-tick list (2.433333 s): the finished clip holds the last
+        # entry, never wraps to entry 0. Second game: 10 per second, start 0.3 + 0.1 = 0.4 against a 0.4 s list.
+        for start, length, ends, frames in ((1.666667, 0.766668, '{50/30,73/30}', '{1,2}'),
+                                            (0.300001, 0.1, '{0.3,0.4}', '{1,2}')):
+            setup = self.FLIPBOOK + f"""
+                station.sequences[2].length={length}
+                station.sequences[2].flipbooks={{slots={{1}},start={start}}}
+                station.flipbooks[1].ends={ends}
+                station.flipbooks[1].frames={frames}
+                station.flipbooks[1].total=station.flipbooks[1].ends[2]
+            """
+            with self.subTest(start=start):
+                self.run_lua("""
+                    ready();step()
+                    assert(table.concat(swaps,',')=='Diffuse:T_a',table.concat(swaps,','))
+                    player(1,1000+120+42-1,0,20+96);step(.2)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy',table.concat(stationMesh.plays,','))
+                    step(.08);assert(swaps[#swaps]=='Diffuse:T_b',table.concat(swaps,','))
+                    -- Fire runs out: the last entry shows and stays.
+                    step(1);step(1)
+                    assert(swaps[#swaps]=='Diffuse:T_b',table.concat(swaps,','))
+                    local held=#swaps;step(1);assert(#swaps==held)
+                """, setup)
+
     def test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): another rate and uneven holds; an entry runs to
         # its end time inclusive, and a time before the list shows entry 0 (T2 truncates, it never wraps back).

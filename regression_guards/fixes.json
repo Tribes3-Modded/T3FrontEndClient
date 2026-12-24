@@ -1572,7 +1572,8 @@
         "test_vehicle_anim.VehicleAnimationTests.test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0",
         "test_vehicle_anim.VehicleAnimationTests.test_threads_keep_their_own_clocks_and_the_flipbook_follows_the_first_thread",
         "test_vehicle_anim.VehicleAnimationTests.test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on",
-        "test_vehicle_anim.VehicleAnimationTests.test_one_flipbook_that_fails_leaves_only_its_own_slot"
+        "test_vehicle_anim.VehicleAnimationTests.test_one_flipbook_that_fails_leaves_only_its_own_slot",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_clip_without_a_thread_ends_on_the_last_entry_despite_6_decimal_rounding"
       ],
       "in_game": "pending: no published pack carries flipbooks yet; CreateDynamicMaterialInstance with no source material and SetTextureParameterValue through UE4SS are not checked natively"
     },
