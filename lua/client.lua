@@ -18,6 +18,20 @@ local records={}
 local recordCount=0
 local written=0
 local function valid(o) return o~=nil and o:IsValid() end
+-- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. A ValCharacter answers itself; any
+-- other pawn answers with the PlayerState that possesses it. That is the rule, not a vehicle rule: a driven hull (a
+-- plain Character with no GetTeamId) gives its driver's team, a spectator pawn the spectator's, a possessed seat its
+-- occupant's. Calling GetTeamId on it broke the minimap and score-bar player refresh for the whole ride (the arrow stayed
+-- where the player boarded) and would switch force-field access off for the match.
+-- Depends on: the hull's replicated PlayerState being its driver's, as the host's possession gives it.
+local valCharacterClass
+local function pawn_team(pawn)
+ if not valid(pawn) then return nil end
+ if not valid(valCharacterClass) then valCharacterClass=StaticFindObject('/Script/Valhalla.ValCharacter') end
+ if valid(valCharacterClass) and pawn:IsA(valCharacterClass) then return pawn:GetTeamId() end
+ local state=pawn.PlayerState
+ if valid(state) then return state.r_TeamId end
+end
 local function report(text)
     text=tostring(text):gsub("[\r\n]"," "):sub(1,2048)
     written=written+#text+1;assert(written<=1048576,"launcher_runtime_output_bound")
@@ -286,9 +300,14 @@ local asset_pack_runtime=function(env)
      -- FIX(asset-pack-plain-actors) T3BackEndServer#865: the station and pad get plain actors, as on the host.
      -- Depends on: client_entry.py giving the map's editor_layout pack_actors as asset_pack_actors, and the
      -- shared asset_pack_shapes pack_actors/place_actor; the host never replicates its own copy.
-     local actors,bad=module().pack_actors(row.asset_pack_gameplay,row.asset_pack_actors)
+     local actors,bad,stationPairs,skipped=module().pack_actors(row.asset_pack_gameplay,row.asset_pack_actors)
      assert(actors,'actors_invalid='..tostring(bad)..'|'..tostring(id))
-     assert(not row.asset_pack_gameplay.vehicles or actors>0,'vehicle_station_pair_required')
+     -- FIX(asset-pack-plain-actor-skip) T3BackEndServer#1117: as on the host, vehicles need a real station pair, and
+     -- a bad plain actor is skipped, not the map.
+     -- Depends on: asset_pack_shapes.pack_actors returning the pair count third and the skipped actors fourth.
+     assert(not row.asset_pack_gameplay.vehicles or (stationPairs or 0)>0,'vehicle_station_pair_required')
+     -- The map's whole list counts as its pack placements, as on the host: a map whose only pack objects are
+     -- skipped plays on.
      local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)
      assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
@@ -588,8 +607,24 @@ local asset_pack_runtime=function(env)
     local ue={valid=valid,report=report,load_class=env.load_class,spawn=function(transform)
      return env.spawn_actor(gs,transform)
     end}
+    -- asset-pack-plain-actor-skip: the same actors the host skips, from the same rows, each with a named line.
+    local _,_,_,skipped=module().pack_actors(row.asset_pack_gameplay,row.asset_pack_actors)
     for _,packActor in ipairs(row.asset_pack_actors) do
+     local why=(skipped or {})[packActor.id]
+     if why then report('ASSET_PACK_ACTOR_SKIPPED|id='..tostring(packActor.id)..'|role='..tostring(packActor.role)..'|reason='..why) end
+    end
+    for _,packActor in ipairs(module().kept_actors(row.asset_pack_actors,skipped)) do
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
+     if not actor and module().PLAIN_ROLES[packActor.role] then
+      -- An engine failure on this side only: reported, the match goes on. The host still blocks there, so draw the
+      -- model on a bare actor with no collision: the player sees what stops them, never an invisible wall.
+      report('ASSET_PACK_ACTOR_SKIPPED|id='..tostring(packActor.id)..'|role='..packActor.role..'|reason=spawn_'..tostring(problem):sub(1,120))
+      local frame=module().source_transform(packActor.source_transform)
+      local p=frame and frame.position
+      local bare=p and ue.spawn({Rotation=frame.rotation,Translation={X=p[1],Y=p[2],Z=p[3]},Scale3D={X=1,Y=1,Z=1}})
+      if valid(bare) then show_model(row,bare,packActor.id,packActor.role,packActor.source_transform,false,packActor.team) end
+      goto next_actor
+     end
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))
      if packActor.role=='vehicle_station' then stationShapes[packActor.id]=problem end
      -- FIX(asset-pack-neutral-team) T3BackEndServer#1112: stations and neutral objects are plain actors too. Only the
@@ -617,6 +652,7 @@ local asset_pack_runtime=function(env)
      if not row.asset_pack_gameplay.vehicles or not vehicleScenery then
       show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team)
      end
+     ::next_actor::
     end
    end
    if row.asset_pack_gameplay.vehicles and valid(pc) and pc:IsLocalPlayerController() then
@@ -2609,7 +2645,7 @@ local ctfFlagHud=(function()
             local pawn=state.PawnPrivate
             if not valid(pawn) then return end
             if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
-                or pawn:GetTeamId()~=team then settled=false;return end
+                or pawn_team(pawn)~=team then settled=false;return end
             local key=state:GetAddress()
             members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn}
             count=count+1
@@ -2724,7 +2760,7 @@ local ctfFlagHud=(function()
         if #mapWidgets==0 and #overlayWidgets==0 then return end
         local state,pawn=pc.PlayerState,pc.Pawn
         if not valid(state) or not valid(pawn) or not same_object(pawn,state.PawnPrivate)
-            or not same_object(pawn.PlayerState,state) or pawn:GetTeamId()~=viewer then return end
+            or not same_object(pawn.PlayerState,state) or pawn_team(pawn)~=viewer then return end
         local roster=player_snapshot(gs,world,viewer)
         for _,widget in ipairs(mapWidgets) do
             if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
@@ -4406,7 +4442,7 @@ local force_field_access=function(env)
    if type(gates)~='table' then slowing={} return end
    local pawn=valid(pc) and pc.Pawn or nil
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
-   local team=valid(pawn) and pawn:GetTeamId() or nil
+   local team=pawn_team(pawn)
    local present,nextSlowing={},{}
    local key=tostring(rules.players)..'|'..tostring(rules.shots)..'|'..tostring(rules.flags)
    if key~=applied then

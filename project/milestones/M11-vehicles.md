@@ -33,6 +33,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #751 Vehicle station works like TA: menu on touch, free to move, seated by teleport (host + client, backend #991) - tracking, after the view fixes
 - [ ] #813 Vehicles: view and animations after the vehicle is destroyed under its driver (host + client, backend #1107)
 - [ ] #814 Vehicle station and pad: smooth movement while standing on them (host + client)
+- [ ] #820 Minimap: the player's own arrow stays behind while driving a vehicle
 
 ## Progress log
 
@@ -107,3 +108,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-24: #813 (branch w1107c, local commit, not pushed; backend #1107): the Starter lets go of a vehicle the engine has deleted without touching its parts, the exit view finishes on its own timer after the vehicles stop, and vehicles that stopped on an error with a full clean-up start again 2 s later (at most 3 times a match). Guards with undo proofs; offline tests only, no match run.
 - 2026-12-24: #813 / backend #1107 review (Game modes, must-fix): the Starter's vehicle close runs each clean-up step on its own, exit view and gun first; a failed step is reported once (VEHICLE_CLOSE_ERROR) and refuses the restart. Guards break each step in turn; proven to fail without the fix. Offline tests only.
 - 2026-12-24: #814 (branch w1105c, local commit, not pushed; backend #1105): placed asset pack parts are built Stationary, so standing on the station or pad is never a moving base. Collision, shots and damage unchanged. Offline tests only.
+- 2026-12-24: #775 (w775, local): the Starter's driver stops where the host holds the hull at a player, by the shared vehicle_hold.lua (copied and pinned) and the ground's crowd and evict, which the station now hands it; the pilot's own body and the crew never hold; the turn waits while held. Guards proven by undoing each part, except the owed cut and the boost reading (gap). Needs backend #1044 for the crush numbers. Not pushed, not checked in a match.
+- 2026-12-24: Dec 24: #820: the Starter reads a player's pawn team through pawn_team, so a driven hull no longer breaks the minimap and score-bar player refresh (CTF_SCORE_BAR_ERROR|players) or force-field access. Built on wcli, local only; targeted tests pass; whether the arrow then follows the hull is for GS01.
+- 2026-12-24: #1107 (wcam, local; backend #1107): after a ride the Starter goes to real third person, waits until the body has settled (detached, walking or falling, collision on, 3 ticks), then first person, never twice in one tick; it checks every 0.25 s for 3 s and starts again up to 4 times. It owes first person back if the player dies meanwhile. Each probe is read on its own; VEHICLE_RIDE_END and VEHICLE_WRECK lines added. GS01 cases replayed in tests; not run in game.

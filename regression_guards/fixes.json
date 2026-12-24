@@ -3871,6 +3871,36 @@
       ]
     },
     {
+      "id": "vehicle-exit-view-settle",
+      "issues": [
+        1107
+      ],
+      "summary": "After a ride ends the exit view goes to real third person and stays there until the body has settled (ours, alive, detached from the hull, walking or falling, collision on) for 3 ticks in a row, and only then switches back to first person, never twice in one tick. It then checks every 0.25 s for 3 s; a check that sees the body visible to its owner or the camera over 40 cm from the eyes starts the cycle again, up to 4 times. It never acts while the game is in third person on its own, nor after the pawn has changed, died or lost the screen to another view; when that happens while we hold third person, the player's next live body gets first person back (within 30 s). A body that never settles goes back to first person after 3 s. Each probe is read on its own, and one VEHICLE_EXIT_VIEW line gives the outcome, cycles, settle ticks, values and probe errors. The Starter also logs VEHICLE_RIDE_END (pawn changed or ride ended) and VEHICLE_WRECK.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "in_game": "pending (#1107): on GS01, leave a Grav Cycle with E several times, and have one destroyed under you. The view must come back to normal first person each time, after a brief third-person moment. Send the VEHICLE_EXIT_VIEW, VEHICLE_RIDE_END and VEHICLE_WRECK lines from the Starter events log.",
+      "depends_on": [
+        "possessed() rejecting dead and spectating players; the restore armed by vehicle-exit-view and vehicle-exit-view-after-stop.",
+        "Pawn.CharacterMovement.MovementMode (1 walking, 3 falling), RootComponent:GetAttachParent() and GetActorEnableCollision() describing the infantry body.",
+        "TopPlayerController.IsThirdPerson/ToggleThirdPerson; PlayerCameraManager.GetCameraLocation, Pawn.GetPawnViewLocation and Mesh.bOwnerNoSee for the checks."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_holds_third_person_until_the_body_settles",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_never_switches_twice_in_one_tick",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_starts_again_when_a_check_sees_the_body",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_gives_up_after_four_cycles_and_says_what_it_saw",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_leaves_a_player_who_chose_third_person",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_stops_when_the_game_is_in_third_person_before_another_cycle",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_first_person_back_after_a_death_in_third_person",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_goes_back_to_first_person_when_the_body_never_settles",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_each_probe_on_its_own",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_ride_end",
+        "test_vehicle_client.VehicleClientTests.test_starter_logs_the_ride_end_and_the_wreck"
+      ]
+    },
+    {
       "id": "vehicle-runtime-restart",
       "issues": [
         1107
@@ -3999,6 +4029,140 @@
         "test_asset_pack_roles.TeamLookDrawTest.test_retail_placements_pass_their_layout_team"
       ],
       "in_game": "Not checked in game; needs the full TA-BASE build with team looks (Tribes3MapTool#549, #586)."
+    },
+    {
+      "id": "asset-pack-plain-actor-skip",
+      "issues": [
+        1117
+      ],
+      "summary": "T3BackEndServer#1117: a plain pack actor with no gameplay yet whose team, link, role row or shapes are bad is skipped with an ASSET_PACK_ACTOR_SKIPPED line, from the same shared check the host runs on the same rows, so both build collision for the same set; an engine failure spawning one is skipped here only, reported, and its model drawn on a bare actor with no collision, so the player never meets an invisible wall where the host blocks. Vehicles need a real station pair here too, as on the host. A bad station or pad still refuses the map.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared asset_pack_shapes.pack_actors returning the pair count third and the skipped actors fourth, with kept_actors (byte for byte the host's).",
+        "PLAIN_ROLES naming only roles without gameplay."
+      ],
+      "guards": [
+        "test_asset_pack_roles.PlainActorSkipClientTest.test_a_bad_plain_actor_is_skipped_and_the_others_placed",
+        "test_asset_pack_roles.PlainActorSkipClientTest.test_a_starter_only_spawn_failure_still_draws_the_model_without_collision",
+        "test_asset_pack_roles.PlainActorSkipClientTest.test_vehicles_need_a_real_pair_and_plain_failures_are_skips",
+        "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
+      ],
+      "in_game": "Not checked in game; needs the full TA-BASE build placing these objects."
+    },
+    {
+      "id": "vehicle-held-prediction",
+      "issues": [
+        775
+      ],
+      "summary": "The Starter stops a driven hull where the host holds it at a player (T3BackEndServer#1044): no room to put them aside and no crush that kills, by the host's own rules (vehicle_hold.lua) and the host's crush numbers. What it can't judge, and a crush near the edge, it guesses to hold.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "vehicle_station.lua handing the ground's crowd and evict (seventh and eighth) to the driver.",
+        "The host sending crush_speed, crush_damage and victim_health_* in every vehicle match (backend gameplay_settings 'always').",
+        "shared-contracts.json pinning vehicle_hold.lua identical in host and Starter."
+      ],
+      "guards": [
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_teammate_with_no_room_stops_the_hull_before_it",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_an_enemy_the_crush_kills_is_driven_through",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_crush_near_the_edge_is_guessed_to_hold",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_an_unconfirmed_check_holds_and_is_reported_once",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_the_pilots_own_body_and_the_crew_never_hold",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_the_turn_waits_while_a_player_holds_the_hull",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_slide_off_a_held_player_never_enters_a_wall",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_nothing_owed_drives_into_a_held_player",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_hold_neither_ends_nor_keeps_a_boost",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_hands_the_driver_the_grounds_crowd_and_evict"
+      ],
+      "gap": "Two parts change nothing these tests can see, so no guard fails without them: the cut of motion's owed (at most 0.3 times the speed in cm/s2) and the boost test reading the drive's own acceleration (the stop's acceleration reaches the limit for one frame at most). The Starter has no body_loadout, so it takes the least TA health of the body's armor. Whether a remote body reads bInitialized and its collision on the Starter as on the host is not checked in a match.",
+      "in_game": "pending: drive a Grav Cycle into a teammate standing against a wall: on the driver's screen the hull stops before them, with no snap back."
+    },
+    {
+      "id": "vehicle-held-body",
+      "issues": [
+        775
+      ],
+      "summary": "The shared vehicle_hold.lua tells the ways into a body from the hull's own boxes: a move along a body's side, or away from it, is no move into it (T3BackEndServer#1043).",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "The boxes' own places and rotations, read with the hull where the move begins."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleHoldTests.test_the_way_into_a_body_ahead_or_beside_is_its_own_side",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_held_player_alongside_takes_no_speed"
+      ],
+      "in_game": "pending: drive along a teammate standing beside the hull: the speed is kept."
+    },
+    {
+      "id": "vehicle-held-stop",
+      "issues": [
+        775
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: the shared vehicle_hold.lua says how it read the ways into a body ('side' from the boxes, 'centre' centre to centre, nothing when it could not), so the host's speed check lets only a read side explain a stop (T3BackEndServer#1044). The Starter keeps the file byte for byte.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "The host's vehicle_host.lua heldAhead() reading the third value.",
+        "shared-contracts.json pinning vehicle_hold.lua to the host's copy."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleHoldTests.test_guard_a_side_read_from_the_boxes_says_so",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_unread_ways_say_nothing",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_fails_when_unread_ways_claim_a_side"
+      ],
+      "in_game": "pending: as the host's entry."
+    },
+    {
+      "id": "vehicle-victim-class",
+      "issues": [
+        775
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: the shared vehicle_hold.lua takes a player's class from the one their body was made with, never the player state's current pick; only a body with no record is read from its player state (T3BackEndServer#1036). The Starter keeps the file byte for byte.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "env.body_loadout recording each body's loadout id on the host (the Starter has none and takes the least health of the armor).",
+        "shared-contracts.json pinning vehicle_hold.lua to the host's copy."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleHoldTests.test_guard_a_player_keeps_the_class_their_body_was_made_with",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_only_a_body_with_no_record_is_read_from_its_player_state",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_fails_when_a_player_is_read_from_the_player_state"
+      ],
+      "in_game": "pending: as the host's entry."
+    },
+    {
+      "id": "vehicle-pawn-team",
+      "issues": [
+        820
+      ],
+      "summary": "T3BackEndServer#1120, #820: while a player drives or rides, their pawn is the hull, a plain Character with no GetTeamId. The minimap and score-bar player refresh (player_snapshot, runtime.players) called GetTeamId on it and stopped for the whole ride (CTF_SCORE_BAR_ERROR|players; the own arrow stayed where the player boarded), and force-field access would have switched itself off for the match. pawn_team answers a ValCharacter with GetTeamId and any other pawn with the PlayerState that possesses it, its driver's.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The hull's replicated PlayerState being its driver's, as the host's possession gives it.",
+        "Every read of a player's pawn team going through pawn_team (the roster snapshot, the viewer check, force-field access)."
+      ],
+      "guards": [
+        "test_vehicle_pawn_team.PawnTeamTest.test_a_hull_answers_with_its_drivers_team",
+        "test_vehicle_pawn_team.PawnTeamTest.test_every_player_pawn_team_read_goes_through_pawn_team"
+      ],
+      "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
     }
 ]
 }

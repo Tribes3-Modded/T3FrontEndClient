@@ -72,7 +72,7 @@ function build(role,at)
  limits(me,role)
  host={v=me.v,at=me.at};limits(host,role)
  me.MovementMode=5
- local world={};function world:GetAddress()return self end
+ world={};function world:GetAddress()return self end
  local function object(t) t=t or {};function t:GetAddress()return self end;function t:GetWorld()return world end
   function t:HasAuthority()return false end;return t end
  pc=object();pawn=object();ps=object({r_TeamId=2})
@@ -91,9 +91,12 @@ function build(role,at)
  local body=object({RelativeRotation={Pitch=0,Yaw=-90,Roll=0}})
  function body:K2_SetRelativeRotation(r)self.RelativeRotation=r end
  local row={pawn=pawn,actor=actor,team=2,id=1,role=role,hull={body=body,boxes={{}}}}
+ drivenRow=row  -- the held-player tests give its hull a box
  local ground=me.at.Z
- local env={valid=function(o)return type(o)=='table'end,scope=function()end,signature=function()end,report=function()end,
-  host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion}
+ local env={valid=function(o)return type(o)=='table'end,scope=function()end,signature=function()end,
+  report=function(s) if reports then reports[#reports+1]=s end end,
+  host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion,
+  directory=directory,vehicle_rules=vehicleRules}
  -- The height of the ground, and its normal, as the real line gives them: nothing on a face with a normal Z below .65.
  local floor=function(_,x,y)
   if not groundHeight then return -0.0,1,vec(0,0,1) end
@@ -101,7 +104,7 @@ function build(role,at)
   local n=mul(vec(-gx,-gy,1),1/math.sqrt(1+gx*gx+gy*gy))
   if n.Z>=.65 then return groundHeight(x,y),n.Z,n end
  end
- driver=driverFactory(env,world,{lookup=function()return row,root end},floor,sweep)
+ driver=driverFactory(env,world,{lookup=function()return row,root end},floor,sweep,crowd,evict)
 end
 apart=0
 function run(seconds,hz,pressed,jitter)
@@ -125,7 +128,7 @@ ROLES = (('grav_cycle', 95, 3910, 5865), ('assault_tank', 130, 2415, 3450), ('sc
 
 
 class VehicleMotionTests(unittest.TestCase):
-    def start(self, role, height, planes='', rules=None):
+    def start(self, role, height, planes='', rules=None, before=''):
         vm = LuaRuntime(unpack_returned_tuples=True)
         names = {'controls': 'controls', 'hover': 'hover', 'driver': 'driverFactory', 'motion': 'motion'}
         for name, key in names.items():
@@ -136,6 +139,8 @@ class VehicleMotionTests(unittest.TestCase):
         body = re.search(r'local m=pawn\.CharacterMovement\n(.*?)\n  end\n', station, re.S).group(1)
         body = body.replace('pawn.bUseControllerRotationYaw=true', '')
         vm.execute(FIXTURE)
+        if before:
+            vm.execute(before)
         vm.execute("function limits(m,role) local pawn,env={},{hoverFactory=hover,motion=motion,rows={cm_per_unit=1.92}}\n"
                    + body + "\nend")
         if rules:
@@ -304,6 +309,145 @@ class VehicleUphillTests(unittest.TestCase):
             local v=vec(1000,0,0)
             return face({thrust=1,heading=180})(n,want,v)==want and face({thrust=-1,heading=0})(n,want,v)==want
                and face({thrust=1,heading=90})(n,want,v)==want and face({thrust=1,heading=0})(vec(-1,0,0),want,v)==want'''))
+
+
+# The players a hull meets. The hull's one box is 200 x 100 x 80 cm round the hull's place, facing +X; a body is an upright
+# capsule. crowd() and evict() stand in for vehicle_ground.lua's: a body is found where the box passes it along the path,
+# and its room is the test's (false: none; a spot; nil: the check could not be confirmed).
+PLAYERS = r"""
+vehicleRules={crush_speed=20,crush_damage=10000,victim_health_raider=1200,victim_health_technician=1200}
+players,reports={},{}
+local function object(t) function t:GetAddress()return self end;function t:GetWorld()return world end;return t end
+function player(x,y,team,room,extra)
+ local b=object({at=vec(x,y,me.at.Z),team=team,room=room,bInitialized=true,health=900,most=900,
+  PlayerState=object({}),BasedMovement={},RootComponent=object({})})
+ b.CapsuleComponent=object({})
+ function b.CapsuleComponent:GetScaledCapsuleRadius()return 40 end
+ function b.CapsuleComponent:GetScaledCapsuleHalfHeight()return 90 end
+ function b.RootComponent:GetAttachParent()return b.parent end
+ function b:K2_GetActorLocation()return self.at end
+ function b:GetActorEnableCollision()return true end
+ function b:GetHealth()return self.health end
+ function b:GetHealthMax()return self.most end
+ function b:GetTeamId()return self.team end
+ function b:GetClass()return {GetFullName=function()return 'X /Game/P.BP_TopazCharacter_Medium_C' end} end
+ for k,v in pairs(extra or {}) do b[k]=v end
+ players[#players+1]=b
+ return b
+end
+function crowd(car,boxes,path)
+ local x,y,dx=me.at.X,me.at.Y,-path.X
+ local found={}
+ for _,b in ipairs(players) do
+  if b.at.X-40<=x+math.max(dx,0)+100 and b.at.X+40>=x+math.min(dx,0)-100 and math.abs(b.at.Y-y)<=90 then
+   found[#found+1]=b
+  end
+ end
+ return found
+end
+function evict(car,body,boxes,taken) return body.room end
+function reach() return me.at.X+100 end
+"""
+BOX = ("local c={};function c:GetAddress()return self end;function c:GetWorld()return world end;"
+       "function c:K2_GetComponentLocation()return me.at end;"
+       "function c:K2_GetComponentRotation()return {Pitch=0,Yaw=0,Roll=0} end;"
+       "drivenRow.hull.boxes={{component=c,extent=vec(100,50,40)}}")
+
+
+class HeldPlayerTests(unittest.TestCase):
+    """FIX(vehicle-held-prediction) #1044: the Starter stops where the host holds the hull at a player."""
+
+    def drive(self, body, seconds=3, rules=None, hz=60, setup='', hover=None, keys='{W=true}', jitter='nil', warm=2):
+        vm = VehicleMotionTests.start(self, 'grav_cycle', 95, BOX + ';' + setup, rules=hover,
+                                      before=f"directory=[[{RUNTIME.as_posix()}/]];" + PLAYERS
+                                      + (f';vehicleRules={rules}' if rules else ''))
+        vm.execute(f'run({warm},{hz},{keys});' + body + f';far=-math.huge;for i=1,{int(seconds * hz)} do '
+                   f'run(1/{hz},{hz},{keys},{jitter});far=math.max(far,reach()-(target.at.X-40)) end')
+        return vm
+
+    def ahead(self, team, room, extra='nil', **kw):
+        return self.drive(f'target=player(me.at.X+100+40+flat()*.5,0,{team},{room},{extra})', **kw)
+
+    def test_guard_a_teammate_with_no_room_stops_the_hull_before_it(self):
+        for hz in (30, 60, 144):
+            with self.subTest(hz=hz):
+                vm = self.ahead(2, 'false', hz=hz)
+                self.assertLessEqual(vm.eval('far'), 0)  # never inside the player, also as the host replays it
+                self.assertLessEqual(vm.eval('host.at.X+100-(target.at.X-40)'), 0)
+                self.assertLess(vm.eval('flat()'), 60)
+
+    def test_guard_an_enemy_the_crush_kills_is_driven_through(self):
+        vm = self.ahead(1, 'false')
+        self.assertGreater(vm.eval('me.at.X-target.at.X'), 1000)
+
+    def test_guard_a_crush_near_the_edge_is_guessed_to_hold(self):
+        # 900 of 900 health, Medium: the least TA health of its armor is 1200, so a crush of 1260 is 1.05 times it.
+        for damage, holds in ((1260, True), (1500, False)):
+            with self.subTest(damage=damage):
+                vm = self.ahead(1, 'false', rules=f'{{crush_speed=20,crush_damage={damage},victim_health_raider=1200,'
+                                                   'victim_health_technician=1200}')
+                self.assertEqual(vm.eval('far') <= 0, holds)
+
+    def test_a_player_with_room_or_slow_enough_to_hold_follows_the_host(self):
+        vm = self.ahead(2, '{X=0,Y=500,Z=0}')
+        self.assertGreater(vm.eval('me.at.X-target.at.X'), 1000)  # the host puts them aside
+        vm = self.ahead(1, 'false', rules='{crush_speed=100000,crush_damage=10000,victim_health_raider=1200}')
+        self.assertLessEqual(vm.eval('far'), 0)  # below crush speed: held
+
+    def test_guard_an_unconfirmed_check_holds_and_is_reported_once(self):
+        vm = self.ahead(1, 'nil')
+        self.assertLessEqual(vm.eval('far'), 0)
+        sent = [vm.eval(f'reports[{i}]') for i in range(1, vm.eval('#reports') + 1)]
+        self.assertEqual(sent.count('VEHICLE_HOLD_UNKNOWN|1'), 1)
+        self.assertEqual(sent.count('VEHICLE_DRIVER|held|1'), 1)
+
+    def test_guard_the_pilots_own_body_and_the_crew_never_hold(self):
+        seat = ('{parent={GetAddress=function(c)return c end,GetAttachParent=function()return nil end,'
+                'GetOwner=function()return drivenRow.actor end}}')
+        for extra in ('{PlayerState=ps}', seat):
+            with self.subTest(extra=extra):
+                vm = self.ahead(2, 'false', extra=extra)
+                self.assertGreater(vm.eval('me.at.X-target.at.X'), 1000)
+
+    def test_guard_a_held_player_alongside_takes_no_speed(self):
+        vm = self.drive('target=player(me.at.X+300,88,2,false)')
+        self.assertAlmostEqual(vm.eval('flat()'), 3910, delta=3910 * .03)
+        self.assertGreater(vm.eval('me.at.X-target.at.X'), 1000)
+
+    def test_guard_the_turn_waits_while_a_player_holds_the_hull(self):
+        vm = self.ahead(2, 'false')
+        vm.execute('before=yaw;run(.5,60,{W=true,A=true})')
+        self.assertEqual(vm.eval('yaw'), vm.eval('before'))
+        vm.execute('players={};run(.5,60,{W=true,A=true})')
+        self.assertNotEqual(vm.eval('yaw'), vm.eval('before'))
+
+    def test_guard_a_slide_off_a_held_player_never_enters_a_wall(self):
+        # A player at the front corner turns the move into a slide to the right, where a wall stands 5 cm away.
+        vm = self.drive('target=player(me.at.X+100+20+flat()*.5,80,2,false);planes={{n={X=0,Y=1,Z=0},d=me.at.Y-5}}')
+        self.assertLessEqual(vm.eval('deepest'), 0)
+        self.assertLessEqual(vm.eval('far'), 0)
+
+    def test_guard_nothing_owed_drives_into_a_held_player(self):
+        for hz, jitter in ((30, '.4'), (60, '.4'), (144, '.4')):
+            with self.subTest(hz=hz):
+                vm = self.ahead(2, 'false', hz=hz, jitter=jitter)
+                self.assertLessEqual(vm.eval('far'), 0)
+
+    def test_guard_a_hold_neither_ends_nor_keeps_a_boost(self):
+        # The boost lasts about 1.5 s in this world, so the player stands close and the hold is short.
+        vm = self.drive('target=player(me.at.X+100+40+flat()*.15,0,2,false)', seconds=.5, warm=.4,
+                        hover="{handling='full'}", keys='{W=true,LeftShift=true}')
+        self.assertLessEqual(vm.eval('far'), 0)
+        self.assertLess(vm.eval('flat()'), 60)
+        self.assertGreater(vm.eval('roll'), 1)  # still boosting while the key is down
+        vm.execute('run(.25,60,{W=true})')
+        self.assertLessEqual(vm.eval('roll'), 1)  # released: the stop at the player does not keep it going
+
+    def test_without_the_hold_rules_the_driver_drives_as_before(self):
+        vm = VehicleMotionTests.start(self, 'grav_cycle', 95, BOX,
+                                      before="directory=[[/nowhere/]];" + PLAYERS)
+        vm.execute('run(2,60,{W=true});target=player(me.at.X+600,0,2,false);run(2,60,{W=true})')
+        self.assertGreater(vm.eval('me.at.X-target.at.X'), 1000)
 
 
 if __name__ == '__main__':

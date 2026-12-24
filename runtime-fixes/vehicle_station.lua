@@ -312,9 +312,11 @@ return function(env)
    if not driver then
     if not (valid(pc) and same(pc:GetWorld(),world) and pc:IsLocalPlayerController()
             and not pc:HasAuthority() and (lookup(pc.Pawn) or view.passengerRow(pc))) then return end
-    local floor,remove,sweep,_,_,probe=env.groundFactory(ctx)
+    -- FIX(vehicle-held-prediction) #1044: the driver asks the same ground for the bodies along its move and where
+    -- each could go, as the host's crowd does. Depends on: vehicle_ground.lua returning crowd and evict seventh and eighth.
+    local floor,remove,sweep,_,_,probe,crowd,evict=env.groundFactory(ctx)
     removeGround=remove
-    driver=env.driverFactory(env,world,view,floor,sweep)
+    driver=env.driverFactory(env,world,view,floor,sweep,crowd,evict)
     camera=env.viewFactory(env,world,view,probe)
    end
    camera.tick(pc,now)

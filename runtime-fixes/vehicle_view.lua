@@ -7,6 +7,8 @@ return function(env,world,view,probe)
  -- FIX(vehicle-exit-view) #749: the exit restore, armed by the pawn change or by the ride ending first.
  -- Depends on: restoreEyes below clearing these on a new ride, an error or close.
  local returning,checking,clockNow
+ -- vehicle-exit-view-settle: a first-person switch we owe after leaving the game in third person.
+ local owed
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  -- FIX(vehicle-driver-view) #258
@@ -46,7 +48,10 @@ return function(env,world,view,probe)
     -- FIX(vehicle-exit-view) #749: the host can end the ride (seat row, parked hull) a tick
     -- before the client sees the infantry pawn. Arm the restore now, for the pawn change.
     -- Depends on: our own chase camera still being the view target when the ride ends.
-    if same(p,s.pawn) then returning={pc=s.pc,ps=s.ps,team=s.team,pawn=s.pawn,armed=clockNow} end
+    if same(p,s.pawn) then
+     returning={pc=s.pc,ps=s.ps,team=s.team,pawn=s.pawn,armed=clockNow}
+     env.report('VEHICLE_RIDE_END|'..tostring(s.id)..'|seen=ride_ended')
+    end
    end
   end)
   s.camera:K2_DestroyActor()
@@ -162,15 +167,112 @@ return function(env,world,view,probe)
   s.noted=true
   env.report('VEHICLE_EXIT_VIEW|'..outcome)
  end
+ -- FIX(vehicle-exit-view-settle) #1107: after a ride ends the body is still attached, flying or without collision for a
+ -- moment. A third/first switch in that moment left the camera in the chest. The restore now goes to real third person,
+ -- waits until the body has settled (ours, detached, walking or falling, collision on) for SETTLE_TICKS ticks in a row,
+ -- then goes back to first person and checks every CHECK_EVERY s for CHECK_S s. A check that sees the body visible to
+ -- its owner or the camera away from the eyes starts the cycle again, up to CYCLES times. It never acts while the game
+ -- is in third person on its own, nor once the pawn has changed, died, lost its initialization or another view (death
+ -- or spectator camera) has the screen. Every probe is read on its own; one line gives the values and probe errors.
+ -- Depends on: possessed() rejecting dead and spectating players; Pawn.CharacterMovement.MovementMode (1 walking,
+ -- 3 falling); RootComponent:GetAttachParent(); GetActorEnableCollision(); TopPlayerController.IsThirdPerson/Toggle.
+ local SETTLE_TICKS,SETTLE_S,CHECK_EVERY,CHECK_S,CYCLES,CAMERA_CM,OWED_S=3,3,.25,3,4,40,30
+ local function probe(errs,name,fn)
+  local ok,v=pcall(fn)
+  if ok then return v end
+  errs[#errs+1]=name..':'..tostring(v):gsub('[|;\r\n]',' '):sub(1,80)
+ end
+ local function bit(v) return v==true and '1' or v==false and '0' or '?' end
+ -- The body the ride ended into, still ours, alive, initialized and on screen.
+ local function steady(pc,s)
+  local p=possessed(pc)
+  if p and same(p,s.body) and p.bInitialized and same(pc:GetViewTarget(),p) then return p end
+ end
+ local function bodyState(p)
+  local errs={}
+  local attached=probe(errs,'attach',function()
+   env.signature('/Script/Engine.SceneComponent:GetAttachParent',{{'ReturnValue','ObjectProperty',0}})
+   return valid(p.RootComponent:GetAttachParent())
+  end)
+  local mode=probe(errs,'mode',function()return p.CharacterMovement.MovementMode end)
+  local collision=probe(errs,'collision',function()
+   env.signature('/Script/Engine.Actor:GetActorEnableCollision',{{'ReturnValue','BoolProperty',0}})
+   return p:GetActorEnableCollision()
+  end)
+  return attached==false and (mode==1 or mode==3) and collision==true,
+   'attached='..bit(attached)..'|mode='..tostring(mode or '?')..'|collision='..bit(collision),errs
+ end
+ local function payOwed(pc,now)
+  local o=owed
+  if not o then return end
+  if not same(pc,o.pc) or now<o.at or now-o.at>OWED_S then
+   owed=nil
+   return env.report('VEHICLE_EXIT_VIEW_OWED|expired')
+  end
+  local p=possessed(pc)
+  if not (p and p.bInitialized and same(pc:GetViewTarget(),p) and same(pc.AcknowledgedPawn,p)) then return end
+  owed=nil
+  if pc:IsThirdPerson()~=true then return env.report('VEHICLE_EXIT_VIEW_OWED|already_first') end
+  pc:ToggleThirdPerson()
+  env.report('VEHICLE_EXIT_VIEW_OWED|first_person|third='..bit(pc:IsThirdPerson()))
+ end
+ local function sayCycle(s,outcome,values,errs)
+  local line=outcome..'|cycles='..tostring(s.cycle or 0)..'|settle_ticks='..tostring(s.ticks or 0)
+  if values then line=line..'|'..values end
+  if errs and #errs>0 then line=line..'|errors='..table.concat(errs,';') end
+  note(s,line:sub(1,400))
+ end
  local function restoreEyes(pc,p,now)
   local s=returning
   if not s then return end
-  local function skip(why) returning=nil;note(s,'skipped|'..why) end
+  local function skip(why)
+   returning=nil
+   if not s.cycle then return note(s,'skipped|'..why) end
+   -- vehicle-exit-view-settle: we put the game in third person; the next live body gets first person back.
+   if s.phase=='settle' then owed={pc=pc,at=now} end
+   sayCycle(s,'stopped|'..why)
+  end
   if not same(pc,s.pc) then return skip('controller') end
   if not here(s.ps) or (valid(pc.PlayerState) and not same(pc.PlayerState,s.ps)) then return skip('player_state') end
   if s.ps.r_bDead~=false then return skip('dead') end
   if s.ps.bIsSpectator or s.ps.bOnlySpectator then return skip('spectator') end
   if s.ps.r_TeamId~=s.team then return skip('team') end
+  if s.phase then
+   local body=steady(pc,s)
+   local function stop(why,values,errs)
+    returning=nil
+    -- We put the game in third person: the player's next live body gets first person back.
+    if s.phase=='settle' and why=='changed' then owed={pc=pc,at=now} end
+    if not s.cycle then return note(s,'skipped|'..why) end
+    return sayCycle(s,'stopped|'..why,values,errs)
+   end
+   if not body then return stop('changed') end
+   env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
+   env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
+   if s.phase=='third' then
+    -- vehicle-exit-view-settle: never act while the game is in third person on its own.
+    if pc:IsThirdPerson()~=false then return stop('third_person') end
+    pc:ToggleThirdPerson()
+    if pc:IsThirdPerson()~=true then return stop('toggle_no_effect') end
+    s.phase,s.since,s.ticks,s.cycle='settle',now,0,(s.cycle or 0)+1
+    return
+   end
+   if pc:IsThirdPerson()~=true then return stop('left_third') end
+   local ok,values,errs=bodyState(body)
+   if now<s.since or now-s.since>SETTLE_S then
+    -- Never settled: back to first person as before, and say what the body was doing.
+    pc:ToggleThirdPerson()
+    s.phase=nil
+    return stop('settle_timeout',values..'|third='..bit(pc:IsThirdPerson()),errs)
+   end
+   s.ticks=ok and s.ticks+1 or 0
+   if s.ticks<SETTLE_TICKS then return end
+   pc:ToggleThirdPerson()
+   if pc:IsThirdPerson()~=false then return stop('toggle_no_effect') end
+   returning=nil
+   checking={s=s,pc=pc,p=body,at=now,next=now+CHECK_EVERY}
+   return
+  end
   if not s.at then
    -- Armed when the ride ended: wait for the pawn change. Still seated after 10 s is not an exit.
    if valid(pc.Pawn) and same(pc.Pawn,s.pawn) then
@@ -194,34 +296,47 @@ return function(env,world,view,probe)
   if pc:IsLookInputIgnored() then s.waiting='look_ignored';return end
   -- Wait one complete tick for the possession restart to settle.
   if not s.ready then s.ready=true;return end
-  returning=nil
   env.signature('/Script/Topaz.TopPlayerController:IsThirdPerson',{{'ReturnValue','BoolProperty',0}})
   env.signature('/Script/Topaz.TopPlayerController:ToggleThirdPerson',{})
-  if pc:IsThirdPerson()~=false then return note(s,'skipped|third_person') end
-  pc:ToggleThirdPerson()
-  if pc:IsThirdPerson()~=true then return note(s,'skipped|toggle_no_effect') end
-  if not (same(possessed(pc),p) and same(pc:GetViewTarget(),p)) then return note(s,'skipped|changed_during_toggle') end
-  pc:ToggleThirdPerson()
-  -- Check one tick later what the player sees, so a live test settles a body that didn't refresh.
-  checking={s=s,pc=pc,p=p,at=now}
+  if pc:IsThirdPerson()~=false then returning=nil;return note(s,'skipped|third_person') end
+  -- vehicle-exit-view-settle: real third person first; restoreEyes() goes on from here each tick.
+  s.phase='third'
+  return restoreEyes(pc,p,now)
  end
  local function checkEyes(pc,now)
   local c=checking
-  if not c or now<=c.at then return end
-  checking=nil
-  local function bit(v) return v==true and '1' or v==false and '0' or '?' end
-  local ok,third,cm,noSee=pcall(function()
+  if not c then return end
+  local s=c.s
+  local function stop(outcome,values,errs) checking=nil;return sayCycle(s,outcome,values,errs) end
+  if not same(pc,c.pc) or not steady(pc,s) then return stop('stopped|changed',c.values,c.errs) end
+  if now<c.next then return end
+  c.next=now+CHECK_EVERY
+  -- vehicle-exit-view-settle: each probe on its own, so one that fails names itself and the rest still count.
+  local errs={}
+  local third=probe(errs,'third',function()return pc:IsThirdPerson() end)
+  local lens=probe(errs,'camera',function()
    env.signature('/Script/Engine.PlayerCameraManager:GetCameraLocation',{{'ReturnValue','StructProperty',0}})
-   env.signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
-   local a,b=pc.PlayerCameraManager:GetCameraLocation(),c.p:GetPawnViewLocation()
-   local d=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2)
-   local mesh,noSee=c.p.Mesh,nil
-   if valid(mesh) then noSee=mesh.bOwnerNoSee end
-   return pc:IsThirdPerson(),math.floor(d+.5),noSee
+   return pc.PlayerCameraManager:GetCameraLocation()
   end)
-  if not ok then return note(c.s,'restored|check_unavailable') end
-  if not same(possessed(pc),c.p) then return note(c.s,'restored|check_changed') end
-  note(c.s,'restored|third='..bit(third)..'|camera_cm='..tostring(cm)..'|body_hidden='..bit(noSee))
+  local eyes=probe(errs,'eyes',function()
+   env.signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
+   return c.p:GetPawnViewLocation()
+  end)
+  local cm=lens and eyes and probe(errs,'distance',function()
+   return math.floor(math.sqrt((lens.X-eyes.X)^2+(lens.Y-eyes.Y)^2+(lens.Z-eyes.Z)^2)+.5)
+  end)
+  local noSee=probe(errs,'body',function()return c.p.Mesh.bOwnerNoSee end)
+  c.values='third='..bit(third)..'|camera_cm='..tostring(cm or '?')..'|body_hidden='..bit(noSee)
+  c.errs=errs
+  if third==true then return stop('stopped|player_third',c.values,errs) end
+  if noSee==false or (type(cm)=='number' and cm>CAMERA_CM) then
+   if (s.cycle or 0)>=CYCLES then return stop('unrestored',c.values,errs) end
+   checking=nil
+   s.phase,s.ticks='third',0
+   returning=s
+   return
+  end
+  if now-c.at>=CHECK_S then return stop('restored',c.values,errs) end
  end
  -- FIX(vehicle-pilot-camera-handoff) backend #926, Starter #258
  -- Depends on: vehicle_fleet.lookup returning only the unique verified model for this pawn.
@@ -253,6 +368,7 @@ return function(env,world,view,probe)
    local target=pc:GetViewTarget()
    if not valid(target) or same(target,old.camera) or same(target,old.pawn) or same(target,pc.Pawn) then
     returning={pc=pc,ps=old.ps,team=old.team,pawn=old.pawn,armed=now,at=now}
+    env.report('VEHICLE_RIDE_END|'..tostring(old.id)..'|seen=pawn_changed')
    else
     note({},'skipped|other_view_at_exit')
    end
@@ -302,7 +418,7 @@ return function(env,world,view,probe)
   if prior and not valid(target) then resume=prior;return end
   if not same(target,p) then return end
   attempted=p
-  returning,checking=nil,nil
+  returning,checking,owed=nil,nil,nil
   open(pc,p,r)
   adjust(pc,p,r,now)
  end
@@ -313,6 +429,10 @@ return function(env,world,view,probe)
   local ok,why=pcall(update,pc,now)
   if ok and returning and not active then ok,why=pcall(function()restoreEyes(pc,possessed(pc),now)end) end
   if ok and checking and not active then ok,why=pcall(checkEyes,pc,now) end
+  if owed and not active then
+   local paid,err=pcall(payOwed,pc,now)
+   if not paid then owed=nil;env.report('VEHICLE_VIEW_ERROR|'..tostring(err):sub(1,160)) end
+  end
   if not ok then
    release()
    if returning then note(returning,'skipped|error') end
@@ -329,6 +449,16 @@ return function(env,world,view,probe)
   local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
   local function step()
    local s=returning or checking and checking.s
+   if not s and owed then
+    local paid,err=pcall(function()
+     env.scope()
+     if not env.live() then owed=nil;return end
+     payOwed(owed.pc,clock:GetTimeSeconds(world))
+    end)
+    if not paid then owed=nil;env.report('VEHICLE_VIEW_ERROR|'..tostring(err):sub(1,160)) end
+    if owed then ExecuteInGameThreadWithDelay(16,step) end
+    return
+   end
    if not s then return end
    local ok,why=pcall(function()
     env.scope()
@@ -346,7 +476,7 @@ return function(env,world,view,probe)
     returning,checking=nil,nil
     note(s,'skipped|error')
     env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
-   elseif returning or checking then
+   elseif returning or checking or owed then
     ExecuteInGameThreadWithDelay(16,step)
    end
   end

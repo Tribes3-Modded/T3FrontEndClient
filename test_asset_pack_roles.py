@@ -7,7 +7,9 @@ vehicle scenery, a held tool is never placed, and today's TA-BASE gives the same
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 from lupa.lua54 import LuaRuntime
 
@@ -53,11 +55,14 @@ class SharedRulesTest(unittest.TestCase):
         # FIX(asset-pack-neutral-team) guard: repair stations take 1, 2 or 255; the inventory station, turret and
         # sensor only 255 (team ones stay retail placements).
         self.assertEqual(self.check(actor('a', 'inventory_station', 255), actor('b', 'repair_station', 1),
-                                    actor('c', 'base_turret', 255), actor('d', 'sensor', 255)), (4, None, 0))
-        for bad in (actor('a', 'base_turret', 1), actor('a', 'sensor', 2), actor('a', 'inventory_station', 3),
-                    actor('a', 'inventory_station', 1), actor('a', 'inventory_station', 2),
-                    actor('a', 'generator', 255), actor('a', 'repair_tool', 255)):
+                                    actor('c', 'base_turret', 255), actor('d', 'sensor', 255))[:3], (4, None, 0))
+        for bad in (actor('a', 'generator', 255), actor('a', 'repair_tool', 255)):
             self.assertEqual(self.check(bad), (None, 'actor_1'), bad)
+        # FIX(asset-pack-plain-actor-skip) guard: a plain actor with the wrong team is skipped by name, as on the host.
+        for bad in (actor('a', 'base_turret', 1), actor('a', 'sensor', 2), actor('a', 'inventory_station', 3),
+                    actor('a', 'inventory_station', 1), actor('a', 'inventory_station', 2)):
+            count, problem, _, skipped = self.check(bad)
+            self.assertEqual((count, problem, dict(skipped)), (0, None, {'a': 'team'}), bad)
 
     def test_a_held_tool_is_never_a_row(self):
         # FIX(asset-pack-held-role) guard: the repair tool never becomes runtime collision on this client.
@@ -181,6 +186,53 @@ class TeamLookDrawTest(unittest.TestCase):
                      "show_model(row,radar,entry.id,'sensor',entry.source_transform,true,entry.team)",
                      "show_model(row,actor,packActor.id,packActor.role,packActor.source_transform,false,packActor.team)"):
             self.assertIn(call, client)
+
+
+
+class PlainActorSkipClientTest(unittest.TestCase):
+    """T3BackEndServer#1117: this Starter skips the bad plain actor the host skips, and the match goes on."""
+    run_lua = tap.ClientLuaTest.run_lua
+
+    def test_a_bad_plain_actor_is_skipped_and_the_others_placed(self):
+        # FIX(asset-pack-plain-actor-skip) guard: a named line, no runtime error, the kept actors placed once.
+        actors = '{' + actor('is1', 'inventory_station', 255) + ',' + actor('bt1', 'base_turret', 1) + ',' + \
+                 actor('rs1', 'repair_station', 2) + '}'
+        rows = neutral_rows(('inventory_station', 'repair_station'))
+        log, _ = self.run_lua(apc.lua_value(rows), tap.ClientLuaTest.LAYOUT, actors=actors)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertEqual(lines.count('ASSET_PACK_ACTOR_SKIPPED|id=bt1|role=base_turret|reason=team'), 1)
+        for ident in ('is1', 'rs1'):
+            self.assertEqual(sum(line.startswith(f'ASSET_PACK_ACTOR|id={ident}|') for line in lines), 1, ident)
+        self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_ACTOR|id=bt1|')], lines)
+
+    def test_a_starter_only_spawn_failure_still_draws_the_model_without_collision(self):
+        # FIX(asset-pack-plain-actor-skip) guard: the host blocks there, so the player must see the object.
+        with tempfile.TemporaryDirectory() as folder:
+            failing = Path(folder) / 'shapes.lua'
+            failing.write_text('local m=dofile(' + json.dumps(SHAPES.as_posix()) + ')\nlocal real=m.place_actor\n'
+                               'm.place_actor=function(ue,rows,a) if a.id=="is1" then return nil,"actor_spawn" end '
+                               'return real(ue,rows,a) end\nreturn m\n', encoding='utf-8')
+            models = ('{inventory_station={mesh="' + ROOT_TA + '/Station/SM_Inventory.SM_Inventory",kind="static",'
+                      'pack="TA-BASE",version="v"}}')
+            with mock.patch.object(tap, 'SHAPES', failing):
+                log, _ = self.run_lua(apc.lua_value(neutral_rows(('inventory_station',))), tap.ClientLuaTest.LAYOUT,
+                                      actors='{' + actor('is1', 'inventory_station', 255) + '}', models=models)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_ACTOR_SKIPPED|id=is1|role=inventory_station|reason=spawn_actor_spawn', lines)
+        self.assertIn('ASSET_PACK_MODEL|id=is1|role=inventory_station|pack=TA-BASE|version=v', lines)
+        bare = self.lua.globals().spawned[1]
+        self.assertEqual(len(bare.added), 1)  # the model alone: no collision component
+
+    def test_vehicles_need_a_real_pair_and_plain_failures_are_skips(self):
+        client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
+        self.assertIn("assert(not row.asset_pack_gameplay.vehicles or (stationPairs or 0)>0,'vehicle_station_pair_required')",
+                      client)
+        self.assertIn('module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)', client)
+        self.assertIn('for _,packActor in ipairs(module().kept_actors(row.asset_pack_actors,skipped)) do', client)
+        self.assertIn("if not actor and module().PLAIN_ROLES[packActor.role] then", client)
+        self.assertIn("assert(actor,'actor_failed='", client)
 
 
 if __name__ == '__main__':

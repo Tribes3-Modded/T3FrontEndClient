@@ -2,13 +2,65 @@
 -- The caller owns focus, station bindings, probes and any request to leave a seat.
 -- FIX(vehicle-pad-and-binding) backend #890, Starter #258
 -- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
-return function(env,world,view,floor,sweep)
+return function(env,world,view,floor,sweep,crowd,evict)
  local valid=env.valid
  local session,closed,unheard
  local told={} -- the host's last word on each vehicle's boost energy
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
+ -- FIX(vehicle-held-prediction) #1044: where the host holds the hull at a player (no room to put them aside and no
+ -- crush that kills), the driver stops there too, instead of driving in and being put back. The rules are the host's
+ -- own (vehicle_hold.lua); what the Starter can't judge is guessed to hold, and so is a crush near the edge.
+ -- Depends on: vehicle_station.lua handing the ground's crowd and evict; the host sending its crush numbers in every
+ -- vehicle match (gameplay_settings 'always'); vehicle_hold.lua pinned identical in host and Starter. Without the
+ -- file, or without crowd and evict, the driver drives as before.
+ local hold,holdUnknown
+ if crowd and evict then
+  local ok,rules=pcall(function() return assert(loadfile(env.directory..'vehicle_hold.lua'))()(env) end)
+  if ok then hold=rules else env.report('VEHICLE_HOLD_UNAVAILABLE|'..tostring(rules):sub(1,120)) end
+ end
+ -- The driver's own body and the crew ride with the vehicle (the host turns their collision off; the Starter may not
+ -- see that), so a body of the pilot's or one attached to the vehicle never holds it. Unreadable: never holds either.
+ local function aboard(s,body,car)
+  local ok,yes=pcall(function()
+   if same(body.PlayerState,s.ps) then return true end
+   local c=body.RootComponent
+   for _=1,8 do
+    c=c:GetAttachParent()
+    if not valid(c) then return false end
+    local o=c:GetOwner()
+    if same(o,car) or same(o,s.actor) then return true end
+   end
+   return true
+  end)
+  return not ok or yes
+ end
+ -- The ways into the bodies that hold the hull along nextV this frame, or nil when none does.
+ local function holding(s,pawn,boxes,nextV,frame)
+  local n=math.sqrt(nextV.X^2+nextV.Y^2+nextV.Z^2)
+  if not (n>0 and finite(n)) then return end
+  local k=frame+3/n  -- this frame's move and a 3 cm skin, seen from where it ends
+  local bodies=crowd(pawn,boxes,{X=-nextV.X*k,Y=-nextV.Y*k,Z=-nextV.Z*k})
+  if not bodies then return end
+  local into,ways,taken
+  for _,body in ipairs(bodies) do
+   if not aboard(s,body,pawn) and hold.eligible(pawn,body,nil,here) then
+    taken=taken or {}
+    local spot=evict(pawn,body,boxes,taken)
+    if spot==nil and not holdUnknown then holdUnknown=true;env.report('VEHICLE_HOLD_UNKNOWN|'..s.id) end
+    if type(spot)=='table' then taken[#taken+1]=spot end
+    local ok,victim=pcall(body.GetTeamId,body)
+    if not ok or victim==nil then victim=s.team end  -- as the host: an unreadable team is the driver's
+    if hold.holds(body,spot,nextV,hold.share(s.team,victim,'player','crush'),hold.guess_margin) then
+     into=into or hold.sides(pawn,boxes)
+     ways=ways or {}
+     for _,w in ipairs((into(body))) do ways[#ways+1]=w end
+    end
+   end
+  end
+  return ways
+ end
  local function pilot(pc,pawn)
   if not (here(pc) and pc:IsLocalPlayerController()==true and pc:HasAuthority()==false
       and here(pawn) and pawn:HasAuthority()==false and same(pc.Pawn,pawn) and same(pawn.Controller,pc)
@@ -142,23 +194,46 @@ return function(env,world,view,floor,sweep)
   local frame=math.max(dt,.004)
   local lead=math.min(.07,math.max(.025,frame*2))
   local touched
+  local surfaces={}  -- the walls and ground this frame's contact met
   local drive=s.hover and s.hover.drive
   a=drive and drive.hold(a,v,frame,command.limits) or env.motion.hold(a,v,frame,s.hover and s.hover.maxSpeed or 9430)
   a,touched=env.motion.contact(a,v,frame,lead,function(delta)
    delta.yaw=turn
    local blocked,_,contact=sweep(pawn,pawn,row.hull.boxes,delta)
+   if blocked~=false and contact and contact.normal then surfaces[#surfaces+1]=contact.normal end
    return blocked,contact
   -- FIX(vehicle-uphill-drive) #1037
   -- Depends on: vehicle_hover.lua's face().
   end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
   if drive and touched then a=drive.hold(a,v,frame,command.limits) end
+  -- FIX(vehicle-held-prediction) #1044: no part of the move into a held player; the turn waits, as it does at a wall.
+  -- Depends on: vehicle_hold.lua's within() as the host's speed check uses it.
+  local nextV={X=v.X+a.X*frame,Y=v.Y+a.Y*frame,Z=v.Z+a.Z*frame}
+  local held=hold and holding(s,pawn,row.hull.boxes,nextV,frame)
+  local uncut=a
+  if held then
+   local go=hold.within(nextV,held,#surfaces>0 and surfaces or nil)
+   if go.X~=0 or go.Y~=0 or go.Z~=0 then
+    local stuck=sweep(pawn,pawn,row.hull.boxes,{X=go.X*frame,Y=go.Y*frame,Z=go.Z*frame})
+    if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
+    if stuck~=false then go={X=0,Y=0,Z=0} end
+   end
+   a={X=(go.X-v.X)/frame,Y=(go.Y-v.Y)/frame,Z=(go.Z-v.Z)/frame}
+   command.heading=yaw
+   if not s.held then s.held=true;env.report('VEHICLE_DRIVER|held|'..s.id) end
+  end
   if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
   s.blocked=touched
   -- FIX(vehicle-steady-speed) #1037
   -- Depends on: vehicle_station.lua setting env.motion's movement limits on both sides.
   s.motion=s.motion or {}
+  -- What one frame could not express is never owed into a held player either.
+  local owed=s.motion.owed
+  if held and owed then s.motion.owed=hold.within(owed,held) end
   a=env.motion.submit(s.motion,a,v,frame)
+  -- The boost test below reads the drive's own acceleration: the hold's stop says nothing about the boost.
+  local drove=held and env.motion.submit({owed=owed},uncut,v,frame) or a
   local input={X=a.X/limit,Y=a.Y/limit,Z=a.Z/limit}
   -- A local pilot mesh has no replicated pose. Match the host's +Y
   -- mesh basis without writing to a replicated actor or steering the pawn.
@@ -185,7 +260,7 @@ return function(env,world,view,floor,sweep)
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
-  s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(a.X^2+a.Y^2+a.Z^2)>=limit*.99) or s.stick
+  s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or s.stick
   s.boosted=s.sent>1
   pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
