@@ -3957,7 +3957,7 @@
       "issues": [
         1112
       ],
-      "summary": "T3BackEndServer#1112: TA's neutral team 255 only on inventory_station, repair_station, base_turret and sensor. Stations and neutral objects are unlinked plain pack actors this client builds itself and draws with their pack model; only the vehicle station and pad take the vehicle scenery, and plain actors never count as a vehicle station pair. Today's TA-BASE gives the same rows.",
+      "summary": "T3BackEndServer#1112: TA's neutral team 255 only on inventory_station, repair_station, base_turret and sensor. Repair stations (any team) and neutral inventory stations, turrets and sensors (255 only) are unlinked plain pack actors this client builds itself and draws with their pack model; only the vehicle station and pad take the vehicle scenery, and plain actors never count as a vehicle station pair. Today's TA-BASE gives the same rows.",
       "code": [
         "asset_pack_contract.py",
         "runtime-fixes/asset_pack_shapes.lua",

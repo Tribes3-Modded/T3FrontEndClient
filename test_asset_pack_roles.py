@@ -49,10 +49,12 @@ class SharedRulesTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(apc.lua_value(rows).encode()).hexdigest(), FIXTURE_ROWS_BEFORE)
 
     def test_team_rules_per_role(self):
-        # FIX(asset-pack-neutral-team) guard: stations take 1, 2 or 255; the turret and sensor only 255.
+        # FIX(asset-pack-neutral-team) guard: repair stations take 1, 2 or 255; the inventory station, turret and
+        # sensor only 255 (team ones stay retail placements).
         self.assertEqual(self.check(actor('a', 'inventory_station', 255), actor('b', 'repair_station', 1),
                                     actor('c', 'base_turret', 255), actor('d', 'sensor', 255)), (4, None, 0))
         for bad in (actor('a', 'base_turret', 1), actor('a', 'sensor', 2), actor('a', 'inventory_station', 3),
+                    actor('a', 'inventory_station', 1), actor('a', 'inventory_station', 2),
                     actor('a', 'generator', 255), actor('a', 'repair_tool', 255)):
             self.assertEqual(self.check(bad), (None, 'actor_1'), bad)
 
