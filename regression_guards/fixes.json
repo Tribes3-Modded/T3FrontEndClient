@@ -4475,6 +4475,24 @@
         "test_vehicle_steering.VehicleViewPitchCameraTests.test_guard_the_camera_swings_around_the_hull_as_the_driver_looks"
       ],
       "in_game": "Pending on GameServer01: drive the Grav Cycle and move the mouse up and down, with Original and Simple physics: the camera swings around the bike, stops at 82 degrees down and 90 up, and the bike stays level; set the lobby's look limits to 0 and the view stays level."
+    },
+    {
+      "id": "grav-cycle-gun",
+      "issues": [
+        926,
+        927
+      ],
+      "summary": "The Grav Cycle's driver holds fire: while fire is held the Starter renews the request every 0.15 s, with no countdown, and shows the host's reloading and firing-cone replies. The host fires on its own clock; other seats keep one request every 1.4 s.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The host holding the trigger longer than the renewal (backend vehicle_weapon.lua HOLD 0.3 s) and its relay allowing a request every 0.1 s."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_held_fire_renews_the_grav_cycle_trigger"
+      ],
+      "in_game": "Pending on GameServer01: hold fire on the Grav Cycle; 12 shots at 0.1 s, then Reloading for 2 s."
     }
 ]
 }

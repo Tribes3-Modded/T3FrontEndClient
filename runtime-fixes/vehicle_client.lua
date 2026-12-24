@@ -218,13 +218,19 @@ return function(env)
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
+ -- FIX(grav-cycle-gun) backend #926: the Grav Cycle's driver holds fire. While fire is held, the request is renewed
+ -- every RENEW, and the host fires on its own clock while the latest request is recent. An older host takes each
+ -- request as one shot, as before.
+ -- Depends on: the host holding the trigger longer than RENEW (vehicle_weapon.lua HOLD) and its relay allowing it.
+ local RENEW,holding=.15,false
  -- FIX(vehicle-fire-feedback) backend #926
  -- Depends on: the host's private T3VehicleStationV1 receipt and the exact
  -- bound crew member. Never render raw server text or another ride's reason.
  local fireMessages={
   no_mounts='Vehicle weapon unavailable',no_weapon='No weapon in this seat',
   not_ready='Weapon not ready',not_confirmed='Waiting for seat confirmation',
-  cooldown='Weapon recharging',muzzle_blocked='Muzzle blocked',
+  cooldown='Weapon recharging',muzzle_blocked='Muzzle blocked',reloading='Reloading',
+  out_of_cone='Turn toward the target',
   trace_unavailable='Weapon trace unavailable',ray_unconfirmed='Shot not confirmed',
   weapon_error='Vehicle weapon unavailable'
  }
@@ -537,6 +543,7 @@ return function(env)
    return false
   end
   local reason
+  holding=row.role=='grav_cycle' and not passenger
   if not enabled then reason='controls'
   elseif exiting then reason='leaving'
   elseif passenger and row.role~='assault_tank' then reason='no_weapon'
@@ -555,7 +562,7 @@ return function(env)
     return true,'Release fire to arm'
    else
     if now>=nextFire then
-     nextFire=now+1.4
+     nextFire=now+(holding and RENEW or 1.4)
      due=0
      env.report('VEHICLE_ACTION|fire|'..row.id)
      fireState('sent')
@@ -740,7 +747,7 @@ return function(env)
     local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926
     -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.
-    if showFire and not warning and now<nextFire and now>=due then
+    if showFire and not holding and not warning and now<nextFire and now>=due then
      local tenths=math.min(14,math.ceil((nextFire-now)*10))
      warning=('Next trigger in %.1f s'):format(tenths/10)
     end

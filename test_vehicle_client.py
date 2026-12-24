@@ -1026,8 +1026,8 @@ class VehicleClientTests(unittest.TestCase):
                                   ('no_hull', 'release', 'armed', 'sent', 'input_error')])
 
     def test_fire_interval_is_visible_without_queuing_a_second_click(self):
-        for role, passenger in (('grav_cycle', False), ('scout_flier', False),
-                                ('assault_tank', False), ('assault_tank', True)):
+        # The Grav Cycle's driver holds fire instead (test_held_fire_renews_the_grav_cycle_trigger).
+        for role, passenger in (('scout_flier', False), ('assault_tank', False), ('assault_tank', True)):
             with self.subTest(role=role, passenger=passenger):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(42,'{role}',{str(passenger).lower()});tick()")
@@ -1045,8 +1045,24 @@ class VehicleClientTests(unittest.TestCase):
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|42'] * 2)
 
+    def test_held_fire_renews_the_grav_cycle_trigger(self):
+        """FIX(grav-cycle-gun) backend #926: held fire renews the request every 0.15 s, with no countdown."""
+        run = self.start(WEAPON_FIXTURE)
+        run("mount(26,'grav_cycle')")
+        run("""
+            tick(held);assert(#actions==0)
+            tick();tick(held);assert(#actions==1)
+            tick(held,.1);assert(#actions==1 and not label.text:find('Next trigger'))
+            tick(held,.06);assert(#actions==2)
+            tick(held,.15);assert(#actions==3)
+            tick({},.15);tick({},.15);assert(#actions==3,'released fire sends nothing')
+            service.stationReply(pc,'fire|26|reloading')
+            tick({},.02);assert(label.text:find('Reloading'))
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|26'] * 3)
+
     def test_fire_arms_on_release_and_rate_limits_all_three_drivers(self):
-        for role in ('grav_cycle', 'assault_tank', 'scout_flier'):
+        for role in ('assault_tank', 'scout_flier'):
             with self.subTest(role=role):
                 run = self.start(WEAPON_FIXTURE)
                 run(f"mount(26,'{role}')")
