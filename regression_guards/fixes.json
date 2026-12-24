@@ -3337,6 +3337,24 @@
         "test_map_sounds.MalformedFileTests.test_source_ids_refuse_dot_dot_and_edge_spaces"
       ],
       "in_game": "No playback yet; validation only."
+    },
+    {
+      "id": "t2-volcanic-name",
+      "issues": [
+        794
+      ],
+      "summary": "#794: the Tribes 2 volcanic track is named t2-volcanic, as Tribes 2 names its file, so a converted map exporting its musicTrack finds it. A package still holding t2-volcano.mp3 plays that file as the same track.",
+      "code": [
+        "map_soundtracks.py"
+      ],
+      "depends_on": [
+        "The Map Tool writing music.track = \"t2-<musicTrack>\" (Tribes3MapTool#564)."
+      ],
+      "guards": [
+        "test_soundtrack_names.SoundtrackNameTests.test_every_tribes_2_track_routes_by_its_own_name",
+        "test_soundtrack_names.SoundtrackNameTests.test_a_package_holding_the_former_name_still_plays_it"
+      ],
+      "in_game": "Not played: needs a volcanic T2 map re-exported."
     }
 ]
 }
