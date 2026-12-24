@@ -2021,6 +2021,11 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(str(app.bot_spinner.cget('state')), 'readonly')
             self.assertEqual(app.capture_toggle.cget('state'), 'normal')
             self.assertEqual((app.capture_toggle.cget('text'), app.capture_toggle.winfo_manager()), ('Outposts', 'grid'))
+            # A mode this Starter doesn't know: the room's own fields decide what shows.
+            for told, shown in (({'boundaryDefault': None, 'outposts': 'on'}, ('grid', 'grid')), ({}, ('', ''))):
+                app.render({**lobby.room, 'matchMode': 'future_mode', **told})
+                self.assertEqual((app.flag_toggle.winfo_manager(), app.capture_toggle.winfo_manager()), shown)
+            app.render(lobby.room)
             self.assertFalse(app.retail_capture_point.get())
             self.assertEqual(str(app.side_combo.cget('state')), 'readonly')
             app.blue_side.set('Side B')

@@ -4212,15 +4212,16 @@
       "issues": [
         821
       ],
-      "summary": "The Outposts checkbox shows only on a map with an outpost.",
+      "summary": "Outposts and the flag rules show where the host says the room has them; the mode's name counts only for a host that doesn't say.",
       "code": [
         "desktop_launcher.py"
       ],
       "depends_on": [
-        "Every native map having an outpost."
+        "The host sending boundaryDefault only for a mode with flags, and outposts only where they apply."
       ],
       "guards": [
-        "test_desktop_launcher.DesktopTest.test_match_rules_controls_respect_map_and_leader"
+        "test_desktop_launcher.DesktopTest.test_match_rules_controls_respect_map_and_leader",
+        "test_gameplay_controls.RoomRuleTests.test_the_host_decides_which_rules_a_room_has"
       ],
       "in_game": "Not checked in a lobby yet."
     }

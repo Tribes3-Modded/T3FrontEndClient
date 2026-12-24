@@ -94,21 +94,34 @@ def lobby_gameplay(room, caps):
     return rows, supported_gameplay(choices, rows)[0]
 
 
+# FIX(outposts-toggle) #821: the host says which rules a room has; the Starter keeps no list of modes for them.
+# Depends on: the host sending boundaryDefault only for a mode with flags, and 'outposts' only where they apply.
+def room_has_flags(room):
+    """Whether the room's mode is played with flags. The mode's name counts only for a host that doesn't say it."""
+    return 'boundaryDefault' in room or room.get('matchMode', CAPTURE_THE_FLAG) == CAPTURE_THE_FLAG
+
+
+def room_has_outposts(room):
+    """Whether the Outposts rule applies. A host from before 'outposts' takes it on every original map with flags."""
+    if 'outposts' in room:
+        return room['outposts'] in ('on', 'off')
+    definition = BY_ID.get(room.get('map'))
+    return room_has_flags(room) and definition is not None and definition.native
+
+
 def lobby_rule_snapshot(room, caps, *, defaults=False):
     """Return the v1 fields this room can accept, with confirmed or default values."""
     preset = {'version': 1}
-    tdm = room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG
     if type(room.get('weatherDefault')) is bool:
         preset['weather'] = None if defaults else room.get('weather')
-    if room.get('boundaryOverridesEnabled') is True and not tdm:
+    if room.get('boundaryOverridesEnabled') is True and room_has_flags(room):
         preset['boundary'] = None if defaults else room.get('boundary')
     if caps.get('matchRulesEnabled') is True:
         rules = {'botCount'}
-        if not tdm:
+        if room_has_flags(room):
             rules.add('flagIndicators')
-            definition = BY_ID.get(room.get('map'))
-            if definition and definition.native:
-                rules.add('retailCapturePoint')
+        if room_has_outposts(room):
+            rules.add('retailCapturePoint')
         if caps.get('fallDamageEnabled') is True:
             rules.add('fallDamage')
         settings = DEFAULT_LOBBY_RULES if defaults else {**DEFAULT_LOBBY_RULES, **room.get('rules', {})}
@@ -3845,11 +3858,8 @@ class Desktop:
             self.capture_toggle.grid_remove()
             return
         self.bot_toggle.master.grid()
-        for control in (self.flag_toggle, self.capture_toggle):
-            if room.get('matchMode', CAPTURE_THE_FLAG) != CAPTURE_THE_FLAG:
-                control.grid_remove()
-            else:
-                control.grid()
+        for control, shown in ((self.flag_toggle, room_has_flags(room)), (self.capture_toggle, room_has_outposts(room))):
+            control.grid() if shown else control.grid_remove()
         rules = room.get('rules', DEFAULT_LOBBY_RULES) if room else DEFAULT_LOBBY_RULES
         self.flag_indicators.set(rules['flagIndicators'])
         self.fall_damage.set(rules.get('fallDamage') is True)
@@ -3864,14 +3874,9 @@ class Desktop:
         if count:
             self.bot_count.set(str(count))
         self.retail_capture_point.set(rules['retailCapturePoint'])
-        definition = BY_ID.get(room['map']) if room else None
         for control in (self.flag_toggle, self.bot_toggle):
             control.configure(state='normal' if editable else 'disabled')
         self.bot_spinner.configure(state='readonly' if editable and count else 'disabled')
-        # FIX(outposts-toggle) #821: shown only on a map with an outpost.
-        # Depends on: every native map having one; the host refuses the rule on any other map.
-        if definition is None or not definition.native:
-            self.capture_toggle.grid_remove()
         self.capture_toggle.configure(state='normal' if editable else 'disabled')
 
     def render_match_limits(self, room, editable):

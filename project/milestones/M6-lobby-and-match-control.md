@@ -281,3 +281,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-23: T3BackEndServer#992: the Starter checks the match settings its game script reads and hands them to the vehicle files. No setting uses this yet. Offline tests only; not checked in a match.
 - 2026-12-24: #811 on dev/aoakeley: Gameplay settings, Boundary settings, the push-to-talk window, Steam Setup, and the Starter's questions and messages share the Lobby mutators look, and Lobby mutators names the sections behind Gameplay settings. Checked in tests and pictures of the windows on Windows; not checked on Linux or over the game.
 - 2026-12-24: Outposts checkbox shows only on maps with an outpost, and a host can list settings for certain maps only (#821). Unit tests only; not checked in a lobby.
+- 2026-12-24: Outposts and the flag rules show where the host says the room has them, not by the mode's name (#821). Unit tests only; not checked in a lobby.

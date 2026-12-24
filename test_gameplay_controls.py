@@ -9,7 +9,7 @@ from boundary_controls import (
     GameplayDialog, gameplay_default, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, supported_gameplay,
 )
 from community_transport import CommunityClient, CommunityError, validated_gameplay_choices
-from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot
+from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot, room_has_flags, room_has_outposts
 import test_desktop_launcher
 from test_desktop_launcher import MutatorLobby
 
@@ -171,6 +171,28 @@ class OfferedTests(unittest.TestCase):
         dialog.reset()
         dialog.submit()
         self.assertEqual((applied, reset), ([{'outpost_teleports': 'off', 'vehicle_empty_seconds': 30}], [{}]))
+
+
+class RoomRuleTests(unittest.TestCase):
+    """FIX(outposts-toggle) #821: the host says which rules a room has; the mode's name counts only when it doesn't."""
+
+    def test_the_host_decides_which_rules_a_room_has(self):
+        for room, flags, outposts in (
+                ({'matchMode': 'future_mode', 'boundaryDefault': None, 'outposts': 'on'}, True, True),
+                ({'matchMode': 'future_mode', 'boundaryDefault': None, 'outposts': 'off'}, True, True),
+                ({'matchMode': 'future_mode', 'boundaryDefault': None, 'map': 'DMW_Example_T2'}, True, False),
+                ({'matchMode': 'ctf', 'boundaryDefault': None, 'map': 'DMW_Example_T2', 'outposts': 'on'}, True, True),
+                ({'matchMode': 'ctf', 'boundaryDefault': None, 'map': 'Katabatic', 'outposts': None}, True, False),
+                ({'matchMode': 'tdm', 'map': 'Katabatic'}, False, False),
+                # Hosts that say neither: Capture the Flag has flags, and an original map has an outpost.
+                ({'matchMode': 'ctf', 'map': 'Katabatic'}, True, True),
+                ({'map': 'Katabatic'}, True, True),
+                ({'matchMode': 'ctf', 'map': 'DMW_Example_T2'}, True, False)):
+            with self.subTest(room=room):
+                self.assertEqual((room_has_flags(room), room_has_outposts(room)), (flags, outposts))
+                saved = lobby_rule_snapshot({**room, 'boundaryOverridesEnabled': True}, {'matchRulesEnabled': True})
+                self.assertEqual(('flagIndicators' in saved['rules'], 'retailCapturePoint' in saved['rules'],
+                                  'boundary' in saved), (flags, outposts, flags))
 
 
 class AdvancedTests(unittest.TestCase):
