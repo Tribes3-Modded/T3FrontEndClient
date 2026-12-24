@@ -41,12 +41,13 @@ SCENE = '''
                            GetCameraRotation=function()return turn end}}
   actors={}
   for i,label in ipairs(names)do
-    local body={vectors={},since={},untils={}}
+    local body={vectors={},since={},untils={},timer={}}
     function body:GetCollisionEnabled()return 0 end
     function body:SetVectorParameterValueOnMaterials(name,value)self.vectors[name]=value end
     function body:SetScalarParameterValueOnMaterials(name,value)
       if name=='Effect since' then self.since[#self.since+1]=value
       elseif name=='Effect until' then self.untils[#self.untils+1]=value
+      elseif name=='Effect interval' or name=='Effect time on' or name=='Effect first fire' then self.timer[name]=value
       else error('unexpected parameter '..tostring(name)) end
     end
     local actor={StaticMeshComponent=body,GetWorld=getWorld,hidden=true,moves={},
@@ -125,6 +126,18 @@ class CameraWeatherTest(unittest.TestCase):
           assert(last(snow.untils)==14)
           pc.Pawn=nil;step(1)
           assert(last(snow.since)==15 and last(snow.untils)==1e9 and last(door.untils)==15)
+        ''')
+
+    def test_the_doorway_snow_leaves_its_timer_when_this_starter_takes_it_over(self):
+        # The Map Tool places zone emitters on their timer so an older Starter still shows them (Tribes Ascend
+        # review of Tribes3MapTool ca2aa56); this Starter stops that timer before it switches them per player.
+        self.scene()
+        self.lua.execute('''
+          scan(gs,pc);step(0)
+          local door=actors.TAZoneEffect_emitter_64_0.StaticMeshComponent
+          assert(door.timer['Effect interval']==0 and door.timer['Effect time on']==0
+                 and door.timer['Effect first fire']==0)
+          assert(next(actors.TACameraWeather_0.StaticMeshComponent.timer)==nil)
         ''')
 
     def test_an_error_mid_match_hides_everything_and_the_next_scan_sets_it_up_again(self):

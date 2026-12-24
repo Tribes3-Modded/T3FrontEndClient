@@ -468,7 +468,15 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  end
  -- Nothing is drawn until the first tick decides where the player is.
  for _,actor in ipairs(layers)do switch(actor,FOREVER,FOREVER);actor:SetActorHiddenInGame(false) end
- for _,name in ipairs(emitters)do switch(emitters[name].actor,FOREVER,FOREVER);emitters[name].actor:SetActorHiddenInGame(false) end
+ -- FIX(ta-zone-emitters-taken-over) Tribes3MapTool#559: a zone's emitters are placed on their timer, so a Starter
+ -- without this module still shows them; this one stops the timer and switches them per player.
+ -- Depends on: the Map Tool's particle materials reading Effect interval, Effect time on and Effect first fire.
+ local untimed={FName('Effect interval'),FName('Effect time on'),FName('Effect first fire')}
+ for _,name in ipairs(emitters)do
+  local mesh=emitters[name].actor.StaticMeshComponent
+  for _,parameter in ipairs(untimed)do mesh:SetScalarParameterValueOnMaterials(parameter,0) end
+  switch(emitters[name].actor,FOREVER,FOREVER);emitters[name].actor:SetActorHiddenInGame(false)
+ end
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics');assert(valid(statics))
  local weatherOn,weatherSince=nil,FOREVER
  local lastX,lastY,lastZ,lastTime=nil,nil,nil,nil

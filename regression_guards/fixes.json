@@ -3457,6 +3457,23 @@
         "test_camera_weather.CameraWeatherTest.test_a_far_area_is_never_plane_tested"
       ],
       "in_game": "Not played: needs a TA map rebuilt with camera weather."
+    },
+    {
+      "id": "ta-zone-emitters-taken-over",
+      "issues": [
+        786
+      ],
+      "summary": "Tribes3MapTool#559 and Tribes Ascend's review of Tribes3MapTool ca2aa56: the Map Tool places a TA weather zone's emitters on their timer, so a Starter without the camera weather module still shows them; this module sets their Effect interval, time on and first fire to 0 before it switches them per player.",
+      "code": [
+        "lua/weather.lua"
+      ],
+      "depends_on": [
+        "The Map Tool's particle materials reading Effect interval, Effect time on and Effect first fire."
+      ],
+      "guards": [
+        "test_camera_weather.CameraWeatherTest.test_the_doorway_snow_leaves_its_timer_when_this_starter_takes_it_over"
+      ],
+      "in_game": "Not played: needs a rebuilt TA map with zones."
     }
 ]
 }
