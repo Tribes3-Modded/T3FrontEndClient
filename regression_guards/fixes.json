@@ -3319,6 +3319,28 @@
       "in_game": "No playback yet; placement data and validation only."
     },
     {
+      "id": "map-sounds-extension-rules",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657: the sounds.json extension rules. in_level is true only and never on a sound heard everywhere, so a row placed as a level actor is skipped by playback and never plays twice; Tribes 2 rows follow the engine (rain has no outside_only, a room plays at 1.0, water ranks below interiors); cues, sounds heard everywhere and hull planes are checked.",
+      "code": [
+        "map_sounds.py"
+      ],
+      "depends_on": [
+        "The Map Tool setting in_level only from the actors it placed (Tribes3MapTool#549)."
+      ],
+      "guards": [
+        "test_map_sounds.ExtensionTests.test_a_row_placed_in_the_level_says_so_with_true_only",
+        "test_map_sounds.ExtensionTests.test_a_sound_heard_everywhere_has_no_place",
+        "test_map_sounds.ExtensionTests.test_tribes_2_rows_follow_the_engine",
+        "test_map_sounds.ExtensionTests.test_bad_cues_are_refused",
+        "test_map_sounds.ExtensionTests.test_hull_planes_match_their_pieces",
+        "test_map_sounds.ExtensionTests.test_the_new_rows_validate_and_old_files_stay_valid"
+      ],
+      "in_game": "No playback yet; validation only."
+    },
+    {
       "id": "map-sounds-refuse-by-name",
       "issues": [
         657

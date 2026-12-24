@@ -202,6 +202,9 @@ def check_emitter(row, index):
             fail(where, 'invalid ' + name)
     # Placed in the level by the export as well (Tribes 2's mission emitters): a Starter skips the row, so no sound
     # plays twice. Only ``true``; a row the Starter plays leaves the field out.
+    # FIX(map-sounds-extension-rules) #657 A row the export also places as a level actor says in_level: true, and a
+    # sound heard everywhere never does, so playback skips placed rows and nothing plays twice.
+    # Depends on: the Map Tool setting in_level only from the actors it placed (Tribes3MapTool#549).
     if 'in_level' in row and row['in_level'] is not True:
         fail(where, 'invalid in_level')
     if 'in_level' in row and row['position_cm'] is None:
