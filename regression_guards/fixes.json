@@ -3488,7 +3488,7 @@
       "issues": [
         657
       ],
-      "summary": "T3BackEndServer#657: map_sounds.load refuses every malformed sounds.json with MapSoundsError: huge integers, deep nesting, object or list trigger targets, source ids with '..' or edge spaces, and a null distance or event play mode on a sound that is not an event. Nothing else is raised to the caller.",
+      "summary": "T3BackEndServer#657: map_sounds.load refuses every malformed sounds.json with MapSoundsError: huge integers (also past Python's digit limit), deep nesting, object or list trigger targets, source ids with '..' or edge spaces, and a null distance or event play mode on a sound that is not an event. Nothing else is raised to the caller.",
       "code": [
         "map_sounds.py"
       ],
@@ -3498,6 +3498,7 @@
       "guards": [
         "test_map_sounds.MalformedFileTests.test_a_huge_integer_is_refused",
         "test_map_sounds.MalformedFileTests.test_deep_nesting_is_refused",
+        "test_map_sounds.MalformedFileTests.test_an_integer_past_the_digit_limit_is_refused_by_name",
         "test_map_sounds.MalformedFileTests.test_object_and_list_trigger_targets_are_refused",
         "test_map_sounds.MalformedFileTests.test_source_ids_refuse_dot_dot_and_edge_spaces"
       ],
