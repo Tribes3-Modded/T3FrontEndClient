@@ -1523,7 +1523,7 @@
         "test_asset_packs.SceneryAnimationTest.test_a_reverse_row_reaches_the_player_only_when_the_pack_carries_it",
         "test_asset_packs.SceneryAnimationTest.test_the_station_row_carries_its_rest_pose_triggers_and_touch_cylinder"
       ],
-      "in_game": "pending: no published pack uses the fields yet"
+      "in_game": "pending: no published pack uses the fields yet; only use_enter, use_leave, request and boarded fire (station and pad), so the T2 flag stand case needs its event wiring first"
     },
     {
       "id": "vehicle-station-missing-pawn",
@@ -1574,7 +1574,7 @@
         "test_vehicle_anim.VehicleAnimationTests.test_a_reverse_row_plays_back_from_the_end_and_resume_only_turns_it",
         "test_vehicle_anim.VehicleAnimationTests.test_a_resume_row_on_another_sequence_starts_it_from_its_end"
       ],
-      "in_game": "pending: no published pack uses the fields yet; a native check that a negative play rate plays back"
+      "in_game": "pending: no published pack uses the fields yet; only the station and pad events fire, so the T2 flag stand case (flag_taken, flag_home) needs its event wiring first; a native check that a negative play rate plays back and holds the first frame"
     },
     {
       "id": "vehicle-picker-fallback",

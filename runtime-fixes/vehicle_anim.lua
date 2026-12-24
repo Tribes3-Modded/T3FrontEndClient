@@ -41,7 +41,7 @@ return function(env)
   if row~=nil and row.resume==true and item.playing==name then
    c:SetPlayRate(reverse and -anim.rate or anim.rate)
    c:Play(false)
-   item.started,item.reversed=now,reverse
+   item.started=now
    return
   end
   -- FIX(vehicle-anim-mode-arguments) #664: UE 5.3's SetAnimationMode(mode, bForceInitAnimScriptInstance) through
@@ -55,7 +55,7 @@ return function(env)
   c:SetPlayRate(reverse and -anim.rate or anim.rate)
   c:SetPosition(reverse and anim.length or 0,false)
   c:Play(false)
-  item.playing,item.started,item.reversed=name,now,reverse
+  item.playing,item.started=name,now
  end
  -- The poseable copy that carries TA's spin controls on top of the played sequence.
  local function dropSpin(item)
