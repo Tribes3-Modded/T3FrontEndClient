@@ -4264,6 +4264,50 @@
       "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
     },
     {
+      "id": "pawn-team-shared",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: the rule for the team of a player's pawn (a ValCharacter answers itself; any other pawn answers with the PlayerState that possesses it, so a hull gives its rider's team) lives in one module, runtime-fixes/pawn_team.lua, embedded byte for byte in lua/client.lua (no new package path, which older Starters would refuse); the host's copies (#1123, #1120, #1066) move onto it in the backend.",
+      "code": [
+        "runtime-fixes/pawn_team.lua",
+        "lua/client.lua",
+        "tools/check_source.py"
+      ],
+      "depends_on": [
+        "check_source comparing the copy embedded in client.lua with runtime-fixes/pawn_team.lua.",
+        "The hull's replicated PlayerState being its rider's.",
+        "Each existing caller reading only the first answer (the team)."
+      ],
+      "guards": [
+        "test_vehicle_pawn_team.PawnTeamTest.test_a_hull_answers_with_its_drivers_team",
+        "test_vehicle_pawn_team.PawnTeamTest.test_one_shared_copy_for_host_and_starter"
+      ],
+      "in_game": "pending: GS01, a rider's minimap arrow and score bar (as vehicle-pawn-team)."
+    },
+    {
+      "id": "driver-neutral-markers",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: while the viewer rides, the game's overhead marker judges the team-less hull and shows every player Neutral. refresh_chevron now counts a Neutral marker as wrong for a player with a team, rebinds it once and, if the game still answers wrongly, sets the expected relation (Friendly or Enemy from pawn_team). Truly neutral things are never roster rows and stay neutral.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "player_snapshot listing only team 1 and 2 players.",
+        "runtime.players running only for a viewer on team 1 or 2 whose pawn_team gives the rider's team (pawn-team-shared).",
+        "The native character overlay widget drawing from CachedTeamRelation."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_a_riders_markers_are_never_neutral_for_players_with_a_team",
+        "test_restored_hud.FlagHudTest.test_a_right_native_answer_is_left_alone",
+        "test_restored_hud.FlagHudTest.test_the_neutral_rule_covers_only_team_players",
+        "test_restored_hud.FlagHudTest.test_proof_without_the_fix_a_rider_sees_everyone_neutral"
+      ],
+      "in_game": "pending: GS01, players keep their team colour while the viewer rides; HUD_TEAM_RELATION_SET in the client log shows the correction ran."
+    },
+    {
       "id": "gameplay-offered",
       "issues": [
         821
