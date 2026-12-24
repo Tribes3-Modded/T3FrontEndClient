@@ -2089,8 +2089,9 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('p.pos={X=0,Y=0,Z=0}')
         run("""
             assert(not label);tick({F6=true})
-            p.pos={X=-1210,Y=9000,Z=661};tick();tick({F6=true})
-            p.pos.Z=660;tick({F6=true});assert(label.parent and #actions==0)
+            -- The station's touch cylinder (10 cm half height about Z=210) and the 96 cm capsule meet up to Z=316.
+            p.pos={X=-1210,Y=9000,Z=317};tick();tick({F6=true})
+            p.pos.Z=316;tick({F6=true});assert(label.parent and #actions==0)
             p.world=object();tick();tick({F6=true});assert(not label.parent)
             p.world=nil;tick();tick({F7=true})
         """)
@@ -2156,8 +2157,12 @@ class VehicleClientTests(unittest.TestCase):
             p.pos={X=-1210,Y=9000,Z=210+96+11};tick();tick(nil,1);assert(not pc:IsMoveInputIgnored())
             p.pos={X=15000,Y=0,Z=0};tick();p.pos={X=-1210,Y=9000,Z=210+96+9};tick()
             assert(p.CharacterMovement.stops==3,'its top reaches the body')
+            -- Round: the 60 cm cylinder and the 42 cm capsule meet within 102 cm, never past it.
+            p.pos={X=15000,Y=0,Z=0};tick();tick(nil,1);p.pos={X=-1210+103,Y=9000,Z=210};tick()
+            assert(p.CharacterMovement.stops==3,'past its edge nothing stops')
+            p.pos={X=-1210+101,Y=9000,Z=210};tick();assert(p.CharacterMovement.stops==4,'its edge reaches the body')
         """)
-        self.assertEqual(self.stops(), ['VEHICLE_STATION_STOP|east|hold_ms=1000'] * 3)
+        self.assertEqual(self.stops(), ['VEHICLE_STATION_STOP|east|hold_ms=1000'] * 4)
 
     def test_guard_the_station_stop_follows_the_lobby(self):
         """FIX(vehicle-station-stop): station_stop_speed (source units/s, 0 any) and station_hold_ms, two games' values."""
@@ -2191,7 +2196,7 @@ class VehicleClientTests(unittest.TestCase):
 
     def test_guard_the_hold_always_ends(self):
         """FIX(vehicle-station-stop): a new body, the end of the runtime or a failing stop hands movement back."""
-        for leave in ("p2=object();pc.Pawn=p2;tick()", "service.stop()", "now=now-5;tick()"):
+        for leave in ("p2=object();pc.Pawn=p2;tick()", "service.stop()", "now=now-.3;tick()"):
             with self.subTest(leave=leave):
                 run = self.start()
                 run(f"""
