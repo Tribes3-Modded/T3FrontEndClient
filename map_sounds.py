@@ -53,7 +53,7 @@ TOP = {'format', 'set', 'source_game', 'emitters', 'zones', 'triggers', 'not_car
 TOP_OPTIONAL = {'cues'}
 EMITTER_REQUIRED = {'id', 'position_cm', 'sound', 'volume', 'pitch', 'distance', 'play', 'start'}
 EMITTER_OPTIONAL = {'kind', 'level', 'rotation', 'sound_class', 'high_frequency_gain', 'fade', 'attached_to',
-                    'relative_cm', 'relative_rotation', 'cone', 'outside_only', 'with_weather'}
+                    'relative_cm', 'relative_rotation', 'cone', 'outside_only', 'with_weather', 'in_level'}
 PLACED_ONLY = ('rotation', 'attached_to', 'relative_cm', 'relative_rotation', 'cone')
 DISTANCE_KEYS = {'attenuate', 'spatial', 'model', 'inner_cm', 'outer_cm', 'lpf'}
 ZONE_KEYS = {'id', 'kind', 'enabled', 'priority', 'hull', 'reverb'}
@@ -200,6 +200,10 @@ def check_emitter(row, index):
     for name in ('outside_only', 'with_weather'):
         if name in row and type(row[name]) is not bool:
             fail(where, 'invalid ' + name)
+    # Placed in the level by the export as well (Tribes 2's mission emitters): a Starter skips the row, so no sound
+    # plays twice. Only ``true``; a row the Starter plays leaves the field out.
+    if 'in_level' in row and row['in_level'] is not True:
+        fail(where, 'invalid in_level')
     if 'fade' in row:
         keys(where + ' fade', row['fade'], {'in_s', 'in_volume', 'out_s', 'out_volume'})
         if not all(number(row['fade'][name], 0, 600) for name in ('in_s', 'out_s')) \

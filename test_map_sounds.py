@@ -306,6 +306,17 @@ class ExtensionTests(unittest.TestCase):
         doc['cues'][0]['id'] = doc['emitters'][0]['id']
         self.assertIs(validate(doc), doc)
 
+    def test_a_row_placed_in_the_level_says_so_with_true_only(self):
+        # T3BackEndServer#657 playback design: the export marks every row it also places as a level actor, so a
+        # Starter that plays sounds.json never plays it twice.
+        doc = extended()
+        doc['emitters'][0]['in_level'] = True
+        self.assertIs(validate(doc)['emitters'][0]['in_level'], True)
+        for bad in (False, 1, 'true', None):
+            doc['emitters'][0]['in_level'] = bad
+            with self.subTest(bad=bad), self.assertRaises(MapSoundsError):
+                validate(doc)
+
     def test_tribes_2_rows_follow_the_engine(self):
         # Grok's T2 review on #657: rain follows only the Weather setting (no outside_only), a room plays at level 1.0
         # (effectVolume is ignored with useRoom), and an interior wins over water, so water ranks below interiors.
