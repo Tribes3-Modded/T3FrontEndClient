@@ -391,6 +391,8 @@ class CommunityClient:
     def accepts_server_address(address):
         return address in ipaddress.ip_network('100.64.0.0/10')
 
+    # FIX(map-sounds-delivery) #657 The sounds header asks for map manifests that carry 'sounds' (and the minimap).
+    # Depends on: map_sync accepting the 'sounds' row in a map manifest.
     def request_headers(self):
         return {'Host': self.authority, 'Accept': 'application/json',
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',

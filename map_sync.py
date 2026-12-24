@@ -150,6 +150,8 @@ def overlay(package, remote):
     return rows, sources, catalog, custom
 
 
+# FIX(map-sounds-delivery) #657 sounds.json is optional like the minimap picture: a failed download keeps the map.
+# Depends on: the host offering 'sounds' only to a Starter that sends the sounds header.
 def optional_paths(raw):
     """The paths of a cached session manifest's optional files (minimap picture, map sounds)."""
     doc = json.loads(raw)
@@ -1445,10 +1447,8 @@ class MapSync:
                     raise ValueError('A cached map manifest changed. Download it again before removing map files.')
                 doc = json.loads(raw)
                 assets = {row['sha256'] for row in doc['files'] + doc['objectives'] if valid_sha(row['sha256'])}
-                if 'minimap' in doc:
-                    image = minimap_payload(next(iter(doc['maps'])), doc['minimap'])['image']
-                    if image is not None:
-                        assets.add(image['sha256'])
+                # Removing a map removes its optional files too: minimap picture and map sounds.
+                assets.update(row['sha256'] for row in optional_rows(next(iter(doc['maps'])), doc))
                 if map_id in doc['maps']:
                     selected.append(path)
                     removed.update(assets)

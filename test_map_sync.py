@@ -79,7 +79,7 @@ class MapSyncTest(unittest.TestCase):
                  self.root / f'parallel{index}.asset') for index in range(count)]
 
     def fetch_pending(self, pending):
-        self.sync._fetch_pending(pending, None, self.sync._check_cancelled, session=False, optional_path=None,
+        self.sync._fetch_pending(pending, None, self.sync._check_cancelled, session=False, optional_paths=frozenset(),
                                  folder=self.root)
 
     def test_map_files_download_several_at_once_and_are_each_verified(self):
@@ -1044,6 +1044,78 @@ class MapSyncTest(unittest.TestCase):
         self.assertEqual(cache.read_bytes(), image_bytes)
         self.sync.remove_map('Outpost')
         self.assertFalse(cache.exists())
+
+    def sounds_session(self, *, sounds=None, minimap=None):
+        """One portable map's session documents, as a host with map sounds serves them (T3BackEndServer#657)."""
+        catalog = map_catalog(self.bundled)
+        core = {'format':3, 'baseGameHash':self.bundled['files'][0]['sha256']}
+        manifest = {'format':3, 'id':'Outpost', 'contentHash':catalog['Outpost'],
+                    'coreHash':sha256_bytes(encode(core)), 'sharedHash':None, 'definition':None,
+                    'files':self.bundled['files'][1:], 'objectives':[], 'runtime':[],
+                    **({'minimap':minimap} if minimap is not None else {}),
+                    **({'sounds':sounds} if sounds is not None else {})}
+        for member in self.bundled['files'][1:]:
+            path = self.root / member['path']
+            path.parent.mkdir(parents=True, exist_ok=True)
+            known = {LEVEL + '.umap':b'map', LEVEL + '.uexp':b'export', ASSET:b'old', OLD:b'move'}
+            path.write_bytes(known[member['path']])
+        return catalog, manifest, {SESSION_MAP+'Outpost':manifest, SESSION_CORE:core}
+
+    def test_map_sounds_are_optional_and_cached_with_their_verified_map(self):
+        # T3BackEndServer#657: sounds.json comes like the minimap picture; a failed download leaves the map playable.
+        from community_transport import CommunityError
+
+        self.sync.start(2, session_version=3)
+        data = b'{"format": 1}'
+        sounds = row('lua/Outpost/sounds.json', data)
+        catalog, manifest, docs = self.sounds_session(sounds=sounds)
+        wanted = sha256_bytes(encode(manifest))
+        index = [{'id':'Outpost','contentHash':catalog['Outpost'],'manifestHash':wanted,'hasObjectives':False}]
+        with (patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path]),
+              patch.object(self.sync, '_download', side_effect=CommunityError('Sounds unavailable.'))):
+            revision = self.sync.sync_map('Outpost', catalog['Outpost'], wanted)
+        overlay, current, _, _ = load_overlay(self.root, revision, self.bundled)
+        self.assertEqual(current, catalog)
+        _, original, cache = next(selected for selected in overlay if selected[0]==sounds)
+        self.assertIsNone(original)
+        self.assertFalse(cache.exists())
+        self.assertEqual(self.sync.local_maps(index)[0]['state'], 'Downloaded')
+        def download(_: dict, path: Path, **__):
+            self.sync._write_asset(BytesIO(data), path, sounds['sha256'], sounds['bytes'])
+        with patch.object(self.sync, '_download', side_effect=download):
+            self.assertEqual(self.sync.sync_map('Outpost', catalog['Outpost'], wanted), revision)
+        self.assertEqual(cache.read_bytes(), data)
+        self.sync.remove_map('Outpost')
+        self.assertFalse(cache.exists())
+
+    def test_a_map_without_sounds_keeps_todays_manifest(self):
+        self.sync.start(2, session_version=3)
+        catalog, manifest, docs = self.sounds_session()
+        wanted = sha256_bytes(encode(manifest))
+        with (patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path]),
+              patch.object(self.sync, '_download') as download):
+            revision = self.sync.sync_map('Outpost', catalog['Outpost'], wanted)
+        download.assert_not_called()
+        self.assertNotIn('sounds', json.loads(self.sync.session_path(revision + '.json').read_bytes()))
+
+    def test_a_sounds_row_for_another_file_or_too_big_refuses_the_manifest(self):
+        # A row the shared contract refuses is a host bug: the map manifest fails as for any other bad row.
+        self.sync.start(2, session_version=3)
+        data = b'{"format": 1}'
+        for sounds in (row('lua/Outpost/objectives.lua', data), row('lua/Other/sounds.json', data),
+                       dict(row('lua/Outpost/sounds.json', data), bytes=4 * 1024**2 + 1),
+                       dict(row('lua/Outpost/sounds.json', data), extra=1)):
+            catalog, manifest, docs = self.sounds_session(sounds=sounds)
+            with (self.subTest(sounds=sounds), self.assertRaises(ValueError),
+                  patch.object(self.sync, '_document', side_effect=lambda path, _: docs[path])):
+                self.sync._session_document('Outpost', catalog['Outpost'], 'a' * 64, self.bundled)
+
+    def test_the_starter_asks_for_map_sounds(self):
+        from community_transport import CommunityClient
+        from map_sync_contract import SOUNDS_HEADER, SOUNDS_VERSION
+
+        headers = CommunityClient.request_headers(Mock(authority="host", starter_release=None))
+        self.assertEqual(headers[SOUNDS_HEADER], SOUNDS_VERSION)
 
     def test_catalog_uses_etag_and_reuses_rows_while_a_download_holds_its_lock(self):
         entry = {'id': 'Outpost', 'label': 'Outpost', 'gameTag': 'Community',

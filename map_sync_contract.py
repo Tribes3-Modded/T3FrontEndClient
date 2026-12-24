@@ -113,7 +113,8 @@ MINIMAP_VERSION = '1'
 MINIMAP_MAX_IMAGE = 16 * 1024**2
 MINIMAP_MAX_DIMENSION = 4096
 MINIMAP_PATH = re.compile(r'(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.png')
-# A Starter that plays map sounds asks for them (T3BackEndServer#657). Its map manifests carry the minimap too, and an
+# FIX(map-sounds-delivery) #657 A Starter that plays map sounds asks for them (T3BackEndServer#657).
+# Depends on: Starters refusing a map manifest key they don't know (map_sync._session_document). Its map manifests carry the minimap too, and an
 # optional 'sounds' row for lua/<id>/sounds.json; a Starter that does not ask never sees the key, because older
 # Starters refuse a map manifest with a key they don't know.
 SOUNDS_HEADER = 'X-T3-Map-Sounds'

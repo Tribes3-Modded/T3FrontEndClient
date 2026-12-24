@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-23
+- Updated: 2026-12-24
 - Target: not set
 - Repos: client, backend
 
@@ -171,3 +171,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-23: Dec 23: #794 names the Tribes 2 volcanic track t2-volcanic as Tribes 2 does; an old package's t2-volcano.mp3 still plays (branch reference/794-volcanic, not pushed). Unit tests only; not heard in game.
 - 2026-12-23: Dec 23: shared map_sounds.py extension from T3BackEndServer#657 (local on reference/657-sounds-extend): sounds heard everywhere, effect cues, box zones and hull planes, all optional. Contract tests only; nothing plays the file yet.
 - 2026-12-23: Dec 23: TA camera weather and weather zones in lua/weather.lua (#786, local on reference/786-camera-weather). The camera layers follow the camera, a zone stops the weather and starts its doorway emitters for the local player only, and maps never get two kinds of weather. Lua tests only, not played in game.
+- 2026-12-24: Dec 24: Tribes3-Modded/T3BackEndServer#657 playback step 1 (dev/aoakeley): the Starter sends X-T3-Map-Sounds: 1 and downloads a map's sounds.json like the minimap picture, so a failed download keeps the map; a bad sounds row refuses the manifest. Nothing plays the file yet (step 2); not deployed.
