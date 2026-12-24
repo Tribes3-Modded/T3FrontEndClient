@@ -24,7 +24,8 @@ SHARED_OTHER = FULL + (',grav_cycle_thrust=900,grav_cycle_gravity=520,grav_cycle
 def drive(rules, role='grav_cycle'):
     lua = LuaRuntime(unpack_returned_tuples=True)
     lua.globals().make = lua.execute((RUNTIME / 'vehicle_hover.lua').read_text('utf-8'))
-    lua.execute(f"D=make('{role}',nil,1.92,nil,nil,{rules}).drive; function v(x,y,z) return {{X=x,Y=y,Z=z}} end")
+    lua.globals().flight = lua.execute((RUNTIME / 'vehicle_flight.lua').read_text('utf-8'))
+    lua.execute(f"D=make('{role}',nil,1.92,nil,nil,{rules},flight).drive; function v(x,y,z) return {{X=x,Y=y,Z=z}} end")
     return lua
 
 
@@ -207,7 +208,7 @@ class VehicleDriveTests(unittest.TestCase):
     def test_without_the_setting_nothing_changes(self):
         for rules in ("handling='simple'", 'grav_cycle_thrust=5000'):
             vm = motion.VehicleMotionTests().start('grav_cycle', 95)
-            vm.execute(f"local real=hover;hover=function(a,b,c,d,e) return real(a,b,c,d,e,{{{rules}}}) end")
+            vm.execute(f"local real=hover;hover=function(a,b,c,d,e) return real(a,b,c,d,e,{{{rules}}},flight) end")
             vm.execute("build('grav_cycle',{X=0,Y=0,Z=95});run(.1,60)")
             self.assertAlmostEqual(self.run_keys(vm, 6, DRIVE), 3910, delta=2)
             self.assertAlmostEqual(self.run_keys(vm, 9, BOOST), 5865, delta=2)

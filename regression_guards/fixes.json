@@ -3483,6 +3483,7 @@
       "summary": "With the vehicle handling set to full the Grav Cycle drives with the original game's own push, drag, top speed, gravity and boost energy, all replaceable numbers. The status line shows the energy. Without the setting nothing changes.",
       "code": [
         "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_flight.lua",
         "runtime-fixes/vehicle_runtime.lua",
         "runtime-fixes/vehicle_driver.lua",
         "runtime-fixes/vehicle_station.lua",
@@ -3510,6 +3511,34 @@
         "test_vehicle_drive.VehicleDriveTests.test_guard_the_top_speed_holds_along_a_face_too"
       ],
       "in_game": "Pending on a test server. Drive the Grav Cycle with full handling, hold boost until it runs out, and climb a 66 degree hill."
+    },
+    {
+      "id": "vehicle-full-flight",
+      "issues": [
+        1037
+      ],
+      "summary": "With the vehicle handling set to full the Shrike flies with the original game's own thrust, drag, weight, top speed, boost energy and mouse turning, all replaceable numbers. Four of them are lobby settings. Without the setting nothing changes.",
+      "code": [
+        "runtime-fixes/vehicle_flight.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "in_game": "pending on a test server: top speed, boost, dive, turning and an empty Shrike with Original physics.",
+      "depends_on": [
+        "env.vehicle_rules holding the lobby's values (client-rules, T3BackEndServer#992)",
+        "community_transport.CLIENT_RULES naming the Shrike's four settings, so that a match with full handling sends them here",
+        "the paired host flying by the same file (shared-contracts.json)"
+      ],
+      "guards": [
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_top_speed_and_boost_at_every_frame_rate",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_it_sinks_level_and_hangs_over_the_ground",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_the_nose_goes_to_the_host_and_lifts_the_hull",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_the_mouse_turns_it_and_the_keys_only_by_choice",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_a_turn_waits_while_a_player_holds_the_hull",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_a_match_of_an_older_host_keeps_the_simple_flight",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_the_simple_flight_is_unchanged"
+      ]
     },
     {
       "id": "vehicle-uphill-drive",

@@ -60,7 +60,15 @@ return function(env)
  -- FIX(vehicle-full-drive) #1037
  -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; none keeps the simple drive.
  local hover=module('hover')
- env.hoverFactory=function(role,floor,cmPerUnit,rule,lean) return hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules) end
+ env.flight=module('flight')
+ env.hoverFactory=function(role,floor,cmPerUnit,rule,lean) return hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules,env.flight) end
+ -- FIX(vehicle-full-flight) #1037: nothing for a role that doesn't fly, with the simple drive, or in a match of a host
+ -- from before this flight: one that has it always names its choices.
+ -- Depends on: env.vehicle_rules, as above; gameplay_settings.py handing over the choices at their defaults too.
+ env.flightFactory=function(role)
+  local rules=env.vehicle_rules
+  return rules and rules[role..'_cap_reset']~=nil and env.flight.of(role,rules) or nil
+ end
  env.motion=module('motion')
  if env.host then
   env.seatFactory,env.poseFactory=module('seat'),module('pose')

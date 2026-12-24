@@ -9,7 +9,7 @@ from asset_pack_contract import TA_VEHICLE_PACK
 
 
 RUNTIME = Path(__file__).resolve().parent / 'runtime-fixes'
-MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
+MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'flight', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
 FIXTURE = r"""
 function object()
  local o={}

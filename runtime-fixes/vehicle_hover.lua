@@ -58,7 +58,8 @@ local function clamp(v,n) return math.max(-n,math.min(n,v)) end
 --   boost_fade  seconds in which the higher limits go when boost ends. TA has none: 0, so the speed drops at once.
 -- vehicle_rules replaces any number, as <role>_<name>.
 -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; vehicle_driver.lua and
--- vehicle_coast.lua calling hold() last; vehicle_driver.lua sending signal() as the roll of the control rotation.
+-- vehicle_coast.lua calling hold() last; vehicle_driver.lua sending signal() as the roll of the control rotation;
+-- vehicle_flight.lua holding the energy count, the signal and the cap that every boosting vehicle shares.
 local full={
  grav_cycle={mass=18.17,thrust=1100,reverse_thrust=100,opposing_thrust=1100,
              long_damping=.15,side_damping=.4,idle_damping=.3,gravity=1040,gravity_scale=1,
@@ -106,9 +107,7 @@ local function steeringOf(role,rules)
 end
 local UNIT=1.92 -- cm in a unit
 local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
-local UNHEARD=1.5 -- seconds
-local BOOST=4   -- degrees of roll that say boost is on, on top of the stick's one
-local function driveOf(role,rules)
+local function driveOf(role,rules,flight)
  local base=full[role]
  if not base or not rules or rules.handling~='full' then return end
  local n={}
@@ -140,98 +139,13 @@ local function driveOf(role,rules)
  function D.cap(v,m,still) return top*m*(v.Z<-(still or 0) and n.dive_multiplier or 1) end
  -- The last word on a frame's acceleration: what is above the cap is gone at once.
  function D.hold(a,v,dt,m)
-  local x,y,z=v.X+a.X*dt,v.Y+a.Y*dt,v.Z+a.Z*dt
-  local speed,most=math.sqrt(x^2+y^2+z^2),D.cap({Z=z},m or 1,5)
-  if speed<=most then return a end
-  local k=most/speed
-  return {X=(x*k-v.X)/dt,Y=(y*k-v.Y)/dt,Z=(z*k-v.Z)/dt}
+  return flight.held(a,v,dt,D.cap({Z=v.Z+a.Z*dt},m or 1,5))
  end
  -- How fast the push takes a hull up a face it goes up at this speed; one that slides back is slowed by the limiter.
  -- flat and up: the parts of the face's slope.
  function D.climb(flat,up,speed,m) return push*flat-D.gravity*up-(speed<0 and -push or push)*taken(speed,m) end
- -- The stick and the boost travel together as the roll of the control rotation.
- function D.signal(stick,on) return stick+(on and BOOST or 0) end
- function D.read(roll)
-  local on=roll==roll and roll>BOOST/2 and roll<BOOST*2
-  return on and roll-BOOST or roll,on
- end
- -- One vehicle's energy, as the Starter counts it. The host has its own count and sends it (told()), as TA's
- -- SyncClientCurrentPowerPool does.
- function D.pool()
-  local M={energy=n.energy_pool,on=false,m=1}
-  local minimum=n.energy_pool*n.boost_minimum/100
-  local off,held,refused=nil,false,false
-  local time,since=0,nil -- since: boost is on from here, and the host hasn't said that it sees it
-  local past,turns={},{}
-  -- What is left of the boost's higher limits, this long after it ended.
-  local function rest(seconds)
-   if M.on then return 1 end
-   return off and seconds<n.boost_fade and 1-seconds/n.boost_fade or 0
-  end
-  local function count(part,seconds)
-   M.energy=math.min(n.energy_pool,M.energy+(part>0 and -n.boost_use*part or n.energy_recharge)*seconds)
-  end
-  local function turn(on,now)
-   if M.on and not on then off=now end
-   if M.on~=on then turns[#turns+1]={on=on,time=now,energy=M.energy};since=on and now or nil end
-   M.on=on
-  end
-  -- key: the boost key is down. forward: the throttle is. A press with too little energy starts nothing until the key
-  -- is let go; boost that ran out starts again by itself. Boost the host has said nothing about for UNHEARD seconds
-  -- ends too, until the next press: the host holds the hull to the limits without it.
-  function M.step(key,forward,now,dt)
-   time=now
-   if since and now-since>UNHEARD then refused,M.unheard=true,true;turn(false,now) end
-   if not key then refused=false
-   elseif not held then refused=not M.on and M.energy<minimum end
-   held=key
-   local want=key and forward and not refused
-   if M.on and not want then turn(false,now)
-   elseif want and not M.on and M.known and M.energy>=minimum then turn(true,now) end
-   count(M.on and 1 or rest(now-(off or now)),dt)
-   if M.on and M.energy<=0 then M.energy=0;turn(false,now) end
-   M.m=1+(n.boost_multiplier-1)*rest(now-(off or now))
-   past[#past+1]={time=now,energy=M.energy}
-   while past[1] and now-past[1].time>1.5 do table.remove(past,1) end
-   while turns[1] and now-turns[1].time>1.5 do table.remove(turns,1) end
-   return M.on,M.m
-  end
-  -- The host's count is as old as the connection is slow. on: it has just seen boost start (true) or end (false), and
-  -- that is compared with this count at the same moment. 'still': it goes on seeing it. 'no': it was told of boost but
-  -- its count has too little to start one, so boost ends here and its count is taken over. Otherwise only what no count
-  -- of the last moments explains is taken over.
-  function M.told(energy,on)
-   if on==true or on=='still' then since=nil end
-   if on=='no' then
-    turn(false,time)
-    M.energy,M.known=math.min(n.energy_pool,energy),true
-    past,turns={},{}
-    return
-   end
-   if type(on)=='boolean' and M.known then
-    local best
-    for i,t in ipairs(turns) do
-     if t.on==on and (not best or math.abs(energy-t.energy)<math.abs(energy-turns[best].energy)) then best=i end
-    end
-    if best then
-     local by=energy-turns[best].energy
-     for _=1,best do table.remove(turns,1) end
-     for _,list in ipairs({turns,past}) do for _,p in ipairs(list) do p.energy=p.energy+by end end
-     M.energy=math.min(n.energy_pool,M.energy+by)
-    end
-    return
-   end
-   local low,high=math.huge,-math.huge
-   for _,p in ipairs(past) do low,high=math.min(low,p.energy),math.max(high,p.energy) end
-   local by=(not M.known or #past==0) and energy-M.energy or energy<low-1 and energy-low or energy>high+1 and energy-high or 0
-   M.known=true
-   if by==0 then return end
-   -- Below nothing too: then it waits longer, as the host does.
-   M.energy=math.min(n.energy_pool,M.energy+by)
-   past={}
-  end
-  return M
- end
+ -- The energy count and the word for boost are the same for every vehicle that boosts.
+ D.signal,D.read,D.pool=flight.signal,flight.read,flight.pool(n)
  return D
 end
 
@@ -270,11 +184,11 @@ local function support(p,floor,pawn,x,y,z,yaw,time)
          grade=nz>0 and -(nx*c+ny*s)/nz or 0}
 end
 
-return function(role,floor,cmPerUnit,rule,lean,rules)
+return function(role,floor,cmPerUnit,rule,lean,rules,flight)
  local profile=assert(profiles[role],'unknown hover role')
  rule=rule or uphill[role]
  lean=lean or attitude[role]
- local drive=driveOf(role,rules)
+ local drive=driveOf(role,rules,flight)
  local steer=steeringOf(role,rules)
  local scale=cmPerUnit==nil and 1 or cmPerUnit/1.92
  assert(scale>0 and scale<math.huge,'invalid hover scale')
