@@ -37,7 +37,7 @@
    "outside_only": true
   },
   {
-   "id": "Training2.mis:AudioEmitter.1",
+   "id": "Training2.mis:AudioEmitter.4",
    "kind": "AudioEmitter",
    "position_cm": [
     35038.71,
@@ -77,5 +77,11 @@
  ],
  "zones": [],
  "triggers": [],
- "not_carried": []
+ "not_carried": [
+  {
+   "object": "Training2.mis:AudioEmitter.5",
+   "property": "filename",
+   "reason": "the mission's value needs review"
+  }
+ ]
 }

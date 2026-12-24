@@ -41,7 +41,7 @@
     "runtime-fixes/vehicle_mounts.lua": "28ab001099ceff3536fb9a961a3c9bbeef594ac5bafe38aca43600cb4db9adc9",
     "map_sounds.py": "c010ffd0cd781ca6815a6a117fc40905e72106235ee959498220c98689ea7766",
     "testdata/map_sounds/TA.fixture.json": "020e129e28e74ede4875ab3ca13f053ab86b4ee769a44df9ccd357c2125c0999",
-    "testdata/map_sounds/T2.fixture.json": "821a9361bcd98a55049a0dad5b48cf4f6222abd306e006be981576b295680cfb"
+    "testdata/map_sounds/T2.fixture.json": "a246e337279ea8761bd4379f30b0b043928a5f72f6bc49f370ca3fc45802e87a"
   },
   "map_runtime": {
     "lua/community_maps.lua": "f32fc291eaf7326abb88b6e911c70b744761f38af1cf195b04eec3fb08252e33",
