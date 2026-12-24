@@ -1,0 +1,236 @@
+-- TA-VEH flight (#1037). Shared by the host and the Starter; identical in both repositories.
+-- FIX(vehicle-full-flight) #1037: a flyer with the original game's own physics, for a match that sets vehicle handling
+-- to 'full'. Anything else, or a host without the setting, keeps the drive in vehicle_controls.lua ('simple').
+-- The numbers are TA's Shrike (Parting Gifts 2016, TribesGame.u), in its units: 1 unit is 1.92 cm. The law is
+-- TribesAscend.exe's (0xdee9d0 forces and turning, 0xd48820 gravity, 0xd48b70 drag, 0x9d8ac0 cap, 0xd9b3c0 bank):
+--   thrust    along the nose. Against the way it flies opposing_thrust pushes instead; S is a throttle of only
+--             reverse_throttle there
+--   drag      times the velocity, always
+--   nose_pull with W only: this times the speed along the nose, against the part of the velocity across the nose
+--   gravity   times gravity_thrust with W, gravity_idle without, gravity_empty with nobody in it
+--   ground    straight below: no gravity within float_height (but an empty hull keeps its own), push up within
+--             push_height
+--   boost     throttle, air_speed and max_speed times boost_multiplier, while the energy lasts. Without W or S it lifts
+--             the hull with rise_thrust
+--   cap       max_speed is a hard limit in every step, times dive_multiplier while the nose is below level
+--   turning   how far the view moved in one tick, at most turn_limit, against turn_damping times the spin; its inertia
+--             says how soon a turn rate is reached
+-- Two differences are deliberate (approved Dec 24, docs/GAME_PRESETS.md), each a setting of its own:
+--   cap_reset             TA sets a hull above its cap back to air_speed, so its top speed pulses. 0 holds it at the cap
+--   turn_rate_reference   TA counts the view's movement per tick, so a faster game turns less. Every driver gets the
+--                         turn of this many ticks a second; 0 is TA's own
+-- One more has no setting: TA's nose_pull overshoots by one tick and trembles, ours stops at zero. The path is the same.
+-- vehicle_rules replaces any number, as <role>_<name>.
+-- Depends on: env.vehicle_rules holding the same values on the host and the Starter; vehicle_driver.lua sending the nose
+-- as the control rotation and signal() as its roll; the host's own files taking their numbers from here.
+local M={}
+local full={
+ scout_flier={mass=13.82,thrust=450,reverse_thrust=90,opposing_thrust=500,reverse_throttle=.1,drag=.1,nose_pull=.4,
+              gravity=1040,gravity_thrust=.7,gravity_idle=.3,gravity_empty=.2,
+              float_height=500,push_height=250,push=900,
+              max_speed=3000,air_speed=2500,dive_multiplier=1.2,cap_reset=0,
+              boost_multiplier=1.5,energy_pool=100,boost_use=25,energy_recharge=10,boost_minimum=15,boost_fade=0,
+              boost_needs_thrust=0,rise_thrust=275,
+              turn_limit=405,turn_damping=.3,turn_inertia_yaw=53,turn_inertia_pitch=47,turn_rate_reference=60,
+              key_turn=0,pitch_limit=80,bank=20,bank_rate=1300,empty_hover=1}
+}
+local UNIT=1.92 -- cm in a unit
+local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
+local TURN=65536/360 -- the engine's turn units in a degree
+local UNHEARD=1.5 -- seconds
+local BOOST=4   -- degrees of roll that say boost is on, on top of the stick's one
+local function dot(a,b) return a.X*b.X+a.Y*b.Y+a.Z*b.Z end
+local function size(a) return math.sqrt(dot(a,a)) end
+local function clamp(x,m) return math.max(-m,math.min(m,x)) end
+
+-- FIX(vehicle-full-drive) #1037: signal, read, held and pool serve the Grav Cycle's drive too (vehicle_hover.lua).
+-- Depends on: vehicle_runtime.lua handing this file to every hover.
+-- The stick and the boost travel together as the roll of the control rotation.
+function M.signal(stick,on) return stick+(on and BOOST or 0) end
+function M.read(roll)
+ local on=roll==roll and roll>BOOST/2 and roll<BOOST*2
+ return on and roll-BOOST or roll,on
+end
+-- The last word on a frame's acceleration: what is above the cap (most) is gone at once, down to `to` if that is less.
+function M.held(a,v,dt,most,to)
+ local x,y,z=v.X+a.X*dt,v.Y+a.Y*dt,v.Z+a.Z*dt
+ local speed=math.sqrt(x^2+y^2+z^2)
+ if speed<=most then return a end
+ local k=(to or most)/speed
+ return {X=(x*k-v.X)/dt,Y=(y*k-v.Y)/dt,Z=(z*k-v.Z)/dt}
+end
+-- One vehicle's energy, as the Starter counts it. The host has its own count and sends it (told()), as TA's
+-- SyncClientCurrentPowerPool does.
+function M.pool(n) return function()
+  local E={energy=n.energy_pool,on=false,m=1}
+  local minimum=n.energy_pool*n.boost_minimum/100
+  local off,held,refused=nil,false,false
+  local time,since=0,nil -- since: boost is on from here, and the host hasn't said that it sees it
+  local past,turns={},{}
+  -- What is left of the boost's higher limits, this long after it ended.
+  local function rest(seconds)
+   if E.on then return 1 end
+   return off and seconds<n.boost_fade and 1-seconds/n.boost_fade or 0
+  end
+  local function count(part,seconds)
+   E.energy=math.min(n.energy_pool,E.energy+(part>0 and -n.boost_use*part or n.energy_recharge)*seconds)
+  end
+  local function turn(on,now)
+   if E.on and not on then off=now end
+   if E.on~=on then turns[#turns+1]={on=on,time=now,energy=E.energy};since=on and now or nil end
+   E.on=on
+  end
+  -- key: the boost key is down. forward: the throttle is. A press with too little energy starts nothing until the key
+  -- is let go; boost that ran out starts again by itself. Boost the host has said nothing about for UNHEARD seconds
+  -- ends too, until the next press: the host holds the hull to the limits without it.
+  function E.step(key,forward,now,dt)
+   time=now
+   if since and now-since>UNHEARD then refused,E.unheard=true,true;turn(false,now) end
+   if not key then refused=false
+   elseif not held then refused=not E.on and E.energy<minimum end
+   held=key
+   local want=key and forward and not refused
+   if E.on and not want then turn(false,now)
+   elseif want and not E.on and E.known and E.energy>=minimum then turn(true,now) end
+   count(E.on and 1 or rest(now-(off or now)),dt)
+   if E.on and E.energy<=0 then E.energy=0;turn(false,now) end
+   E.m=1+(n.boost_multiplier-1)*rest(now-(off or now))
+   past[#past+1]={time=now,energy=E.energy}
+   while past[1] and now-past[1].time>1.5 do table.remove(past,1) end
+   while turns[1] and now-turns[1].time>1.5 do table.remove(turns,1) end
+   return E.on,E.m
+  end
+  -- The host's count is as old as the connection is slow. on: it has just seen boost start (true) or end (false), and
+  -- that is compared with this count at the same moment. 'still': it goes on seeing it. 'no': it was told of boost but
+  -- its count has too little to start one, so boost ends here and its count is taken over. Otherwise only what no count
+  -- of the last moments explains is taken over.
+  function E.told(energy,on)
+   if on==true or on=='still' then since=nil end
+   if on=='no' then
+    turn(false,time)
+    E.energy,E.known=math.min(n.energy_pool,energy),true
+    past,turns={},{}
+    return
+   end
+   if type(on)=='boolean' and E.known then
+    local best
+    for i,t in ipairs(turns) do
+     if t.on==on and (not best or math.abs(energy-t.energy)<math.abs(energy-turns[best].energy)) then best=i end
+    end
+    if best then
+     local by=energy-turns[best].energy
+     for _=1,best do table.remove(turns,1) end
+     for _,list in ipairs({turns,past}) do for _,p in ipairs(list) do p.energy=p.energy+by end end
+     E.energy=math.min(n.energy_pool,E.energy+by)
+    end
+    return
+   end
+   local low,high=math.huge,-math.huge
+   for _,p in ipairs(past) do low,high=math.min(low,p.energy),math.max(high,p.energy) end
+   local by=(not E.known or #past==0) and energy-E.energy or energy<low-1 and energy-low or energy>high+1 and energy-high or 0
+   E.known=true
+   if by==0 then return end
+   -- Below nothing too: then it waits longer, as the host does.
+   E.energy=math.min(n.energy_pool,E.energy+by)
+   past={}
+  end
+  return E
+end end
+
+-- The unit vector of a nose: heading and pitch in degrees.
+function M.nose(heading,pitch)
+ local y,p=math.rad(heading),math.rad(pitch)
+ return {X=math.cos(y)*math.cos(p),Y=math.sin(y)*math.cos(p),Z=math.sin(p)}
+end
+-- Turns a nose {heading,pitch} toward the claimed one, the shortest way, by at most `most` degrees about each of the
+-- hull's two axes. Returns the degrees it turned, and how many of them were about the busier axis.
+function M.follow(at,heading,pitch,most)
+ local a,b=M.nose(at.heading,at.pitch),M.nose(heading,pitch)
+ local angle=math.deg(math.acos(clamp(dot(a,b),1)))
+ local h=math.rad(at.heading)
+ local right=math.abs(b.Y*math.cos(h)-b.X*math.sin(h))
+ local side=math.sin(math.rad(angle))
+ local up=math.sqrt(math.max(0,side^2-right^2))
+ local share=side>1e-6 and math.max(right,up)/side or 1
+ if angle*share<=most or angle<1e-3 then at.heading,at.pitch=heading,pitch;return angle,angle*share end
+ most=most/share
+ if side<1e-6 then at.heading=at.heading+most;return most,most end -- straight back: any way is the shortest
+ local i,j=math.sin(math.rad(angle-most))/side,math.sin(math.rad(most))/side
+ local c={X=a.X*i+b.X*j,Y=a.Y*i+b.Y*j,Z=a.Z*i+b.Z*j}
+ at.heading,at.pitch=math.deg(math.atan(c.Y,c.X)),math.deg(math.asin(clamp(c.Z,1)))
+ return most,most*share
+end
+
+-- The flight of one role, or nothing when this match or this role has none.
+function M.of(role,rules)
+ local base=full[role]
+ if not base or not rules or rules.handling~='full' then return end
+ local n={}
+ for k,v in pairs(base) do n[k]=tonumber(rules[role..'_'..k]) or v end
+ local k=METRE/n.mass   -- per second, for each unit of drag
+ local F={numbers=n,top=n.max_speed*UNIT,float=n.float_height*UNIT,near=n.push_height*UNIT,
+          fall=n.gravity*UNIT,push=n.push*k*UNIT,
+          empties=n.empty_hover~=0,
+          rate=math.deg(n.turn_limit/(1000*n.turn_damping)), -- degrees per second, about each of its two axes
+          signal=M.signal,read=M.read,pool=M.pool(n)}
+ -- What boost needs besides its key.
+ function F.may(thrust) return n.boost_needs_thrust==0 or thrust>0 end
+ -- The acceleration at the velocity v with the nose f (a unit vector). thrust: 1 W, -1 S, 0 neither. above: cm of air
+ -- straight below the hull, nil for none in reach. empty: nobody is in it. dt: the frame, so that nose_pull stops at
+ -- zero; without it the pull is whole.
+ function F.force(v,f,thrust,boost,above,empty,dt)
+  local along=dot(v,f)
+  local gas=thrust>0 and (boost and n.boost_multiplier or 1) or thrust<0 and -n.reverse_throttle or 0
+  local push=along*gas<0 and n.opposing_thrust*gas or gas>0 and n.thrust*gas or gas<0 and -n.reverse_thrust or 0
+  local p,d=push*k*UNIT,n.drag*k
+  local x,y,z=f.X*p-v.X*d,f.Y*p-v.Y*d,f.Z*p-v.Z*d
+  if gas>0 and along>0 then
+   local a,b,c=v.X-along*f.X,v.Y-along*f.Y,v.Z-along*f.Z
+   local across=math.sqrt(a^2+b^2+c^2)
+   if across>1e-3 then
+    local pull=n.nose_pull*k*along
+    if dt and dt>0 then pull=math.min(pull,across/dt) end
+    x,y,z=x-a/across*pull,y-b/across*pull,z-c/across*pull
+   end
+  end
+  local weight=empty and n.gravity_empty or gas>0 and n.gravity_thrust or n.gravity_idle
+  if above and above<=F.float then
+   if not empty then weight=0 end
+   if above<F.near then z=z+F.push end
+  end
+  if boost and thrust==0 and not empty then z=z+n.rise_thrust*k*UNIT end
+  return {X=x,Y=y,Z=z-weight*F.fall}
+ end
+ -- m: what boost does to the limits now, 1 without. down: the nose is below level.
+ function F.cap(m,down) return F.top*m*(down and n.dive_multiplier or 1) end
+ -- What the cap leaves of a hull that is above it.
+ function F.after(m,down) return n.cap_reset~=0 and math.min(n.air_speed*UNIT*m,F.cap(m,down)) or F.cap(m,down) end
+ function F.hold(a,v,dt,m,down) return M.held(a,v,dt,F.cap(m or 1,down),F.after(m or 1,down)) end
+ -- The bank at this turn about the hull's own axis, in degrees per second.
+ function F.lean(turn) return clamp(math.rad(turn)*1000/n.bank_rate,1)*n.bank end
+ -- One driver's nose. right, up: how far the view moved in this frame, in degrees. key: 1 for D, -1 for A.
+ function F.pilot(heading,pitch)
+  local P={heading=heading,pitch=pitch or 0,bank=0}
+  local yaw,nose=0,0 -- radians per second, about the hull's own axes
+  local function spin(now,moved,inertia,dt)
+   local ticks=n.turn_rate_reference>0 and n.turn_rate_reference*dt or 1
+   local most=1000*n.turn_damping
+   local want=clamp(moved*TURN/ticks,n.turn_limit)/most
+   return want+(now-want)*math.exp(-dt*most/inertia)
+  end
+  function P.step(right,up,key,dt)
+   if dt<=0 then return end
+   if n.key_turn~=0 and key~=0 then right=key*1e6 end
+   yaw,nose=spin(yaw,right,n.turn_inertia_yaw,dt),spin(nose,up,n.turn_inertia_pitch,dt)
+   P.pitch=P.pitch+math.deg(nose)*dt
+   if math.abs(P.pitch)>n.pitch_limit then P.pitch,nose=clamp(P.pitch,n.pitch_limit),0 end
+   P.heading=(P.heading+math.deg(yaw)*dt/math.cos(math.rad(P.pitch))+180)%360-180
+   P.bank=F.lean(math.deg(yaw))
+  end
+  -- There was no room for the turn: the hull keeps this heading. It can still raise or lower its nose.
+  function P.keep(heading) P.heading,P.bank,yaw=heading,0,0 end
+  return P
+ end
+ return F
+end
+return M

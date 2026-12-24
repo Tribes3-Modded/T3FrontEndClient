@@ -58,8 +58,15 @@ local function reconcile_score_bar(_,update) update() end
 local borderClass={GetFullName=function()return 'Class /Script/UMG.Border' end}
 -- The pawns here are ValCharacters, which answer their own team (client.lua's pawn_team, vehicle-pawn-team).
 local valCharacter={}
+-- pawn_team (pawn-team-shared) tells a hull by its exact class, /Script/Engine.Character.
+local hullClass=object('Character')
+f.hullClass=hullClass
+local reports={}
+f.reports=reports
+local function report(text) reports[#reports+1]=text end
 local function StaticFindObject(path)
     if path=='/Script/Valhalla.ValCharacter' then return valCharacter end
+    if path=='/Script/Engine.Character' then return hullClass end
     if f.overlayTypes and f.overlayTypes[path] then return f.overlayTypes[path] end
     if path=='/Script/Topaz.TopOverlayWidget_Character' then return nil end
     assert(path=='/Script/UMG.Border')
@@ -213,14 +220,98 @@ function f.unrelated() return object('OtherWidget',world) end
 
 
 class FlagHudTest(unittest.TestCase):
-    def run_lua(self, checks):
+    def run_lua(self, checks, mutate=None):
         source = SOURCE.read_text(encoding='utf-8')
+        if mutate:
+            source = mutate(source)
         start = source.index('local function flag_hud_holder')
         end = source.index('local function flag_marker_policy', start)
         block = source[start:end].replace('local ctfFlagHud=', 'local hud=', 1)
         # The block reads a pawn's team through the file's own pawn_team (vehicle-pawn-team), defined near the top.
-        team = re.search(r'\nlocal valCharacterClass\nlocal function pawn_team\(pawn\)\n.*?\nend\n', source, re.S).group()
-        self.assertTrue(LuaRuntime().execute(FIXTURE + team + block + checks))
+        team = re.search(r'\nlocal pawn_team=\(function\(\)\n.*?\nend\)\(\)\(.*?\n', source, re.S).group()
+        result = LuaRuntime().execute(FIXTURE + team + block + checks)
+        self.assertTrue(result)
+        return result
+
+    def neutral_markers_while_riding(self, answer, mutate=None):
+        """The viewer drives a team-less hull; the native widget is stubbed to answer `answer` for every player."""
+        return self.run_lua(r"""
+local localState=object('viewer',world)
+pc.PlayerState=localState
+local function possess(state,team)
+    local pawn=f.pawn()
+    state.PawnPrivate,state.r_TeamId=pawn,team
+    pawn.PlayerState,pawn.team=state,team
+    function pawn:GetTeamId() return self.team end
+    return pawn
+end
+local foe,mate=object('foe',world),object('mate',world)
+possess(foe,2);possess(mate,1)
+local hull=object('hull',world)
+function hull:IsA(_) return false end
+function hull:GetClass() return f.hullClass end
+hull.PlayerState=localState
+localState.PawnPrivate,localState.r_TeamId=hull,1
+pc.Pawn=hull
+local config,cls={},{}
+f.overlayTypes={['/Script/Topaz.TopOverlayWidget_Character']=cls,
+  ['/Game/Topaz/Common/Overlays/Config/OverlayConfig_Character.OverlayConfig_Character']=config}
+local function marker(state)
+    local icon=object('character_overlay',world)
+    function icon:IsA(class)return class==cls end
+    function icon:GetOwningPlayerState() return state end
+    icon.writes,icon.CachedTeamRelation=0,0
+    function icon:SetOwningConfig(pawn,value) assert(value==config and pawn.PlayerState==state) self.writes=self.writes+1 self.CachedTeamRelation=ANSWER end
+    return icon
+end
+local foeIcon,mateIcon=marker(foe),marker(mate)
+local overlay=object('Overlays/UI_Game_Overlays',world)
+function overlay:GetClass()return {GetFullName=function()
+    return 'WidgetBlueprintGeneratedClass '..ui..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C' end}end
+function overlay:GetOwningPlayer()return pc end
+overlay.Players=panel();overlay.Players:add(foeIcon);overlay.Players:add(mateIcon)
+f.overlays={overlay}
+local gs={PlayerArray={ForEach=function(_,visit)
+    for i,s in ipairs({localState,foe,mate})do visit(i,{get=function()return s end})end end}}
+for _=1,4 do hud.prepare(pc,world);hud.players(pc,world,gs,1) end
+return {foe=foeIcon.CachedTeamRelation,mate=mateIcon.CachedTeamRelation,foeWrites=foeIcon.writes,
+  mateWrites=mateIcon.writes,reports=table.concat(f.reports,';')}
+""".replace('ANSWER', str(answer)), mutate)
+
+    def test_a_riders_markers_are_never_neutral_for_players_with_a_team(self):
+        # FIX(driver-neutral-markers) guard (#1138): the game's widget answers Neutral while the viewer is the
+        # team-less hull. The roster knows both teams, so the foe shows Enemy and the teammate Friendly.
+        result = self.neutral_markers_while_riding(0)
+        self.assertEqual((result['foe'], result['mate']), (2, 1))
+        # Each marker is bound once; the set relation then holds and nothing is rebound every tick.
+        self.assertEqual((result['foeWrites'], result['mateWrites']), (1, 1))
+        self.assertEqual(result['reports'], 'HUD_TEAM_RELATION_SET|from=0|to=2')
+
+    def test_proof_without_the_fix_a_rider_sees_everyone_neutral(self):
+        # The guard above fails without FIX(driver-neutral-markers): the old reconcile ignored Neutral.
+        def old(source):
+            start = source.index('        local answer=icon.CachedTeamRelation\n')
+            end = source.index('        bindings[key]={viewer=viewer,team=row.team,pawn=row.pawn,state=row.state,wrong=stuck}')
+            source = source[:start] + '        local stuck=wrong and icon.CachedTeamRelation==relation\n' + source[end:]
+            return source.replace('local known=relation==0 or relation==1 or relation==2',
+                                  'local known=relation==1 or relation==2', 1)
+        result = self.neutral_markers_while_riding(0, old)
+        self.assertEqual((result['foe'], result['mate']), (0, 0))
+
+    def test_a_right_native_answer_is_left_alone(self):
+        # FIX(driver-neutral-markers) guard: when the game already answers by team, nothing is written over it.
+        result = self.neutral_markers_while_riding('(pawn.team==1 and 1 or 2)')
+        self.assertEqual((result['foe'], result['mate']), (2, 1))
+        self.assertEqual(result['reports'], '')
+
+    def test_the_neutral_rule_covers_only_team_players(self):
+        # FIX(driver-neutral-markers) guard: the correction lives in refresh_chevron, which only roster rows reach,
+        # and the roster keeps team 1 and 2 players only; a truly neutral thing is never in it.
+        source = SOURCE.read_text(encoding='utf-8')
+        self.assertIn("            if team~=1 and team~=2 then return end\n", source)
+        self.assertIn('local known=relation==0 or relation==1 or relation==2', source)
+        self.assertIn('icon.CachedTeamRelation=expected', source)
+        self.assertNotIn('(relation==1 or relation==2) and relation~=expected', source)
 
     def test_score_uses_native_icons_and_recovers_late_names_for_both_teams(self):
         self.run_lua(r'''

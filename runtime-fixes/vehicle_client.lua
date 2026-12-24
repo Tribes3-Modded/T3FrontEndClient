@@ -174,6 +174,8 @@ return function(env)
   weapon_error='Vehicle weapon unavailable'
  }
  local refusal,untilTime
+ local endReasons={exit=true,destroyed=true,error=true,left=true,gone=true,binding_timeout=true,unseated=true,
+  cancelled=true}
  local boostWords={['']={},['|on']={true},['|off']={false},['|still']={'still'},['|no']={'no'}}
  local function stationReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
@@ -185,6 +187,14 @@ return function(env)
    if #craft<=8 and #tenths<=5 and boostWords[turn]~=nil and admitted() then
     view.boost(tonumber(craft),tonumber(tenths)/10,boostWords[turn][1])
    end
+   return
+  end
+  -- FIX(vehicle-ride-end) T3BackEndServer#1107: the host says why a ride ended (end|<vehicle>|<reason>). For the log
+  -- only: nothing here decides health, damage or the view from it. A Starter without this branch ignores the message.
+  -- Depends on: the host sending it once per ride end, to that rider only; the closed list of reasons below.
+  local ended,why=text:match('^end|([1-9]%d*)|([a-z_]+)$')
+  if ended then
+   if #ended<=8 and endReasons[why] then env.report('VEHICLE_RIDE_END|'..ended..'|'..why..'|seen=host') end
    return
   end
   local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')

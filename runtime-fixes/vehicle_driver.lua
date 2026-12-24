@@ -100,13 +100,19 @@ return function(env,world,view,floor,sweep,crowd,evict)
   env.signature('/Script/Engine.Pawn:AddMovementInput',{{'WorldDirection','StructProperty',0},
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
   local read,step,mouse,accelerate=env.controlsFactory(pc,env.motion)
-  local hover
+  local hover,flight
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
+  else
+   -- FIX(vehicle-full-flight) T3BackEndServer#1037: nothing with the simple handling.
+   -- Depends on: vehicle_flight.lua, and the host flying by the same settings.
+   flight=env.flightFactory and env.flightFactory(row.role) or nil
   end
+  local yaw=row.pawn:K2_GetActorRotation().Yaw
+  local drive=flight or hover and hover.drive
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
-          fuel=hover and hover.drive and hover.drive.pool(),role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
-          yaw=row.pawn:K2_GetActorRotation().Yaw}
+          wheel=hover and hover.wheel and hover.wheel(yaw),fuel=drive and drive.pool(),drive=drive,flight=flight,pilot=flight and flight.pilot(yaw,0),role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
+          yaw=yaw}
  end
  local function matches(s,pc,row)
   return s and row and s.id==row.id and s.role==row.role and s.team==row.team
@@ -127,12 +133,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local dt=math.min(now-s.last,.1)
   s.last=now
   local dx,dy=0,0
-  if (not s.hover or s.hover.control=='mouse') and s.mouse and dt>0 then
+  if (not s.hover or s.wheel or s.hover.control=='mouse') and s.mouse and dt>0 then
    local ok,x,y=pcall(s.mouse)
    if ok and finite(x) and finite(y) then dx,dy=x,y
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
-  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy)
+  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
   if s.hover then
    if not command.armed then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
@@ -141,14 +147,16 @@ return function(env,world,view,floor,sweep,crowd,evict)
     s.stick=math.max(-1,math.min(1,s.stick+math.rad(math.max(-140,math.min(140,dy))*.145)/s.hover.mouse))
    end
    command.stick=s.stick
-   -- FIX(vehicle-full-drive) T3BackEndServer#1037
-   -- Depends on: vehicle_hover.lua's pool() and signal(); the host's boost message, before which no boost starts.
-   if s.fuel then
-    for _,word in ipairs(told[s.id] or {}) do s.fuel.told(word[1],word[2]) end
-    told[s.id]=nil
-    command.boost,command.limits=s.fuel.step(command.armed and command.key==true,command.thrust>0,now,dt)
-    if s.fuel.unheard and not unheard then unheard=true;env.report('VEHICLE_BOOST|unheard|'..s.id) end
-   end
+  end
+  -- FIX(vehicle-full-drive) T3BackEndServer#1037
+  -- Depends on: vehicle_flight.lua's pool() and signal(); the host's boost message, before which no boost starts.
+  if s.fuel then
+   for _,word in ipairs(told[s.id] or {}) do s.fuel.told(word[1],word[2]) end
+   told[s.id]=nil
+   local may=command.thrust>0
+   if s.flight then may=s.flight.may(command.thrust) end
+   command.boost,command.limits=s.fuel.step(command.armed and command.key==true,may,now,dt)
+   if s.fuel.unheard and not unheard then unheard=true;env.report('VEHICLE_BOOST|unheard|'..s.id) end
   end
   local pawn=s.pawn
   if command.action then
@@ -174,6 +182,14 @@ return function(env,world,view,floor,sweep,crowd,evict)
    end
    -- The query hull belongs to this viewer. The replicated visual belongs to the server.
    if tilt then s.body:K2_SetRelativeRotation(tilt,false,{},true) end
+  elseif s.flight then
+   -- The same law and numbers as the host's (vehicle_flight.lua).
+   local F,at=s.flight,pawn:K2_GetActorLocation()
+   local h=floor(pawn,at.X,at.Y,at.Z,at.Z-F.float)
+   if not matches(s,pc,current(pc)) then release();return end
+   command.forward=env.flight.nose(command.heading,command.pitch)
+   command.down=command.forward.Z<0
+   a=F.force(v,command.forward,command.thrust,command.boost,h and at.Z-h or nil,false,math.max(dt,.004))
   else
    a=s.accelerate(command,v)
   end
@@ -187,6 +203,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if stuck~=false then
     if s.yaw~=yaw then pc:SetControlRotation({Pitch=0,Yaw=yaw,Roll=0}) end
     command.heading,turn=yaw,0
+    if s.pilot then s.pilot.keep(yaw) end
+    if s.wheel then s.wheel.keep(yaw) end
    end
   end
   -- FIX(vehicle-contact-slide) #1037
@@ -195,8 +213,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local lead=math.min(.07,math.max(.025,frame*2))
   local touched
   local surfaces={}  -- the walls and ground this frame's contact met
-  local drive=s.hover and s.hover.drive
-  a=drive and drive.hold(a,v,frame,command.limits) or env.motion.hold(a,v,frame,s.hover and s.hover.maxSpeed or 9430)
+  local drive=s.drive
+  a=drive and drive.hold(a,v,frame,command.limits,command.down) or env.motion.hold(a,v,frame,s.hover and s.hover.maxSpeed or 9430)
   a,touched=env.motion.contact(a,v,frame,lead,function(delta)
    delta.yaw=turn
    local blocked,_,contact=sweep(pawn,pawn,row.hull.boxes,delta)
@@ -206,7 +224,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   -- Depends on: vehicle_hover.lua's face().
   end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
-  if drive and touched then a=drive.hold(a,v,frame,command.limits) end
+  if drive and touched then a=drive.hold(a,v,frame,command.limits,command.down) end
   -- FIX(vehicle-held-prediction) #1044: no part of the move into a held player; the turn waits, as it does at a wall.
   -- Depends on: vehicle_hold.lua's within() as the host's speed check uses it.
   local nextV={X=v.X+a.X*frame,Y=v.Y+a.Y*frame,Z=v.Z+a.Z*frame}
@@ -221,6 +239,8 @@ return function(env,world,view,floor,sweep,crowd,evict)
    end
    a={X=(go.X-v.X)/frame,Y=(go.Y-v.Y)/frame,Z=(go.Z-v.Z)/frame}
    command.heading=yaw
+   if s.pilot then s.pilot.keep(yaw) end
+   if s.wheel then s.wheel.keep(yaw) end
    if not s.held then s.held=true;env.report('VEHICLE_DRIVER|held|'..s.id) end
   end
   if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
@@ -257,12 +277,16 @@ return function(env,world,view,floor,sweep,crowd,evict)
    end
    if tilt then row.pilotPose(pawn,tilt) end
   end
+  -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera looks where the driver looks, not where the hull points.
+  -- Depends on: vehicle_view.lua's look(); vehicle_hover.lua's wheel.
+  if s.wheel and view.look then view.look(pc,row,(s.wheel.look-command.heading+180)%360-180) end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
   s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or s.stick
   s.boosted=s.sent>1
-  pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=s.sent})
+  -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
+  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or 0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end
@@ -274,7 +298,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
  end
  local function energy()
   local f=session and session.fuel
-  return f and f.known and math.max(0,f.energy)/session.hover.drive.numbers.energy_pool or nil
+  return f and f.known and math.max(0,f.energy)/session.drive.numbers.energy_pool or nil
  end
  return {tick=tick,current=current,told=count,energy=energy,close=function()closed=true;release() end}
 end

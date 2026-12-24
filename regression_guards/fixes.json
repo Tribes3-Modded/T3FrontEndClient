@@ -3450,6 +3450,32 @@
       ]
     },
     {
+      "id": "vehicle-view-steering",
+      "issues": [
+        1037
+      ],
+      "summary": "With the original physics the Grav Cycle turns toward where the driver looks, as in Tribes: Ascend, and the camera looks there at once. The lobby can choose A and D instead. Simple handling is unchanged.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "env.vehicle_rules holding the lobby's values (client-rules, T3BackEndServer#992)",
+        "vehicle_view.lua's camera being attached to the hull, straight behind it when a ride starts"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_the_hull_turns_toward_the_view_at_every_frame_rate",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_a_and_d_turn_it_only_with_their_setting",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_a_turn_without_room_waits_and_starts_from_rest",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_no_keys_yet_no_turn",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_a_turn_waits_while_a_player_holds_the_hull",
+        "test_vehicle_steering.VehicleSteeringViewTests.test_guard_the_camera_looks_where_the_driver_looks"
+      ],
+      "in_game": "Pending: steer the Grav Cycle with the mouse, slowly and with a flick, at speed and beside a wall; the camera follows without shaking; with the lobby set to A and D it drives as before."
+    },
+    {
       "id": "vehicle-full-drive",
       "issues": [
         1037
@@ -3457,6 +3483,7 @@
       "summary": "With the vehicle handling set to full the Grav Cycle drives with the original game's own push, drag, top speed, gravity and boost energy, all replaceable numbers. The status line shows the energy. Without the setting nothing changes.",
       "code": [
         "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_flight.lua",
         "runtime-fixes/vehicle_runtime.lua",
         "runtime-fixes/vehicle_driver.lua",
         "runtime-fixes/vehicle_station.lua",
@@ -3484,6 +3511,34 @@
         "test_vehicle_drive.VehicleDriveTests.test_guard_the_top_speed_holds_along_a_face_too"
       ],
       "in_game": "Pending on a test server. Drive the Grav Cycle with full handling, hold boost until it runs out, and climb a 66 degree hill."
+    },
+    {
+      "id": "vehicle-full-flight",
+      "issues": [
+        1037
+      ],
+      "summary": "With the vehicle handling set to full the Shrike flies with the original game's own thrust, drag, weight, top speed, boost energy and mouse turning, all replaceable numbers. Four of them are lobby settings. Without the setting nothing changes.",
+      "code": [
+        "runtime-fixes/vehicle_flight.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "in_game": "pending on a test server: top speed, boost, dive, turning and an empty Shrike with Original physics.",
+      "depends_on": [
+        "env.vehicle_rules holding the lobby's values (client-rules, T3BackEndServer#992)",
+        "community_transport.CLIENT_RULES naming the Shrike's four settings, so that a match with full handling sends them here",
+        "the paired host flying by the same file (shared-contracts.json)"
+      ],
+      "guards": [
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_top_speed_and_boost_at_every_frame_rate",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_it_sinks_level_and_hangs_over_the_ground",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_the_nose_goes_to_the_host_and_lifts_the_hull",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_the_mouse_turns_it_and_the_keys_only_by_choice",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_a_turn_waits_while_a_player_holds_the_hull",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_a_match_of_an_older_host_keeps_the_simple_flight",
+        "test_vehicle_flight.VehicleFlightDriverTests.test_guard_the_simple_flight_is_unchanged"
+      ]
     },
     {
       "id": "vehicle-uphill-drive",
@@ -3871,6 +3926,25 @@
       ]
     },
     {
+      "id": "vehicle-ride-end",
+      "issues": [
+        1107
+      ],
+      "summary": "The host tells a rider why the ride ended (end|<vehicle>|<reason>, T3VehicleStationV1). The Starter writes VEHICLE_RIDE_END|<vehicle>|<reason>|seen=host for a reason on the closed list, and nothing else: no health, damage or view decision reads it. A Starter without this branch (client 53a0eea) ignores the message.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "in_game": "pending (T3BackEndServer#1107): with a host that sends it, every ride end gives one VEHICLE_RIDE_END line with seen=host in the Starter events log, next to the host's own line.",
+      "depends_on": [
+        "The host sending end|<vehicle>|<reason> once per ride end, to that rider only (backend vehicle-ride-end)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_the_starter_logs_the_hosts_ride_end_reason",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_older_starter_ignores_the_ride_end_message",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_starter_knows_exactly_the_hosts_reasons"
+      ]
+    },
+    {
       "id": "vehicle-exit-view-settle",
       "issues": [
         1107
@@ -3897,6 +3971,7 @@
         "test_vehicle_client.VehicleClientTests.test_exit_view_goes_back_to_first_person_when_the_body_never_settles",
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_each_probe_on_its_own",
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_ride_end",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails",
         "test_vehicle_client.VehicleClientTests.test_starter_logs_the_ride_end_and_the_wreck"
       ]
     },
@@ -4187,6 +4262,50 @@
         "test_vehicle_pawn_team.PawnTeamTest.test_every_player_pawn_team_read_goes_through_pawn_team"
       ],
       "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
+    },
+    {
+      "id": "pawn-team-shared",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: the rule for the team of a player's pawn (a ValCharacter answers itself; any other pawn answers with the PlayerState that possesses it, so a hull gives its rider's team) lives in one module, runtime-fixes/pawn_team.lua, embedded byte for byte in lua/client.lua (no new package path, which older Starters would refuse); the host's copies (#1123, #1120, #1066) move onto it in the backend.",
+      "code": [
+        "runtime-fixes/pawn_team.lua",
+        "lua/client.lua",
+        "tools/check_source.py"
+      ],
+      "depends_on": [
+        "check_source comparing the copy embedded in client.lua with runtime-fixes/pawn_team.lua.",
+        "The hull's replicated PlayerState being its rider's.",
+        "Each existing caller reading only the first answer (the team)."
+      ],
+      "guards": [
+        "test_vehicle_pawn_team.PawnTeamTest.test_a_hull_answers_with_its_drivers_team",
+        "test_vehicle_pawn_team.PawnTeamTest.test_one_shared_copy_for_host_and_starter"
+      ],
+      "in_game": "pending: GS01, a rider's minimap arrow and score bar (as vehicle-pawn-team)."
+    },
+    {
+      "id": "driver-neutral-markers",
+      "issues": [
+        1138
+      ],
+      "summary": "T3BackEndServer#1138: while the viewer rides, the game's overhead marker judges the team-less hull and shows every player Neutral. refresh_chevron now counts a Neutral marker as wrong for a player with a team, rebinds it once and, if the game still answers wrongly, sets the expected relation (Friendly or Enemy from pawn_team). Truly neutral things are never roster rows and stay neutral.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "player_snapshot listing only team 1 and 2 players.",
+        "runtime.players running only for a viewer on team 1 or 2 whose pawn_team gives the rider's team (pawn-team-shared).",
+        "The native character overlay widget drawing from CachedTeamRelation."
+      ],
+      "guards": [
+        "test_restored_hud.FlagHudTest.test_a_riders_markers_are_never_neutral_for_players_with_a_team",
+        "test_restored_hud.FlagHudTest.test_a_right_native_answer_is_left_alone",
+        "test_restored_hud.FlagHudTest.test_the_neutral_rule_covers_only_team_players",
+        "test_restored_hud.FlagHudTest.test_proof_without_the_fix_a_rider_sees_everyone_neutral"
+      ],
+      "in_game": "pending: GS01, players keep their team colour while the viewer rides; HUD_TEAM_RELATION_SET in the client log shows the correction ran."
     },
     {
       "id": "gameplay-offered",

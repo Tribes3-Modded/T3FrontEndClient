@@ -9,7 +9,7 @@ from asset_pack_contract import TA_VEHICLE_PACK
 
 
 RUNTIME = Path(__file__).resolve().parent / 'runtime-fixes'
-MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
+MODULES = ('runtime', 'station', 'ground', 'client', 'driver', 'controls', 'hover', 'flight', 'motion', 'view', 'hud', 'lights', 'nozzles', 'audio', 'debris', 'shot', 'mounts')
 FIXTURE = r"""
 function object()
  local o={}
@@ -916,6 +916,66 @@ class VehicleClientTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=?'
                                             '|body_hidden=1|errors=eyes:'), lines[0])
         self.assertIn('VEHICLE_RIDE_END|13|seen=pawn_changed', list(self.lua.globals().events.values()))
+
+    def test_guard_exit_view_reads_the_eyes_from_the_body_when_the_view_location_fails(self):
+        lines = self.settle_run("""
+            function p:GetPawnViewLocation() error('GetPawnViewLocation unavailable') end
+            exitRide();p.pos={X=0,Y=0,Z=88};p.BaseEyeHeight=62
+            for _=1,25 do tick() end
+        """)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=0'
+                                            '|body_hidden=1|eyes=base|errors=eyes:'), lines[0])
+
+    # FIX(vehicle-ride-end) T3BackEndServer#1107: the host's end|<vehicle>|<reason>, for the log only.
+    ENDS = ['end|13|exit', 'end|13|destroyed', 'end|13|error', 'end|13|left', 'end|13|gone', 'end|13|binding_timeout',
+            'end|13|unseated', 'end|13|cancelled']
+
+    def test_guard_the_starter_logs_the_hosts_ride_end_reason(self):
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("service.stationReply(object(),'end|13|error');service.stationReply(pc,'end|13|boom')"
+            ";service.stationReply(pc,'end|013|error');service.stationReply(pc,'end|123456789|error')")
+        self.assertFalse([e for e in self.lua.globals().events.values() if 'RIDE_END' in e])
+        for text in self.ENDS:
+            run(f"service.stationReply(pc,'{text}')")
+        lines = [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_RIDE_END|')]
+        self.assertEqual(lines, ['VEHICLE_RIDE_END|13|' + t.split('|')[2] + '|seen=host' for t in self.ENDS])
+        run("assert(camera and not camera.dead and pc.Pawn==car)")
+
+    def test_guard_the_starter_knows_exactly_the_hosts_reasons(self):
+        # The host's list (T3BackEndServer vehicle_host.lua, VehicleRideEndReasonsTests). A new reason changes both.
+        import re
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        table = source[source.index(' local endReasons={'):source.index(' local boostWords=')]
+        self.assertEqual(set(re.findall(r"([a-z_]+)=true", table)), {t.split('|')[2] for t in self.ENDS})
+        self.assertEqual(len(self.ENDS), 8)
+
+    def test_guard_an_older_starter_ignores_the_ride_end_message(self):
+        # The Starter before this message (client 53a0eea): its stationReply and orderReply are today's without the
+        # end branch. Every reason, during a ride and at a station order, changes nothing and reports nothing.
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        start = source.index("  -- FIX(vehicle-ride-end)")
+        end = source.index("  local id,code=text:match('^fire|")
+        old = source[:start] + source[end:]
+        self.assertNotIn("'^end|", old)
+        real = Path.read_text
+
+        def older(path, *args, **kwargs):
+            return old if path.name == 'vehicle_client.lua' else real(path, *args, **kwargs)
+        with unittest.mock.patch.object(Path, 'read_text', older):
+            run = self.start()
+        run(self.EXIT_VIEW)
+        before = list(self.lua.globals().events.values())
+        label = self.lua.eval('label.text')
+        for text in self.ENDS:
+            run(f"service.stationReply(pc,'{text}');tick()")
+        run("assert(camera and not camera.dead and pc.Pawn==car)")
+        self.assertEqual(list(self.lua.globals().events.values())[:len(before)], before)
+        self.assertFalse([e for e in list(self.lua.globals().events.values())[len(before):]
+                          if 'RIDE_END' in e or 'ERROR' in e or 'UNAVAILABLE' in e])
+        self.assertEqual(self.lua.eval('label.text'), label)
+        self.assertEqual(self.actions(), [])
 
     def test_starter_logs_the_ride_end_and_the_wreck(self):
         run = self.start()

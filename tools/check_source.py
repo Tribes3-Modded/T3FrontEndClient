@@ -80,9 +80,10 @@ def verify_runtime_copies(root):
     for stem, factory, gap in factories:
         embedded(live, data, stem, f'local {factory}=(function()', '\n' * gap + 'end)()')
     if not host:
-        embedded(live, data, 'mission_boundary_warning',
-                 '-- BEGIN SHARED mission_boundary_warning.lua',
-                 '-- END SHARED mission_boundary_warning.lua')
+        # FIX(pawn-team-shared) T3BackEndServer#1138: client.lua's pawn_team is the shared module, byte for byte.
+        # Depends on: runtime-fixes/pawn_team.lua being the copy the host loads too.
+        for stem in ('mission_boundary_warning', 'pawn_team'):
+            embedded(live, data, stem, f'-- BEGIN SHARED {stem}.lua', f'-- END SHARED {stem}.lua')
     weather = lua / 'snowblind_weather.lua' if host else fixes / 'snowblind_weather_fingerprint.lua'
     embedded(weather, weather.read_bytes(), 'snowblind_weather',
              'local originalFactory=(function()', '\nend)()')

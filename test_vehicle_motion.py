@@ -67,7 +67,7 @@ local function sweep(_,_,_,delta)
  return false
 end
 function build(role,at)
- now,keys,yaw,roll=0,{},0,0
+ now,keys,yaw,roll,pitch,mouse=0,{},0,0,0,vec(0,0,0)
  me={v=vec(0,0,0),at=at or vec(0,0,0)}
  limits(me,role)
  host={v=me.v,at=me.at};limits(host,role)
@@ -80,7 +80,7 @@ function build(role,at)
  function pc:IsLocalPlayerController()return true end
  function pc:IsInputKeyDown(k)return keys[k.KeyName]==true end
  function pc:GetInputAnalogKeyState()return 0 end
- function pc:SetControlRotation(r)yaw,roll=r.Yaw,r.Roll end
+ function pc:SetControlRotation(r)yaw,roll,pitch=r.Yaw,r.Roll,r.Pitch end
  function pc:GetControlRotation()return {Pitch=0,Yaw=yaw,Roll=roll} end
  function pawn:K2_GetActorRotation()return {Yaw=yaw} end
  function pawn:K2_GetActorLocation()return me.at end
@@ -96,7 +96,8 @@ function build(role,at)
  local env={valid=function(o)return type(o)=='table'end,scope=function()end,signature=function()end,
   report=function(s) if reports then reports[#reports+1]=s end end,
   host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion,
-  directory=directory,vehicle_rules=vehicleRules}
+  directory=directory,vehicle_rules=vehicleRules,
+  flight=flight,flightFactory=rules and function(r) return flight.of(r,rules) end}
  -- The height of the ground, and its normal, as the real line gives them: nothing on a face with a normal Z below .65.
  local floor=function(_,x,y)
   if not groundHeight then return -0.0,1,vec(0,0,1) end
@@ -130,7 +131,7 @@ ROLES = (('grav_cycle', 95, 3910, 5865), ('assault_tank', 130, 2415, 3450), ('sc
 class VehicleMotionTests(unittest.TestCase):
     def start(self, role, height, planes='', rules=None, before=''):
         vm = LuaRuntime(unpack_returned_tuples=True)
-        names = {'controls': 'controls', 'hover': 'hover', 'driver': 'driverFactory', 'motion': 'motion'}
+        names = {'controls': 'controls', 'hover': 'hover', 'driver': 'driverFactory', 'motion': 'motion', 'flight': 'flight'}
         for name, key in names.items():
             path = RUNTIME / f'vehicle_{name}.lua'
             if path.exists():
@@ -145,10 +146,10 @@ class VehicleMotionTests(unittest.TestCase):
                    + body + "\nend")
         if rules:
             # As vehicle_runtime.lua hands the lobby's values to every hover.
-            vm.execute(f"rules={rules};local real=hover;hover=function(a,b,c,d,e) return real(a,b,c,d,e,rules) end")
+            vm.execute(f"rules={rules};local real=hover;hover=function(a,b,c,d,e) return real(a,b,c,d,e,rules,flight) end")
         vm.execute(f"build('{role}',{{X=0,Y=0,Z={height}}});{planes}")
-        if rules:
-            vm.execute(f"driver.told(1,hover('{role}',nil,1.92).drive.numbers.energy_pool)")
+        if rules and "'full'" in rules:
+            vm.execute(f"driver.told(1,(flight.of('{role}',rules) or hover('{role}',nil,1.92).drive).numbers.energy_pool)")
         vm.execute("run(.1,60)")
         return vm
 

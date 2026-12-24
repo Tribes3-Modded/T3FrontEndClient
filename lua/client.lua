@@ -24,14 +24,41 @@ local function valid(o) return o~=nil and o:IsValid() end
 -- occupant's. Calling GetTeamId on it broke the minimap and score-bar player refresh for the whole ride (the arrow stayed
 -- where the player boarded) and would switch force-field access off for the match.
 -- Depends on: the hull's replicated PlayerState being its driver's, as the host's possession gives it.
-local valCharacterClass
-local function pawn_team(pawn)
- if not valid(pawn) then return nil end
- if not valid(valCharacterClass) then valCharacterClass=StaticFindObject('/Script/Valhalla.ValCharacter') end
- if valid(valCharacterClass) and pawn:IsA(valCharacterClass) then return pawn:GetTeamId() end
- local state=pawn.PlayerState
- if valid(state) then return state.r_TeamId end
+-- The rule now lives in runtime-fixes/pawn_team.lua, the one copy host and Starter share, embedded here byte for byte
+-- (check_source) so an update needs no new package path; this name keeps every caller as it was.
+local pawn_team=(function()
+-- BEGIN SHARED pawn_team.lua
+-- The team of a player's pawn, one rule for host and Starter. The Starter embeds this file byte for byte in lua/client.lua
+-- (tools/check_source.py compares them); the host loads it from runtime-fixes.
+-- FIX(pawn-team-shared) T3BackEndServer#1138, #820: a ValCharacter (a body) answers its own team. Any other pawn
+-- answers with the team of the PlayerState that possesses it: a driven or ridden hull gives its rider's team, never
+-- the hull's (a plain /Script/Engine.Character has no team), a spectator pawn the spectator's. No call is made that
+-- a pawn can't answer, so a hull never errors.
+-- The second answer says what the pawn is: 'body' (a ValCharacter), 'hull' (exactly /Script/Engine.Character, the
+-- class every vehicle hull and seat proxy has) or 'other'. Callers that need to know whether a hull is occupied ask
+-- the ride itself (vehicle_host); this only reads the team.
+-- Depends on: the hull's replicated PlayerState being its rider's, as the host's possession gives it; the class
+-- paths staying the game's (ValCharacter) and the engine's (Character).
+return function(env)
+ local valid,find=env.valid,env.find
+ local characterClass,hullClass
+ local api={}
+ -- team, kind for a pawn; nil when there is no pawn or no team to read.
+ function api.team(pawn)
+  if not valid(pawn) then return nil end
+  if not valid(characterClass) then characterClass=find('/Script/Valhalla.ValCharacter') end
+  if valid(characterClass) and pawn:IsA(characterClass) then return pawn:GetTeamId(),'body' end
+  local state=pawn.PlayerState
+  if not valid(state) then return nil end
+  if not valid(hullClass) then hullClass=find('/Script/Engine.Character') end
+  local class=pawn:GetClass()
+  local hull=valid(hullClass) and valid(class) and class:GetAddress()==hullClass:GetAddress()
+  return state.r_TeamId,hull and 'hull' or 'other'
+ end
+ return api
 end
+-- END SHARED pawn_team.lua
+end)()({valid=valid,find=function(path) return StaticFindObject(path) end}).team
 local function report(text)
     text=tostring(text):gsub("[\r\n]"," "):sub(1,2048)
     written=written+#text+1;assert(written<=1048576,"launcher_runtime_output_bound")
@@ -2459,6 +2486,7 @@ local ctfFlagHud=(function()
     local observedAttachments,previousFlag={},{}
     local playerSnapshots={}
     local overlayWidgets,overlayBindings={},{}
+    local relationSet=false  -- driver-neutral-markers: HUD_TEAM_RELATION_SET is reported once per session
     local overlayClass='WidgetBlueprintGeneratedClass '..directory..'Overlays/UI_Game_Overlays.UI_Game_Overlays_C'
     local characterClass,characterConfig
     local scanDelay=0
@@ -2709,15 +2737,31 @@ local ctfFlagHud=(function()
         local old=overlayBindings[key]
         -- ETeamRelation: Neutral=0, Friendly=1, Enemy=2. Leave visibility,
         -- neutral indicators and the actual palette to the native widget.
+        -- FIX(driver-neutral-markers) T3BackEndServer#1138: a player with a team (every roster row is on 1 or 2, and so
+        -- is the viewer) is never shown Neutral. While the viewer rides, the game's widget judges the team-less hull
+        -- and answers Neutral for everyone; a Neutral marker counts as wrong like a wrong Friendly or Enemy. Rebinding
+        -- asks the game again; when its answer is still not the expected one, the expected relation is set on the
+        -- widget. Truly neutral things (an uncaptured outpost) are never roster rows, so they stay neutral.
+        -- Depends on: player_snapshot listing only team 1 and 2 players; runtime.players running only for a viewer
+        -- on 1 or 2 whose pawn_team (pawn-team-shared) answers the rider's team.
         local relation=icon.CachedTeamRelation
         local expected=row.team==viewer and 1 or 2
-        local wrong=(relation==1 or relation==2) and relation~=expected
+        local known=relation==0 or relation==1 or relation==2
+        local wrong=known and relation~=expected
         if not old or old.viewer~=viewer or old.team~=row.team or old.pawn~=row.pawn
             or old.state~=row.state or (wrong and not old.wrong) then
             icon:SetOwningConfig(row.actor,config)
         end
-        bindings[key]={viewer=viewer,team=row.team,pawn=row.pawn,state=row.state,
-            wrong=wrong and icon.CachedTeamRelation==relation}
+        local answer=icon.CachedTeamRelation
+        local stuck=wrong and answer==relation
+        if (answer==0 or answer==1 or answer==2) and answer~=expected then
+            icon.CachedTeamRelation=expected
+            if not relationSet then
+                relationSet=true
+                report('HUD_TEAM_RELATION_SET|from='..tostring(answer)..'|to='..expected)
+            end
+        end
+        bindings[key]={viewer=viewer,team=row.team,pawn=row.pawn,state=row.state,wrong=stuck}
     end
 
     local function refresh_overlays(roster,pc)
