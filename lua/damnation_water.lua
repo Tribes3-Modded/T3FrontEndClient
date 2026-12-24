@@ -555,14 +555,14 @@ end
 -- Depends on: the factory calling this every tick with the current game state, and once with none on leaving.
 local function map_sound_player(env,load)
     local valid,report=env.valid,env.report
-    local world,voices,next_update,peak,named=nil,{},0,0,{}
+    local world,voices,next_update,peak,named,gameplay=nil,{},0,0,{},nil
     local rotation={Pitch=0,Yaw=0,Roll=0}
     local function stop(voice)
         if valid(voice.component) then pcall(voice.component.Stop,voice.component) end
     end
     local function clear()
         for _,voice in pairs(voices) do stop(voice) end
-        world,voices,next_update,peak,named=nil,{},0,0,{}
+        world,voices,next_update,peak,named,gameplay=nil,{},0,0,{},nil
     end
     local function name_once(key,line)
         if not named[key] then named[key]=true;report(line) end
@@ -630,7 +630,7 @@ local function map_sound_player(env,load)
         next_update=now+0.25
         local camera=pc.PlayerCameraManager
         if not valid(camera) then clear();return end
-        local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        if not valid(gameplay) then gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics') end
         if not valid(gameplay) then clear();return end
         local listener=camera:GetCameraLocation()
         local playing=0
@@ -641,6 +641,10 @@ local function map_sound_player(env,load)
             local active=voice.component and valid(voice.component) and voice.component:IsPlaying()
             if not audible then
                 if active then stop(voice) end
+                if voice.component and row.mode=='repeat' and not voice.waiting then
+                    -- Leaving range keeps the repeat schedule: re-entry waits its gap and doesn't spend its count.
+                    voice.waiting,voice.due=true,math.max(voice.due,now+pick(row.gap))
+                end
                 voice.component=nil
             elseif active then
                 if not row.everywhere then voice.component:SetVolumeMultiplier(level*voice.volume) end

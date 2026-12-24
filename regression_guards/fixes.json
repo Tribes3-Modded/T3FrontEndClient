@@ -3588,7 +3588,7 @@
       "issues": [
         657
       ],
-      "summary": "T3BackEndServer#657 step 2: a staged sounds.json that changed, fails the shared contract, cannot be read, or whose contract module is missing from the client package leaves the map with today's sounds, named once as MAP_SOUNDS_SKIPPED; it never stops the join. A played file replaces the map override's runtime ambients, so no placed sound plays twice.",
+      "summary": "T3BackEndServer#657 step 2: a staged sounds.json that changed, fails the shared contract, cannot be read, or whose contract module is missing from the client package leaves the map with today's sounds, named once as MAP_SOUNDS_SKIPPED; it never stops the join. A file with no playable row (a missing pack, say) keeps the override's ambients; a played file replaces them, so no placed sound plays twice.",
       "code": [
         "client_entry.py"
       ],
@@ -3598,7 +3598,8 @@
       ],
       "guards": [
         "test_map_sound_player.MapSoundRowsTests.test_a_good_file_replaces_the_override_ambients_and_a_bad_one_drops_only_the_sounds",
-        "test_map_sound_player.MapSoundRowsTests.test_rows_carry_their_sound_place_and_rule_and_name_what_they_leave_out"
+        "test_map_sound_player.MapSoundRowsTests.test_rows_carry_their_sound_place_and_rule_and_name_what_they_leave_out",
+        "test_map_sound_player.MapSoundRowsTests.test_a_file_with_no_playable_row_keeps_todays_sounds"
       ],
       "in_game": "Not played; no published map has sounds.json yet."
     },

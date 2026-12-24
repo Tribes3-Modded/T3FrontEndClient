@@ -684,7 +684,7 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
     # FIX(map-sounds-play-guarded) T3BackEndServer#657: a staged sounds.json that is changed, refused by the shared
     # contract or unreadable leaves the map with today's sounds and is named once; it never stops the join.
     # Depends on: client_preparation staging it as map-sounds.json (map-sounds-staged-apart); map_sounds.load
-    # raising only MapSoundsError.
+    # raising only MapSoundsError. A file with no playable row returns no line, so the override's ambients stay.
     from hashlib import sha256
     from client_preparation import MAP_SOUNDS_STAGED
     from map_sync_contract import sounds_row
@@ -710,6 +710,10 @@ def _map_sound_calls(map_id, run, row, waves, weather_off):
         print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
         return []
     summary = ','.join(f'{reason}={count}' for reason, count in sorted(skipped.items()))
+    if not rows:
+        # Nothing the Starter can play (every row left out, a missing pack for instance): keep today's sounds.
+        print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=no_rows|left_out={summary or "none"}', flush=True)
+        return []
     print(f'MAP_SOUNDS_ROWS|map={map_id}|played={len(rows)}|left_out={summary or "none"}', flush=True)
     target = json.dumps(map_id)
     # sounds.json replaces the override's runtime ambients, so no placed sound plays twice.

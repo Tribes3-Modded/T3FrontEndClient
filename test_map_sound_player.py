@@ -119,6 +119,20 @@ class MapSoundPlayerTests(unittest.TestCase):
         assert(#spawned==3, 'repeat played past its count')
         ''')
 
+    def test_a_repeat_sound_left_and_reentered_still_waits_its_gap(self):
+        # Walking along the outer edge must not restart a repeat sound each crossing or spend its count.
+        self.run_lua(r'''
+        local map={map_sounds={row('drip',{mode='repeat',count=-1,gap={3,3}})}}
+        tick(gs,pc,map)
+        assert(#spawned==1)
+        x=2000;now=1;tick(gs,pc,map)
+        assert(not spawned[1].playing)
+        x=0;now=2;tick(gs,pc,map)
+        assert(#spawned==1, 're-entry skipped the repeat gap')
+        now=4.5;tick(gs,pc,map)
+        assert(#spawned==2, 'the repeat never came back after its gap')
+        ''')
+
     def test_a_sound_heard_everywhere_plays_flat(self):
         self.run_lua(r'''
         local map={map_sounds={row('rain',{everywhere=true,x=nil,y=nil,z=nil,inner=nil,outer=nil})}}
@@ -165,6 +179,15 @@ class MapSoundRowsTests(unittest.TestCase):
         self.assertNotIn('outer', cue)
         rows, _ = client_entry.map_sound_rows(document, self.WAVES, weather_off=False)
         self.assertIn('storm', [row['id'] for row in rows])
+
+    def test_a_file_with_no_playable_row_keeps_todays_sounds(self):
+        # A missing ENV pack leaves every row out: the map keeps the override's ambients instead of going silent.
+        document = {'format': 1, 'set': 'TA', 'source_game': 'ascend', 'zones': [], 'triggers': [], 'not_carried': [],
+                    'emitters': [emitter('lost', sound={'choices': [{'wave': 'AUD_ENV.Gone', 'weight': 1,
+                                                                    'volume': 1, 'pitch': 1}]})]}
+        lines, out = self.calls(json.dumps(document).encode())
+        self.assertEqual(lines, [])
+        self.assertIn('MAP_SOUNDS_SKIPPED|map=KataTA|reason=no_rows|left_out=wave_missing=1', out)
 
     def calls(self, raw, row=None):
         with tempfile.TemporaryDirectory() as folder:
