@@ -5,6 +5,7 @@
 return function(env,world,view,floor,sweep)
  local valid=env.valid
  local session,closed
+ local told={} -- the host's last word on each vehicle's boost energy
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  local function finite(n) return type(n)=='number' and math.abs(n)<math.huge end
@@ -52,7 +53,7 @@ return function(env,world,view,floor,sweep)
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
   end
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
-          role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
+          fuel=hover and hover.drive and hover.drive.pool(),role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
           yaw=row.pawn:K2_GetActorRotation().Yaw}
  end
  local function matches(s,pc,row)
@@ -88,6 +89,13 @@ return function(env,world,view,floor,sweep)
     s.stick=math.max(-1,math.min(1,s.stick+math.rad(math.max(-140,math.min(140,dy))*.145)/s.hover.mouse))
    end
    command.stick=s.stick
+   -- FIX(vehicle-full-drive) T3BackEndServer#1037
+   -- Depends on: vehicle_hover.lua's pool() and signal(); the host's boost message, before which no boost starts.
+   if s.fuel then
+    for _,word in ipairs(told[s.id] or {}) do s.fuel.told(word[1],word[2]) end
+    told[s.id]=nil
+    command.boost,command.limits=s.fuel.step(command.armed and command.key==true,command.thrust>0,now,dt)
+   end
   end
   local pawn=s.pawn
   if command.action then
@@ -133,7 +141,8 @@ return function(env,world,view,floor,sweep)
   local frame=math.max(dt,.004)
   local lead=math.min(.07,math.max(.025,frame*2))
   local touched
-  a=env.motion.hold(a,v,frame,s.hover and s.hover.maxSpeed or 9430)
+  local drive=s.hover and s.hover.drive
+  a=drive and drive.hold(a,v,frame,command.limits) or env.motion.hold(a,v,frame,s.hover and s.hover.maxSpeed or 9430)
   a,touched=env.motion.contact(a,v,frame,lead,function(delta)
    delta.yaw=turn
    local blocked,_,contact=sweep(pawn,pawn,row.hull.boxes,delta)
@@ -142,6 +151,7 @@ return function(env,world,view,floor,sweep)
   -- Depends on: vehicle_hover.lua's face().
   end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
+  if drive and touched then a=drive.hold(a,v,frame,command.limits) end
   if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
   s.blocked=touched
   -- FIX(vehicle-steady-speed) #1037
@@ -173,10 +183,22 @@ return function(env,world,view,floor,sweep)
   end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
-  pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=s.stick})
-  s.sent=s.stick
+  -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
+  s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(a.X^2+a.Y^2+a.Z^2)>=limit*.99) or s.stick
+  s.boosted=s.sent>1
+  pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end
- return {tick=tick,current=current,close=function()closed=true;release() end}
+ -- The host's count of a vehicle's energy, and the share this driver has now (nil: this vehicle has none).
+ local function count(id,energy,on)
+  told[id]=told[id] or {}
+  if #told[id]>=8 then table.remove(told[id],1) end
+  table.insert(told[id],{energy,on})
+ end
+ local function energy()
+  local f=session and session.fuel
+  return f and f.known and math.max(0,f.energy)/session.hover.drive.numbers.energy_pool or nil
+ end
+ return {tick=tick,current=current,told=count,energy=energy,close=function()closed=true;release() end}
 end

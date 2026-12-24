@@ -3392,6 +3392,38 @@
       ]
     },
     {
+      "id": "vehicle-full-drive",
+      "issues": [
+        1037
+      ],
+      "summary": "With the vehicle handling set to full the Grav Cycle drives with the original game's own push, drag, top speed, gravity and boost energy, all replaceable numbers. The status line shows the energy. Without the setting nothing changes.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "env.vehicle_rules holding the lobby's values (T3BackEndServer#992); the setting is not offered before that",
+        "the paired host sending the vehicle's energy"
+      ],
+      "guards": [
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_only_the_full_setting_changes_the_drive",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_forces_are_the_originals",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_speed_above_the_cap_is_gone_at_once",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_energy_is_the_originals",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_stick_and_the_boost_do_not_mix",
+        "test_vehicle_drive.VehicleDriveTests.test_top_speed_and_boost_at_every_frame_rate",
+        "test_vehicle_drive.VehicleDriveTests.test_no_energy_known_no_boost",
+        "test_vehicle_drive.VehicleDriveTests.test_a_steep_face_as_in_the_original",
+        "test_vehicle_drive.VehicleDriveTests.test_without_the_setting_nothing_changes",
+        "test_vehicle_drive.VehicleDriveTests.test_the_hosts_word_is_followed",
+        "test_vehicle_drive.VehicleDriveTests.test_the_driver_sees_the_energy"
+      ],
+      "in_game": "pending: needs the setting's route. Drive the Grav Cycle with full handling, hold boost until it runs out, and climb a 66 degree hill."
+    },
+    {
       "id": "vehicle-uphill-drive",
       "issues": [
         1037

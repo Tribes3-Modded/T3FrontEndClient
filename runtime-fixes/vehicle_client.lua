@@ -176,6 +176,18 @@ return function(env)
  local refusal,untilTime
  local function stationReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  -- FIX(vehicle-full-drive) T3BackEndServer#1037
+  -- Depends on: the host's boost|<vehicle>|<tenths of energy>, twice a second to the driver only, and with |on or |off
+  -- when it has just seen boost start or end.
+  local craft,tenths,turn=text:match('^boost|([1-9]%d*)|(%-?%d+)(|?%l*)$')
+  if craft then
+   if #craft<=8 and #tenths<=5 and (turn=='' or turn=='|on' or turn=='|off') and admitted() then
+    local on
+    if turn~='' then on=turn=='|on' end
+    view.boost(tonumber(craft),tonumber(tenths)/10,on)
+   end
+   return
+  end
   local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')
   if not id then return orderReply(controller,text) end
   if not fireMessages[code] or not boundRow or boundRow.id~=tonumber(id) or exiting
@@ -654,6 +666,8 @@ return function(env)
     text=status..'\nHull destroyed    •    Exiting vehicle'
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
+    local energy=not passenger and view.boost and view.boost()
+    if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
     local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926
     -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.

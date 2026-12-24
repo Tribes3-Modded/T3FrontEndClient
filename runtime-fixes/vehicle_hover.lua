@@ -41,8 +41,149 @@ local attitude={
 }
 local FALL=980 -- cm/s2, what this drive falls with
 local function clamp(v,n) return math.max(-n,math.min(n,v)) end
+-- FIX(vehicle-full-drive) #1037: the drive with the original game's own forces, for a lobby that sets the vehicle
+-- handling to 'full'. Anything else, or a host without the setting, keeps the drive above ('simple').
+-- The numbers are TA's (Parting Gifts 2016, TribesGame.u), in its units: 1 unit is 1.92 cm. The law is
+-- TribesAscend.exe's:
+--   push      thrust, or opposing_thrust against the way the hull goes, over mass; always level (0xdb1c50)
+--   drag      long_damping along the hull, less with more throttle; side_damping across it; idle_damping both ways
+--             with no throttle (0xd48b70), the only one on an empty hull
+--   limiter   takes min(limiter_most,(speed/(limiter*air_speed))^2) of the force against the way the hull goes. In the
+--             air it ignores climb and fall (0xd4df30)
+--   cap       max_speed is a hard limit, times dive_multiplier while the hull falls. Whatever is above it is gone in the
+--             same physics step: nothing eases it (0x9d9c1f to 0x9d9d34; 0xd9b0b0 for the fall)
+--   boost     multiplies air_speed and max_speed, never the force. It takes boost_use energy per second, needs forward
+--             throttle and boost_minimum percent of energy_pool to start, and stops at 0. Energy comes back only without
+--             boost (TrVehicle.ToggleBoosters, ConsumeBoostPowerPool, CanActivateBoosters, ShouldRechargePowerPool)
+--   boost_fade  seconds in which the higher limits go when boost ends. TA has none: 0, so the speed drops at once.
+-- vehicle_rules replaces any number, as <role>_<name>.
+-- Depends on: env.vehicle_rules holding the same values on the host and the Starter; vehicle_driver.lua and
+-- vehicle_coast.lua calling hold() last; vehicle_driver.lua sending signal() as the roll of the control rotation.
+local full={
+ grav_cycle={mass=18.17,thrust=1100,reverse_thrust=100,opposing_thrust=1100,
+             long_damping=.15,side_damping=.4,idle_damping=.3,gravity=1040,gravity_scale=1,
+             air_speed=2750,max_speed=2750,limiter=1.03,limiter_most=2,dive_multiplier=1.2,
+             boost_multiplier=2,energy_pool=100,boost_use=20,energy_recharge=15,boost_minimum=15,boost_fade=0}
+}
+local UNIT=1.92 -- cm in a unit
+local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
+local BOOST=4   -- degrees of roll that say boost is on, on top of the stick's one
+local function driveOf(role,rules)
+ local base=full[role]
+ if not base or not rules or rules.handling~='full' then return end
+ local n={}
+ for k,v in pairs(base) do n[k]=tonumber(rules[role..'_'..k]) or v end
+ local push,back,against=n.thrust/n.mass*METRE*UNIT,n.reverse_thrust/n.mass*METRE*UNIT,n.opposing_thrust/n.mass*METRE*UNIT
+ against=math.max(against,push)
+ local long,side,idle=n.long_damping/n.mass*METRE,n.side_damping/n.mass*METRE,n.idle_damping/n.mass*METRE
+ local limit,top=n.air_speed*n.limiter*UNIT,n.max_speed*UNIT
+ local D={push=push,against=against,side=side,limit=limit,top=top,gravity=n.gravity*n.gravity_scale*UNIT,numbers=n}
+ -- The part of the force the limiter takes at this speed. m: what boost does to the limits now, 1 without.
+ local function taken(speed,m) return math.min(n.limiter_most,(speed/(limit*m))^2) end
+ D.taken=taken
+ -- The acceleration of everything but gravity. c,s: the heading. touching: the hull hovers or lies on something.
+ function D.force(v,c,s,thrust,m,touching,empty)
+  if empty then return -idle*v.X,-idle*v.Y,0 end
+  local along,across=v.X*c+v.Y*s,v.Y*c-v.X*s
+  local f=thrust*(thrust*along<0 and against or thrust>0 and push or back)-(1-math.abs(thrust))*long*along
+  local g=-side*across
+  local x,y=f*c-g*s,f*s+g*c
+  if thrust==0 then x,y=x-idle*v.X,y-idle*v.Y end
+  local z=touching and v.Z or 0
+  local speed=math.sqrt(v.X^2+v.Y^2+z^2)
+  if speed<1e-3 then return x,y,0 end
+  local k=taken(speed,m)*math.sqrt(x^2+y^2)/speed
+  return x-v.X*k,y-v.Y*k,-z*k
+ end
+ -- still: how fast it may sink and not count as falling. Level ground is never still to the last digit, so the drive
+ -- needs a little fall.
+ function D.cap(v,m,still) return top*m*(v.Z<-(still or 0) and n.dive_multiplier or 1) end
+ -- The last word on a frame's acceleration: what is above the cap is gone at once.
+ function D.hold(a,v,dt,m)
+  local x,y,z=v.X+a.X*dt,v.Y+a.Y*dt,v.Z+a.Z*dt
+  local speed,most=math.sqrt(x^2+y^2+z^2),D.cap({Z=z},m or 1,5)
+  if speed<=most then return a end
+  local k=most/speed
+  return {X=(x*k-v.X)/dt,Y=(y*k-v.Y)/dt,Z=(z*k-v.Z)/dt}
+ end
+ -- How fast the push takes a hull up a face it goes up at this speed; one that slides back is slowed by the limiter.
+ -- flat and up: the parts of the face's slope.
+ function D.climb(flat,up,speed,m) return push*flat-D.gravity*up-(speed<0 and -push or push)*taken(speed,m) end
+ -- The stick and the boost travel together as the roll of the control rotation.
+ function D.signal(stick,on) return stick+(on and BOOST or 0) end
+ function D.read(roll)
+  local on=roll==roll and roll>BOOST/2 and roll<BOOST*2
+  return on and roll-BOOST or roll,on
+ end
+ -- One vehicle's energy, as the Starter counts it. The host has its own count and sends it (told()), as TA's
+ -- SyncClientCurrentPowerPool does.
+ function D.pool()
+  local M={energy=n.energy_pool,on=false,m=1}
+  local minimum=n.energy_pool*n.boost_minimum/100
+  local off,held,refused=nil,false,false
+  local past,turns={},{}
+  -- What is left of the boost's higher limits, this long after it ended.
+  local function rest(seconds)
+   if M.on then return 1 end
+   return off and seconds<n.boost_fade and 1-seconds/n.boost_fade or 0
+  end
+  local function count(part,seconds)
+   M.energy=math.min(n.energy_pool,M.energy+(part>0 and -n.boost_use*part or n.energy_recharge)*seconds)
+  end
+  local function turn(on,now)
+   if M.on and not on then off=now end
+   if M.on~=on then turns[#turns+1]={on=on,time=now,energy=M.energy} end
+   M.on=on
+  end
+  -- key: the boost key is down. forward: the throttle is. A press with too little energy starts nothing until the key
+  -- is let go; boost that ran out starts again by itself.
+  function M.step(key,forward,now,dt)
+   if not key then refused=false
+   elseif not held then refused=not M.on and M.energy<minimum end
+   held=key
+   local want=key and forward and not refused
+   if M.on and not want then turn(false,now)
+   elseif want and not M.on and M.known and M.energy>=minimum then turn(true,now) end
+   count(M.on and 1 or rest(now-(off or now)),dt)
+   if M.on and M.energy<=0 then M.energy=0;turn(false,now) end
+   M.m=1+(n.boost_multiplier-1)*rest(now-(off or now))
+   past[#past+1]={time=now,energy=M.energy}
+   while past[1] and now-past[1].time>1.5 do table.remove(past,1) end
+   while turns[1] and now-turns[1].time>1.5 do table.remove(turns,1) end
+   return M.on,M.m
+  end
+  -- The host's count is as old as the connection is slow. on: it has just seen boost start (true) or end (false), and
+  -- that is compared with this count at the same moment. Otherwise only what no count of the last moments explains is
+  -- taken over.
+  function M.told(energy,on)
+   if on~=nil and M.known then
+    local best
+    for i,t in ipairs(turns) do
+     if t.on==on and (not best or math.abs(energy-t.energy)<math.abs(energy-turns[best].energy)) then best=i end
+    end
+    if best then
+     local by=energy-turns[best].energy
+     for _=1,best do table.remove(turns,1) end
+     for _,list in ipairs({turns,past}) do for _,p in ipairs(list) do p.energy=p.energy+by end end
+     M.energy=math.min(n.energy_pool,M.energy+by)
+    end
+    return
+   end
+   local low,high=math.huge,-math.huge
+   for _,p in ipairs(past) do low,high=math.min(low,p.energy),math.max(high,p.energy) end
+   local by=(not M.known or #past==0) and energy-M.energy or energy<low-1 and energy-low or energy>high+1 and energy-high or 0
+   M.known=true
+   if by==0 then return end
+   -- Below nothing too: then it waits longer, as the host does.
+   M.energy=math.min(n.energy_pool,M.energy+by)
+   past={}
+  end
+  return M
+ end
+ return D
+end
 
-local function support(p,floor,pawn,x,y,z,yaw)
+local function support(p,floor,pawn,x,y,z,yaw,time)
  local a=math.rad(yaw)
  local c,s=math.cos(a),math.sin(a)
  local hits,heights,slopes={}, {}, {}
@@ -70,15 +211,18 @@ local function support(p,floor,pawn,x,y,z,yaw)
  right=clamp(right,.55)
  local top=-math.huge
  for _,hit in ipairs(hits) do top=math.max(top,hit[3]-uphill*hit[1]-right*hit[2]) end
- return {z=top+p.clearance,slope=uphill,cross=right,hits=#hits,
+ local long=math.sqrt(nx*nx+ny*ny+nz*nz)
+ return {z=top+p.clearance,slope=uphill,cross=right,hits=#hits,time=time,
+         normal=long>0 and {X=nx/long,Y=ny/long,Z=nz/long} or {X=0,Y=0,Z=1},
          -- The surface's own steepness along the heading: a kerb between two rays is no hill.
          grade=nz>0 and -(nx*c+ny*s)/nz or 0}
 end
 
-return function(role,floor,cmPerUnit,rule,lean)
+return function(role,floor,cmPerUnit,rule,lean,rules)
  local profile=assert(profiles[role],'unknown hover role')
  rule=rule or uphill[role]
  lean=lean or attitude[role]
+ local drive=driveOf(role,rules)
  local scale=cmPerUnit==nil and 1 or cmPerUnit/1.92
  assert(scale>0 and scale<math.huge,'invalid hover scale')
  local p=setmetatable({rails={}},{__index=profile})
@@ -87,6 +231,7 @@ return function(role,floor,cmPerUnit,rule,lean)
  end
  local pitch,roll,nextScan,ground=0,0,-1,nil
  local spin=0 -- radians per second, nose up
+ local hovering=false
  local before={0,0}
  -- The most a hull may gain up a face (cm/s2, along it): flat and up are the parts of the face's slope, share how much of
  -- the push goes into the face, speed what the hull has up it, top its speed on the level. Its own top speed up the
@@ -101,7 +246,7 @@ return function(role,floor,cmPerUnit,rule,lean)
  local function update(pawn,at,v,heading,command,time,dt)
   before[1],before[2]=pitch,roll
   if time>=nextScan then
-   ground=support(p,floor,pawn,at.X,at.Y,at.Z,heading)
+   ground=support(p,floor,pawn,at.X,at.Y,at.Z,heading,time)
    nextScan=time+1/40
   end
   local a=math.rad(heading)
@@ -128,6 +273,28 @@ return function(role,floor,cmPerUnit,rule,lean)
    end
    up=clamp((ground.z-at.Z)*(role=="grav_cycle" and 145 or 90)+(vz-v.Z)*16,5600)
   end
+  -- FIX(vehicle-full-drive) #1037: here with the hover under it. Depends on: driveOf() and support()'s normal above.
+  local wx,wy
+  if drive then
+   local near=gap~=nil and gap<p.clearance+240
+   hovering=near
+   local x,y,z=drive.force(v,c,s,command.thrust,command.limits or 1,near,command.empty)
+   up=z-drive.gravity
+   if near then
+    -- The hover only pushes up: over a crest the hull flies. On a slope the ground takes the part of push and weight
+    -- that goes into it, and weight pulls the hull down the slope. An empty one is held, so it comes to rest.
+    local n=ground.normal
+    local rays,face=ground.slope*forward+ground.cross*side,-(n.X*v.X+n.Y*v.Y)/n.Z
+    local vz=math.abs(rays)>math.abs(face) and rays or face
+    local into=x*n.X+y*n.Y+up*n.Z
+    local lift=(ground.z+vz*(time-ground.time)-at.Z)*(role=="grav_cycle" and 145 or 90)+(vz-v.Z)*16
+    if into<0 and not command.empty then lift=lift+up-n.Z*into end
+    lift=math.max(up,math.min(5600,lift))
+    if lift>up and into<0 and not command.empty then x,y=x-n.X*into,y-n.Y*into end
+    up=lift
+   end
+   wx,wy=x,y
+  end
   dt=math.max(0,math.min(dt,.1))
   local alpha=1-math.exp(-dt*10)
   if gap and gap<p.clearance+240 then
@@ -150,7 +317,7 @@ return function(role,floor,cmPerUnit,rule,lean)
   end
   roll=roll+(bank-roll)*alpha
   -- Mesh +Y faces forward. Positive roll in mesh space raises the nose when negated.
-  return {X=fx*c-fy*s,Y=fx*s+fy*c,Z=up},
+  return {X=wx or fx*c-fy*s,Y=wy or fx*s+fy*c,Z=up},
          {Pitch=roll,Yaw=-90,Roll=-pitch},gap,ground and ground.hits or 0
  end
  -- For the contact with a face the hull is driven into: the wanted acceleration as this rule leaves it.
@@ -159,6 +326,17 @@ return function(role,floor,cmPerUnit,rule,lean)
   local a=math.rad(command.heading)
   local x,y=math.cos(a)*thrust,math.sin(a)*thrust
   local top=(command.boost and p.boost or p.speed)*math.abs(thrust)
+  if drive then
+   -- On a face the limiter counts the climb too. The rest is the forces themselves: the surface takes its part of them.
+   local c,s,m,done=math.cos(a),math.sin(a),command.limits or 1,hovering
+   return function(n,want,v)
+    if done or n.Z<=0 then return want end
+    done=true
+    local x,y,z=drive.force(v,c,s,thrust,m,true)
+    local u,w=drive.force(v,c,s,thrust,m,false)
+    return {X=want.X+x-u,Y=want.Y+y-w,Z=want.Z+z}
+   end
+  end
   return function(n,want,v)
    local slope=math.sqrt(n.X^2+n.Y^2)
    if n.Z<=0 or slope<1e-3 then return want end
@@ -177,7 +355,11 @@ return function(role,floor,cmPerUnit,rule,lean)
   end
  end
  return {update=update,face=face,
-         climb=function(n,speed) return climb(n.Z,math.sqrt(n.X^2+n.Y^2),1,speed,p.boost) end,
+         climb=function(n,speed,m)
+          local up=math.sqrt(n.X^2+n.Y^2)
+          return drive and drive.climb(n.Z,up,speed,m or 1) or climb(n.Z,up,1,speed,p.boost)
+         end,
+         drive=drive,
          -- Goes on from an attitude the hull already has.
          start=function(rot) pitch,roll=-rot.Roll,rot.Pitch end,
          -- The last attitude had no room: the hull stays as it was and stops turning.
