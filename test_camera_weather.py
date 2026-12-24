@@ -42,6 +42,14 @@ SCENE = '''
   actors={}
   for i,label in ipairs(names)do
     local body={vectors={},since={},untils={},timer={}}
+    -- The cooked timer the Map Tool gave a zone emitter (15 s), read back from its material.
+    local cooked={['Effect interval']=15,['Effect time on']=0,['Effect first fire']=0}
+    function body:GetMaterial(i)
+      if cooked_unreadable then error('no material') end
+      return {K2_GetScalarParameterValue=function(_,name)
+        if body.timer[name]~=nil then return body.timer[name] end
+        return cooked[name] end}
+    end
     function body:GetCollisionEnabled()return 0 end
     function body:SetVectorParameterValueOnMaterials(name,value)self.vectors[name]=value end
     function body:SetScalarParameterValueOnMaterials(name,value)
@@ -65,6 +73,13 @@ SCENE = '''
   function ExecuteInGameThreadWithDelay(_,callback)nextTick=callback end
   function step(delta)t=t+delta;nextTick() end
   function last(values)return values[#values] end
+  function back_on_timer()
+    local door=actors.TAZoneEffect_emitter_64_0
+    local mesh=door.StaticMeshComponent
+    assert(not door.hidden,'door hidden')
+    assert(mesh.timer['Effect interval']==15 and mesh.timer['Effect time on']==0 and mesh.timer['Effect first fire']==0)
+    assert(last(mesh.since)==-1e9 and last(mesh.untils)==1e9)
+  end
   lines={}
   scan=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil and not(type(x)=='table' and rawget(x,'invalid'))end,
               scope=function()end,report=function(line)lines[#lines+1]=line end})
@@ -140,6 +155,26 @@ class CameraWeatherTest(unittest.TestCase):
           assert(next(actors.TACameraWeather_0.StaticMeshComponent.timer)==nil)
         ''')
 
+    def test_after_the_last_failed_try_the_doorway_snow_plays_on_its_timer(self):
+        # Coordinator, Dec 23: an error costs only the camera weather, never what an older Starter shows.
+        self.scene()
+        self.lua.execute('''
+          actors.TACameraWeather_0.K2_TeleportTo=function()return false end
+          for _=1,4 do scan(gs,pc);step(.05) end
+          back_on_timer()
+        ''')
+
+    def test_an_unreadable_timer_leaves_the_doorway_snow_alone(self):
+        self.scene()
+        self.lua.execute('''
+          cooked_unreadable=true
+          scan(gs,pc);step(0)
+          local door=actors.TAZoneEffect_emitter_64_0.StaticMeshComponent
+          assert(next(door.timer)==nil and #door.since==0)
+          assert(lines[1]:find('WEATHER_CAMERA_EMITTERS_KEPT|',1,true),lines[1])
+          cooked_unreadable=nil
+        ''')
+
     def test_an_error_mid_match_hides_everything_and_the_next_scan_sets_it_up_again(self):
         # Review of bf820c4: a failure once left the layers hanging in the air and the weather off for the match.
         self.scene()
@@ -149,9 +184,10 @@ class CameraWeatherTest(unittest.TestCase):
           snow.K2_TeleportTo=function()return false end
           step(.05)
           assert(lines[2]:find('WEATHER_CAMERA_ERROR|',1,true) and lines[2]:find('weather_camera_move_failed',1,true))
-          for _,label in ipairs({'TACameraWeather_0','TACameraWeather_1','TAZoneEffect_emitter_64_0'})do
+          for _,label in ipairs({'TACameraWeather_0','TACameraWeather_1'})do
             assert(actors[label].hidden,label)
           end
+          back_on_timer()
           snow.K2_TeleportTo=function(self,at,rotation)self.moves[#self.moves+1]={at=at};return true end
           scan(gs,pc)
           assert(lines[3]:find('WEATHER_CAMERA_READY',1,true) and not snow.hidden)
@@ -166,9 +202,10 @@ class CameraWeatherTest(unittest.TestCase):
           rawset(pc,'invalid',true)
           step(.05)
           assert(lines[2]:find('weather_camera_context_lost',1,true),lines[2])
-          for _,label in ipairs({'TACameraWeather_0','TACameraWeather_1','TAZoneEffect_emitter_64_0'})do
+          for _,label in ipairs({'TACameraWeather_0','TACameraWeather_1'})do
             assert(actors[label].hidden,label)
           end
+          back_on_timer()
           rawset(pc,'invalid',nil)
           scan(gs,pc)
           assert(lines[3]:find('WEATHER_CAMERA_READY',1,true) and not actors.TACameraWeather_0.hidden)

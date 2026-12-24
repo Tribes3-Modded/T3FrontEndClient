@@ -3463,7 +3463,7 @@
       "issues": [
         786
       ],
-      "summary": "Tribes3MapTool#559 and Tribes Ascend's review of Tribes3MapTool ca2aa56: the Map Tool places a TA weather zone's emitters on their timer, so a Starter without the camera weather module still shows them; this module sets their Effect interval, time on and first fire to 0 before it switches them per player.",
+      "summary": "Tribes3MapTool#559 and Tribes Ascend's review of Tribes3MapTool ca2aa56: the Map Tool places a TA weather zone's emitters on their timer, so a Starter without the camera weather module still shows them; this module notes their Effect interval, time on and first fire, sets them to 0 before it switches them per player, and puts them back when it stops (an error costs only the camera weather); an emitter whose timer can't be read is never taken over.",
       "code": [
         "lua/weather.lua"
       ],
@@ -3471,7 +3471,9 @@
         "The Map Tool's particle materials reading Effect interval, Effect time on and Effect first fire."
       ],
       "guards": [
-        "test_camera_weather.CameraWeatherTest.test_the_doorway_snow_leaves_its_timer_when_this_starter_takes_it_over"
+        "test_camera_weather.CameraWeatherTest.test_the_doorway_snow_leaves_its_timer_when_this_starter_takes_it_over",
+        "test_camera_weather.CameraWeatherTest.test_after_the_last_failed_try_the_doorway_snow_plays_on_its_timer",
+        "test_camera_weather.CameraWeatherTest.test_an_unreadable_timer_leaves_the_doorway_snow_alone"
       ],
       "in_game": "Not played: needs a rebuilt TA map with zones."
     }

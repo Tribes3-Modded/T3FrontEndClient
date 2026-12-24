@@ -468,16 +468,36 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  end
  -- Nothing is drawn until the first tick decides where the player is.
  for _,actor in ipairs(layers)do switch(actor,FOREVER,FOREVER);actor:SetActorHiddenInGame(false) end
- -- FIX(ta-zone-emitters-taken-over) Tribes3MapTool#559: a zone's emitters are placed on their timer, so a Starter
- -- without this module still shows them; this one stops the timer and switches them per player.
- -- Depends on: the Map Tool's particle materials reading Effect interval, Effect time on and Effect first fire.
- local untimed={FName('Effect interval'),FName('Effect time on'),FName('Effect first fire')}
- for _,name in ipairs(emitters)do
-  local mesh=emitters[name].actor.StaticMeshComponent
-  for _,parameter in ipairs(untimed)do mesh:SetScalarParameterValueOnMaterials(parameter,0) end
-  switch(emitters[name].actor,FOREVER,FOREVER);emitters[name].actor:SetActorHiddenInGame(false)
- end
  local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics');assert(valid(statics))
+ -- FIX(ta-zone-emitters-taken-over) Tribes3MapTool#559: a zone's emitters are placed on their timer, so a Starter
+ -- without this module still shows them; this one notes that timer, stops it and switches them per player, and
+ -- puts the timer back when it stops, so an error costs only the camera weather, never what played before.
+ -- Depends on: the Map Tool's particle materials reading Effect interval, Effect time on and Effect first fire;
+ -- this takeover being the last step of the set-up.
+ local untimed={FName('Effect interval'),FName('Effect time on'),FName('Effect first fire')}
+ local timers={}
+ local readable=pcall(function()
+  for _,name in ipairs(emitters)do
+   local material=emitters[name].actor.StaticMeshComponent:GetMaterial(0)
+   local timer={}
+   for _,parameter in ipairs(untimed)do
+    timer[parameter]=material:K2_GetScalarParameterValue(parameter)
+    assert(finite(timer[parameter]),'weather_camera_emitter_timer')
+   end
+   timers[name]=timer
+  end
+ end)
+ if not readable then
+  -- Never take over an emitter whose timer could not be put back: it keeps playing as before.
+  report('WEATHER_CAMERA_EMITTERS_KEPT|map='..descriptor.name..'|reason=timer_unreadable')
+  for i=#emitters,1,-1 do emitters[emitters[i]]=nil;emitters[i]=nil end
+ end
+ for _,name in ipairs(emitters)do
+  local row=emitters[name]
+  row.timer=timers[name]
+  for _,parameter in ipairs(untimed)do row.actor.StaticMeshComponent:SetScalarParameterValueOnMaterials(parameter,0) end
+  switch(row.actor,FOREVER,FOREVER);row.actor:SetActorHiddenInGame(false)
+ end
  local weatherOn,weatherSince=nil,FOREVER
  local lastX,lastY,lastZ,lastTime=nil,nil,nil,nil
  local at,turn,carried={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0},{X=0,Y=0,Z=0}
@@ -502,8 +522,14 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  local function stop(why)
   for _,actor in ipairs(layers)do pcall(function()if valid(actor)then actor:SetActorHiddenInGame(true)end end) end
   for _,name in ipairs(emitters)do
-   local actor=emitters[name].actor
-   pcall(function()if valid(actor)then actor:SetActorHiddenInGame(true)end end)
+   local row=emitters[name]
+   -- Back on the timer the map was cooked with, drawn always between its fires, as before this module.
+   pcall(function()
+    if not valid(row.actor)then return end
+    local mesh=row.actor.StaticMeshComponent
+    for parameter,value in pairs(row.timer)do mesh:SetScalarParameterValueOnMaterials(parameter,value) end
+    switch(row.actor,-FOREVER,FOREVER)
+   end)
   end
   report('WEATHER_CAMERA_ERROR|'..tostring(why))
   stopped()
