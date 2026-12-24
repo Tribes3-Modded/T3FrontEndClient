@@ -1,7 +1,7 @@
 # M11: Vehicles (client side)
 
 - Status: in progress
-- Updated: 2026-12-23
+- Updated: 2026-12-24
 - Target: not set
 - Repos: client, backend
 
@@ -101,3 +101,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: #774 (backend #1037), dev/aoakeley: W and S tilt the Grav Cycle in the air as in TA, up to 25 degrees; the Beowulf has no tilt control. Local commit, not pushed; offline tests only, not run in game.
 - 2026-12-23: #774 (backend #1037), dev/aoakeley: the Grav Cycle can drive with TA's own push, top speed, gravity and boost energy when the lobby sets full vehicle handling; the status line shows the energy. Today's drive stays the default, and no lobby offers the setting yet. Offline tests only, local commit, not run in game.
 - 2026-12-23: T3BackEndServer#1037, #774: the Starter knows the vehicle handling setting, follows the host's word on its boost energy (on, still on, off, too little) and ends a boost the host doesn't answer.
+- 2026-12-24: #806: the scenery player holds a clip at a random frame for a trigger's seconds, and a held rest at its first frame (T3BackEndServer#1096). Local, on hold806.

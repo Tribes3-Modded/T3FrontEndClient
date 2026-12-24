@@ -1529,6 +1529,38 @@
       "in_game": "pending: no published pack carries visibility yet; HideBoneByName through UE4SS not checked natively"
     },
     {
+      "id": "asset-pack-hold",
+      "issues": [806],
+      "summary": "The client's copy of the shared contract passes a trigger's hold as {at, seconds} and a held rest as rest_hold only when the pack carries them; a bad trigger hold leaves the static model, a bad rest hold drops only itself (T3BackEndServer#1096).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_a_hold_reaches_the_player_only_when_the_pack_carries_it"
+      ],
+      "in_game": "pending: nothing plays barrels yet (T3BackEndServer#927)"
+    },
+    {
+      "id": "vehicle-anim-hold",
+      "issues": [806],
+      "summary": "vehicle_anim.lua holds a clip still, as T2's image threads hold a sequence at time scale 0: a trigger's hold puts its clip at a random position (rate 0) until the next trigger on its thread or for its seconds, then the thread goes back to the rest, or on a thread the rest does not use ends and the latest other thread's clip shows; a held rest (rest_hold first) shows its first frame, stopped, at spawn and whenever its thread returns to it. A pack without hold plays as before (T3BackEndServer#1096).",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._scenery_animation passing hold and rest_hold only when the pack carries them.",
+        "A clip at rate 0 never ending, so uncover leaves it shown until release."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_a_held_trigger_shows_a_random_frame_for_its_seconds_then_the_rest",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_held_rest_shows_its_first_frame_and_a_hold_on_another_thread_ends_alone"
+      ],
+      "in_game": "pending: nothing plays barrels yet (T3BackEndServer#927)"
+    },
+    {
       "id": "asset-pack-part-visibility",
       "issues": [798],
       "summary": "The client's copy of the shared contract passes each object's default visibility and bone, each played sequence's per-keyframe values and the cutoff, re-checked per row (T3BackEndServer#1086).",

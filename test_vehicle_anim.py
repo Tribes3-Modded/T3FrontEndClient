@@ -61,7 +61,7 @@ function mesh(owner)
  function c:SetAnimationMode(...) assert(select('#',...)==2,'SetAnimationMode needs 2 arguments')
   local m,force=...;assert(m==1 and force==true);self.mode=m end
  function c:SetAnimation(a) self.anim=a end
- function c:SetPlayRate(...) assert(select('#',...)==1);local r=...;assert(r==1 or r==-1);self.rate=r end
+ function c:SetPlayRate(...) assert(select('#',...)==1);local r=...;assert(r==1 or r==-1 or r==0);self.rate=r end
  function c:SetPosition(...) assert(select('#',...)==2);local t,fire=...;assert(fire==false);self.time=t;self.sets=(self.sets or 0)+1 end
  function c:Play(...) assert(select('#',...)==1);local loop=...;assert(type(loop)=='boolean' and self.anim);self.looping=loop;self.plays[#self.plays+1]=self.anim.name:match('A_[%w_]+$') end
  function c:Stop() self.stopped=true end
@@ -262,6 +262,66 @@ class VehicleAnimationTests(unittest.TestCase):
             service.pad('pad1',1,false,now)
             assert(stationMesh.rate==-1 and math.abs(stationMesh.time-0.9333)<1e-6 and stationMesh.sets==sets+1)
         """, setup)
+
+    def test_a_held_trigger_shows_a_random_frame_for_its_seconds_then_the_rest(self):
+        # FIX(vehicle-anim-hold) guard (#806): T2's chaingun fire, held at a random position for each 0.1 s shot.
+        setup = """
+            station.triggers={{event='use_enter',play='Deploy',hold={at='random',seconds=0.3}},
+                              {event='use_leave',play='Collapse'},{event='request',play='Deploy',hold={at='random',seconds=0.3}}}
+        """
+        self.run_lua("""
+            ready()
+            math.random=function() return 0.5 end
+            local mate=player(1,1000+120+42-1,0,20+96);step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==0)
+            assert(math.abs(stationMesh.time-0.5*0.9333)<1e-6 and stationMesh.looping==false and seen('play=Deploy|hold'))
+            step(.1);assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true),'held until its seconds pass')
+            -- a new trigger on the thread picks again and holds for its own seconds
+            math.random=function() return 0.25 end
+            service.pad('pad1',1,false,now)
+            assert(math.abs(stationMesh.time-0.25*0.9333)<1e-6 and stationMesh.rate==0)
+            step(.25);assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true))
+            step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_IdleClosed',1,true) and stationMesh.rate==1,'back to the rest')
+        """, setup)
+
+    def test_a_held_rest_shows_its_first_frame_and_a_hold_on_another_thread_ends_alone(self):
+        # FIX(vehicle-anim-hold) guard (#806): T2's Ready, which sets no sequence; and Fire_Vis beside a held fire.
+        setup = """
+            station.rest_hold='first'
+            station.triggers={{event='use_enter',play='Deploy'},{event='use_leave',play='Collapse',hold={at='random',seconds=0.2}},
+                              {event='request',play='Collapse'}}
+            station.sequences[1].thread={name='flash',priority=0,blend=false}
+            station.sequences[2].thread={name='anim',priority=0,blend=false}
+            station.sequences[3].thread={name='anim',priority=0,blend=false}
+        """
+        self.run_lua("""
+            ready()
+            assert(stationMesh.plays[1]=='A_STN_Vehicle_IdleClosed' and stationMesh.rate==0 and stationMesh.time==0)
+            assert(stationMesh.looping==false and seen('ASSET_PACK_ANIM_READY|id=st1'))
+            local mate=player(1,1000+120+42-1,0,20+96);step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==1,'an unheld row plays')
+            math.random=function() return 0.5 end
+            mate.at={X=1000+120+42+1,Y=0,Z=20};step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Collapse',1,true) and stationMesh.rate==0)
+            assert(math.abs(stationMesh.time-0.35)<1e-6)
+            step(.15);assert(stationMesh.anim.name:find('A_STN_Vehicle_Collapse',1,true),'held for its 0.2 s')
+            step(.1)
+            -- the held flash thread ends alone: the anim thread's clip shows again at its own position
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==1)
+        """, setup)
+        # A held rest also holds its first frame when a held trigger on its thread is released.
+        self.run_lua("""
+            ready()
+            math.random=function() return 0.5 end
+            local mate=player(1,1000+120+42-1,0,20+96);step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==0)
+            step(.35)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_IdleClosed',1,true) and stationMesh.rate==0 and stationMesh.time==0)
+        """, """
+            station.rest_hold='first'
+            station.triggers={{event='use_enter',play='Deploy',hold={at='random',seconds=0.3}},{event='use_leave',play='Collapse'}}
+        """)
 
     def test_a_resume_row_on_another_sequence_starts_it_from_its_end(self):
         # FIX(vehicle-anim-reverse) guard (T3BackEndServer#1070): resume never borrows another sequence's position.

@@ -530,6 +530,14 @@ def _scenery_sequence(row, objects=None):
     return out
 
 
+def _scenery_hold(hold):
+    """A trigger's checked hold for the player: a random position, held for its seconds (#1096)."""
+    if (isinstance(hold, dict) and hold.get('at') == 'random' and finite(hold.get('seconds'))
+            and 0 < hold['seconds'] <= 60):
+        return {'at': 'random', 'seconds': float(hold['seconds'])}
+    raise AssetPackError('A trigger holds a random position for above 0 to 60 s.')
+
+
 def _scenery_animation(entry):
     """The client player's part of a station or pad's model.animation (#889, T3FrontEndClient#638), or None.
 
@@ -544,7 +552,8 @@ def _scenery_animation(entry):
         # carries them, so a pack without them plays exactly as before.
         # Depends on: validate_asset_pack.check_animation having checked both before publishing.
         triggers = [dict(event=row['event'], play=row['play'],
-                         **{key: row[key] for key in ('spin', 'direction', 'resume') if key in row})
+                         **{key: row[key] for key in ('spin', 'direction', 'resume') if key in row},
+                         **({'hold': _scenery_hold(row['hold'])} if 'hold' in row else {}))
                     for row in animation['triggers']]
         if any(row.get('direction', 'forward') not in ('forward', 'reverse')
                or type(row.get('resume', False)) is not bool for row in triggers):
@@ -584,6 +593,13 @@ def _scenery_animation(entry):
             # Depends on: validate_asset_pack.check_animation checking states.loop and refusing to reverse it.
             if animation['states'].get('loop') is True:
                 extra['loop'] = True
+            # FIX(asset-pack-hold) #1096: a rest held at its first frame reaches the player only when the pack says so;
+            # a bad one drops only itself.
+            # Depends on: validate_asset_pack.check_animation refusing a held rest that loops or has a rate.
+            rest_hold = animation['states'].get('hold')
+            if (isinstance(rest_hold, dict) and rest_hold.get('at') == 'first' and 'loop' not in extra
+                    and 'rate' not in animation):
+                extra['rest_hold'] = 'first'
             lua_value(extra)
             out.update(extra)
         except SCENERY_ERRORS + (AssetPackError,):

@@ -939,6 +939,25 @@ class SceneryAnimationTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertIsNone(apc._scenery_animation(broken))
 
+    def test_a_hold_reaches_the_player_only_when_the_pack_carries_it(self):
+        # FIX(asset-pack-hold) guard (T3BackEndServer#1096).
+        entry = self.entry()
+        spec = apc._scenery_animation(entry)
+        self.assertNotIn('rest_hold', spec)
+        self.assertFalse(any('hold' in row for row in spec['triggers']))
+        animation = entry['model']['animation']
+        animation['triggers'][0]['hold'] = {'at': 'random', 'seconds': 0.1, 'source': 'x'}
+        animation['states']['hold'] = {'at': 'first', 'source': 'x'}
+        spec = apc._scenery_animation(entry)
+        self.assertEqual(spec['triggers'][0]['hold'], {'at': 'random', 'seconds': 0.1})
+        self.assertEqual(spec['rest_hold'], 'first')
+        broken = self.entry()
+        broken['model']['animation']['triggers'][0]['hold'] = {'at': 'random', 'seconds': 0}
+        self.assertIsNone(apc._scenery_animation(broken))
+        broken = self.entry()
+        broken['model']['animation']['states']['hold'] = 'first'
+        self.assertNotIn('rest_hold', apc._scenery_animation(broken))
+
 
 class CylinderContractTest(unittest.TestCase):
     """T3FrontEndClient#616 and #620 (T3BackEndServer#859, #866): the client's contract copy carries cylinders."""
