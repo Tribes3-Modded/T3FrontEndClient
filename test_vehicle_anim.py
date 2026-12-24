@@ -57,8 +57,8 @@ function mesh(owner)
  function c:SetAnimationMode(...) assert(select('#',...)==2,'SetAnimationMode needs 2 arguments')
   local m,force=...;assert(m==1 and force==true);self.mode=m end
  function c:SetAnimation(a) self.anim=a end
- function c:SetPlayRate(...) assert(select('#',...)==1);local r=...;assert(r==1) end
- function c:SetPosition(...) assert(select('#',...)==2);local t,fire=...;assert(t==0 and fire==false);self.time=0 end
+ function c:SetPlayRate(...) assert(select('#',...)==1);local r=...;assert(r==1 or r==-1);self.rate=r end
+ function c:SetPosition(...) assert(select('#',...)==2);local t,fire=...;assert(fire==false);self.time=t;self.sets=(self.sets or 0)+1 end
  function c:Play(...) assert(select('#',...)==1);local loop=...;assert(loop==false and self.anim);self.plays[#self.plays+1]=self.anim.name:match('A_[%w_]+$') end
  function c:Stop() self.stopped=true end
  function c:GetSkeletalMeshAsset() return self.asset end
@@ -232,6 +232,40 @@ class VehicleAnimationTests(unittest.TestCase):
             service.pad('pad1',2,false,now)
             assert(padMesh.anim==fresh and #padMesh.plays==4)
         """)
+
+    def test_a_reverse_row_plays_back_from_the_end_and_resume_only_turns_it(self):
+        # FIX(vehicle-anim-reverse) guard (T3BackEndServer#1070): T2's setThreadDir as a trigger row.
+        setup = """
+            station.triggers={{event='use_enter',play='Deploy'},
+                              {event='use_leave',play='Deploy',direction='reverse',resume=true},
+                              {event='request',play='Deploy',direction='reverse'}}
+        """
+        self.run_lua("""
+            ready()
+            local mate=player(1,1000+120+42-1,0,20+96);step(.2)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==1 and stationMesh.time==0)
+            local sets,plays=stationMesh.sets,#stationMesh.plays
+            stationMesh.time=0.4
+            mate.at={X=1000+120+42+1,Y=0,Z=20};step(.2)
+            -- resume: same sequence, same position, only the direction turns
+            assert(stationMesh.rate==-1 and stationMesh.time==0.4 and stationMesh.sets==sets)
+            assert(#stationMesh.plays==plays+1 and seen('event=use_leave|play=Deploy|reverse'))
+            -- without resume: reverse starts from the last frame
+            service.pad('pad1',1,false,now)
+            assert(stationMesh.rate==-1 and math.abs(stationMesh.time-0.9333)<1e-6 and stationMesh.sets==sets+1)
+        """, setup)
+
+    def test_a_resume_row_on_another_sequence_starts_it_from_its_end(self):
+        # FIX(vehicle-anim-reverse) guard (T3BackEndServer#1070): resume never borrows another sequence's position.
+        setup = """
+            station.triggers={{event='use_enter',play='Collapse',direction='reverse',resume=true}}
+        """
+        self.run_lua("""
+            ready();stationMesh.time=0.02
+            player(1,1000+120+42-1,0,20+96);step(.2)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Collapse',1,true))
+            assert(stationMesh.rate==-1 and math.abs(stationMesh.time-0.7)<1e-6)
+        """, setup)
 
     def test_close_returns_the_pad_to_its_own_mesh(self):
         self.run_lua("""

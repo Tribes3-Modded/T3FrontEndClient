@@ -30,9 +30,20 @@ return function(env)
   assert(valid(obj) and obj:GetFullName()=='AnimSequence '..full,'anim_asset='..path)
   return obj
  end
- local function play(item,name,now)
+ -- FIX(vehicle-anim-reverse) T3BackEndServer#1070: a trigger row may play its child in reverse (last frame back to
+ -- the first, then hold it) and may resume from where that child is, as T2's setThreadDir does.
+ -- Depends on: asset_pack_contract._scenery_animation passing direction and resume only when the pack carries them;
+ -- the single node instance playing a negative rate backwards and holding the first frame when not looping.
+ local function play(item,name,now,row)
   local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
   local c=item.source
+  local reverse=row~=nil and row.direction=='reverse'
+  if row~=nil and row.resume==true and item.playing==name then
+   c:SetPlayRate(reverse and -anim.rate or anim.rate)
+   c:Play(false)
+   item.started,item.reversed=now,reverse
+   return
+  end
   -- FIX(vehicle-anim-mode-arguments) #664: UE 5.3's SetAnimationMode(mode, bForceInitAnimScriptInstance) through
   -- UE4SS needs every parameter (no defaults); with one, every station and pad went static on .010.
   -- Depends on: UE4SS refusing a UFunction call that omits a parameter; EAnimationMode 1 = AnimationSingleNode.
@@ -41,10 +52,10 @@ return function(env)
   local asset=load(anim.path)
   c:SetAnimationMode(SINGLE_NODE,true)
   c:SetAnimation(asset)
-  c:SetPlayRate(anim.rate)
-  c:SetPosition(0,false)
+  c:SetPlayRate(reverse and -anim.rate or anim.rate)
+  c:SetPosition(reverse and anim.length or 0,false)
   c:Play(false)
-  item.playing,item.started=name,now
+  item.playing,item.started,item.reversed=name,now,reverse
  end
  -- The poseable copy that carries TA's spin controls on top of the played sequence.
  local function dropSpin(item)
@@ -153,11 +164,11 @@ return function(env)
   if not item.source or item.dead or item.checks~=nil then return end
   for _,row in ipairs(item.spec.triggers) do
    if row.event==event then
-    play(item,row.play,now)
+    play(item,row.play,now,row)
     if row.spin~=nil and item.target then
      for i,spinRow in ipairs(item.spec.spins) do item.target[i]=row.spin and spinRow.degrees_per_second or 0 end
     end
-    report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play)
+    report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play..(row.direction=='reverse' and '|reverse' or ''))
    end
   end
   -- A pad whose driver never boards still folds, as the host ends that order.
