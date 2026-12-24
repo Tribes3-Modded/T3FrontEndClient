@@ -25,6 +25,9 @@ CAMERA = ('{kind="snow",distance_cm=571.4,follow_rotation=false,'
           'areas={{id="Katabatic_Ter.TrWeatherVolume_2",weather_off=true,emitters={"TAZoneEffect_emitter_64_0"},'
           'pieces={' + PIECE + '}}}}')
 NAMES = ('TACameraWeather_0', 'TACameraWeather_1', 'TAZoneEffect_emitter_64_0', 'Snow00')
+DOORS = ('TAZoneEffect_emitter_64_0', 'TAZoneEffect_emitter_82_0', 'TAZoneEffect_emitter_83_0')
+CAMERA_THREE_DOORS = CAMERA.replace('emitters={"TAZoneEffect_emitter_64_0"}',
+                                    'emitters={' + ','.join(f'"{name}"' for name in DOORS) + '}')
 
 SCENE = '''
   world_name='/Game/Community/Kata.Kata:'
@@ -73,8 +76,8 @@ SCENE = '''
   function ExecuteInGameThreadWithDelay(_,callback)nextTick=callback end
   function step(delta)t=t+delta;nextTick() end
   function last(values)return values[#values] end
-  function back_on_timer()
-    local door=actors.TAZoneEffect_emitter_64_0
+  function back_on_timer(label)
+    local door=actors[label or 'TAZoneEffect_emitter_64_0']
     local mesh=door.StaticMeshComponent
     assert(not door.hidden,'door hidden')
     assert(mesh.timer['Effect interval']==15 and mesh.timer['Effect time on']==0 and mesh.timer['Effect first fire']==0)
@@ -184,6 +187,53 @@ class CameraWeatherTest(unittest.TestCase):
           fail=false
           scan(gs,pc)
           assert(lines[2]:find('WEATHER_CAMERA_READY',1,true),lines[2])
+        ''')
+
+    def test_an_error_on_the_second_of_three_doorways_puts_all_three_back_on_their_timer(self):
+        # Coordinator and Tribes Ascend, Dec 23: an error partway through the takeover must restore the emitters
+        # already taken over, and count as a try.
+        self.lua.globals().names = self.lua.table_from(NAMES + DOORS[1:])
+        self.scene(CAMERA_THREE_DOORS)
+        self.lua.execute('''
+          local mesh=actors.TAZoneEffect_emitter_82_0.StaticMeshComponent
+          local set=mesh.SetScalarParameterValueOnMaterials
+          mesh.SetScalarParameterValueOnMaterials=function(self,name,value)
+            if name=='Effect interval' and value==0 and not mesh.broke then mesh.broke=true;error('second broke') end
+            return set(self,name,value)
+          end
+          scan(gs,pc)
+          assert(lines[1]:find('WEATHER_CAMERA_ERROR|',1,true) and lines[1]:find('second broke',1,true),lines[1])
+          for _,label in ipairs({'TAZoneEffect_emitter_64_0','TAZoneEffect_emitter_82_0','TAZoneEffect_emitter_83_0'})do
+            back_on_timer(label)
+          end
+          scan(gs,pc)
+          assert(lines[2]:find('WEATHER_CAMERA_READY',1,true),lines[2])
+        ''')
+
+    def test_a_first_tick_that_cannot_be_scheduled_puts_the_timer_back_and_counts_a_try(self):
+        # Tribes Ascend's probe: an error after the takeover, before the first tick runs, went past stop().
+        self.scene()
+        self.lua.execute('''
+          local schedule=ExecuteInGameThreadWithDelay
+          ExecuteInGameThreadWithDelay=function()error('no scheduler') end
+          scan(gs,pc)
+          assert(lines[#lines]:find('WEATHER_CAMERA_ERROR|',1,true) and lines[#lines]:find('no scheduler',1,true))
+          back_on_timer()
+          assert(actors.TACameraWeather_0.hidden)
+          ExecuteInGameThreadWithDelay=schedule
+          scan(gs,pc)
+          assert(lines[#lines]:find('WEATHER_CAMERA_READY',1,true),lines[#lines])
+        ''')
+
+    def test_a_first_tick_that_never_schedules_leaves_the_doorway_snow_on_its_timer_after_the_last_try(self):
+        # Tribes Ascend's probe2: the step after the takeover fails every time; after the last try the doorway
+        # snow must still play on its timer.
+        self.scene()
+        self.lua.execute('''
+          ExecuteInGameThreadWithDelay=function()error('no scheduler') end
+          for _=1,4 do scan(gs,pc) end
+          back_on_timer()
+          assert(actors.TACameraWeather_0.hidden)
         ''')
 
     def test_an_unreadable_timer_leaves_the_doorway_snow_alone(self):

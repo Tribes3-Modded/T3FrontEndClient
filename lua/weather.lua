@@ -478,8 +478,8 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  local timers={}
  local readable=pcall(function()
   for _,name in ipairs(emitters)do
-   -- The Map Tool cooks one material per zone actor (particles_ue5.apply), so slot 0 holds its timer; it is
-   -- written back to every slot.
+   -- Every particle actor the Map Tool places has one material, in slot 0 (particles_ue5.apply set_material(0,
+   -- ...)), so slot 0 holds its timer; it is written back to every slot.
    local material=emitters[name].actor.StaticMeshComponent:GetMaterial(0)
    local timer={}
    for _,parameter in ipairs(untimed)do
@@ -490,7 +490,8 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
   end
  end)
  if not readable then
-  -- Never take over an emitter whose timer could not be put back: it keeps playing as before.
+  -- Never take over an emitter whose timer could not be put back: it keeps playing as before. One unreadable
+  -- emitter keeps them all on their timer, deliberately, so a map never has some switched and some not.
   report('WEATHER_CAMERA_EMITTERS_KEPT|map='..descriptor.name..'|reason=timer_unreadable')
   for i=#emitters,1,-1 do emitters[emitters[i]]=nil;emitters[i]=nil end
  end
@@ -508,20 +509,8 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
    end
   end
  end
+ -- Every emitter's cooked timer is recorded before any is zeroed, so a restore puts back whatever was taken over.
  for _,name in ipairs(emitters)do emitters[name].timer=timers[name] end
- local took,failure=pcall(function()
-  for _,name in ipairs(emitters)do
-   local row=emitters[name]
-   for _,parameter in ipairs(untimed)do row.actor.StaticMeshComponent:SetScalarParameterValueOnMaterials(parameter,0) end
-   switch(row.actor,FOREVER,FOREVER);row.actor:SetActorHiddenInGame(false)
-  end
- end)
- if not took then
-  -- A set-up error after the takeover began: every emitter goes back on its timer, and the caller counts the try.
-  for _,actor in ipairs(layers)do pcall(function()actor:SetActorHiddenInGame(true)end) end
-  restore_emitters()
-  error(failure,0)
- end
  local weatherOn,weatherSince=nil,FOREVER
  local lastX,lastY,lastZ,lastTime=nil,nil,nil,nil
  local at,turn,carried={X=0,Y=0,Z=0},{Pitch=0,Yaw=0,Roll=0},{X=0,Y=0,Z=0}
@@ -620,9 +609,19 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
    tick()
   end)
  end
- report('WEATHER_CAMERA_READY|kind='..camera.kind..'|layers='..count..'|areas='..#areas..'|emitters='..#emitters
-        ..'|local_cosmetic=true')
- tick()
+ -- The takeover and the first tick under one pcall: any error from the first zeroed timer until the tick is
+ -- scheduled goes through stop(), which puts every emitter back on its timer and counts the try.
+ local started,why=pcall(function()
+  for _,name in ipairs(emitters)do
+   local row=emitters[name]
+   for _,parameter in ipairs(untimed)do row.actor.StaticMeshComponent:SetScalarParameterValueOnMaterials(parameter,0) end
+   switch(row.actor,FOREVER,FOREVER);row.actor:SetActorHiddenInGame(false)
+  end
+  report('WEATHER_CAMERA_READY|kind='..camera.kind..'|layers='..count..'|areas='..#areas..'|emitters='..#emitters
+         ..'|local_cosmetic=true')
+  tick()
+ end)
+ if not started then stop(why) end
 end
 
 return function(env)

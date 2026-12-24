@@ -3474,7 +3474,10 @@
         "test_camera_weather.CameraWeatherTest.test_the_doorway_snow_leaves_its_timer_when_this_starter_takes_it_over",
         "test_camera_weather.CameraWeatherTest.test_after_the_last_failed_try_the_doorway_snow_plays_on_its_timer",
         "test_camera_weather.CameraWeatherTest.test_an_unreadable_timer_leaves_the_doorway_snow_alone",
-        "test_camera_weather.CameraWeatherTest.test_a_set_up_error_after_the_takeover_puts_the_timer_back_and_counts_a_try"
+        "test_camera_weather.CameraWeatherTest.test_a_set_up_error_after_the_takeover_puts_the_timer_back_and_counts_a_try",
+        "test_camera_weather.CameraWeatherTest.test_an_error_on_the_second_of_three_doorways_puts_all_three_back_on_their_timer",
+        "test_camera_weather.CameraWeatherTest.test_a_first_tick_that_cannot_be_scheduled_puts_the_timer_back_and_counts_a_try",
+        "test_camera_weather.CameraWeatherTest.test_a_first_tick_that_never_schedules_leaves_the_doorway_snow_on_its_timer_after_the_last_try"
       ],
       "in_game": "Not played: needs a rebuilt TA map with zones."
     }
