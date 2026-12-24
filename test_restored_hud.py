@@ -1,6 +1,7 @@
 """Exercise late flag replication in the native CTF score and minimap widgets."""
 
 from pathlib import Path
+import re
 import unittest
 
 from lupa.lua54 import LuaRuntime
@@ -55,7 +56,10 @@ end
 local function FText(text) return text end
 local function reconcile_score_bar(_,update) update() end
 local borderClass={GetFullName=function()return 'Class /Script/UMG.Border' end}
+-- The pawns here are ValCharacters, which answer their own team (client.lua's pawn_team, vehicle-pawn-team).
+local valCharacter={}
 local function StaticFindObject(path)
+    if path=='/Script/Valhalla.ValCharacter' then return valCharacter end
     if f.overlayTypes and f.overlayTypes[path] then return f.overlayTypes[path] end
     if path=='/Script/Topaz.TopOverlayWidget_Character' then return nil end
     assert(path=='/Script/UMG.Border')
@@ -107,6 +111,7 @@ function f.flag(team,foreign)
 end
 function f.pawn()
     local pawn=object('pawn',world)
+    function pawn:IsA(class) return class==valCharacter end
     function pawn:setName(name)
         self.PlayerState={GetPlayerName=function()return name end}
     end
@@ -213,7 +218,9 @@ class FlagHudTest(unittest.TestCase):
         start = source.index('local function flag_hud_holder')
         end = source.index('local function flag_marker_policy', start)
         block = source[start:end].replace('local ctfFlagHud=', 'local hud=', 1)
-        self.assertTrue(LuaRuntime().execute(FIXTURE + block + checks))
+        # The block reads a pawn's team through the file's own pawn_team (vehicle-pawn-team), defined near the top.
+        team = re.search(r'\nlocal valCharacterClass\nlocal function pawn_team\(pawn\)\n.*?\nend\n', source, re.S).group()
+        self.assertTrue(LuaRuntime().execute(FIXTURE + team + block + checks))
 
     def test_score_uses_native_icons_and_recovers_late_names_for_both_teams(self):
         self.run_lua(r'''
