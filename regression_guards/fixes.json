@@ -4475,6 +4475,24 @@
         "test_vehicle_steering.VehicleViewPitchCameraTests.test_guard_the_camera_swings_around_the_hull_as_the_driver_looks"
       ],
       "in_game": "Pending on GameServer01: drive the Grav Cycle and move the mouse up and down, with Original and Simple physics: the camera swings around the bike, stops at 82 degrees down and 90 up, and the bike stays level; set the lobby's look limits to 0 and the view stays level."
+    },
+    {
+      "id": "vehicle-one-pair-slope",
+      "issues": [
+        1037
+      ],
+      "summary": "A hover with only one pair of its ground rays on the ground (the others on a face steeper than the probe takes) takes the slope along its heading from the surface's own normal there, held to the same .60 as two pairs.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua"
+      ],
+      "depends_on": [
+        "vehicle_ground.lua's floor() handing each hit's normal.",
+        "vehicle_driver.lua tilting the hull to ground.slope; the file is shared with the host and must stay the same in both repositories (shared-contracts.json)."
+      ],
+      "guards": [
+        "test_vehicle_hover.VehicleHoverTests.test_guard_one_pair_on_a_steep_face_follows_the_face"
+      ],
+      "in_game": "pending: with the host's change (T3BackEndServer#1037), drive the Grav Cycle up a rounded face past 50 degrees with Original physics; it follows the face and goes on."
     }
 ]
 }
