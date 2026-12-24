@@ -3912,6 +3912,27 @@
         "test_vehicle_client.VehicleClientTests.test_guard_a_partial_close_refuses_the_restart",
         "test_vehicle_client.VehicleClientTests.test_close_step_guards_fail_when_one_step_stops_the_rest"
       ]
+    },
+    {
+      "id": "asset-pack-fixed-base",
+      "issues": [
+        1105
+      ],
+      "summary": "A placed asset pack part (on a retail actor such as a generator or the hidden radar that carries a vehicle station's health, or on the plain station and pad actors) is Stationary, so it is never a moving base. While a player stood on a movable part, both sides sent positions relative to a part the other cannot name: the Starter refused the host's corrections and the host dropped the player's moves (GS01, Dec 24, on the vehicle station). Collision, shots and damage are unchanged.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua"
+      ],
+      "in_game": "pending (#1105): on a test server, stand on and walk across a TA vehicle station and pad while buying a vehicle. The host log must show no 'TimeStamp expired' and the player's log no 'could not resolve the new relative movement base'; shots must still damage the station.",
+      "depends_on": [
+        "The engine sending positions relative to a movement base only while it is Movable (Stationary is not).",
+        "Nothing moving a copy after add_copies places it (SetAbsolute, placed where the source actor stood)."
+      ],
+      "guards": [
+        "test_asset_pack_fixed_base.FixedBaseTest.test_guard_no_placed_part_is_a_moving_base",
+        "test_asset_pack_fixed_base.FixedBaseTest.test_guard_fixed_parts_still_stop_players_and_shots",
+        "test_asset_pack_fixed_base.FixedBaseTest.test_guards_fail_while_parts_stay_movable"
+      ]
     }
 ]
 }

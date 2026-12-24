@@ -21,6 +21,7 @@ function actor:AddComponentByClass(cls,manual,t,defer)
  function c:SetCollisionEnabled(v) self.collision=v end
  function c:GetCollisionEnabled() return self.collision end
  function c:SetAbsolute(x,y,z) self.absolute=x and y and z end
+ function c:SetMobility(m) self.mobility=m end
  function c:K2_SetWorldTransform(x,sweep,hit,teleport) assert(not sweep and teleport);self.transform=x end
  if cls==box then
   originals[#originals+1]=c
