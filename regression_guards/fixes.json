@@ -3560,7 +3560,9 @@
         "map_sync.overlay listing the sounds row as lua/<id>/sounds.json (map_sync_contract.sounds_row)."
       ],
       "guards": [
-        "test_client_preparation.ClientPreparationTest.test_map_sounds_are_staged_apart_from_the_objectives_and_a_bad_copy_drops_only_them"
+        "test_client_preparation.ClientPreparationTest.test_map_sounds_are_staged_apart_from_the_objectives_and_a_bad_copy_drops_only_them",
+        "test_client_preparation.ClientPreparationTest.test_only_objectives_lua_joins_the_map_objectives",
+        "test_client_preparation.ClientPreparationTest.test_stable_shared_objective_cache_takes_the_map_sounds_apart"
       ],
       "in_game": "Not played; no published map has sounds.json yet."
     },

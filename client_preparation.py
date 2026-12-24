@@ -22,6 +22,8 @@ from map_sync_contract import SOUNDS_FILE, minimap_payload, png_dimensions
 from verified_file_cache import MAX_PACKAGE_FILES, identity
 
 MAP_SOUNDS_STAGED = 'map-sounds.json'  # T3BackEndServer#657: the selected map's sounds.json, beside the session
+# The one lua/ map file shape map_sync_contract.map_objective_rows accepts as a map objective.
+OBJECTIVES_ROW = re.compile(r'lua/[^/]+/objectives\.lua')
 
 CONTRACT='prepared-client-v1'
 MAX_DESCRIPTOR_BYTES=16*1024*1024
@@ -725,6 +727,11 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
     except (OSError, ValueError):
      target.unlink(missing_ok=True)
      minimap['image']=None
+    continue
+   if name.startswith('lua/') and not OBJECTIVES_ROW.fullmatch(name):
+    # Only lua/<id>/objectives.lua is a map objective: any other optional map file is left out, named once, so a
+    # new one can never join the objectives list and stop the map (T3FrontEndClient#807).
+    emit('MAP_FILE_NOT_STAGED|path='+name[:200])
     continue
    src=_member(root,bundled) if bundled is not None else _member(workspace,download.relative_to(workspace).as_posix())
    if name.startswith('lua/'):

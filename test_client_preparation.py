@@ -305,6 +305,35 @@ class ClientPreparationTest(unittest.TestCase):
      self.assertNotIn('map_sounds',record)
      self.assertFalse(staged.exists())
      self.assertIn('MAP_SOUNDS_NOT_STAGED|reason=ValueError',lines)
+ def test_only_objectives_lua_joins_the_map_objectives(self):
+  # T3FrontEndClient#807: any other lua/ map file, now or later, is left out by name and never stops the map.
+  objectives=self.workspace/'objectives.asset';objectives.write_bytes(b'return {}')
+  other=self.workspace/'other.asset';other.write_bytes(b'{}')
+  orow={'path':'lua/Stonehenge/objectives.lua','bytes':objectives.stat().st_size,'sha256':digest(objectives)}
+  xrow={'path':'lua/Stonehenge/later.json','bytes':other.stat().st_size,'sha256':digest(other)}
+  lines=[]
+  descriptor=stage(self.package,self.source,self.workspace,self.package_manifest,self.original,self.source_ids,
+                   'fixture',catalog=self.catalog,map_overlay=[(xrow,None,other),(orow,None,objectives)],
+                   emit=lines.append,patches=((4,'e8621439ff'),),objectives_downloaded=True,objective_copies=True)
+  record=self.claim(descriptor)
+  self.assertEqual(record['map_objectives'],[orow])
+  self.assertIn('MAP_FILE_NOT_STAGED|path=lua/Stonehenge/later.json',lines)
+  self.assertFalse((Path(record['run'])/'downloaded-objectives'/'lua'/'Stonehenge'/'later.json').exists())
+ def test_stable_shared_objective_cache_takes_the_map_sounds_apart(self):
+  from map_sync import cache_path
+  raw=b'return {}';sound=b'{"format":1}'
+  rows=[]
+  for path,data in (('lua/Stonehenge/objectives.lua',raw),('lua/Stonehenge/sounds.json',sound)):
+   sha=hashlib.sha256(data).hexdigest()
+   cached=cache_path(self.workspace,sha+'.asset',session=True)
+   cached.parent.mkdir(exist_ok=True)
+   cached.write_bytes(data)
+   rows.append(({'path':path,'bytes':len(data),'sha256':sha},None,cached))
+  with self.stable() as stable:
+   descriptor=self.prepare(stable=stable,map_overlay=rows,objectives_downloaded=True,session_map_cache=True)
+   record=self.claim(descriptor,stable=stable)
+   self.assertEqual(record['map_objectives'],[rows[0][0]])
+   self.assertEqual(record['map_sounds'],rows[1][0])
  def test_selected_map_preparation_does_not_read_unrelated_bundled_assets(self):
   (self.package/'content/Maps/map.uasset').unlink()
   steps = []
