@@ -86,3 +86,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: #771 (backend #992): Empty vehicle stays moved from Boundary settings to a new Gameplay settings window drawn from the host's list. Offline tests only.
 - 2026-12-23: #775 (backend #1036): the shared vehicle_ground.lua prediction no longer lets players stop a driven hull and leaves the hull's own crew out of every driving sweep. Local detached worktree, not pushed; source tests only.
 - 2026-12-23: #774 (backend #1037), dev/aoakeley: vehicles hold a steady speed and slide along walls instead of stopping, the same way on the host. New shared vehicle_motion.lua. Offline tests only, not run in game.
+- 2026-12-23: #774: the Shrike's no-throttle slowing moved into the shared vehicle_motion.lua, unchanged; the shared vehicle station file follows the host's empty vehicles (T3BackEndServer#1035). Local, offline tests only.

@@ -3075,6 +3075,43 @@
       ]
     },
     {
+      "id": "vehicle-empty-coast",
+      "issues": [
+        774
+      ],
+      "summary": "An empty vehicle keeps moving and settles, on the host (T3BackEndServer#1035). The Starter's Shrike with no throttle and the host's empty one slow down with the same shared numbers.",
+      "code": [
+        "runtime-fixes/vehicle_motion.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "in_game": "pending: a Shrike with no throttle slows as it did before.",
+      "depends_on": [
+        "vehicle_controls.lua and vehicle_coast.lua both calling this.",
+        "vehicle_pose.lua reading drift only while nobody drives."
+      ],
+      "guards": [
+        "test_shrike_flight.ShrikeFlight.test_no_throttle_slows_with_the_shared_glide"
+      ]
+    },
+    {
+      "id": "vehicle-passengers-stay",
+      "issues": [
+        774
+      ],
+      "summary": "Passengers stay aboard when the driver gets out (T3BackEndServer#1035). The empty driver's seat is offered to their team while a passenger rides along.",
+      "code": [
+        "runtime-fixes/vehicle_station.lua"
+      ],
+      "in_game": "pending: the driver gets out, the passenger stays, and a teammate takes the wheel.",
+      "depends_on": [
+        "the host seating whoever boards an empty hull as its driver."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_a_vehicle_with_only_a_passenger_offers_the_drivers_seat"
+      ]
+    },
+    {
       "id": "vehicle-contact-slide",
       "issues": [
         1037

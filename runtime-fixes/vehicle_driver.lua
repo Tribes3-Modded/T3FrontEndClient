@@ -31,7 +31,7 @@ return function(env,world,view,floor,sweep)
   env.signature('/Script/Engine.Controller:SetControlRotation',{{'NewRotation','StructProperty',0}})
   env.signature('/Script/Engine.Pawn:AddMovementInput',{{'WorldDirection','StructProperty',0},
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
-  local read,step,mouse,accelerate=env.controlsFactory(pc)
+  local read,step,mouse,accelerate=env.controlsFactory(pc,env.motion)
   local hover
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)

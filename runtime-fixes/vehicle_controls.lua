@@ -1,7 +1,7 @@
 -- Private Direct vehicle controls (#258)
 -- FIX(vehicle-pad-and-binding) backend #890, Starter #258
 -- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
-return function(pc)
+return function(pc,motion)
  local keys={}
  for _,name in ipairs({'W','S','A','D','SpaceBar','LeftControl','RightControl','LeftShift','E','Home','BackSpace'}) do
   keys[name]={KeyName=FName(name)}
@@ -18,9 +18,16 @@ return function(pc)
   local f=c.forward
   local along=v.X*f.X+v.Y*f.Y+v.Z*f.Z
   local speed=c.thrust>0 and (c.boost and 9430 or 5980) or -2875
-  local drive=c.thrust==0 and -along*.13 or clamp((speed-along)*1.6, c.boost and 3738 or 3163)
-  local grip=c.thrust==0 and .44 or 1.45
+  local drive=clamp((speed-along)*1.6, c.boost and 3738 or 3163)
+  local grip=1.45
   local pull=math.max(0,math.min(1,along/3000))
+  if c.thrust==0 then
+   -- FIX(vehicle-empty-coast) T3BackEndServer#1035: the same slowing the host gives an empty Shrike.
+   -- Depends on: vehicle_motion.lua's glide().
+   local a=motion.glide(f,v)
+   local g=980*f.Z*pull
+   return {X=a.X-f.X*g,Y=a.Y-f.Y*g,Z=a.Z-f.Z*g+3738*c.climb}
+  end
   drive=drive-980*f.Z*pull
   return {X=f.X*drive-(v.X-along*f.X)*grip,
           Y=f.Y*drive-(v.Y-along*f.Y)*grip,

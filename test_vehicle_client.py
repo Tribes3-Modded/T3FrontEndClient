@@ -596,6 +596,24 @@ class VehicleClientTests(unittest.TestCase):
                 """)
                 self.assertEqual(self.actions(), ['VEHICLE_ACTION|fire|26'] * 3 + ['VEHICLE_ACTION|exit|26'])
 
+    def test_a_vehicle_with_only_a_passenger_offers_the_drivers_seat(self):
+        """FIX(vehicle-passengers-stay) T3BackEndServer#1035."""
+        for driver, boards in (('car.PlayerState=nil;car.Controller=nil', True),
+                               ('car.PlayerState=object();car.PlayerState.r_TeamId=pc.PlayerState.r_TeamId', False)):
+            with self.subTest(driver=driver):
+                self.setUp()
+                run = self.start()
+                run("""
+                    car=crewVehicle(42,'grav_cycle');""" + driver + """
+                    env.infantry=function(v) return v==p end
+                    local root,c=visible[42].actor.RootComponent,object()
+                    function c:GetAttachSocketName() return {ToString=function() return 'Passenger' end} end
+                    function c:GetAttachParent() return root end
+                    root.AttachChildren[1]=c
+                    tick();tick({E=true})
+                """)
+                self.assertEqual('board|42' in str(self.actions()), boards, self.actions())
+
     def test_only_tank_passenger_can_fire_and_cannot_steer(self):
         for role in ('assault_tank', 'grav_cycle'):
             with self.subTest(role=role):

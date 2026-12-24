@@ -75,7 +75,13 @@ return function(env)
     local row=valid(pawn) and active[pawn:GetAddress()]
     return row and same(row.pawn,pawn) and row.driver~=nil or false
    end
-   return {spawn=spawn,enter=board,leave=leave,release=release,tick=pose.tick,
+   -- FIX(vehicle-empty-coast) #1035: an empty hull that vehicle_host.lua still moves keeps its visual attitude.
+   -- Depends on: vehicle_pose.lua reading drift only while nobody drives.
+   local function drifting(pawn,on)
+    local row=valid(pawn) and active[pawn:GetAddress()]
+    if row and same(row.pawn,pawn) then row.drift=on and {} or nil end
+   end
+   return {spawn=spawn,enter=board,drifting=drifting,leave=leave,release=release,tick=pose.tick,
        boardPassenger=boardPassenger,passenger=passenger,unboard=unboard,
        occupied=occupied,abandon=abandon,lost=lost,close=function()
     for key,r in pairs(active) do
@@ -276,7 +282,10 @@ return function(env)
          (d<distance or (d==distance and r.id<best.id)))) then
       local v=r.pawn:GetVelocity()
       if v.X^2+v.Y^2+v.Z^2<=400^2 and lookup(r.pawn)==r then
-       local ok,free=pcall(freeSeat,r)
+       -- FIX(vehicle-passengers-stay) T3BackEndServer#1035: with no driver, the driver's seat is free whoever rides along.
+       -- Depends on: the host seating whoever boards an empty hull as its driver.
+       local ok,free=true,empty
+       if not empty then ok,free=pcall(freeSeat,r) end
        if ok and free then best,distance,gap=r,d,delta end
       end
      end
