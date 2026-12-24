@@ -126,6 +126,8 @@ def check_sound(where, sound):
             if (not named or not number(choice['weight'], 0, 1e6)
                     or not number(choice['volume'], 0, 16) or not number(choice['pitch'], 0.01, 16)):
                 fail(where, 'invalid choice')
+        if len({'wave' in choice for choice in value}) != 1:
+            fail(where, 'the choices of one sound are all waves or all clips')
         if not any(choice['weight'] > 0 for choice in value):
             fail(where, 'choices needs a positive weight')
     else:

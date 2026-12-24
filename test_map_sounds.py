@@ -285,6 +285,25 @@ class ExtensionTests(unittest.TestCase):
         self.assertRejected(bad)
         self.assertRejected(dict(extended(), cues={}))
 
+    def test_choices_do_not_mix_waves_and_clips(self):
+        bad = extended()
+        bad['cues'][0]['sound']['choices'][1] = dict(wave='AUD_ENV.Thunder', weight=1, volume=1, pitch=1)
+        self.assertRejected(bad)
+
+    def test_delay_belongs_to_cues_only(self):
+        bad = extended()
+        bad['emitters'][-1]['delay'] = {'speed_m_s': 330, 'horizontal': True}
+        self.assertRejected(bad)
+
+    def test_cue_ids_are_their_own_namespace(self):
+        doc = extended()
+        doc['cues'][0]['id'] = doc['emitters'][0]['id']
+        self.assertIs(validate(doc), doc)
+
+    def test_todays_fixtures_pass_byte_for_byte(self):
+        for game in ('TA', 'T2'):
+            self.assertEqual(load((FIXTURES / f'{game}.fixture.json').read_bytes())['set'], game)
+
     def test_hull_planes_match_their_pieces(self):
         for planes in ([], [BOX_PLANES, BOX_PLANES], [BOX_PLANES[:3]], [[[0, 0, 2, 1]] + BOX_PLANES[1:]],
                        [[[0, 0, 1]] + BOX_PLANES[1:]]):
