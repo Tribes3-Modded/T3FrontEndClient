@@ -60,6 +60,7 @@ PACK_EVENT_ID = re.compile(r'(?:liquid|armor|weapon|explosion|powered|vehicle|fl
 PACK_ASSET = re.compile(r'/Game/Community(?:/[A-Za-z0-9_-]+)+/([A-Za-z0-9_]+)(?:[.]([A-Za-z0-9_]+))?')
 SOURCE_SOUND_EVENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,255}')
 MAX_SOUND_PACK = 32 * 1024**2
+MAX_MAP_SOUND_WAVES = 16384
 
 
 def pack_asset_path(asset):
@@ -211,7 +212,7 @@ def apply_t2_vehicle_sounds(bindings, document, waves):
             bindings[event] = {'asset': pack_asset_path(asset)}
 
 
-def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None):
+def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pack_type=None, wave_index=None):
     from hashlib import sha256
 
     row = files.get(path)
@@ -301,7 +302,86 @@ def packaged_sounds(root, files, path, kind, *, sound_set=None, map_id=None, pac
         raise ValueError(f'Sound pack has no supported events or bindings: {path}')
     play_ambience = kind == 'map-override' and document.get('ambient_playback') == 'runtime'
     ambients = placed_sounds(document.get('ambients', [])) if play_ambience else []
+    if wave_index is not None:
+        wave_index.update(sound_waves(document.get('waves')))
     return {'events': events, 'bindings': bindings, 'ambients': ambients}
+
+
+def sound_waves(rows):
+    """{wave source id: asset} of a pack or map override's wave inventory, for map sounds (T3BackEndServer#657)."""
+    found = {}
+    if not isinstance(rows, list):
+        return found
+    for row in rows[:MAX_MAP_SOUND_WAVES]:
+        if (isinstance(row, dict) and isinstance(row.get('object_path'), str) and len(row['object_path']) <= 256
+                and (asset := pack_asset_path(row.get('asset')))):
+            found[row['object_path']] = asset
+    return found
+
+
+def map_sound_rows(document, waves, weather_off=False):
+    """(rows, skipped) for the Lua map sound player from a checked sounds.json (T3BackEndServer#657, step 2).
+
+    Each row is a placed emitter the player can start itself: its sound resolved to pack assets (``choices``) or
+    left to the pack's cue (``event``), its position, distance, volume, pitch and play rule. Rows the export also
+    placed in the level (``in_level``), weather sounds under Weather Off, and emitters a trigger starts are left
+    out; ``skipped`` counts every row left out, by reason, so nothing is dropped unnamed."""
+    rows, skipped = [], {}
+
+    def skip(reason):
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for emitter in document['emitters']:
+        if emitter.get('in_level'):
+            skip('in_level')
+            continue
+        if emitter.get('with_weather') and weather_off:
+            skip('weather_off')
+            continue
+        if emitter['start'] != 'on':
+            skip('trigger')  # triggers come later in step 2
+            continue
+        if emitter.get('attached_to') is not None or emitter.get('cone') is not None or emitter.get('outside_only'):
+            skip('not_played_yet')
+            continue
+        sound = emitter['sound']
+        row = {'id': emitter['id'], 'volume': list(emitter['volume']), 'pitch': list(emitter['pitch'])}
+        if 'event' in sound:
+            if not SOURCE_SOUND_EVENT.fullmatch(sound['event']):
+                skip('event_name')
+                continue
+            row['event'] = sound['event']
+        else:
+            picks = sound['choices'] if 'choices' in sound else [{'clip': sound['clip'], 'weight': 1}]
+            choices = []
+            for pick in picks:
+                key = pick['wave'] if 'wave' in pick else 'audio/' + pick['clip']
+                asset = waves.get(key)
+                if asset and pick['weight'] > 0:
+                    choices.append({'asset': asset, 'weight': pick['weight'],
+                                    'volume': pick.get('volume', 1), 'pitch': pick.get('pitch', 1)})
+            if not choices:
+                skip('wave_missing')
+                continue
+            row['choices'] = choices
+        position = emitter['position_cm']
+        if position is None:
+            row['everywhere'] = True
+        else:
+            row['x'], row['y'], row['z'] = position
+        distance = emitter['distance']
+        if distance is not None:
+            if distance['model'] != 'linear':
+                row['model'] = distance['model']
+            row['inner'], row['outer'] = distance['inner_cm'], distance['outer_cm']
+            if not distance['attenuate']:
+                row['flat'] = True
+        play = emitter['play']
+        row['mode'] = play['mode']
+        if play['mode'] == 'repeat':
+            row['count'], row['gap'] = play['count'], list(play['gap_s'])
+        rows.append(row)
+    return rows, skipped
 
 
 def placed_sounds(rows):
@@ -411,8 +491,11 @@ def staged_asset_pack_models(prepared):
     return {key: value for key, value in staged.items() if isinstance(key, str) and isinstance(value, str)}
 
 
-def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_root=None):
-    """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``)."""
+def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_root=None, wave_index=None):
+    """Packaged sound packs, plus packs the Starter downloaded (rows under ``downloaded_root``).
+
+    With ``wave_index`` (a dict), each ENV pack's waves fill ``wave_index[set]`` and each map override's fill
+    ``wave_index['map:' + id]`` ({source id: asset}), kept out of the Lua catalog."""
     downloaded = {row['path']: row for row in downloaded or ()
                   if isinstance(row, dict) and isinstance(row.get('path'), str)}
 
@@ -430,13 +513,18 @@ def verified_sound_packs(root, files, definitions, downloaded=None, downloaded_r
         paths = {kind: f'sound-packs/{name}-{kind}/pack.json' for kind in ('ENV', 'MUS')}
         if any(path in files or path in downloaded for path in paths.values()):
             packs[name] = {kind: pack for kind, path in paths.items()
-                           if (pack := optional(path, 'pack', sound_set=name, pack_type=kind))}
-        elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name):
+                           if (pack := optional(path, 'pack', sound_set=name, pack_type=kind,
+                                                **({'wave_index': wave_index.setdefault(name, {})}
+                                                   if wave_index is not None and kind == 'ENV' else {})))}
+        elif pack := optional(f'sound-packs/{name}/pack.json', 'pack', sound_set=name,
+                              **({'wave_index': wave_index.setdefault(name, {})} if wave_index is not None else {})):
             packs[name] = {'ENV': pack, 'MUS': pack}
     for definition in definitions:
         key = definition.id
         row = {}
-        if override := optional(f'sound-packs/maps/{key}/override.json', 'map-override', map_id=key):
+        if override := optional(f'sound-packs/maps/{key}/override.json', 'map-override', map_id=key,
+                                **({'wave_index': wave_index.setdefault('map:' + key, {})}
+                                   if wave_index is not None else {})):
             row['override'] = override
         overrides[key] = row
     return {'packs': packs, 'maps': overrides}
@@ -472,7 +560,7 @@ def write_launcher_script(binary, template):
 def write_map_definitions(root, run, definitions, selected, package, *, public=False, objectives=None,
                           weather_off=False, objectives_cache=None, minimap=None, objectives_session_cache=False,
                           sound_packs=None, minimap_visibility=None, asset_packs=None, workspace=None,
-                          asset_pack_models=None):
+                          asset_pack_models=None, map_sounds=None):
     """Extend the map catalog with descriptors verified during map preparation.
 
     ``asset_packs`` is the match's validated asset pack announcement (#614): the selected map then gets the
@@ -535,7 +623,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                 output.write(raw)
         adapters.append((definition.id, source))
 
-    sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run)
+    waves = {} if map_sounds is not None and selected is not None and not public else None
+    sound_catalog = verified_sound_packs(root, files, selected_maps, sound_packs, run, wave_index=waves)
     for name, kinds in sorted(sound_catalog['packs'].items()):
         print(f'SOUND_SET_AVAILABLE|set={name}|packs={",".join(sorted(kinds))}', flush=True)
     authored = {map_id for map_id, _ in adapters}
@@ -558,6 +647,8 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
             sensorless += ' or row.radars_per_team==nil'
         calls.append(f'do local row=assert(maps[{json.dumps(selected.id)}]); '
                      f'if {sensorless} then row.match_hide_minimap=true end end')
+    if waves is not None:
+        calls.extend(_map_sound_calls(selected.id, run, map_sounds, waves, weather_off))
     if minimap is not None and selected is not None:
         entry = minimap_payload(selected.id, minimap)
         settings = entry['settings'].copy()
@@ -586,6 +677,44 @@ def write_map_definitions(root, run, definitions, selected, package, *, public=F
                       + 'local sound_catalog='+pack_lua(sound_catalog)+'\n'
                       + _MAP_WEATHER_LUA + '\n'.join([*calls, 'return maps', '']), encoding='utf-8')
     return result
+
+
+def _map_sound_calls(map_id, run, row, waves, weather_off):
+    """Lua lines giving the selected map its sounds.json rows; any problem drops only the sounds, named once."""
+    # FIX(map-sounds-play-guarded) T3BackEndServer#657: a staged sounds.json that is changed, refused by the shared
+    # contract or unreadable leaves the map with today's sounds and is named once; it never stops the join.
+    # Depends on: client_preparation staging it as map-sounds.json (map-sounds-staged-apart); map_sounds.load
+    # raising only MapSoundsError.
+    from hashlib import sha256
+    from client_preparation import MAP_SOUNDS_STAGED
+    from map_sync_contract import sounds_row
+
+    try:
+        from map_sounds import MapSoundsError, load as load_map_sounds
+    except ImportError:  # a client package without the shared contract keeps today's sounds
+        print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason=ImportError', flush=True)
+        return []
+    try:
+        row = sounds_row(map_id, row)
+        path = run / MAP_SOUNDS_STAGED
+        if path.resolve(strict=True) != path or path.is_symlink():
+            raise ValueError('escaped')
+        with path.open('rb') as stream:
+            raw = stream.read(row['bytes'] + 1)
+        if len(raw) != row['bytes'] or sha256(raw).hexdigest() != row['sha256']:
+            raise ValueError('changed')
+        document = load_map_sounds(raw)
+        pack = waves.get(document['set'], {})
+        rows, skipped = map_sound_rows(document, {**pack, **waves.get('map:' + map_id, {})}, weather_off)
+    except (OSError, ValueError, MapSoundsError) as exc:
+        print(f'MAP_SOUNDS_SKIPPED|map={map_id}|reason={type(exc).__name__}', flush=True)
+        return []
+    summary = ','.join(f'{reason}={count}' for reason, count in sorted(skipped.items()))
+    print(f'MAP_SOUNDS_ROWS|map={map_id}|played={len(rows)}|left_out={summary or "none"}', flush=True)
+    target = json.dumps(map_id)
+    # sounds.json replaces the override's runtime ambients, so no placed sound plays twice.
+    return [f'do local row=maps[{target}]; if row then row.map_sounds={pack_lua(rows)}; '
+            f'row.ambient_sounds=nil end end']
 
 
 def _asset_pack_calls(selected, public, objectives, announcement, workspace, staged=None):
@@ -1354,6 +1483,7 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
                                             objectives_cache=workspace if prepared.get('map_objective_cache') else None,
                                             objectives_session_cache=prepared.get('map_objective_session_cache') is True,
                                             minimap=prepared.get('map_minimap'),
+                                            map_sounds=prepared.get('map_sounds'),
                                             sound_packs=prepared.get('sound_packs'), minimap_visibility=args.minimap_visibility,
                                             asset_packs=asset_pack_announcement(args.asset_packs), workspace=workspace,
                                             asset_pack_models=staged_asset_pack_models(prepared))

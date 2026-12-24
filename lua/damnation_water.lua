@@ -546,6 +546,124 @@ local function pack_ambience(env,load)
     end, clear
 end
 
+-- Placed map sounds from the map's sounds.json (T3BackEndServer#657, step 2). client_entry turns the checked file
+-- into descriptor.map_sounds rows; each plays whenever its map's world is loaded (TA bAutoPlay, a T2 mission's
+-- emitters), at its own position, volume, pitch and play rule, faded over its own inner and outer distance. No voice
+-- limit of our own: the engine's limit chooses.
+-- FIX(map-sounds-stop-on-map-change) T3BackEndServer#657: nothing keeps playing after a map change. Every voice
+-- stops and every row's state is cleared when the world changes, the controller is lost, or the map has no rows.
+-- Depends on: the factory calling this every tick with the current game state, and once with none on leaving.
+local function map_sound_player(env,load)
+    local valid,report=env.valid,env.report
+    local world,voices,next_update,peak,named=nil,{},0,0,{}
+    local rotation={Pitch=0,Yaw=0,Roll=0}
+    local function stop(voice)
+        if valid(voice.component) then pcall(voice.component.Stop,voice.component) end
+    end
+    local function clear()
+        for _,voice in pairs(voices) do stop(voice) end
+        world,voices,next_update,peak,named=nil,{},0,0,{}
+    end
+    local function name_once(key,line)
+        if not named[key] then named[key]=true;report(line) end
+    end
+    local function pick(range)
+        return range[1]+(range[2]-range[1])*math.random()
+    end
+    local function candidates(row,descriptor)
+        if row.event then return descriptor.resolve_sound and descriptor.resolve_sound(row.event) end
+        local total=0
+        for _,choice in ipairs(row.choices) do total=total+choice.weight end
+        local roll=math.random()*total
+        local result={}
+        for _,choice in ipairs(row.choices) do
+            roll=roll-choice.weight
+            if roll<=0 then result[1]=choice;break end
+        end
+        for _,choice in ipairs(row.choices) do
+            if choice~=result[1] then result[#result+1]=choice end
+        end
+        return result
+    end
+    local function gain(row,listener)
+        if row.everywhere or not row.outer or row.flat then return 1,true end
+        local x,y,z=row.x-listener.X,row.y-listener.Y,row.z-listener.Z
+        local distance=math.sqrt(x*x+y*y+z*z)
+        if distance>=row.outer then return 0,false end
+        if row.model then name_once('model:'..row.model,'MAP_SOUNDS_MODEL_LINEAR|model='..row.model) end
+        if distance<=row.inner or row.outer<=row.inner then return 1,true end
+        return (row.outer-distance)/(row.outer-row.inner),true
+    end
+    local function spawn(gameplay,gs,row,descriptor,voice,level)
+        for _,candidate in ipairs(candidates(row,descriptor) or {}) do
+            local sound=load(candidate.asset,'/Script/Engine.SoundBase')
+            if sound then
+                local volume=pick(row.volume)*(candidate.volume or 1)
+                local pitch=math.max(0.1,math.min(4,pick(row.pitch)*(candidate.pitch or 1)))
+                local ok,component
+                if row.everywhere then
+                    ok,component=pcall(gameplay.SpawnSound2D,gameplay,gs,sound,volume,pitch,0,nil,true,true)
+                else
+                    ok,component=pcall(gameplay.SpawnSoundAtLocation,gameplay,gs,sound,
+                        {X=row.x,Y=row.y,Z=row.z},rotation,volume*level,pitch,0,nil,nil,true)
+                end
+                if ok and valid(component) then
+                    voice.component,voice.volume,voice.plays=component,volume,(voice.plays or 0)+1
+                    return true
+                end
+                if not ok then name_once('spawn:'..row.id,'MAP_SOUNDS_SPAWN_ERROR|id='..row.id..'|'..tostring(component):sub(1,200)) end
+            end
+        end
+        name_once('sound:'..row.id,'MAP_SOUNDS_NO_ASSET|id='..row.id)
+        return false
+    end
+    return function(gs,pc,descriptor)
+        local rows=descriptor and descriptor.map_sounds
+        if not rows or #rows==0 or not valid(pc) then clear();return end
+        local game_world,client_world=gs:GetWorld(),pc:GetWorld()
+        if not valid(game_world) or not valid(client_world)
+            or game_world:GetAddress()~=client_world:GetAddress() then clear();return end
+        local current=game_world:GetAddress()
+        if world~=current then clear();world=current end
+        local now=gs:GetServerWorldTimeSeconds()
+        if now<next_update then return end
+        next_update=now+0.25
+        local camera=pc.PlayerCameraManager
+        if not valid(camera) then clear();return end
+        local gameplay=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+        if not valid(gameplay) then clear();return end
+        local listener=camera:GetCameraLocation()
+        local playing=0
+        for index,row in ipairs(rows) do
+            local voice=voices[index] or {due=0}
+            voices[index]=voice
+            local level,audible=gain(row,listener)
+            local active=voice.component and valid(voice.component) and voice.component:IsPlaying()
+            if not audible then
+                if active then stop(voice) end
+                voice.component=nil
+            elseif active then
+                if not row.everywhere then voice.component:SetVolumeMultiplier(level*voice.volume) end
+                playing=playing+1
+            elseif not voice.done and now>=voice.due then
+                if voice.component and row.mode=='repeat' and not voice.waiting then
+                    voice.waiting,voice.due=true,now+pick(row.gap)
+                else
+                    voice.waiting=nil
+                    if spawn(gameplay,gs,row,descriptor,voice,level) then
+                        playing=playing+1
+                        if row.mode=='once' or row.mode=='event'
+                            or row.mode=='repeat' and row.count>=0 and voice.plays>=row.count then voice.done=true end
+                    else
+                        voice.due=now+5
+                    end
+                end
+            end
+        end
+        if playing>peak then peak=playing;report('MAP_SOUNDS_VOICES|playing='..playing) end
+    end, clear
+end
+
 -- The pack has paired waves but no client foot-contact notifications.
 -- Carry stride distance only across consecutive grounded samples in the same water.
 local function water_steps(resolve,valid)
@@ -810,16 +928,29 @@ local function factory(env)
     local load=asset_loader(valid,report,env.load_asset)
     local play_audio=spatial_audio(valid,report,load)
     local ambience,clear_ambience=pack_ambience(env,load)
-    local ambient_error_reported=false
+    local map_sounds,clear_map_sounds=map_sound_player(env,load)
+    local ambient_error_reported,map_sounds_error_reported=false,false
     return function(game_state,pc)
         current_pc=pc
-        if not game_state then clear_ambience();clear_underwater();ambient_error_reported=false;return end
+        if not game_state then
+            clear_ambience();clear_map_sounds();clear_underwater()
+            ambient_error_reported,map_sounds_error_reported=false,false
+            return
+        end
         local name=game_state:GetFullName()
         local descriptor
         for _,row in pairs(env.descriptors or {}) do
             if type(row.world)=='string' and name:find(row.world,1,true) then
                 descriptor=row
                 break
+            end
+        end
+        local sounds_ok,sounds_why=pcall(map_sounds,game_state,pc,descriptor)
+        if not sounds_ok then
+            clear_map_sounds()
+            if not map_sounds_error_reported then
+                map_sounds_error_reported=true
+                report('MAP_SOUNDS_ERROR|'..tostring(sounds_why):sub(1,250))
             end
         end
         local ambient_ok,why=pcall(ambience,game_state,pc,descriptor)
