@@ -53,7 +53,7 @@ An entry looks like this. The `id` is a short name you choose:
   "code": ["lua/energy.lua"],
   "depends_on": ["The host sending energy updates to idle players."],
   "guards": ["test_energy.EnergyTests.test_an_idle_player_refills"],
-  "in_game": "Pending: check in a local match."
+  "in_game": "Pending: check on a test server."
 }
 ```
 
@@ -66,7 +66,7 @@ Every file under `code` also gets a comment at the fix. Lua uses `--`, Python us
 
 If nothing can be seen in the game, write "Not gameplay" and the reason under `in_game`. `python tools/check_fix_registry.py` checks the entry and the comment.
 
-**8. Test it.** Run the test files for what you changed, not the full suite. Find them with `git grep -l "<function or file you changed>" -- "test_*.py"`, and run each with `python -m unittest <name without .py>`. "Checks" in `AGENTS.md` says which tests CI runs here.
+**8. Test it.** First simulate your fix as "Working rules" 3 in `AGENTS.md` says: each step failing, every way in and out, and the real log. Then run the test files for what you changed, not the full suite. Find them with `git grep -l "<function or file you changed>" -- "test_*.py"`, and run each with `python -m unittest <name without .py>`. "Checks" in `AGENTS.md` says which tests CI runs here.
 
 **9. Commit.** An AI tool commits only when its person asked for it. Type both last lines yourself:
 
@@ -92,7 +92,7 @@ Then show that it is ready:
 
 **12. Wait for the checks:** `gh pr checks <N> -R Tribes3-Modded/<repository>`. If one fails, read its message and push a fix. If none start, ask an admin. With Read, an admin may have to start them the first time.
 
-**13. Merge.** With Write, once every check has passed: `gh pr merge <N> -R Tribes3-Modded/<repository> --merge`. With Read, ask an admin. If you changed a milestone file, run `python tools/project_milestones.py sync-github` after the merge.
+**13. Merge.** With Write, once somebody other than you has reviewed it and every check has passed: `gh pr merge <N> -R Tribes3-Modded/<repository> --merge`. With Read, ask an admin. If you changed a milestone file, run `python tools/project_milestones.py sync-github` after the merge.
 
 **14. After the merge.** Keep your branch, and leave the issue open until its result is confirmed. A tool or a document is confirmed once it is in `test` and somebody has used it there. Anything that runs on a server or in the game is confirmed after it is deployed and checked live.
 
