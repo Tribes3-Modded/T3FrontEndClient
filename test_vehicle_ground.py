@@ -186,7 +186,7 @@ class VehicleGroundTests(unittest.TestCase):
             noReturn=true
             assert(shot()==false)
             responses=function()return {{component=wall,point=vec(0,0,100),normal=vec(0,0,.9)}}end
-            local z,n=floor(car,0,0,200,10);assert(z==100 and n==.9)
+            local z,n,face=floor(car,0,0,200,10);assert(z==100 and n==.9 and face.X==0 and face.Y==0 and face.Z==.9)
             responses=nil;assert(shot()==false and #queries==4)
             close();assert(shot()==nil and #queries==4)
         """)

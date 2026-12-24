@@ -3136,6 +3136,32 @@
       ]
     },
     {
+      "id": "vehicle-uphill-drive",
+      "issues": [
+        1037
+      ],
+      "summary": "The Grav Cycle and the Beowulf drive uphill as in TA: the Grav Cycle slows down as a face gets steeper and stops at about 71 degrees, the Beowulf at about 45.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_motion.lua",
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "in_game": "pending: drive both vehicles up hills of 30 to 70 degrees, from standstill and with a run-up.",
+      "depends_on": [
+        "vehicle_ground.lua's floor and sweep giving the surface's normal",
+        "vehicle_driver.lua handing face() to vehicle_motion.lua's contact()"
+      ],
+      "guards": [
+        "test_vehicle_motion.VehicleUphillTests.test_the_grav_cycle_climbs_until_its_level_push_no_longer_beats_its_weight",
+        "test_vehicle_motion.VehicleUphillTests.test_speed_carried_into_a_face_still_counts",
+        "test_vehicle_motion.VehicleUphillTests.test_the_beowulf_gets_no_push_beyond_its_limit",
+        "test_vehicle_motion.VehicleUphillTests.test_a_push_along_the_face_has_no_limit",
+        "test_vehicle_motion.VehicleUphillTests.test_driving_off_or_along_a_face_is_left_alone",
+        "test_vehicle_ground.VehicleGroundTests.test_mount_cast_clear_overlap_and_ground_probe_stay_separate"
+      ]
+    },
+    {
       "id": "release-listing-pages",
       "issues": [
         782
