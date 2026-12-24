@@ -9,7 +9,7 @@ import unittest
 from test_packaged_map_weather import MapDefinition, PackagedMapWeatherTest, write_map_definitions
 
 MUSIC_CUES = ('music_cues={battle={low="AUD_MUS_Level_X.Level.A_CUE_Mus_Level_Low"},flag="F",'
-              'intensity={by="own_team_goal_fraction",medium=0.3333,high=0.6666},fade={out_s=1,in_s=0.2}},')
+              'intensity={by="goal_fraction",medium=0.3333,high=0.6666},fade_s={out=1,["in"]=0.2}},')
 
 
 class MapFieldCompatTest(PackagedMapWeatherTest):
@@ -29,6 +29,7 @@ class MapFieldCompatTest(PackagedMapWeatherTest):
         printed = []
         self.lua.globals().print = lambda *parts: printed.append(' '.join(map(str, parts)))
         data = self.lua.execute(path.read_text(encoding='utf-8'))[draft.id]
+        self.music_cues = data.music_cues  # read by the Starter that knows it (test_map_music_cues)
         # What the Starter said about the map: a refused block, and which sound pack it asked for.
         said = sorted(line.replace(map_id, '<map>') for line in printed)
         return dict(sound_set=data.sound_set, music_route=data.music_route, turrets=data.turrets_per_team,

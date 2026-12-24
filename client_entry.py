@@ -683,6 +683,66 @@ local function pack_candidates(layers, event, variation)
  if #candidates>0 then return candidates end
 end
 
+-- TA map music (Tribes3MapTool#564): TrMapMusicInfo's cues, played by score intensity. Source cue ids are looked up
+-- in the selected MUS pack, then the map override. Returns the checked block, or nil and why; unknown keys and an
+-- unknown intensity rule are ignored and named, never refused, so later data leaves this Starter as it is.
+local MUSIC_CUE_ROLES={flag=true,death=true,won=true,lost=true,ambient=true}
+local MUSIC_INTENSITY_BY={goal_fraction=true}
+local function music_cues_contract(cues,named)
+ if type(cues)~='table' then return nil,'not_a_table' end
+ local function cue(value) return type(value)=='string' and #value<=256 and value:match('^[A-Za-z0-9_][A-Za-z0-9_.-]*$')~=nil end
+ local function number(value,low,high) return type(value)=='number' and value==value and value>=low and value<=high end
+ local kept={}
+ for key,value in pairs(cues) do
+  if key=='battle' then
+   if type(value)~='table' then return nil,'battle' end
+   kept.battle={}
+   for level,id in pairs(value) do
+    if level~='low' and level~='medium' and level~='high' then named[#named+1]='battle.'..tostring(level)
+    elseif not cue(id) then return nil,'battle.'..level
+    else kept.battle[level]=id end
+   end
+  elseif MUSIC_CUE_ROLES[key] then
+   if not cue(value) then return nil,key end
+   kept[key]=value
+  elseif key=='stingers' then
+   if type(value)~='table' then return nil,'stingers' end
+   kept.stingers={}
+   for role,id in pairs(value) do
+    if type(role)~='string' or not role:match('^[A-Za-z][A-Za-z0-9_]*$') then return nil,'stingers.role' end
+    if type(id)=='table' then
+     for side,sided in pairs(id) do
+      if (side~='friendly' and side~='enemy') or not cue(sided) then return nil,'stingers.'..role end
+     end
+    elseif not cue(id) then return nil,'stingers.'..role end
+    kept.stingers[role]=id
+   end
+  elseif key=='intensity' then
+   if type(value)~='table' then return nil,'intensity' end
+   if not MUSIC_INTENSITY_BY[value.by] then
+    named[#named+1]='intensity.by='..tostring(value.by)  -- an unknown rule stays on low
+   else
+    local score=value.score or 'own'
+    if (score~='own' and score~='leading') or not number(value.medium,0,1) or not number(value.high,0,1)
+        or value.medium>value.high then return nil,'intensity' end
+    kept.intensity={by=value.by,score=score,medium=value.medium,high=value.high}
+   end
+  elseif key=='fade_s' then
+   if type(value)~='table' then return nil,'fade_s' end
+   for name,seconds in pairs(value) do
+    if (name~='out' and name~='in' and name~='flag') or not number(seconds,0,30) then return nil,'fade_s' end
+   end
+   kept.fade_s=value
+  elseif key=='volume' or key=='stinger_volume' then
+   if not number(value,0,16) then return nil,key end
+   kept[key]=value
+  else
+   named[#named+1]=tostring(key)
+  end
+ end
+ return kept
+end
+
 local function apply_pack(id, authored)
  local map=sound_catalog.maps[id]
  local row=maps[id]
@@ -725,6 +785,18 @@ local function apply_pack(id, authored)
  end
  row.ambient_sounds=override and override.ambients
  row.music_route=route
+ -- FIX(music-cues-only-silence-music) Tribes3MapTool#564: a bad music_cues block silences only this map's music;
+ -- it is checked here, after the pack is chosen, and never raises into apply_weather's fallback.
+ -- Depends on: apply_pack running after the map's other objectives fields; music_cues_contract never raising.
+ row.music_cues=nil
+ if authored.music_cues~=nil then
+  local named={}
+  local ok,kept,why=pcall(music_cues_contract,authored.music_cues,named)
+  if not ok then kept,why=nil,'error' end
+  row.music_cues=kept
+  if not kept then print('MUSIC_CUES_SKIPPED|map='..id..'|reason='..tostring(why)) end
+  if kept and #named>0 then table.sort(named);print('MUSIC_CUES_IGNORED|map='..id..'|keys='..table.concat(named,',')) end
+ end
  row.music_candidates=pack_candidates(layers_for(music),'music.match',track ~= 'music.match' and track)
 end
 
@@ -821,7 +893,7 @@ local function apply_weather(id,path)
   assert(type(authored)=='table' and authored.name==id and authored.package==row.package
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
- elseif adapter.format==1 and (adapter.music~=nil or adapter.sound_set~=nil or adapter.weather~=nil
+ elseif adapter.format==1 and (adapter.music~=nil or adapter.music_cues~=nil or adapter.sound_set~=nil or adapter.weather~=nil
      or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
@@ -831,7 +903,7 @@ local function apply_weather(id,path)
   layout=authored.layout
  else return end
  if draft then
-  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','lift_zones','launchers','velocity_zones',
+  for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','music_cues','lift_zones','launchers','velocity_zones',
                    'force_field_source','force_fields','weather','weather_drawn','emergency_lighting',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end

@@ -3372,6 +3372,24 @@
         "test_map_field_compat.MapFieldCompatTest.test_a_key_inside_music_is_what_a_starter_refuses"
       ],
       "in_game": "Not played; checked against today's stable Starter code (origin/production c2a8edf) in a scratch run, Dec 23."
+    },
+    {
+      "id": "music-cues-only-silence-music",
+      "issues": [],
+      "summary": "Tribes3MapTool#564: a map's TA music (top-level music_cues) is checked in apply_pack after the sound pack is chosen. A bad block silences only that map's music and is named (MUSIC_CUES_SKIPPED); it never raises into apply_weather's fallback, which would drop the map's sound pack. Unknown keys and an unknown intensity rule are ignored and named.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "apply_pack running after the map's other objectives fields.",
+        "music_cues_contract never raising."
+      ],
+      "guards": [
+        "test_map_music_cues.MusicCuesTest.test_a_bad_block_silences_only_the_music",
+        "test_map_music_cues.MusicCuesTest.test_unknown_keys_and_rules_are_ignored_and_named",
+        "test_map_music_cues.MusicCuesTest.test_a_good_block_is_kept_with_its_rule"
+      ],
+      "in_game": "Not played; nothing plays music_cues yet (validator only)."
     }
 ]
 }
