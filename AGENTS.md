@@ -36,8 +36,18 @@ These bind everyone who changes this repository: people and AI tools. "Blocked" 
 
 1. **Every code change has an issue and a pull request.** Before you start, find the issue or open one in the repository whose files change, and rate its impact. Don't ask whether to open it. `CONTRIBUTING.md` step 6 has the commands. Blocked (no access to issues): ask a `T3-Mod-Admins` member to open it, and don't start until it exists.
 2. **Test what you changed.** Before you push, run the test files for the modules you changed, `python tools/check_fix_registry.py` and the guards of any fix you touched. Don't run the full suite for each pull request. CI runs tests too, but not the same ones in every repository: "Checks" says what it runs here. Name failures that were there before you; don't rerun them to prove it. Blocked (an import error): turn on the virtual environment from `CONTRIBUTING.md` step 4 and run again; it isn't a test failure. Blocked (a test needs a game install you don't have): name the test in the pull request.
-3. **The full suite runs once per batch, before a release.** After the batch's last change is merged and before the release is built, whoever builds the release runs the full suite of each repository in it on the exact commit, or confirms that CI did. A repository's own "Checks" may name what counts as this run. Blocked (it fails): fix it or take the change out; don't build the release.
-4. **Read the checks, then merge.** Whoever merges opens the check results first and merges in a separate step, only when every check passed. Never chain a merge behind another command. A check that fails within seconds and ran no steps is a CI problem, not your code. Blocked (a check can't run): ask a `T3-Mod-Admins` member; never merge on "it passed on my computer".
+3. **Test each change itself; run the full suite for a stable release.** Changes go to `test` for testers to play, not to pass a full regression run.
+
+   | When | What it needs |
+   |---|---|
+   | **Every change into `test`** | A simulation of the fix, its own tests, the guards it touches, the required checks and one review by somebody else. This takes minutes. |
+   | **The `test` branch, weekly** (nightly where CI can run it alone) | The full suite, started by whoever coordinates the work. It blocks nothing. Each new failure becomes an issue for the author of the change. |
+   | **A stable release** | The full suite passes on the exact commits, with known failures listed with their issues, and the release was played on the test servers. |
+
+   - **Simulate the fix:** author and reviewer each walk through every step failing, every way in and out, and the real log of the reported case. Fix and guard what that finds in the same pull request.
+   - **Every bug a tester finds** gets one guard with its fix. A fix that must always stay active needs two ("Protect confirmed fixes").
+   - Blocked (the full suite fails before a stable release, and no issue lists the failure): fix the change or take it out; don't build the release.
+4. **Review it, read the checks, then merge.** One review is enough for a pull request into `test`. The reviewer is never the author; another agent session counts, and posts its result on the pull request. A review holds the pull request back only for something that breaks a match, opens an exploit, exposes private data or loses data. Anything else becomes an issue. Whoever merges opens the check results first and merges in a separate step, only when every check passed. Never chain a merge behind another command. A check that fails within seconds and ran no steps is a CI problem, not your code. Blocked (nobody to review it): ask a `T3-Mod-Admins` member. Blocked (a check can't run): ask one too; never merge on "it passed on my computer".
 5. **Everything runs from git.** No step may need a script, file or note that exists on one computer. The only exceptions are the original game installs and operator secrets. Blocked (you find such a step): open an issue and commit the missing piece first.
 6. **List before you delete.** Whoever deletes files names each item first and waits for a yes from their owner. Never delete "everything except". Blocked (nobody knows what it is): keep it.
 7. **Keep searches narrow.** Use known paths or ask where files are. Don't crawl whole drives. Reading every source map needs an OK from the architect first.
@@ -58,7 +68,7 @@ Every Tribes3-Modded repository (T3BackEndServer, T3FrontEndClient, Tribes3MapTo
 
 | Pull request | Who approves and merges | Deploys to |
 |---|---|---|
-| `dev/<github-login>` → `test` | The author may approve and merge their own. | Every test server |
+| `dev/<github-login>` → `test` | Somebody other than the author reviews ("Working rules" 4). The author may merge. | Every test server |
 | `test` → `production` | A `T3-Mod-Admins` member other than the author approves, and a `T3-Mod-Admins` member merges. Nobody approves or merges their own, except in T3DevKit, where a `T3-Mod-Admins` member may approve and merge their own. | Every production server |
 | `production` → `main` | Same as `test` → `production`. | Nothing. `main` is the archive and rollback point of each stable release and is never built from (see "Releases"). |
 

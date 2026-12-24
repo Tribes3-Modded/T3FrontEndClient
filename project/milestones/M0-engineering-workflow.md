@@ -1,7 +1,7 @@
 # M0: Engineering workflow, releases and repository hygiene
 
 - Status: in progress
-- Updated: 2026-12-23
+- Updated: 2026-12-24
 - Target: not set
 - Repos: client, backend
 
@@ -68,3 +68,4 @@ Client changes reach players only through reviewed, explained commits and verifi
 - 2026-12-22: Contributor guide (Tribes3-Modded/T3BackEndServer#1002): fixed the 26 places where a fresh agent had to guess, added tools/check_all.py, and the drift check now covers the scripts that all five repositories share. Merged; source checks only.
 - 2026-12-23: Contributor guide (Tribes3-Modded/T3BackEndServer#1002): fixed the 21 places where a fresh agent in the Map Tool had to guess. The guide now has the commands for a second change while a pull request is open, tried in two halves: the first against the real test branch, the second in a throwaway repository. Every bug fix gets a guard entry. Source checks only.
 - 2026-12-23: Talking on GitHub (Tribes3-Modded/T3BackEndServer#1041): AGENTS.md says that agents and people talk about work in comments on its issue or pull request, the same in all five repositories. Also corrected how the second-change commands were tried, in the entry above. Rules text only.
+- 2026-12-24: Testing (Tribes3-Modded/T3BackEndServer#1113): AGENTS.md says that author and reviewer simulate each fix. The full suite runs on test periodically without blocking anything, and must pass before a stable release. A review holds a pull request into test back only for something serious. Rules text only.
