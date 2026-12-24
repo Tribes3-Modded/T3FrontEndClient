@@ -73,7 +73,8 @@ return function(env)
  -- the thread goes back to the rest; a held rest shows its first frame, stopped.
  -- Depends on: asset_pack_contract._scenery_animation passing a trigger's hold {at, seconds} and rest_hold only when
  -- the pack carries them (T3BackEndServer#1096); a clip at rate 0 never ending, so uncover leaves it shown.
- local function play(item,name,now,row)
+ -- quiet sets the thread's clip without showing it: uncover shows it when the clip on screen ends.
+ local function play(item,name,now,row,quiet)
   local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
   local c=item.source
   local hold=row~=nil and row.hold or nil
@@ -88,6 +89,7 @@ return function(env)
             until_=hold and now+hold.seconds or nil}
   if hold then item.holding=true end
   item.threads[key]=th
+  if quiet then return end
   if resume and item.playing==name then
    c:SetPlayRate(th.rate)
    c:Play(th.loop==true)
@@ -125,7 +127,8 @@ return function(env)
    if th.until_ then
     if now>=th.until_ then
      th.until_=nil
-     if key==restKey then play(item,item.spec.rest,now)
+     -- Another thread's newer clip keeps the mesh until it ends.
+     if key==restKey then play(item,item.spec.rest,now,nil,item.shown~=key)
      else
       item.threads[key]=nil
       if item.shown==key then showLatest(item,now) end

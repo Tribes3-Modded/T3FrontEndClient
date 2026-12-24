@@ -1546,7 +1546,7 @@
     {
       "id": "vehicle-anim-hold",
       "issues": [806],
-      "summary": "vehicle_anim.lua holds a clip still, as T2's image threads hold a sequence at time scale 0: a trigger's hold puts its clip at a random position (rate 0) until the next trigger on its thread or for its seconds, then the thread goes back to the rest, or on a thread the rest does not use ends and the latest other thread's clip shows; a held rest (rest_hold first) shows its first frame, stopped, at spawn and whenever its thread returns to it. A pack without hold plays as before (T3BackEndServer#1096).",
+      "summary": "vehicle_anim.lua holds a clip still, as T2's image threads hold a sequence at time scale 0: a trigger's hold puts its clip at a random position (rate 0) until the next trigger on its thread or for its seconds, then the thread goes back to the rest (shown at once only if its thread is the one on screen; otherwise when the newer clip shown ends), or on a thread the rest does not use ends and the latest other thread's clip shows; a held rest (rest_hold first) shows its first frame, stopped, at spawn and whenever its thread returns to it. A pack without hold plays as before (T3BackEndServer#1096).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
       ],

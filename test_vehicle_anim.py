@@ -310,6 +310,26 @@ class VehicleAnimationTests(unittest.TestCase):
             -- the held flash thread ends alone: the anim thread's clip shows again at its own position
             assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==1)
         """, setup)
+        # Released while another thread's newer clip is shown, the rest waits for that clip to end.
+        self.run_lua("""
+            ready()
+            math.random=function() return 0.5 end
+            local mate=player(1,1000+120+42-1,0,20+96);step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Deploy',1,true) and stationMesh.rate==0)
+            mate.at={X=1000+120+42+1,Y=0,Z=20};step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Collapse',1,true) and stationMesh.rate==1)
+            step(.15);step(.1)                         -- the hold's 0.3 s have passed; Collapse has 0.45 s left
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_Collapse',1,true),'the newer clip keeps the mesh')
+            step(.4);assert(stationMesh.anim.name:find('A_STN_Vehicle_Collapse',1,true))
+            step(.1)
+            assert(stationMesh.anim.name:find('A_STN_Vehicle_IdleClosed',1,true),'then the rest shows')
+        """, """
+            station.triggers={{event='use_enter',play='Deploy',hold={at='random',seconds=0.3}},{event='use_leave',play='Collapse'},
+                              {event='request',play='Collapse'}}
+            station.sequences[1].thread={name='flash',priority=0,blend=false}
+            station.sequences[2].thread={name='anim',priority=0,blend=false}
+            station.sequences[3].thread={name='anim',priority=0,blend=false}
+        """)
         # A held rest also holds its first frame when a held trigger on its thread is released.
         self.run_lua("""
             ready()
