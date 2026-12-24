@@ -899,6 +899,15 @@ class SceneryAnimationTest(unittest.TestCase):
         self.assertNotIn('thread', {row['name']: row for row in kept['sequences']}['Deploy'])
         apc.lua_value(kept)
 
+    def test_a_looping_rest_reaches_the_player_only_when_the_pack_says_so(self):
+        # FIX(asset-pack-scenery-loop) guard (T3BackEndServer#1083).
+        entry = self.entry()
+        self.assertNotIn('loop', apc._scenery_animation(entry))
+        entry['model']['animation']['states']['loop'] = True
+        self.assertIs(apc._scenery_animation(entry)['loop'], True)
+        entry['model']['animation']['states']['loop'] = 'yes'
+        self.assertNotIn('loop', apc._scenery_animation(entry))
+
     def test_a_reverse_row_reaches_the_player_only_when_the_pack_carries_it(self):
         # FIX(asset-pack-trigger-reverse) guard (T3BackEndServer#1070).
         entry = self.entry()

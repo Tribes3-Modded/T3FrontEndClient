@@ -1509,6 +1509,38 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "vehicle-anim-loop",
+      "issues": [795],
+      "summary": "vehicle_anim.lua loops a rest the pack marks looping (T2's cyclic Power): it plays with looping on and its thread's clock wraps, so it never ends, the flipbooks it drives keep cycling under another thread's clip, and it is shown again looping at its wrapped position when that clip ends. A rest without loop plays once and holds, as before (T3BackEndServer#1083).",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract passing loop only when states.loop is true (asset-pack-scenery-loop).",
+        "The validator refusing to reverse a looping rest, so a looping clock only runs forward."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_a_looping_rest_keeps_its_clock_and_flipbook_running_under_another_thread",
+        "test_vehicle_anim.VehicleAnimationTests.test_rest_plays_after_the_pose_matches_the_pack"
+      ],
+      "in_game": "pending: no published scenery pack has a looping rest yet (T2-BASE is the first); Play(true) on the single-node player is not checked natively"
+    },
+    {
+      "id": "asset-pack-scenery-loop",
+      "issues": [795],
+      "summary": "The client's copy of the shared contract passes loop: true to the player only when the pack's states.loop is true (T3BackEndServer#1083).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_a_looping_rest_reaches_the_player_only_when_the_pack_says_so"
+      ],
+      "in_game": "pending: no published scenery pack has a looping rest yet"
+    },
+    {
       "id": "vehicle-anim-threads",
       "issues": [1070],
       "summary": "vehicle_anim.lua keeps a clock per thread (position, rate, start time): a trigger replaces only its own thread's clip, the mesh shows the clip started last, and when that clip ends the latest-started other thread's clip is shown at its own position, each end handled once. A pack without threads keeps one thread and plays exactly as before (T3BackEndServer#1070).",

@@ -94,3 +94,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: T3BackEndServer#1070 flipbook contract fields: the shared asset_pack_contract.py passes flipbooks and threads to the player (local branch fb1070, paired with the backend). vehicle_anim.lua does not read them yet. Not pushed.
 - 2026-12-23: T3BackEndServer#1070 flipbook player on local branch fb1070: vehicle_anim.lua keeps a clock per thread, shows the replaced clip again at its own position, and swaps a flipbook's frame texture by its driving thread's time. Fake-component tests only; not checked natively. Not pushed.
 - 2026-12-23: T3BackEndServer#1070: contract copy with the review fixes and the parameter list; vehicle_anim.lua swaps every listed parameter. Local.
+- 2026-12-23: T3FrontEndClient#795 (T3BackEndServer#1083): vehicle_anim.lua loops a rest the pack marks looping and wraps its thread's clock; the contract passes loop. Local, on fb1070.

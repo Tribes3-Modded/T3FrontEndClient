@@ -59,7 +59,7 @@ function mesh(owner)
  function c:SetAnimation(a) self.anim=a end
  function c:SetPlayRate(...) assert(select('#',...)==1);local r=...;assert(r==1 or r==-1);self.rate=r end
  function c:SetPosition(...) assert(select('#',...)==2);local t,fire=...;assert(fire==false);self.time=t;self.sets=(self.sets or 0)+1 end
- function c:Play(...) assert(select('#',...)==1);local loop=...;assert(loop==false and self.anim);self.plays[#self.plays+1]=self.anim.name:match('A_[%w_]+$') end
+ function c:Play(...) assert(select('#',...)==1);local loop=...;assert(type(loop)=='boolean' and self.anim);self.looping=loop;self.plays[#self.plays+1]=self.anim.name:match('A_[%w_]+$') end
  function c:Stop() self.stopped=true end
  function c:GetSkeletalMeshAsset() return self.asset end
  function c:SetSkinnedAssetAndUpdate(m,reset) assert(m==self.asset and reset);self.rebound=true end
@@ -146,6 +146,7 @@ class VehicleAnimationTests(unittest.TestCase):
             ready()
             assert(stationMesh.plays[1]=='A_STN_Vehicle_IdleClosed' and padMesh.plays[1]=='A_STN_VehicleSpawner_Idle')
             assert(stationMesh.bForceRefpose==false and seen('ASSET_PACK_ANIM_READY|id=st1'))
+            assert(stationMesh.looping==false and padMesh.looping==false,'a rest the pack does not mark looping plays once')
             assert(seen('ASSET_PACK_ANIM_READY|id=pad1') and #padActor.added==1)
         """)
 
@@ -371,6 +372,51 @@ class VehicleAnimationTests(unittest.TestCase):
                     assert(math.abs(stationMesh.time-0.0333)<1e-6,stationMesh.time)
                     step(1);assert(#stationMesh.plays==3)
                 """, base + change)
+
+    def test_a_looping_rest_keeps_its_clock_and_flipbook_running_under_another_thread(self):
+        # FIX(vehicle-anim-loop) guard (T3FrontEndClient#795): T2's vehicle station, Power cyclic on its own thread.
+        for length, ends, total in ((0.233334, '{3/30,7/30}', '7/30'),  # T2: Power 0.233334 s, 30 per second
+                                    (0.4, '{0.1,0.4}', '0.4')):           # another game: 0.4 s loop, 10 per second
+            setup = self.FLIPBOOK + f"""
+                station.loop=true
+                station.sequences[3].length={length}
+                station.sequences[3].flipbooks={{slots={{1}},start=0}}
+                station.sequences[2].flipbooks=nil
+                station.flipbooks[1].ends={ends}
+                station.flipbooks[1].total={total}
+                station.sequences[1].thread={{name='activate',priority=1,blend=false}}
+                station.sequences[2].thread={{name='activate',priority=1,blend=false}}
+                station.sequences[3].thread={{name='power',priority=1,blend=false}}
+            """
+            with self.subTest(length=length):
+                self.run_lua("""
+                    local L=station.sequences[3].length
+                    local function expected(t)
+                     t=t%L
+                     for k,e in ipairs(station.flipbooks[1].ends) do if t<=e+1e-6 then return k==1 and 'T_a' or 'T_b' end end
+                     return 'T_b'
+                    end
+                    ready();step()
+                    assert(stationMesh.looping==true,'the rest loops')
+                    -- The rest's flipbook keeps cycling: no clip ends, so no cycle holds.
+                    local n=#swaps
+                    for i=1,40 do step(.05) end
+                    assert(#swaps>n+4,table.concat(swaps,','))
+                    -- Another thread plays; the power thread's clock keeps running under it.
+                    player(1,1000+120+42-1,0,20+96);step(.2)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy' and stationMesh.looping==false)
+                    n=#swaps;for i=1,6 do step(.05) end;assert(#swaps>n,'still cycling under Deploy')
+                    -- Deploy ends: the rest is shown again, looping, at its own wrapped position.
+                    step(1)
+                    assert(stationMesh.plays[3]=='A_STN_Vehicle_IdleClosed' and stationMesh.looping==true)
+                    local p0,t0=stationMesh.time,now
+                    assert(p0>=0 and p0<L,p0)
+                    -- From there the entry follows the wrapped clock.
+                    for _,d in ipairs({0.03,0.05,0.07,0.11,0.13}) do
+                     step(d)
+                     assert(swaps[#swaps]=='Diffuse:'..expected(p0+now-t0),table.concat(swaps,',')..' at '..(p0+now-t0))
+                    end
+                """, setup)
 
     def test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): art on art never stops the model.

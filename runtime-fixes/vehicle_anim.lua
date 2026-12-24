@@ -35,9 +35,16 @@ return function(env)
  -- clip it replaced is shown again at its own thread's position, as T2's two threads keep running side by side.
  -- Depends on: asset_pack_contract._scenery_sequence passing thread only when the pack carries it; a pack without
  -- threads keeping one thread ('main'), which plays exactly as before.
+ -- FIX(vehicle-anim-loop) T3FrontEndClient#795: a rest the pack marks looping (T2's cyclic Power) loops for as long
+ -- as the model lives: its clock wraps, so it never ends and the flipbooks it drives keep cycling.
+ -- Depends on: asset_pack_contract passing loop only when states.loop is true; the validator refusing to reverse a
+ -- looping rest, so a looping clock only ever runs forward.
  local function clock(th,now)
-  return math.min(math.max(th.pos+th.rate*(now-th.at),0),th.length)
+  local p=th.pos+th.rate*(now-th.at)
+  if th.loop and th.length>0 then return p%th.length end
+  return math.min(math.max(p,0),th.length)
  end
+ -- A looping clock wraps below its length, so a looping clip never ends.
  local function ended(th,now)
   local p=clock(th,now)
   return (th.rate>0 and p>=th.length) or (th.rate<0 and p<=0)
@@ -54,7 +61,7 @@ return function(env)
   c:SetAnimation(asset)
   c:SetPlayRate(th.rate)
   c:SetPosition(pos,false)
-  c:Play(false)
+  c:Play(th.loop==true)
   item.playing,item.started,item.shown=th.name,now,key
  end
  -- FIX(vehicle-anim-reverse) T3BackEndServer#1070: a trigger row may play its child in reverse (last frame back to
@@ -69,11 +76,12 @@ return function(env)
   local was=item.threads[key]
   local resume=row~=nil and row.resume==true and was~=nil and was.name==name
   local th={name=name,anim=anim,length=anim.length,rate=reverse and -anim.rate or anim.rate,at=now,
-            pos=resume and clock(was,now) or (reverse and anim.length or 0)}
+            pos=resume and clock(was,now) or (reverse and anim.length or 0),
+            loop=item.spec.loop==true and name==item.spec.rest and not reverse}
   item.threads[key]=th
   if resume and item.playing==name then
    c:SetPlayRate(th.rate)
-   c:Play(false)
+   c:Play(th.loop==true)
    item.started,item.shown=now,key
    return
   end

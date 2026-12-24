@@ -514,6 +514,11 @@ def _scenery_animation(entry):
             timed = [_scenery_sequence(sequences[name]) for name in sorted(played)]
             flipbooks = _scenery_flipbooks(entry['model'], played, sequences)
             extra = dict(sequences=timed, **({'flipbooks': flipbooks} if flipbooks else {}))
+            # FIX(asset-pack-scenery-loop) #1083: a rest the source loops for as long as the object exists (T2's
+            # cyclic Power) reaches the player as loop, only when the pack says so.
+            # Depends on: validate_asset_pack.check_animation checking states.loop and refusing to reverse it.
+            if animation['states'].get('loop') is True:
+                extra['loop'] = True
             lua_value(extra)
             out.update(extra)
         except SCENERY_ERRORS + (AssetPackError,):
