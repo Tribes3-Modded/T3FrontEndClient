@@ -63,7 +63,8 @@ def fail(where, what):
 
 
 def number(value, low, high):
-    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+    # Bounds first: a huge JSON integer is an int that math.isfinite cannot convert (OverflowError).
+    return type(value) in (int, float) and low <= value <= high and math.isfinite(value)
 
 
 def vector(value, low=-MAX_CM, high=MAX_CM):
@@ -77,6 +78,11 @@ def span(value, low, high):
 
 def text(value, pattern=TEXT):
     return isinstance(value, str) and bool(pattern.fullmatch(value))
+
+
+def source_id(value):
+    """A source id: a pack lookup key, never a path. No '..' and no leading or trailing space."""
+    return text(value, SOURCE_ID) and '..' not in value and value == value.strip()
 
 
 def keys(where, value, required, optional=frozenset()):
@@ -94,7 +100,7 @@ def check_sound(where, sound):
         fail(where, 'sound names exactly one of event, choices or clip')
     (kind, value), = sound.items()
     if kind == 'event':
-        if not text(value, SOURCE_ID):
+        if not source_id(value):
             fail(where, 'invalid event id')
     elif kind == 'clip':
         if not text(value, CLIP) or '..' in value.split('/'):
@@ -104,7 +110,7 @@ def check_sound(where, sound):
             fail(where, f'choices needs 1 to {MAX_CHOICES} entries')
         for choice in value:
             keys(where + ' choice', choice, {'wave', 'weight', 'volume', 'pitch'})
-            if (not text(choice['wave'], SOURCE_ID) or not number(choice['weight'], 0, 1e6)
+            if (not source_id(choice['wave']) or not number(choice['weight'], 0, 1e6)
                     or not number(choice['volume'], 0, 16) or not number(choice['pitch'], 0.01, 16)):
                 fail(where, 'invalid choice')
         if not any(choice['weight'] > 0 for choice in value):
@@ -113,8 +119,10 @@ def check_sound(where, sound):
         fail(where, 'sound names exactly one of event, choices or clip')
 
 
-def check_distance(where, distance):
+def check_distance(where, distance, event):
     if distance is None:
+        if not event:
+            fail(where, 'only an event sound may leave distance null')
         return  # the event's own attenuation decides
     keys(where + ' distance', distance, DISTANCE_KEYS, {'db_at_max'})
     if (type(distance['attenuate']) is not bool or type(distance['spatial']) is not bool
@@ -131,9 +139,11 @@ def check_distance(where, distance):
             fail(where, 'invalid lpf')
 
 
-def check_play(where, play):
+def check_play(where, play, event):
     if not isinstance(play, dict) or play.get('mode') not in PLAY_MODES:
         fail(where, 'invalid play mode')
+    if play['mode'] == 'event' and not event:
+        fail(where, 'only an event sound may use play mode event')
     if play['mode'] == 'repeat':
         keys(where + ' play', play, {'mode', 'count', 'gap_s'})
         if type(play['count']) is not int or not -1 <= play['count'] <= 10000 or play['count'] == 0 \
@@ -146,13 +156,14 @@ def check_play(where, play):
 def check_emitter(row, index):
     where = f'emitters[{index}]'
     keys(where, row, EMITTER_REQUIRED, EMITTER_OPTIONAL)
-    if not text(row['id'], SOURCE_ID) or not vector(row['position_cm']):
+    if not source_id(row['id']) or not vector(row['position_cm']):
         fail(where, 'invalid id or position_cm')
     check_sound(where, row['sound'])
     if not span(row['volume'], 0, 16) or not span(row['pitch'], 0.01, 16):
         fail(where, 'invalid volume or pitch range')
-    check_distance(where, row['distance'])
-    check_play(where, row['play'])
+    event = isinstance(row['sound'], dict) and 'event' in row['sound']
+    check_distance(where, row['distance'], event)
+    check_play(where, row['play'], event)
     if row['start'] not in STARTS:
         fail(where, 'invalid start')
     for name in ('rotation', 'relative_rotation'):
@@ -163,7 +174,7 @@ def check_emitter(row, index):
     if ('relative_cm' in row or 'relative_rotation' in row) and 'attached_to' not in row:
         fail(where, 'a relative placement needs attached_to')
     for name in ('kind', 'level', 'sound_class', 'attached_to'):
-        if name in row and not text(row[name], SOURCE_ID):
+        if name in row and not source_id(row[name]):
             fail(where, 'invalid ' + name)
     if 'high_frequency_gain' in row and not number(row['high_frequency_gain'], 0, 16):
         fail(where, 'invalid high_frequency_gain')
@@ -186,7 +197,7 @@ def check_emitter(row, index):
 def check_zone(row, index):
     where = f'zones[{index}]'
     keys(where, row, ZONE_KEYS)
-    if not text(row['id'], SOURCE_ID) or row['kind'] not in ZONE_KINDS or type(row['enabled']) is not bool \
+    if not source_id(row['id']) or row['kind'] not in ZONE_KINDS or type(row['enabled']) is not bool \
             or not number(row['priority'], -1e6, 1e6):
         fail(where, 'invalid id, kind, enabled or priority')
     keys(where + ' hull', row['hull'], {'pieces'})
@@ -208,7 +219,7 @@ def check_zone(row, index):
 def check_trigger(row, index, emitters):
     where = f'triggers[{index}]'
     keys(where, row, {'id', 'on', 'action', 'targets'})
-    if not text(row['id'], SOURCE_ID) or row['action'] not in ACTIONS:
+    if not source_id(row['id']) or row['action'] not in ACTIONS:
         fail(where, 'invalid id or action')
     on = row['on']
     event = on.get('event') if isinstance(on, dict) else None
@@ -216,11 +227,11 @@ def check_trigger(row, index, emitters):
         keys(where + ' on', on, {'event'})
     elif event == 'generator':
         keys(where + ' on', on, {'event', 'generator', 'state'})
-        if not text(on['generator'], SOURCE_ID) or on['state'] not in STARTS:
+        if not source_id(on['generator']) or on['state'] not in STARTS:
             fail(where, 'invalid generator event')
     elif event == 'sequence':
         keys(where + ' on', on, {'event', 'sequence', 'time_s'})
-        if not text(on['sequence'], SOURCE_ID) or not number(on['time_s'], 0, 86400):
+        if not source_id(on['sequence']) or not number(on['time_s'], 0, 86400):
             fail(where, 'invalid sequence event')
     else:
         fail(where, 'on.event must be level_loaded, generator or sequence')
@@ -235,9 +246,9 @@ def check_trigger(row, index, emitters):
                 fail(where, 'a one-shot plays at exactly one of position_cm or emitter')
             if 'position_cm' in target and not vector(target['position_cm']):
                 fail(where, 'invalid one-shot position')
-            if 'emitter' in target and target['emitter'] not in emitters:
+            if 'emitter' in target and (not source_id(target['emitter']) or target['emitter'] not in emitters):
                 fail(where, 'one-shot names an unknown emitter')
-        elif target not in emitters:
+        elif not source_id(target) or target not in emitters:  # an object or list target is refused, not hashed
             fail(where, 'targets name an unknown emitter')
 
 
@@ -277,6 +288,9 @@ def validate(doc):
     return doc
 
 
+# FIX(map-sounds-refuse-by-name) #657 A malformed file raises MapSoundsError only: huge integers, deep nesting and
+# object or list trigger targets are refused by name, never crash the caller.
+# Depends on: number() comparing bounds before math.isfinite, and source_id() before any set membership test.
 def load(raw):
     """Parse and validate the bytes of a sounds.json."""
     if not isinstance(raw, (bytes, bytearray)) or not raw or len(raw) > MAX_BYTES:
@@ -294,6 +308,8 @@ def load(raw):
         doc = json.loads(bytes(raw).decode('utf-8'), object_pairs_hook=pairs, parse_constant=constant)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise MapSoundsError('Map sounds are not valid UTF-8 JSON.') from exc
+    except RecursionError as exc:  # deeply nested arrays well under the size limit
+        raise MapSoundsError('Map sounds are nested too deeply.') from exc
     return validate(doc)
 
 

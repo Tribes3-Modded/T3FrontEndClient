@@ -135,6 +135,63 @@ class RejectionTests(unittest.TestCase):
             load(b' ' * (map_sounds.MAX_BYTES + 1))
 
 
+class MalformedFileTests(unittest.TestCase):
+    """Guards for FIX(map-sounds-refuse-by-name): a malformed file is refused with MapSoundsError, never a crash."""
+
+    def assertRefused(self, raw):
+        with self.assertRaises(MapSoundsError):
+            load(raw)
+
+    def test_a_huge_integer_is_refused(self):
+        doc = fixture('TA')
+        doc['emitters'][0]['position_cm'] = [10 ** 400, 0, 0]
+        self.assertRefused(raw(doc))
+
+    def test_deep_nesting_is_refused(self):
+        self.assertRefused(b'{"format":1,"x":' + b'[' * 100000 + b']' * 100000 + b'}')
+
+    def test_object_and_list_trigger_targets_are_refused(self):
+        for target in ({'a': 1}, [1]):
+            doc = fixture('TA')
+            doc['triggers'] = [{'id': 'Seq_0', 'on': {'event': 'level_loaded'}, 'action': 'play', 'targets': [target]}]
+            with self.subTest(target=target):
+                self.assertRefused(raw(doc))
+        doc = fixture('TA')
+        doc['triggers'] = [{'id': 'Seq_0', 'on': {'event': 'level_loaded'}, 'action': 'one_shot',
+                            'targets': [{'sound': {'event': 'AUD_X.Y.Z'}, 'emitter': {'a': 1}}]}]
+        self.assertRefused(raw(doc))
+
+    def test_source_ids_refuse_dot_dot_and_edge_spaces(self):
+        first = fixture('TA')['emitters'][0]['id']
+        for sound in ({'event': 'a/../../../etc/x'}, {'event': 'AUD_X.Y.Z '}, {'event': ' AUD_X.Y.Z'}):
+            doc = fixture('TA')
+            doc['emitters'][4]['sound'] = sound
+            with self.subTest(sound=sound):
+                self.assertRefused(raw(doc))
+        doc = fixture('TA')
+        doc['emitters'][0]['id'] = first + ' '
+        self.assertRefused(raw(doc))
+
+    def test_null_distance_and_event_mode_belong_to_cue_sounds_only(self):
+        doc = fixture('T2')
+        doc['emitters'][0]['distance'] = None
+        self.assertRefused(raw(doc))
+        doc = fixture('T2')
+        doc['emitters'][0]['play'] = {'mode': 'event'}
+        self.assertRefused(raw(doc))
+
+    def test_clip_paths_are_lowercase_as_the_writer_folds_them(self):
+        """Tribes 2 reads paths case-insensitively; the writer lowercases (retail fx/environment/ctmelody1-4.WAV)."""
+        for number_ in range(1, 5):
+            name = f'fx/environment/ctmelody{number_}.WAV'
+            doc = fixture('T2')
+            doc['emitters'][0]['sound'] = {'clip': name}
+            with self.subTest(name=name):
+                self.assertRefused(raw(doc))
+                doc['emitters'][0]['sound'] = {'clip': name.lower()}
+                validate(doc)
+
+
 class TriggerTests(unittest.TestCase):
     def doc(self, *triggers):
         doc = fixture('TA')
