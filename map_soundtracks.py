@@ -122,7 +122,7 @@ REMOTE_TRACKS = {'rollercoaster.mp3': ('a18590a5cfcd38d90281131f4f163bfb2f142618
                   ('b904c40a3005cd6a0d1f63546fed2d621fc1c587d436e48ff63a3912f2830e06', 786432),
                   ('0aff15139ccb3a6b8b34aea6c098ef3a148a8c2b7289f32713246902d85e23ed', 786432),
                   ('fe5e8d11473b80ad6516c6361535c6fec9e4bb20c79a09e3d0c05dc1793290b2', 662976))),
- 't2-volcano.mp3': ('19589d34a9a7ec49701aa0b90b8920c71ac0012b70bc844b5de614c01107b19c',
+ 't2-volcanic.mp3': ('19589d34a9a7ec49701aa0b90b8920c71ac0012b70bc844b5de614c01107b19c',
                     (('06b0aa256290a59a26cfcab2d44aa5582da65928b3f87a78b65a74b3cf93f798', 786432),
                      ('03ef7445b91d6705211d8249803aab160a9b56a527f4a6147c182a4d35455bd4', 786432),
                      ('a4e299f581ce92f5905af9914138d893ce53bdf200a86a990d5091e18aec6ecd', 786432),
@@ -132,7 +132,11 @@ REMOTE_TRACKS = {'rollercoaster.mp3': ('a18590a5cfcd38d90281131f4f163bfb2f142618
                      ('97b436689777e071fb054772ae27acd3df9e384d19277a5f7256a8f6970ad467', 786432),
                      ('bc4fe53efed3298bd38d0bf9f182c2dc7adf7368590f56fd95d8d28793880a8c', 734976)))}
 T1_TRACKS = tuple(f't1-{number:02}.mp3' for number in range(1, 11))
-T2_BIOMES = ('badlands', 'desert', 'ice', 'lush', 'volcano')
+# FIX(t2-volcanic-name) #794: Tribes 2's own names, so a map exporting its musicTrack finds its track.
+# Depends on: the Map Tool writing music.track = "t2-<musicTrack>" (Tribes3MapTool#564).
+T2_BIOMES = ('badlands', 'desert', 'ice', 'lush', 'volcanic')
+# A package may still hold a track under the name it had before (#794); it is used as that track.
+FORMER_NAMES = {'t2-volcanic.mp3': 't2-volcano.mp3'}
 TRACKS = (*T1_TRACKS, *(f't2-{biome}.mp3' for biome in T2_BIOMES), 'rollercoaster.mp3')
 
 def playlists():
@@ -310,14 +314,19 @@ def _play_soundtracks(run, routes, stop, device):
             pass
 
 
+def local_tracks(root, included):
+    """{track: path} for the tracks the package holds, under their own name or a former one."""
+    return {track: root / 'music' / name for track in TRACKS
+            for name in (track, FORMER_NAMES.get(track)) if name and 'music/' + name in included}
+
+
 @contextmanager
 def soundtrack_player(root, run, package, *, enabled, workspace=None):
     """Return available routes while the match owns a native playback worker."""
     if not enabled or sys_platform_unsupported():
         yield ()
         return
-    included = {row['path'] for row in package['files']}
-    local = {track: root / 'music' / track for track in TRACKS if 'music/' + track in included}
+    local = local_tracks(root, {row['path'] for row in package['files']})
     routes = {
         name: tracks
         for name, tracks in playlists().items()
