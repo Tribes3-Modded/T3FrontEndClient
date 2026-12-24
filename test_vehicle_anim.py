@@ -52,6 +52,10 @@ function mesh(owner)
  function c:GetOwner() return owner end
  function c:GetCollisionEnabled() return 0 end
  function c:IsVisible() return self.visible end
+ c.hiddenBones={}
+ function c:HideBoneByName(...) assert(select('#',...)==2);local b,op=...;assert(op==0);self.hiddenBones[b]=true end
+ function c:UnHideBoneByName(...) assert(select('#',...)==1);self.hiddenBones[(...)]=nil end
+ function c:GetParentBone(b) return {ToString=function() return (parents or {})[b] or 'None' end} end
  function c:SetVisibility(v,propagate) assert(propagate==false);self.visible=v end
  -- As UE4SS calls UFunctions: every parameter must be given (#664), defaults are not filled in.
  function c:SetAnimationMode(...) assert(select('#',...)==2,'SetAnimationMode needs 2 arguments')
@@ -85,6 +89,9 @@ function actor()
   function p:K2_AttachToComponent(parent) self.parent=parent;return true end
   function p:SetSkinnedAssetAndUpdate(m) self.asset=m end
   function p:SetMaterial(i,m) end
+  p.hiddenBones={}
+  function p:HideBoneByName(b,op) assert(op==0);self.hiddenBones[b]=true end
+  function p:UnHideBoneByName(b) self.hiddenBones[b]=nil end
   function p:CopyPoseFromSkeletalComponent(c) assert(c==self.parent);self.copied=true end
   function p:GetSocketTransform(bone,space) return self.parent:GetSocketTransform(bone,space) end
   function p:GetBoneTransformByName(bone,space)
@@ -321,6 +328,33 @@ class VehicleAnimationTests(unittest.TestCase):
             assert(glows==#swaps,'every swap reaches the emissive binding too')
         """, setup)
 
+    def test_a_clip_without_a_thread_ends_on_the_last_entry_despite_6_decimal_rounding(self):
+        # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): T2's plasma barrel Fire carries no thread (the
+        # weapon image's own thread has no script name) and its flipbook follows the clip. start + duration is
+        # 1.666667 + 0.766668 = 2.433335 s against a 73-tick list (2.433333 s): the finished clip holds the last
+        # entry, never wraps to entry 0. Second game: 10 per second, start 0.3 + 0.1 = 0.4 against a 0.4 s list.
+        for start, length, ends, frames in ((1.666667, 0.766668, '{50/30,73/30}', '{1,2}'),
+                                            (0.300001, 0.1, '{0.3,0.4}', '{1,2}')):
+            setup = self.FLIPBOOK + f"""
+                station.sequences[2].length={length}
+                station.sequences[2].flipbooks={{slots={{1}},start={start}}}
+                station.flipbooks[1].ends={ends}
+                station.flipbooks[1].frames={frames}
+                station.flipbooks[1].total=station.flipbooks[1].ends[2]
+            """
+            with self.subTest(start=start):
+                self.run_lua("""
+                    ready();step()
+                    assert(table.concat(swaps,',')=='Diffuse:T_a',table.concat(swaps,','))
+                    player(1,1000+120+42-1,0,20+96);step(.2)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy',table.concat(stationMesh.plays,','))
+                    step(.08);assert(swaps[#swaps]=='Diffuse:T_b',table.concat(swaps,','))
+                    -- Fire runs out: the last entry shows and stays.
+                    step(1);step(1)
+                    assert(swaps[#swaps]=='Diffuse:T_b',table.concat(swaps,','))
+                    local held=#swaps;step(1);assert(#swaps==held)
+                """, setup)
+
     def test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): another rate and uneven holds; an entry runs to
         # its end time inclusive, and a time before the list shows entry 0 (T2 truncates, it never wraps back).
@@ -434,6 +468,169 @@ class VehicleAnimationTests(unittest.TestCase):
             player(1,1000+120+42-1,0,20+96);step(.2);step(.03);step(.03)
             assert(swaps[2]=='Diffuse:T_b',table.concat(swaps,','))
         """, setup)
+
+    PARTS = """
+        -- T2's vehicle station (vehicle_pad_station.dts): Screen hidden at rest and shown by Activate from keyframe 21
+        -- of 53; PadInner shown at rest and faded out over keyframes 0 to 5; Pad never changes.
+        station.parts={{object=0,bone='Pad-1',vis=1},{object=3,bone='PadInner128',vis=1},
+                       {object=27,bone='Screen128',vis=0}}
+        local screen,inner={}, {1,0.80125,0.60125,0.40125,0.20125,0.00125}
+        for i=1,53 do screen[i]=i>=22 and 1 or 0 end
+        for i=7,53 do inner[i]=0 end
+        station.sequences[2].visibility={cyclic=false,keyframes=53,parts={{object=27,vis=screen},{object=3,vis=inner}}}
+        station.visibility_cutoff=0.01
+        station.visibility_jump=0.99
+    """
+
+    def test_a_part_hidden_at_rest_stays_hidden_until_its_sequence_shows_it(self):
+        # FIX(vehicle-anim-part-visibility) guard (#798, T3BackEndServer#1086).
+        self.run_lua("""
+            ready()
+            local h=stationMesh.hiddenBones
+            assert(h['Screen128'] and not h['PadInner128'] and not h['Pad-1'],'the Screen starts hidden')
+            local mate=player(1,1000+120+42-1,0,20+96);step(.2)
+            assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy')
+            step(.06)                                  -- keyframe 3.3: the Screen hidden, PadInner fading (0.33)
+            assert(h['Screen128'] and not h['PadInner128'])
+            step(.0333)                                -- keyframe 5.2: PadInner at 0.001, at or below the cutoff
+            assert(h['PadInner128'],'the cutoff hides what the source does not draw')
+            step(.1067)                                -- keyframe 11.1: PadInner gone
+            assert(h['Screen128'] and h['PadInner128'])
+            step(.1643)                                -- keyframe 20.3: a jump from 0 to 1 holds 0 until halfway
+            assert(h['Screen128'],'a jump switches halfway, never blends')
+            step(.0072)                                -- keyframe 20.7: past halfway, 1
+            assert(not h['Screen128'])
+            step(.0285)                                -- keyframe 22.3: the Screen shows
+            assert(not h['Screen128'] and h['PadInner128'] and not h['Pad-1'])
+            step(1)                                    -- the clip ends and holds its last keyframe
+            assert(not h['Screen128'] and h['PadInner128'])
+            -- Collapse lists no part: every object back to its default.
+            mate.at={X=1000+120+42+1,Y=0,Z=20};step(.2)
+            assert(stationMesh.plays[3]=='A_STN_Vehicle_Collapse')
+            assert(h['Screen128'] and not h['PadInner128'])
+        """, self.PARTS)
+
+    def test_the_cutoff_and_a_looping_rest_decide_a_part_in_a_second_game(self):
+        # FIX(vehicle-anim-part-visibility) guard: a looping 4-keyframe rest, no cutoff (only 0 hides), values read
+        # between keyframes and wrapping from the last keyframe to the first.
+        self.run_lua("""
+            ready()                                    -- the rest started at 0.05; it is now at 0.10
+            local h=stationMesh.hiddenBones
+            assert(not h['Lamp'],'keyframe 0 is 1: shown at bind')
+            step(.05)                                  -- 0.15 s: keyframe 1.5, between 0 and 0
+            assert(h['Lamp'])
+            step(.2)                                   -- 0.35 s: keyframe 3.5, between 0 and keyframe 0's 1: 0.5
+            assert(not h['Lamp'],'the last keyframe leads back to the first')
+            step(.1)                                   -- 0.45 s wraps to 0.05: keyframe 0.5, value 0.5
+            assert(not h['Lamp'])
+            step(.03)                                  -- 0.08 s: keyframe 0.8, value 0.2: any value above 0 shows
+            assert(not h['Lamp'])
+            step(.17)                                  -- 0.25 s: keyframe 2.5, value 0
+            assert(h['Lamp'])
+        """, """
+            station.loop=true
+            station.sequences[3].length=0.4
+            station.parts={{object=5,bone='Lamp',vis=1}}
+            station.sequences[3].visibility={cyclic=true,keyframes=4,parts={{object=5,vis={1,0,0,0}}}}
+        """)
+
+    def test_a_bone_with_a_shown_part_below_it_or_on_it_is_never_hidden(self):
+        # FIX(vehicle-anim-part-visibility) guard: hiding a bone hides its children, and one bone can carry several
+        # objects. The Beam's bone sits above the Screen's here; Twin carries one shown and one hidden object.
+        self.run_lua("""
+            ready()
+            local h=stationMesh.hiddenBones
+            assert(h['Screen128'] and h['Beam128'] and not h['Twin'])
+            local mate=player(1,1000+120+42-1,0,20+96);step(.2);step(.4)
+            assert(not h['Screen128'] and not h['Beam128'],'the Beam stays while the Screen below it shows')
+            assert(seen('ASSET_PACK_PARTS_NESTED|id=st1|role=vehicle_station|bone=Beam128|below=Screen128'))
+            mate.at={X=1000+120+42+1,Y=0,Z=20};step(.2)
+            assert(h['Screen128'] and h['Beam128'])
+        """, self.PARTS + """
+            parents={['Screen128']='Beam128',['Beam128']='Root'}
+            table.insert(station.parts,{object=26,bone='Beam128',vis=0})
+            table.insert(station.parts,{object=40,bone='Twin',vis=0})
+            table.insert(station.parts,{object=41,bone='Twin',vis=1})
+        """)
+
+    def test_the_first_ranked_thread_decides_a_part_and_a_static_model_shows_every_part(self):
+        # FIX(vehicle-anim-part-visibility) guard: two running threads list the Lamp; the flipbooks' order decides.
+        for priority, hidden in ((1, False), (3, True)):
+            with self.subTest(priority=priority):
+                self.run_lua(f"""
+                    ready()
+                    local h=stationMesh.hiddenBones
+                    assert(not h['Lamp'])
+                    player(1,1000+120+42-1,0,20+96);step(.2);step(.1)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy')
+                    assert((h['Lamp']==true)=={str(hidden).lower()},'Deploy at priority {priority} against power at 2')
+                """, f"""
+                    station.parts={{{{object=5,bone='Lamp',vis=0}}}}
+                    station.sequences[1].thread={{name='activate',priority=1,blend=false}}
+                    station.sequences[2].thread={{name='activate',priority={priority},blend=false}}
+                    station.sequences[3].thread={{name='power',priority=2,blend=false}}
+                    station.sequences[3].visibility={{cyclic=false,keyframes=1,parts={{{{object=5,vis={{1}}}}}}}}
+                    station.sequences[2].visibility={{cyclic=false,keyframes=1,parts={{{{object=5,vis={{0}}}}}}}}
+                """)
+        # A model that falls back to static shows every part again.
+        self.run_lua("""
+            stationMesh.wrong=true
+            ready()
+            assert(stationMesh.hiddenBones['Screen128'])
+            for i=1,45 do step() end
+            assert(seen('ASSET_PACK_ANIM_STATIC|id=st1'))
+            assert(next(stationMesh.hiddenBones)==nil,'every part shows on the static model')
+        """, self.PARTS)
+
+    def test_parts_that_fail_show_every_part_again_and_the_animation_plays_on(self):
+        # FIX(vehicle-anim-part-visibility) guard: art on art. A failure shows every part, on the spin copy too.
+        for broken, tag in (("function stationMesh:GetParentBone() error('no tree') end", 'no tree'),
+                            ("local hide=stationMesh.HideBoneByName; "
+                             "function stationMesh:HideBoneByName(b,o) if b=='PadInner128' then error('no hide') end "
+                             "hide(self,b,o) end", 'no hide')):
+            with self.subTest(tag=tag):
+                self.run_lua(f"""
+                    {broken}
+                    ready()
+                    local mate=player(1,1000+120+42-1,0,20+96);step(.2);step(.2)
+                    assert(seen('ASSET_PACK_PARTS_STATIC|id=st1|role=vehicle_station|reason='),table.concat(events,'\\\\n'))
+                    assert(seen('{tag}') and not seen('ASSET_PACK_ANIM_STATIC'))
+                    assert(next(stationMesh.hiddenBones)==nil,'every part shows again')
+                    step(.4);assert(next(stationMesh.hiddenBones)==nil and stationMesh.plays[2]=='A_STN_Vehicle_Deploy')
+                """, self.PARTS)
+        # The pad's spin copy hides what its mesh hides.
+        self.run_lua("""
+            ready()
+            local copy=padActor.added[1]
+            assert(padMesh.hiddenBones['Cap'] and copy.hiddenBones['Cap'])
+        """, "pad.parts={{object=2,bone='Cap',vis=0}}")
+        # A hide that fails halfway (the mesh hid it, the copy threw) is undone: no bone stays hidden.
+        self.run_lua("""
+            ready()
+            local copy=padActor.added[1]
+            function copy:HideBoneByName() error('copy hide') end
+            assert(not padMesh.hiddenBones['Cap'])
+            service.pad('pad1',3,false,now);step(.1)
+            assert(padMesh.plays[2]=='A_STN_VehicleSpawner_Deploy',table.concat(padMesh.plays,','))
+            assert(seen('ASSET_PACK_PARTS_STATIC|id=pad1|role=vehicle_pad|reason=') and seen('copy hide'))
+            assert(next(padMesh.hiddenBones)==nil and next(copy.hiddenBones)==nil,'no bone stays hidden')
+        """, """
+            pad.parts={{object=2,bone='Cap',vis=1}}
+            pad.sequences[2].visibility={cyclic=false,keyframes=1,parts={{object=2,vis={0}}}}
+        """)
+        # An unhide that throws on the mesh still reaches the copy: each component is shown on its own.
+        self.run_lua("""
+            ready()
+            local copy=padActor.added[1]
+            assert(padMesh.hiddenBones['Cap'] and copy.hiddenBones['Cap'])
+            function padMesh:UnHideBoneByName() error('mesh unhide') end
+            service.pad('pad1',3,false,now);step(.1)
+            assert(seen('ASSET_PACK_PARTS_STATIC|id=pad1|role=vehicle_pad|reason=') and seen('mesh unhide'))
+            assert(next(copy.hiddenBones)==nil,'the copy shows the part although the mesh threw')
+        """, """
+            pad.parts={{object=2,bone='Cap',vis=0}}
+            pad.sequences[2].visibility={cyclic=false,keyframes=1,parts={{object=2,vis={1}}}}
+        """)
 
     def test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): art on art never stops the model.

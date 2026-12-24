@@ -95,3 +95,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: T3BackEndServer#1070 flipbook player on local branch fb1070: vehicle_anim.lua keeps a clock per thread, shows the replaced clip again at its own position, and swaps a flipbook's frame texture by its driving thread's time. Fake-component tests only; not checked natively. Not pushed.
 - 2026-12-23: T3BackEndServer#1070: contract copy with the review fixes and the parameter list; vehicle_anim.lua swaps every listed parameter. Local.
 - 2026-12-23: T3FrontEndClient#795 (T3BackEndServer#1083): vehicle_anim.lua loops a rest the pack marks looping and wraps its thread's clock; the contract passes loop. Local, on fb1070.
+- 2026-12-23: T3BackEndServer#1070: a flipbook's last entry survives the 6-decimal rounding of start + duration (T2 plasma barrel Fire ended on frame 0 at its end). Local, on fb1070.
+- 2026-12-23: T3FrontEndClient#798 (T3BackEndServer#1086): vehicle_anim.lua shows and hides a model's parts through their bones; contract copy. Local, on fb1070.
+- 2026-12-23: T3FrontEndClient#798: review fix (a hide that fails halfway leaves no bone hidden) and visibility_jump (a 0-1 jump switches halfway, T2 tsAnimate.cc:648-655). Local, on fb1070.

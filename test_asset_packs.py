@@ -899,6 +899,23 @@ class SceneryAnimationTest(unittest.TestCase):
         self.assertNotIn('thread', {row['name']: row for row in kept['sequences']}['Deploy'])
         apc.lua_value(kept)
 
+    def test_parts_reach_the_player_only_when_the_pack_carries_them(self):
+        # FIX(asset-pack-part-visibility) guard (T3BackEndServer#1086).
+        entry = self.entry()
+        self.assertNotIn('parts', apc._scenery_animation(entry))
+        model = entry['model']
+        model['default_visibility'] = [{'object': 27, 'name': 'Screen', 'vis': 0.0, 'bone': 'Arm'},
+                                       {'object': 3, 'name': 'PadInner', 'vis': 1.0, 'bone': 'Gone'}]
+        row = model['animation']['sequences'][0]
+        row.update(frames=2, cyclic=True, visibility={'source': 'x', 'keyframes': 2, 'cyclic': True, 'parts': [
+            {'object': 27, 'name': 'Screen', 'default': 0.0, 'bone': 'Arm', 'vis': [0, 1]}]})
+        spec = apc._scenery_animation(entry)
+        self.assertEqual(spec['parts'], [{'object': 27, 'bone': 'Arm', 'vis': 0.0}])
+        self.assertEqual(spec['visibility_cutoff'], 0.0)
+        played = next(item for item in spec['sequences'] if item['name'] == row['name'])
+        self.assertEqual(played['visibility'], {'cyclic': True, 'keyframes': 2,
+                                                'parts': [{'object': 27, 'vis': [0.0, 1.0]}]})
+
     def test_a_looping_rest_reaches_the_player_only_when_the_pack_says_so(self):
         # FIX(asset-pack-scenery-loop) guard (T3BackEndServer#1083).
         entry = self.entry()
