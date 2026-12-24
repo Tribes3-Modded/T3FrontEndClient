@@ -70,7 +70,8 @@ local full={
 -- TA's law (TribesAscend.exe 0xdb1c50) and numbers (TribesGame.u):
 --   turn = (min(limit, gain*angle/pi) - 1000*damping*spin)/inertia   angle: from the hull to the view, radians and seconds
 -- The inertia is computed from its collision boxes, so it is an estimate. It only says how soon the hull follows.
--- vehicle_rules replaces any number as <role>_turn_<name>. Without <role>_turn_control 'view', A and D turn the hull.
+-- vehicle_rules replaces any number as <role>_turn_<name>. Without <role>_turn_control 'view' or 'both', A and D turn the
+-- hull.
 -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; vehicle_controls.lua turning the
 -- wheel; vehicle_host.lua taking turn below as the hull's fastest turn.
 local steering={
@@ -78,13 +79,21 @@ local steering={
 }
 local function steeringOf(role,rules)
  local base=steering[role]
- if not base or not rules or rules.handling~='full' or rules[role..'_turn_control']~='view' then return end
+ local control=rules and rules[role..'_turn_control']
+ if not base or not rules or rules.handling~='full' or control~='view' and control~='both' then return end
  local n={}
  for k,v in pairs(base) do n[k]=tonumber(rules[role..'_turn_'..k]) or v end
  local drag=1000*n.damping
  local S={rate=math.deg(n.limit/drag)} -- degrees per second at most
+ -- FIX(vehicle-key-steering) T3BackEndServer#1157: keys turn the view too, and the hull follows it as it follows the
+ -- mouse: the arrow keys (TA binds them to turning), and with 'both' A and D as well. rate: <role>_turn_key_rate in
+ -- degrees per second, 0 to 720. TA's own rate is not read. A host without the setting sends none: no key turns the
+ -- view then, as before.
+ -- Depends on: vehicle_controls.lua reading the wheel's rate and ad; the host's hull turning no faster than S.rate.
+ local keyRate=tonumber(rules[role..'_turn_key_rate'])
+ keyRate=keyRate and keyRate==keyRate and math.max(0,math.min(720,keyRate)) or 0
  function S.wheel(heading)
-  local w={heading=heading,look=heading}
+  local w={heading=heading,look=heading,rate=keyRate,ad=control=='both'}
   local spin=0
   local function wrap(a) return (a+180)%360-180 end
   -- moved: how far the view turned, in degrees. In short steps, so every frame rate gets the same turn.

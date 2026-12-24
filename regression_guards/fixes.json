@@ -60,10 +60,16 @@
     },
     {
       "id": "turret-recoil-rest",
-      "issues": [640],
+      "issues": [
+        640
+      ],
       "summary": "Restore independent recoil bones on expiry and allow aiming without recoil rows.",
-      "code": ["runtime-fixes/turret_anim.lua"],
-      "depends_on": ["The pose solver starts from reference transforms each frame and apply writes the final composed pose."],
+      "code": [
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "The pose solver starts from reference transforms each frame and apply writes the final composed pose."
+      ],
       "guards": [
         "test_turret_anim.TurretAimTest.test_independent_barrel_restores_once_when_recoil_expires_between_frames",
         "test_turret_anim.TurretAimTest.test_aim_without_recoil_keeps_tracking_after_fire",
@@ -73,10 +79,19 @@
     },
     {
       "id": "turret-pose-clock",
-      "issues": [640],
+      "issues": [
+        640
+      ],
       "summary": "Advance turret aim and recoil between one-second match ticks while checked turret poses are active.",
-      "code": ["lua/client.lua", "runtime-fixes/turret_anim.lua"],
-      "depends_on": ["Owned game thread", "World reset cancels old callbacks", "Optional turret_anim.lua active bindings"],
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "Owned game thread",
+        "World reset cancels old callbacks",
+        "Optional turret_anim.lua active bindings"
+      ],
       "guards": [
         "test_turret_anim.TurretClockTest.test_recoil_advances_between_heartbeats_without_duplicate_timers",
         "test_turret_anim.TurretClockTest.test_stale_callbacks_never_drive_a_new_world",
@@ -87,10 +102,20 @@
     },
     {
       "id": "turret-role-animation",
-      "issues": [661],
+      "issues": [
+        661
+      ],
       "summary": "Bind the validated turret controls after the model pose check, reporting the actual placement role.",
-      "code": ["asset_packs.py", "lua/client.lua", "runtime-fixes/turret_anim.lua"],
-      "depends_on": ["Shared turret role list and skeletal model.aim", "Placement and collision support before drawing", "Optional turret_anim.lua fallback"],
+      "code": [
+        "asset_packs.py",
+        "lua/client.lua",
+        "runtime-fixes/turret_anim.lua"
+      ],
+      "depends_on": [
+        "Shared turret role list and skeletal model.aim",
+        "Placement and collision support before drawing",
+        "Optional turret_anim.lua fallback"
+      ],
       "guards": [
         "test_turret_anim.TurretModelRowTest.test_sentry_model_is_identified_even_without_controls",
         "test_turret_anim.TurretAimTest.test_sentry_uses_placement_role_and_moves_the_pose",
@@ -100,36 +125,72 @@
     },
     {
       "id": "stable-recovery-ci",
-      "issues": [730],
+      "issues": [
+        730
+      ],
       "summary": "Run the historical Stable profile recovery test in Windows CI.",
-      "code": [".github/workflows/checks.yml", "test_damaged_settings_recovery.py"],
-      "depends_on": ["Windows source checks fetch the exact v2026.12.11.017 tag before discovery."],
-      "guards": ["test_ci_workflow.StableRecoveryWorkflow.test_windows_fetches_the_pinned_recovery_tag_before_discovery", "test_damaged_settings_recovery.StableStarterAfterRepairTests.test_ci_rejects_a_missing_or_moved_recovery_tag"],
+      "code": [
+        ".github/workflows/checks.yml",
+        "test_damaged_settings_recovery.py"
+      ],
+      "depends_on": [
+        "Windows source checks fetch the exact v2026.12.11.017 tag before discovery."
+      ],
+      "guards": [
+        "test_ci_workflow.StableRecoveryWorkflow.test_windows_fetches_the_pinned_recovery_tag_before_discovery",
+        "test_damaged_settings_recovery.StableStarterAfterRepairTests.test_ci_rejects_a_missing_or_moved_recovery_tag"
+      ],
       "in_game": "not applicable: offline compatibility fixture"
     },
     {
       "id": "public-hover-reason",
-      "issues": [718],
+      "issues": [
+        718
+      ],
       "summary": "Refresh visible team restrictions on public polls and preserve Play Now help after cooldown expiry.",
-      "code": ["experimental/direct-hosting/src/direct_client.py"],
-      "depends_on": ["Host joinChoices", "Public panel tooltip lifetime"],
-      "guards": ["experimental/direct-hosting/test_public_round_reconnect.PublicHoverTest.test_open_team_and_play_tips_follow_host_polls"],
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "Host joinChoices",
+        "Public panel tooltip lifetime"
+      ],
+      "guards": [
+        "experimental/direct-hosting/test_public_round_reconnect.PublicHoverTest.test_open_team_and_play_tips_follow_host_polls"
+      ],
       "in_game": "pending: hold pointer over public team buttons during cooldown"
     },
     {
       "id": "beowulf-seat-aim",
-      "issues": [258],
+      "issues": [
+        258
+      ],
       "summary": "Keep Beowulf driver and gunner aim independent across the host shot, HUD and visual bones.",
-      "code": ["runtime-fixes/vehicle_client.lua","runtime-fixes/vehicle_hud.lua","runtime-fixes/vehicle_model.lua","runtime-fixes/vehicle_mounts.lua","runtime-fixes/vehicle_nozzles.lua"],
-      "depends_on": ["TA-VEH reference pose, confirmed seat controllers and matching aim records in T3VehiclePoseV1."],
-      "guards": ["test_vehicle_client.VehicleClientTests.test_beowulf_upper_pivot_orbits_while_gunner_holds_heading","test_vehicle_client.VehicleClientTests.test_beowulf_guide_accepts_only_current_host_seat_pose"],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_hud.lua",
+        "runtime-fixes/vehicle_model.lua",
+        "runtime-fixes/vehicle_mounts.lua",
+        "runtime-fixes/vehicle_nozzles.lua"
+      ],
+      "depends_on": [
+        "TA-VEH reference pose, confirmed seat controllers and matching aim records in T3VehiclePoseV1."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_beowulf_upper_pivot_orbits_while_gunner_holds_heading",
+        "test_vehicle_client.VehicleClientTests.test_beowulf_guide_accepts_only_current_host_seat_pose"
+      ],
       "in_game": "pending: verify both Beowulf seats, observer and impact positions with paired builds."
     },
     {
       "id": "inheritance-state-handoff",
-      "issues": [551],
+      "issues": [
+        551
+      ],
       "summary": "Keep the player tick running and resend saved projectile settings once when the local PlayerState changes on the same pawn and team.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "The local controller and its replacement state share the match world. A possessed pawn points back to the same state and controller.",
         "Before spawn only the verified owner may resume loadout selection. Existing one-shot loadout requests stay consumed.",
@@ -145,18 +206,31 @@
     },
     {
       "id": "lift-held-prediction",
-      "issues": [724],
+      "issues": [
+        724
+      ],
       "summary": "Predict free jet drain inside a conduit when native active state trails held jet input.",
-      "code": ["runtime-fixes/lift_zones.lua"],
-      "depends_on": ["lift-zone-ownership", "Only validated free zones and local jet input qualify."],
-      "guards": ["test_lift_zones.LiftZoneRuntimeTest.test_held_input_bridges_a_late_active_flag_only_in_free_zones"],
+      "code": [
+        "runtime-fixes/lift_zones.lua"
+      ],
+      "depends_on": [
+        "lift-zone-ownership",
+        "Only validated free zones and local jet input qualify."
+      ],
+      "guards": [
+        "test_lift_zones.LiftZoneRuntimeTest.test_held_input_bridges_a_late_active_flag_only_in_free_zones"
+      ],
       "in_game": "pending: Dev Stonehenge and a second conduit map"
     },
     {
       "id": "lift-zone-ownership",
-      "issues": [609],
+      "issues": [
+        609
+      ],
       "summary": "Limit each predicted lift refund to the local player in the current world.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "The player tick detaches on travel and missing state. Delayed polls also check possession.",
         "The shared lift service calls scope before sampling and removes a pawn given nil rows."
@@ -196,10 +270,18 @@
     },
     {
       "id": "map-id-gates",
-      "issues": [602, 579, 611],
+      "issues": [
+        602,
+        579,
+        611
+      ],
       "summary": "Detect Starter behavior tied to renamed map IDs, author prefixes or lists of map IDs.",
-      "code": ["test_map_id_gates.py"],
-      "depends_on": ["Tracked Starter sources and the Map Tool draft and author key formats."],
+      "code": [
+        "test_map_id_gates.py"
+      ],
+      "depends_on": [
+        "Tracked Starter sources and the Map Tool draft and author key formats."
+      ],
       "guards": [
         "test_map_id_gates.MapIdGateTest.test_no_client_code_gates_on_map_ids_or_names",
         "test_map_id_gates.MapIdGateTest.test_the_patterns_that_caused_577_are_caught",
@@ -344,9 +426,13 @@
     },
     {
       "id": "flag-score-late-drop",
-      "issues": [937],
+      "issues": [
+        937
+      ],
       "summary": "A former carrier name cannot persist on a dropped CTF score icon with current holder data.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "minimap-flag-handoff",
         "ctf-chevrons-reconcile",
@@ -359,10 +445,20 @@
     },
     {
       "id": "native-inheritance-menu",
-      "issues": [550],
+      "issues": [
+        550
+      ],
       "summary": "Use the game profile for projectile inheritance from Tribes Settings through retail match join.",
-      "code": ["community_game.py", "desktop_launcher.py", "phoenix_menu_panels.py", "lua/phoenix_retail_menu.lua"],
-      "depends_on": ["inheritance-state-handoff", "The retail settings factory reads and writes the same six fractional categories sent by client.lua. The host pins the first accepted profile per match."],
+      "code": [
+        "community_game.py",
+        "desktop_launcher.py",
+        "phoenix_menu_panels.py",
+        "lua/phoenix_retail_menu.lua"
+      ],
+      "depends_on": [
+        "inheritance-state-handoff",
+        "The retail settings factory reads and writes the same six fractional categories sent by client.lua. The host pins the first accepted profile per match."
+      ],
       "guards": [
         "test_inheritance_setting_sync.InheritanceSettingSyncTest.test_native_menu_edits_reach_match_rpc_for_every_category",
         "test_community_game.CommunityGameTest.test_retail_rejoin_keeps_profile_already_accepted_for_this_match",
@@ -374,10 +470,16 @@
     },
     {
       "id": "settings-panel-wheel",
-      "issues": [550],
+      "issues": [
+        550
+      ],
       "summary": "Scroll embedded Settings over closed pickers without cycling values.",
-      "code": ["desktop_launcher.py"],
-      "depends_on": ["Widget bindings run before the Tk combobox class binding."],
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "Widget bindings run before the Tk combobox class binding."
+      ],
       "guards": [
         "test_desktop_launcher.DesktopTest.test_settings_wheel_routes_windows_and_x11_without_changing_choices",
         "test_desktop_launcher.DesktopTest.test_fullscreen_tribes_settings_keep_phoenix_controls"
@@ -386,18 +488,31 @@
     },
     {
       "id": "flag-objective-viewer-team",
-      "issues": [937],
+      "issues": [
+        937
+      ],
       "summary": "Refresh moving flag widgets once when the local viewer changes teams.",
-      "code": ["lua/client.lua"],
-      "depends_on": ["flag-hud-late-state", "Confirmed local team and persistent flag widget identity."],
-      "guards": ["test_flag_marker_projection.RetailFlagOverlayTest.test_viewer_switch_refreshes_moving_flag_once"],
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "flag-hud-late-state",
+        "Confirmed local team and persistent flag widget identity."
+      ],
+      "guards": [
+        "test_flag_marker_projection.RetailFlagOverlayTest.test_viewer_switch_refreshes_moving_flag_once"
+      ],
       "in_game": "pending: switch teams while a flag is carried or loose"
     },
     {
       "id": "flag-hud-late-state",
-      "issues": [937],
+      "issues": [
+        937
+      ],
       "summary": "Repair a late carrier or home update on a loose flag and repeated reversals of local CTF stand labels.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "local-stand-flag-pair",
         "dropped-flag-icon-refresh",
@@ -412,9 +527,13 @@
     },
     {
       "id": "local-stand-flag-pair",
-      "issues": [937],
+      "issues": [
+        937
+      ],
       "summary": "T3BackEndServer#937 keeps each local CTF stand bound to both current pickups and refreshes reversed friendly or enemy taken labels.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "map-tool-local-flag-stands",
         "The game state returns one pickup per team. Retail CTF FlagBase uses taken slots 7 and 8."
@@ -668,9 +787,14 @@
     },
     {
       "id": "radar-frame-coverage",
-      "issues": [586, 307],
+      "issues": [
+        586,
+        307
+      ],
       "summary": "The border uses the allocated HUD size and cropped map art leaves the aligned native terrain visible behind it.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "minimap-framing-recovery",
         "The native terrain material and PNG share the same MapRotator canvas and world projection.",
@@ -807,9 +931,14 @@
     },
     {
       "id": "lobby-speed-caps",
-      "issues": [599],
+      "issues": [
+        599
+      ],
       "summary": "Only supported private lobbies offer per-armor limits and only the owning player predicts the authoritative cap.",
-      "code": ["desktop_launcher.py", "lua/client.lua"],
+      "code": [
+        "desktop_launcher.py",
+        "lua/client.lua"
+      ],
       "depends_on": [
         "The host advertises speedCapsEnabled, validates the leader's complete selection and includes speedCaps in the player match target.",
         "Each join reads the new target. Prediction measures three-dimensional movement in cm/s on the current pawn."
@@ -826,9 +955,13 @@
     },
     {
       "id": "ranked-queue-names",
-      "issues": [604],
+      "issues": [
+        604
+      ],
       "summary": "Show current ranked queue names to all viewers in join order and clear stale names before showing teams.",
-      "code": ["experimental/direct-hosting/src/direct_client.py"],
+      "code": [
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
       "depends_on": [
         "The host supplies queuedPlayers and an optional queuedList of display names only, in matching order.",
         "Each server owns a fresh RankedPugPanel. Queue actions invalidate earlier polls."
@@ -842,9 +975,13 @@
     },
     {
       "id": "shared-map-inventory",
-      "issues": [589],
+      "issues": [
+        589
+      ],
       "summary": "Require current source checks to verify all shared map runtime hashes even if both manifests omit the same inventory.",
-      "code": ["tools/check_source.py"],
+      "code": [
+        "tools/check_source.py"
+      ],
       "depends_on": [
         "The release contract defines the full map runtime inventory and normalizes packaged bytes for each side.",
         "Both checked source trees supply matching map_runtime hashes in shared-contracts.json."
@@ -1235,12 +1372,12 @@
         "test_asset_packs.PlainActorClientTest.test_an_exploded_pose_is_never_shown",
         "test_asset_packs.PlainActorClientTest.test_a_model_stays_hidden_until_its_pose_is_checked",
         "test_asset_packs.PlainActorClientTest.test_a_pose_that_cannot_be_read_is_never_shown",
-  "test_asset_packs.PlainActorClientTest.test_models_draw_on_retail_without_set_force_ref_pose",
-  "test_asset_packs.PlainActorClientTest.test_a_reference_pose_without_any_hint_is_still_shown",
-  "test_asset_packs.PlainActorClientTest.test_no_runtime_calls_set_force_ref_pose",
+        "test_asset_packs.PlainActorClientTest.test_models_draw_on_retail_without_set_force_ref_pose",
+        "test_asset_packs.PlainActorClientTest.test_a_reference_pose_without_any_hint_is_still_shown",
+        "test_asset_packs.PlainActorClientTest.test_no_runtime_calls_set_force_ref_pose",
         "test_vehicle_scenery.VehicleSceneryTests.test_station_and_pad_wait_for_reference_pose",
         "test_vehicle_scenery.VehicleSceneryTests.test_bad_pose_removes_only_scenery",
-  "test_vehicle_scenery.VehicleSceneryTests.test_pose_flag_is_optional_but_readback_is_required"
+        "test_vehicle_scenery.VehicleSceneryTests.test_pose_flag_is_optional_but_readback_is_required"
       ],
       "in_game": "pending: Blueshift on GS01 drew the station and pad exploded before this fix (Dec 20); test .004/.005 removed every model on the missing SetForceRefPose call (Dec 20); next test release shows ASSET_PACK_MODEL_POSE lines."
     },
@@ -1296,7 +1433,9 @@
     },
     {
       "id": "vehicle-wreck-visual-order",
-      "issues": [258],
+      "issues": [
+        258
+      ],
       "summary": "A wreck retires its observer model and spawn effects. Delayed poses and replicas cannot restart that hull's appearance or engine sound.",
       "depends_on": [
         "The host sends T3VehicleWreckV1 to the local viewer and assigns each new vehicle a new ID within the match.",
@@ -1307,7 +1446,10 @@
         "test_vehicle_client.VehicleClientTests.test_wreck_clears_an_active_spawn_effect_without_stopping_another_vehicle",
         "test_vehicle_audio.VehicleAudioTests.test_wreck_before_replication_suppresses_spawn_and_engine_for_that_hull_only"
       ],
-      "code": ["runtime-fixes/vehicle_client.lua", "runtime-fixes/vehicle_audio.lua"],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_audio.lua"
+      ],
       "in_game": "pending: observe a destroyed craft and its replacement from a second client"
     },
     {
@@ -1493,7 +1635,9 @@
     },
     {
       "id": "asset-pack-scenery-animation",
-      "issues": [638],
+      "issues": [
+        638
+      ],
       "summary": "The client's copy of the shared contract carries the station and pad scenery rows' animation (rest pose, sequences, triggers, spins, the station's own touch cylinder), or leaves it out when anything is missing, so the static model stays (T3BackEndServer#889).",
       "code": [
         "asset_pack_contract.py"
@@ -1510,7 +1654,9 @@
     },
     {
       "id": "vehicle-anim-part-visibility",
-      "issues": [798],
+      "issues": [
+        798
+      ],
       "summary": "vehicle_anim.lua shows and hides a model's parts from the pack's visibility (T2's object visibility): each object takes its value from the first running thread whose sequence lists it (the flipbooks' order), read between keyframes (cyclic wraps; a change whose square is above the pack's visibility_jump switches halfway), else its default; a bone is hidden while every object on it is at or below the cutoff and never while a bone below it carries a shown object (reported once as ASSET_PACK_PARTS_NESTED); the spin copy hides the same bones; any failure shows every part again (ASSET_PACK_PARTS_STATIC) and the animation plays on (T3BackEndServer#1086).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1530,7 +1676,9 @@
     },
     {
       "id": "asset-pack-hold",
-      "issues": [806],
+      "issues": [
+        806
+      ],
       "summary": "The client's copy of the shared contract passes a trigger's hold as {at, seconds} and a held rest as rest_hold only when the pack carries them; a bad trigger hold leaves the static model, a bad rest hold drops only itself (T3BackEndServer#1096).",
       "code": [
         "asset_pack_contract.py"
@@ -1545,7 +1693,9 @@
     },
     {
       "id": "vehicle-anim-hold",
-      "issues": [806],
+      "issues": [
+        806
+      ],
       "summary": "vehicle_anim.lua holds a clip still, as T2's image threads hold a sequence at time scale 0: a trigger's hold puts its clip at a random position (rate 0) until the next trigger on its thread or for its seconds, then the thread goes back to the rest (shown at once only if its thread is the one on screen; otherwise when the newer clip shown ends), or on a thread the rest does not use ends and the latest other thread's clip shows; a held rest (rest_hold first) shows its first frame, stopped, at spawn and whenever its thread returns to it. A pack without hold plays as before (T3BackEndServer#1096).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1562,7 +1712,9 @@
     },
     {
       "id": "asset-pack-part-visibility",
-      "issues": [798],
+      "issues": [
+        798
+      ],
       "summary": "The client's copy of the shared contract passes each object's default visibility and bone, each played sequence's per-keyframe values and the cutoff, re-checked per row (T3BackEndServer#1086).",
       "code": [
         "asset_pack_contract.py"
@@ -1577,7 +1729,9 @@
     },
     {
       "id": "vehicle-anim-loop",
-      "issues": [795],
+      "issues": [
+        795
+      ],
       "summary": "vehicle_anim.lua loops a rest the pack marks looping (T2's cyclic Power): it plays with looping on and its thread's clock wraps, so it never ends, the flipbooks it drives keep cycling under another thread's clip, and it is shown again looping at its wrapped position when that clip ends. A rest without loop plays once and holds, as before (T3BackEndServer#1083).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1594,7 +1748,9 @@
     },
     {
       "id": "asset-pack-scenery-loop",
-      "issues": [795],
+      "issues": [
+        795
+      ],
       "summary": "The client's copy of the shared contract passes loop: true to the player only when the pack's states.loop is true (T3BackEndServer#1083).",
       "code": [
         "asset_pack_contract.py"
@@ -1609,7 +1765,9 @@
     },
     {
       "id": "vehicle-anim-threads",
-      "issues": [1070],
+      "issues": [
+        1070
+      ],
       "summary": "vehicle_anim.lua keeps a clock per thread (position, rate, start time): a trigger replaces only its own thread's clip, the mesh shows the clip started last, and when that clip ends the latest-started other thread's clip is shown at its own position, each end handled once. A pack without threads keeps one thread and plays exactly as before (T3BackEndServer#1070).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1625,7 +1783,9 @@
     },
     {
       "id": "vehicle-anim-flipbooks",
-      "issues": [1070],
+      "issues": [
+        1070
+      ],
       "summary": "vehicle_anim.lua shows a flipbook's entry for its driving thread's time (clip position plus the sequence's start), wrapping only past the total, each entry running to its end time inclusive, entry 0 with no driving thread; the driving thread is the first listing the slot by non-blend, priority, then sequence name. A frame is a texture swap on a dynamic material instance, on every parameter the slot lists (diffuse and emissive), only when the entry changes; a flipbook that fails is reported with its slot and dropped alone, never the other slots or the model (T3BackEndServer#1070).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1646,7 +1806,9 @@
     },
     {
       "id": "asset-pack-flipbooks",
-      "issues": [1070],
+      "issues": [
+        1070
+      ],
       "summary": "The client's copy of the shared contract passes a played flipbook's entry end times, frame textures and texture parameter, each played sequence's flipbook slots and start, and each sequence's thread to the player only when the pack carries them, re-checking every field and catching arithmetic errors; a bad flipbook, flipbook row or thread drops that row alone, never the animation or the others (T3BackEndServer#1070).",
       "code": [
         "asset_pack_contract.py"
@@ -1662,7 +1824,9 @@
     },
     {
       "id": "asset-pack-trigger-reverse",
-      "issues": [1070],
+      "issues": [
+        1070
+      ],
       "summary": "The client's copy of the shared contract passes a trigger row's direction (forward or reverse) and resume to the player only when the pack carries them, and leaves the animation out (static model) when either is malformed (T3BackEndServer#1070).",
       "code": [
         "asset_pack_contract.py"
@@ -1679,9 +1843,13 @@
     },
     {
       "id": "vehicle-station-missing-pawn",
-      "issues": [638],
+      "issues": [
+        638
+      ],
       "summary": "Skip teammates with missing or invalid pawns so the station still deploys for a later teammate and folds when the last occupant loses their pawn.",
-      "code": ["runtime-fixes/vehicle_anim.lua"],
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
       "depends_on": [
         "The Starter valid helper accepts nil or a UObject. A player state may outlive its pawn."
       ],
@@ -1692,7 +1860,9 @@
     },
     {
       "id": "vehicle-scenery-animation",
-      "issues": [638],
+      "issues": [
+        638
+      ],
       "summary": "TA's station and pad play their own sequences for every viewer: the rest sequence starts only after the #633 reference pose check, and its pose must match the pack's before any trigger plays. A teammate in the station's own touch cylinder deploys it and leaving collapses it; an order deploys and spins the pad and collapses the station; boarding (T3VehicleBoardV1) folds the pad and spins it down. The spin is the player's alone, on a poseable copy; vehicle_lights only lights the pad. Any failure leaves the static checked model.",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1713,7 +1883,9 @@
     },
     {
       "id": "vehicle-anim-reverse",
-      "issues": [1070],
+      "issues": [
+        1070
+      ],
       "summary": "A trigger row may play its child in reverse (from the last frame back to the first, holding it) and may resume: when the row's child is the one playing it keeps the position and only turns the direction, as T2's setThreadDir does (exterior flag stand, vehicle station); on another child it starts from the end (reverse) or the start. Rows without the fields play exactly as before (T3BackEndServer#1070).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
@@ -1730,9 +1902,14 @@
     },
     {
       "id": "vehicle-picker-fallback",
-      "issues": [258],
+      "issues": [
+        258
+      ],
       "summary": "A missing station texture or an unsupported widget must not disable the keyboard prompt or block vehicle input. F8 remains visible next to the station choices.",
-      "code": ["runtime-fixes/vehicle_client.lua", "runtime-fixes/vehicle_hud.lua"],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "runtime-fixes/vehicle_hud.lua"
+      ],
       "depends_on": [
         "The HUD accepting a fallback prompt separately from the optional picker state.",
         "Only the local player's HUD creating and removing its own picker."
@@ -2385,9 +2562,14 @@
     },
     {
       "id": "vehicle-delayed-view-target",
-      "issues": [258, 926],
+      "issues": [
+        258,
+        926
+      ],
       "summary": "Pilot and gunner fire can recover when the view target settles after PlayerState on the same vehicle.",
-      "code": ["runtime-fixes/vehicle_view.lua"],
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
       "depends_on": [
         "vehicle-driver-view",
         "The original one-second PlayerState recovery deadline and an unchanged seat, owner and hull.",
@@ -2402,9 +2584,14 @@
     },
     {
       "id": "vehicle-pilot-camera-handoff",
-      "issues": [258, 926],
+      "issues": [
+        258,
+        926
+      ],
       "summary": "Keep the pilot chase camera through a verified local-to-replicated mesh change so the same driver can rearm after a fresh hull reading.",
-      "code": ["runtime-fixes/vehicle_view.lua"],
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
       "depends_on": [
         "vehicle-pad-and-binding",
         "vehicle-driver-view",
@@ -2420,10 +2607,18 @@
     },
     {
       "id": "vehicle-event-reader",
-      "issues": [258],
+      "issues": [
+        258
+      ],
       "summary": "Tolerate brief Windows event file sharing conflicts without replaying stale shots or firing after the reader stops.",
-      "code": ["vehicle_actions.py"],
-      "depends_on": ["File identity and length validation on each read", "vehicle-fire-ride", "Original poll deadline"],
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "File identity and length validation on each read",
+        "vehicle-fire-ride",
+        "Original poll deadline"
+      ],
       "guards": [
         "test_vehicle_actions.VehicleEventsTest.test_transient_sharing_violation_reads_each_event_once",
         "test_vehicle_actions.VehicleEventsTest.test_busy_file_retry_preserves_deadline_and_identity",
@@ -2434,9 +2629,15 @@
     },
     {
       "id": "vehicle-fire-state",
-      "issues": [258, 926],
+      "issues": [
+        258,
+        926
+      ],
       "summary": "Explain mounted weapon readiness and dropped trigger records locally without forwarding diagnostics as commands (T3BackEndServer#926).",
-      "code": ["runtime-fixes/vehicle_client.lua", "vehicle_actions.py"],
+      "code": [
+        "runtime-fixes/vehicle_client.lua",
+        "vehicle_actions.py"
+      ],
       "depends_on": [
         "Current crew attachment, fresh positive hull, chase view and trigger release. A local state is never a binding or fire request.",
         "The Starter relay accepts only closed status codes from its owned event stream and retains the active session, foreground and age checks."
@@ -2450,10 +2651,17 @@
     },
     {
       "id": "vehicle-fire-ride",
-      "issues": [258],
+      "issues": [
+        258
+      ],
       "summary": "Discard old trigger events when a vehicle is rebound after exit, reconnect or another seat.",
-      "code": ["vehicle_actions.py"],
-      "depends_on": ["vehicle-fire-during-renewal", "The event reader distinguishes a same-seat heartbeat from a new binding."],
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "vehicle-fire-during-renewal",
+        "The event reader distinguishes a same-seat heartbeat from a new binding."
+      ],
       "guards": [
         "test_vehicle_actions.VehicleEventsTest.test_same_poll_vehicle_change_invalidates_earlier_shot",
         "test_vehicle_actions.VehicleEventsTest.test_focus_check_cannot_carry_fire_into_a_new_ride_of_the_same_vehicle"
@@ -2462,9 +2670,13 @@
     },
     {
       "id": "vehicle-fire-during-renewal",
-      "issues": [926],
+      "issues": [
+        926
+      ],
       "summary": "Keep reading fresh mounted shots while a confirmed seat renewal awaits its HTTP reply (T3BackEndServer#926).",
-      "code": ["vehicle_actions.py"],
+      "code": [
+        "vehicle_actions.py"
+      ],
       "depends_on": [
         "The Direct sender uses separate seat and trigger sequences. The host independently checks the current player grant, seat confirmation, possession and cooldown.",
         "Initial binds, seat changes and exits stay ordered. A renewal result must never rebind a reset seat. The original half-second fire deadline and focus check still apply."
@@ -2481,10 +2693,16 @@
     },
     {
       "id": "vehicle-fire-renewal",
-      "issues": [926],
+      "issues": [
+        926
+      ],
       "summary": "A fresh fire event need not wait behind renewal of a previously accepted seat (T3BackEndServer#926).",
-      "code": ["vehicle_actions.py"],
-      "depends_on": ["Independent fire and seat cursors in Direct, owned window focus, active session and host authorization."],
+      "code": [
+        "vehicle_actions.py"
+      ],
+      "depends_on": [
+        "Independent fire and seat cursors in Direct, owned window focus, active session and host authorization."
+      ],
       "guards": [
         "test_vehicle_actions.VehicleEventsTest.test_fresh_shot_does_not_wait_for_a_slow_same_seat_renewal",
         "test_vehicle_actions.VehicleEventsTest.test_unconfirmed_bind_cannot_be_treated_as_a_renewal",
@@ -2494,10 +2712,17 @@
     },
     {
       "id": "vehicle-fire-feedback",
-      "issues": [926],
+      "issues": [
+        926
+      ],
       "summary": "Show missing mount data, host refusals and local trigger waits to the seated crew (T3BackEndServer#926).",
-      "code": ["runtime-fixes/vehicle_client.lua"],
-      "depends_on": ["Host T3VehicleStationV1 fire receipts for this ride and a verified local crew attachment.", "Local nextFire deadline without queued trigger replay."],
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "Host T3VehicleStationV1 fire receipts for this ride and a verified local crew attachment.",
+        "Local nextFire deadline without queued trigger replay."
+      ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_fire_interval_is_visible_without_queuing_a_second_click",
         "test_vehicle_client.VehicleClientTests.test_fire_refusal_is_private_temporary_and_for_the_current_ride",
@@ -2507,7 +2732,9 @@
     },
     {
       "id": "vehicle-retail-focus",
-      "issues": [926],
+      "issues": [
+        926
+      ],
       "summary": "Windows fullscreen travel keeps the menu's owned game. Verify its native process receipt for mounted fire while the player is in the matching session (T3BackEndServer#926).",
       "code": [
         "community_game.py",
@@ -2528,9 +2755,14 @@
     },
     {
       "id": "fullscreen-lobby-report",
-      "issues": [650],
+      "issues": [
+        650
+      ],
       "summary": "Group fullscreen lobby phase, connection, status and progress in a fixed, scrollable footer so changing messages cannot resize the roster or move match actions.",
-      "code": ["desktop_launcher.py", "phoenix_menu_panels.py"],
+      "code": [
+        "desktop_launcher.py",
+        "phoenix_menu_panels.py"
+      ],
       "depends_on": [
         "PanelWindow.position measures fullscreen_status for the popup geometry.",
         "The embedded lobby banner displays only the room heading while the report owns the phase."
@@ -2543,9 +2775,14 @@
     },
     {
       "id": "shrike-tilt-clearance",
-      "issues": [258],
+      "issues": [
+        258
+      ],
       "summary": "Keep the last clear Shrike attitude when banking or pitching would put a hull box into cover. Allow clear translation away from the obstruction.",
-      "code": ["runtime-fixes/vehicle_ground.lua","runtime-fixes/vehicle_driver.lua"],
+      "code": [
+        "runtime-fixes/vehicle_ground.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
       "depends_on": [
         "The shared hull sweep includes the offset from the vehicle pivot to each box.",
         "Check a local pilot pose before tilting the temporary mesh or its query boxes."
@@ -2558,10 +2795,16 @@
     },
     {
       "id": "tk-test-root-cleanup",
-      "issues": [624],
+      "issues": [
+        624
+      ],
       "summary": "Release cycles holding destroyed Tk test roots before another worker can collect the Tcl interpreter.",
-      "code": ["test_tk_cleanup.py"],
-      "depends_on": ["unittest runs registered cleanups in reverse order on the test thread after tearDown."],
+      "code": [
+        "test_tk_cleanup.py"
+      ],
+      "depends_on": [
+        "unittest runs registered cleanups in reverse order on the test thread after tearDown."
+      ],
       "guards": [
         "test_tk_cleanup.TkCleanupTests.test_cyclic_callbacks_are_reclaimed_after_destroy_on_owner_thread"
       ],
@@ -2569,9 +2812,16 @@
     },
     {
       "id": "hud-minimap-center",
-      "issues": [592],
+      "issues": [
+        592
+      ],
       "summary": "Choose player follow or a fixed playfield center during a match without moving the full-screen map.",
-      "code": ["client_entry.py", "lua/client.lua", "phoenix_menu_panels.py", "player_profile.py"],
+      "code": [
+        "client_entry.py",
+        "lua/client.lua",
+        "phoenix_menu_panels.py",
+        "player_profile.py"
+      ],
       "depends_on": [
         "The Interface picker saves a local preference outside the retail profile payload. Both match launch paths pass its path to Lua.",
         "Use authored coordinates or a native capture origin, with the minimap-sensor-icons-follow and radar-frame-coverage projections intact."
@@ -2743,7 +2993,9 @@
     },
     {
       "id": "objective-health-bars",
-      "issues": [692],
+      "issues": [
+        692
+      ],
       "summary": "T3BackEndServer#945: TA's objective overlay on TA-BASE pack maps: while the player aims at a pack generator, base turret or radar sensor (nearest hit on its pack collision, within TrHUD.ObjectiveInfoMaxDist, nothing blocking the view) the client draws TrGameObjective.PostRenderFor's name (Y -40), shield bar (turret and radar, on top) and health bar (Y 30, 75x10; generator 150) at the TA marker point, in TrHUD's friend or enemy colour. Values from Parting Gifts TribesGame.u. A missing or failing objective_bars.lua, or an unreadable value, draws nothing and logs once; it never ends the match.",
       "code": [
         "lua/client.lua",
@@ -2776,9 +3028,13 @@
     },
     {
       "id": "client-station-radar",
-      "issues": [708],
+      "issues": [
+        708
+      ],
       "summary": "T3BackEndServer#947: a TA vehicle station may have a hidden retail radar (BP_Objective_RadarSensor_C) as its health owner (TrVehicleStation: 4000 health). The client takes a same-team radar within 100 cm (3D) of a vehicle_station pack actor's source_transform.position_cm as that station's, before the radar layout match, so it never asserts radar_unmatched or takes a radar slot. It hides it and turns its collision off (component settings don't replicate), leaves it out of the radar client's per-team count, friendly sensor and sensor power groups, removes its native minimap marker after BindRadarSensors, and the objective bars draw it as \"Vehicle Station\" (TrStation MarkerOffset 48, width 75, no shield) aimed through the station's own client pack collision. Optional: with no station radar nothing changes, so the client can land before the host.",
-      "code": ["lua/client.lua"],
+      "code": [
+        "lua/client.lua"
+      ],
       "depends_on": [
         "The host spawning the station radar exactly at the vehicle_station pack actor's source_transform.position_cm on that pack actor's team (#947 contract, issuecomment-7933931687), and real radars staying at their own TA anchors (never within 100 cm of a station).",
         "The client's asset_pack_actors carrying id, role, team and source_transform (Tribes3MapTool asset_pack_maps.pack_actors) and place_actor returning the station's collision components.",
@@ -3116,7 +3372,9 @@
     },
     {
       "id": "fix-removal-ci",
-      "issues": [622],
+      "issues": [
+        622
+      ],
       "summary": "Fail a pull request that takes a registered fix, its must-stay-active mark or a guard out of the registry, compared with its base, unless a replacement record that another admin approved says what took over (T3BackEndServer#1002).",
       "code": [
         "tools/check_fix_removal.py"
@@ -3145,7 +3403,9 @@
     },
     {
       "id": "shared-rules-drift",
-      "issues": [622],
+      "issues": [
+        622
+      ],
       "summary": "The shared rules in AGENTS.md are the same in all five repositories: a change to one copy fails until it is recorded, and the release check compares the five records (T3BackEndServer#1002).",
       "code": [
         "tools/check_shared_sections.py"
@@ -3168,7 +3428,9 @@
     },
     {
       "id": "agent-guard-target",
-      "issues": [756],
+      "issues": [
+        756
+      ],
       "summary": "The agent guard judges the checkout and branch a command really acts on: quoted names, git -C, cd, nested shells, HEAD, --all, force pushes, API writes and a changed hooks path (T3BackEndServer#1002).",
       "code": [
         "tools/agent_commit_guard.py"
@@ -3241,7 +3503,9 @@
     },
     {
       "id": "lua-syntax-check",
-      "issues": [756],
+      "issues": [
+        756
+      ],
       "summary": "Every tracked Lua file compiles as Lua 5.4, the version in the game's script loader, before it can reach a match (T3BackEndServer#1002).",
       "code": [
         "tools/check_lua_syntax.py"
@@ -4517,6 +4781,52 @@
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_when_the_vehicles_stop_while_seated_without_the_view"
       ],
       "in_game": "pending (#1107): on a test server, end a Grav Cycle ride by the host's binding timeout and by an exit pressed as soon as the seat arrives; the Starter log shows VEHICLE_EXIT_VIEW|restored and the view is first person from the eyes."
+    },
+    {
+      "id": "vehicle-own-mouse",
+      "issues": [
+        1157
+      ],
+      "summary": "On every vehicle the mouse turns the view as far as the player's own look turns it on foot, with their own sensitivity and invert-Y. The Starter learns the game's own degrees per mouse count while the player looks around on foot: the control rotation's change in one frame over that frame's mouse value, the median of the last 15 frames once most of them agree. The Grav Cycle's steering and its look up and down, the hover tilt stick and the Shrike's nose all use it. Until an axis is learnt it keeps 0.16 and 0.145 degrees per count.",
+      "code": [
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "UE4SS's ExecuteInGameThreadAfterFrames for the second reading one frame later; without it nothing is learnt and the fixed degrees stay",
+        "the mouse's analog value (GetInputAnalogKeyState MouseX and MouseY) being what the game's own look turns by on foot; a learnt number is used only once most frames agree",
+        "vehicle_client.lua's tick running while the player is on foot; vehicle_driver.lua reading env.look when a ride starts"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleOwnMouseDriverTests.test_guard_the_hull_and_the_view_follow_the_players_own_look",
+        "test_vehicle_steering.VehicleOwnMouseDriverTests.test_guard_nothing_learnt_keeps_the_fixed_degrees",
+        "test_vehicle_steering.VehicleOwnMouseControlsTests.test_guard_every_axis_takes_the_learnt_degrees_or_the_fixed_ones",
+        "test_vehicle_steering.VehicleLookLearningTests.test_guard_it_learns_the_games_own_turn_per_count_with_its_sign",
+        "test_vehicle_steering.VehicleLookLearningTests.test_guard_frames_that_dont_show_the_look_are_left_out",
+        "test_vehicle_steering.VehicleOwnMouseClientTests.test_guard_the_starter_learns_the_look_on_foot_and_drives_with_it"
+      ],
+      "in_game": "Pending on GameServer01: look around on foot for a few seconds, then take a Grav Cycle and a Shrike and compare how far one mouse sweep turns the view on foot and in the vehicle, at a low and a high sensitivity and with invert-Y on."
+    },
+    {
+      "id": "vehicle-key-steering",
+      "issues": [
+        1157
+      ],
+      "summary": "When the Grav Cycle steers toward where you look, the Left and Right arrow keys turn the view at the lobby's key rate and the hull follows; with steering set to both, A and D do too. A host without the setting sends no rate, and then no key turns the view.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_controls.lua"
+      ],
+      "depends_on": [
+        "vehicle_hover.lua's wheel, shared with the host, which turns the hull no faster than with the mouse (T3BackEndServer test_vehicle_steering)",
+        "env.vehicle_rules holding grav_cycle_turn_control and grav_cycle_turn_key_rate (client-rules, T3BackEndServer#992)"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleKeySteeringTests.test_guard_arrows_and_with_both_a_and_d_turn_the_view",
+        "test_vehicle_steering.VehicleKeySteeringTests.test_guard_a_and_d_still_turn_the_hull_itself_when_the_lobby_chose_them"
+      ],
+      "in_game": "Pending on GameServer01 with Original physics: steer the Grav Cycle with the arrow keys; set the lobby's steering to both and steer with A and D and the mouse together; set it to A and D and drive as before."
     }
-]
+  ]
 }

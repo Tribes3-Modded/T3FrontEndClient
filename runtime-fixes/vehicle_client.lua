@@ -58,6 +58,32 @@ return function(env)
      and not pc.PlayerState.bOnlySpectator and valid(pc.Pawn) and same(pc.Pawn.Controller,pc)
      and same(pc.Pawn.PlayerState,pc.PlayerState) and same(pc.Pawn:GetWorld(),world) and not pc.Pawn:HasAuthority()
  end
+ -- FIX(vehicle-own-mouse) T3BackEndServer#1157: what the game's own look does with the mouse on foot, so that a vehicle's
+ -- view turns as far. Each reading is the control rotation, the mouse's analog values, the clock and this frame's length;
+ -- the second one comes one frame after the first.
+ -- Depends on: vehicle_controls.lua's look(); UE4SS's ExecuteInGameThreadAfterFrames (without it nothing is learnt and
+ -- the vehicles keep their fixed degrees per count); vehicle_driver.lua reading env.look when a ride starts.
+ local look
+ do
+  local controls=env.controlsFactory
+  if type(controls)=='table' and type(controls.look)=='function' and type(ExecuteInGameThreadAfterFrames)=='function' then
+   local mouseX,mouseY={KeyName=FName('MouseX')},{KeyName=FName('MouseY')}
+   local lookClock
+   look=controls.look(function()
+    env.signature('/Script/Engine.Controller:GetControlRotation',{{'ReturnValue','StructProperty',0}})
+    lookClock=lookClock or StaticFindObject('/Script/Engine.Default__GameplayStatics')
+    local r=pc:GetControlRotation()
+    local fine,delta=pcall(function() return lookClock:GetWorldDeltaSeconds(world) end)
+    return {yaw=r.Yaw,pitch=r.Pitch,dx=pc:GetInputAnalogKeyState(mouseX),dy=pc:GetInputAnalogKeyState(mouseY),
+            time=lookClock:GetTimeSeconds(world),delta=fine and delta or nil,pawn=pc.Pawn:GetAddress()}
+   end,function(fn) ExecuteInGameThreadAfterFrames(1,fn);return true end)
+   env.look=look
+  end
+ end
+ local function lookingOnFoot()
+  env.scope()
+  return valid(pc) and admitted() and env.infantry(pc.Pawn) and not pc.bShowMouseCursor and not pc:IsLookInputIgnored()
+ end
  local replies={
   flag='Drop the flag before requesting a vehicle',
   range='Step onto your vehicle station',
@@ -735,6 +761,9 @@ return function(env)
   if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint,touched=nil,0,nil,nil end
   local live=env.matchLive()
   if not live and (order or request) then order,request,waiting,hint=nil,nil,0,nil end
+  -- FIX(vehicle-own-mouse) T3BackEndServer#1157: learnt only while the player looks around on foot.
+  -- Depends on: look above.
+  if look and ok and not row and env.infantry(pc.Pawn) then look.sample(lookingOnFoot) end
   if ok and not row and env.infantry(pc.Pawn) and pc.Pawn.bInitialized==true then
    text,picker=onFoot(now,pc.Pawn,live)
   else
