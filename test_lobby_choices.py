@@ -297,6 +297,61 @@ class LobbyTests(unittest.TestCase):
         self.change_mode(app, 'ctf')
         self.assertEqual(app.room['boundary'], {'mode': 'block'})
 
+    def close_notice(self, app):
+        app.choices_notice.window.destroy()
+        app.choices_notice = None
+
+    def test_guard_a_damaged_file_is_kept_and_named_once(self):
+        first = self.start(HostLobby())
+        path = first.lobby_rules_path
+        for damaged in (b'{"version": 1, "rules": {"botC', b'[]', b'\xff\xfe', b' ' * (1 << 20)):
+            path.write_bytes(damaged)
+            app = self.start(HostLobby())
+            self.assertEqual([entry[0] for entry in self.told(app)], ['Saved lobby settings'])
+            copy_of = path.with_name('last-lobby-rules.bad.json')
+            self.assertIn(copy_of.name, self.told(app)[0][3])
+            self.close_notice(app)
+            self.choose(app, 'botCount', 4)  # writes a new file
+            self.assertEqual(copy_of.read_bytes(), damaged)
+            self.change_map(app, 'Katabatic')
+            self.assertEqual(self.told(app), [])
+            self.assertEqual(self.told(self.start(HostLobby())), [])
+
+    def test_guard_the_same_refusal_is_named_once(self):
+        self.choose(self.start(HostLobby()), 'botCount', 4)
+        lobby = HostLobby(refuse=('botCount',))
+        app = self.start(lobby)
+        self.assertEqual([entry[0] for entry in self.told(app)], ['Bots'])
+        self.close_notice(app)
+        self.change_map(app, 'Katabatic')
+        self.change_mode(app, 'tdm')
+        self.assertEqual(self.told(app), [])
+        self.assertEqual(self.told(self.start(HostLobby(refuse=('botCount',)))), [])  # nor after a restart
+        lobby.refuse = set()
+        self.change_mode(app, 'ctf')
+        self.assertEqual(app.room['rules']['botCount'], 4)  # still sent every time
+        # It worked in between, so the same refusal is news again; and so is another choice.
+        self.assertEqual([entry[0] for entry in self.told(self.start(HostLobby(refuse=('botCount',))))], ['Bots'])
+        self.choose(self.start(HostLobby()), 'botCount', 6)
+        self.assertEqual([entry[1] for entry in self.told(self.start(HostLobby(refuse=('botCount',))))], ['6'])
+
+    def test_guard_the_newest_lines_are_the_ones_kept(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'botCount', 4)
+        first.write_lobby_preferences(first.told_choices_path, {'version': 1, 'told': [
+            [f'a{number:02}', '1', '', 'Gone.'] for number in range(50)]})
+        self.assertEqual(len(self.told(self.start(HostLobby(refuse=('botCount',))))), 1)
+        self.assertEqual(self.told(self.start(HostLobby(refuse=('botCount',)))), [])
+
+    def test_a_setting_nobody_here_has_is_named_once_across_restarts(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'gameplay.vehicle_empty_seconds', 15)
+        older = {'gameplaySettings': [HANDLING]}
+        self.assertEqual([entry[0] for entry in self.told(self.start(HostLobby(**older)))], ['vehicle empty seconds'])
+        self.assertEqual(self.told(self.start(HostLobby(**older))), [])
+        self.choose(self.start(HostLobby()), 'gameplay.vehicle_empty_seconds', 60)  # another choice is news again
+        self.assertEqual([entry[1] for entry in self.told(self.start(HostLobby(**older)))], ['60'])
+
     def test_a_lost_reply_is_tried_again_and_then_named(self):
         first = self.start(HostLobby())
         self.choose(first, 'fallDamage', True)
@@ -307,6 +362,28 @@ class LobbyTests(unittest.TestCase):
                 app = self.start(lobby)
             self.assertIs(app.room['rules']['fallDamage'], restored)
             self.assertEqual([entry[3] for entry in self.told(app)], [] if restored else [NOT_CONFIRMED])
+
+    def test_guard_a_refusal_before_a_lost_reply_is_still_named(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'botCount', 4)
+        self.choose(first, 'fallDamage', True)
+        lobby, answer, lost = HostLobby(), HostLobby.action, []
+
+        def action(operation, **data):
+            alone = (data.get('preset') or data).get('rules', data)
+            if operation == 'rules' and 'botCount' in str(data):
+                raise CommunityError('Too many bots.')
+            if operation == 'rules' and 'fallDamage' in alone and not lost:
+                lost.append(1)
+                raise CommunityConnectionError('No reply.')
+            return answer(lobby, operation, **data)
+
+        lobby.action = action
+        with patch('desktop_launcher.CHOICES_RETRY_SECONDS', .05):
+            app = self.start(lobby)
+        self.assertEqual(lost, [1])
+        self.assertIs(app.room['rules']['fallDamage'], True)
+        self.assertEqual([entry[0] for entry in self.told(app)], ['Bots'])
 
     def test_a_value_the_host_changes_is_named(self):
         first = self.start(HostLobby())

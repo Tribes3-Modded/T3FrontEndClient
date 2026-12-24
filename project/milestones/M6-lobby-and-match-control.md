@@ -82,6 +82,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #743 Public queue: a seat granted after Leave queue stays reserved for 5 minutes
 - [ ] #821 Lobby: Outposts and Teleports settings, shown on maps with an outpost (host + client)
 - [ ] #826 Lobby settings a user chose change on their own (host + client)
+- [ ] #829 Lobby settings window: say each thing once
 
 ## Progress log
 
@@ -284,3 +285,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-24: Outposts checkbox shows only on maps with an outpost, and a host can list settings for certain maps only (#821). Unit tests only; not checked in a lobby.
 - 2026-12-24: Outposts and the flag rules show where the host says the room has them, not by the mode's name (#821). Unit tests only; not checked in a lobby.
 - 2026-12-24: Refs #826. The Starter puts the player's own lobby settings back in a new lobby and after a map or mode change, one by one when the host refuses some, names each one it can't use in a window, and logs what it sent. Tested on Windows with a stand-in host; not yet checked in game.
+- 2026-12-24: Refs #829. The window with lobby settings that aren't in use names each one again only when something about it changes, and a damaged settings file is kept under another name. Tested on Windows with a stand-in host; not yet checked in game.
