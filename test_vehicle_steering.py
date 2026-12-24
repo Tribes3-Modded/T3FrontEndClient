@@ -109,5 +109,76 @@ class VehicleSteeringViewTests(unittest.TestCase):
         self.assertEqual(set(CLIENT_RULES['vehicle.grav_cycle_turn_control']), {'view', 'keys'})
 
 
+
+# TA's limits: 15000 and 16383 of 65536 a turn.
+TA_DOWN, TA_UP = 15000 * 360 / 65536, 16383 * 360 / 65536
+LOOKS = ((VIEW, TA_DOWN, TA_UP), ("handling='simple'", TA_DOWN, TA_UP), (KEYS, TA_DOWN, TA_UP),
+         ('grav_cycle_view_down=45,grav_cycle_view_up=30', 45, 30))
+MOUSE_Y = """my=0
+function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseY' and my or 0 end"""
+
+
+class VehicleViewPitchDriverTests(unittest.TestCase):
+    """FIX(vehicle-view-pitch) T3BackEndServer#1104: the mouse looks up and down within the lobby's limits; the hull
+    stays level and turns no other way for it."""
+
+    def test_guard_the_driver_looks_up_and_down_within_the_limits(self):
+        for rules, down, up in LOOKS:
+            with self.subTest(rules=rules):
+                vm = VehicleSteeringDriverTests.start(self, rules)
+                # 100 counts of .145 degrees in one frame, then the mouse rests: the view stays there.
+                vm.execute(MOUSE_Y + ';my=100;run(1/60,60,{W=true});my=0;run(.5,60,{W=true})')
+                self.assertAlmostEqual(vm.eval('pitch'), min(14.5, up), delta=.001)
+                vm.execute('my=1000;run(1,60,{W=true});my=0;run(.1,60,{W=true})')
+                self.assertAlmostEqual(vm.eval('pitch'), up, delta=.001)
+                vm.execute('my=-1000;run(1,60,{W=true});my=0;run(.1,60,{W=true})')
+                self.assertAlmostEqual(vm.eval('pitch'), -down, delta=.001)
+                self.assertAlmostEqual(vm.eval('yaw'), 0, delta=.01, msg='looking up and down turns nothing')
+                self.assertLess(vm.eval('apart'), .5, 'the host gets the same move')
+
+    def test_guard_level_when_the_lobby_says_so_and_no_look_before_the_keys(self):
+        vm = VehicleSteeringDriverTests.start(self, 'grav_cycle_view_down=0,grav_cycle_view_up=0')
+        vm.execute(MOUSE_Y + ';my=100;run(.5,60,{W=true})')
+        self.assertEqual(vm.eval('pitch'), 0)
+        vm = VehicleSteeringDriverTests.start(self, VIEW)
+        vm.execute("build('grav_cycle',{X=0,Y=0,Z=95});" + MOUSE_Y + ';my=100;run(.5,60,{W=true})')
+        self.assertEqual(vm.eval('pitch'), 0, 'a key still held from boarding')
+        vm.execute('my=0;run(.1,60);my=100;run(1/60,60,{W=true})')
+        self.assertAlmostEqual(vm.eval('pitch'), 14.5, delta=.001, msg='then it looks')
+
+
+class VehicleViewPitchCameraTests(unittest.TestCase):
+    def test_guard_the_camera_swings_around_the_hull_as_the_driver_looks(self):
+        """FIX(vehicle-view-pitch) T3BackEndServer#1104."""
+        for rules, down, up in LOOKS:
+            with self.subTest(rules=rules):
+                test = client.VehicleClientTests('start')
+                run = test.start(client.WEAPON_FIXTURE + client.CAMERA_FIXTURE + f';env.vehicle_rules={{{rules}}}')
+                run(f"""
+                    function pc:GetInputAnalogKeyState(k) return k.KeyName=='MouseY' and (my or 0) or 0 end
+                    mount(13,'grav_cycle',false);tick();tick()
+                    local lens=camera.RootComponent
+                    local level,reach=lens.rot.Pitch,math.sqrt(590^2+240^2)
+                    assert(lens.loc.X==-590 and lens.loc.Z==240)
+                    my=100;tick({{}},.016);my=0
+                    local up=math.min(14.5,{up})
+                    assert(math.abs(lens.rot.Pitch-level-up)<.01,lens.rot.Pitch)
+                    -- Looking up it swings down behind the hull, at the same distance.
+                    local a=math.rad(up)
+                    assert(math.abs(lens.loc.X-(-590*math.cos(a)-240*math.sin(a)))<.01 and math.abs(lens.loc.Y)<.01)
+                    assert(math.abs(lens.loc.Z-(-590*math.sin(a)+240*math.cos(a)))<.01)
+                    assert(math.abs(math.sqrt(lens.loc.X^2+lens.loc.Z^2)-reach)<.01)
+                    my=-1000;for i=1,30 do tick({{}},.016) end;my=0
+                    assert(math.abs(lens.rot.Pitch-level+{down})<.01,lens.rot.Pitch)
+                    assert(lens.loc.Z>240,'looking down it rises behind')
+                    service.stop()
+                """)
+                test.assert_healthy(test.lua)
+
+    def test_the_starter_knows_both_limits(self):
+        self.assertEqual((CLIENT_RULES['vehicle.grav_cycle_view_down'], CLIENT_RULES['vehicle.grav_cycle_view_up']),
+                         ((), ()))
+
+
 if __name__ == '__main__':
     unittest.main()

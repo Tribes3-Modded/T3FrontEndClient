@@ -105,6 +105,30 @@ local function steeringOf(role,rules)
  end
  return S
 end
+-- FIX(vehicle-view-pitch) #1104: the driver looks up and down; the hull stays level and the camera swings around it.
+-- TA's limits are the vehicle's own (Pawn.ProcessViewRotation: ViewPitchMin -15000, ViewPitchMax 16383 of 65536 a
+-- turn; the seat's 0 and 0 aren't used there). vehicle_rules replaces them as <role>_view_down and <role>_view_up, in
+-- degrees from 0 to 90; 0 both ways keeps the view level. Either handling looks the same way.
+-- Depends on: vehicle_driver.lua sending the view as the pitch of the control rotation; vehicle_host.lua keeping the
+-- view it reads there within limit(); vehicle_view.lua's look() swinging the camera with it.
+local looking={grav_cycle={down=15000*360/65536,up=16383*360/65536}}
+local function viewOf(role,rules)
+ local base=looking[role]
+ if not base then return end
+ local function read(way)
+  local v=tonumber(rules and rules[role..'_view_'..way])
+  if v==nil or v~=v then return base[way] end
+  return math.max(0,math.min(90,v))
+ end
+ local down,up=read('down'),read('up')
+ if down==0 and up==0 then return end
+ -- Any pitch, as a pitch the view may have: wrapped to -180..180, then held within the limits.
+ return {down=down,up=up,limit=function(pitch)
+  pitch=tonumber(pitch)
+  if pitch==nil or pitch~=pitch or math.abs(pitch)==math.huge then return 0 end
+  return math.max(-down,math.min(up,(pitch+180)%360-180))
+ end}
+end
 local UNIT=1.92 -- cm in a unit
 local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
 local function driveOf(role,rules,flight)
@@ -338,5 +362,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules,flight)
          airborne=function(gap) return not gap or gap>=p.clearance+240 end,
          control=lean.control,
          -- The hull's fastest turn, in degrees per second, and what steers it by the view (nil: A and D do).
-         turn=steer and steer.rate or p.turn,wheel=steer and steer.wheel,maxSpeed=p.boost+1800,clearance=p.clearance}
+         turn=steer and steer.rate or p.turn,wheel=steer and steer.wheel,maxSpeed=p.boost+1800,clearance=p.clearance,
+         -- How far the driver may look down and up (nil: the view stays level).
+         view=viewOf(role,rules)}
 end
