@@ -3824,6 +3824,74 @@
         "test_camera_weather.CameraWeatherTest.test_a_first_tick_that_never_schedules_leaves_the_doorway_snow_on_its_timer_after_the_last_try"
       ],
       "in_game": "Not played: needs a rebuilt TA map with zones."
+    },
+    {
+      "id": "vehicle-deleted-replica",
+      "issues": [
+        1107
+      ],
+      "must_stay_active": true,
+      "summary": "On the Starter, a vehicle the engine has deleted is let go without touching its parts. Its handle still reads valid until the engine frees it; reading its capsule failed the clean-up, which stopped the vehicles for the match and took the ride's exit view with it (GS01, Dec 24: camera left in the body after a destroyed Grav Cycle).",
+      "code": [
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_spawn.lua",
+        "lua/client.lua"
+      ],
+      "in_game": "pending (#1107): on a test server, have a Grav Cycle destroyed under you (by a bot or a teammate's fire). The view must be normal first person at once, the wreck shown, and vehicles must still work afterwards. Send the VEHICLE_EXIT_VIEW and VEHICLE_ lines from the Starter events log.",
+      "depends_on": [
+        "env.destroyed, the engine's own IsValid in client.lua, reaching the spawn service through vehicle_station.lua's ctx."
+      ],
+      "guards": [
+        "test_vehicle_replica_release.VehicleReplicaRelease.test_guard_a_deleted_replica_without_its_capsule_is_let_go",
+        "test_vehicle_replica_release.VehicleReplicaRelease.test_guard_a_deleted_replica_with_its_capsule_is_let_go_untouched",
+        "test_vehicle_replica_release.VehicleReplicaRelease.test_guards_fail_without_the_engine_check",
+        "test_vehicle_replica_release.VehicleReplicaRelease.test_a_live_replica_is_restored_and_a_foreign_capsule_still_refused"
+      ]
+    },
+    {
+      "id": "vehicle-exit-view-after-stop",
+      "issues": [
+        1107
+      ],
+      "must_stay_active": true,
+      "summary": "A ride that ends as the vehicles stop (an error, the match, leaving) still gets its exit view: the restore already armed runs on its own timer to the end, with the same checks and time limits as vehicle-exit-view. Before, stopping dropped it and left the camera in the body.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "in_game": "pending (#1107): on a test server, have a Grav Cycle destroyed under you (by a bot or a teammate's fire). The view must be normal first person at once, the wreck shown, and vehicles must still work afterwards. Send the VEHICLE_EXIT_VIEW and VEHICLE_ lines from the Starter events log.",
+      "depends_on": [
+        "release() arming the restore for our own view (vehicle-exit-view); restoreEyes() and checkEyes() ending it themselves.",
+        "env.live() saying when this world is gone."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_when_the_vehicles_stop_after_the_pawn_changed",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_when_the_vehicles_stop_while_still_seated",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_after_a_stop_ends_when_the_world_is_gone",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_guards_fail_when_a_stop_drops_the_restore"
+      ]
+    },
+    {
+      "id": "vehicle-runtime-restart",
+      "issues": [
+        1107
+      ],
+      "summary": "One error no longer leaves the Starter's vehicles off for the rest of the match. The vehicle runtime says when an error stop cleaned up fully (service.failed); the Starter then starts the vehicles again 2 s later, at most 3 times in one match. A stop that could not clean up stays off, as before, because a second start would find its parts. The host ignores the flag.",
+      "code": [
+        "runtime-fixes/vehicle_runtime.lua",
+        "lua/client.lua"
+      ],
+      "in_game": "pending (#1107): no way to cause it on purpose in a match; look for VEHICLE_RESTART lines in the Starter events log after any VEHICLE_UNAVAILABLE.",
+      "depends_on": [
+        "vehicle_runtime.lua's close() setting closed only once service.close() has released everything.",
+        "client.lua starting a fresh runtime when vehicles is nil, with the same controller and game state checks."
+      ],
+      "guards": [
+        "test_vehicle_runtime_restart.VehicleRuntimeRestart.test_guard_an_error_stop_that_cleaned_up_may_start_again",
+        "test_vehicle_runtime_restart.VehicleRuntimeRestart.test_guard_an_error_stop_that_could_not_clean_up_may_not",
+        "test_startup_audio.StartupAudioTest.test_guard_vehicles_start_again_after_an_error_that_cleaned_up",
+        "test_startup_audio.StartupAudioTest.test_guard_vehicles_that_could_not_clean_up_stay_off",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_error_stop_says_whether_vehicles_may_start_again"
+      ]
     }
 ]
 }

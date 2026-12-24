@@ -15,6 +15,9 @@ return function(env)
   -- Depends on: the vehicle runtime's env.fieldIgnores (host network.lua, client client.lua).
   local ctx={world=world,sys=scope(),scope=scope,valid=valid,paired=paired,replica=not env.host,
     shapes=env.shapes,rows=env.rows,signature=env.signature,report=env.report,fieldIgnores=env.fieldIgnores,
+    -- FIX(vehicle-deleted-replica) #1107 [MUST STAY ACTIVE]: the engine's word on a deleted hull reaches the spawn
+    -- service. Depends on: env.destroyed from network.lua (host) and client.lua (Starter).
+    destroyed=env.destroyed,
     load_class=function(name)return StaticFindObject('/Script/Engine.'..name)end}
   if env.host then
    -- No fallback to a simulated clear pad. The caller must verify occupancy

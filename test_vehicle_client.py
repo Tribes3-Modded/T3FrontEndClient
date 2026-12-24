@@ -1,6 +1,7 @@
 """Offline TA-VEH player runtime. Fake native actors, replication and clock, real station tick."""
 from pathlib import Path
 import unittest
+import unittest.mock
 
 from lupa.lua54 import LuaRuntime
 
@@ -28,12 +29,18 @@ function gs:HasMatchEnded() return ended end
 gs.r_GameplayPhaseInfo={Phase={TagName={ToString=function() return phase end}}}
 function clock:GetTimeSeconds(w) assert(w==world);return now end
 function clock:IsGamePaused() return false end
+-- One runtime timer, plus one more for the exit view that outlives a stopped runtime (#1107).
 function ExecuteInGameThreadWithDelay(ms,fn)
- assert((ms==16 or ms==1) and scheduled==nil);delay=ms;scheduled=fn;return 1
+ assert(ms==16 or ms==1)
+ if scheduled==nil then delay=ms;scheduled=fn else assert(side==nil,'two extra timers');side=fn end
+ return 1
 end
 function tick(down,dt)
  keys=down or {};now=now+(dt or .2)
- local run=assert(scheduled,'scheduled tick missing');scheduled=nil;run()
+ local run,extra=scheduled,side;scheduled,side=nil,nil
+ assert(run or extra,'scheduled tick missing')
+ if run then run() end
+ if extra then extra() end
 end
 function report(message)
  events[#events+1]=message
@@ -532,6 +539,75 @@ class VehicleClientTests(unittest.TestCase):
             assert(changes==2)
         """)
         self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=60|body_hidden=0'])
+
+    # FIX(vehicle-exit-view-after-stop) #1107 [MUST STAY ACTIVE]: the vehicles stop as the ride ends (an error, the
+    # match, leaving). The exit view still comes back.
+    STOPS = {
+        'after_the_pawn_changed': "possess(p);tick();service.stop()",
+        'while_still_seated': "service.stop();possess(p)",
+    }
+
+    def stopped_exit(self, stop):
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("assert(camera and not camera.dead)")
+        run(stop)
+        run("""
+            assert(camera.dead)
+            pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+            for _=1,6 do if scheduled or side then tick() end end
+            assert(scheduled==nil and side==nil,'the restore never ended')
+        """)
+        return self.lua.globals().changes, self.exit_view_lines()
+
+    def test_guard_exit_view_comes_back_when_the_vehicles_stop_after_the_pawn_changed(self):
+        changes, lines = self.stopped_exit(self.STOPS['after_the_pawn_changed'])
+        self.assertEqual((changes, lines), (2, ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1']))
+
+    def test_guard_exit_view_comes_back_when_the_vehicles_stop_while_still_seated(self):
+        changes, lines = self.stopped_exit(self.STOPS['while_still_seated'])
+        self.assertEqual((changes, lines), (2, ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1']))
+
+    def test_exit_view_after_a_stop_ends_when_the_world_is_gone(self):
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("possess(p);tick();service.stop();live=false;for _=1,3 do if scheduled or side then tick() end end")
+        self.assertEqual(self.lua.globals().changes, 0)
+        self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|skipped|world'])
+        self.assertIsNone(self.lua.globals().scheduled)
+        self.assertIsNone(self.lua.globals().side)
+
+    def test_exit_view_guards_fail_when_a_stop_drops_the_restore(self):
+        source = (RUNTIME / 'vehicle_view.lua').read_text('utf-8')
+        call = "  closed,resume=true,nil\n  finish()"
+        self.assertEqual(source.count(call), 1)
+        real = Path.read_text
+
+        def without(path, *args, **kwargs):
+            text = real(path, *args, **kwargs)
+            return text.replace(call, "  closed,resume,returning,checking=true,nil,nil,nil") if path.name == 'vehicle_view.lua' else text
+        with unittest.mock.patch.object(Path, 'read_text', without):
+            for stop in self.STOPS.values():
+                changes, lines = self.stopped_exit(stop)
+                self.assertEqual((changes, lines), (0, []))
+
+    def test_guard_an_error_stop_says_whether_vehicles_may_start_again(self):
+        # FIX(vehicle-runtime-restart) T3BackEndServer#1107: only a stop that cleaned up fully may be restarted.
+        for cleaned in (True, False):
+            with self.subTest(cleaned=cleaned):
+                run = self.start()
+                run("possess(vehicle(13,'scout_flier'));tick();tick()")
+                if not cleaned:
+                    run("service.close=function() return false,'held' end")
+                run("""
+                    function clock:GetTimeSeconds() error('clock broke') end
+                    tick()
+                    assert(scheduled==nil or side==nil)
+                """)
+                lua = self.lua.globals()
+                self.assertEqual(lua.service.failed, True if cleaned else None)
+                self.assertTrue(any(e.startswith('VEHICLE_UNAVAILABLE|') for e in lua.events.values()))
+                self.lua.execute("events={}")
 
     def test_exit_view_stays_quiet_while_still_seated(self):
         # FIX(vehicle-exit-view) #749: a ride that ends without an exit (still seated) is not reported.

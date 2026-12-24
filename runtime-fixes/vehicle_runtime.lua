@@ -102,6 +102,9 @@ return function(env)
   if not ok then
    pcall(close)
    env.report('VEHICLE_UNAVAILABLE|'..tostring(why):sub(1,180))
+   -- FIX(vehicle-runtime-restart) #1107: the caller may start vehicles again only after this stop cleaned up fully.
+   -- Depends on: close() setting closed only once service.close() has released everything.
+   if closed then service.failed=true end
   end
  end
  schedule()

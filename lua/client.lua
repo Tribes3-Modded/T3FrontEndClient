@@ -83,6 +83,7 @@ local asset_pack_runtime=function(env)
  local HORIZONTAL_CM,VERTICAL_CM=425,650
  local shapes,failed,built,used,world,actorsPlaced,teamWait=nil,false,{},{},nil,false,{}
  local vehicles,owner,vehicleState
+ local restartMatch,restarts,restartAt,restartRefused
  local vehiclePads,padMeshes,sceneryMeshes={},{},{}
  local posing={}  -- skeletal models drawn hidden until their pose is checked
  local turrets,turretClock,turretHooked,turretTimer
@@ -600,6 +601,22 @@ local asset_pack_runtime=function(env)
    if row.asset_pack_gameplay.vehicles and valid(pc) and pc:IsLocalPlayerController() then
     if vehicles and (not valid(owner) or owner:GetAddress()~=pc:GetAddress()
        or not valid(vehicleState) or vehicleState:GetAddress()~=gs:GetAddress()) then reset() end
+    -- FIX(vehicle-runtime-restart) T3BackEndServer#1107: one error no longer leaves the vehicles off for the rest of
+    -- the match. Vehicles that stopped on an error and cleaned up fully start again 2 s later, at most 3 times in one
+    -- match. Vehicles that could not clean up stay off, as before: a second start would find their parts.
+    -- Depends on: vehicle_runtime.lua setting service.failed only after a complete close.
+    if vehicles and vehicles.failed then
+     local match=gs:GetAddress()
+     if restartMatch~=match then restartMatch,restarts,restartAt,restartRefused=match,0,nil,nil end
+     if restarts>=3 then
+      if not restartRefused then restartRefused=true;report('VEHICLE_RESTART_REFUSED|limit') end
+     elseif not restartAt then restartAt=os.clock()+2
+     elseif os.clock()>=restartAt then
+      restarts,restartAt=restarts+1,nil
+      report('VEHICLE_RESTART|'..restarts)
+      vehicles,owner,vehicleState=nil,nil,nil
+     end
+    end
     -- Startup immediately scans replicated models. Wait for this controller's
     -- state before binding the existing fleet, including on a late join.
     if not vehicles and valid(pc.PlayerState) then
@@ -609,8 +626,29 @@ local asset_pack_runtime=function(env)
      -- means a lobby on its defaults. The vehicle files read them from env.vehicle_rules, as on the host.
      -- Depends on: client_entry writing --client-rules into this line.
      local clientRules=nil
+     -- FIX(vehicle-deleted-replica) T3BackEndServer#1107 [MUST STAY ACTIVE]: UE4SS calls a deleted actor valid until
+     -- the engine frees it; the engine's own IsValid tells a hull the host has removed from one still here. Looked up
+     -- the first time it is asked; if the engine has none, that is reported once and only UE4SS's word is left.
+     -- Depends on: vehicle_spawn.lua unbind_replica asking env.destroyed before it touches a replica's parts.
+     local validSystem,engineValid,validityMissing
+     local function destroyed(o)
+      if not valid(o) then return true end
+      if not engineValid and not validityMissing then
+       local ok,why=pcall(function()
+        local path='/Script/Engine.KismetSystemLibrary:IsValid'
+        signature(path,{{'Object','ObjectProperty',0},{'ReturnValue','BoolProperty',8}})
+        validSystem,engineValid=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary'),StaticFindObject(path)
+        assert(valid(validSystem) and valid(engineValid),'vehicle_native_validity_required')
+       end)
+       if not ok then
+        validityMissing,engineValid=true,nil
+        report('VEHICLE_VALIDITY_UNAVAILABLE|'..tostring(why):sub(1,160))
+       end
+      end
+      return engineValid~=nil and engineValid(validSystem,o)~=true
+     end
      local vehicleEnv
-     vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+     vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       vehicle_rules=(clientRules or {}).vehicle,
       -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for
       -- the vehicle's own team as its fleet record holds it (as the host). No record, or a failure, leaves out none;
