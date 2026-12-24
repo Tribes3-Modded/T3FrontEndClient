@@ -292,8 +292,9 @@ local asset_pack_runtime=function(env)
      -- a bad plain actor is skipped, not the map.
      -- Depends on: asset_pack_shapes.pack_actors returning the pair count third and the skipped actors fourth.
      assert(not row.asset_pack_gameplay.vehicles or (stationPairs or 0)>0,'vehicle_station_pair_required')
-     local kept=row.asset_pack_actors~=nil and module().kept_actors(row.asset_pack_actors,skipped) or nil
-     local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,kept)
+     -- The map's whole list counts as its pack placements, as on the host: a map whose only pack objects are
+     -- skipped plays on.
+     local placed,none=module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)
      assert(placed,tostring(none)..'='..tostring(id))
      for index,entry in ipairs(layout) do
       local made,reason=module().placement_shapes(row.asset_pack_gameplay,entry.role,entry.source_transform,

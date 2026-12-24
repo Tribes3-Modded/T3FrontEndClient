@@ -229,7 +229,7 @@ class PlainActorSkipClientTest(unittest.TestCase):
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         self.assertIn("assert(not row.asset_pack_gameplay.vehicles or (stationPairs or 0)>0,'vehicle_station_pair_required')",
                       client)
-        self.assertIn('module().pack_placements(row.asset_pack_gameplay,roles,kept)', client)
+        self.assertIn('module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)', client)
         self.assertIn('for _,packActor in ipairs(module().kept_actors(row.asset_pack_actors,skipped)) do', client)
         self.assertIn("if not actor and module().PLAIN_ROLES[packActor.role] then", client)
         self.assertIn("assert(actor,'actor_failed='", client)
