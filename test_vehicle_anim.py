@@ -280,11 +280,17 @@ class VehicleAnimationTests(unittest.TestCase):
          local slot,source,name=...
          assert(slot==1 and source==nil and name=='None')
          local mid=object('MID'..slot)
-         function mid:SetTextureParameterValue(p,t) swaps[#swaps+1]=p..':'..t.name:match('[%w_]+$') end
+         -- Both bindings of the slot's texture change together: the glow follows the diffuse.
+         function mid:SetTextureParameterValue(p,t)
+          local frame=t.name:match('[%w_]+$')
+          if p=='DiffuseColor:T_blink' then swaps[#swaps+1]='Diffuse:'..frame
+          else assert(p=='EmissiveColor:T_blink' and swaps[#swaps]=='Diffuse:'..frame,'emissive follows diffuse');glows=(glows or 0)+1 end
+         end
          return mid
         end
         -- T2's own values (tsShape.cc:1385): 30 ticks per second, holds of 3 and 4 ticks.
-        station.flipbooks={{slot=1,parameter='Diffuse',textures={tex('T_a'),tex('T_b')},ends={3/30,7/30},
+        station.flipbooks={{slot=1,parameters={'DiffuseColor:T_blink','EmissiveColor:T_blink'},
+                            textures={tex('T_a'),tex('T_b')},ends={3/30,7/30},
                             frames={1,2},total=7/30}}
         station.sequences[2].flipbooks={slots={1},start=0.05}
     """
@@ -311,6 +317,7 @@ class VehicleAnimationTests(unittest.TestCase):
             step(.1);assert(swaps[5]=='Diffuse:T_a',table.concat(swaps,','))     -- clip 0.21: 0.027 (forward: entry 1)
             -- A finished clip holds its entry.
             step(1);local held=#swaps;step(1);step(1);assert(#swaps==held)
+            assert(glows==#swaps,'every swap reaches the emissive binding too')
         """, setup)
 
     def test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0(self):

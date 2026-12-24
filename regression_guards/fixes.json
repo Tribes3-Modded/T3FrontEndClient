@@ -1527,7 +1527,7 @@
     {
       "id": "vehicle-anim-flipbooks",
       "issues": [1070],
-      "summary": "vehicle_anim.lua shows a flipbook's entry for its driving thread's time (clip position plus the sequence's start), wrapping only past the total, each entry running to its end time inclusive, entry 0 with no driving thread; the driving thread is the first listing the slot by non-blend, priority, then sequence name. A frame is a texture swap on a dynamic material instance, only when the entry changes; a flipbook that fails is reported and dropped, never the model (T3BackEndServer#1070).",
+      "summary": "vehicle_anim.lua shows a flipbook's entry for its driving thread's time (clip position plus the sequence's start), wrapping only past the total, each entry running to its end time inclusive, entry 0 with no driving thread; the driving thread is the first listing the slot by non-blend, priority, then sequence name. A frame is a texture swap on a dynamic material instance, on every parameter the slot lists (diffuse and emissive), only when the entry changes; a flipbook that fails is reported and dropped, never the model (T3BackEndServer#1070).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
       ],
@@ -1546,7 +1546,7 @@
     {
       "id": "asset-pack-flipbooks",
       "issues": [1070],
-      "summary": "The client's copy of the shared contract passes a played flipbook's entry end times, frame textures and texture parameter, each played sequence's flipbook slots and start, and each sequence's thread to the player only when the pack carries them; a bad flipbook or thread drops those fields alone, never the animation (T3BackEndServer#1070).",
+      "summary": "The client's copy of the shared contract passes a played flipbook's entry end times, frame textures and texture parameter, each played sequence's flipbook slots and start, and each sequence's thread to the player only when the pack carries them, re-checking every field and catching arithmetic errors; a bad flipbook, flipbook row or thread drops that row alone, never the animation or the others (T3BackEndServer#1070).",
       "code": [
         "asset_pack_contract.py"
       ],

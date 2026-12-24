@@ -101,9 +101,10 @@ return function(env)
  -- wraps, reverses and resumes with the clip; with no driving thread it shows entry 0. The driving thread is the
  -- first whose clip lists the slot: non-blend before blend, then higher priority, then sequence name (T2's order
  -- between equal threads is unstable, so the pack marks such a shape open). A frame is a texture swap on a
- -- dynamic instance of the slot's material, only when the entry changes.
+ -- dynamic instance of the slot's material, only when the entry changes, on every parameter the slot binds its texture
+ -- to (a self-illuminating slot binds it as diffuse and emissive, so the glow changes with it).
  -- Depends on: asset_pack_contract._scenery_flipbooks passing ends, frames (1-based texture indices), total,
- -- parameter and textures; the dynamic instances being made before the spin copy takes the component's materials.
+ -- parameters and textures; the dynamic instances being made before the spin copy takes the component's materials.
  local function entryAt(f,time)
   -- Only a time past the total wraps (T2 truncates toward zero), so a time before the list shows entry 0.
   if f.total>0 and time>f.total then time=time-f.total*math.floor(time/f.total) end
@@ -113,7 +114,9 @@ return function(env)
  local function flipbooks(item,c)
   local list={}
   for _,row in ipairs(item.spec.flipbooks) do
-   local f={slot=row.slot,parameter=FName(row.parameter),ends=row.ends,frames=row.frames,total=row.total,textures={}}
+   local f={slot=row.slot,parameters={},ends=row.ends,frames=row.frames,total=row.total,textures={}}
+   for i,name in ipairs(row.parameters) do f.parameters[i]=FName(name) end
+   assert(#f.parameters>0,'flipbook_parameters')
    for i,path in ipairs(row.textures) do
     local full=path..'.'..assert(path:match('([^/]+)$'),'flipbook_texture_path')
     local t=StaticFindObject(full)
@@ -146,7 +149,7 @@ return function(env)
    end
    local entry=best and entryAt(f,clock(best,now)+start) or 1
    if entry~=f.entry then
-    f.mid:SetTextureParameterValue(f.parameter,f.textures[f.frames[entry]])
+    for _,name in ipairs(f.parameters) do f.mid:SetTextureParameterValue(name,f.textures[f.frames[entry]]) end
     f.entry=entry
    end
   end

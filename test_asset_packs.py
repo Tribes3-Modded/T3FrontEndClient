@@ -865,8 +865,9 @@ class SceneryAnimationTest(unittest.TestCase):
         # FIX(asset-pack-flipbooks) guard (T3BackEndServer#1070).
         entry = self.entry()
         folder = '/Game/Community/AssetPacks/TA/BASE/VehicleStation'
+        entry['model']['mesh'] = folder + '/SK_STN_Vehicle'
         entry['model']['materials'] = [{'slot': 1, 'ifl': {
-            'fps': 30, 'total_ticks': 5, 'parameter': 'Diffuse',
+            'fps': 30, 'total_ticks': 5, 'parameter': ['DiffuseColor:T_x', 'EmissiveColor:T_x'],
             'unique_frames': [{'texture': 'a', 'asset': folder + '/T_a'}, {'texture': 'b', 'asset': folder + '/T_b'}],
             'frames': [{'texture': 'a', 'duration_frames': 3}, {'texture': 'b', 'duration_frames': 2}]}}]
         rows = {row['name']: row for row in entry['model']['animation']['sequences']}
@@ -875,7 +876,7 @@ class SceneryAnimationTest(unittest.TestCase):
         for name in ('IdleClosed', 'Collapse'):
             rows[name]['thread'] = {'name': 'power', 'priority': 1, 'blend': False}
         spec = apc._scenery_animation(entry)
-        self.assertEqual(spec['flipbooks'], [{'slot': 1, 'parameter': 'Diffuse',
+        self.assertEqual(spec['flipbooks'], [{'slot': 1, 'parameters': ['DiffuseColor:T_x', 'EmissiveColor:T_x'],
                                               'textures': [folder + '/T_a', folder + '/T_b'],
                                               'ends': [0.1, 5 / 30], 'frames': [1, 2], 'total': 5 / 30}])
         played = {row['name']: row for row in spec['sequences']}
@@ -888,6 +889,15 @@ class SceneryAnimationTest(unittest.TestCase):
         kept = apc._scenery_animation(entry)
         self.assertEqual(kept['rest'], 'IdleClosed')
         self.assertNotIn('flipbooks', kept)
+        self.assertEqual({row['name']: row for row in kept['sequences']}['Deploy']['thread']['name'], 'activate')
+        # A list too long to time, or a priority float, never reaches the player; the rest does.
+        entry['model']['materials'][0]['ifl'].update(total_ticks=10 ** 400 + 2)
+        entry['model']['materials'][0]['ifl']['frames'][0]['duration_frames'] = 10 ** 400
+        rows['Deploy']['thread']['priority'] = 1.5
+        kept = apc._scenery_animation(entry)
+        self.assertNotIn('flipbooks', kept)
+        self.assertNotIn('thread', {row['name']: row for row in kept['sequences']}['Deploy'])
+        apc.lua_value(kept)
 
     def test_a_reverse_row_reaches_the_player_only_when_the_pack_carries_it(self):
         # FIX(asset-pack-trigger-reverse) guard (T3BackEndServer#1070).
