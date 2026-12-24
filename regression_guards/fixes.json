@@ -1511,7 +1511,7 @@
     {
       "id": "vehicle-anim-part-visibility",
       "issues": [798],
-      "summary": "vehicle_anim.lua shows and hides a model's parts from the pack's visibility (T2's object visibility): each object takes its value from the first running thread whose sequence lists it (the flipbooks' order), read between keyframes (cyclic wraps), else its default; a bone is hidden while every object on it is at or below the cutoff and never while a bone below it carries a shown object (reported once as ASSET_PACK_PARTS_NESTED); the spin copy hides the same bones; any failure shows every part again (ASSET_PACK_PARTS_STATIC) and the animation plays on (T3BackEndServer#1086).",
+      "summary": "vehicle_anim.lua shows and hides a model's parts from the pack's visibility (T2's object visibility): each object takes its value from the first running thread whose sequence lists it (the flipbooks' order), read between keyframes (cyclic wraps; a change whose square is above the pack's visibility_jump switches halfway), else its default; a bone is hidden while every object on it is at or below the cutoff and never while a bone below it carries a shown object (reported once as ASSET_PACK_PARTS_NESTED); the spin copy hides the same bones; any failure shows every part again (ASSET_PACK_PARTS_STATIC) and the animation plays on (T3BackEndServer#1086).",
       "code": [
         "runtime-fixes/vehicle_anim.lua"
       ],

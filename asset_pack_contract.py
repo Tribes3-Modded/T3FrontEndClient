@@ -576,6 +576,9 @@ def _scenery_animation(entry):
                 cutoff = animation.get('visibility_cutoff')
                 extra['visibility_cutoff'] = (float(cutoff['value']) if isinstance(cutoff, dict)
                                               and _share(cutoff.get('value')) and cutoff['value'] < 1 else 0.0)
+                jump = animation.get('visibility_jump')
+                if isinstance(jump, dict) and _share(jump.get('value')) and jump['value'] < 1:
+                    extra['visibility_jump'] = float(jump['value'])
             # FIX(asset-pack-scenery-loop) #1083: a rest the source loops for as long as the object exists (T2's
             # cyclic Power) reaches the player as loop, only when the pack says so.
             # Depends on: validate_asset_pack.check_animation checking states.loop and refusing to reverse it.

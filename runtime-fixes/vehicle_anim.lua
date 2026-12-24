@@ -185,7 +185,8 @@ return function(env)
  -- part again, as cooked.
  -- Depends on: asset_pack_contract passing parts, visibility_cutoff and sequences[].visibility
  -- (asset-pack-part-visibility); each object being bound to the bone the pack names.
- local function valueAt(v,values,pos,length)
+ -- A change whose square is above the pack's jump (T2: 0 to 1) switches halfway; any other blends.
+ local function valueAt(v,values,pos,length,jump)
   local k=v.keyframes
   if k<=1 then return values[1] end
   local x=(length>0 and math.min(math.max(pos/length,0),1) or 0)*(v.cyclic and k or k-1)
@@ -194,7 +195,9 @@ return function(env)
   if v.cyclic then a,b=i%k+1,(i+1)%k+1
   elseif i>=k-1 then return values[k]
   else a,b=i+1,i+2 end
-  return values[a]+(values[b]-values[a])*(x-i)
+  local s1,s2,f=values[a],values[b],x-i
+  if jump and (s1-s2)^2>jump then return f<0.5 and s1 or s2 end
+  return s1+(s2-s1)*f
  end
  local function partsSetup(item,c)
   local parts={objects={},bones={},below={},hidden={}}
@@ -242,7 +245,7 @@ return function(env)
    for _,part in ipairs(e.row.visibility.parts) do
     if not taken[part.object] and parts.objects[part.object] then
      taken[part.object]=true
-     value[part.object]=valueAt(e.row.visibility,part.vis,pos,e.th.length)
+     value[part.object]=valueAt(e.row.visibility,part.vis,pos,e.th.length,item.spec.visibility_jump)
     end
    end
   end
@@ -267,11 +270,14 @@ return function(env)
    end
   end
  end
+ -- Every bone the pack names, on each component on its own: a hide or unhide that failed halfway leaves none hidden.
  local function showAll(item)
   local parts=item.parts
   item.parts=nil
-  for name,hidden in pairs(parts and parts.hidden or {}) do
-   if hidden then pcall(setBone,item,name,false) end
+  for name in pairs(parts and parts.bones or {}) do
+   for _,comp in ipairs({item.source,item.pose}) do
+    pcall(function() if valid(comp) then comp:UnHideBoneByName(FName(name)) end end)
+   end
   end
  end
  local function partsTick(item,now)

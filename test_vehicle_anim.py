@@ -479,6 +479,7 @@ class VehicleAnimationTests(unittest.TestCase):
         for i=7,53 do inner[i]=0 end
         station.sequences[2].visibility={cyclic=false,keyframes=53,parts={{object=27,vis=screen},{object=3,vis=inner}}}
         station.visibility_cutoff=0.01
+        station.visibility_jump=0.99
     """
 
     def test_a_part_hidden_at_rest_stays_hidden_until_its_sequence_shows_it(self):
@@ -495,7 +496,11 @@ class VehicleAnimationTests(unittest.TestCase):
             assert(h['PadInner128'],'the cutoff hides what the source does not draw')
             step(.1067)                                -- keyframe 11.1: PadInner gone
             assert(h['Screen128'] and h['PadInner128'])
-            step(.2)                                   -- keyframe 22.3: the Screen shows
+            step(.1643)                                -- keyframe 20.3: a jump from 0 to 1 holds 0 until halfway
+            assert(h['Screen128'],'a jump switches halfway, never blends')
+            step(.0072)                                -- keyframe 20.7: past halfway, 1
+            assert(not h['Screen128'])
+            step(.0285)                                -- keyframe 22.3: the Screen shows
             assert(not h['Screen128'] and h['PadInner128'] and not h['Pad-1'])
             step(1)                                    -- the clip ends and holds its last keyframe
             assert(not h['Screen128'] and h['PadInner128'])
@@ -599,6 +604,20 @@ class VehicleAnimationTests(unittest.TestCase):
             local copy=padActor.added[1]
             assert(padMesh.hiddenBones['Cap'] and copy.hiddenBones['Cap'])
         """, "pad.parts={{object=2,bone='Cap',vis=0}}")
+        # A hide that fails halfway (the mesh hid it, the copy threw) is undone: no bone stays hidden.
+        self.run_lua("""
+            ready()
+            local copy=padActor.added[1]
+            function copy:HideBoneByName() error('copy hide') end
+            assert(not padMesh.hiddenBones['Cap'])
+            service.pad('pad1',3,false,now);step(.1)
+            assert(padMesh.plays[2]=='A_STN_VehicleSpawner_Deploy',table.concat(padMesh.plays,','))
+            assert(seen('ASSET_PACK_PARTS_STATIC|id=pad1|role=vehicle_pad|reason=') and seen('copy hide'))
+            assert(next(padMesh.hiddenBones)==nil and next(copy.hiddenBones)==nil,'no bone stays hidden')
+        """, """
+            pad.parts={{object=2,bone='Cap',vis=1}}
+            pad.sequences[2].visibility={cyclic=false,keyframes=1,parts={{object=2,vis={0}}}}
+        """)
 
     def test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): art on art never stops the model.
