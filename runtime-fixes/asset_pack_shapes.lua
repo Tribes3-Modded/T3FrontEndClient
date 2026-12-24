@@ -554,39 +554,66 @@ end
 local MEASURED={measured(0,QUERY_AND_PHYSICS,'22222222022222222022202200222222'),   -- ActorMesh
                 measured(16,QUERY_ONLY,'00002000022222120002201200222222')}       -- BoxCollision
 
--- A map's pack actors (editor_layout pack_actors), checked against its rows: the count, or nil and why, then the
--- number of vehicle station and pad pairs. Each is {id, role, team, source_transform, linked}: a station and its pad
--- name each other and share a team. A plain actor (PLAIN_ROLES) names no link.
+-- A map's pack actors (editor_layout pack_actors), checked against its rows: the count of actors to place, or nil and
+-- why, then the number of vehicle station and pad pairs, then the actors to skip ({id=reason}). Each is {id, role,
+-- team, source_transform, linked}: a station and its pad name each other and share a team. A plain actor
+-- (PLAIN_ROLES) names no link.
+-- FIX(asset-pack-plain-actor-skip) #1117: a plain actor whose team, role row or shapes are bad is skipped, not the
+-- match: it is a decoration with no gameplay yet (#1103). Host and Starter run this on the same rows, so they skip
+-- the same actors and build collision for the same set. A bad station or pad, or a malformed table, still refuses
+-- the map: vehicles need them.
+-- Depends on: callers placing only kept_actors and reporting each skip; PLAIN_ROLES naming only gameplay-free roles.
 local function pack_actors(rows,actors)
- if actors==nil then return 0,nil,0 end
+ if actors==nil then return 0,nil,0,{} end
  if type(rows)~='table' or type(rows.roles)~='table' then return nil,'actors_without_asset_packs' end
  if type(actors)~='table' or #actors<1 or #actors>MAX_ACTORS then return nil,'actors' end
  for key in pairs(actors) do
   if math.type(key)~='integer' or key<1 or key>#actors then return nil,'actors' end
  end
- local byId={}
+ local byId,skipped,count={},{},0
  for index,actor in ipairs(actors) do
   if type(actor)~='table' or type(actor.id)~='string' or not actor.id:match('^[%w_:-]+$') or #actor.id>64
-     or byId[actor.id] or not team_allowed(actor.role,actor.team)
-     or (not ACTOR_ROLES[actor.role] and actor.linked~=nil) then
+     or byId[actor.id] or not (ACTOR_ROLES[actor.role] or PLAIN_ROLES[actor.role]) then
    return nil,'actor_'..index
   end
-  if not rows.roles[actor.role] then return nil,'actor_role_missing='..actor.role end
   byId[actor.id]=actor
+  if PLAIN_ROLES[actor.role] then
+   if actor.linked~=nil then skipped[actor.id]='linked'
+   elseif not team_allowed(actor.role,actor.team) then skipped[actor.id]='team'
+   elseif not rows.roles[actor.role] then skipped[actor.id]='role_missing' end
+  else
+   if not team_allowed(actor.role,actor.team) then return nil,'actor_'..index end
+   if not rows.roles[actor.role] then return nil,'actor_role_missing='..actor.role end
+  end
  end
  local pairs_found=0
  for index,actor in ipairs(actors) do
-  if ACTOR_ROLES[actor.role] then
+  if skipped[actor.id] then
+   -- already skipped
+  elseif PLAIN_ROLES[actor.role] then
+   local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
+   if shapes then count=count+1 else skipped[actor.id]='shapes_'..tostring(why) end
+  else
    local other=byId[actor.linked]
    if not other or other.linked~=actor.id or other.role~=ACTOR_ROLES[actor.role] or other.team~=actor.team then
     return nil,'actor_link_'..index
    end
    if actor.role=='vehicle_station' then pairs_found=pairs_found+1 end
+   local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
+   if not shapes then return nil,'actor_'..index..'_'..tostring(why) end
+   count=count+1
   end
-  local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
-  if not shapes then return nil,'actor_'..index..'_'..tostring(why) end
  end
- return #actors,nil,pairs_found
+ return count,nil,pairs_found,skipped
+end
+
+-- The actors pack_actors kept, in the map's order: what host and Starter place.
+local function kept_actors(actors,skipped)
+ local kept={}
+ for _,actor in ipairs(type(actors)=='table' and actors or {}) do
+  if not (skipped or {})[actor.id] then kept[#kept+1]=actor end
+ end
+ return kept
 end
 
 -- Spawn one pack actor and give it its shapes. ue = {valid, report, load_class(path), spawn(transform)}, spawn
@@ -615,4 +642,4 @@ return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
         pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,
-        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED}
+        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors}

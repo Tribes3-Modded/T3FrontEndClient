@@ -234,11 +234,15 @@ def station_pairs(text):
             row, at = _station_fields(text, at)
             name, frame = row['id'], row['source_transform']
             linked = row['role'] in LINKED_ACTOR_ROLES
-            if (not isinstance(name, str) or name in actors or not actor_team_allowed(row['role'], row['team'])
-                    or (linked and not isinstance(row['linked'], str)) or (not linked and 'linked' in row)
-                    or not isinstance(frame, dict) or not vector(frame['position_cm'])):
+            # FIX(asset-pack-plain-actor-skip) #1117: a bad plain actor is skipped by host and Starter, so it never
+            # refuses the vehicles opt-in either; a bad station or pad, or an unknown role, still does.
+            # Depends on: asset_pack_shapes.pack_actors skipping the same plain rows.
+            if not isinstance(name, str) or name in actors or not (linked or row['role'] in PLAIN_ACTOR_ROLES):
                 return False
-            q, scale = frame['rotation_xyzw'], frame.get('scale', [1, 1, 1])
+            if linked and (not actor_team_allowed(row['role'], row['team']) or not isinstance(row['linked'], str)
+                           or not isinstance(frame, dict) or not vector(frame['position_cm'])):
+                return False
+            q, scale = (frame['rotation_xyzw'], frame.get('scale', [1, 1, 1])) if linked else ([0, 0, 0, 1], [1, 1, 1])
             if (not vector(q, 4, 2) or abs(math.hypot(*q)-1) > .001 or not vector(scale, 3, 1000)
                     or scale[0] <= 0 or any(abs(n-scale[0]) > .000001 for n in scale)):
                 return False

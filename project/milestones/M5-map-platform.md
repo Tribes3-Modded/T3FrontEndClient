@@ -49,6 +49,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #807 Map sounds join the map objectives at preparation and would stop the map (backend #657)
 - [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
+- [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
 
 ## Progress log
 
@@ -180,3 +181,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-24: T3BackEndServer#657 step 2 (local reference/657-step2-play): map_sounds.py now ships in every Starter file list (release tree, player kit, desktop and dynamic builds, update ALLOWED), as Releases advised (no allow-ahead needed for versioned installs); the launcher's import bridge is gone and a built-kit test checks the module byte for byte. Review must-fix (zero playable rows keep today's ambients) and repeat gap on re-entry are in. Not played in game.
 - 2026-12-24: Dec 24: shared asset pack contract learns repair_station, the held repair_tool and neutral team 255; this Starter places station and neutral plain actors with their own model, never the vehicle scenery (#816, backend #1112), branch dev/aoakeley; targeted tests pass, nothing native checked.
 - 2026-12-24: Dec 24: the Starter draws each team's pack look (team_variants, team_materials, neutral 255) for retail placements and plain pack actors (#817, on #816), branch dev/aoakeley; targeted tests pass, nothing native checked.
+- 2026-12-24: Dec 24: this Starter skips the same bad plain pack actor the host skips (ASSET_PACK_ACTOR_SKIPPED), places the rest, and needs a real station pair for vehicles (T3BackEndServer#1117, branch dev/aoakeley after #818); targeted tests pass, nothing native checked.

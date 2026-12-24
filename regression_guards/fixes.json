@@ -3999,6 +3999,29 @@
         "test_asset_pack_roles.TeamLookDrawTest.test_retail_placements_pass_their_layout_team"
       ],
       "in_game": "Not checked in game; needs the full TA-BASE build with team looks (Tribes3MapTool#549, #586)."
+    },
+    {
+      "id": "asset-pack-plain-actor-skip",
+      "issues": [
+        1117
+      ],
+      "summary": "T3BackEndServer#1117: a plain pack actor with no gameplay yet whose team, link, role row or shapes are bad is skipped with an ASSET_PACK_ACTOR_SKIPPED line, from the same shared check the host runs on the same rows, so both build collision for the same set; an engine failure spawning one is skipped here only, and reported. Vehicles need a real station pair here too, as on the host. A bad station or pad still refuses the map.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared asset_pack_shapes.pack_actors returning the pair count third and the skipped actors fourth, with kept_actors (byte for byte the host's).",
+        "PLAIN_ROLES naming only roles without gameplay."
+      ],
+      "guards": [
+        "test_asset_pack_roles.PlainActorSkipClientTest.test_a_bad_plain_actor_is_skipped_and_the_others_placed",
+        "test_asset_pack_roles.PlainActorSkipClientTest.test_vehicles_need_a_real_pair_and_plain_failures_are_skips",
+        "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
+      ],
+      "in_game": "Not checked in game; needs the full TA-BASE build placing these objects."
     }
 ]
 }
