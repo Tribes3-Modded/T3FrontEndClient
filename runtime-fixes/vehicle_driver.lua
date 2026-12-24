@@ -99,7 +99,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
   env.signature('/Script/Engine.Controller:GetControlRotation',{{'ReturnValue','StructProperty',0}})
   env.signature('/Script/Engine.Pawn:AddMovementInput',{{'WorldDirection','StructProperty',0},
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
-  local read,step,mouse,accelerate=env.controlsFactory(pc,env.motion)
+  -- FIX(vehicle-own-mouse) T3BackEndServer#1157: the mouse moves the view by the player's own look on foot.
+  -- Depends on: env.look from vehicle_client.lua; without it the controls keep their fixed degrees per count.
+  local read,step,mouse,accelerate,degrees=env.controlsFactory(pc,env.motion,env.look and env.look.scale)
   local hover,flight
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
@@ -111,7 +113,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local yaw=row.pawn:K2_GetActorRotation().Yaw
   local drive=flight or hover and hover.drive
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
-          wheel=hover and hover.wheel and hover.wheel(yaw),fuel=drive and drive.pool(),drive=drive,flight=flight,pilot=flight and flight.pilot(yaw,0),role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
+          wheel=hover and hover.wheel and hover.wheel(yaw),fuel=drive and drive.pool(),drive=drive,flight=flight,pilot=flight and flight.pilot(yaw,0),role=row.role,team=row.team,mouse=mouse,degrees=degrees,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
           yaw=yaw}
  end
  local function matches(s,pc,row)
@@ -139,19 +141,24 @@ return function(env,world,view,floor,sweep,crowd,evict)
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
   local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.pilot,s.wheel)
+  -- FIX(vehicle-own-mouse) T3BackEndServer#1157: up and down by the player's own look, at most 20.3 degrees a frame (as
+  -- 140 counts were before).
+  -- Depends on: the controls' degrees().
+  local up=s.degrees and select(2,s.degrees(0,dy)) or dy*.145
+  up=math.max(-20.3,math.min(20.3,up))
   if s.hover then
    if not command.armed then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
    elseif s.hover.control=='mouse' then
     -- As much turn per count as the Shrike's nose gets.
-    s.stick=math.max(-1,math.min(1,s.stick+math.rad(math.max(-140,math.min(140,dy))*.145)/s.hover.mouse))
+    s.stick=math.max(-1,math.min(1,s.stick+math.rad(up)/s.hover.mouse))
    end
    command.stick=s.stick
    -- FIX(vehicle-view-pitch) T3BackEndServer#1104: the mouse looks up and down within the lobby's limits, as fast as
    -- the Shrike's nose takes it; the hull stays level.
    -- Depends on: vehicle_hover.lua's view; vehicle_view.lua's look(); the host reading the pitch sent below.
    if s.hover.view and command.armed then
-    s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+math.max(-140,math.min(140,dy))*.145)
+    s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+up)
    end
   end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037

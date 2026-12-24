@@ -1,14 +1,90 @@
 -- Private Direct vehicle controls (#258)
 -- FIX(vehicle-pad-and-binding) backend #890, Starter #258
 -- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
-return function(pc,motion)
+-- FIX(vehicle-own-mouse) T3BackEndServer#1157: the mouse turns a vehicle's view as far as the player's own look turns it
+-- on foot, with their own sensitivity and invert-Y. look() learns that from the game itself: on foot, how far the game
+-- turned the control rotation in one frame, over the mouse's analog value in that same frame (the value the driver reads
+-- from GetInputAnalogKeyState). Each axis takes the median of its last 15 such frames once 60% of them agree with it
+-- within 10%, and keeps the last such number. Frames without mouse movement, more than 45 degrees, a new body or a pitch
+-- near the limits don't count.
+-- Depends on: vehicle_client.lua reading twice, one frame apart, while the player looks around on foot;
+-- vehicle_driver.lua handing look's scale to the controls. Only an axis with no number yet uses FIXED below.
+local FIXED={yaw=.16,pitch=.145} -- degrees per count, only while the player's own look can't be read
+local function look(read,later)
+ local axes={yaw={list={}},pitch={list={}}}
+ local pending
+ local function wrap(a) return (a+180)%360-180 end
+ local function finite(n) return type(n)=='number' and n==n and math.abs(n)<math.huge end
+ local function add(axis,ratio)
+  if not finite(ratio) or ratio==0 then return end
+  local a=axes[axis]
+  table.insert(a.list,ratio)
+  if #a.list>15 then table.remove(a.list,1) end
+  if #a.list<5 then return end
+  local sorted={table.unpack(a.list)}
+  table.sort(sorted)
+  local m=sorted[(#sorted+1)//2]
+  local near=0
+  for _,r in ipairs(a.list) do if math.abs(r-m)<=math.abs(m)*.1 then near=near+1 end end
+  if near*10>=#a.list*6 then a.value=m end
+ end
+ -- a and b: two readings, b one frame after a.
+ local function pair(a,b)
+  if not (b.time>a.time and b.pawn==a.pawn) then return end
+  if b.delta and math.abs(b.time-a.time-b.delta)>b.delta*.25 then return end
+  local turned=wrap(b.yaw-a.yaw)
+  if b.dx~=0 and math.abs(turned)>1e-4 and math.abs(turned)<=45 then add('yaw',turned/b.dx) end
+  local up=wrap(b.pitch-a.pitch)
+  if b.dy~=0 and math.abs(up)>1e-4 and math.abs(up)<=45 and math.abs(wrap(a.pitch))<80 and math.abs(wrap(b.pitch))<80 then
+   add('pitch',up/b.dy)
+  end
+ end
+ local function reading()
+  local ok,r=pcall(read)
+  if not (ok and type(r)=='table' and finite(r.yaw) and finite(r.pitch) and finite(r.dx) and finite(r.dy)
+          and finite(r.time)) then return end
+  if not finite(r.delta) or r.delta<=0 then r.delta=nil end
+  return r
+ end
+ local L={}
+ -- ready(): whether the player still looks around on foot when the second reading is due.
+ function L.sample(ready)
+  local first=reading()
+  if not first or pending and first.time>=pending and first.time<pending+1 then return end
+  pending=first.time
+  local ok,queued=pcall(later,function()
+   pending=nil
+   local fine,yes=pcall(ready)
+   if not (fine and yes) then return end
+   local second=reading()
+   if second then pair(first,second) end
+  end)
+  if not ok or not queued then pending=nil end
+ end
+ -- Degrees per count for each axis, nil where the game hasn't shown it yet.
+ function L.scale() return axes.yaw.value,axes.pitch.value end
+ return L
+end
+local function controls(pc,motion,scale)
  local keys={}
- for _,name in ipairs({'W','S','A','D','SpaceBar','LeftControl','RightControl','LeftShift','E','Home','BackSpace'}) do
+ for _,name in ipairs({'W','S','A','D','Left','Right','SpaceBar','LeftControl','RightControl','LeftShift','E','Home',
+                       'BackSpace'}) do
   keys[name]={KeyName=FName(name)}
  end
  local mouseX,mouseY={KeyName=FName('MouseX')},{KeyName=FName('MouseY')}
  local function mouse()
   return pc:GetInputAnalogKeyState(mouseX),pc:GetInputAnalogKeyState(mouseY)
+ end
+ -- FIX(vehicle-own-mouse) T3BackEndServer#1157: the mouse's analog values as degrees of view, by the player's own look.
+ -- Depends on: scale, look()'s L.scale, giving degrees per count for each axis or nil.
+ local function degrees(dx,dy)
+  local x,y
+  if scale then
+   local ok,a,b=pcall(scale)
+   if ok then x,y=a,b end
+  end
+  local function usable(n) return type(n)=='number' and n==n and n~=0 and math.abs(n)<math.huge end
+  return (dx or 0)*(usable(x) and x or FIXED.yaw),(dy or 0)*(usable(y) and y or FIXED.pitch)
  end
  local nose,target,steer=0,0,0
  local function clamp(x,m) return math.max(-m,math.min(m,x)) end
@@ -68,15 +144,19 @@ return function(pc,motion)
   -- boost climbs. The view moves as far per count as in the simple flight.
   -- Depends on: vehicle_flight.lua's pilot(); vehicle_driver.lua giving it the energy for the key.
   if pilot then
-   if armed then pilot.step((dx or 0)*.16,(dy or 0)*.145,turn,dt) end
+   if armed then
+    local x,y=degrees(dx,dy)
+    pilot.step(x,y,turn,dt)
+   end
    return {armed=armed,heading=pilot.heading,bank=pilot.bank,pitch=pilot.pitch,thrust=thrust,climb=0,
            boost=false,key=held('LeftShift')}
   end
   if not hoverTurn and dx~=nil then
    if not armed then dx,dy,steer,target=0,0,0,nose end
    if dt>0 then
-    steer=clamp(steer+clamp(dx,140)*.16,55)
-    target=clamp(target+clamp(dy,140)*.145,72)
+    local x,y=degrees(dx,dy)
+    steer=clamp(steer+clamp(x,140*FIXED.yaw),55)
+    target=clamp(target+clamp(y,140*FIXED.pitch),72)
    end
    local rate=clamp(steer*(1-math.exp(-dt*14)),165*dt)
    steer=steer-rate
@@ -93,8 +173,13 @@ return function(pc,motion)
   -- FIX(vehicle-view-steering) T3BackEndServer#1037: the view moves as far per count as the Shrike's nose.
   -- Depends on: vehicle_hover.lua's wheel; vehicle_driver.lua reading the mouse for it.
   if wheel then
+   -- FIX(vehicle-key-steering) T3BackEndServer#1157: the arrow keys turn the view at the lobby's key rate, and A and D
+   -- too when the lobby chose both; the hull follows the view.
+   -- Depends on: vehicle_hover.lua's wheel carrying rate and ad.
+   local keyed=axis('Right','Left')
+   if wheel.ad then keyed=clamp(keyed+turn,1) end
    turn=0
-   heading=armed and wheel.step((dx or 0)*.16,dt) or heading
+   heading=armed and wheel.step(degrees(dx,0)+keyed*(wheel.rate or 0)*dt,dt) or heading
   end
   heading=(heading+turn*dt*(hoverTurn or 100)+180)%360-180
   local yaw=math.rad(heading)
@@ -106,5 +191,7 @@ return function(pc,motion)
           direction={X=thrust*math.cos(yaw)/mag,Y=thrust*math.sin(yaw)/mag,Z=climb/mag},
           moving=thrust~=0 or climb~=0}
  end
- return read,step,mouse,accelerate
+ return read,step,mouse,accelerate,degrees
 end
+-- Called as before, controls(pc,motion[,scale]); look() rides along for vehicle_client.lua.
+return setmetatable({look=look,fixed=FIXED},{__call=function(_,...) return controls(...) end})

@@ -4475,6 +4475,52 @@
         "test_vehicle_steering.VehicleViewPitchCameraTests.test_guard_the_camera_swings_around_the_hull_as_the_driver_looks"
       ],
       "in_game": "Pending on GameServer01: drive the Grav Cycle and move the mouse up and down, with Original and Simple physics: the camera swings around the bike, stops at 82 degrees down and 90 up, and the bike stays level; set the lobby's look limits to 0 and the view stays level."
+    },
+    {
+      "id": "vehicle-own-mouse",
+      "issues": [
+        1157
+      ],
+      "summary": "On every vehicle the mouse turns the view as far as the player's own look turns it on foot, with their own sensitivity and invert-Y. The Starter learns the game's own degrees per mouse count while the player looks around on foot: the control rotation's change in one frame over that frame's mouse value, the median of the last 15 frames once most of them agree. The Grav Cycle's steering and its look up and down, the hover tilt stick and the Shrike's nose all use it. Until an axis is learnt it keeps 0.16 and 0.145 degrees per count.",
+      "code": [
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "UE4SS's ExecuteInGameThreadAfterFrames for the second reading one frame later; without it nothing is learnt and the fixed degrees stay",
+        "the mouse's analog value (GetInputAnalogKeyState MouseX and MouseY) being what the game's own look turns by on foot; a learnt number is used only once most frames agree",
+        "vehicle_client.lua's tick running while the player is on foot; vehicle_driver.lua reading env.look when a ride starts"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleOwnMouseDriverTests.test_guard_the_hull_and_the_view_follow_the_players_own_look",
+        "test_vehicle_steering.VehicleOwnMouseDriverTests.test_guard_nothing_learnt_keeps_the_fixed_degrees",
+        "test_vehicle_steering.VehicleOwnMouseControlsTests.test_guard_every_axis_takes_the_learnt_degrees_or_the_fixed_ones",
+        "test_vehicle_steering.VehicleLookLearningTests.test_guard_it_learns_the_games_own_turn_per_count_with_its_sign",
+        "test_vehicle_steering.VehicleLookLearningTests.test_guard_frames_that_dont_show_the_look_are_left_out",
+        "test_vehicle_steering.VehicleOwnMouseClientTests.test_guard_the_starter_learns_the_look_on_foot_and_drives_with_it"
+      ],
+      "in_game": "Pending on GameServer01: look around on foot for a few seconds, then take a Grav Cycle and a Shrike and compare how far one mouse sweep turns the view on foot and in the vehicle, at a low and a high sensitivity and with invert-Y on."
+    },
+    {
+      "id": "vehicle-key-steering",
+      "issues": [
+        1157
+      ],
+      "summary": "When the Grav Cycle steers toward where you look, the Left and Right arrow keys turn the view at the lobby's key rate and the hull follows; with steering set to both, A and D do too. A host without the setting sends no rate, and then no key turns the view.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_controls.lua"
+      ],
+      "depends_on": [
+        "vehicle_hover.lua's wheel, shared with the host, which turns the hull no faster than with the mouse (T3BackEndServer test_vehicle_steering)",
+        "env.vehicle_rules holding grav_cycle_turn_control and grav_cycle_turn_key_rate (client-rules, T3BackEndServer#992)"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleKeySteeringTests.test_guard_arrows_and_with_both_a_and_d_turn_the_view",
+        "test_vehicle_steering.VehicleKeySteeringTests.test_guard_a_and_d_still_turn_the_hull_itself_when_the_lobby_chose_them"
+      ],
+      "in_game": "Pending on GameServer01 with Original physics: steer the Grav Cycle with the arrow keys; set the lobby's steering to both and steer with A and D and the mouse together; set it to A and D and drive as before."
     }
 ]
 }

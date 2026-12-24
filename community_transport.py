@@ -238,7 +238,8 @@ def validated_gameplay_choices(value):
 # list in CLIENT_RULES_HEADER, and the host refuses it only when the lobby changed a setting the Starter lacks.
 CLIENT_RULES_HEADER = 'X-T3-Client-Rules'
 CLIENT_RULES = {
-    'vehicle.handling': ('simple', 'full'), 'vehicle.grav_cycle_turn_control': ('view', 'keys'),
+    'vehicle.handling': ('simple', 'full'), 'vehicle.grav_cycle_turn_control': ('view', 'keys', 'both'),
+    'vehicle.grav_cycle_turn_key_rate': (),
     'vehicle.scout_flier_cap_reset': (), 'vehicle.scout_flier_turn_rate_reference': (),
     'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
     'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
