@@ -9,6 +9,14 @@ return function(env,world,view,probe)
  local returning,checking,clockNow
  -- vehicle-exit-view-settle: a first-person switch we owe after leaving the game in third person.
  local owed
+ -- FIX(vehicle-exit-view-any-ride) T3BackEndServer#1107: the seat the player last held, with or without a chase
+ -- camera. When the player leaves it for another body within SEAT_S s of last holding it, and no chase camera of
+ -- ours armed the exit view, the exit view is armed now: an exit before the camera switched, a ride the host ended
+ -- after the camera had gone, or a stop of the vehicles while seated with no camera all get the same restore.
+ -- Depends on: view.lookup and view.passengerRow naming the seat (vehicle_station.lua); restoreEyes() taking a
+ -- returning record armed at the pawn change (at=now) or, on a stop while seated, waiting for it (armed only).
+ local seat
+ local SEAT_S=1
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
  -- FIX(vehicle-driver-view) #258
@@ -414,6 +422,26 @@ return function(env,world,view,probe)
     note({},'skipped|other_view_at_exit')
    end
   end
+  -- FIX(vehicle-exit-view-any-ride) T3BackEndServer#1107: follow the seat; leaving it for another live body within
+  -- SEAT_S s, with no chase camera of ours (old) and no restore armed for that seat, arms the exit view.
+  -- Depends on: possessed() being nil for a dead player, so a respawn after a death on the seat is not a ride end.
+  if p then
+   if seat and not same(p,seat.pawn) then
+    if not old and same(pc,seat.pc) and now>=seat.seen and now-seat.seen<=SEAT_S
+       and not (returning and same(returning.pawn,seat.pawn)) then
+     returning={pc=pc,ps=seat.ps,team=seat.team,pawn=seat.pawn,armed=now,at=now}
+     env.report('VEHICLE_RIDE_END|'..tostring(seat.id)..'|seen=pawn_changed_no_view')
+    end
+    seat=nil
+   end
+   if seat then
+    seat.seen=now
+   else
+    local r=view.lookup(p)
+    if not (r and same(r.pawn,p)) then r=view.passengerRow and view.passengerRow(pc) end
+    if r and r.id then seat={pc=pc,ps=pc.PlayerState,team=r.team,pawn=p,id=r.id,seen=now} end
+   end
+  end
   local prior=resume
   resume=nil
   if not p then
@@ -526,7 +554,15 @@ return function(env,world,view,probe)
  local function close()
   if closed then return end
   env.scope()
+  local camera=active
   release()
+  -- FIX(vehicle-exit-view-any-ride) T3BackEndServer#1107: a stop while seated with no chase camera waits for the pawn
+  -- change, as release() does for a camera. Another view (death or spectator camera, a manual switch) wins.
+  -- Depends on: finish() running the armed restore on its own timer (vehicle-exit-view-after-stop).
+  if not camera and not returning and seat and clockNow and same(possessed(seat.pc),seat.pawn)
+     and same(seat.pc:GetViewTarget(),seat.pawn) then
+   returning={pc=seat.pc,ps=seat.ps,team=seat.team,pawn=seat.pawn,armed=clockNow}
+  end
   closed,resume=true,nil
   finish()
  end

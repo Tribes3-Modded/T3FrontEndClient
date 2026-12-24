@@ -4475,6 +4475,48 @@
         "test_vehicle_steering.VehicleViewPitchCameraTests.test_guard_the_camera_swings_around_the_hull_as_the_driver_looks"
       ],
       "in_game": "Pending on GameServer01: drive the Grav Cycle and move the mouse up and down, with Original and Simple physics: the camera swings around the bike, stops at 82 degrees down and 90 up, and the bike stays level; set the lobby's look limits to 0 and the view stays level."
+    },
+    {
+      "id": "vehicle-exit-confirm-wait",
+      "issues": [
+        1107
+      ],
+      "summary": "An exit request holds back the ride's next confirmation until 1 s after the latest exit, so the host reads the exit first, but never more than 1 s past the time it fell due, however many times E is pressed. An exit no longer moves the 5 s confirmation cadence, so a ride the host still counts is confirmed at least every 6 s, well inside the host's 15 s binding deadline. Every press still sends its exit.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "The host's 15 s binding deadline and 0.1 s action poll, keeping only the newest action per player (T3BackEndServer vehicle_host.lua)",
+        "vehicle_actions.py sending exits and confirmations in the order they are reported"
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_presses_the_host_never_answers_never_stop_the_confirmations",
+        "test_vehicle_client.VehicleClientTests.test_guard_an_exit_the_host_never_answers_holds_the_confirmation_one_second",
+        "test_vehicle_client.VehicleClientTests.test_guard_one_e_press_orders_or_exits_never_both"
+      ],
+      "in_game": "pending (#1107): on a test server, ride a Grav Cycle and press E repeatedly where the exit is refused or blocked; the Starter log keeps a VEHICLE_BOUND line at least every 6 s and the host log shows no binding_timeout for that ride."
+    },
+    {
+      "id": "vehicle-exit-view-any-ride",
+      "issues": [
+        1107
+      ],
+      "summary": "The Starter remembers the seat a player holds, with or without the chase camera. When the player leaves it for another live body within 1 s of holding it and no chase camera of ours armed the exit view, the exit view (third person until the body settles, then first person and its checks) is armed then: an exit before the camera switched, a ride the host ended (binding_timeout) with a menu open, or more than 10 s after the chase camera was lost. A stop of the vehicles while seated without the camera arms it for the pawn change too. A death on the seat followed by a respawn is not a ride end.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "view.lookup and view.passengerRow naming the seat (vehicle_station.lua)",
+        "restoreEyes() taking a record armed at the pawn change, or on a stop while seated waiting for it, and finish() running it after a stop (vehicle-exit-view-after-stop)",
+        "possessed() being nil for a dead player"
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_after_an_exit_before_the_view_switched",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_when_the_host_ends_a_ride_that_never_had_the_view",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_when_the_host_ends_a_ride_long_after_the_view_was_lost",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_comes_back_when_the_vehicles_stop_while_seated_without_the_view"
+      ],
+      "in_game": "pending (#1107): on a test server, end a Grav Cycle ride by the host's binding timeout and by an exit pressed as soon as the seat arrives; the Starter log shows VEHICLE_EXIT_VIEW|restored and the view is first person from the eyes."
     }
 ]
 }
