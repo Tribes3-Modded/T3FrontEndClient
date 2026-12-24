@@ -18,8 +18,10 @@ import time
 import uuid
 
 from bulk_asset_cache import BulkStageCache
-from map_sync_contract import minimap_payload, png_dimensions
+from map_sync_contract import SOUNDS_FILE, minimap_payload, png_dimensions
 from verified_file_cache import MAX_PACKAGE_FILES, identity
+
+MAP_SOUNDS_STAGED = 'map-sounds.json'  # T3BackEndServer#657: the selected map's sounds.json, beside the session
 
 CONTRACT='prepared-client-v1'
 MAX_DESCRIPTOR_BYTES=16*1024*1024
@@ -692,9 +694,26 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
   if map_overlay is None or len(catalog)!=1:raise ValueError('Minimap metadata requires a selected map session.')
   minimap=minimap_payload(next(iter(catalog)),minimap)
  image=minimap['image'] if minimap is not None else None
+ # FIX(map-sounds-staged-apart) T3BackEndServer#657: the map's sounds.json is staged beside the session as
+ # map-sounds.json and recorded as map_sounds, never as map objectives (the launcher takes one objectives file per
+ # map). A copy that fails or differs drops only the sounds; the map still plays.
+ # Depends on: map_sync.overlay listing the sounds row as lua/<id>/sounds.json (map_sync_contract.sounds_row).
+ sounds_path='lua/'+next(iter(catalog))+'/'+SOUNDS_FILE if map_overlay is not None and len(catalog)==1 else None
+ map_sounds=None
  if map_overlay is not None:
   for item,bundled,download in map_overlay:
    name=item['path']
+   if name==sounds_path and bundled is None:
+    target=run/MAP_SOUNDS_STAGED
+    try:
+     _copy_private(_member(workspace,download.relative_to(workspace).as_posix()),target)
+     if target.stat().st_size!=item['bytes'] or digest(target)!=item['sha256']:
+      raise ValueError('Map sounds changed during preparation.')
+     map_sounds=item
+    except (OSError, ValueError) as exc:
+     target.unlink(missing_ok=True)
+     emit('MAP_SOUNDS_NOT_STAGED|reason='+type(exc).__name__)
+    continue
    if item==image:
     target=run/'minimap.png'
     try:
@@ -836,6 +855,7 @@ def stage(root,source,workspace,package,original,original_identities,verificatio
  if custom_maps:record['custom_maps']=custom_maps
  if objectives_downloaded:record['map_objectives']=map_objectives
  if minimap is not None:record['map_minimap']=minimap
+ if map_sounds is not None:record['map_sounds']=map_sounds
  if staged_packs:record['sound_packs']=staged_packs
  record['asset_pack_models']=staged_models
  if stable:
@@ -910,6 +930,7 @@ def remove_staged_game(workspace, run):
             # Never change attributes on files that can be hardlinked to Steam.
             time.sleep(.25)
     (run / 'minimap.png').unlink(missing_ok=True)
+    (run / MAP_SOUNDS_STAGED).unlink(missing_ok=True)
 
 
 def _folder_bytes(folder):

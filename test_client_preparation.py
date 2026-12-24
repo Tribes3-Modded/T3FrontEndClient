@@ -279,6 +279,32 @@ class ClientPreparationTest(unittest.TestCase):
     else:
      self.assertIsNone(record['map_minimap']['image'])
      self.assertFalse(image.exists())
+ def test_map_sounds_are_staged_apart_from_the_objectives_and_a_bad_copy_drops_only_them(self):
+  # T3BackEndServer#657: the launcher takes one objectives file per map, so sounds.json must never join them.
+  objectives=self.workspace/'objectives.asset';objectives.write_bytes(b'return {}')
+  sounds=self.workspace/'sounds.asset';sounds.write_bytes(b'{"format":1}')
+  orow={'path':'lua/Stonehenge/objectives.lua','bytes':objectives.stat().st_size,'sha256':digest(objectives)}
+  srow={'path':'lua/Stonehenge/sounds.json','bytes':sounds.stat().st_size,'sha256':digest(sounds)}
+  for good in (True,False):
+   with self.subTest(good=good):
+    row=srow if good else dict(srow,sha256='0'*64)
+    lines=[]
+    descriptor=stage(self.package,self.source,self.workspace,self.package_manifest,self.original,self.source_ids,
+                     'fixture',catalog=self.catalog,map_overlay=[(orow,None,objectives),(row,None,sounds)],
+                     emit=lines.append,patches=((4,'e8621439ff'),),objectives_downloaded=True,objective_copies=True)
+    record=self.claim(descriptor)
+    self.assertEqual([item['path'] for item in record['map_objectives']],['lua/Stonehenge/objectives.lua'])
+    staged=Path(record['run'])/client_preparation.MAP_SOUNDS_STAGED
+    if good:
+     self.assertEqual(record['map_sounds'],srow)
+     self.assertEqual(staged.read_bytes(),b'{"format":1}')
+     self.assertFalse(staged.samefile(sounds))
+     client_preparation.remove_staged_game(self.workspace,Path(record['run']))
+     self.assertFalse(staged.exists())
+    else:
+     self.assertNotIn('map_sounds',record)
+     self.assertFalse(staged.exists())
+     self.assertIn('MAP_SOUNDS_NOT_STAGED|reason=ValueError',lines)
  def test_selected_map_preparation_does_not_read_unrelated_bundled_assets(self):
   (self.package/'content/Maps/map.uasset').unlink()
   steps = []

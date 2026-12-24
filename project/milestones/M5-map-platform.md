@@ -46,6 +46,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #633 Skeletal asset pack models draw exploded: TA station and pad parts scattered (part of #614)
 - [ ] #627 Starter refuses maps with the TA vehicle station and pad (CLIENT_ROLES)
 - [ ] #710 Water splash and audio stop after the first ski-water crossing (8-argument trace call)
+- [ ] #807 Map sounds join the map objectives at preparation and would stop the map (backend #657)
 
 ## Progress log
 
@@ -172,3 +173,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-23: Dec 23: shared map_sounds.py extension from T3BackEndServer#657 (local on reference/657-sounds-extend): sounds heard everywhere, effect cues, box zones and hull planes, all optional. Contract tests only; nothing plays the file yet.
 - 2026-12-23: Dec 23: TA camera weather and weather zones in lua/weather.lua (#786, local on reference/786-camera-weather). The camera layers follow the camera, a zone stops the weather and starts its doorway emitters for the local player only, and maps never get two kinds of weather. Lua tests only, not played in game.
 - 2026-12-24: Dec 24: Tribes3-Modded/T3BackEndServer#657 playback step 1 (dev/aoakeley): the Starter sends X-T3-Map-Sounds: 1 and downloads a map's sounds.json like the minimap picture, so a failed download keeps the map; a bad sounds row refuses the manifest. Nothing plays the file yet (step 2); not deployed.
+- 2026-12-24: T3FrontEndClient#807 (T3BackEndServer#657 step 1 follow-up): client preparation now stages a map's sounds.json apart as map-sounds.json and records it as map_sounds, never as map objectives, which the launcher would have refused. Guard test and registry entry map-sounds-staged-apart; mutation checked. Not played in game; no published map has sounds.json yet.
