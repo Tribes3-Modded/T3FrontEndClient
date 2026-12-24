@@ -4005,7 +4005,7 @@
       "issues": [
         1117
       ],
-      "summary": "T3BackEndServer#1117: a plain pack actor with no gameplay yet whose team, link, role row or shapes are bad is skipped with an ASSET_PACK_ACTOR_SKIPPED line, from the same shared check the host runs on the same rows, so both build collision for the same set; an engine failure spawning one is skipped here only, and reported. Vehicles need a real station pair here too, as on the host. A bad station or pad still refuses the map.",
+      "summary": "T3BackEndServer#1117: a plain pack actor with no gameplay yet whose team, link, role row or shapes are bad is skipped with an ASSET_PACK_ACTOR_SKIPPED line, from the same shared check the host runs on the same rows, so both build collision for the same set; an engine failure spawning one is skipped here only, reported, and its model drawn on a bare actor with no collision, so the player never meets an invisible wall where the host blocks. Vehicles need a real station pair here too, as on the host. A bad station or pad still refuses the map.",
       "code": [
         "runtime-fixes/asset_pack_shapes.lua",
         "lua/asset_pack_shapes.lua",
@@ -4018,6 +4018,7 @@
       ],
       "guards": [
         "test_asset_pack_roles.PlainActorSkipClientTest.test_a_bad_plain_actor_is_skipped_and_the_others_placed",
+        "test_asset_pack_roles.PlainActorSkipClientTest.test_a_starter_only_spawn_failure_still_draws_the_model_without_collision",
         "test_asset_pack_roles.PlainActorSkipClientTest.test_vehicles_need_a_real_pair_and_plain_failures_are_skips",
         "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
       ],

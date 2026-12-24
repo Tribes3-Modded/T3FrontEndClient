@@ -601,8 +601,13 @@ local asset_pack_runtime=function(env)
     for _,packActor in ipairs(module().kept_actors(row.asset_pack_actors,skipped)) do
      local actor,problem=module().place_actor(ue,row.asset_pack_gameplay,packActor)
      if not actor and module().PLAIN_ROLES[packActor.role] then
-      -- An engine failure on this side only: reported, the match goes on.
+      -- An engine failure on this side only: reported, the match goes on. The host still blocks there, so draw the
+      -- model on a bare actor with no collision: the player sees what stops them, never an invisible wall.
       report('ASSET_PACK_ACTOR_SKIPPED|id='..tostring(packActor.id)..'|role='..packActor.role..'|reason=spawn_'..tostring(problem):sub(1,120))
+      local frame=module().source_transform(packActor.source_transform)
+      local p=frame and frame.position
+      local bare=p and ue.spawn({Rotation=frame.rotation,Translation={X=p[1],Y=p[2],Z=p[3]},Scale3D={X=1,Y=1,Z=1}})
+      if valid(bare) then show_model(row,bare,packActor.id,packActor.role,packActor.source_transform,false,packActor.team) end
       goto next_actor
      end
      assert(actor,'actor_failed='..tostring(packActor.id)..'|'..tostring(problem))

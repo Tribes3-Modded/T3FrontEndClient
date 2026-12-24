@@ -7,7 +7,9 @@ vehicle scenery, a held tool is never placed, and today's TA-BASE gives the same
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 from lupa.lua54 import LuaRuntime
 
@@ -203,6 +205,25 @@ class PlainActorSkipClientTest(unittest.TestCase):
         for ident in ('is1', 'rs1'):
             self.assertEqual(sum(line.startswith(f'ASSET_PACK_ACTOR|id={ident}|') for line in lines), 1, ident)
         self.assertFalse([line for line in lines if line.startswith('ASSET_PACK_ACTOR|id=bt1|')], lines)
+
+    def test_a_starter_only_spawn_failure_still_draws_the_model_without_collision(self):
+        # FIX(asset-pack-plain-actor-skip) guard: the host blocks there, so the player must see the object.
+        with tempfile.TemporaryDirectory() as folder:
+            failing = Path(folder) / 'shapes.lua'
+            failing.write_text('local m=dofile(' + json.dumps(SHAPES.as_posix()) + ')\nlocal real=m.place_actor\n'
+                               'm.place_actor=function(ue,rows,a) if a.id=="is1" then return nil,"actor_spawn" end '
+                               'return real(ue,rows,a) end\nreturn m\n', encoding='utf-8')
+            models = ('{inventory_station={mesh="' + ROOT_TA + '/Station/SM_Inventory.SM_Inventory",kind="static",'
+                      'pack="TA-BASE",version="v"}}')
+            with mock.patch.object(tap, 'SHAPES', failing):
+                log, _ = self.run_lua(apc.lua_value(neutral_rows(('inventory_station',))), tap.ClientLuaTest.LAYOUT,
+                                      actors='{' + actor('is1', 'inventory_station', 255) + '}', models=models)
+        lines = list(log.values())
+        self.assertFalse([line for line in lines if line.startswith('RUNTIME_ERROR')], lines)
+        self.assertIn('ASSET_PACK_ACTOR_SKIPPED|id=is1|role=inventory_station|reason=spawn_actor_spawn', lines)
+        self.assertIn('ASSET_PACK_MODEL|id=is1|role=inventory_station|pack=TA-BASE|version=v', lines)
+        bare = self.lua.globals().spawned[1]
+        self.assertEqual(len(bare.added), 1)  # the model alone: no collision component
 
     def test_vehicles_need_a_real_pair_and_plain_failures_are_skips(self):
         client = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
