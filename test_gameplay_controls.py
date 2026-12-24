@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from boundary_controls import (
-    GameplayDialog, gameplay_default, gameplay_rows, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, supported_gameplay,
+    GameplayDialog, gameplay_default, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, supported_gameplay,
 )
 from community_transport import CommunityClient, CommunityError, validated_gameplay_choices
 from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot
@@ -130,6 +130,47 @@ class UnusedTests(unittest.TestCase):
         dialog = GameplayDialog(root, [EMPTY], {}, lambda _: None)
         self.assertTrue(dialog.fields['vehicle_empty_seconds'].bind('<MouseWheel>'))
         self.assertEqual(dialog.wheel_over_field(SimpleNamespace(delta=-120)), 'break')
+
+
+TELEPORTS = {'key': 'outpost_teleports', 'label': 'Teleports', 'section': 'Outposts', 'default': 'on',
+             'choices': [['on', 'On'], ['off', 'Off']], 'offered': [['outposts', ['on', 'off']]],
+             'applies': [['outposts', ['on', 'off'], 'this map has no outpost'], ['outposts', ['on'], 'Outposts are off']]}
+
+
+class OfferedTests(unittest.TestCase):
+    def window(self, choices, room):
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        applied = []
+        return GameplayDialog(root, [EMPTY, TELEPORTS], choices, applied.append, room), applied
+
+    def test_a_setting_shows_only_where_the_map_has_it(self):
+        rows = [EMPTY, TELEPORTS]
+        self.assertEqual(gameplay_rows({'gameplaySettings': rows}), rows)
+        for room, shown in (({'outposts': 'on'}, True), ({'outposts': 'off'}, True), ({}, False), (None, False)):
+            with self.subTest(room=room):
+                self.assertEqual('Outposts' in gameplay_sections(rows, room), shown)
+                self.assertEqual('Teleports' in gameplay_summary({'outpost_teleports': 'off'}, rows, room), shown)
+                self.assertEqual('outpost_teleports' in self.window({}, room)[0].fields, shown)
+        for bad in ('x', [[]], [['a']], [['a', 'b']], [['a', [None]]], [['', ['b']]]):
+            self.assertEqual(gameplay_rows({'gameplaySettings': [dict(EMPTY, offered=bad)]}), [])
+
+    def test_teleports_say_why_they_are_not_used(self):
+        off, _ = self.window({}, {'outposts': 'off'})
+        self.assertEqual(off.notes['outpost_teleports'].cget('text'), 'Not used in this lobby: Outposts are off.')
+        on, _ = self.window({}, {'outposts': 'on'})
+        self.assertFalse(on.notes['outpost_teleports'].winfo_manager())
+
+    def test_a_choice_for_another_map_is_kept_until_everything_is_reset(self):
+        choices = {'outpost_teleports': 'off'}
+        dialog, applied = self.window(choices, {})
+        dialog.fields['vehicle_empty_seconds'].set('30 s')
+        dialog.submit()
+        dialog, reset = self.window(choices, {})
+        dialog.reset()
+        dialog.submit()
+        self.assertEqual((applied, reset), ([{'outpost_teleports': 'off', 'vehicle_empty_seconds': 30}], [{}]))
 
 
 class AdvancedTests(unittest.TestCase):

@@ -2020,6 +2020,7 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(app.bot_count.get(), '4')
             self.assertEqual(str(app.bot_spinner.cget('state')), 'readonly')
             self.assertEqual(app.capture_toggle.cget('state'), 'normal')
+            self.assertEqual((app.capture_toggle.cget('text'), app.capture_toggle.winfo_manager()), ('Outposts', 'grid'))
             self.assertFalse(app.retail_capture_point.get())
             self.assertEqual(str(app.side_combo.cget('state')), 'readonly')
             app.blue_side.set('Side B')
@@ -2049,7 +2050,7 @@ class DesktopTest(unittest.TestCase):
             lobby.room['map'] = 'DMW_Example_T2'
             lobby.room['blueSide'] = 'B'
             app.render(lobby.room)
-            self.assertEqual(app.capture_toggle.cget('state'), 'disabled')
+            self.assertFalse(app.capture_toggle.winfo_manager())  # no outpost on this map
             self.assertEqual(app.blue_side.get(), 'Side B')
             lobby.room['playerId'] = 'two'
             app.render(lobby.room)

@@ -4187,6 +4187,42 @@
         "test_vehicle_pawn_team.PawnTeamTest.test_every_player_pawn_team_read_goes_through_pawn_team"
       ],
       "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
+    },
+    {
+      "id": "gameplay-offered",
+      "issues": [
+        821
+      ],
+      "summary": "A match setting that belongs to certain maps shows only there; a choice for it is kept for the next such map.",
+      "code": [
+        "boundary_controls.py"
+      ],
+      "depends_on": [
+        "The host's 'offered' naming fields of the room it sends."
+      ],
+      "guards": [
+        "test_gameplay_controls.OfferedTests.test_a_setting_shows_only_where_the_map_has_it",
+        "test_gameplay_controls.OfferedTests.test_a_choice_for_another_map_is_kept_until_everything_is_reset",
+        "test_gameplay_controls.OfferedTests.test_teleports_say_why_they_are_not_used"
+      ],
+      "in_game": "Not checked in a lobby yet; no host lists such a setting so far."
+    },
+    {
+      "id": "outposts-toggle",
+      "issues": [
+        821
+      ],
+      "summary": "The Outposts checkbox shows only on a map with an outpost.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "Every native map having an outpost."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_match_rules_controls_respect_map_and_leader"
+      ],
+      "in_game": "Not checked in a lobby yet."
     }
 ]
 }

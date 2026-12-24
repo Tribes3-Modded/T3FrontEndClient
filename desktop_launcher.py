@@ -1706,7 +1706,7 @@ class Desktop:
                                     lambda: self.call_action('rules', flagIndicators=self.flag_indicators.get()))
         self.fall_toggle = checkbox(gameplay, 2, 'Fall damage', self.fall_damage,
                                     lambda: self.call_action('rules', fallDamage=self.fall_damage.get()))
-        self.capture_toggle = checkbox(gameplay, 3, 'Retail capture point', self.retail_capture_point,
+        self.capture_toggle = checkbox(gameplay, 3, 'Outposts', self.retail_capture_point,
                                        lambda: self.call_action('rules', retailCapturePoint=self.retail_capture_point.get()))
         bots = tk.Frame(gameplay, bg=PANEL)
         bots.grid(row=4, column=0, sticky='w', pady=(2, 0))
@@ -3824,7 +3824,7 @@ class Desktop:
         if settings:
             self.gameplay_row.grid()
             self.gameplay_button.configure(state='normal' if editable else 'disabled')
-            self.gameplay_sections.set(gameplay_sections(settings))
+            self.gameplay_sections.set(gameplay_sections(settings, room))
             self.gameplay_text.set(gameplay_summary(choices, settings, room))
         else:
             self.gameplay_row.grid_remove()
@@ -3868,7 +3868,11 @@ class Desktop:
         for control in (self.flag_toggle, self.bot_toggle):
             control.configure(state='normal' if editable else 'disabled')
         self.bot_spinner.configure(state='readonly' if editable and count else 'disabled')
-        self.capture_toggle.configure(state='normal' if editable and definition and definition.native else 'disabled')
+        # FIX(outposts-toggle) #821: shown only on a map with an outpost.
+        # Depends on: every native map having one; the host refuses the rule on any other map.
+        if definition is None or not definition.native:
+            self.capture_toggle.grid_remove()
+        self.capture_toggle.configure(state='normal' if editable else 'disabled')
 
     def render_match_limits(self, room, editable):
         if room is None or self.caps.get('matchLimitsEnabled') is not True:

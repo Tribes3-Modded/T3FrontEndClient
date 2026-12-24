@@ -80,6 +80,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #676 Restart match asks for a reason after the match is over (host + client)
 - [ ] #740 Public lobby: wait in line for a full round (client side of T3BackEndServer#982)
 - [ ] #743 Public queue: a seat granted after Leave queue stays reserved for 5 minutes
+- [ ] #821 Lobby: Outposts and Teleports settings, shown on maps with an outpost (host + client)
 
 ## Progress log
 
@@ -279,3 +280,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-23: #773 review: the Gameplay settings row and window say which settings a lobby doesn't use and why; leader and setup checks have tests. Offline tests only.
 - 2026-12-23: T3BackEndServer#992: the Starter checks the match settings its game script reads and hands them to the vehicle files. No setting uses this yet. Offline tests only; not checked in a match.
 - 2026-12-24: #811 on dev/aoakeley: Gameplay settings, Boundary settings, the push-to-talk window, Steam Setup, and the Starter's questions and messages share the Lobby mutators look, and Lobby mutators names the sections behind Gameplay settings. Checked in tests and pictures of the windows on Windows; not checked on Linux or over the game.
+- 2026-12-24: Outposts checkbox shows only on maps with an outpost, and a host can list settings for certain maps only (#821). Unit tests only; not checked in a lobby.
