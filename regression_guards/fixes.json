@@ -2454,6 +2454,26 @@
       "in_game": "passed on test-v2026.12.21.011 (DeadManWalking, #715): bars stayed locked to the target and frame rate was fine. See https://github.com/Tribes3-Modded/T3FrontEndClient/issues/715#issuecomment-7937505547"
     },
     {
+      "id": "objective-overlay-kept",
+      "issues": [
+        780
+      ],
+      "summary": "On converted maps the pack model hides the retail parts but keeps the game's own objective overlay, lifted 50 cm above the model, so the game's icon and bars show and ours yields.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The retail generator, turret and sensor carrying a PrimitiveComponent of class TopOverlayComponent (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds answering the drawn pack model, and objective-bars-yield-to-game hiding our bar while the game's is on screen."
+      ],
+      "guards": [
+        "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
+        "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
+        "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_is_hidden_as_before",
+        "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched"
+      ],
+      "in_game": "not checked in game"
+    },
+    {
       "id": "objective-bars-yield-to-game",
       "issues": [
         780,

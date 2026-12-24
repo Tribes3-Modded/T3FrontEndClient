@@ -319,6 +319,48 @@ local asset_pack_runtime=function(env)
  -- Depends on: asset_packs._model giving the object path and kind, SkeletalMeshComponent:SetSkeletalMeshAsset
  -- (as the champion weapon overlay uses it), and the model collision off: the pack's shapes stay the collision.
  local MODEL_CLASSES={static='/Script/Engine.StaticMeshComponent',skeletal='/Script/Engine.SkeletalMeshComponent'}
+ -- FIX(objective-overlay-kept) #780: the retail objective's own overlay (TopOverlayComponent, the game's icon and
+ -- bars) stays when the pack model hides the retail parts, lifted to just above the model's top, so the game's bar
+ -- shows by its own rules and ours yields (objective-bars-yield-to-game). Only the overlay is spared; every other
+ -- retail part is hidden as before. If the lift fails the overlay is hidden as before and ours draws.
+ -- Depends on: the overlay being a PrimitiveComponent of class TopOverlayComponent on the retail generator, turret
+ -- or sensor (probe runs 1 and 2, Dec 23), KismetSystemLibrary.GetComponentBounds on the drawn model, and
+ -- objective-bars-yield-to-game hiding ours while the game's bar is on screen.
+ local OVERLAY_LIFT_CM=50
+ local overlayReported={}
+ local function is_overlay(part)
+  local ok,name=pcall(function() return part:GetClass():GetFName():ToString() end)
+  return ok and name=='TopOverlayComponent'
+ end
+ -- Lift each kept overlay above the drawn model's top; on failure hide them, as before #780.
+ local function keep_overlays(retail,model,roleName)
+  local overlays={}
+  for i=1,#retail do
+   local part=module().native_element(retail[i])
+   if valid(part) and is_overlay(part) then overlays[#overlays+1]=part end
+  end
+  if #overlays==0 then return end
+  local ok,why=pcall(function()
+   local sys=StaticFindObject('/Script/Engine.Default__KismetSystemLibrary')
+   assert(valid(sys),'overlay_bounds')
+   local origin,extent={},{}
+   sys:GetComponentBounds(model,origin,extent,{})
+   local o,e=origin.Origin or origin,extent.BoxExtent or extent
+   assert(type(o.Z)=='number' and type(e.Z)=='number' and e.Z>0 and o.Z+e.Z<math.huge,'overlay_bounds')
+   for _,part in ipairs(overlays) do
+    local at=part:K2_GetComponentLocation()
+    part:K2_SetWorldLocation({X=at.X,Y=at.Y,Z=o.Z+e.Z+OVERLAY_LIFT_CM},false,{},true)
+   end
+  end)
+  if not ok then
+   for _,part in ipairs(overlays) do pcall(function() part:SetVisibility(false,false) end) end
+  end
+  if not overlayReported[roleName] then
+   overlayReported[roleName]=true
+   report('ASSET_PACK_OBJECTIVE_OVERLAY|role='..roleName..'|kept='..(ok and #overlays or 0)
+          ..(ok and '' or '|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)))
+  end
+ end
  local function draw_model(row,owner,roleName,placement,model,hide_retail)
   local role=row.asset_pack_gameplay.roles[roleName]
   local frame=role and module().source_transform(placement)
@@ -364,7 +406,7 @@ local asset_pack_runtime=function(env)
    -- A skeletal model hides retail only once its pose is checked (check_pose).
    for i=1,model.kind=='skeletal' and 0 or #retail do
     local part=module().native_element(retail[i])
-    if valid(part) and part:IsVisible() then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
+    if valid(part) and part:IsVisible() and not is_overlay(part) then hidden[#hidden+1]=part;part:SetVisibility(false,false) end
    end
   end)
   if not ok then
@@ -372,6 +414,7 @@ local asset_pack_runtime=function(env)
    if valid(component) then component:K2_DestroyComponent(owner) end
    return nil,'model_'..tostring(why):sub(1,120)
   end
+  if model.kind~='skeletal' then keep_overlays(retail,component,roleName) end
   return component,nil,retail
  end
  -- The worst bone difference between the component's evaluated pose and the mesh's own reference pose:
@@ -443,8 +486,9 @@ local asset_pack_runtime=function(env)
     if good then
      for i=1,#item.retail do
       local part=module().native_element(item.retail[i])
-      if valid(part) and part:IsVisible() then part:SetVisibility(false,false) end
+      if valid(part) and part:IsVisible() and not is_overlay(part) then part:SetVisibility(false,false) end
      end
+     keep_overlays(item.retail,item.component,item.role)
      item.component:SetVisibility(true,false)
      if item.role=='vehicle_pad' then padMeshes[item.id]=item.component end
      -- FIX(turret-role-animation) #661
