@@ -322,11 +322,23 @@ return function(env,world,view,probe)
    env.signature('/Script/Engine.Pawn:GetPawnViewLocation',{{'ReturnValue','StructProperty',0}})
    return c.p:GetPawnViewLocation()
   end)
+  -- vehicle-exit-view-settle: when the view location can't be read (GS01 .002), the eyes as the engine places them by
+  -- default, the body's place plus its eye height, so the camera distance still shows.
+  local eyesFrom
+  if not eyes then
+   eyes=probe(errs,'base_eye',function()
+    local at,h=c.p:K2_GetActorLocation(),c.p.BaseEyeHeight
+    assert(type(h)=='number','no eye height')
+    return {X=at.X,Y=at.Y,Z=at.Z+h}
+   end)
+   eyesFrom=eyes and 'base'
+  end
   local cm=lens and eyes and probe(errs,'distance',function()
    return math.floor(math.sqrt((lens.X-eyes.X)^2+(lens.Y-eyes.Y)^2+(lens.Z-eyes.Z)^2)+.5)
   end)
   local noSee=probe(errs,'body',function()return c.p.Mesh.bOwnerNoSee end)
   c.values='third='..bit(third)..'|camera_cm='..tostring(cm or '?')..'|body_hidden='..bit(noSee)
+    ..(eyesFrom and '|eyes='..eyesFrom or '')
   c.errs=errs
   if third==true then return stop('stopped|player_third',c.values,errs) end
   if noSee==false or (type(cm)=='number' and cm>CAMERA_CM) then
