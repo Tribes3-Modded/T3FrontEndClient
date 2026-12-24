@@ -45,6 +45,9 @@ class StationRadarPassTest(unittest.TestCase):
         self.assertEqual([line for line in lines if line.startswith('ASSET_PACK_STATION_RADAR')],
                          ['ASSET_PACK_STATION_RADAR|id=s1|team=1|hidden=1'])  # once over four ticks
         self.assertEqual((radars[1].collision, radars[1].hidden), (False, True))
+        # FIX(station-radar-overlay-off) guard (#780): its overlay is off too; its other parts are left to the actor.
+        self.assertFalse(radars[1].overlay.visible)
+        self.assertTrue(radars[1].mesh.visible)
 
     def test_the_station_radar_is_optional(self):
         lines, _ = self.run_station('{}')

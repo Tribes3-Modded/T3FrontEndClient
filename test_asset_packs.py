@@ -425,6 +425,17 @@ function radar(team,x,y,z)
  function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
  function self:SetActorEnableCollision(v) self.collision=v end
  function self:SetActorHiddenInGame(v) self.hidden=v end
+ -- Its own overlay (the game's radar icon and bars, #780): hiding the actor leaves the component's flag visible.
+ self.overlay={visible=true}
+ function self.overlay:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
+ function self.overlay:IsVisible() return self.visible end
+ function self.overlay:SetVisibility(v) self.visible=v end
+ self.mesh={visible=true}
+ function self.mesh:GetClass() return {GetFName=function() return {ToString=function() return 'StaticMeshComponent' end} end} end
+ function self.mesh:SetVisibility(v) self.visible=v end
+ function self:K2_GetComponentsByClass()
+  return {{get=function() return self.mesh end},{get=function() return self.overlay end}}
+ end
  return self
 end
 local function valid(o) return o~=nil and (type(o)~='table' or o.IsValid==nil or o:IsValid()) end
@@ -494,7 +505,8 @@ local function generator(team,x,y,z)
  -- OVERLAY: the retail generator's own TopOverlayComponent (the game's icon and bars, #780), 120 cm above the actor.
  if OVERLAY then
   local o=component('overlay',0)
-  o.at={X=x,Y=y,Z=z+120}
+  o.at={X=x+7,Y=y-3,Z=z+120}  -- off the model's X and Y: the lift keeps them
+  function hitbox:GetClass() return {GetFName=function() return {ToString=function() return 'BoxComponent' end} end} end
   function o:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
   function o:K2_GetComponentLocation() return self.at end
   function o:K2_SetWorldLocation(at) self.at=at end
@@ -508,7 +520,8 @@ function StaticFindObject(path)
  return {GetComponentBounds=function(_,c,origin,extent)
   if BOUNDS=='bad' then return end
   local p=c.transform and c.transform.Translation or {X=0,Y=0,Z=0}
-  origin.Origin={X=p.X,Y=p.Y,Z=p.Z+200};extent.BoxExtent={X=100,Y=100,Z=200}
+  origin.Origin={X=p.X,Y=p.Y,Z=BOUNDS=='inf' and math.huge or p.Z+200}
+  extent.BoxExtent={X=100,Y=100,Z=BOUNDS=='flat' and 0 or 200}
  end}
 end
 -- BP_Objective_Generator_C's parts in the order and with the settings the second Blueshift match logged (Dec 19):
@@ -731,6 +744,7 @@ return log,generators
         self.assertTrue(generator.overlay.visible)
         model = generator.added[18].transform.Translation
         self.assertEqual(generator.overlay.at.Z, model.Z + 400 + 50)
+        self.assertEqual((generator.overlay.at.X, generator.overlay.at.Y), (1007, 1997))  # X and Y as they were
         self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', list(log.values()))
 
     def test_the_game_overlay_stays_and_sits_above_a_skeletal_model(self):
@@ -750,6 +764,20 @@ return log,generators
         lines = [l for l in log.values() if l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY')]
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=0|reason='), lines)
+
+    def test_bounds_with_no_height_or_no_end_hide_the_overlay(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        for bounds in ('flat', 'inf'):
+            with self.subTest(bounds=bounds):
+                _, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds=bounds)
+                self.assertFalse(generators[1].overlay.visible)
+
+    def test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, pose='scattered', ticks=50)
+        self.assertTrue(any(l.startswith('ASSET_PACK_MODEL_RETAIL|') for l in log.values()))
+        self.assertTrue(generators[1].overlay.visible)
+        self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
 
     def test_no_model_leaves_the_overlay_untouched(self):
         log, generators = self.run_lua(self.rows(), self.LAYOUT, overlay=True)

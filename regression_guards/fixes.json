@@ -2454,6 +2454,26 @@
       "in_game": "passed on test-v2026.12.21.011 (DeadManWalking, #715): bars stayed locked to the target and frame rate was fine. See https://github.com/Tribes3-Modded/T3FrontEndClient/issues/715#issuecomment-7937505547"
     },
     {
+      "id": "station-radar-overlay-off",
+      "issues": [
+        780,
+        947
+      ],
+      "summary": "The vehicle station's hidden retail radar also has its own overlay switched off, so the game's radar bar never shows on a station and our station bar never steps aside for an overlay that is not drawn.",
+      "code": [
+        "lua/client.lua",
+        "runtime-fixes/objective_bars.lua"
+      ],
+      "depends_on": [
+        "The station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent), and objective-bars-yield-to-game counting an overlay whose owner actor is hidden (bHidden) as not shown."
+      ],
+      "guards": [
+        "test_station_radar_client.StationRadarPassTest.test_a_station_radar_is_hidden_and_never_a_radar",
+        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
+      ],
+      "in_game": "not checked in game"
+    },
+    {
       "id": "objective-overlay-kept",
       "issues": [
         780
@@ -2469,7 +2489,9 @@
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_static_model",
         "test_asset_packs.ClientLuaTest.test_the_game_overlay_stays_and_sits_above_a_skeletal_model",
         "test_asset_packs.ClientLuaTest.test_an_overlay_that_cannot_be_lifted_is_hidden_as_before",
-        "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched"
+        "test_asset_packs.ClientLuaTest.test_no_model_leaves_the_overlay_untouched",
+        "test_asset_packs.ClientLuaTest.test_bounds_with_no_height_or_no_end_hide_the_overlay",
+        "test_asset_packs.ClientLuaTest.test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was"
       ],
       "in_game": "not checked in game"
     },
@@ -2506,7 +2528,8 @@
         "test_objective_bars.YieldToGameTest.test_an_unreadable_opacity_leaves_visibility_to_decide",
         "test_objective_bars.YieldToGameTest.test_one_components_read_error_does_not_hide_the_next",
         "test_objective_bars.YieldToGameTest.test_an_objective_destroyed_while_aimed_drops_ours_at_once",
-        "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible"
+        "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible",
+        "test_objective_bars.YieldToGameTest.test_an_overlay_on_a_hidden_actor_leaves_ours_drawing"
       ],
       "in_game": "not checked in game"
     },

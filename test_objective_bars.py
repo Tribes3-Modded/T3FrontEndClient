@@ -571,6 +571,7 @@ function overlay_component(widget)
  function c:IsVisible() return self.vis end
  function c:GetUserWidgetObject() return nil end
  function c:K2_GetComponentLocation() return self.at end
+ function c:GetOwner() return self.owner end
  return c
 end
 -- The turret the loop's tests aim at, with its game overlay; the game's bars start hidden (FocusedGroup off).
@@ -580,6 +581,7 @@ gw.nodes.FocusedGroup.vis=false
 gc=overlay_component(gw)
 overlays={gc}
 target=objective(2,1000,4000,500,1000)
+gc.owner=target
 target.K2_GetComponentsByClass=function(self,cls)
  assert(cls==actorComponent or (topazOverlay and cls==topazOverlay))
  local out={}
@@ -675,6 +677,13 @@ end
             lua = game_loop()
             lua.execute('gw.nodes.FocusedGroup.vis=true;' + hide + ';for i=1,10 do step() end')
             self.assertEqual(self.drawn(lua), 5, hide)  # e.g. the vehicle station's radar overlay is off (#947)
+
+    def test_an_overlay_on_a_hidden_actor_leaves_ours_drawing(self):
+        # Step 2 review: the vehicle station's radar actor is hidden (bHidden), its overlay's own flags still say
+        # visible. Nothing is drawn there, so ours must stay.
+        lua = game_loop()
+        lua.execute('target.bHidden=true;gw.nodes.FocusedGroup.vis=true;for i=1,10 do step() end')
+        self.assertEqual(self.drawn(lua), 5)
 
     def test_a_see_through_group_is_not_on_screen(self):
         # Review point 5: IsVisible says yes, but the group's render opacity is 0.

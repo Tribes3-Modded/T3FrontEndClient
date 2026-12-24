@@ -213,10 +213,27 @@ local asset_pack_runtime=function(env)
   if not ok then return nil end
   return station_for(row,team,place)
  end
+ -- The retail objective's own overlay (TopOverlayComponent: the game's icon and bars), by its exact class.
+ local function is_overlay(part)
+  local ok,name=pcall(function() return part:GetClass():GetFName():ToString() end)
+  return ok and name=='TopOverlayComponent'
+ end
  local function hide_station_radar(radar,station)
   local ok,why=pcall(function()
    radar:SetActorEnableCollision(false)
    radar:SetActorHiddenInGame(true)
+  end)
+  -- FIX(station-radar-overlay-off) #780: hiding the actor leaves its overlay component's own flags visible, so turn
+  -- the radar's overlay off too: the game's radar bar never shows on a station, and our station bar never steps
+  -- aside for it (objective-bars-yield-to-game).
+  -- Depends on: the station's retail radar carrying a TopOverlayComponent (a PrimitiveComponent) and
+  -- objective-bars-yield-to-game also counting an overlay whose owner actor is hidden as not shown.
+  pcall(function()
+   local parts=radar:K2_GetComponentsByClass(env.load_class('/Script/Engine.PrimitiveComponent')) or {}
+   for i=1,#parts do
+    local part=module().native_element(parts[i])
+    if valid(part) and is_overlay(part) then part:SetVisibility(false,false) end
+   end
   end)
   report('ASSET_PACK_STATION_RADAR|id='..tostring(station.id)..'|team='..tostring(station.team)..'|hidden='..(ok and 1 or 0)..
          (ok and '' or '|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)))
@@ -328,10 +345,6 @@ local asset_pack_runtime=function(env)
  -- objective-bars-yield-to-game hiding ours while the game's bar is on screen.
  local OVERLAY_LIFT_CM=50
  local overlayReported={}
- local function is_overlay(part)
-  local ok,name=pcall(function() return part:GetClass():GetFName():ToString() end)
-  return ok and name=='TopOverlayComponent'
- end
  -- Lift each kept overlay above the drawn model's top; on failure hide them, as before #780.
  local function keep_overlays(retail,model,roleName)
   local overlays={}
@@ -355,8 +368,9 @@ local asset_pack_runtime=function(env)
   if not ok then
    for _,part in ipairs(overlays) do pcall(function() part:SetVisibility(false,false) end) end
   end
-  if not overlayReported[roleName] then
-   overlayReported[roleName]=true
+  local key=roleName..(ok and '|kept' or '|failed')  -- each role's first success and first failure
+  if not overlayReported[key] then
+   overlayReported[key]=true
    report('ASSET_PACK_OBJECTIVE_OVERLAY|role='..roleName..'|kept='..(ok and #overlays or 0)
           ..(ok and '' or '|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120)))
   end
