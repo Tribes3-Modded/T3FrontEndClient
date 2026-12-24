@@ -18,10 +18,12 @@ RUNTIME = (ROOT / 'lua/weather.lua').as_posix()
 
 # Katabatic's zone 2: one brush, a 400 x 200 x 300 cm box from the origin, with its doorway snow.
 BOX = ('{{-1,0,0,0},{1,0,0,400},{0,-1,0,0},{0,1,0,200},{0,0,-1,0},{0,0,1,300}}')
+CORNERS = '{' + ','.join(f'{{{x},{y},{z}}}' for x in (0, 400) for y in (0, 200) for z in (0, 300)) + '}'
+PIECE = '{vertices_cm=' + CORNERS + ',planes=' + BOX + '}'
 CAMERA = ('{kind="snow",distance_cm=571.4,follow_rotation=false,'
           'actors={{actor="TACameraWeather_0",index=0},{actor="TACameraWeather_1",index=1}},'
           'areas={{id="Katabatic_Ter.TrWeatherVolume_2",weather_off=true,emitters={"TAZoneEffect_emitter_64_0"},'
-          'pieces={{vertices_cm={},planes=' + BOX + '}}}}}')
+          'pieces={' + PIECE + '}}}}')
 NAMES = ('TACameraWeather_0', 'TACameraWeather_1', 'TAZoneEffect_emitter_64_0', 'Snow00')
 
 SCENE = '''
@@ -114,7 +116,8 @@ class CameraWeatherTest(unittest.TestCase):
           pawn_at={X=200,Y=100,Z=150};step(1)
           assert(#door.since==2 and #snow.since==3)  -- nothing switches while inside
           -- Leaving: the doorway snow stops (its live sprites finish), the weather starts afresh.
-          pawn_at={X=450,Y=100,Z=150};step(1)
+          -- Leaving needs the pawn's reach plus the 20 cm edge band clear of the wall.
+          pawn_at={X=461,Y=100,Z=150};step(1)
           assert(last(door.since)==11 and last(door.untils)==13)
           assert(last(snow.since)==13 and last(snow.untils)==1e9)
           -- No pawn (dead or spectating): in no zone.
@@ -122,6 +125,92 @@ class CameraWeatherTest(unittest.TestCase):
           assert(last(snow.untils)==14)
           pc.Pawn=nil;step(1)
           assert(last(snow.since)==15 and last(snow.untils)==1e9 and last(door.untils)==15)
+        ''')
+
+    def test_an_error_mid_match_hides_everything_and_the_next_scan_sets_it_up_again(self):
+        # Review of bf820c4: a failure once left the layers hanging in the air and the weather off for the match.
+        self.scene()
+        self.lua.execute('''
+          scan(gs,pc);step(0)
+          local snow=actors.TACameraWeather_0
+          snow.K2_TeleportTo=function()return false end
+          step(.05)
+          assert(lines[2]:find('WEATHER_CAMERA_ERROR|',1,true) and lines[2]:find('weather_camera_move_failed',1,true))
+          for _,label in ipairs({'TACameraWeather_0','TACameraWeather_1','TAZoneEffect_emitter_64_0'})do
+            assert(actors[label].hidden,label)
+          end
+          snow.K2_TeleportTo=function(self,at,rotation)self.moves[#self.moves+1]={at=at};return true end
+          scan(gs,pc)
+          assert(lines[3]:find('WEATHER_CAMERA_READY',1,true) and not snow.hidden)
+          step(.05)
+          assert(#lines==3)
+        ''')
+
+    def test_a_failing_setup_stops_retrying_after_three_tries(self):
+        self.scene()
+        self.lua.execute('''
+          actors.TACameraWeather_0.K2_TeleportTo=function()return false end
+          for n=1,5 do scan(gs,pc);if nextTick then step(.05);nextTick=nil end end
+          local errors=0
+          for _,line in ipairs(lines)do if line:find('WEATHER_CAMERA_ERROR',1,true)then errors=errors+1 end end
+          assert(errors==3,errors)
+        ''')
+
+    def test_a_vehicle_pawn_switches_the_zones_by_its_own_cylinder(self):
+        self.scene()
+        self.lua.execute('''
+          -- A vehicle has no capsule: reading it raises, and its own collision cylinder is used instead.
+          local vehicle=setmetatable({K2_GetActorLocation=function()return pawn_at end,
+                                      GetSimpleCollisionRadius=function()return 300 end,
+                                      GetSimpleCollisionHalfHeight=function()return 100 end},
+                                     {__index=function(_,key)error('no property '..key)end})
+          pc.Pawn=vehicle
+          scan(gs,pc);step(0)
+          local snow=actors.TACameraWeather_0.StaticMeshComponent
+          assert(last(snow.untils)==1e9)
+          pawn_at={X=650,Y=100,Z=150};step(1)
+          assert(#lines==1 and last(snow.untils)==11,lines[2])
+          -- A pawn that gives no reach is tested as a point and never stops the weather.
+          pc.Pawn=setmetatable({K2_GetActorLocation=function()return pawn_at end},
+                               {__index=function(_,key)error('no property '..key)end})
+          step(1)
+          assert(#lines==1 and last(snow.since)==12 and last(snow.untils)==1e9)
+        ''')
+
+    def test_standing_on_a_zone_edge_does_not_flicker(self):
+        self.scene()
+        self.lua.execute('''
+          scan(gs,pc);step(0)
+          local snow=actors.TACameraWeather_0.StaticMeshComponent
+          local before=#snow.since
+          -- The pawn's 40 cm radius reaches the wall at x=440; it wobbles 1 cm either side for 60 frames.
+          for n=1,60 do pawn_at={X=n%2==0 and 439 or 441,Y=100,Z=150};step(1/60) end
+          assert(#snow.since-before<=2,#snow.since-before)
+        ''')
+
+    def test_a_far_area_is_never_plane_tested(self):
+        self.scene()
+        self.lua.execute('''
+          -- Planes that would claim every point: only the corners' bounding box keeps a far player out.
+          maps.Kata.weather_camera.areas[1].pieces[1].planes={{1,0,0,1e7},{-1,0,0,1e7},{0,1,0,1e7},{0,-1,0,1e7}}
+          scan(gs,pc);step(0)
+          pawn_at={X=90000,Y=90000,Z=150};step(.05)
+          local snow=actors.TACameraWeather_0.StaticMeshComponent
+          assert(last(snow.since)==10 and last(snow.untils)==1e9)
+        ''')
+
+    def test_a_still_camera_writes_the_carry_once(self):
+        self.scene()
+        self.lua.execute('''
+          scan(gs,pc);step(0)
+          local writes=0
+          local body=actors.TACameraWeather_0.StaticMeshComponent
+          local set=body.SetVectorParameterValueOnMaterials
+          body.SetVectorParameterValueOnMaterials=function(self,name,value)writes=writes+1;set(self,name,value)end
+          for n=1,10 do step(.016) end
+          assert(writes==0,writes)
+          camera_at={X=1010,Y=0,Z=150};step(.02)
+          assert(writes==1)
         ''')
 
     def test_a_teleport_starts_the_weather_afresh(self):
@@ -168,11 +257,13 @@ class CameraWeatherTest(unittest.TestCase):
                 ('actors={{actor="TACameraWeather_0",index=1}}', 'weather_camera_actor_identity'),
                 ('areas={{id="a",weather_off=1,emitters={},pieces={}}}', 'weather_camera_area_switch_requires_boolean'),
                 ('areas={{id="a",weather_off=true,emitters={},pieces={}}}', 'weather_camera_area_requires_pieces'),
-                ('areas={{id="a",weather_off=true,emitters={},pieces={{planes={{0,0,2,1},{0,0,1,1},{0,0,1,1},'
-                 '{0,0,1,1}}}}}}', 'weather_camera_area_piece'),
-                ('areas={{id="a",weather_off=true,emitters={"TACameraWeather_0"},pieces={{planes=' + BOX + '}}}}',
+                ('areas={{id="a",weather_off=true,emitters={},pieces={{vertices_cm=' + CORNERS + ',planes={{0,0,2,1},'
+                 '{0,0,1,1},{0,0,1,1},{0,0,1,1}}}}}}', 'weather_camera_area_piece'),
+                ('areas={{id="a",weather_off=true,emitters={},pieces={{vertices_cm={},planes=' + BOX + '}}}}',
+                 'weather_camera_area_piece'),
+                ('areas={{id="a",weather_off=true,emitters={"TACameraWeather_0"},pieces={' + PIECE + '}}}',
                  'weather_camera_area_emitter_is_a_layer'),
-                ('areas={{id="a b",weather_off=true,emitters={},pieces={{planes=' + BOX + '}}}}',
+                ('areas={{id="a b",weather_off=true,emitters={},pieces={' + PIECE + '}}}',
                  'weather_camera_area_identity')):
             with self.subTest(bad=bad):
                 self.setUp()
