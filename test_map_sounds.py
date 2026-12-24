@@ -238,7 +238,10 @@ def extended():
     ]
     doc['zones'].append(dict(id='WaterBlock_1', kind='reverb', enabled=True, priority=0,
                              hull={'pieces': [BOX], 'planes': [BOX_PLANES]},
-                             reverb=dict(apply=True, preset='Underwater', volume=0.6, fade_s=0)))
+                             reverb=dict(apply=True, preset='Underwater', volume=1.0, fade_s=0)))
+    doc['zones'].append(dict(id='InteriorInstance_3', kind='reverb', enabled=True, priority=1,
+                             hull={'pieces': [BOX], 'planes': [BOX_PLANES]},
+                             reverb=dict(apply=True, preset='StoneRoom', volume=1.0, fade_s=0)))
     return doc
 
 
@@ -302,6 +305,18 @@ class ExtensionTests(unittest.TestCase):
         doc = extended()
         doc['cues'][0]['id'] = doc['emitters'][0]['id']
         self.assertIs(validate(doc), doc)
+
+    def test_tribes_2_rows_follow_the_engine(self):
+        # Grok's T2 review on #657: rain follows only the Weather setting (no outside_only), a room plays at level 1.0
+        # (effectVolume is ignored with useRoom), and an interior wins over water, so water ranks below interiors.
+        doc = validate(extended())
+        rain = next(row for row in doc['emitters'] if row['id'] == 'Precipitation')
+        self.assertNotIn('outside_only', rain)
+        water = [row for row in doc['zones'] if row['reverb']['preset'] == 'Underwater']
+        rooms = [row for row in doc['zones'] if row['reverb']['preset'] != 'Underwater']
+        self.assertTrue(water and rooms)
+        self.assertTrue(all(row['reverb']['volume'] == 1.0 for row in water))
+        self.assertLess(max(row['priority'] for row in water), min(row['priority'] for row in rooms))
 
     def test_todays_fixtures_pass_byte_for_byte(self):
         for game in ('TA', 'T2'):
