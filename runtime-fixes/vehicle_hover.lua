@@ -26,7 +26,8 @@ local uphill={
 --   turn = (force*stick - damping*spin - level*sin(pitch))/inertia   radians and seconds; stick -1 nose down, 1 nose up
 --   control  what moves the stick: 'throttle' (forward is nose down), 'mouse', or nothing.
 --   range    degrees the hull may lean before it is pulled back; nothing where levelling alone limits it.
---   mouse    how far the mouse moves the stick from the middle to its end, in radians.
+--   mouse    how far the mouse moves the stick from the middle to its end, in radians. Tribes 2's is .785 for every
+--            vehicle: its scripts misspell maxSteeringAngle, so their own value (.5 for the Beowulf) never took effect.
 --   ground   how much of the stick stays near the ground, against what lines the hull up with it (sine of the angle).
 -- TA (TribesAscend.exe 0xdb1c50, 0xdf0250): torque 18 against damping .1 per rad/s x 1000, so 10.3 degrees per second at
 -- most; it holds its angle within 25 degrees. The inertia is computed from its collision boxes and only says how soon
