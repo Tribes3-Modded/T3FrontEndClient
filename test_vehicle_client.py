@@ -875,6 +875,36 @@ class VehicleClientTests(unittest.TestCase):
                                             '|body_hidden=1|errors=eyes:'), lines[0])
         self.assertIn('no view location', lines[0])
 
+    def test_guard_exit_view_replays_the_gs01_ride_end(self):
+        """FIX(vehicle-exit-view-settle) #1107: DMW's GS01 .002 Starter log, Katabatic, Grav Cycle. The host ended a
+        healthy ride (no hull destroyed line) and put the driver back on foot; the Starter saw the pawn change with the
+        body still on the hull, flying and without collision, then the hull model removed. The old code switched to third
+        and back in that one tick and its check failed whole (restored|check_unavailable), leaving the body in view."""
+        source = self.SETTLE.replace("car=vehicle(13,'scout_flier')", "car=vehicle(13,'grav_cycle')")
+        self.assertNotEqual(source, self.SETTLE)
+        run = self.start()
+        run(source)
+        run("""
+            assert(camera and not camera.dead,'no chase view on the Grav Cycle')
+            function p:GetPawnViewLocation() error('GetPawnViewLocation unavailable') end
+            for _=1,3 do tick() end
+            -- The host's restore: the infantry body comes back while it still rides the hull.
+            exitRide(true)
+            assert(camera.dead)
+            -- VEHICLE_PEER|1|VEHICLE_MODEL|client|grav_cycle|removed: the hull goes the tick after.
+            car.dead=true;tick()
+            p.RootComponent.parent=nil;tick()
+            p.CharacterMovement.MovementMode=3;p.collision=true
+            for _=1,25 do tick() end
+            assert(third==false and p.Mesh.bOwnerNoSee==true and lens==eyes,'not a clean first person')
+            assert(not firstUnsettled and not sameTickSwitch and changes==2)
+        """)
+        lines = self.exit_view_lines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=?'
+                                            '|body_hidden=1|errors=eyes:'), lines[0])
+        self.assertIn('VEHICLE_RIDE_END|13|seen=pawn_changed', list(self.lua.globals().events.values()))
+
     def test_starter_logs_the_ride_end_and_the_wreck(self):
         run = self.start()
         run(self.SETTLE)

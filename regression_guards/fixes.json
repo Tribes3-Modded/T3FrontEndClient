@@ -3895,6 +3895,7 @@
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_first_person_back_after_a_death_in_third_person",
         "test_vehicle_client.VehicleClientTests.test_exit_view_goes_back_to_first_person_when_the_body_never_settles",
         "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_each_probe_on_its_own",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_replays_the_gs01_ride_end",
         "test_vehicle_client.VehicleClientTests.test_starter_logs_the_ride_end_and_the_wreck"
       ]
     },
