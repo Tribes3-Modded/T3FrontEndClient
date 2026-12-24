@@ -843,6 +843,18 @@ class VehicleClientTests(unittest.TestCase):
         """)
         self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|player_third|cycles=1|settle_ticks=3|third=1|camera_cm=0|body_hidden=1'])
 
+    def test_guard_exit_view_stops_when_the_game_is_in_third_person_before_another_cycle(self):
+        # The check sees the body and starts again; by the next tick the game is in third person on its own.
+        lines = self.settle_run("""
+            exitRide()
+            for _=1,10 do tick() end
+            assert(changes==2)
+            p.Mesh=setmetatable({},{__index=function(_,k) if k=='bOwnerNoSee' then third=true;return false end end})
+            for _=1,20 do tick() end
+            assert(changes==2 and third==true,'acted while the game was in third person')
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|third_person|cycles=1|settle_ticks=0'])
+
     def test_guard_exit_view_gives_first_person_back_after_a_death_in_third_person(self):
         lines = self.settle_run("""
             exitRide(true)
