@@ -378,7 +378,9 @@ def load(raw):
         raise MapSoundsError(f'Map sounds contain {name}.')
     try:
         doc = json.loads(bytes(raw).decode('utf-8'), object_pairs_hook=pairs, parse_constant=constant)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except MapSoundsError:
+        raise
+    except ValueError as exc:  # bad UTF-8, bad JSON, and integers past Python's digit limit (a plain ValueError)
         raise MapSoundsError('Map sounds are not valid UTF-8 JSON.') from exc
     except RecursionError as exc:  # deeply nested arrays well under the size limit
         raise MapSoundsError('Map sounds are nested too deeply.') from exc

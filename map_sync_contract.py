@@ -113,6 +113,14 @@ MINIMAP_VERSION = '1'
 MINIMAP_MAX_IMAGE = 16 * 1024**2
 MINIMAP_MAX_DIMENSION = 4096
 MINIMAP_PATH = re.compile(r'(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.png')
+# FIX(map-sounds-delivery) #657 A Starter that plays map sounds asks for them (T3BackEndServer#657).
+# Depends on: Starters refusing a map manifest key they don't know (map_sync._session_document). Its map manifests carry the minimap too, and an
+# optional 'sounds' row for lua/<id>/sounds.json; a Starter that does not ask never sees the key, because older
+# Starters refuse a map manifest with a key they don't know.
+SOUNDS_HEADER = 'X-T3-Map-Sounds'
+SOUNDS_VERSION = '1'
+SOUNDS_FILE = 'sounds.json'
+SOUNDS_MAX_BYTES = 4 * 1024**2  # map_sounds.MAX_BYTES
 
 
 def minimap_settings(value):
@@ -182,6 +190,27 @@ def minimap_payload(map_id, value):
     return {'settings': settings, 'image': image}
 
 
+def sounds_row(map_id, value):
+    """A map manifest's 'sounds' row: lua/<id>/sounds.json, bounded and hashed (T3BackEndServer#657)."""
+    if (not valid_id(map_id) or not isinstance(value, dict) or value.keys() != {'path', 'sha256', 'bytes'}
+            or value['path'] != f'lua/{map_id}/{SOUNDS_FILE}' or not valid_sha(value['sha256'])
+            or type(value['bytes']) is not int or not 2 <= value['bytes'] <= SOUNDS_MAX_BYTES):
+        raise ValueError('Invalid map sounds inventory entry.')
+    return value
+
+
+def optional_rows(map_id, doc):
+    """The files a map may lack and still play: its minimap picture and its sounds."""
+    rows = []
+    if 'minimap' in doc:
+        image = minimap_payload(map_id, doc['minimap'])['image']
+        if image is not None:
+            rows.append(image)
+    if 'sounds' in doc:
+        rows.append(sounds_row(map_id, doc['sounds']))
+    return rows
+
+
 def png_dimensions(header):
     """Accept only bounded PNG images before handing bytes to the native importer."""
     if len(header) < 33 or header[:16] != bytes.fromhex('89504e470d0a1a0a0000000d49484452'):
@@ -206,8 +235,9 @@ def session_index(value):
                 or not valid_id(row['id']) or row['id'].casefold() in result
                 or not valid_label(row['label'])
                 or not isinstance(row['gameTag'], str) or not GAME_TAG.fullmatch(row['gameTag'])
-                or type(row['bytes']) is not int or not 0 <= row['bytes'] <= MAX_TOTAL + 256 * 1024 + MINIMAP_MAX_IMAGE
-                or type(row['fileCount']) is not int or not 0 <= row['fileCount'] <= MAX_PACKAGE_FILES + 2
+                or type(row['bytes']) is not int
+                or not 0 <= row['bytes'] <= MAX_TOTAL + 256 * 1024 + MINIMAP_MAX_IMAGE + SOUNDS_MAX_BYTES
+                or type(row['fileCount']) is not int or not 0 <= row['fileCount'] <= MAX_PACKAGE_FILES + 3
                 or not valid_sha(row['contentHash']) or not valid_sha(row['manifestHash'])
                 or type(row['hasObjectives']) is not bool):
             raise ValueError('Invalid map index entry.')

@@ -36,7 +36,7 @@ except ImportError:  # Starter updates replace this file but not community_maps.
         if not isinstance(value, dict) or not value:
             raise ValueError('Invalid boundary settings.')
         return dict(value)
-from map_sync_contract import CATALOG_HEADER, CATALOG_VERSION, SESSION_HEADER, SESSION_VERSION, valid_sha, MINIMAP_HEADER, MINIMAP_VERSION
+from map_sync_contract import CATALOG_HEADER, CATALOG_VERSION, SESSION_HEADER, SESSION_VERSION, valid_sha, MINIMAP_HEADER, MINIMAP_VERSION, SOUNDS_HEADER, SOUNDS_VERSION
 from player_names import display_name
 from asset_pack_contract import validated_announcement
 
@@ -391,11 +391,13 @@ class CommunityClient:
     def accepts_server_address(address):
         return address in ipaddress.ip_network('100.64.0.0/10')
 
+    # FIX(map-sounds-delivery) #657 The sounds header asks for map manifests that carry 'sounds' (and the minimap).
+    # Depends on: map_sync accepting the 'sounds' row in a map manifest.
     def request_headers(self):
         return {'Host': self.authority, 'Accept': 'application/json',
                 CATALOG_HEADER: str(CATALOG_VERSION), 'X-T3-Map-Labels': '1', PRIVATE_ADMISSION_HEADER: '1',
                 MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
-                SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION,
+                SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION, SOUNDS_HEADER: SOUNDS_VERSION,
                 WEATHER_HEADER: '1',
                 **({STARTER_RELEASE_HEADER: self.starter_release} if self.starter_release else {})}
 

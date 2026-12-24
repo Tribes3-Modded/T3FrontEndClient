@@ -3439,6 +3439,29 @@
       "in_game": "No playback yet; placement data and validation only."
     },
     {
+      "id": "map-sounds-delivery",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657: lua/<id>/sounds.json reaches only a Starter that sends X-T3-Map-Sounds: 1, as a 'sounds' row in its map manifest beside the minimap, so older Starters keep their maps. The host offers a file only when it passes the shared contract, so a bad or huge file drops only that map's sounds. The Starter downloads it like the minimap picture: a failed download keeps the map playable.",
+      "code": [
+        "community_transport.py",
+        "map_sync.py",
+        "map_sync_contract.py"
+      ],
+      "depends_on": [
+        "Older Starters refusing a map manifest key they don't know.",
+        "map_sounds.load raising only MapSoundsError for a bad file."
+      ],
+      "guards": [
+        "test_map_sync.MapSyncTest.test_map_sounds_are_optional_and_cached_with_their_verified_map",
+        "test_map_sync.MapSyncTest.test_a_map_without_sounds_keeps_todays_manifest",
+        "test_map_sync.MapSyncTest.test_a_sounds_row_for_another_file_or_too_big_refuses_the_manifest",
+        "test_map_sync.MapSyncTest.test_the_starter_asks_for_map_sounds"
+      ],
+      "in_game": "Not played; nothing plays sounds.json yet (step 2)."
+    },
+    {
       "id": "map-sounds-extension-rules",
       "issues": [
         657
@@ -3465,7 +3488,7 @@
       "issues": [
         657
       ],
-      "summary": "T3BackEndServer#657: map_sounds.load refuses every malformed sounds.json with MapSoundsError: huge integers, deep nesting, object or list trigger targets, source ids with '..' or edge spaces, and a null distance or event play mode on a sound that is not an event. Nothing else is raised to the caller.",
+      "summary": "T3BackEndServer#657: map_sounds.load refuses every malformed sounds.json with MapSoundsError: huge integers (also past Python's digit limit), deep nesting, object or list trigger targets, source ids with '..' or edge spaces, and a null distance or event play mode on a sound that is not an event. Nothing else is raised to the caller.",
       "code": [
         "map_sounds.py"
       ],
@@ -3475,6 +3498,7 @@
       "guards": [
         "test_map_sounds.MalformedFileTests.test_a_huge_integer_is_refused",
         "test_map_sounds.MalformedFileTests.test_deep_nesting_is_refused",
+        "test_map_sounds.MalformedFileTests.test_an_integer_past_the_digit_limit_is_refused_by_name",
         "test_map_sounds.MalformedFileTests.test_object_and_list_trigger_targets_are_refused",
         "test_map_sounds.MalformedFileTests.test_source_ids_refuse_dot_dot_and_edge_spaces"
       ],

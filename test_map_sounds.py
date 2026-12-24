@@ -147,6 +147,11 @@ class MalformedFileTests(unittest.TestCase):
         doc['emitters'][0]['position_cm'] = [10 ** 400, 0, 0]
         self.assertRefused(raw(doc))
 
+    def test_an_integer_past_the_digit_limit_is_refused_by_name(self):
+        # Server manager review, Dec 24: json.loads raises a plain ValueError for more than 4300 digits.
+        with self.assertRaises(MapSoundsError):
+            load(b'{"format": ' + b'1' * 5000 + b'}')
+
     def test_deep_nesting_is_refused(self):
         self.assertRefused(b'{"format":1,"x":' + b'[' * 100000 + b']' * 100000 + b'}')
 

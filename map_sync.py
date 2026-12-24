@@ -30,7 +30,8 @@ from map_sync_contract import (CATALOG_ROUTE, CATALOG_VERSION, CHUNK, FILE_ROUTE
                                SESSION_CORE, SESSION_INDEX, SESSION_MAP, SESSION_SHARED, SESSION_VERSION,
                                COOKED_PATH, MAP_STORE_CATALOG, STORE_MAP_VERSION, map_store_catalog,
                                cooked_rows, encode, map_catalog, map_groups, map_objective_rows,
-                               minimap_payload, session_index, sha256_bytes, valid_sha, content_store_address)
+                               minimap_payload, optional_rows, session_index, sha256_bytes, sounds_row, valid_sha,
+                               content_store_address)
 from community_maps import BY_ID, MAX_MAPS, declared_definitions, valid_id
 from store_address import fallback_open
 from verified_file_cache import MAX_MERGED_HOST_FILES, digest
@@ -86,11 +87,7 @@ def session_manifest_assets(root):
         map_id, = doc['maps']
         if doc['format'] != SESSION_VERSION or not valid_id(map_id):
             raise ValueError('Invalid session map manifest.')
-        assets = {row['sha256'] for row in doc['files'] + doc['objectives']}
-        if 'minimap' in doc:
-            image = minimap_payload(map_id, doc['minimap'])['image']
-            if image is not None:
-                assets.add(image['sha256'])
+        assets = {row['sha256'] for row in doc['files'] + doc['objectives'] + optional_rows(map_id, doc)}
         if not all(valid_sha(sha) for sha in assets):
             raise ValueError('Invalid cached map asset.')
         revisions[path.stem] = map_id, assets
@@ -106,8 +103,7 @@ def overlay(package, remote):
         fields.update(('community_maps', 'map_definitions'))
         if version == SESSION_VERSION:
             fields.add('runtime')
-            if 'minimap' in remote:
-                fields.add('minimap')
+            fields.update(key for key in ('minimap', 'sounds') if key in remote)
         if 'objectives' in remote:
             fields.add('objectives')
     if version not in (VERSION, CATALOG_VERSION, SESSION_VERSION) or set(remote) != fields:
@@ -148,13 +144,18 @@ def overlay(package, remote):
         rows.update(authored)
         # Authored inputs are staged by the host hash for the selected session.
         sources.update(dict.fromkeys(authored))
-    if 'minimap' in fields:
-        entry = minimap_payload(next(iter(catalog)), remote['minimap'])
-        if entry['image'] is not None:
-            row = entry['image']
-            rows[row['path']] = row
-            sources[row['path']] = None
+    for row in optional_rows(next(iter(catalog)), {key: remote[key] for key in ('minimap', 'sounds') if key in fields}):
+        rows[row['path']] = row
+        sources[row['path']] = None
     return rows, sources, catalog, custom
+
+
+# FIX(map-sounds-delivery) #657 sounds.json is optional like the minimap picture: a failed download keeps the map.
+# Depends on: the host offering 'sounds' only to a Starter that sends the sounds header.
+def optional_paths(raw):
+    """The paths of a cached session manifest's optional files (minimap picture, map sounds)."""
+    doc = json.loads(raw)
+    return frozenset(row['path'] for row in optional_rows(next(iter(doc['maps'])), doc))
 
 
 def load_overlay(workspace, revision, package, *, with_minimap=False):
@@ -871,7 +872,7 @@ class MapSync:
         doc = self._document(SESSION_MAP + map_id, manifest_hash)
         fields = {'format', 'id', 'contentHash', 'coreHash', 'sharedHash', 'definition',
                   'files', 'objectives', 'runtime'}
-        if (not isinstance(doc, dict) or not fields <= doc.keys() <= fields | {'minimap'}
+        if (not isinstance(doc, dict) or not fields <= doc.keys() <= fields | {'minimap', 'sounds'}
                 or doc['format'] != SESSION_VERSION or doc['id'] != map_id
                 or doc['contentHash'] != fingerprint or not valid_sha(doc['coreHash'])
                 or not isinstance(doc['files'], list)
@@ -900,7 +901,8 @@ class MapSync:
                 'map_definitions': {map_id:doc['definition']} if doc['definition'] is not None else {},
                 'shared_content': {prefix:[map_id] for prefix in prefixes}, 'files': files,
                 'objectives': doc['objectives'], 'runtime':doc['runtime'],
-                **({'minimap': minimap_payload(map_id, doc['minimap'])} if 'minimap' in doc else {})}
+                **({'minimap': minimap_payload(map_id, doc['minimap'])} if 'minimap' in doc else {}),
+                **({'sounds': sounds_row(map_id, doc['sounds'])} if 'sounds' in doc else {})}
 
     def import_map_archive(self, path):
         """Seed the normal map and sound caches using host and Store manifests."""
@@ -1102,7 +1104,7 @@ class MapSync:
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 self._fetch_pending(list(pending.values()), archive, self._check_cancelled,
-                                    session=True, optional_path=None, folder=folder, archive_only=True)
+                                    session=True, optional_paths=frozenset(), folder=folder, archive_only=True)
                 for sha, (_, path) in pending.items():
                     self._record_store_asset(path, sha)
                 if restore:
@@ -1203,9 +1205,8 @@ class MapSync:
                     if len(raw) > MAX_MANIFEST:
                         raise ValueError('The combined map manifest exceeds its size limit.')
                 revision = sha256_bytes(raw)
-                image = json.loads(raw).get('minimap', {}).get('image')
                 assets = self._cache_revision(rows, sources, revision, raw, session=True, obsolete=obsolete,
-                                              optional_path=image['path'] if image is not None else None,
+                                              optional_paths=optional_paths(raw),
                                               selected_archive=archive)
                 record = encode({'revision': revision, 'manifestHash': manifest_hash})
                 self._store(self.session_path(f'map-{map_id}-{manifest_hash}.json'), record)
@@ -1397,9 +1398,9 @@ class MapSync:
             if receipt:
                 try:
                     raw, (rows, sources, _, _) = self._cached_session(receipt['revision'], package)
-                    image = json.loads(raw).get('minimap', {}).get('image')
+                    optional = optional_paths(raw)
                     for name, item in rows.items():
-                        if item == image:
+                        if name in optional:
                             continue
                         path = (self.session_path(item['sha256'] + '.asset') if sources[name] is None
                                 else self.package / sources[name])
@@ -1446,10 +1447,8 @@ class MapSync:
                     raise ValueError('A cached map manifest changed. Download it again before removing map files.')
                 doc = json.loads(raw)
                 assets = {row['sha256'] for row in doc['files'] + doc['objectives'] if valid_sha(row['sha256'])}
-                if 'minimap' in doc:
-                    image = minimap_payload(next(iter(doc['maps'])), doc['minimap'])['image']
-                    if image is not None:
-                        assets.add(image['sha256'])
+                # Removing a map removes its optional files too: minimap picture and map sounds.
+                assets.update(row['sha256'] for row in optional_rows(next(iter(doc['maps'])), doc))
                 if map_id in doc['maps']:
                     selected.append(path)
                     removed.update(assets)
@@ -1500,7 +1499,7 @@ class MapSync:
         self.status = 'Maps up to date.'
         return self.current
 
-    def _cache_revision(self, rows, sources, revision, raw, *, session=False, obsolete=None, optional_path=None,
+    def _cache_revision(self, rows, sources, revision, raw, *, session=False, obsolete=None, optional_paths=frozenset(),
                         selected_archive=None):
         def check():
             self._check_cancelled()
@@ -1508,10 +1507,9 @@ class MapSync:
                 raise CommunityError('The lobby selected another map.')
 
         needed = {row['sha256']: row for name, row in rows.items()
-                  if sources[name] is None and name != optional_path}
-        if optional_path is not None:
-            optional = rows[optional_path]
-            needed.setdefault(optional['sha256'], optional)
+                  if sources[name] is None and name not in optional_paths}
+        for name in optional_paths:
+            needed.setdefault(rows[name]['sha256'], rows[name])
         manifest_path = cache_path(self.workspace, revision + '.json', session=session)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         pending = []
@@ -1526,20 +1524,20 @@ class MapSync:
             with ExitStack() as stack:
                 archive = selected_archive if selected_archive is not None else stack.enter_context(
                     shared_map_zip(self.package))
-                self._fetch_pending(pending, archive, check, session=session, optional_path=optional_path,
+                self._fetch_pending(pending, archive, check, session=session, optional_paths=optional_paths,
                                     folder=manifest_path.parent, archive_only=selected_archive is not None)
         check()
         self._store(manifest_path, raw)
         return needed.keys()
 
-    def _fetch_pending(self, pending, archive, check, *, session, optional_path, folder, archive_only=False):
+    def _fetch_pending(self, pending, archive, check, *, session, optional_paths, folder, archive_only=False):
         """Place every pending asset with DOWNLOAD_WORKERS at a time (T3BackEndServer#277).
 
         Each file is still size- and SHA-256-checked before it is installed. The first failure or a cancel stops
         the other workers at their next check, and that error is raised once they have all stopped. The optional
-        file (a minimap) may fail on its own without stopping the rest."""
+        files (a minimap, map sounds) may each fail on their own without stopping the rest."""
         total = len(pending)
-        state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] != optional_path)}
+        state = {'done': 0, 'started': 0, 'remaining': sum(row['bytes'] for row, _ in pending if row['path'] not in optional_paths)}
         state_lock, stop = threading.Lock(), threading.Event()
         created = []
 
@@ -1573,7 +1571,7 @@ class MapSync:
                     linked = True
                 except OSError:
                     pass
-            if row['path'] == optional_path:
+            if row['path'] in optional_paths:
                 try:
                     if not linked and shutil.disk_usage(folder).free >= DISK_RESERVE_BYTES + row['bytes']:
                         fetch_asset(row, path)
@@ -1591,7 +1589,7 @@ class MapSync:
             with state_lock:
                 if new_archive_file and path.is_file():
                     created.append(path)
-                if row['path'] != optional_path:
+                if row['path'] not in optional_paths:
                     state['remaining'] -= row['bytes']
                 state['done'] += 1
                 done = state['done']
