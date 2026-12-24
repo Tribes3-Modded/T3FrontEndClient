@@ -60,15 +60,62 @@ return function(env)
  end
  local replies={
   flag='Drop the flag before requesting a vehicle',
-  range='Stay at your vehicle terminal',
+  range='Step onto your vehicle station',
+  unseated='Not seated    •    Your vehicle waits on its pad',
   power='Vehicle station offline    •    Restore base power',
   wait='Vehicle pad busy    •    Try again shortly',
   limit='Team vehicle limit or replacement cooldown',
   blocked='Deployment failed    •    Check the pad and try again',
-  entry='Boarding failed    •    Try again at the terminal',
+  entry='Boarding failed    •    Try again at the station',
   prematch='Vehicle station locked    •    Opens when the match starts'
  }
  local closed,lastTick=false,0
+ -- FIX(vehicle-station-stop) T3BackEndServer#991: entering the touch cylinder of a free, powered station of your team stops
+ -- you on it, as TA's PawnEnteredStation does: speed and acceleration to zero, move input ignored for the hold (TA 1 s),
+ -- the view free, then the menu. Only on entering (TA's Touch). It runs in the player's own game, as force-field slowing
+ -- does, so the host never has to correct a player standing on the station (#1105); the host keeps the one user.
+ -- Depends on: env.touching (shared vehicle_runtime.lua) giving the host's answer; station_stop_speed (source units/s,
+ -- 0 any) and station_hold_ms from env.vehicle_rules, TA's when missing; release() handing movement back on every path.
+ local rules=env.vehicle_rules or {}
+ local function setting(name,default)
+  local v=tonumber(rules[name])
+  if v and v==v and v>=0 and v<math.huge then return v end
+  return default
+ end
+ local STOP_SPEED=setting('station_stop_speed',0)*env.rows.cm_per_unit
+ local HOLD=setting('station_hold_ms',1000)/1000
+ local touched,held
+ local function release()
+  if not held then return end
+  held=nil
+  local ok,why=pcall(function() pc:SetIgnoreMoveInput(false) end)
+  if not ok then env.report('VEHICLE_STATION_RELEASE_FAILED|'..tostring(why):sub(1,120)) end
+ end
+ local function taken(site)
+  local busy=false
+  env.gs.PlayerArray:ForEach(function(_,element)
+   if busy then return end
+   local ps=element:get()
+   if not valid(ps) or same(ps,pc.PlayerState) or ps.r_TeamId~=site.team or ps.r_bDead or ps.bOnlySpectator then return end
+   local other=ps:GetPawn()
+   busy=valid(other) and env.infantry(other) and env.touching(other,site.team)==site
+  end)
+  return busy
+ end
+ local function stop(now,p,site)
+  local entered=site and site~=touched
+  touched=site
+  if not entered or held or (env.powered and not env.powered(site.team)) or taken(site) then return end
+  local m=p.CharacterMovement
+  local v=m.Velocity
+  if STOP_SPEED>0 and v.X*v.X+v.Y*v.Y+v.Z*v.Z>STOP_SPEED*STOP_SPEED then return end
+  m:StopMovementImmediately()
+  if HOLD>0 then
+   pc:SetIgnoreMoveInput(true)
+   held={pawn=p,untilTime=now+HOLD}
+  end
+  env.report('VEHICLE_STATION_STOP|'..tostring(site.id)..'|hold_ms='..math.floor(HOLD*1000+.5))
+ end
  local order,showingPicker,request
  local function orderReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
@@ -89,14 +136,18 @@ return function(env)
   if role~=order.role then return end
   if code=='deploy' and not order.ready then
    if not order.confirmed then order.confirmed=true;sound('station',code) end
-   hint='Deploying '..titles[role]..'    •    Stay at the terminal'
+   hint='Deploying '..titles[role].."    •    You'll be moved into it when it's ready"
+   -- vehicle-station-stop: the line stays while the lobby's times run, wherever the player went.
+   waiting=math.max(waiting,lastTick+4)
   elseif code=='ready' then
    order.ready=true
    hint=titles[role]..' on pad    •    Boarding shortly'
+   waiting=math.max(waiting,lastTick+4)
   elseif replies[code] then
    request=nil
    sound('station',code)
-   hint,waiting,order=replies[code],order.at+2,nil
+   -- A late answer (not seated, after the vehicle appeared) is shown for 2 s too.
+   hint,waiting,order=replies[code],math.max(order.at+2,lastTick+2),nil
   else return end
   due=0
  end
@@ -106,7 +157,9 @@ return function(env)
  -- Depends on: env.matchLive (shared vehicle_runtime.lua) and tick() dropping order/request when not live.
  local locked='Vehicle station    •    Opens when the match starts'
  local function onFoot(now,p,live)
-  local station=env.nearby(p,pc.PlayerState.r_TeamId)
+  local station=env.touching(p,pc.PlayerState.r_TeamId)
+  local ok,why=pcall(stop,now,p,station)
+  if not ok then release();env.report('VEHICLE_STATION_STOP_FAILED|'..tostring(why):sub(1,120)) end
   if order then
    if not same(order.pawn,p) or not same(order.state,pc.PlayerState)
        or order.team~=pc.PlayerState.r_TeamId or now<order.at then
@@ -140,11 +193,13 @@ return function(env)
      request=order
      due=0
      env.report('VEHICLE_ACTION|'..selection[2]..'|0')
-     waiting,hint=now+4,'Requesting '..selection[3]..'    •    Stay at the terminal'
+     waiting,hint=now+4,'Requesting '..selection[3]
     end
    end
    armed,boardArmed=false,nil
   end
+  -- vehicle-station-stop: after the pick the player may go anywhere; the order's line and its answer go with them.
+  if now<waiting and hint and not station and not car then return hint end
   if not station and not car then return end
   if now<waiting then
    if order and station==order.station then return hint,{focus=order.focus,message=hint} end
@@ -608,7 +663,9 @@ return function(env)
      or (valid(pc.Pawn) and env.infantry(pc.Pawn) and not same(pc.Pawn,request.pawn))) then
    request=nil
   end
-  local ok=owner and not pc.bShowMouseCursor and not pc:IsMoveInputIgnored() and not pc:IsLookInputIgnored()
+  -- vehicle-station-stop: the hold ends on time, on a new body, a time reset or when the player is no longer admitted.
+  if held and (now>=held.untilTime or now<lastTick or not owner or not same(pc.Pawn,held.pawn)) then release() end
+  local ok=owner and not pc.bShowMouseCursor and (held~=nil or not pc:IsMoveInputIgnored()) and not pc:IsLookInputIgnored()
   local action,pawn,id,boost=view.tick(pc,now,ok)
   if next(poses) then observers(now) end
   if next(pending) or next(effects) then deployment(now) end
@@ -656,7 +713,7 @@ return function(env)
    sound('seat','exit')
   end
   local text,picker
-  if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint=nil,0,nil end
+  if not owner or row or not env.infantry(pc.Pawn) then order,waiting,hint,touched=nil,0,nil,nil end
   local live=env.matchLive()
   if not live and (order or request) then order,request,waiting,hint=nil,nil,0,nil end
   if ok and not row and env.infantry(pc.Pawn) and pc.Pawn.bInitialized==true then
@@ -716,6 +773,7 @@ return function(env)
  local closeFaults={}
  local function close()
   closed,order,request,pending=true,nil,nil,{}
+  release()
   local failed={}
   local function step(name,f,...)
    local ok,why=pcall(f,...)

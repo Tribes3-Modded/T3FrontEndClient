@@ -35,11 +35,29 @@ return function(env)
  local byId={}
  for _,row in ipairs(env.actors) do byId[row.id]=row end
  local terminals={}
+ -- FIX(vehicle-station-touch) #991: TA's own touch cylinder of each station (TrVehicleStation's Touch), placed the way
+ -- every pack shape is, the same on the host and in the Starter.
+ -- Depends on: asset_pack_contract writing rows.vehicles.touch with the station role's source_scale and pivot.
+ local touchRole=assert(rows.vehicles.touch,'vehicle_station_touch_required')
  for _,row in ipairs(env.actors) do
   if row.role=='vehicle_station' then
    local pad=byId[row.linked]
+   local touch=assert(shapes.world_shapes(touchRole,row.source_transform,rows.cm_per_unit),'vehicle_station_touch')[1]
    terminals[#terminals+1]={team=row.team,id=row.id,position=row.source_transform.position_cm,
-             pad=pad,frame=assert(shapes.source_transform(pad.source_transform))}
+             pad=pad,frame=assert(shapes.source_transform(pad.source_transform)),touch=touch}
+  end
+ end
+ -- The station of this team whose touch cylinder a pawn's capsule reaches, or nil. Upright, as TA's are.
+ function env.touching(p,team)
+  if not valid(p) or not same(p:GetWorld(),world) then return end
+  local capsule=p.CapsuleComponent
+  if not valid(capsule) then return end
+  local pos=p:K2_GetActorLocation()
+  local radius,half=capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
+  for _,t in ipairs(terminals) do
+   local at=t.touch
+   if t.team==team and (pos.X-at.location.X)^2+(pos.Y-at.location.Y)^2<=(at.radius+radius)^2
+      and math.abs(pos.Z-at.location.Z)<=at.half_height+half then return t end
   end
  end
  function env.nearby(p,team)

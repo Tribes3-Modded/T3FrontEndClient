@@ -737,6 +737,8 @@ local asset_pack_runtime=function(env)
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,destroyed=destroyed,
       vehicle_rules=(clientRules or {}).vehicle,
+      -- vehicle-station-stop (T3BackEndServer#991): a station stops a player only while its team has power, as on the host.
+      powered=team_powered,
       -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for
       -- the vehicle's own team as its fleet record holds it (as the host). No record, or a failure, leaves out none;
       -- a failure is reported once.

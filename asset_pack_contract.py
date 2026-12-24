@@ -361,11 +361,14 @@ def identity(document):
     return ident, version
 
 
-def _shape(shape, role=None):
-    """One runtime shape in source units, mesh space; None when it cannot be built at runtime."""
+def _shape(shape, role=None, cylinder=False):
+    """One runtime shape in source units, mesh space; None when it cannot be built at runtime.
+
+    A cylinder is built for the roles in CYLINDER_ROLES, or when the caller asks for one (a touch area)."""
     if not isinstance(shape, dict):
         return None
-    if shape.get('kind') not in RUNTIME_SHAPE_KINDS and not (shape.get('kind') == 'cylinder' and role in CYLINDER_ROLES):
+    if shape.get('kind') not in RUNTIME_SHAPE_KINDS and not (shape.get('kind') == 'cylinder'
+                                                             and (cylinder or role in CYLINDER_ROLES)):
         return None
     rotation = shape.get('rotation', [0, 0, 0])
     if not vector(shape.get('centre')) or not vector(rotation, limit=360):
@@ -708,8 +711,19 @@ def _vehicle_options(packs, rows):
                             'location': sockets[name]['location'], 'rotation': sockets[name]['rotation']}
                      for name in VEHICLE_SEATS[role]}
             options.append(dict(spec=spec, seats=seats, offset=offsets[role]))
-        rows['vehicles'] = dict(choices=options, scenery=scenery)
-    except (TypeError, ValueError, AttributeError, KeyError) as exc:
+        # FIX(vehicle-station-touch) #991: TA's own touch cylinder of the station starts its use (TrVehicleStation's
+        # Touch): the host's one user and the Starter's stop and menu read the same shape. Nothing collides with it.
+        # Depends on: vehicle_runtime.lua placing it with the station role's source_scale and pivot (world_shapes).
+        use = next(shape for shape in docs['TA-BASE'][2]['roles']['vehicle_station']['gameplay']['collision']
+                   if isinstance(shape, dict) and shape.get('kind') == 'cylinder')
+        touch = _shape(use, cylinder=True)
+        if touch is None:
+            raise ValueError('The station has no usable touch cylinder.')
+        station_row = rows['roles']['vehicle_station']
+        rows['vehicles'] = dict(choices=options, scenery=scenery,
+                                touch=dict(source_scale=station_row['source_scale'], pivot=list(station_row['pivot']),
+                                           shapes=[touch]))
+    except (TypeError, ValueError, AttributeError, KeyError, StopIteration) as exc:
         raise AssetPackError('The TA vehicle and station data are incomplete.') from exc
 
 

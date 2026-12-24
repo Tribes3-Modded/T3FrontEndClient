@@ -241,6 +241,7 @@ CLIENT_RULES = {
     'vehicle.handling': ('simple', 'full'), 'vehicle.grav_cycle_turn_control': ('view', 'keys'),
     'vehicle.scout_flier_cap_reset': (), 'vehicle.scout_flier_turn_rate_reference': (),
     'vehicle.scout_flier_empty_hover': (), 'vehicle.scout_flier_key_turn': (),
+    'vehicle.station_stop_speed': (), 'vehicle.station_hold_ms': (),
 }
 MAX_CLIENT_RULES = 256
 CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')

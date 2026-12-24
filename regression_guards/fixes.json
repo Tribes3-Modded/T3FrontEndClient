@@ -4390,6 +4390,47 @@
         "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
       ],
       "in_game": "Not confirmed yet: choose settings, then create a new lobby, change the map and the mode, and restart the Starter."
+    },
+    {
+      "id": "vehicle-station-touch",
+      "issues": [
+        991
+      ],
+      "summary": "The shared vehicle_runtime.lua and asset_pack_contract.py (T3BackEndServer vehicle-station-touch): a station's use starts when the player's body touches TA's own touch cylinder of the station, the same shape on the host and in the Starter (env.touching).",
+      "code": [
+        "asset_pack_contract.py",
+        "runtime-fixes/vehicle_runtime.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._vehicle_options writing rows.vehicles.touch with the station role's source_scale and pivot.",
+        "asset_pack_shapes.world_shapes placing a cylinder."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_stepping_onto_a_station_stops_and_holds_then_frees"
+      ],
+      "in_game": "pending: on GS01, step onto a vehicle station: you stop for about 1 s, the menu opens, pick, walk off the station, and you should be seated in the vehicle when it is ready."
+    },
+    {
+      "id": "vehicle-station-stop",
+      "issues": [
+        991
+      ],
+      "summary": "Stepping onto a free, powered station of your team stops you there, as TA's PawnEnteredStation: speed to zero, movement held for the lobby's time (TA 1 s), the view and the menu free; only on entering. It runs in the player's own game, as force-field slowing does, so the host never has to correct someone standing on the station (T3BackEndServer#1105). The order's line and its answer go with the player off the station.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "env.touching in the shared vehicle_runtime.lua (T3BackEndServer vehicle-station-touch).",
+        "station_stop_speed and station_hold_ms from env.vehicle_rules (clientRules.vehicle), TA's when missing.",
+        "release() handing movement back on time, a new body, a time reset, the runtime's close and a failing stop."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_stepping_onto_a_station_stops_and_holds_then_frees",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_stop_follows_the_lobby",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_station_in_use_or_unpowered_does_not_stop",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_hold_always_ends"
+      ],
+      "in_game": "pending: on GS01, step onto a vehicle station: you stop for about 1 s, the menu opens, pick, walk off the station, and you should be seated in the vehicle when it is ready."
     }
 ]
 }

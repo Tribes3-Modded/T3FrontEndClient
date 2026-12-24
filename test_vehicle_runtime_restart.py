@@ -41,10 +41,11 @@ function start(side)
  host,timers,closes,events,broken,holding=side,{},0,{},false,false
  local env={host=side,world=world,gs=gs,valid=function(o) return o~=nil end,scope=function() return sys end,
   live=function() return true end,report=function(line) events[#events+1]=line end,directory='fixture/',
-  rows={vehicles={choices={}},cm_per_unit=1.92},
+  rows={vehicles={choices={},touch={}},cm_per_unit=1.92},
   actors={{id='s',role='vehicle_station',team=1,linked='p',source_transform={position_cm={0,0,0}}},
           {id='p',role='vehicle_pad',team=1,source_transform={}}},
-  shapes={pack_actors=function() return 2,nil,1 end,source_transform=function() return {} end}}
+  shapes={pack_actors=function() return 2,nil,1 end,source_transform=function() return {} end,
+          world_shapes=function() return {{kind='cylinder',location={X=0,Y=0,Z=0},radius=60,half_height=5}} end}}
  return factory(env)
 end
 function step()
