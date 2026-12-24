@@ -303,6 +303,9 @@ return function(env)
    recentWrecks[#recentWrecks+1]=id
    wrecked[id]=true
    pending[id]=nil
+   -- FIX(vehicle-exit-view-settle) #1107: the Starter's own record that this hull was wrecked.
+   -- Depends on: the host's T3VehicleWreckV1 message reaching wreck() once per hull.
+   env.report('VEHICLE_WRECK|'..id)
    sound('wreck',id)
    debris('begin',id,lastTick)
   end

@@ -52,6 +52,10 @@ ps.r_TeamId,ps.r_bDead=2,false
 pc.Pawn,pc.PlayerState,pc.target=p,ps,p
 p.bInitialized,p.PlayerState,p.Controller=true,ps,pc
 p.pos={X=-1210,Y=9000,Z=210}
+-- The infantry body as it is once settled after a ride (#1107): detached, walking, collision on.
+p.RootComponent=object();function p.RootComponent:GetAttachParent() return self.parent end
+p.CharacterMovement={MovementMode=1};p.collision=true
+function p:GetActorEnableCollision() return self.collision end
 function p:K2_GetActorLocation() return self.pos end
 function pc:IsLocalPlayerController() return not self.remote end
 function pc:IsMoveInputIgnored() return self.ignoreMove end
@@ -488,9 +492,12 @@ class VehicleClientTests(unittest.TestCase):
                     pc.AcknowledgedPawn=p;ps.PawnPrivate=p
                     if mode=='death' then ps.r_bDead=true end
                     if mode=='external' then pc.target=object() end
-                    tick();tick();tick()
+                    for _=1,25 do tick() end
                     assert(changes==(mode=='normal' and 2 or 0) and third==(mode=='third'))
                 """)
+
+    # FIX(vehicle-exit-view-settle) #1107: one cycle, the body settled at once, every check good for 3 s.
+    RESTORED = 'VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=0|body_hidden=1'
 
     EXIT_VIEW = """
         changes,third=0,false
@@ -520,10 +527,10 @@ class VehicleClientTests(unittest.TestCase):
             car.CharacterMovement.MovementMode=1;tick()
             assert(camera.dead and pc.target==car and pc.Pawn==car)
             possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
-            tick();tick();tick()
+            for _=1,25 do tick() end
             assert(changes==2 and third==false)
         """)
-        self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1'])
+        self.assertEqual(self.exit_view_lines(), [self.RESTORED])
 
     def test_exit_view_reports_each_skip_once(self):
         # FIX(vehicle-exit-view) #749: a skipped or failed restore says why, once per exit.
@@ -557,10 +564,12 @@ class VehicleClientTests(unittest.TestCase):
             pc.Pawn=nil;tick();assert(camera.dead)
             possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
             lens={X=0,Y=0,Z=90};p.Mesh.bOwnerNoSee=false
-            for _=1,6 do tick() end
-            assert(changes==2)
+            for _=1,40 do tick() end
+            assert(changes==8 and third==false)
         """)
-        self.assertEqual(self.exit_view_lines(), ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=60|body_hidden=0'])
+        # FIX(vehicle-exit-view-settle) #1107: it tries four cycles, then says what it saw.
+        self.assertEqual(self.exit_view_lines(),
+                         ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0|camera_cm=60|body_hidden=0'])
 
     # FIX(vehicle-exit-view-after-stop) #1107 [MUST STAY ACTIVE]: the vehicles stop as the ride ends (an error, the
     # match, leaving). The exit view still comes back.
@@ -577,18 +586,18 @@ class VehicleClientTests(unittest.TestCase):
         run("""
             assert(camera.dead)
             pc.AcknowledgedPawn=p;ps.PawnPrivate=p
-            for _=1,6 do if scheduled or side then tick() end end
+            for _=1,40 do if scheduled or side then tick() end end
             assert(scheduled==nil and side==nil,'the restore never ended')
         """)
         return self.lua.globals().changes, self.exit_view_lines()
 
     def test_guard_exit_view_comes_back_when_the_vehicles_stop_after_the_pawn_changed(self):
         changes, lines = self.stopped_exit(self.STOPS['after_the_pawn_changed'])
-        self.assertEqual((changes, lines), (2, ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1']))
+        self.assertEqual((changes, lines), (2, [self.RESTORED]))
 
     def test_guard_exit_view_comes_back_when_the_vehicles_stop_while_still_seated(self):
         changes, lines = self.stopped_exit(self.STOPS['while_still_seated'])
-        self.assertEqual((changes, lines), (2, ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1']))
+        self.assertEqual((changes, lines), (2, [self.RESTORED]))
 
     def test_exit_view_after_a_stop_ends_when_the_world_is_gone(self):
         run = self.start()
@@ -687,7 +696,7 @@ class VehicleClientTests(unittest.TestCase):
             assert(not heavy.visible,'the gun effect was never hidden')
             CLOSING=true;service.stop();possess(p)
             pc.AcknowledgedPawn=p;ps.PawnPrivate=p
-            for _=1,6 do if scheduled or side then tick() end end
+            for _=1,40 do if scheduled or side then tick() end end
         """)
         lua = self.lua.globals()
         events = list(lua.events.values())
@@ -698,7 +707,7 @@ class VehicleClientTests(unittest.TestCase):
             with self.subTest(step=step):
                 changes, lines, gun, events = self.stop_with_a_broken_step(step)
                 if step != 'view':
-                    self.assertEqual((changes, lines), (2, ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1']))
+                    self.assertEqual((changes, lines), (2, [self.RESTORED]))
                 if step != 'gun':
                     self.assertTrue(gun, 'the gun effect stayed hidden')
                 errors = [e for e in events if e.startswith('VEHICLE_CLOSE_ERROR|')]
@@ -747,6 +756,136 @@ class VehicleClientTests(unittest.TestCase):
         run(self.EXIT_VIEW)
         run("car.CharacterMovement.MovementMode=1;for _=1,60 do tick() end;assert(changes==0)")
         self.assertEqual(self.exit_view_lines(), [])
+
+    # FIX(vehicle-exit-view-settle) #1107: the engine as DMW saw it after a ride on GS01. A switch to first person over a
+    # body that hasn't settled (still on the hull, flying, no collision), or a switch back in the same tick, leaves the
+    # body visible to its owner and the camera in the chest.
+    SETTLE = EXIT_VIEW + """
+        chest={X=0,Y=0,Z=90}
+        function settledNow()
+         local m=p.CharacterMovement.MovementMode
+         return p.RootComponent.parent==nil and (m==1 or m==3) and p.collision==true
+        end
+        function pc:ToggleThirdPerson()
+         changes=changes+1
+         local sameTick=lastToggle==now
+         lastToggle=now
+         third=not third
+         if not third then
+          local good=settledNow() and not sameTick
+          p.Mesh.bOwnerNoSee=good
+          lens=good and eyes or chest
+          if not settledNow() then firstUnsettled=true end
+          if sameTick then sameTickSwitch=true end
+         end
+        end
+        function exitRide(unsettled)
+         pc.Pawn=nil;tick();possess(p);pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+         if unsettled then p.RootComponent.parent=car;p.CharacterMovement.MovementMode=5;p.collision=false end
+        end
+        function settle() p.RootComponent.parent=nil;p.CharacterMovement.MovementMode=3;p.collision=true end
+    """
+
+    def settle_run(self, script):
+        run = self.start()
+        run(self.SETTLE)
+        run(script)
+        return self.exit_view_lines()
+
+    def test_guard_exit_view_holds_third_person_until_the_body_settles(self):
+        lines = self.settle_run("""
+            exitRide(true)
+            for _=1,6 do tick() end
+            assert(third==true and changes==1,'not held in third person while the body settles')
+            p.RootComponent.parent=nil;tick()
+            p.CharacterMovement.MovementMode=3;tick()
+            p.collision=true;tick();tick()
+            assert(third==true and changes==1,'first person before three settled ticks')
+            tick()
+            assert(third==false and changes==2 and not firstUnsettled)
+            for _=1,20 do tick() end
+            assert(changes==2)
+        """)
+        self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_never_switches_twice_in_one_tick(self):
+        lines = self.settle_run("exitRide();for _=1,25 do tick() end;assert(changes==2 and not sameTickSwitch)")
+        self.assertEqual(lines, [self.RESTORED])
+
+    def test_guard_exit_view_starts_again_when_a_check_sees_the_body(self):
+        lines = self.settle_run("""
+            exitRide()
+            for _=1,10 do tick() end
+            assert(changes==2 and third==false)
+            p.Mesh.bOwnerNoSee=false
+            for _=1,30 do tick() end
+            assert(changes==4 and third==false)
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|restored|cycles=2|settle_ticks=3|third=0|camera_cm=0|body_hidden=1'])
+
+    def test_exit_view_gives_up_after_four_cycles_and_says_what_it_saw(self):
+        lines = self.settle_run("""
+            exitRide()
+            function pc:ToggleThirdPerson() changes=changes+1;third=not third;p.Mesh.bOwnerNoSee=false;lens=chest end
+            for _=1,60 do tick() end
+            assert(changes==8 and third==false)
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|unrestored|cycles=4|settle_ticks=3|third=0|camera_cm=60|body_hidden=0'])
+
+    def test_guard_exit_view_leaves_a_player_who_chose_third_person(self):
+        lines = self.settle_run("""
+            exitRide()
+            for _=1,10 do tick() end
+            assert(changes==2)
+            third=true
+            for _=1,20 do tick() end
+            assert(changes==2 and third==true,'acted while the game was in third person')
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|player_third|cycles=1|settle_ticks=3|third=1|camera_cm=0|body_hidden=1'])
+
+    def test_guard_exit_view_gives_first_person_back_after_a_death_in_third_person(self):
+        lines = self.settle_run("""
+            exitRide(true)
+            for _=1,6 do tick() end
+            assert(third==true and changes==1)
+            ps.r_bDead=true
+            for _=1,5 do tick() end
+            assert(third==true and changes==1,'acted on a dead player')
+            ps.r_bDead=false;settle();tick()
+            assert(third==false and changes==2)
+            for _=1,10 do tick() end
+            assert(changes==2)
+        """)
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|dead|cycles=1|settle_ticks=0'])
+        self.assertIn('VEHICLE_EXIT_VIEW_OWED|first_person|third=0', list(self.lua.globals().events.values()))
+
+    def test_exit_view_goes_back_to_first_person_when_the_body_never_settles(self):
+        lines = self.settle_run("exitRide(true);for _=1,30 do tick() end;assert(third==false and changes==2)")
+        self.assertEqual(lines, ['VEHICLE_EXIT_VIEW|stopped|settle_timeout|cycles=1|settle_ticks=0'
+                                 '|attached=1|mode=5|collision=0|third=0'])
+
+    def test_guard_exit_view_reads_each_probe_on_its_own(self):
+        # The GS01 .002 line was restored|check_unavailable: one probe failing hid all of them.
+        lines = self.settle_run("""
+            function p:GetPawnViewLocation() error('no view location') end
+            exitRide();for _=1,25 do tick() end
+        """)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('VEHICLE_EXIT_VIEW|restored|cycles=1|settle_ticks=3|third=0|camera_cm=?'
+                                            '|body_hidden=1|errors=eyes:'), lines[0])
+        self.assertIn('no view location', lines[0])
+
+    def test_starter_logs_the_ride_end_and_the_wreck(self):
+        run = self.start()
+        run(self.SETTLE)
+        run("exitRide();service.wreck(pc,'13')")
+        events = list(self.lua.globals().events.values())
+        self.assertIn('VEHICLE_RIDE_END|13|seen=pawn_changed', events)
+        self.assertIn('VEHICLE_WRECK|13', events)
+        run = self.start()
+        run(self.EXIT_VIEW)
+        run("car.CharacterMovement.MovementMode=1;tick()")
+        self.assertIn('VEHICLE_RIDE_END|13|seen=ride_ended', list(self.lua.globals().events.values()))
 
     def test_mounted_fire_explains_missing_hull_and_input_without_authorizing_shots(self):
         run = self.start(WEAPON_FIXTURE)

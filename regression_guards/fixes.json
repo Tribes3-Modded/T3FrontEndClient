@@ -3871,6 +3871,34 @@
       ]
     },
     {
+      "id": "vehicle-exit-view-settle",
+      "issues": [
+        1107
+      ],
+      "summary": "After a ride ends the exit view goes to real third person and stays there until the body has settled (ours, alive, detached from the hull, walking or falling, collision on) for 3 ticks in a row, and only then switches back to first person, never twice in one tick. It then checks every 0.25 s for 3 s; a check that sees the body visible to its owner or the camera over 40 cm from the eyes starts the cycle again, up to 4 times. It never acts while the game is in third person on its own, nor after the pawn has changed, died or lost the screen to another view; when that happens while we hold third person, the player's next live body gets first person back (within 30 s). A body that never settles goes back to first person after 3 s. Each probe is read on its own, and one VEHICLE_EXIT_VIEW line gives the outcome, cycles, settle ticks, values and probe errors. The Starter also logs VEHICLE_RIDE_END (pawn changed or ride ended) and VEHICLE_WRECK.",
+      "code": [
+        "runtime-fixes/vehicle_view.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "in_game": "pending (#1107): on GS01, leave a Grav Cycle with E several times, and have one destroyed under you. The view must come back to normal first person each time, after a brief third-person moment. Send the VEHICLE_EXIT_VIEW, VEHICLE_RIDE_END and VEHICLE_WRECK lines from the Starter events log.",
+      "depends_on": [
+        "possessed() rejecting dead and spectating players; the restore armed by vehicle-exit-view and vehicle-exit-view-after-stop.",
+        "Pawn.CharacterMovement.MovementMode (1 walking, 3 falling), RootComponent:GetAttachParent() and GetActorEnableCollision() describing the infantry body.",
+        "TopPlayerController.IsThirdPerson/ToggleThirdPerson; PlayerCameraManager.GetCameraLocation, Pawn.GetPawnViewLocation and Mesh.bOwnerNoSee for the checks."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_holds_third_person_until_the_body_settles",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_never_switches_twice_in_one_tick",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_starts_again_when_a_check_sees_the_body",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_gives_up_after_four_cycles_and_says_what_it_saw",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_leaves_a_player_who_chose_third_person",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_gives_first_person_back_after_a_death_in_third_person",
+        "test_vehicle_client.VehicleClientTests.test_exit_view_goes_back_to_first_person_when_the_body_never_settles",
+        "test_vehicle_client.VehicleClientTests.test_guard_exit_view_reads_each_probe_on_its_own",
+        "test_vehicle_client.VehicleClientTests.test_starter_logs_the_ride_end_and_the_wreck"
+      ]
+    },
+    {
       "id": "vehicle-runtime-restart",
       "issues": [
         1107
