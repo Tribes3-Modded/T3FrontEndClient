@@ -24,7 +24,8 @@ class MusicCuesTest(MapFieldCompatTest):
         for block, reason in (('5', 'not_a_table'), ('{battle={low="../x"}}', 'battle.low'),
                               ('{intensity={by="goal_fraction",medium=0.9,high=0.2}}', 'intensity'),
                               ('{fade_s={out=-1}}', 'fade_s'), ('{volume=99}', 'volume'),
-                              ('{stingers={FlagTaken={ally="A"}}}', 'stingers.FlagTaken')):
+                              ('{stingers={FlagTaken={friendly=5}}}', 'stingers.FlagTaken'),
+                              ('{intensity={by="goal_fraction",score=7,medium=0.3,high=0.6}}', 'intensity')):
             with self.subTest(block=block):
                 bad = self.row('DraftTA061', '', f'music_cues={block},')
                 self.assertIsNone(self.music_cues)
@@ -44,6 +45,23 @@ class MusicCuesTest(MapFieldCompatTest):
         self.assertNotIn('intensity', cues)  # an unknown rule stays on low
         self.assertEqual(cues['stingers'], {'SomeNewRole': 'S'})  # roles are named by playback, not refused here
         self.assertIn('MUSIC_CUES_IGNORED|map=<map>|keys=battle.peak,intensity.by=respawns_left,later', row['said'])
+
+    def test_unknown_names_inside_a_block_keep_the_rest(self):
+        # Game modes review of 19db74c: a later score rule, fade or stinger side must not silence this map's music.
+        for block, kept, named in (
+                ('{flag="F",intensity={by="goal_fraction",score="trailing",medium=0.3,high=0.6}}',
+                 {'flag': 'F'}, 'intensity.score=trailing'),
+                ('{flag="F",intensity={by="goal_fraction",medium=0.3,high=0.6,smooth_s=2}}',
+                 {'flag': 'F', 'intensity': dict(by='goal_fraction', score='own', medium=0.3, high=0.6)},
+                 'intensity.smooth_s'),
+                ('{flag="F",fade_s={out=1,stinger=0.5}}', {'flag': 'F', 'fade_s': {'out': 1}}, 'fade_s.stinger'),
+                ('{flag="F",stingers={X={friendly="A",neutral="N"}}}',
+                 {'flag': 'F', 'stingers': {'X': {'friendly': 'A'}}}, 'stingers.X.neutral')):
+            with self.subTest(block=block):
+                row = self.row('DraftTA063', '', f'music_cues={block},')
+                self.assertEqual(plain(self.music_cues), kept)
+                self.assertIn(f'MUSIC_CUES_IGNORED|map=<map>|keys={named}', row['said'])
+                self.assertFalse(any('MUSIC_CUES_SKIPPED' in line for line in row['said']), row['said'])
 
 
 def load_tests(loader, tests, pattern):

@@ -3387,7 +3387,8 @@
       "guards": [
         "test_map_music_cues.MusicCuesTest.test_a_bad_block_silences_only_the_music",
         "test_map_music_cues.MusicCuesTest.test_unknown_keys_and_rules_are_ignored_and_named",
-        "test_map_music_cues.MusicCuesTest.test_a_good_block_is_kept_with_its_rule"
+        "test_map_music_cues.MusicCuesTest.test_a_good_block_is_kept_with_its_rule",
+        "test_map_music_cues.MusicCuesTest.test_unknown_names_inside_a_block_keep_the_rest"
       ],
       "in_game": "Not played; nothing plays music_cues yet (validator only)."
     }

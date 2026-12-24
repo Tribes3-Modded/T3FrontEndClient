@@ -684,10 +684,12 @@ local function pack_candidates(layers, event, variation)
 end
 
 -- TA map music (Tribes3MapTool#564): TrMapMusicInfo's cues, played by score intensity. Source cue ids are looked up
--- in the selected MUS pack, then the map override. Returns the checked block, or nil and why; unknown keys and an
--- unknown intensity rule are ignored and named, never refused, so later data leaves this Starter as it is.
+-- in the selected MUS pack, then the map override. Returns the checked block, or nil and why. Unknown names at any
+-- level (keys, battle levels, intensity rules and scores, fade names, stinger sides) are ignored and named, never
+-- refused, so later data leaves this Starter as it is; only a wrong type or an out-of-range value refuses the block.
 local MUSIC_CUE_ROLES={flag=true,death=true,won=true,lost=true,ambient=true}
 local MUSIC_INTENSITY_BY={goal_fraction=true}
+local MUSIC_INTENSITY_SCORE={own=true,leading=true}
 local function music_cues_contract(cues,named)
  if type(cues)~='table' then return nil,'not_a_table' end
  local function cue(value) return type(value)=='string' and #value<=256 and value:match('^[A-Za-z0-9_][A-Za-z0-9_.-]*$')~=nil end
@@ -711,28 +713,41 @@ local function music_cues_contract(cues,named)
    for role,id in pairs(value) do
     if type(role)~='string' or not role:match('^[A-Za-z][A-Za-z0-9_]*$') then return nil,'stingers.role' end
     if type(id)=='table' then
+     local sides={}
      for side,sided in pairs(id) do
-      if (side~='friendly' and side~='enemy') or not cue(sided) then return nil,'stingers.'..role end
+      if side~='friendly' and side~='enemy' then named[#named+1]='stingers.'..role..'.'..tostring(side)
+      elseif not cue(sided) then return nil,'stingers.'..role
+      else sides[side]=sided end
      end
-    elseif not cue(id) then return nil,'stingers.'..role end
-    kept.stingers[role]=id
+     kept.stingers[role]=sides
+    elseif not cue(id) then return nil,'stingers.'..role
+    else kept.stingers[role]=id end
    end
   elseif key=='intensity' then
    if type(value)~='table' then return nil,'intensity' end
+   local score=value.score==nil and 'own' or value.score
+   if type(value.by)~='string' or type(score)~='string' then return nil,'intensity' end
+   for name in pairs(value) do
+    if name~='by' and name~='score' and name~='medium' and name~='high' then named[#named+1]='intensity.'..tostring(name) end
+   end
    if not MUSIC_INTENSITY_BY[value.by] then
     named[#named+1]='intensity.by='..tostring(value.by)  -- an unknown rule stays on low
+   elseif not MUSIC_INTENSITY_SCORE[score] then
+    named[#named+1]='intensity.score='..tostring(score)  -- the same: no intensity, so low
    else
-    local score=value.score or 'own'
-    if (score~='own' and score~='leading') or not number(value.medium,0,1) or not number(value.high,0,1)
-        or value.medium>value.high then return nil,'intensity' end
+    if not number(value.medium,0,1) or not number(value.high,0,1) or value.medium>value.high then
+     return nil,'intensity'
+    end
     kept.intensity={by=value.by,score=score,medium=value.medium,high=value.high}
    end
   elseif key=='fade_s' then
    if type(value)~='table' then return nil,'fade_s' end
+   kept.fade_s={}
    for name,seconds in pairs(value) do
-    if (name~='out' and name~='in' and name~='flag') or not number(seconds,0,30) then return nil,'fade_s' end
+    if name~='out' and name~='in' and name~='flag' then named[#named+1]='fade_s.'..tostring(name)
+    elseif not number(seconds,0,30) then return nil,'fade_s'
+    else kept.fade_s[name]=seconds end
    end
-   kept.fade_s=value
   elseif key=='volume' or key=='stinger_volume' then
    if not number(value,0,16) then return nil,key end
    kept[key]=value
