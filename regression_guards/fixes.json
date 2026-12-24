@@ -1509,6 +1509,41 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "vehicle-anim-part-visibility",
+      "issues": [798],
+      "summary": "vehicle_anim.lua shows and hides a model's parts from the pack's visibility (T2's object visibility): each object takes its value from the first running thread whose sequence lists it (the flipbooks' order), read between keyframes (cyclic wraps), else its default; a bone is hidden while every object on it is at or below the cutoff and never while a bone below it carries a shown object (reported once as ASSET_PACK_PARTS_NESTED); the spin copy hides the same bones; any failure shows every part again (ASSET_PACK_PARTS_STATIC) and the animation plays on (T3BackEndServer#1086).",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract passing parts, visibility_cutoff and sequences[].visibility (asset-pack-part-visibility).",
+        "Each object being bound to the bone the pack names; SkinnedMeshComponent HideBoneByName, UnHideBoneByName and GetParentBone."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_a_part_hidden_at_rest_stays_hidden_until_its_sequence_shows_it",
+        "test_vehicle_anim.VehicleAnimationTests.test_the_cutoff_and_a_looping_rest_decide_a_part_in_a_second_game",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_bone_with_a_shown_part_below_it_or_on_it_is_never_hidden",
+        "test_vehicle_anim.VehicleAnimationTests.test_parts_that_fail_show_every_part_again_and_the_animation_plays_on",
+        "test_vehicle_anim.VehicleAnimationTests.test_the_first_ranked_thread_decides_a_part_and_a_static_model_shows_every_part"
+      ],
+      "in_game": "pending: no published pack carries visibility yet; HideBoneByName through UE4SS not checked natively"
+    },
+    {
+      "id": "asset-pack-part-visibility",
+      "issues": [798],
+      "summary": "The client's copy of the shared contract passes each object's default visibility and bone, each played sequence's per-keyframe values and the cutoff, re-checked per row (T3BackEndServer#1086).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin)."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_parts_reach_the_player_only_when_the_pack_carries_them"
+      ],
+      "in_game": "pending: no published pack carries visibility yet"
+    },
+    {
       "id": "vehicle-anim-loop",
       "issues": [795],
       "summary": "vehicle_anim.lua loops a rest the pack marks looping (T2's cyclic Power): it plays with looping on and its thread's clock wraps, so it never ends, the flipbooks it drives keep cycling under another thread's clip, and it is shown again looping at its wrapped position when that clip ends. A rest without loop plays once and holds, as before (T3BackEndServer#1083).",

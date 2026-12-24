@@ -454,8 +454,63 @@ def _scenery_flipbooks(model, played, sequences):
     return sorted(out, key=lambda row: row['slot'])
 
 
-def _scenery_sequence(row):
+# FIX(asset-pack-part-visibility) #1086: the player gets each object's default visibility and bone, and each played
+# sequence's per-keyframe values, re-checked here: a bad row drops alone, and a pack without them plays as before.
+# Depends on: validate_asset_pack.check_visibility having checked them before publishing.
+VISIBILITY_PARTS = 256
+
+
+def _share(value):
+    return finite(value, 1) and value >= 0
+
+
+def _scenery_defaults(model, bones):
+    """[{object, bone, vis}] for every object of model.default_visibility in shape, or []."""
+    rows = model.get('default_visibility')
+    if not isinstance(rows, list) or len(rows) > VISIBILITY_PARTS:
+        return []
+    out, seen = [], set()
+    for row in rows:
+        try:
+            if (type(row['object']) is int and row['object'] >= 0 and row['object'] not in seen
+                    and isinstance(row['bone'], str) and row['bone'] in bones and _share(row['vis'])):
+                seen.add(row['object'])
+                out.append(dict(object=row['object'], bone=row['bone'], vis=float(row['vis'])))
+        except SCENERY_ERRORS:
+            pass
+    return out
+
+
+def _scenery_part_values(row, objects):
+    """One sequence's {cyclic, keyframes, parts=[{object, vis}]} for objects with a default, or None."""
+    try:
+        visibility = row['visibility']
+        keyframes, cyclic, parts = visibility['keyframes'], visibility['cyclic'], visibility['parts']
+        # One value per keyframe and keyframes equal to the sequence's frames bound the lists.
+        if (type(keyframes) is not int or keyframes < 1 or keyframes != row.get('frames')
+                or type(cyclic) is not bool or not isinstance(parts, list) or len(parts) > VISIBILITY_PARTS):
+            return None
+        out = []
+        for part in parts:
+            try:
+                values = part['vis']
+                if (type(part['object']) is int and objects.get(part['object']) == part['bone']
+                        and part['object'] not in {have['object'] for have in out} and isinstance(values, list)
+                        and len(values) == keyframes and all(_share(value) for value in values)):
+                    out.append(dict(object=part['object'], vis=[float(value) for value in values]))
+            except SCENERY_ERRORS:
+                pass
+        return dict(cyclic=cyclic, keyframes=keyframes, parts=out) if out else None
+    except SCENERY_ERRORS:
+        return None
+
+
+def _scenery_sequence(row, objects=None):
     out = dict(name=row['name'], asset=row['asset'], length=float(row['length']), rate=float(row.get('rate', 1.0)))
+    if objects:
+        visibility = _scenery_part_values(row, objects)
+        if visibility:
+            out['visibility'] = visibility
     flipbooks, thread = row.get('flipbooks'), row.get('thread')
     try:
         slots, start = flipbooks['slots'], flipbooks['start']
@@ -511,9 +566,16 @@ def _scenery_animation(entry):
             return None
         lua_value(out)
         try:
-            timed = [_scenery_sequence(sequences[name]) for name in sorted(played)]
+            defaults = _scenery_defaults(entry['model'], {bone for bone in out['bones'] if isinstance(bone, str)})
+            objects = {row['object']: row['bone'] for row in defaults}
+            timed = [_scenery_sequence(sequences[name], objects) for name in sorted(played)]
             flipbooks = _scenery_flipbooks(entry['model'], played, sequences)
             extra = dict(sequences=timed, **({'flipbooks': flipbooks} if flipbooks else {}))
+            if defaults:
+                extra['parts'] = defaults
+                cutoff = animation.get('visibility_cutoff')
+                extra['visibility_cutoff'] = (float(cutoff['value']) if isinstance(cutoff, dict)
+                                              and _share(cutoff.get('value')) and cutoff['value'] < 1 else 0.0)
             # FIX(asset-pack-scenery-loop) #1083: a rest the source loops for as long as the object exists (T2's
             # cyclic Power) reaches the player as loop, only when the pack says so.
             # Depends on: validate_asset_pack.check_animation checking states.loop and refusing to reverse it.

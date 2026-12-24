@@ -96,3 +96,4 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: T3BackEndServer#1070: contract copy with the review fixes and the parameter list; vehicle_anim.lua swaps every listed parameter. Local.
 - 2026-12-23: T3FrontEndClient#795 (T3BackEndServer#1083): vehicle_anim.lua loops a rest the pack marks looping and wraps its thread's clock; the contract passes loop. Local, on fb1070.
 - 2026-12-23: T3BackEndServer#1070: a flipbook's last entry survives the 6-decimal rounding of start + duration (T2 plasma barrel Fire ended on frame 0 at its end). Local, on fb1070.
+- 2026-12-23: T3FrontEndClient#798 (T3BackEndServer#1086): vehicle_anim.lua shows and hides a model's parts through their bones; contract copy. Local, on fb1070.

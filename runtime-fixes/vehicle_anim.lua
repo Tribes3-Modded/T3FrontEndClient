@@ -150,6 +150,10 @@ return function(env)
   end
   return #list>0 and list or nil
  end
+ -- Thread order for flipbooks and parts: non-blend first, then higher priority, then sequence name.
+ local function before(a,b)
+  return a[1]<b[1] or (a[1]==b[1] and (a[2]<b[2] or (a[2]==b[2] and a[3]<b[3])))
+ end
  local function flip(item,now)
   for _,f in ipairs(item.flips) do
    local best,rank,start
@@ -160,7 +164,7 @@ return function(env)
       if slot==f.slot then
        local t=row.thread or {}
        local r={t.blend and 1 or 0,-(t.priority or 0),index}
-       if not rank or r[1]<rank[1] or (r[1]==rank[1] and (r[2]<rank[2] or (r[2]==rank[2] and r[3]<rank[3]))) then
+       if not rank or before(r,rank) then
         best,rank,start=th,r,row.flipbooks.start
        end
       end
@@ -172,6 +176,109 @@ return function(env)
     for _,name in ipairs(f.parameters) do f.mid:SetTextureParameterValue(name,f.textures[f.frames[entry]]) end
     f.entry=entry
    end
+  end
+ end
+ -- FIX(vehicle-anim-part-visibility) #798: a part the pack's sequences show and hide (T2's object visibility) is
+ -- shown or hidden through its bone. Each object takes its value from the first running thread whose sequence lists
+ -- it (the flipbooks' order), else its default; a bone is hidden while every object on it is at or below the cutoff,
+ -- and never while a bone below it carries a shown object (hiding a bone hides its children). A failure shows every
+ -- part again, as cooked.
+ -- Depends on: asset_pack_contract passing parts, visibility_cutoff and sequences[].visibility
+ -- (asset-pack-part-visibility); each object being bound to the bone the pack names.
+ local function valueAt(v,values,pos,length)
+  local k=v.keyframes
+  if k<=1 then return values[1] end
+  local x=(length>0 and math.min(math.max(pos/length,0),1) or 0)*(v.cyclic and k or k-1)
+  local i=math.floor(x)
+  local a,b
+  if v.cyclic then a,b=i%k+1,(i+1)%k+1
+  elseif i>=k-1 then return values[k]
+  else a,b=i+1,i+2 end
+  return values[a]+(values[b]-values[a])*(x-i)
+ end
+ local function partsSetup(item,c)
+  local parts={objects={},bones={},below={},hidden={}}
+  for _,row in ipairs(item.spec.parts) do
+   parts.objects[row.object]={bone=row.bone,default=row.vis}
+   parts.bones[row.bone]=parts.bones[row.bone] or {}
+   table.insert(parts.bones[row.bone],row.object)
+  end
+  -- Which of the pack's bones lie below each one, from the mesh's own bone tree.
+  for name in pairs(parts.bones) do
+   local parent,steps=c:GetParentBone(FName(name)):ToString(),0
+   while parent~='None' and steps<256 do
+    if parts.bones[parent] then
+     parts.below[parent]=parts.below[parent] or {}
+     table.insert(parts.below[parent],name)
+    end
+    parent,steps=c:GetParentBone(FName(parent)):ToString(),steps+1
+   end
+  end
+  return parts
+ end
+ local function setBone(item,name,hide)
+  for _,comp in ipairs({item.source,item.pose}) do
+   if valid(comp) then
+    if hide then comp:HideBoneByName(FName(name),0) else comp:UnHideBoneByName(FName(name)) end
+   end
+  end
+ end
+ local function showParts(item,now)
+  local parts,cut=item.parts,item.spec.visibility_cutoff or 0
+  local value={}
+  for object,o in pairs(parts.objects) do value[object]=o.default end
+  local ranked={}
+  for index,row in ipairs(item.spec.sequences) do
+   local th=item.threads[item.anims[row.name].thread]
+   if th and th.name==row.name and row.visibility then
+    local t=row.thread or {}
+    ranked[#ranked+1]={rank={t.blend and 1 or 0,-(t.priority or 0),index},row=row,th=th}
+   end
+  end
+  table.sort(ranked,function(a,b) return before(a.rank,b.rank) end)
+  local taken={}
+  for _,e in ipairs(ranked) do
+   local pos=clock(e.th,now)
+   for _,part in ipairs(e.row.visibility.parts) do
+    if not taken[part.object] and parts.objects[part.object] then
+     taken[part.object]=true
+     value[part.object]=valueAt(e.row.visibility,part.vis,pos,e.th.length)
+    end
+   end
+  end
+  local shown={}
+  for name,objects in pairs(parts.bones) do
+   for _,object in ipairs(objects) do if value[object]>cut then shown[name]=true end end
+  end
+  for name in pairs(parts.bones) do
+   local hide=not shown[name]
+   for _,child in ipairs(hide and parts.below[name] or {}) do
+    if shown[child] then
+     hide=false
+     if not parts.nested then
+      parts.nested=true
+      report(item,'ASSET_PACK_PARTS_NESTED','|bone='..name..'|below='..child)
+     end
+    end
+   end
+   if (parts.hidden[name]==true)~=hide then
+    setBone(item,name,hide)
+    parts.hidden[name]=hide
+   end
+  end
+ end
+ local function showAll(item)
+  local parts=item.parts
+  item.parts=nil
+  for name,hidden in pairs(parts and parts.hidden or {}) do
+   if hidden then pcall(setBone,item,name,false) end
+  end
+ end
+ local function partsTick(item,now)
+  local ok,why=pcall(showParts,item,now)
+  if not ok then
+   showAll(item)
+   report(item,'ASSET_PACK_PARTS_STATIC','|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
   end
  end
  -- The poseable copy that carries TA's spin controls on top of the played sequence.
@@ -186,6 +293,7 @@ return function(env)
   if item.dead then return end
   item.dead=true
   dropSpin(item)
+  showAll(item)
   pcall(function()
    local c=item.source
    if not valid(c) then return end
@@ -206,8 +314,14 @@ return function(env)
    item.threaded=item.threaded or row.thread~=nil
   end
   if item.spec.flipbooks then item.flips=flipbooks(item,c) end
+  if item.spec.parts then
+   local ok,parts=pcall(partsSetup,item,c)
+   if ok then item.parts=parts
+   else report(item,'ASSET_PACK_PARTS_STATIC','|reason='..tostring(parts):gsub('[\r\n|]',' '):sub(1,120)) end
+  end
   pcall(function() c.bForceRefpose=false end)
   play(item,item.spec.rest,now)
+  if item.parts then partsTick(item,now) end
   item.checks=0
  end
  -- The played rest pose must match the pack's own (component space, source units) before anything moves.
@@ -238,6 +352,9 @@ return function(env)
   for i=0,c:GetNumMaterials()-1 do
    local material=c:GetMaterial(i)
    if valid(material) then p:SetMaterial(i,material) end
+  end
+  for name,hidden in pairs(item.parts and item.parts.hidden or {}) do
+   if hidden then p:HideBoneByName(FName(name),0) end
   end
   item.speed,item.target,item.angle={}, {}, {}
   for i in ipairs(item.spec.spins) do item.speed[i],item.target[i],item.angle[i]=0,0,0 end
@@ -362,6 +479,7 @@ return function(env)
      end
      if item.waiting and now>=item.waiting then guarded(item,fire,item,'boarded',now) end
      if item.threaded then guarded(item,uncover,item,now) end
+     if item.parts then partsTick(item,now) end
      if item.flips then
       local ok,why=pcall(flip,item,now)
       if not ok then
