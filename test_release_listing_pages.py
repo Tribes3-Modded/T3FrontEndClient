@@ -1,4 +1,5 @@
 """The release lookup reads past GitHub's first page until both channels are found (T3FrontEndClient#782)."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from datetime import date, timedelta
 import json
 import unittest

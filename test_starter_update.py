@@ -1,3 +1,4 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import ast
 from base64 import b64decode, b64encode, b85decode
 import json

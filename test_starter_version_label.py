@@ -1,4 +1,5 @@
 """The Starter shows which release and environment it is (T3BackEndServer#190)."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import tempfile
 import unittest

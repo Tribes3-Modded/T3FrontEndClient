@@ -3,6 +3,7 @@
 Every such file is written as temporary, flush, fsync, replace, so a crash leaves the old bytes or the new
 ones. A file damaged anyway (by the game, the disk or an older Starter) is restored from its one last good
 copy, or rebuilt when there is none: it never blocks every start."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import contextlib
 import importlib.util
 import io

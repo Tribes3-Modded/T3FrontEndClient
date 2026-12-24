@@ -1,3 +1,4 @@
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import sys
 import tkinter as tk
 import unittest

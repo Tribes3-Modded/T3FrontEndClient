@@ -1,4 +1,5 @@
 """The versioned Starter build: no community maps or credentials, installable by the release installer."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io

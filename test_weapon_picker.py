@@ -1,4 +1,5 @@
 """Exercise the canonical Armor and Weapons picker with a local fixture library."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import os
 from pathlib import Path

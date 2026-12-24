@@ -1,4 +1,5 @@
 """The Stable/Beta switch (#154): channel choice, shortcuts, server filtering and content index selection."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import hashlib
 import json
 import os

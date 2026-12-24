@@ -1,4 +1,5 @@
 """The menu's game takes a changed match's community files once its last match is over (#663)."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import os
 import sys
 from pathlib import Path

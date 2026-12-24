@@ -1,4 +1,5 @@
 """Exercise the private and remote paths, including the real Lua projection on fake components."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path

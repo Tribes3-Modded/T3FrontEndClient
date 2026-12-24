@@ -1,4 +1,5 @@
 """Exercise desktop controls with a fake lobby and game, without network or game launch."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory

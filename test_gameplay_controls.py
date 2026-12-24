@@ -1,4 +1,5 @@
 """FIX(gameplay-field) T3BackEndServer#992: the Starter draws the settings its host lists, and only those."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import tkinter as tk
 import unittest

@@ -1,4 +1,5 @@
 """The Linux Starter opens a test release in the in-game menu through Steam Proton, or says why not."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 import os
 from pathlib import Path

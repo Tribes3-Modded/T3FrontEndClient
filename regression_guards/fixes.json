@@ -4224,6 +4224,26 @@
         "test_gameplay_controls.RoomRuleTests.test_the_host_decides_which_rules_a_room_has"
       ],
       "in_game": "Not checked in a lobby yet."
+    },
+    {
+      "id": "test-windows-hidden",
+      "issues": [
+        825
+      ],
+      "summary": "No unit test opens a window on the screen: on Windows the test process makes its windows on a desktop of its own that is never shown.",
+      "code": [
+        "hidden_windows.py"
+      ],
+      "depends_on": [
+        "Every test module that can build a window importing hidden_windows at its top, and tkinter.Tk being the only way tests make a first window."
+      ],
+      "guards": [
+        "test_hidden_windows.EveryModuleTests.test_guard_every_module_that_can_build_a_window_hides_it",
+        "test_hidden_windows.HiddenDesktopTests.test_guard_an_open_window_and_its_dialog_never_reach_the_screen",
+        "test_hidden_windows.HiddenDesktopTests.test_guard_a_window_of_another_thread_is_hidden_too",
+        "test_hidden_windows.HiddenDesktopTests.test_guard_a_window_that_cannot_be_hidden_is_refused"
+      ],
+      "in_game": "Not a game change. A full local test run with no window on the screen confirms it."
     }
 ]
 }
