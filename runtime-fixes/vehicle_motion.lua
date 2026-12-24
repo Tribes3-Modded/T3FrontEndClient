@@ -56,8 +56,9 @@ function M.submit(state,want,v,dt)
 end
 -- FIX(vehicle-contact-slide) #1037
 -- Depends on: vehicle_ground.lua's sweep returning the nearest blocking contact {t,normal,inside}.
--- probe(delta) returns blocked,contact. Returns the acceleration to submit and whether a contact shaped it.
-function M.contact(want,v,dt,lead,probe)
+-- probe(delta) returns blocked,contact. face(normal,want,v), if given, says what the drive can do on that surface
+-- (vehicle_hover.lua). Returns the acceleration to submit and whether a contact shaped it.
+function M.contact(want,v,dt,lead,probe,face)
  local touched=false
  local normals={}
  for _=1,PLANES do
@@ -71,6 +72,13 @@ function M.contact(want,v,dt,lead,probe)
   if not (c and c.normal) then break end
   touched=true
   local n=c.normal
+  -- FIX(vehicle-uphill-drive) #1037
+  -- Depends on: vehicle_hover.lua's face().
+  if face then
+   want=face(n,want,v)
+   nextV=add(v,want,dt)
+   reach=add({X=0,Y=0,Z=0},nextV,lead*(1+SKIN/length))
+  end
   local gap=c.inside and 0 or math.max(0,-dot(reach,n)*c.t-SKIN)
   local need=-gap/lead-dot(nextV,n)
   if need<=0 then return want,touched end

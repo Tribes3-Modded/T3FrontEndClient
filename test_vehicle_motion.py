@@ -3,6 +3,7 @@
 The real Starter driver submits its input to a small copy of UE 5.3's CharacterMovement flying step (CalcVelocity,
 ApplyVelocityBraking). A second copy plays the host: it gets only the submitted acceleration, as ServerMove does.
 """
+import math
 from pathlib import Path
 import re
 import unittest
@@ -14,8 +15,8 @@ FIXTURE = r"""
 function FName(s) return s end
 local function dot(a,b) return a.X*b.X+a.Y*b.Y+a.Z*b.Z end
 local function len(a) return math.sqrt(dot(a,a)) end
-local function vec(x,y,z) return {X=x,Y=y,Z=z} end
-local function mul(a,k) return vec(a.X*k,a.Y*k,a.Z*k) end
+function vec(x,y,z) return {X=x,Y=y,Z=z} end
+function mul(a,k) return vec(a.X*k,a.Y*k,a.Z*k) end
 local function plus(a,b,k) return vec(a.X+b.X*k,a.Y+b.Y*k,a.Z+b.Z*k) end
 local function round(n) return math.floor(n*10+.5)/10 end
 -- UCharacterMovementComponent::PhysFlying with FluidFriction 0.3, no swept capsule (its collision is off on a craft).
@@ -92,7 +93,13 @@ function build(role,at)
  local ground=me.at.Z
  local env={valid=function(o)return type(o)=='table'end,scope=function()end,signature=function()end,report=function()end,
   host=false,rows={cm_per_unit=1.92},controlsFactory=controls,hoverFactory=hover,motion=motion}
- local floor=function(_,x,y) return groundHeight and groundHeight(x,y) or -0.0 end
+ -- The height of the ground, and its normal, as the real line gives them: nothing on a face with a normal Z below .65.
+ local floor=function(_,x,y)
+  if not groundHeight then return -0.0,1,vec(0,0,1) end
+  local gx,gy=(groundHeight(x+1,y)-groundHeight(x-1,y))/2,(groundHeight(x,y+1)-groundHeight(x,y-1))/2
+  local n=mul(vec(-gx,-gy,1),1/math.sqrt(1+gx*gx+gy*gy))
+  if n.Z>=.65 then return groundHeight(x,y),n.Z,n end
+ end
  driver=driverFactory(env,world,{lookup=function()return row,root end},floor,sweep)
 end
 apart=0
@@ -226,6 +233,70 @@ class VehicleMotionTests(unittest.TestCase):
                 vm = self.start(role, 100000)
                 vm.execute('run(12,60,{W=true,LeftShift=true})')
                 self.assertLess(vm.eval('math.sqrt(me.v.X^2+me.v.Z^2)'), (boost + 1800) * 1.01)
+
+
+class VehicleUphillTests(unittest.TestCase):
+    """FIX(vehicle-uphill-drive) #1037: what each vehicle drives up, from its own game's numbers."""
+
+    def climb(self, role, degrees, keys='{W=true,LeftShift=true}', start=150, rule='nil', seconds=10):
+        """From level ground onto a face `start` cm ahead: metres up after that time, the most on the way, and m/s."""
+        height = 95 if role == 'grav_cycle' else 130
+        vm = VehicleMotionTests().start(role, height)
+        vm.execute(f'''
+            local plain=hover;hover=function(a,b,c) return plain(a,b,c,{rule}) end
+            local t,foot=math.tan(math.rad({degrees})),{start}
+            build('{role}',vec(0,0,{height}));run(.1,60)
+            function groundHeight(x) return math.max(0,(x-foot)*t) end
+            planes={{{{n=mul(vec(-t,0,1),1/math.sqrt(1+t*t)),d=(45-foot*t)/math.sqrt(1+t*t)}}}}
+            for i=1,1500 do if me.at.X>=foot-5 then break end;run(1/50,50,{keys}) end
+            most=0;for i=1,{seconds}*50 do run(1/50,50,{keys});most=math.max(most,me.at.Z-{height}) end''')
+        return vm.eval(f'(me.at.Z-{height})/100'), vm.eval('most/100'), vm.eval('me.v.Z/100')
+
+    def test_the_grav_cycle_climbs_until_its_level_push_no_longer_beats_its_weight(self):
+        # atan(58.1/20.0) is 71 degrees. Its top speed up a face is where push, weight and speed limiter balance.
+        ratio = (1040 * .0192) / (1100 / 18.17 * .96)
+        for degrees in (30, 60, 66):
+            for keys, top in (('{W=true}', 39.10), ('{W=true,LeftShift=true}', 58.65)):
+                with self.subTest(degrees=degrees, top=top):
+                    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+                    self.assertAlmostEqual(self.climb('grav_cycle', degrees, keys, seconds=15)[2],
+                                           top * math.sqrt(c - ratio * s) * s, delta=.7)
+        self.assertGreater(self.climb('grav_cycle', 66)[0], 100)
+        self.assertLess(self.climb('grav_cycle', 66)[0], 160)
+        for degrees in (73, 78):
+            self.assertLess(self.climb('grav_cycle', degrees)[1], 5)
+
+    def test_speed_carried_into_a_face_still_counts(self):
+        end, most, _ = self.climb('grav_cycle', 73, start=9000)
+        self.assertGreater(most, 20)
+        self.assertLess(end, most)  # and then it comes back down
+        end, most, _ = self.climb('assault_tank', 60, start=9000)
+        self.assertGreater(most, 5)
+        self.assertLess(end, 2)
+
+    def test_the_beowulf_gets_no_push_beyond_its_limit(self):
+        self.assertGreater(self.climb('assault_tank', 44)[0], 80)
+        for degrees in (47, 52, 66, 73, 78):
+            with self.subTest(degrees=degrees):
+                end, _, speed = self.climb('assault_tank', degrees)
+                self.assertLess(end, 30)
+                self.assertLess(speed, .1)
+
+    def test_a_push_along_the_face_has_no_limit(self):
+        # The numbers of T2's Wildcat and Beowulf: the push goes along the hull and beats the weight on any face.
+        for role, rule in (('grav_cycle', '{push=30,gravity=20}'), ('assault_tank', '{push=50,gravity=20}')):
+            for degrees in (66, 73, 78):
+                with self.subTest(role=role, degrees=degrees):
+                    self.assertGreater(self.climb(role, degrees, rule=rule)[0], 100)
+
+    def test_driving_off_or_along_a_face_is_left_alone(self):
+        vm = VehicleMotionTests().start('grav_cycle', 95)
+        self.assertTrue(vm.execute('''
+            local face=hover('grav_cycle').face
+            local n,want=vec(-.9,0,math.sqrt(.19)),vec(500,300,-200)
+            local v=vec(1000,0,0)
+            return face({thrust=1,heading=180})(n,want,v)==want and face({thrust=-1,heading=0})(n,want,v)==want
+               and face({thrust=1,heading=90})(n,want,v)==want and face({thrust=1,heading=0})(vec(-1,0,0),want,v)==want'''))
 
 
 if __name__ == '__main__':

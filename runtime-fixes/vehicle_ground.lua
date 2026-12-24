@@ -178,7 +178,13 @@ return function(env,rangeOnly)
     if not blocked then q.name=c:GetFullName() end
    elseif hit.bBlockingHit==true and hit.bStartPenetrating==false then
     local z,n=hit.ImpactPoint.Z,hit.ImpactNormal.Z
-    if finite(z) and finite(n) and n>=.65 and n<=1 then q.z,q.n=z,n end
+    if finite(z) and finite(n) and n>=.65 and n<=1 then
+     q.z,q.n=z,n
+     -- FIX(vehicle-uphill-drive) #1037
+     -- Depends on: vehicle_hover.lua reading the slope from it. Copied, because the hit is only borrowed.
+     local x,y=hit.ImpactNormal.X,hit.ImpactNormal.Y
+     if finite(x) and finite(y) then q.normal={X=x,Y=y,Z=n} end
+    end
    end
   end)
   assert(seen==count,'incomplete trace array')
@@ -249,7 +255,7 @@ return function(env,rangeOnly)
   local ok,q=pcall(trace,line,pawn,nil,{X=x,Y=y,Z=topZ},{X=x,Y=y,Z=bottomZ},
                      {0},true,{pawn},0,{},true,clear,clear,0)
   if not ok then unavailable(q);return nil end
-  if q.z and q.z>=bottomZ and q.z<=topZ then return q.z,q.n end
+  if q.z and q.z>=bottomZ and q.z<=topZ then return q.z,q.n,q.normal end
   return nil
  end
  -- Box traces do not rotate. Sweep a series of short chords at their

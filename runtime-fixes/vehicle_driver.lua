@@ -106,7 +106,9 @@ return function(env,world,view,floor,sweep)
    delta.yaw=turn
    local blocked,_,contact=sweep(pawn,pawn,row.hull.boxes,delta)
    return blocked,contact
-  end)
+  -- FIX(vehicle-uphill-drive) #1037
+  -- Depends on: vehicle_hover.lua's face().
+  end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then session=nil;return end
   if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
   s.blocked=touched
