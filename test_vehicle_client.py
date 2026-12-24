@@ -437,6 +437,28 @@ class VehicleClientTests(unittest.TestCase):
     def actions(self):
         return list(self.lua.globals().actions.values())
 
+    def test_guard_the_station_hands_the_driver_the_grounds_crowd_and_evict(self):
+        """FIX(vehicle-held-prediction) #1044: the driver asks the same ground for players and their room."""
+        run = self.start("""
+            local ground,driver=modules.ground,modules.driver
+            function myCrowd()return {} end
+            function myEvict()return false end
+            modules.ground=function(ctx,rangeOnly)
+             if rangeOnly then return ground(ctx,true) end
+             local a,b,c=ground(ctx)
+             return a,b,c,nil,nil,nil,myCrowd,myEvict
+            end
+            modules.driver=function(...)
+             local t={...}
+             crowdSeen,evictSeen=t[6],t[7]
+             return driver(...)
+            end
+        """)
+        self.lua.globals().modules.hold = self.lua.execute((RUNTIME / 'vehicle_hold.lua').read_text('utf-8'))
+        run("car=vehicle(13,'grav_cycle');possess(car);tick();tick({W=true},.04)")
+        self.assertTrue(self.lua.eval('crowdSeen==myCrowd and evictSeen==myEvict'))
+        self.assertFalse([e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_HOLD_UNAVAILABLE')])
+
     def test_e_enters_parked_craft_then_release_required_for_exit(self):
         for role in ('scout_flier', 'grav_cycle', 'assault_tank'):
             with self.subTest(role=role):

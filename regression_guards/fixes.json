@@ -4023,6 +4023,97 @@
         "test_asset_pack_roles.SharedRulesTest.test_team_rules_per_role"
       ],
       "in_game": "Not checked in game; needs the full TA-BASE build placing these objects."
+    },
+    {
+      "id": "vehicle-held-prediction",
+      "issues": [
+        775
+      ],
+      "summary": "The Starter stops a driven hull where the host holds it at a player (T3BackEndServer#1044): no room to put them aside and no crush that kills, by the host's own rules (vehicle_hold.lua) and the host's crush numbers. What it can't judge, and a crush near the edge, it guesses to hold.",
+      "code": [
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "vehicle_station.lua handing the ground's crowd and evict (seventh and eighth) to the driver.",
+        "The host sending crush_speed, crush_damage and victim_health_* in every vehicle match (backend gameplay_settings 'always').",
+        "shared-contracts.json pinning vehicle_hold.lua identical in host and Starter."
+      ],
+      "guards": [
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_teammate_with_no_room_stops_the_hull_before_it",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_an_enemy_the_crush_kills_is_driven_through",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_crush_near_the_edge_is_guessed_to_hold",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_an_unconfirmed_check_holds_and_is_reported_once",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_the_pilots_own_body_and_the_crew_never_hold",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_the_turn_waits_while_a_player_holds_the_hull",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_slide_off_a_held_player_never_enters_a_wall",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_nothing_owed_drives_into_a_held_player",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_hold_neither_ends_nor_keeps_a_boost",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_station_hands_the_driver_the_grounds_crowd_and_evict"
+      ],
+      "gap": "Two parts change nothing these tests can see, so no guard fails without them: the cut of motion's owed (at most 0.3 times the speed in cm/s2) and the boost test reading the drive's own acceleration (the stop's acceleration reaches the limit for one frame at most). The Starter has no body_loadout, so it takes the least TA health of the body's armor. Whether a remote body reads bInitialized and its collision on the Starter as on the host is not checked in a match.",
+      "in_game": "pending: drive a Grav Cycle into a teammate standing against a wall: on the driver's screen the hull stops before them, with no snap back."
+    },
+    {
+      "id": "vehicle-held-body",
+      "issues": [
+        775
+      ],
+      "summary": "The shared vehicle_hold.lua tells the ways into a body from the hull's own boxes: a move along a body's side, or away from it, is no move into it (T3BackEndServer#1043).",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "The boxes' own places and rotations, read with the hull where the move begins."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleHoldTests.test_the_way_into_a_body_ahead_or_beside_is_its_own_side",
+        "test_vehicle_motion.HeldPlayerTests.test_guard_a_held_player_alongside_takes_no_speed"
+      ],
+      "in_game": "pending: drive along a teammate standing beside the hull: the speed is kept."
+    },
+    {
+      "id": "vehicle-held-stop",
+      "issues": [
+        775
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: the shared vehicle_hold.lua says how it read the ways into a body ('side' from the boxes, 'centre' centre to centre, nothing when it could not), so the host's speed check lets only a read side explain a stop (T3BackEndServer#1044). The Starter keeps the file byte for byte.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "The host's vehicle_host.lua heldAhead() reading the third value.",
+        "shared-contracts.json pinning vehicle_hold.lua to the host's copy."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleHoldTests.test_guard_a_side_read_from_the_boxes_says_so",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_unread_ways_say_nothing",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_fails_when_unread_ways_claim_a_side"
+      ],
+      "in_game": "pending: as the host's entry."
+    },
+    {
+      "id": "vehicle-victim-class",
+      "issues": [
+        775
+      ],
+      "must_stay_active": true,
+      "summary": "MUST STAY ACTIVE: the shared vehicle_hold.lua takes a player's class from the one their body was made with, never the player state's current pick; only a body with no record is read from its player state (T3BackEndServer#1036). The Starter keeps the file byte for byte.",
+      "code": [
+        "runtime-fixes/vehicle_hold.lua"
+      ],
+      "depends_on": [
+        "env.body_loadout recording each body's loadout id on the host (the Starter has none and takes the least health of the armor).",
+        "shared-contracts.json pinning vehicle_hold.lua to the host's copy."
+      ],
+      "guards": [
+        "test_vehicle_hold.VehicleHoldTests.test_guard_a_player_keeps_the_class_their_body_was_made_with",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_only_a_body_with_no_record_is_read_from_its_player_state",
+        "test_vehicle_hold.VehicleHoldTests.test_guard_fails_when_a_player_is_read_from_the_player_state"
+      ],
+      "in_game": "pending: as the host's entry."
     }
 ]
 }
