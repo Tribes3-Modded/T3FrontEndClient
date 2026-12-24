@@ -4453,6 +4453,28 @@
         "test_lobby_choices.LobbyTests.test_a_setting_nobody_here_has_is_named_once_across_restarts"
       ],
       "in_game": "Not confirmed yet: needs a server that refuses one saved setting."
+    },
+    {
+      "id": "vehicle-view-pitch",
+      "issues": [
+        1104
+      ],
+      "summary": "The Grav Cycle's driver looks up and down with the mouse within the lobby's limits (TA's 82.4 degrees down and 90 up by default), with either handling; the hull stays level, the camera swings around it at its distance, and the view goes to the host as the pitch of the control rotation. Nothing counts before the keys from boarding are up.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "vehicle_hover.lua's view, shared with the host, which holds the claimed pitch within the same limits (T3BackEndServer test_vehicle_steering)",
+        "vehicle_view.lua's clearance() probing toward s.boom"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleViewPitchDriverTests.test_guard_the_driver_looks_up_and_down_within_the_limits",
+        "test_vehicle_steering.VehicleViewPitchDriverTests.test_guard_level_when_the_lobby_says_so_and_no_look_before_the_keys",
+        "test_vehicle_steering.VehicleViewPitchCameraTests.test_guard_the_camera_swings_around_the_hull_as_the_driver_looks"
+      ],
+      "in_game": "Pending on GameServer01: drive the Grav Cycle and move the mouse up and down, with Original and Simple physics: the camera swings around the bike, stops at 82 degrees down and 90 up, and the bike stays level; set the lobby's look limits to 0 and the view stays level."
     }
 ]
 }

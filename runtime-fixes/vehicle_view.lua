@@ -114,12 +114,27 @@ return function(env,world,view,probe)
   local a=math.rad(s.look or 0)
   s.camera.RootComponent:K2_SetRelativeLocation({X=x*math.cos(a),Y=x*math.sin(a),Z=z},false,{},true)
  end
- function view.look(pc,r,degrees)
-  if not view.chaseActive(pc,r) or degrees==(active.look or 0) then return end
+ -- FIX(vehicle-view-pitch) T3BackEndServer#1104: looking up or down swings the camera around the hull the other way,
+ -- at its distance, and turns it that way; the hull stays level.
+ -- Depends on: clearance() probing toward s.boom; vehicle_driver.lua holding pitch within vehicle_hover.lua's view.
+ function view.look(pc,r,degrees,pitch)
+  pitch=pitch or 0
+  if not view.chaseActive(pc,r) or degrees==(active.look or 0) and pitch==(active.lookPitch or 0) then return end
   local s,boom=active,env.boomFor[r.role]
-  s.look=degrees
+  s.look,s.lookPitch=degrees,pitch
+  local was=s.boom
+  if pitch~=0 then
+   local x,z,a=boom.position.X,boom.position.Z,math.rad(pitch)
+   s.boom={X=x*math.cos(a)-z*math.sin(a),Z=x*math.sin(a)+z*math.cos(a)}
+  else
+   s.boom=nil
+  end
+  if s.boom or was then
+   local b,t=s.boom or boom.position,s.fraction or 1
+   s.x,s.z=b.X*t,b.Z*t
+  end
   place(s,s.x or boom.position.X,s.z or boom.position.Z)
-  s.camera.RootComponent:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=degrees,Roll=0},false,{},true)
+  s.camera.RootComponent:K2_SetRelativeRotation({Pitch=boom.pitch+pitch,Yaw=degrees,Roll=0},false,{},true)
  end
  local function clearance(s,now)
   local boom=s.boom or env.boomFor[s.role].position

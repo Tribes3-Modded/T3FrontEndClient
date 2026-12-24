@@ -133,7 +133,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local dt=math.min(now-s.last,.1)
   s.last=now
   local dx,dy=0,0
-  if (not s.hover or s.wheel or s.hover.control=='mouse') and s.mouse and dt>0 then
+  if (not s.hover or s.wheel or s.hover.control=='mouse' or s.hover.view) and s.mouse and dt>0 then
    local ok,x,y=pcall(s.mouse)
    if ok and finite(x) and finite(y) then dx,dy=x,y
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
@@ -147,6 +147,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
     s.stick=math.max(-1,math.min(1,s.stick+math.rad(math.max(-140,math.min(140,dy))*.145)/s.hover.mouse))
    end
    command.stick=s.stick
+   -- FIX(vehicle-view-pitch) T3BackEndServer#1104: the mouse looks up and down within the lobby's limits, as fast as
+   -- the Shrike's nose takes it; the hull stays level.
+   -- Depends on: vehicle_hover.lua's view; vehicle_view.lua's look(); the host reading the pitch sent below.
+   if s.hover.view and command.armed then
+    s.lookPitch=s.hover.view.limit((s.lookPitch or 0)+math.max(-140,math.min(140,dy))*.145)
+   end
   end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037
   -- Depends on: vehicle_flight.lua's pool() and signal(); the host's boost message, before which no boost starts.
@@ -201,7 +207,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    local stuck=sweep(pawn,pawn,row.hull.boxes,{X=0,Y=0,Z=.5,yaw=turn})
    if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
    if stuck~=false then
-    if s.yaw~=yaw then pc:SetControlRotation({Pitch=0,Yaw=yaw,Roll=0}) end
+    if s.yaw~=yaw then pc:SetControlRotation({Pitch=s.lookPitch or 0,Yaw=yaw,Roll=0}) end
     command.heading,turn=yaw,0
     if s.pilot then s.pilot.keep(yaw) end
     if s.wheel then s.wheel.keep(yaw) end
@@ -279,14 +285,16 @@ return function(env,world,view,floor,sweep,crowd,evict)
   end
   -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera looks where the driver looks, not where the hull points.
   -- Depends on: vehicle_view.lua's look(); vehicle_hover.lua's wheel.
-  if s.wheel and view.look then view.look(pc,row,(s.wheel.look-command.heading+180)%360-180) end
+  if (s.wheel or s.lookPitch) and view.look then
+   view.look(pc,row,s.wheel and (s.wheel.look-command.heading+180)%360-180 or 0,s.lookPitch or 0)
+  end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
   s.sent=drive and drive.signal(s.stick,command.boost or s.boosted and math.sqrt(drove.X^2+drove.Y^2+drove.Z^2)>=limit*.99) or s.stick
   s.boosted=s.sent>1
   -- A flyer's nose goes along as the pitch: the others see the hull that way (vehicle_pose.lua).
-  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or 0,Yaw=s.yaw,Roll=s.sent})
+  pc:SetControlRotation({Pitch=s.pilot and s.pilot.pitch or s.lookPitch or 0,Yaw=s.yaw,Roll=s.sent})
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end
