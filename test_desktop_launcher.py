@@ -2690,10 +2690,8 @@ class DesktopTest(unittest.TestCase):
         self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == shorter)
         deathmatch = dict(app.room, matchMode='tdm', matchLimits=tdm)
         app.remember_lobby_edit(deathmatch, 'rules', {'matchLimits': tdm})
-        with patch.object(app, 'apply_lobby_preferences') as apply:
-            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', shorter)]:
-                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
-                self.assertEqual(apply.call_args.args[1]['matchLimits'], limits)
+        for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', shorter)]:
+            self.assertEqual(app.chosen_for(dict(app.room, matchMode=mode))['matchLimits'], limits)
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'limits.json'
             with patch('desktop_launcher.filedialog.askopenfilename', return_value=str(path)), \
@@ -2708,10 +2706,8 @@ class DesktopTest(unittest.TestCase):
         app.reset_lobby_mutators()
         self.wait_for_mutator_response(app, lambda: app.room['matchLimits'] == arena)
         self.assertIsNone(app.room['weather'])
-        with patch.object(app, 'apply_lobby_preferences') as apply:
-            for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
-                app.restore_lobby_mutators(dict(app.room, matchMode=mode))
-                self.assertEqual(apply.call_args.args[1].get('matchLimits'), limits)
+        for mode, limits in [('ctf', ctf), ('tdm', tdm), ('ta_arena', None)]:
+            self.assertEqual(app.chosen_for(dict(app.room, matchMode=mode)).get('matchLimits'), limits)
 
     def test_vehicle_station_toggle_is_per_map_and_resets_outside_presets(self):
         from desktop_launcher import lobby_rule_snapshot
@@ -2733,8 +2729,8 @@ class DesktopTest(unittest.TestCase):
         toggle.invoke()
         self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is True)
         self.assertIn(('rules', {'stationVehicles': True}), lobby.calls)
-        self.assertNotIn('stationVehicles', lobby_rule_snapshot(app.room, app.caps))
-        self.assertFalse(app.lobby_rules_path.exists())
+        self.assertNotIn('stationVehicles', lobby_rule_snapshot(app.room, app.caps))  # not in a rule set file
+        self.assertIs(json.loads(app.lobby_rules_path.read_bytes())['stationVehicles'], True)  # but remembered (#826)
         toggle.invoke()
         self.wait_for_mutator_response(app, lambda: app.room.get('stationVehicles') is False)
         # Guards FIX(vehicle-stations-reset-on): reset restores the host's default, on (T3BackEndServer#918).
@@ -2891,7 +2887,7 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(restarted.room['rules']['fallDamage'])
         self.assertEqual(restarted.room['matchLimits'], {'scoreLimit': None, 'matchMinutes': None})
 
-    def test_restore_drops_invalid_unsupported_and_over_capacity_rules(self):
+    def test_restore_names_invalid_unsupported_and_over_capacity_rules(self):
         lobby = MutatorLobby(capacity=2, fallDamageEnabled=False, matchLimitsEnabled=False,
                              waitForAllPlayersEnabled=False, flag_default=False)
         app = self.new_mutator_starter(lobby)
@@ -2908,8 +2904,10 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(json.loads(app.lobby_rules_path.read_bytes()), saved)
         calls = [data['preset'] for operation, data, *_ in lobby.calls
                  if operation == 'rules' and 'preset' in data]
-        self.assertEqual(calls, [{'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}},
-                                 {'version': 1, 'weather': False, 'rules': {'flagIndicators': True}}])
+        self.assertEqual(calls[0], {'version': 1, 'weather': False, 'rules': {'botCount': 6, 'flagIndicators': True}})
+        self.assertEqual({entry[0] for entry in app.choices_notice.entries},
+                         {'unknown', 'futureRule', 'Outposts', 'Fall damage', 'Bots', 'Score and time limit',
+                          'Wait for all players to load'})
 
     def confirm_reset(self, app, choice):
         window = app.reset_confirm_window
@@ -2965,17 +2963,20 @@ class DesktopTest(unittest.TestCase):
         self.assertFalse(app.room['rules']['flagIndicators'])
         self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
 
-    def test_recovered_lobby_keeps_existing_rules_on_create(self):
+    def test_recovered_lobby_keeps_existing_rules_the_player_never_chose(self):
         lobby = MutatorLobby()
         existing = lobby.create('One')
         existing['weather'] = True
+        existing['waitForAllPlayers'] = True
         app = self.new_mutator_starter(lobby)
         app.lobby_rules_path.write_text('{"version": 1, "weather": false}', encoding='utf-8')
         with patch.object(lobby, 'create', return_value=existing):
             app.create()
             self.wait_for_mutator_response(app, lambda: app.room is not None)
-        self.assertTrue(app.room['weather'])
-        self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
+        self.assertTrue(app.room['waitForAllPlayers'])
+        self.assertFalse(app.room['weather'])  # the player's own last choice holds in every lobby (#826)
+        self.assertEqual([call[1] for call in lobby.calls if call[0] == 'rules'],
+                         [{'preset': {'version': 1, 'weather': False}}])
 
     def test_quitting_starter_leaves_active_network_lobby(self):
         root = tk.Tk()

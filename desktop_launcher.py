@@ -38,6 +38,7 @@ from community_transport import (
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
 from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
+from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, ChoicesNotice, choice_label, choice_text, plan_choices, same_choice, saved_choices, send_choices
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -48,6 +49,7 @@ except ImportError:  # an install from before map credits: maps list and launch 
 
 LAST_LOBBY_RULES = 'last-lobby-rules.json'
 LAST_LOBBY_ACCESS = 'last-lobby-access.json'
+CHOICES_RETRY_SECONDS = 2  # after a lost reply, before the player's choices are sent again
 DEFAULT_LOBBY_ACCESS = {'locked': False, 'allowSpectators': True}
 # Match phases after the match is over: Restart starts a rematch at once, no reason asked (T3BackEndServer#933).
 FINISHED_MATCH_PHASES = ('stopped', 'ended', 'failed')
@@ -142,38 +144,28 @@ def lobby_rule_snapshot(room, caps, *, defaults=False):
     return preset
 
 
-def fresh_lobby_rules(room, caps):
-    """True while a new room still holds the host's default mutators.
+def lobby_values(room, caps):
+    """{name: value} of every setting this room takes from its leader, named as in boundary_controls.saved_choices.
 
-    Hosts released before flag indicators defaulted to on create Capture the Flag rooms with them
-    off, so that value also counts as untouched here."""
-    current = lobby_rule_snapshot(room, caps)
-    defaults = lobby_rule_snapshot(room, caps, defaults=True)
-    if current.get('rules', {}).get('flagIndicators') is False and 'flagIndicators' in defaults.get('rules', {}):
-        current['rules'] = dict(current['rules'], flagIndicators=defaults['rules']['flagIndicators'])
-    return current == defaults
+    The next lobby, map or mode gets the player's choices back by this list, so a new control needs its setting here."""
+    snapshot = lobby_rule_snapshot(room, caps)
+    values = {**snapshot.pop('rules', {}), **snapshot}
+    del values['version']
+    choices = values.pop('gameplay', {})
+    for row in lobby_gameplay(room, caps)[0]:
+        values['gameplay.' + row['key']] = choices.get(row['key'], row['default'])
+    if caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool:
+        values['allowSpectators'] = room['allowSpectators']
+    if room.get('blueSide') in ('A', 'B'):
+        values['blueSide'] = room['blueSide']
+    if (stations := lobby_station_vehicles(room)) is not None:
+        values['stationVehicles'] = stations
+    return values
 
 
-def filter_lobby_rules(preferences, supported):
-    if type(preferences.get('version')) is not int or preferences['version'] != 1:
-        return {'version': 1}
-    preset = {'version': 1}
-    for key in supported.keys() - {'version'}:
-        if key == 'rules' or key not in preferences:
-            continue
-        try:
-            preset.update(validated_match_rule_preset({'version': 1, key: preferences[key]}))
-        except ValueError:
-            continue
-    rules = preferences.get('rules')
-    if isinstance(rules, dict):
-        for rule in supported.get('rules', {}).keys() & rules.keys():
-            try:
-                value = validated_match_rule_preset({'version': 1, 'rules': {rule: rules[rule]}})
-            except ValueError:
-                continue
-            preset.setdefault('rules', {}).update(value['rules'])
-    return preset
+def log_choice(event, name, value):
+    """One line in launcher.log: LOBBY_SETTING|<event>|<setting>|<value>. Only names and values, never the server's words."""
+    print(f'LOBBY_SETTING|{event}|{json.dumps(name)[1:-1]}|{json.dumps(value, sort_keys=True)}', flush=True)
 
 
 def lobby_setup_leader(room):
@@ -1206,6 +1198,10 @@ class Desktop:
         self.steam_name_path = name_settings / 'steam-persona.json'
         self.lobby_rules_path = name_settings / LAST_LOBBY_RULES
         self.lobby_access_path = name_settings / LAST_LOBBY_ACCESS
+        self.choices_due = None  # the lobby that still has to get the player's choices back (#826)
+        self.choices_code = None  # the lobby this player created
+        self.choices_told = set()  # what the player was already told isn't available
+        self.choices_notice = None
         self.window_settings_path = (Path(window_settings_dir) if window_settings_dir is not None
                                      else name_settings) / WINDOW_SETTINGS_FILE
         self.warrior_name = read_local_name(self.warrior_name_path) if steam_name_loader else ''
@@ -2507,6 +2503,7 @@ class Desktop:
             self.queued_action = None
             self.run_async(work, success)
         self.flush_map_selection()
+        self.flush_lobby_choices()
         if completed:
             self.render(self.room)
         if self.game:
@@ -2641,6 +2638,7 @@ class Desktop:
             return
         self.map_inflight = selected
         reconciling = self.map_retry_count > 0
+        before = self.room
         def apply():
             # A lost reply does not mean the POST failed. Read back first;
             # resend only this idempotent map choice if it was not applied.
@@ -2658,6 +2656,7 @@ class Desktop:
                 self.map_retry_at = 0
                 self.status.set('Map selected: ' + self.map_picker_labels.get(selected[1], selected[1]))
             self.render(room)
+            self.want_lobby_choices(room, 'map', before)
         self.run_async(apply, applied)
 
     def refresh_steam_name(self, *, retry=False):
@@ -2974,13 +2973,19 @@ class Desktop:
 
     def create(self):
         def created(room):
+            if 'locked' in options and room.get('locked') is options['locked']:
+                access = read_lobby_preferences(self.lobby_access_path)
+                if access.get('locked', False) is not room['locked']:
+                    access['locked'] = room['locked']
+                    self.write_lobby_preferences(self.lobby_access_path, access)
+                    log_choice('chosen', 'locked', room['locked'])
             self.render(room)
             self.show_panel('lobbies')
-            if (lobby_setup_leader(room) and len(room['players']) == 1
-                    and fresh_lobby_rules(room, self.caps)
-                    and room.get('allowSpectators', True) is True
-                    and room.get('locked', False) == bool(options.get('locked', False))):
-                self.restore_lobby_mutators(room)
+            # FIX(lobby-choices-kept) #826: a host may give new lobbies its own defaults, so nothing here may depend on
+            # what the new lobby holds. Depends on: remember_lobby_edit saving every confirmed change of the leader.
+            if lobby_setup_leader(room) and len(room['players']) == 1:
+                self.choices_code = room['code']
+                self.want_lobby_choices(room, 'new lobby')
         selected = self.map_choice_id(self.create_map_name.get())
         options = {'map_id': selected} if selected and self.caps.get('mapSessionSync') == SESSION_VERSION else {}
         code = mode_code(self.create_mode.get())
@@ -3162,6 +3167,7 @@ class Desktop:
             self.mutator_feedback.set('')
         stop_target = owned_lobby_match(self.room) if operation == 'stop' else None
         station_room = self.room if operation == 'rules' and 'stationVehicles' in data else None
+        before = self.room
 
         def work():
             if station_room is not None:
@@ -3179,10 +3185,12 @@ class Desktop:
         if operation not in messages:
             def completed(room):
                 if operation in ('rules', 'spectators') and lobby_setup_leader(room):
-                    self.remember_lobby_edit(room, operation, data)
+                    self.remember_lobby_edit(room, operation, data, before)
                     if 'speedCaps' in data.get('preset', data):
                         self.confirmed_speed_caps = None
                 self.render(room)
+                if operation == 'mode':
+                    self.want_lobby_choices(room, 'mode', before)
             if operation == 'mode':
                 if self.pending_mode_change is None:
                     # Keep the map choices tied to the confirmed mode through a queued request or error.
@@ -3535,7 +3543,7 @@ class Desktop:
         except OSError:
             self.show_rule_set_status('The lobby changed, but its settings could not be saved on this PC.')
 
-    def remember_lobby_edit(self, room, operation, data):
+    def remember_lobby_edit(self, room, operation, data, before=None):
         access_key = ('allowSpectators' if operation == 'spectators'
                       else 'locked' if 'locked' in data else None)
         if access_key is not None:
@@ -3543,6 +3551,7 @@ class Desktop:
                 saved = read_lobby_preferences(self.lobby_access_path)
                 saved[access_key] = room[access_key]
                 self.write_lobby_preferences(self.lobby_access_path, saved)
+                log_choice('chosen', access_key, room[access_key])
                 if access_key == 'locked':
                     self.lock_lobby.set(room[access_key])
             return
@@ -3551,14 +3560,28 @@ class Desktop:
         edited = data.get('preset', data)
         changed_rules = edited.get('rules', {}) if 'preset' in data else data
         confirmed_rules = snapshot.get('rules', {})
-        applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version'}}
+        applied = {key: snapshot[key] for key in (edited.keys() & snapshot.keys()) - {'rules', 'version', 'gameplay'}}
+        applied.update({key: room[key] for key in ('stationVehicles', 'blueSide') if key in edited and key in room})
         rules = {key: confirmed_rules[key] for key in changed_rules.keys() & confirmed_rules.keys()}
-        if not (applied or rules):
+        # Each gameplay setting is a choice of its own, also when it is picked back to the default. The dialog sends the
+        # whole list, so only what changed counts there; a loaded rule set chooses everything it holds.
+        gameplay = {}
+        if 'gameplay' in edited:
+            rows, choices = lobby_gameplay(room, self.caps)
+            then = lobby_gameplay(before, self.caps)[1] if before else {}
+            for row in rows:
+                key, default = row['key'], row['default']
+                value = choices.get(key, default)
+                if 'preset' in data and key in edited['gameplay'] or not same_choice(value, then.get(key, default)):
+                    gameplay[key] = value
+        if not (applied or rules or gameplay):
             return
+        for name, value in {**applied, **rules, **{'gameplay.' + key: value for key, value in gameplay.items()}}.items():
+            log_choice('chosen', name, value)
         saved = read_lobby_preferences(self.lobby_rules_path)
-        saved_rules = saved.get('rules')
-        if rules:
-            saved['rules'] = {**(saved_rules if isinstance(saved_rules, dict) else {}), **rules}
+        for group, values in (('rules', rules), ('gameplay', gameplay)):
+            if values:
+                saved[group] = {**(saved[group] if isinstance(saved.get(group), dict) else {}), **values}
         if 'matchLimits' in applied:
             key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
             limits = applied.pop('matchLimits')
@@ -3567,19 +3590,102 @@ class Desktop:
         saved.update(applied, version=1)
         self.write_lobby_preferences(self.lobby_rules_path, saved)
 
-    def restore_lobby_mutators(self, room):
-        supported = lobby_rule_snapshot(room, self.caps)
-        saved = read_lobby_preferences(self.lobby_rules_path)
-        key = LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG))
-        saved['matchLimits'] = saved.get(key)
-        preset = filter_lobby_rules(saved, supported)
-        if 'gameplay' in preset:
-            preset['gameplay'], _ = supported_gameplay(preset['gameplay'], gameplay_rows(self.caps))
-        if 'flagIndicators' in supported.get('rules', {}):
+    def chosen_for(self, room):
+        """The player's saved choices as they count in this room's mode."""
+        return saved_choices(read_lobby_preferences(self.lobby_rules_path), read_lobby_preferences(self.lobby_access_path),
+                             LIMIT_KEYS.get(room.get('matchMode', CAPTURE_THE_FLAG)), LIMIT_KEYS.values())
+
+    # FIX(lobby-choices-kept) #826: a new lobby, another map or another mode gets the player's choices back.
+    # Depends on: created, the mode reply and the map reply each calling this, and poll calling flush_lobby_choices.
+    def want_lobby_choices(self, room, event, previous=None):
+        if not lobby_setup_leader(room):
+            return
+        if self.choices_due is None or self.choices_due['code'] != room['code']:
+            self.choices_due = {'code': room['code'], 'event': event, 'previous': previous, 'tries': 0, 'at': 0}
+        self.flush_lobby_choices()
+
+    def flush_lobby_choices(self):
+        due, room = self.choices_due, self.room
+        if (due is None or self.closing or self.pending_map is not None or self.pending_mode_change is not None
+                or time.monotonic() < due['at']):
+            return
+        if room is None or room['code'] != due['code'] or not lobby_setup_leader(room):
+            self.choices_due = None
+            return
+        if self.busy and not self.background_busy or self.queued_action is not None:
+            return  # poll asks again
+        lobby, caps = self.lobby, self.caps
+        rows, current, chosen = gameplay_rows(caps), lobby_values(room, caps), self.chosen_for(room)
+        if due['previous'] is not None and room['code'] != self.choices_code and len(room['players']) > 1:
+            # Another player may have set this lobby up: only put back what was in force before the change.
+            then, before = self.chosen_for(due['previous']), lobby_values(due['previous'], caps)
+            chosen = {name: value for name, value in chosen.items()
+                      if name in then and name in before and same_choice(then[name], before[name])}
+        elif due['event'] == 'new lobby' and 'flagIndicators' in current:
             # Unless the player chose otherwise, turn flag indicators on even when an older host
             # created the room with them off.
-            preset.setdefault('rules', {}).setdefault('flagIndicators', DEFAULT_LOBBY_RULES['flagIndicators'])
-        self.apply_lobby_preferences(room, preset, read_lobby_preferences(self.lobby_access_path))
+            chosen.setdefault('flagIndicators', DEFAULT_LOBBY_RULES['flagIndicators'])
+        todo, unused = plan_choices(chosen, current, rows, flags=room_has_flags(room),
+                                    rules=caps.get('matchRulesEnabled') is True)
+
+        def told(name, value, now, reason):
+            return choice_label(name, rows), choice_text(name, value, rows), now, reason
+
+        unavailable = []
+        for name, reason in unused.items():
+            seen = (name, repr(chosen[name]), reason)
+            if seen not in self.choices_told:
+                self.choices_told.add(seen)
+                unavailable.append(told(name, chosen[name], choice_text(name, current[name], rows)
+                                        if name in current else 'Not used here', reason))
+                log_choice('unavailable', name, chosen[name])
+        if not todo:
+            self.choices_due = None
+            self.show_choices_notice(unavailable)
+            return
+
+        def work():
+            now = self.room
+            if self.lobby is not lobby or not lobby_setup_leader(now) or now['code'] != room['code']:
+                raise CommunityError('The selected lobby changed. Check the lobby before changing its rules.')
+            return send_choices(lobby.action, now, todo)
+
+        def done(result):
+            confirmed, refused = result
+            self.confirmed_speed_caps = None
+            self.render(confirmed)
+            values, entries, lost = lobby_values(confirmed, caps), [], False
+            for name, value in todo.items():
+                if name in values and same_choice(values[name], value):
+                    log_choice('restored', name, value)
+                    continue
+                reason = refused.get(name, KEPT_ANOTHER)
+                lost = lost or reason == NOT_CONFIRMED
+                log_choice('not confirmed' if reason == NOT_CONFIRMED else 'refused', name, value)
+                log_choice('now', name, values.get(name))
+                entries.append(told(name, value, choice_text(name, values[name], rows) if name in values
+                                    else 'Not used here', reason))
+            if lost and due['tries'] < 2:  # Sending a choice twice does no harm, so ask again before giving up.
+                self.choices_due = {**due, 'tries': due['tries'] + 1, 'at': time.monotonic() + CHOICES_RETRY_SECONDS}
+                self.show_choices_notice(unavailable)
+                return
+            self.show_choices_notice(unavailable + entries)
+
+        if self.run_async(work, done):
+            self.choices_due = None
+            for name, value in todo.items():
+                log_choice('sent', name, value)
+
+    def show_choices_notice(self, entries):
+        """Name each choice that isn't in use, in one window; an open one is replaced and keeps its lines."""
+        if not entries or self.closing:
+            return
+        notice = self.choices_notice
+        if notice is not None and notice.window.winfo_exists():
+            entries = [entry for entry in notice.entries if entry not in entries] + entries
+            notice.window.destroy()
+        parent = self.mutators_window if self.mutators_window.state() != 'withdrawn' else self.root
+        self.choices_notice = ChoicesNotice(parent, entries)
 
     def confirm_reset_lobby_mutators(self):
         """Ask before Reset to defaults, which sits beside Close. Cancel changes nothing."""
@@ -3621,9 +3727,8 @@ class Desktop:
             return
         preset = lobby_rule_snapshot(room, self.caps, defaults=True)
         self.confirmed_speed_caps = None
-        self.apply_lobby_preferences(room, preset, DEFAULT_LOBBY_ACCESS, reset=True)
-
-    def apply_lobby_preferences(self, room, preset, access, *, reset=False):
+        self.choices_due = None
+        access = DEFAULT_LOBBY_ACCESS
         lobby = self.lobby
         caps = self.caps
         snapshot = lobby_rule_snapshot(room, caps)
@@ -3639,9 +3744,9 @@ class Desktop:
         # FIX(vehicle-stations-reset-on) T3BackEndServer#918
         # Depends on: the host offering stationVehicles only where the map can run them, and defaulting them on there.
         # Reset restores the host's default, so stations offered by the host come back on.
-        if reset and lobby_station_vehicles(room) is False:
+        if lobby_station_vehicles(room) is False:
             access_actions.append(('rules', {'stationVehicles': True}))
-        if (reset and caps.get(LOBBY_LOCK_RULES_ENABLED) is True
+        if (caps.get(LOBBY_LOCK_RULES_ENABLED) is True
                 and type(room.get('locked')) is bool and lock != room['locked']):
             access_actions.append(('rules', {'locked': lock}))
         if (caps.get('spectateEnabled') is True and type(room.get('allowSpectators')) is bool
@@ -3653,37 +3758,27 @@ class Desktop:
             if self.lobby is not lobby or not lobby_setup_leader(current) or current['code'] != room['code']:
                 raise CommunityError('The selected lobby changed. Check the lobby before changing its rules.')
             if len(changes) > 1:
-                try:
-                    current = lobby.action('rules', preset=changes)
-                except CommunityError as exc:
-                    if (reset or 'botCount' not in rules or not re.fullmatch(
-                            r'Players and bots must fit within the \d+ match slots\.', str(exc))):
-                        raise
-                    remaining = dict(changes)
-                    if other_rules := {key: value for key, value in rules.items() if key != 'botCount'}:
-                        remaining['rules'] = other_rules
-                    else:
-                        del remaining['rules']
-                    if len(remaining) > 1:
-                        current = lobby.action('rules', preset=remaining)
+                current = lobby.action('rules', preset=changes)
             for operation, fields in access_actions:
                 current = lobby.action(operation, **fields)
             return current
 
         def applied(current):
-            if reset:
-                saved = read_lobby_preferences(self.lobby_rules_path)
-                mode = room.get('matchMode', CAPTURE_THE_FLAG)
-                other = {key: saved[key] for code, key in LIMIT_KEYS.items()
-                         if code != mode and key in saved and saved.get('version') == 1}
-                self.write_lobby_preferences(self.lobby_rules_path, {'version': 1, **other} if other else None)
-                self.write_lobby_preferences(self.lobby_access_path, None)
-                self.lock_lobby.set(False)
+            saved = read_lobby_preferences(self.lobby_rules_path)
+            mode = room.get('matchMode', CAPTURE_THE_FLAG)
+            other = {key: saved[key] for code, key in LIMIT_KEYS.items()
+                     if code != mode and key in saved and saved.get('version') == 1}
+            if 'blueSide' in saved:  # a side is no mutator, so Reset to defaults leaves it
+                other['blueSide'] = saved['blueSide']
+            self.write_lobby_preferences(self.lobby_rules_path, {'version': 1, **other} if other else None)
+            self.write_lobby_preferences(self.lobby_access_path, None)
+            self.lock_lobby.set(False)
+            log_choice('reset', 'every setting', None)
             self.render(current)
 
         if len(changes) > 1 or access_actions:
             self.run_async(apply, applied)
-        elif reset:
+        else:
             applied(room)
 
     def save_rule_preset(self):
@@ -3729,7 +3824,8 @@ class Desktop:
             left_out = []
             if 'gameplay' in preset:
                 rows, _ = lobby_gameplay(room, self.caps)
-                kept, left_out = supported_gameplay(preset['gameplay'], rows)
+                loaded = preset['gameplay']
+                kept, left_out = supported_gameplay(loaded, rows)
                 if rows:
                     preset['gameplay'] = kept
                 else:
@@ -3739,6 +3835,9 @@ class Desktop:
             if left_out:
                 names = ', '.join(key.replace('_', ' ') for key in left_out)
                 self.show_rule_set_status(f'This server does not have these settings, so they were left out: {names}.')
+                self.show_choices_notice([
+                    (choice_label('gameplay.' + key, rows), choice_text('gameplay.' + key, loaded[key], rows),
+                     'Not used here', 'This server does not take this setting or value.') for key in left_out])
 
     def show_speed_caps(self, caps):
         for armor, control in self.speed_inputs.items():

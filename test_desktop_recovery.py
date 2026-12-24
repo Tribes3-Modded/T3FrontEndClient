@@ -1,6 +1,7 @@
 """Real Tk control state with delayed lobby replies; no native game or live server."""
 import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import copy,gc,threading,time,tkinter as tk,unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 from desktop_launcher import Desktop
 from community_maps import BY_ID
@@ -11,7 +12,8 @@ from test_desktop_launcher import FakeLobby,FakeGame
 class DesktopRecoveryTests(unittest.TestCase):
  def setUp(self):
   self.root=tk.Tk();self.root.withdraw();self.lobby=FakeLobby();self.game=FakeGame()
-  self.app=Desktop(self.root,self.lobby,lambda _:self.game)
+  profile=TemporaryDirectory();self.addCleanup(profile.cleanup)  # never the developer's own saved settings
+  self.app=Desktop(self.root,self.lobby,lambda _:self.game,name_settings_dir=profile.name)
   self.wait(lambda:not self.app.busy);self.app.render(copy.deepcopy(self.lobby.room))
  def tearDown(self):
   if not self.app.closing:self.app.close()

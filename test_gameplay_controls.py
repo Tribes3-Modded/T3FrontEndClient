@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from boundary_controls import (
-    GameplayDialog, gameplay_default, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, supported_gameplay,
+    GameplayDialog, gameplay_default, gameplay_rows, gameplay_sections, gameplay_summary, gameplay_text, gameplay_unused, parse_gameplay, plan_choices,
+    supported_gameplay,
 )
 from community_transport import CommunityClient, CommunityError, validated_gameplay_choices
-from desktop_launcher import filter_lobby_rules, lobby_rule_snapshot, room_has_flags, room_has_outposts
+from desktop_launcher import lobby_rule_snapshot, lobby_values, room_has_flags, room_has_outposts
 import test_desktop_launcher
 from test_desktop_launcher import MutatorLobby
 
@@ -62,9 +63,9 @@ class LogicTests(unittest.TestCase):
         self.assertNotIn('gameplay', lobby_rule_snapshot(room, {}))
         # A lobby on its defaults has no gameplay field; the host's list is what says it takes changes.
         self.assertEqual(lobby_rule_snapshot({'map': 'Drydock'}, CAPS)['gameplay'], {})
-        saved = {'version': 1, 'gameplay': {'vehicle_empty_seconds': 15}}
-        self.assertEqual(filter_lobby_rules(saved, lobby_rule_snapshot(room, {})), {'version': 1})
-        self.assertEqual(filter_lobby_rules(saved, lobby_rule_snapshot(room, CAPS)), saved)
+        chosen = {'gameplay.vehicle_empty_seconds': 30}
+        self.assertEqual(plan_choices(chosen, lobby_values(room, {}), [])[0], {})
+        self.assertEqual(plan_choices(chosen, lobby_values(room, CAPS), gameplay_rows(CAPS))[0], chosen)
 
     def test_a_change_to_every_setting_leaves_the_starter(self):
         """About 110 vehicle values are planned (T3BackEndServer#1037); the request limit must let them out."""

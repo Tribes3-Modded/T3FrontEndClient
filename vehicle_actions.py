@@ -30,7 +30,7 @@ def valid_action(action, instance):
 def lobby_station_vehicles(room):
     from community_transport import CAPTURE_THE_FLAG
     # The host exposes this choice only when the selected map has usable
-    # station and pad pairs. Never carry it into a saved rule set.
+    # station and pad pairs. A rule set file never carries it.
     if room and room.get('matchMode', CAPTURE_THE_FLAG) == CAPTURE_THE_FLAG:
         value = room.get('stationVehicles')
         if type(value) is bool:

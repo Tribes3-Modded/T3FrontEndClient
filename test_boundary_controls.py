@@ -135,7 +135,9 @@ class TkTests(unittest.TestCase):
         from test_desktop_launcher import FakeGame, FakeLobby
 
         lobby = FakeLobby()
-        app = Desktop(self.root, lobby, lambda _: FakeGame())
+        profile = TemporaryDirectory()  # never the developer's own saved settings
+        self.addCleanup(profile.cleanup)
+        app = Desktop(self.root, lobby, lambda _: FakeGame(), name_settings_dir=profile.name)
         try:
             deadline = time.monotonic() + 2
             while app.busy and time.monotonic() < deadline:

@@ -1,0 +1,381 @@
+"""FIX(lobby-choices-kept) #826: a player's lobby settings stay until the player changes them."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
+import ast
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from boundary_controls import KEPT_ANOTHER, NOT_CONFIRMED, choice_text, plan_choices, saved_choices, send_choices
+from community_maps import options
+from community_transport import CommunityConnectionError, CommunityError, DEFAULT_LOBBY_RULES, DEFAULT_MATCH_LIMITS
+from desktop_launcher import LOBBY_LOCK_RULES_ENABLED, lobby_values
+import test_desktop_launcher
+from test_desktop_launcher import FakeLobby
+
+HANDLING = {'key': 'vehicle_handling', 'label': 'Vehicle handling', 'section': 'Vehicles', 'default': 'simple',
+            'choices': [['simple', 'Simple'], ['full', 'Original physics']]}
+EMPTY = {'key': 'vehicle_empty_seconds', 'label': 'Empty vehicle stays', 'section': 'Vehicles', 'default': 60,
+         'low': 0, 'high': 600, 'unit': 's', 'choices': [[15, '15'], [60, '60']]}
+CAPS = {'matchStartEnabled': True, 'matchRulesEnabled': True, 'matchLimitsEnabled': True, 'fallDamageEnabled': True,
+        'privateLobbyAdmission': True, LOBBY_LOCK_RULES_ENABLED: True, 'waitForAllPlayersEnabled': True,
+        'spectateEnabled': True, 'speedCapsEnabled': True, 'teamBalanceLimitEnabled': True, 'roomModeChange': 1,
+        'lobbyModes': {'ctf': ['Drydock', 'Katabatic'], 'tdm': ['Drydock', 'Katabatic']},
+        'gameplaySettings': [HANDLING, EMPTY]}
+# Another value than the default for each setting that isn't in the host's own list. A new lobby control fails
+# test_guard_every_control_is_a_setting_that_comes_back until lobby_values and this table have it.
+OTHER = {'flagIndicators': False, 'botCount': 4, 'retailCapturePoint': False, 'fallDamage': True, 'weather': False,
+         'boundary': {'mode': 'block'}, 'matchLimits': {'scoreLimit': 7, 'matchMinutes': 25}, 'teamBalanceLimit': 3,
+         'waitForAllPlayers': True, 'speedCaps': {'light': 300, 'medium': 0, 'heavy': 0}, 'stationVehicles': False,
+         'allowSpectators': False, 'blueSide': 'B'}
+
+
+class HostLobby(FakeLobby):
+    """Creates and changes a room as lobby_controller.py does, with defaults the host's operator may have set."""
+
+    def __init__(self, *, defaults=None, refuse=(), **caps):
+        super().__init__()
+        self.room, self.defaults, self.refuse = None, defaults or {}, set(refuse)
+        self.caps = {key: value for key, value in {**copy.deepcopy(CAPS), **caps}.items() if value is not None}
+        self.lose = 0  # how many rules requests get no reply
+        self.stations = {'Drydock', 'Katabatic'}
+
+    def capabilities(self):
+        return self.caps
+
+    def create(self, name, *, locked=False, map_id=None, mode='ctf', **_options):
+        self.calls.append(('create', name))
+        self.room = {'code': f'LOBBY{sum(call[0] == "create" for call in self.calls)}', 'map': map_id or 'Drydock',
+                     'phase': 'setup', 'playerId': 'one', 'matchMode': mode,
+                     'players': [{'id': 'one', 'name': name, 'team': None, 'leader': True}],
+                     'availableMaps': options(('Drydock', 'Katabatic')), 'locked': locked, 'allowSpectators': True,
+                     'weather': None, 'weatherDefault': True, 'waitForAllPlayers': False, 'teamBalanceLimit': 1,
+                     'speedCaps': {'light': 0, 'medium': 0, 'heavy': 0}, 'blueSide': 'A',
+                     'rules': dict(DEFAULT_LOBBY_RULES)}
+        if self.defaults:
+            self.room['gameplay'] = dict(self.defaults)
+        self.enter_mode(mode)
+        return copy.deepcopy(self.room)
+
+    def enter_mode(self, mode):
+        flags = mode == 'ctf'
+        self.room['matchMode'] = mode
+        self.room['rules']['flagIndicators'] = flags
+        self.room['matchLimits'] = dict(DEFAULT_MATCH_LIMITS)
+        for key in ('boundary', 'boundaryDefault', 'boundaryOverridesEnabled', 'stationVehicles'):
+            self.room.pop(key, None)
+        if flags:
+            self.room.update(boundary=None, boundaryDefault={'mode': 'flag_only'}, boundaryOverridesEnabled=True)
+        self.enter_map(self.room['map'])
+
+    def enter_map(self, name):
+        self.room['map'] = name
+        self.room.pop('stationVehicles', None)
+        if self.room['matchMode'] == 'ctf' and name in self.stations:
+            self.room['stationVehicles'] = True
+
+    def action(self, operation, **data):
+        self.calls.append((operation, copy.deepcopy(data)))
+        if operation == 'mode':
+            self.enter_mode(data['matchMode'])
+        elif operation == 'map':
+            self.enter_map(data['map'])
+        elif operation == 'spectators':
+            self.room['allowSpectators'] = data['allow']
+        elif operation == 'rules':
+            if self.lose:
+                self.lose -= 1
+                raise CommunityConnectionError('No reply.')
+            settings = dict(data.get('preset', data))
+            settings.pop('version', None)
+            rules = settings.pop('rules', {key: settings.pop(key) for key in DEFAULT_LOBBY_RULES if key in settings})
+            asked = {*rules, *settings, *('gameplay.' + key for key in settings.get('gameplay', {}))}
+            if refused := sorted(asked & self.refuse):
+                raise CommunityError(f'Refused: {refused[0]}.')
+            if 'gameplay' in settings:
+                gameplay = {row['key']: settings['gameplay'][row['key']] for row in self.caps['gameplaySettings']
+                            if settings['gameplay'].get(row['key'], row['default']) != row['default']}
+                self.room.pop('gameplay', None)
+                settings = {**settings, 'gameplay': gameplay}
+                if not gameplay:
+                    del settings['gameplay']
+            self.room['rules'].update(rules)
+            self.room.update(settings)
+        return copy.deepcopy(self.room)
+
+
+class LogicTests(unittest.TestCase):
+    ROWS = [HANDLING, EMPTY]
+
+    def test_every_missing_choice_has_its_own_reason(self):
+        chosen = {'boundary': {'mode': 'block'}, 'weather': False, 'fallDamage': True, 'gameplay.gone': 3, 'old_rule': 1,
+                  'gameplay.vehicle_empty_seconds': 9999, 'stationVehicles': False, 'waitForAllPlayers': False}
+        todo, unused = plan_choices(chosen, {'gameplay.vehicle_empty_seconds': 60}, self.ROWS, flags=False)
+        self.assertEqual(todo, {})
+        self.assertEqual(unused.keys(), chosen.keys() - {'stationVehicles', 'waitForAllPlayers'})
+        self.assertIn('no flags', unused['boundary'])
+        self.assertIn('no weather', unused['weather'])
+        self.assertIn('any more', unused['gameplay.vehicle_empty_seconds'])
+        self.assertIn('This Starter', unused['old_rule'])
+        self.assertIn('This server', unused['gameplay.gone'])
+
+    def test_guard_one_refusal_costs_one_setting(self):
+        room, taken = {'gameplay': {'other': 1}}, {}
+
+        def act(_operation, preset=None, **alone):
+            parts = dict(preset or alone)
+            parts.pop('version', None)
+            flat = {**parts.pop('rules', {}), **{'gameplay.' + key: value for key, value in parts.pop('gameplay', {}).items()}, **parts}
+            if 'botCount' in flat:
+                raise CommunityError('Too many bots.')
+            taken.update(flat)
+            return room
+
+        todo = {'botCount': 9, 'fallDamage': True, 'weather': False, 'gameplay.vehicle_handling': 'full', 'blueSide': 'B'}
+        _room, refused = send_choices(act, room, todo)
+        self.assertEqual(refused, {'botCount': 'Too many bots.'})
+        self.assertEqual({name: taken[name] for name in todo if name in taken},
+                         {name: value for name, value in todo.items() if name != 'botCount'})
+        self.assertEqual(taken['gameplay.other'], 1)  # the host replaces the whole list, so its other changes go along
+
+    def test_a_lost_connection_stops_at_once_and_a_closed_lobby_is_an_error(self):
+        calls = []
+
+        def lose(*_args, **_data):
+            calls.append(1)
+            raise CommunityConnectionError('No reply.')
+
+        self.assertEqual(send_choices(lose, {}, {'weather': False, 'blueSide': 'B'})[1],
+                         {'weather': NOT_CONFIRMED, 'blueSide': NOT_CONFIRMED})
+        self.assertEqual(len(calls), 1)
+
+        def closed(*_args, **_data):
+            raise CommunityError('This lobby is gone.', 'lobby_missing')
+
+        with self.assertRaises(CommunityError):
+            send_choices(closed, {}, {'weather': False})
+
+    def test_saved_files_of_earlier_releases_are_read(self):
+        saved = {'version': 1, 'rules': {'fallDamage': True}, 'gameplay': {'vehicle_handling': 'full'},
+                 'matchLimits': {'scoreLimit': 5, 'matchMinutes': None}, 'tdmLimits': {'scoreLimit': 40, 'matchMinutes': 15}}
+        keys = ('matchLimits', 'tdmLimits', 'arenaLimits')
+        self.assertEqual(saved_choices(saved, {'locked': True, 'allowSpectators': False}, 'tdmLimits', keys),
+                         {'fallDamage': True, 'gameplay.vehicle_handling': 'full',
+                          'matchLimits': saved['tdmLimits'], 'allowSpectators': False})
+        self.assertNotIn('matchLimits', saved_choices(saved, {}, 'arenaLimits', keys))
+        for damaged in ({}, {'version': 2, 'weather': False}, {'version': 1, 'rules': 'x', 'gameplay': []}):
+            self.assertEqual(saved_choices(damaged, {}, 'matchLimits', keys), {})
+
+    def test_values_read_as_the_lobby_shows_them(self):
+        for name, value, text in (('weather', None, 'Map default'), ('fallDamage', True, 'On'), ('botCount', 0, 'Off'),
+                                  ('gameplay.vehicle_handling', 'full', 'Original physics'), ('blueSide', 'B', 'Side B'),
+                                  ('speedCaps', {'light': 300, 'heavy': 0}, 'Light 300 km/h, Heavy Off'),
+                                  ('matchLimits', {'scoreLimit': 0, 'matchMinutes': 20}, 'Score: Unlimited, time: 20 min')):
+            self.assertEqual(choice_text(name, value, self.ROWS), text)
+
+    def test_guard_every_control_is_a_setting_that_comes_back(self):
+        """Every setting a control sends must be in lobby_values, or the next lobby forgets it."""
+        sent = set()
+        for name in ('desktop_launcher.py', 'vehicle_actions.py'):
+            for node in ast.walk(ast.parse((Path(__file__).parent / name).read_text(encoding='utf-8'))):
+                if (isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'call_action' and node.args
+                        and getattr(node.args[0], 'value', None) == 'rules'):
+                    sent.update(word.arg for word in node.keywords)
+        self.assertGreater(len(sent), 10)
+        lobby = HostLobby()
+        known = lobby_values(lobby.create('One'), lobby.caps)
+        # The lock travels with the request that creates the lobby; the other two carry settings by name.
+        self.assertEqual(sent - {'locked', 'preset', 'gameplay'} - known.keys(), set())
+        self.assertEqual({name for name in known if not name.startswith('gameplay.')}, OTHER.keys())
+
+
+class LobbyTests(unittest.TestCase):
+    setUp = test_desktop_launcher.DesktopTest.setUp
+    new_mutator_starter = test_desktop_launcher.DesktopTest.new_mutator_starter
+    wait_for_mutator_response = test_desktop_launcher.DesktopTest.wait_for_mutator_response
+
+    def start(self, lobby):
+        """A Starter in a new lobby, as after a restart: only the saved files are left from before."""
+        app = self.new_mutator_starter(lobby)
+        app.create()
+        self.quiet(app)
+        return app
+
+    def quiet(self, app):
+        self.wait_for_mutator_response(app, lambda: app.room is not None and app.choices_due is None and app.pending_map is None
+                    and app.pending_mode_change is None)
+
+    def others(self, lobby):
+        return {**OTHER, **{'gameplay.' + row['key']: next(value for value, _ in row['choices'] if value != row['default'])
+                            for row in lobby.caps['gameplaySettings']}}
+
+    def choose(self, app, name, value):
+        """Send one change as the lobby's own control does."""
+        if name == 'allowSpectators':
+            app.call_action('spectators', allow=value)
+        elif name.startswith('gameplay.'):
+            app.call_action('rules', gameplay={**app.room.get('gameplay', {}), name.removeprefix('gameplay.'): value})
+        else:
+            app.call_action('rules', **{name: value})
+        self.wait_for_mutator_response(app, lambda: lobby_values(app.room, app.caps)[name] == value)
+
+    def choose_all(self, app):
+        wanted = self.others(app.lobby)
+        for name, value in wanted.items():
+            self.choose(app, name, value)
+        return wanted
+
+    def change_mode(self, app, mode):
+        app.call_action('mode', matchMode=mode)
+        self.wait_for_mutator_response(app, lambda: app.room['matchMode'] == mode)
+        self.quiet(app)
+
+    def change_map(self, app, name):
+        app.map_name.set(app.map_picker_labels[name])
+        app.choose_map()
+        self.wait_for_mutator_response(app, lambda: app.room['map'] == name)
+        self.quiet(app)
+
+    def told(self, app):
+        return [] if app.choices_notice is None else app.choices_notice.entries
+
+    def test_guard_every_choice_survives_restart_map_and_mode_on_a_host_with_its_own_defaults(self):
+        first = self.start(HostLobby())
+        wanted = self.choose_all(first)
+        first.close()
+        first.close_worker.join(2)
+        # The host now gives new lobbies other gameplay values, which is what stopped every choice from coming back.
+        app = self.start(HostLobby(defaults={'vehicle_empty_seconds': 120}))
+        self.assertEqual(lobby_values(app.room, app.caps), wanted)
+        self.change_map(app, 'Katabatic')
+        self.assertEqual(lobby_values(app.room, app.caps), wanted)
+        self.change_mode(app, 'tdm')
+        self.change_mode(app, 'ctf')
+        self.assertEqual(lobby_values(app.room, app.caps), wanted)
+
+    def test_guard_a_host_default_reaches_only_settings_never_chosen(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'fallDamage', True)
+        self.choose(first, 'gameplay.vehicle_empty_seconds', 15)
+        self.choose(first, 'gameplay.vehicle_empty_seconds', 60)  # back on the default is a choice too
+        app = self.start(HostLobby(defaults={'vehicle_handling': 'full', 'vehicle_empty_seconds': 120}))
+        self.assertTrue(app.room['rules']['fallDamage'])
+        self.assertEqual(app.room['gameplay'], {'vehicle_handling': 'full'})
+        self.assertEqual(self.told(app), [])
+        saved = json.loads(app.lobby_rules_path.read_bytes())
+        self.assertEqual(saved['gameplay'], {'vehicle_empty_seconds': 60})  # the host's own value is no choice
+
+    def test_guard_a_refused_or_missing_choice_is_named_and_stays_saved(self):
+        first = self.start(HostLobby())
+        wanted = self.choose_all(first)
+        saved = first.lobby_rules_path.read_bytes()
+        lobby = HostLobby(refuse=('botCount',), gameplaySettings=[HANDLING])
+        app = self.start(lobby)
+        self.assertEqual(lobby_values(app.room, app.caps),
+                         {**{name: value for name, value in wanted.items() if name != 'gameplay.vehicle_empty_seconds'},
+                          'botCount': 0})
+        self.assertCountEqual(self.told(app), [
+            ('vehicle empty seconds', '15', 'Not used here', 'This server does not have this setting.'),
+            ('Bots', '4', 'Off', 'Refused: botCount.')])
+        self.assertTrue(app.choices_notice.window.winfo_viewable())
+        self.choose(app, 'gameplay.vehicle_handling', 'simple')
+        kept = json.loads(app.lobby_rules_path.read_bytes())
+        self.assertEqual(kept, {**json.loads(saved), 'gameplay': {'vehicle_handling': 'simple', 'vehicle_empty_seconds': 15}})
+
+    def test_a_mode_without_flags_names_the_boundary_once(self):
+        app = self.start(HostLobby())
+        self.choose(app, 'boundary', {'mode': 'block'})
+        self.change_mode(app, 'tdm')
+        self.assertEqual([(entry[0], entry[1]) for entry in self.told(app)], [('Boundary', 'Block players and flag')])
+        app.choices_notice.window.destroy()
+        app.choices_notice = None
+        self.change_map(app, 'Katabatic')
+        self.assertEqual(self.told(app), [])
+        self.change_mode(app, 'ctf')
+        self.assertEqual(app.room['boundary'], {'mode': 'block'})
+
+    def test_a_lost_reply_is_tried_again_and_then_named(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'fallDamage', True)
+        for lose, restored in ((1, True), (9, False)):
+            lobby = HostLobby()
+            lobby.lose = lose
+            with patch('desktop_launcher.CHOICES_RETRY_SECONDS', .05):
+                app = self.start(lobby)
+            self.assertIs(app.room['rules']['fallDamage'], restored)
+            self.assertEqual([entry[3] for entry in self.told(app)], [] if restored else [NOT_CONFIRMED])
+
+    def test_a_value_the_host_changes_is_named(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'teamBalanceLimit', 3)
+        lobby = HostLobby()
+        action = lobby.action
+
+        def stubborn(operation, **data):
+            room = action(operation, **data)
+            return {**room, 'teamBalanceLimit': 2} if operation == 'rules' else room
+
+        lobby.action = stubborn
+        app = self.start(lobby)
+        self.assertEqual(self.told(app), [('Max team size difference', '3', '2', KEPT_ANOTHER)])
+
+    def test_someone_elses_lobby_keeps_its_settings(self):
+        first = self.start(HostLobby())
+        self.choose_all(first)
+        lobby = HostLobby()
+        app = self.new_mutator_starter(lobby)
+        lobby.create('One')
+        lobby.room['players'].append({'id': 'two', 'name': 'Two', 'team': None, 'leader': False})
+        app.render(copy.deepcopy(lobby.room))  # this player now leads a lobby another player set up
+        self.change_map(app, 'Katabatic')
+        self.assertFalse(app.room['rules']['fallDamage'])
+        self.assertTrue(app.room['stationVehicles'])
+        self.assertFalse(any(call[0] == 'rules' for call in lobby.calls))
+        # A choice that was in force there does come back.
+        self.choose(app, 'stationVehicles', False)
+        self.change_map(app, 'Drydock')
+        self.assertFalse(app.room['stationVehicles'])
+
+    def test_a_restarted_starter_keeps_restoring_its_own_lobby(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'boundary', {'mode': 'block'})
+        app = self.new_mutator_starter(first.lobby)
+        app.render(copy.deepcopy(first.lobby.room))
+        self.change_mode(app, 'tdm')
+        self.change_mode(app, 'ctf')
+        self.assertEqual(app.room['boundary'], {'mode': 'block'})
+
+    def test_reset_forgets_every_choice_but_the_side(self):
+        app = self.start(HostLobby())
+        self.choose_all(app)
+        app.reset_lobby_mutators()
+        self.wait_for_mutator_response(app, lambda: app.room['rules']['fallDamage'] is False)
+        again = self.start(HostLobby())
+        self.assertEqual(json.loads(again.lobby_rules_path.read_bytes()), {'version': 1, 'blueSide': 'B'})
+        self.assertFalse(again.room['rules']['fallDamage'])
+        self.assertEqual(again.room['blueSide'], 'B')
+
+    def test_the_lock_chosen_with_a_new_lobby_is_kept(self):
+        app = self.new_mutator_starter(HostLobby())
+        app.lock_lobby.set(True)
+        app.create()
+        self.quiet(app)
+        self.assertTrue(self.new_mutator_starter(HostLobby()).lock_lobby.get())
+
+    def test_the_log_names_each_setting_and_never_the_servers_words(self):
+        first = self.start(HostLobby())
+        self.choose(first, 'fallDamage', True)
+        self.choose(first, 'botCount', 4)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.start(HostLobby(refuse=('botCount',)))
+        lines = [line for line in log.getvalue().splitlines() if line.startswith('LOBBY_SETTING|')]
+        self.assertCountEqual(lines, ['LOBBY_SETTING|sent|fallDamage|true', 'LOBBY_SETTING|sent|botCount|4',
+                                      'LOBBY_SETTING|restored|fallDamage|true', 'LOBBY_SETTING|refused|botCount|4',
+                                      'LOBBY_SETTING|now|botCount|0'])
+
+
+if __name__ == '__main__':
+    unittest.main()
