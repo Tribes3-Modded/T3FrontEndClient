@@ -1017,7 +1017,10 @@ def _prompt(parent, title, text, choices, *, closed, default=None, entry=False):
     window.bind('<Escape>', lambda _event: answer(closed))
     show_over(window, parent)
     window.wait_visibility()
-    window.grab_set()
+    try:
+        window.grab_set()
+    except tk.TclError:
+        pass  # Another window, such as the game, holds the input. The question still works without it.
     if field is not None:
         field.bind('<Return>', lambda _event: answer(True))
         field.focus_set()

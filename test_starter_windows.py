@@ -4,6 +4,7 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 from tkinter import ttk
+from unittest.mock import patch
 
 import test_desktop_launcher
 from boundary_controls import BoundaryDialog, GameplayDialog, gameplay_sections
@@ -84,6 +85,9 @@ class WindowLookTests(unittest.TestCase):
         self.assertIs(self.answer(lambda w: self.button(w, 'No').invoke(), ask), False)
         self.assertIs(self.answer(lambda w: self.root.tk.call(*self.root.tk.splitlist(w.protocol('WM_DELETE_WINDOW'))), ask), False)
         self.assertIs(self.answer(lambda w: w.destroy(), ask), False)  # the Starter closed meanwhile
+
+        with patch.object(tk.Toplevel, 'grab_set', side_effect=tk.TclError('grab failed: another application has grab')):
+            self.assertIs(self.answer(lambda w: self.button(w, 'Yes').invoke(), ask), True)
 
         def write(text, button):
             def press(window):
