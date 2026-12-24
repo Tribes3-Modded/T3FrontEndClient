@@ -1509,6 +1509,41 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "vehicle-anim-threads",
+      "issues": [1070],
+      "summary": "vehicle_anim.lua keeps a clock per thread (position, rate, start time): a trigger replaces only its own thread's clip, the mesh shows the clip started last, and when that clip ends the latest-started other thread's clip is shown at its own position, each end handled once. A pack without threads keeps one thread and plays exactly as before (T3BackEndServer#1070).",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._scenery_sequence passing thread only when the pack carries it (asset-pack-flipbooks)."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_threads_keep_their_own_clocks_and_the_flipbook_follows_the_first_thread",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_reverse_row_plays_back_from_the_end_and_resume_only_turns_it"
+      ],
+      "in_game": "pending: no published pack carries threads yet; the shown clip is the single-node player's, so bones of a thread that is not shown do not move (T3BackEndServer#1070)"
+    },
+    {
+      "id": "vehicle-anim-flipbooks",
+      "issues": [1070],
+      "summary": "vehicle_anim.lua shows a flipbook's entry for its driving thread's time (clip position plus the sequence's start), wrapping only past the total, each entry running to its end time inclusive, entry 0 with no driving thread; the driving thread is the first listing the slot by non-blend, priority, then sequence name. A frame is a texture swap on a dynamic material instance, only when the entry changes; a flipbook that fails is reported and dropped, never the model (T3BackEndServer#1070).",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._scenery_flipbooks passing ends, frames, total, parameter and textures (asset-pack-flipbooks).",
+        "The dynamic instances being made in bind, before buildSpin copies the component's materials to the spin copy."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_a_flipbook_shows_the_entry_for_its_driving_clips_time",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0",
+        "test_vehicle_anim.VehicleAnimationTests.test_threads_keep_their_own_clocks_and_the_flipbook_follows_the_first_thread",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on"
+      ],
+      "in_game": "pending: no published pack carries flipbooks yet; CreateDynamicMaterialInstance with no source material and SetTextureParameterValue through UE4SS are not checked natively"
+    },
+    {
       "id": "asset-pack-flipbooks",
       "issues": [1070],
       "summary": "The client's copy of the shared contract passes a played flipbook's entry end times, frame textures and texture parameter, each played sequence's flipbook slots and start, and each sequence's thread to the player only when the pack carries them; a bad flipbook or thread drops those fields alone, never the animation (T3BackEndServer#1070).",

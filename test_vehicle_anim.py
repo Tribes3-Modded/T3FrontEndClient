@@ -267,6 +267,124 @@ class VehicleAnimationTests(unittest.TestCase):
             assert(stationMesh.rate==-1 and math.abs(stationMesh.time-0.7)<1e-6)
         """, setup)
 
+    FLIPBOOK = """
+        swaps={}
+        local folder='/Game/Community/AssetPacks/T2/BASE/VehicleStation/'
+        function tex(name)
+         local full=folder..name..'.'..name
+         assets[full]=object('Texture2D '..full)
+         return folder..name
+        end
+        function stationMesh:CreateDynamicMaterialInstance(...)
+         assert(select('#',...)==3,'CreateDynamicMaterialInstance needs 3 arguments')
+         local slot,source,name=...
+         assert(slot==1 and source==nil and name=='None')
+         local mid=object('MID'..slot)
+         function mid:SetTextureParameterValue(p,t) swaps[#swaps+1]=p..':'..t.name:match('[%w_]+$') end
+         return mid
+        end
+        -- T2's own values (tsShape.cc:1385): 30 ticks per second, holds of 3 and 4 ticks.
+        station.flipbooks={{slot=1,parameter='Diffuse',textures={tex('T_a'),tex('T_b')},ends={3/30,7/30},
+                            frames={1,2},total=7/30}}
+        station.sequences[2].flipbooks={slots={1},start=0.05}
+    """
+
+    def test_a_flipbook_shows_the_entry_for_its_driving_clips_time(self):
+        # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070), with T2's 30 ticks per second.
+        setup = self.FLIPBOOK + """
+            station.triggers={{event='use_enter',play='Deploy'},
+                              {event='use_leave',play='Deploy',direction='reverse',resume=true}}
+        """
+        self.run_lua("""
+            ready();step()
+            -- No clip drives it yet: entry 0.
+            assert(table.concat(swaps,',')=='Diffuse:T_a',table.concat(swaps,','))
+            local mate=player(1,1000+120+42-1,0,20+96);step(.2)
+            assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy' and #swaps==1)  -- 0 + 0.05 s: entry 0
+            step(.03);assert(#swaps==1)                                           -- 0.08 s
+            step(.03);assert(swaps[2]=='Diffuse:T_b',table.concat(swaps,','))     -- 0.11 s: entry 1
+            step(.15);assert(swaps[3]=='Diffuse:T_a',table.concat(swaps,','))     -- 0.26 s wraps to 0.027 s
+            -- Reverse with resume: the flipbook turns back with the clip, from where it is.
+            mate.at={X=1000+120+42+1,Y=0,Z=20};step(.2)                           -- clip 0.41: 0.46 wraps to 0.227
+            assert(swaps[4]=='Diffuse:T_b' and #swaps==4,table.concat(swaps,','))
+            step(.1);assert(#swaps==4)                                            -- clip 0.31: 0.127, entry 1
+            step(.1);assert(swaps[5]=='Diffuse:T_a',table.concat(swaps,','))     -- clip 0.21: 0.027 (forward: entry 1)
+            -- A finished clip holds its entry.
+            step(1);local held=#swaps;step(1);step(1);assert(#swaps==held)
+        """, setup)
+
+    def test_a_second_games_list_takes_the_entry_at_its_end_and_a_negative_time_shows_entry_0(self):
+        # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): another rate and uneven holds; an entry runs to
+        # its end time inclusive, and a time before the list shows entry 0 (T2 truncates, it never wraps back).
+        for start, expect in ((0.3, ['T_b', 'T_c', 'T_a']), (-0.5, ['T_b', 'T_c'])):
+            setup = self.FLIPBOOK + f"""
+                -- 10 ticks per second, holds of 1, 2 and 1: ends 0.1, 0.3, 0.4.
+                station.flipbooks[1].textures={{tex('T_a'),tex('T_b'),tex('T_c')}}
+                station.flipbooks[1].ends={{0.1,0.3,0.4}}
+                station.flipbooks[1].frames={{2,3,1}}
+                station.flipbooks[1].total=0.4
+                station.sequences[2].flipbooks.start={start}
+            """
+            with self.subTest(start=start):
+                self.run_lua("""
+                    ready();step();assert(swaps[1]=='Diffuse:T_b')
+                    player(1,1000+120+42-1,0,20+96);step(.2)
+                    if station.sequences[2].flipbooks.start>0 then
+                     assert(swaps[2]=='Diffuse:T_c',table.concat(swaps,','))  -- 0.3 exactly: the second entry
+                     step(.05);assert(swaps[3]=='Diffuse:T_a',table.concat(swaps,','))
+                    else
+                     step(.45);assert(#swaps==1,table.concat(swaps,','))       -- -0.05: entry 0, never the end
+                     step(.2);assert(swaps[2]=='Diffuse:T_c',table.concat(swaps,','))  -- 0.15
+                    end
+                """, setup)
+
+    def test_threads_keep_their_own_clocks_and_the_flipbook_follows_the_first_thread(self):
+        # FIX(vehicle-anim-threads) and FIX(vehicle-anim-flipbooks) guards (T3BackEndServer#1070): T2's vehicle
+        # station runs Power and Activate side by side; non-blend first, then priority, then sequence name.
+        base = self.FLIPBOOK + """
+            station.sequences[3].flipbooks={slots={1},start=0}
+            station.sequences[2].flipbooks.start=0.1
+            station.sequences[1].thread={name='activate',priority=1,blend=false}
+            station.sequences[2].thread={name='activate',priority=1,blend=false}
+            station.sequences[3].thread={name='power',priority=1,blend=false}
+        """
+        for change, deploy_drives in (('', True),
+                                      ("station.sequences[3].thread.priority=2", False),
+                                      ("station.sequences[2].thread.blend=true", False)):
+            with self.subTest(change=change):
+                self.run_lua(f"""
+                    ready();step();assert(swaps[1]=='Diffuse:T_a')                -- IdleClosed holds at 0.033: entry 0
+                    player(1,1000+120+42-1,0,20+96);step(.2)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy')
+                    step(.03)                                               -- Deploy 0.03 + 0.1: entry 1
+                    assert((swaps[2]=='Diffuse:T_b')=={'true' if deploy_drives else 'false'},table.concat(swaps,','))
+                    -- Deploy ends: the mesh shows the power thread's clip again, at its own (held) position.
+                    step(1)
+                    assert(stationMesh.plays[3]=='A_STN_Vehicle_IdleClosed',table.concat(stationMesh.plays,','))
+                    assert(math.abs(stationMesh.time-0.0333)<1e-6,stationMesh.time)
+                    step(1);assert(#stationMesh.plays==3)
+                """, base + change)
+
+    def test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on(self):
+        # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): art on art never stops the model.
+        for setup, reason in ((self.FLIPBOOK + "assets[station.flipbooks[1].textures[2]..'.T_b']=nil",
+                               'flipbook_texture='),
+                              (self.FLIPBOOK + """
+                                local make=stationMesh.CreateDynamicMaterialInstance
+                                function stationMesh:CreateDynamicMaterialInstance(...)
+                                 local mid=make(self,...)
+                                 function mid:SetTextureParameterValue() error('no such parameter') end
+                                 return mid
+                                end""", 'no such parameter')):
+            with self.subTest(reason=reason):
+                self.run_lua(f"""
+                    ready();step()
+                    assert(seen('ASSET_PACK_FLIPBOOK_STATIC|id=st1|role=vehicle_station|reason='),table.concat(events,'\\n'))
+                    assert(seen('{reason}') and not seen('ASSET_PACK_ANIM_STATIC'),table.concat(events,'\\n'))
+                    player(1,1000+120+42-1,0,20+96);step(.2)
+                    assert(stationMesh.plays[2]=='A_STN_Vehicle_Deploy')
+                """, setup)
+
     def test_close_returns_the_pad_to_its_own_mesh(self):
         self.run_lua("""
             ready();service.pad('pad1',1,false,now);step()
