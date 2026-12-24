@@ -687,6 +687,10 @@ local function apply_pack(id, authored)
  local map=sound_catalog.maps[id]
  local row=maps[id]
  if not map or not row then return end
+ -- FIX(map-fields-forward-compatible) Tribes3MapTool#564: objectives' top-level keys are read by name and
+ -- unknown ones ignored, so new map data (music_cues, weather_camera) leaves an older Starter as it was; only
+ -- music itself refuses keys it does not know.
+ -- Depends on: music_route accepting only track, playlist and first.
  local route,track=music_route(authored.music)
  local name=authored.sound_set
  local selected=(type(name)=='string' and sound_catalog.packs[name]) or {}

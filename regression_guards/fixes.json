@@ -3355,6 +3355,23 @@
         "test_soundtrack_names.SoundtrackNameTests.test_a_package_holding_the_former_name_still_plays_it"
       ],
       "in_game": "Not played: needs a volcanic T2 map re-exported."
+    },
+    {
+      "id": "map-fields-forward-compatible",
+      "issues": [],
+      "summary": "Tribes3MapTool#564 and #549: map data added before the full rebuild goes in new top-level objectives keys (music_cues, weather_camera), which a Starter that does not read them ignores, so the map keeps its sound pack, music and layout. A key inside music is refused and costs the map its music and pack request, which is why TA music is not music.cues.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "music_route accepting only track, playlist and first.",
+        "Objectives' top-level keys read by name."
+      ],
+      "guards": [
+        "test_map_field_compat.MapFieldCompatTest.test_an_unknown_top_level_field_leaves_the_map_its_sound_pack_and_music",
+        "test_map_field_compat.MapFieldCompatTest.test_a_key_inside_music_is_what_a_starter_refuses"
+      ],
+      "in_game": "Not played; checked against today's stable Starter code (origin/production c2a8edf) in a scratch run, Dec 23."
     }
 ]
 }
