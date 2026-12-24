@@ -125,7 +125,6 @@ class PushToTalkTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'win32', 'Uses Windows virtual key codes')
     def test_key_picker_offers_all_five_mouse_buttons(self):
         import tkinter as tk
-        from tkinter import ttk
 
         parent = tk.Tk()
         self.addCleanup(parent.destroy)
@@ -136,7 +135,7 @@ class PushToTalkTests(unittest.TestCase):
                 choose_proximity_key(parent, saved)
                 dialog = next(child for child in parent.winfo_children() if isinstance(child, tk.Toplevel))
                 try:
-                    group = next(child for child in dialog.winfo_children() if isinstance(child, ttk.Frame))
+                    group = next(child for child in dialog.winfo_children() if isinstance(child, tk.Frame))
                     button = next(widget for widget in group.winfo_children()
                                   if widget.cget('text') == f'Mouse {number}')
                     button.invoke()

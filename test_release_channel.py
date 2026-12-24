@@ -497,7 +497,7 @@ class ReleaseChannelSetting(unittest.TestCase):
         beta.invoke()
         button = next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
         self.assertEqual(button.cget('text'), 'Switch to Beta and restart')
-        with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
+        with patch('desktop_launcher.ask_yes_no', return_value=True), \
                 patch('release_channel.switch', return_value=Path('folder')) as switch:
             button.invoke()
             name, install = app.start_release_switch.call_args.args
@@ -530,7 +530,7 @@ class ReleaseChannelSetting(unittest.TestCase):
             Desktop.add_release_channel_setting(app, self.window)
         next(w for w in self.widgets() if isinstance(w, tk.Radiobutton) and w.cget('text') == 'Stable').invoke()
         button = next(w for w in self.widgets() if isinstance(w, tk.Button) and w.cget('text').startswith('Switch to'))
-        with patch('desktop_launcher.messagebox.askyesno') as ask:
+        with patch('desktop_launcher.ask_yes_no') as ask:
             button.invoke()
             ask.assert_not_called()
         app.start_release_switch.assert_not_called()

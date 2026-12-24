@@ -487,8 +487,9 @@ def dispatch(command):
 def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None, browser=False,
                  window_state=None, notice=None):
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
-    from desktop_launcher import BG, MUTED, TEXT, Desktop, starter_version
+    from tkinter import filedialog, ttk
+    from desktop_launcher import (BG, MUTED, TEXT, Desktop, show_message, show_over, starter_version, themed_button,
+                                  themed_label, themed_window)
     import direct_client
     from direct_network import VOICE_PROTOCOL, read_json, write_json
     from map_sync import MapSync
@@ -743,7 +744,7 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
                 if self.cluster_picker is not None:
                     self.cluster_picker.add_local_list_setting(settings)
             self.add_flag_marker_percent_setting(settings)
-            self.button(settings, 'About this launcher', lambda: messagebox.showinfo(
+            self.button(settings, 'About this launcher', lambda: show_message(
                 'About this launcher',
                 f'Clan Wars connects to {lobby.authority} for lobbies and matches. '
                 'It uses your Steam copy of TRIBES 3 in a separate Proton session and verifies community downloads.',
@@ -751,21 +752,26 @@ def show_starter(lobby, state, on_ready=None, *, coordinator=None, selected=None
             settings.bind('<Escape>', lambda _event: settings.destroy())
 
     def show_setup():
-        setup = tk.Toplevel(window)
-        setup.title('Steam Setup')
+        # FIX(starter-window-look) #811
+        # Depends on: desktop_launcher's themed_window, themed_label, themed_button and show_over.
+        setup = themed_window(window, 'Steam Setup')
+        setup.bind('<Escape>', lambda _event: setup.destroy())
+        themed_label(setup, 'Steam Setup', 18, bold=True).pack(anchor='w', pady=(0, 8))
         instructions = ('Open Steam and sign in before your first join. Force a Proton version in '
                         'TRIBES 3 → Properties → Compatibility. Paste this line into General → Launch Options. '
                         'Once you are on a team, Clan Wars opens the game when the match is ready.')
-        ttk.Label(setup, text=instructions, wraplength=520).pack(padx=18, pady=12)
-        field = ttk.Entry(setup, width=82)
+        themed_label(setup, instructions, wraplength=620).pack(anchor='w', pady=(0, 12))
+        field = tk.Entry(setup, width=82, bg='#20374a', fg=TEXT, readonlybackground='#20374a', relief='flat',
+                         font=('Segoe UI', 10))
         field.insert(0, steam_option())
-        field.state(['readonly'])
-        field.pack(padx=18)
+        field.configure(state='readonly')
+        field.pack(fill='x', ipady=5)
         def copy():
             window.clipboard_clear()
             window.clipboard_append(steam_option())
             field.selection_range(0, 'end')
-        ttk.Button(setup, text='Copy Launch Option', command=copy).pack(pady=12)
+        themed_button(setup, 'Copy Launch Option', copy).pack(anchor='w', pady=(12, 0))
+        show_over(setup, window)
 
     window_state = {} if window_state is None else window_state
     window = window_state.get('window')

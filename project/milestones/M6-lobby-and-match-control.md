@@ -1,7 +1,7 @@
 # M6: Lobby and match control (client side)
 
 - Status: in progress
-- Updated: 2026-12-23
+- Updated: 2026-12-24
 - Target: not set
 - Repos: client, backend
 
@@ -70,6 +70,7 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - [ ] #595 Keep the first-person weapon out of third-person and death cameras with custom skins
 - [ ] #597 Keep the fullscreen Play panel inside the game on a scaled laptop display
 - [ ] #773 Gameplay settings window drawn from the host's list (host + client)
+- [ ] #811 Give every Starter window the Lobby mutators look
 - [ ] #599 Set Light, Medium and Heavy speed caps in Lobby mutators
 - [x] #566 Display confirmed team changes on the in-game HUD (host + client)
 - [x] #604 Show the Ranked PUG waiting list in the fullscreen panel
@@ -277,3 +278,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-23: #773: a full set of changed gameplay settings fits in one request; a lobby without the field is on its defaults. Offline tests only.
 - 2026-12-23: #773 review: the Gameplay settings row and window say which settings a lobby doesn't use and why; leader and setup checks have tests. Offline tests only.
 - 2026-12-23: T3BackEndServer#992: the Starter checks the match settings its game script reads and hands them to the vehicle files. No setting uses this yet. Offline tests only; not checked in a match.
+- 2026-12-24: #811 on dev/aoakeley: Gameplay settings, Boundary settings, the push-to-talk window, Steam Setup, and the Starter's questions and messages share the Lobby mutators look, and Lobby mutators names the sections behind Gameplay settings. Checked in tests and pictures of the windows on Windows; not checked on Linux or over the game.

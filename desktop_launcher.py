@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, ttk
 from urllib.parse import parse_qs, urlsplit
 
 from client_support import save as save_json
@@ -37,7 +37,7 @@ from community_transport import (
 )
 from community_maps import BY_ID, LEGACY_MAPS, TA_ARENA, TEAM_DEATHMATCH, options, read_options
 from boundary_controls import BoundaryDialog, mode_selection, mode_values, summary as boundary_summary, with_mode
-from boundary_controls import GameplayDialog, gameplay_rows, gameplay_summary, supported_gameplay
+from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, supported_gameplay
 from map_sync_contract import (CATALOG_VERSION, CONTENT_STORE_CAPABILITY, MAP_STORE_CATALOG_CAPABILITY,
                                MAP_STORE_CATALOG_VERSION, SESSION_VERSION, valid_sha)
 from steam_identity import SteamIdentityError, read_local_name, save_local_name
@@ -947,6 +947,99 @@ class PhoenixButton(tk.Button):
     config = configure
 
 
+# FIX(starter-window-look) #811
+# Depends on: skin_widget_mapped recolouring these base colours for the chosen skin, and _phoenix_embedded on the root.
+NOTE_COLOR, ERROR_COLOR = '#f6c78c', '#ff9393'
+
+
+def themed_button(parent, text, command, primary=True):
+    """A button in the Starter's look for a window that is built outside Desktop."""
+    if getattr(parent._root(), '_phoenix_embedded', False):
+        return PhoenixButton(parent, text, command, primary, 'center', None)
+    return tk.Button(parent, text=text, command=command, bg=ACCENT if primary else '#263e52', fg=BG if primary else TEXT,
+                     activebackground='#6ff0d4', relief='flat', padx=10, pady=7, font=('Segoe UI', 10, 'bold'))
+
+
+def themed_label(parent, text='', size=10, *, bold=False, color=TEXT, **options):
+    return tk.Label(parent, text=text, bg=parent['bg'], fg=color, justify='left', anchor='w',
+                    font=('Segoe UI', size, 'bold' if bold else 'normal'), **options)
+
+
+def themed_window(parent, title):
+    """A window in the Starter's look, hidden until show_over places it."""
+    window = tk.Toplevel(parent, bg=BG, padx=22, pady=18)
+    window.withdraw()
+    window.title(title)
+    window.resizable(False, False)
+    return window
+
+
+def show_over(window, parent):
+    """Show a themed_window in the middle of its parent, or of the screen while the parent is hidden."""
+    owner = parent.winfo_toplevel()
+    window.update_idletasks()
+    width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+    if owner.winfo_viewable():
+        window.transient(owner)
+        x = owner.winfo_rootx() + (owner.winfo_width() - width) // 2
+        y = owner.winfo_rooty() + (owner.winfo_height() - height) // 2
+    else:  # Windows hides a window whose owner is hidden.
+        x, y = (window.winfo_screenwidth() - width) // 2, (window.winfo_screenheight() - height) // 2
+    window.geometry(f'+{max(0, x)}+{max(0, y)}')
+    window.deiconify()
+    window.lift()
+
+
+def _prompt(parent, title, text, choices, *, closed, default=None, entry=False):
+    """Ask in a themed window and wait. ``choices`` are (label, value), the main one first; closing it gives ``closed``."""
+    window = themed_window(parent, title)
+    result = closed
+    themed_label(window, title, 16, bold=True).pack(anchor='w')
+    themed_label(window, text, color=MUTED, wraplength=420).pack(anchor='w', pady=(5, 14))
+    field = None
+    if entry:
+        field = tk.Entry(window, bg='#20374a', fg=TEXT, insertbackground=TEXT, relief='flat', font=('Segoe UI', 11), width=46)
+        field.pack(fill='x', ipady=5, pady=(0, 14))
+
+    def answer(value):
+        nonlocal result
+        result = field.get() if field is not None and value is not closed else value
+        window.destroy()
+
+    row = tk.Frame(window, bg=BG)
+    row.pack(fill='x')
+    buttons = {}
+    for index, (label, value) in enumerate(choices):
+        button = buttons[label] = themed_button(row, label, lambda value=value: answer(value), index == 0)
+        button.pack(side='right', padx=(12, 0) if index == 0 else 0)
+        button.bind('<Return>', lambda _event, value=value: answer(value))
+    window.protocol('WM_DELETE_WINDOW', lambda: answer(closed))
+    window.bind('<Escape>', lambda _event: answer(closed))
+    show_over(window, parent)
+    window.wait_visibility()
+    window.grab_set()
+    if field is not None:
+        field.bind('<Return>', lambda _event: answer(True))
+        field.focus_set()
+    else:
+        buttons[default or choices[0][0]].focus_set()
+    window.wait_window()
+    return result
+
+
+def ask_yes_no(title, text, *, parent, default='yes'):
+    return _prompt(parent, title, text, (('Yes', True), ('No', False)), closed=False, default=default.title())
+
+
+def ask_text(title, text, *, parent):
+    """The typed text, or None when the player cancels."""
+    return _prompt(parent, title, text, (('OK', True), ('Cancel', None)), closed=None, entry=True)
+
+
+def show_message(title, text, *, parent):
+    _prompt(parent, title, text, (('OK', None),), closed=None)
+
+
 class MenuArt(tk.Canvas):
     """Paint the bundled landscapes directly in the UI, with a shaded text area."""
 
@@ -1648,6 +1741,10 @@ class Desktop:
         self.gameplay_button = ttk.Button(self.gameplay_row, text='Gameplay settings…', state='disabled',
                                           command=self.open_gameplay_settings, style='Mutators.TButton')
         self.gameplay_button.pack(anchor='w')
+        # The host names the sections, so a player sees what waits behind the button.
+        self.gameplay_sections = tk.StringVar(value='')
+        tk.Label(self.gameplay_row, textvariable=self.gameplay_sections, bg=PANEL, fg=TEXT, justify='left',
+                 anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
         self.gameplay_text = tk.StringVar(value='')
         tk.Label(self.gameplay_row, textvariable=self.gameplay_text, bg=PANEL, fg=MUTED, justify='left',
                  anchor='w', wraplength=254, font=('Segoe UI', 9)).pack(fill='x', pady=(4, 0))
@@ -1733,6 +1830,9 @@ class Desktop:
         style.map('Mutators.TButton', background=[('active', selected)], foreground=[('disabled', MUTED)],
                   bordercolor=[('focus', color(ACCENT))])
         style.configure('Mutators.TCombobox', padding=(4, 3), insertcolor=TEXT)
+        style.configure('Mutators.Vertical.TScrollbar', background=selected, troughcolor=surface,
+                        arrowcolor=color(ACCENT), bordercolor=surface, lightcolor=selected, darkcolor=selected)
+        style.map('Mutators.Vertical.TScrollbar', background=[('active', field)])
         style.configure('Mutators.TSpinbox', fieldbackground=field, background=field, foreground=TEXT,
                         arrowcolor=color(ACCENT), padding=(4, 2))
         style.map('Mutators.TSpinbox', fieldbackground=[('disabled', color('#192c3d'))],
@@ -2113,7 +2213,7 @@ class Desktop:
                         'Stable (production servers). "Phoenix Rising (Test)" starts on Beta (test servers). '
                         'Both use this installation and leave your Stable/Beta choice in Settings as it is.'
                         if pair else 'Create a Phoenix Rising shortcut on your desktop?')
-            answer = messagebox.askyesno('Phoenix Rising', question, parent=self.root)
+            answer = ask_yes_no('Phoenix Rising', question, parent=self.root)
             shortcut.remember(ROOT, profile, answer)
             if answer:
                 shortcut.create_all(ROOT, desktop)
@@ -2155,8 +2255,8 @@ class Desktop:
         if not needed or self.closing or getattr(self, 'release_offered', None) == needed:
             return
         self.release_offered = needed
-        if not messagebox.askyesno('Server release', mismatch + '\n\nDownload only what that release needs and '
-                                   'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
+        if not ask_yes_no('Server release', mismatch + '\n\nDownload only what that release needs and '
+                          'restart Starter in it now? Your maps and settings are shared.', parent=self.root):
             return
         if self.closing or self.release_needed != needed:
             return
@@ -3162,7 +3262,7 @@ class Desktop:
         if self.room.get('phase') in FINISHED_MATCH_PHASES:
             self.call_action('restart', matchId=match['id'], reason=REMATCH_REASON)
             return
-        reason = simpledialog.askstring('Restart match',
+        reason = ask_text('Restart match',
             'Start a fresh round on the same map and teams. Enter a reason for everyone in the lobby.',
             parent=self.root)
         if reason is None:
@@ -3200,7 +3300,7 @@ class Desktop:
             self.status.set('Select another player in the roster first.')
             return
         match_id = (room.get('match') or {}).get('id')
-        if not messagebox.askyesno('Remove player',
+        if not ask_yes_no('Remove player',
                 f"Remove {target['name']} from this lobby and match? They cannot rejoin for five minutes.",
                 parent=self.root, default='no'):
             return
@@ -3721,6 +3821,7 @@ class Desktop:
         if settings:
             self.gameplay_row.grid()
             self.gameplay_button.configure(state='normal' if editable else 'disabled')
+            self.gameplay_sections.set(gameplay_sections(settings))
             self.gameplay_text.set(gameplay_summary(choices, settings, room))
         else:
             self.gameplay_row.grid_remove()
@@ -4985,7 +5086,7 @@ class Desktop:
                 status.set('Leave your lobby, close TRIBES 3 and wait for Starter to finish before switching.')
                 return
             name = rc.label(wanted)
-            if not messagebox.askyesno(
+            if not ask_yes_no(
                     'Release channel',
                     f'Switch to {name}?\n\n{rc.DESCRIPTIONS[wanted]}\n\nStarter restarts in the newest {name} '
                     'release. The first time, it downloads only the files it does not have yet; after that both '

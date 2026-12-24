@@ -145,36 +145,52 @@ def default_label(key, default):
     return 'Map default'
 
 
+def _error_line(parent, before):
+    """A message under the fields: a variable whose line takes no space while it is empty."""
+    from desktop_launcher import ERROR_COLOR, themed_label
+    error = tk.StringVar(parent)
+    line = themed_label(parent, textvariable=error, color=ERROR_COLOR, wraplength=460)
+    error.trace_add('write', lambda *_: line.pack(anchor='w', pady=(10, 0), before=before)
+                    if error.get() else line.pack_forget())
+    return error
+
+
+def _actions(parent, reset_text, dialog):
+    from desktop_launcher import themed_button
+    actions = tk.Frame(parent, bg=parent['bg'])
+    actions.pack(fill='x', pady=(14, 0))
+    themed_button(actions, reset_text, dialog.reset, False).pack(side='left')
+    themed_button(actions, 'Apply', dialog.submit).pack(side='right', padx=(12, 0))
+    themed_button(actions, 'Cancel', dialog.window.destroy, False).pack(side='right', padx=(12, 0))
+    return actions
+
+
+# FIX(starter-window-look) #811
+# Depends on: desktop_launcher's themed_window, themed_label, themed_button and Mutators styles.
 class BoundaryDialog:
-    """Modal dialog with every boundary setting; each can stay on the map default."""
+    """Dialog with every boundary setting; each can stay on the map default."""
 
     def __init__(self, parent, default, override, apply):
+        from desktop_launcher import MUTED, PANEL, show_over, themed_label, themed_window
         self.default, self.apply = default or {}, apply
-        self.window = window = tk.Toplevel(parent)
-        window.title('Boundary settings')
-        window.transient(parent.winfo_toplevel())
-        window.resizable(False, False)
-        body = ttk.Frame(window, padding=14)
+        self.window = window = themed_window(parent, 'Boundary settings')
+        window.bind('<Escape>', lambda _event: window.destroy())
+        themed_label(window, 'Boundary settings', 18, bold=True).pack(anchor='w')
+        themed_label(window, f"Map default: {summary(default)}", color=MUTED, wraplength=460).pack(anchor='w', pady=(2, 10))
+        body = tk.Frame(window, bg=PANEL, padx=14, pady=12)
         body.pack(fill='both', expand=True)
-        ttk.Label(body, text=f"Map default: {summary(default)}", wraplength=420).grid(
-            row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
         self.fields = {}
-        for row, (key, label, choices) in enumerate(FIELDS, 1):
-            ttk.Label(body, text=label).grid(row=row, column=0, sticky='w', padx=(0, 10), pady=2)
+        for row, (key, label, choices) in enumerate(FIELDS):
+            themed_label(body, label).grid(row=row, column=0, sticky='w', padx=(0, 14), pady=2)
             values = (default_label(key, self.default), *(text for _, text in choices))
-            box = ttk.Combobox(body, values=values, width=30, state='normal' if key in NUMBERS else 'readonly')
+            box = ttk.Combobox(body, values=values, width=30, state='normal' if key in NUMBERS else 'readonly',
+                               style='Mutators.TCombobox')
             current = (override or {}).get(key)
             box.set(values[0] if current is None else text_for(key, current))
             box.grid(row=row, column=1, sticky='w', pady=2)
             self.fields[key] = box
-        self.error = tk.StringVar(window)
-        ttk.Label(body, textvariable=self.error, foreground='#c0392b', wraplength=420).grid(
-            row=len(FIELDS) + 1, column=0, columnspan=2, sticky='w', pady=(6, 0))
-        actions = ttk.Frame(body)
-        actions.grid(row=len(FIELDS) + 2, column=0, columnspan=2, sticky='ew', pady=(10, 0))
-        ttk.Button(actions, text='Reset to map default', command=self.reset).pack(side='left')
-        ttk.Button(actions, text='Apply', command=self.submit).pack(side='right')
-        ttk.Button(actions, text='Cancel', command=window.destroy).pack(side='right', padx=6)
+        self.error = _error_line(window, _actions(window, 'Reset to map default', self))
+        show_over(window, parent)
 
     def values(self):
         return {key: box.get() for key, box in self.fields.items()}
@@ -291,6 +307,13 @@ def gameplay_summary(choices, rows, room=None):
     return text + ('\nNot used in this lobby: ' + ' · '.join(_short_list(unused)) if unused else '')
 
 
+def gameplay_sections(rows):
+    """What waits behind the button, in the host's own names, e.g. 'Settings for: Vehicles'."""
+    sections = list(dict.fromkeys(row['section'] for row in rows))
+    more = [f'and {len(sections) - 8} more'] if len(sections) > 8 else []
+    return 'Settings for: ' + ', '.join(sections[:8] + more) if sections else ''
+
+
 def gameplay_default(row):
     return f"Default ({gameplay_text(row, row['default'])})"
 
@@ -320,39 +343,40 @@ class GameplayDialog:
     as advanced, and they show only when the player asks for them."""
 
     def __init__(self, parent, rows, choices, apply, room=None):
+        from desktop_launcher import ACCENT, BG, NOTE_COLOR, PANEL, TEXT, show_over, themed_label, themed_window
         self.rows, self.apply, self.room = rows, apply, room
         self.notes = {}  # key -> the line that says a setting does nothing in this lobby
-        self.window = window = tk.Toplevel(parent)
-        window.title('Gameplay settings')
-        window.transient(parent.winfo_toplevel())
-        window.resizable(False, False)
-        outer = ttk.Frame(window, padding=14)
-        outer.pack(fill='both', expand=True)
+        self.window = window = themed_window(parent, 'Gameplay settings')
+        window.bind('<Escape>', lambda _event: window.destroy())
+        themed_label(window, 'Gameplay settings', 18, bold=True).pack(anchor='w', pady=(0, 8))
         self.advanced = tk.BooleanVar(window, value=False)
         if any(row.get('advanced') is True for row in rows):
-            ttk.Checkbutton(outer, text='Show advanced settings', variable=self.advanced, command=self.show).pack(anchor='w')
-        view = ttk.Frame(outer)
+            tk.Checkbutton(window, text='Show advanced settings', variable=self.advanced, command=self.show,
+                           bg=BG, fg=TEXT, selectcolor='#20374a', activebackground=BG, activeforeground=TEXT,
+                           highlightbackground=BG, highlightcolor=ACCENT, font=('Segoe UI', 10)).pack(anchor='w', pady=(0, 6))
+        view = tk.Frame(window, bg=PANEL, padx=14, pady=12)
         view.pack(fill='both', expand=True)
-        self.canvas = canvas = tk.Canvas(view, highlightthickness=0, borderwidth=0)
-        self.scroll = ttk.Scrollbar(view, orient='vertical', command=canvas.yview)
+        self.canvas = canvas = tk.Canvas(view, bg=PANEL, highlightthickness=0, borderwidth=0)
+        self.scroll = ttk.Scrollbar(view, orient='vertical', command=canvas.yview, style='Mutators.Vertical.TScrollbar')
         canvas.configure(yscrollcommand=self.scroll.set)
         canvas.pack(side='left', fill='both', expand=True)
-        self.body = body = ttk.Frame(canvas)
+        self.body = body = tk.Frame(canvas, bg=PANEL)
         canvas.create_window(0, 0, window=body, anchor='nw')
         window.bind('<MouseWheel>', self.wheel)
         self.detail = []  # the widgets of the advanced settings, and of sections that hold nothing else
         self.fields, line = {}, 0
         for section in dict.fromkeys(row['section'] for row in rows):
-            heading = ttk.Label(body, text=section, font=('Segoe UI', 10, 'bold'))
-            heading.grid(row=line, column=0, columnspan=2, sticky='w', pady=(8 if line else 0, 2))
+            heading = themed_label(body, section, 13, bold=True, color=ACCENT)
+            heading.grid(row=line, column=0, columnspan=2, sticky='w', pady=(12 if line else 0, 4))
             if all(row.get('advanced') is True for row in rows if row['section'] == section):
                 self.detail.append(heading)
             line += 1
             for row in (row for row in rows if row['section'] == section):
-                label = ttk.Label(body, text=row['label'])
-                label.grid(row=line, column=0, sticky='w', padx=(0, 10), pady=2)
+                label = themed_label(body, row['label'])
+                label.grid(row=line, column=0, sticky='w', padx=(0, 14), pady=2)
                 values = (gameplay_default(row), *(gameplay_text(row, value) for value, _ in row['choices']))
-                box = ttk.Combobox(body, values=values, width=30, state='normal' if 'low' in row else 'readonly')
+                box = ttk.Combobox(body, values=values, width=30, state='normal' if 'low' in row else 'readonly',
+                                   style='Mutators.TCombobox')
                 box.set(gameplay_text(row, choices[row['key']]) if row['key'] in choices else values[0])
                 box.grid(row=line, column=1, sticky='w', pady=2)
                 box.bind('<MouseWheel>', self.wheel_over_field)
@@ -361,22 +385,17 @@ class GameplayDialog:
                     self.detail += (label, box)
                 line += 1
                 if row.get('applies'):
-                    note = ttk.Label(body, foreground='#8a6d3b', wraplength=420)
+                    note = themed_label(body, size=9, color=NOTE_COLOR, wraplength=460)
                     note.grid(row=line, column=0, columnspan=2, sticky='w', pady=(0, 2))
                     self.notes[row['key']] = note
                     line += 1
                 for event in ('<<ComboboxSelected>>', '<FocusOut>'):
                     box.bind(event, lambda _event: self.show())
-        self.error = tk.StringVar(window)
-        ttk.Label(outer, textvariable=self.error, foreground='#c0392b', wraplength=420).pack(anchor='w', pady=(6, 0))
-        actions = ttk.Frame(outer)
-        actions.pack(fill='x', pady=(10, 0))
-        ttk.Button(actions, text='Reset to defaults', command=self.reset).pack(side='left')
-        ttk.Button(actions, text='Apply', command=self.submit).pack(side='right')
-        ttk.Button(actions, text='Cancel', command=window.destroy).pack(side='right', padx=6)
+        self.error = _error_line(window, _actions(window, 'Reset to defaults', self))
         # A changed advanced setting is never hidden from the leader.
         self.advanced.set(any(row.get('advanced') is True and row['key'] in choices for row in rows))
         self.show()
+        show_over(window, parent)
 
     def show(self):
         for widget in self.detail:

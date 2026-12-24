@@ -58,7 +58,8 @@ def bundled_boundary_launcher(raw, root):
               b'summary as boundary_summary, with_mode')
     # FIX(gameplay-field) T3BackEndServer#992
     # Depends on: desktop_launcher.py importing both lines exactly as written here.
-    gameplay = b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_summary, supported_gameplay'
+    gameplay = (b'from boundary_controls import GameplayDialog, gameplay_rows, gameplay_sections, gameplay_summary, '
+                b'supported_gameplay')
     if raw.count(marker) != 1 or raw.count(gameplay) != 1:
         raise ValueError('Missing canonical launcher boundary import.')
     raw = raw.replace(gameplay, b'', 1)  # The same bundled source defines these.
