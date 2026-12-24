@@ -502,7 +502,10 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  end
  local function tick()
   ExecuteInGameThreadWithDelay(16,function()
-   if not valid(context)or not valid(pc)or not valid(world)then return end
+   -- A new world takes its level actors with it. A controller or game state replaced in the same world would leave
+   -- the layers where they were last moved, so they are hidden and the next scan sets them up again.
+   if not valid(world)then return end
+   if not valid(context)or not valid(pc)then stop('weather_camera_context_lost');return end
    if context:GetWorld():GetAddress()~=world:GetAddress()or pc:GetWorld():GetAddress()~=world:GetAddress()then return end
    local ok,why=pcall(function()
     env.scope()

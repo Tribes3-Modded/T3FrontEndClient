@@ -65,7 +65,7 @@ SCENE = '''
   function step(delta)t=t+delta;nextTick() end
   function last(values)return values[#values] end
   lines={}
-  scan=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil end,
+  scan=assert(loadfile(runtime))()({descriptors=maps,valid=function(x)return x~=nil and not(type(x)=='table' and rawget(x,'invalid'))end,
               scope=function()end,report=function(line)lines[#lines+1]=line end})
 '''
 
@@ -144,6 +144,21 @@ class CameraWeatherTest(unittest.TestCase):
           assert(lines[3]:find('WEATHER_CAMERA_READY',1,true) and not snow.hidden)
           step(.05)
           assert(#lines==3)
+        ''')
+
+    def test_a_replaced_controller_in_the_same_world_hides_the_weather(self):
+        self.scene()
+        self.lua.execute('''
+          scan(gs,pc);step(0)
+          rawset(pc,'invalid',true)
+          step(.05)
+          assert(lines[2]:find('weather_camera_context_lost',1,true),lines[2])
+          for _,label in ipairs({'TACameraWeather_0','TACameraWeather_1','TAZoneEffect_emitter_64_0'})do
+            assert(actors[label].hidden,label)
+          end
+          rawset(pc,'invalid',nil)
+          scan(gs,pc)
+          assert(lines[3]:find('WEATHER_CAMERA_READY',1,true) and not actors.TACameraWeather_0.hidden)
         ''')
 
     def test_a_failing_setup_stops_retrying_after_three_tries(self):

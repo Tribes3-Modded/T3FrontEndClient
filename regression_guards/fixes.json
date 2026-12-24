@@ -3451,6 +3451,7 @@
       "guards": [
         "test_camera_weather.CameraWeatherTest.test_an_error_mid_match_hides_everything_and_the_next_scan_sets_it_up_again",
         "test_camera_weather.CameraWeatherTest.test_a_failing_setup_stops_retrying_after_three_tries",
+        "test_camera_weather.CameraWeatherTest.test_a_replaced_controller_in_the_same_world_hides_the_weather",
         "test_camera_weather.CameraWeatherTest.test_a_vehicle_pawn_switches_the_zones_by_its_own_cylinder",
         "test_camera_weather.CameraWeatherTest.test_standing_on_a_zone_edge_does_not_flicker",
         "test_camera_weather.CameraWeatherTest.test_a_far_area_is_never_plane_tested"
