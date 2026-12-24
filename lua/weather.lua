@@ -478,6 +478,8 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  local timers={}
  local readable=pcall(function()
   for _,name in ipairs(emitters)do
+   -- The Map Tool cooks one material per zone actor (particles_ue5.apply), so slot 0 holds its timer; it is
+   -- written back to every slot.
    local material=emitters[name].actor.StaticMeshComponent:GetMaterial(0)
    local timer={}
    for _,parameter in ipairs(untimed)do
