@@ -1509,6 +1509,22 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "asset-pack-flipbooks",
+      "issues": [1070],
+      "summary": "The client's copy of the shared contract passes a played flipbook's entry end times, frame textures and texture parameter, each played sequence's flipbook slots and start, and each sequence's thread to the player only when the pack carries them; a bad flipbook or thread drops those fields alone, never the animation (T3BackEndServer#1070).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "The backend validator's check_flipbooks having checked the pack before publishing."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_flipbooks_and_threads_reach_the_player_only_when_the_pack_carries_them"
+      ],
+      "in_game": "pending: no published pack carries the fields yet, and vehicle_anim.lua does not read them yet"
+    },
+    {
       "id": "asset-pack-trigger-reverse",
       "issues": [1070],
       "summary": "The client's copy of the shared contract passes a trigger row's direction (forward or reverse) and resume to the player only when the pack carries them, and leaves the animation out (static model) when either is malformed (T3BackEndServer#1070).",

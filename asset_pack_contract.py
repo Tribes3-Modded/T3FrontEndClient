@@ -384,6 +384,47 @@ VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 
 
+# FIX(asset-pack-flipbooks) #1070: the player gets each played flipbook's entry end times and frame textures, and
+# each played sequence's flipbooks and thread, only when the pack carries them; a bad flipbook or thread drops those
+# fields alone, never the animation. frames[k] is a 1-based index into textures (a Lua list).
+# Depends on: validate_asset_pack.check_flipbooks having checked materials[].ifl and sequences before publishing.
+def _scenery_flipbooks(model, played, sequences):
+    """{slot, parameter, textures, ends, frames, total} per material slot that a played sequence's flipbooks list.
+
+    A list with a missing frame image isn't animated: its slot keeps entry 0."""
+    wanted = {slot for name in played for slot in (sequences[name].get('flipbooks') or {}).get('slots', ())}
+    out = []
+    for row in model.get('materials') or ():
+        ifl = row.get('ifl')
+        if row.get('slot') not in wanted or not isinstance(ifl, dict) or ifl.get('missing_frames'):
+            continue
+        assets = {frame['texture']: frame['asset'] for frame in ifl['unique_frames']}
+        textures = list(dict.fromkeys(assets.values()))
+        fps, tick, ends, frames = float(ifl['fps']), 0, [], []
+        for frame in ifl['frames']:
+            tick += int(frame['duration_frames'])
+            ends.append(tick / fps)
+            frames.append(textures.index(assets[frame['texture']]) + 1)
+        if tick != ifl['total_ticks'] or not all(math.isfinite(end) for end in ends):
+            raise AssetPackError('A flipbook\'s ticks must add up to its total.')
+        out.append(dict(slot=row['slot'], parameter=ifl['parameter'], textures=textures, ends=ends, frames=frames,
+                        total=tick / fps))
+    return sorted(out, key=lambda row: row['slot'])
+
+
+def _scenery_sequence(row):
+    out = dict(name=row['name'], asset=row['asset'], length=float(row['length']), rate=float(row.get('rate', 1.0)))
+    flipbooks = row.get('flipbooks')
+    if flipbooks:
+        out['flipbooks'] = dict(slots=[int(slot) for slot in flipbooks['slots']], start=float(flipbooks['start']))
+    thread = row.get('thread')
+    if thread:
+        if type(thread['priority']) is not int or type(thread['blend']) is not bool:
+            raise AssetPackError('A thread has a whole-number priority and blend true or false.')
+        out['thread'] = dict(name=str(thread['name']), priority=thread['priority'], blend=thread['blend'])
+    return out
+
+
 def _scenery_animation(entry):
     """The client player's part of a station or pad's model.animation (#889, T3FrontEndClient#638), or None.
 
@@ -419,6 +460,14 @@ def _scenery_animation(entry):
                 or not all(vector(row['axis']) for row in out['spins'])):
             return None
         lua_value(out)
+        try:
+            timed = [_scenery_sequence(sequences[name]) for name in sorted(played)]
+            flipbooks = _scenery_flipbooks(entry['model'], played, sequences)
+            extra = dict(sequences=timed, **({'flipbooks': flipbooks} if flipbooks else {}))
+            lua_value(extra)
+            out.update(extra)
+        except (TypeError, ValueError, AttributeError, KeyError, AssetPackError):
+            pass
         return out
     except (TypeError, ValueError, AttributeError, KeyError, StopIteration, AssetPackError):
         return None
