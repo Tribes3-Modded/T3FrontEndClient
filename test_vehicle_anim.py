@@ -618,6 +618,19 @@ class VehicleAnimationTests(unittest.TestCase):
             pad.parts={{object=2,bone='Cap',vis=1}}
             pad.sequences[2].visibility={cyclic=false,keyframes=1,parts={{object=2,vis={0}}}}
         """)
+        # An unhide that throws on the mesh still reaches the copy: each component is shown on its own.
+        self.run_lua("""
+            ready()
+            local copy=padActor.added[1]
+            assert(padMesh.hiddenBones['Cap'] and copy.hiddenBones['Cap'])
+            function padMesh:UnHideBoneByName() error('mesh unhide') end
+            service.pad('pad1',3,false,now);step(.1)
+            assert(seen('ASSET_PACK_PARTS_STATIC|id=pad1|role=vehicle_pad|reason=') and seen('mesh unhide'))
+            assert(next(copy.hiddenBones)==nil,'the copy shows the part although the mesh threw')
+        """, """
+            pad.parts={{object=2,bone='Cap',vis=0}}
+            pad.sequences[2].visibility={cyclic=false,keyframes=1,parts={{object=2,vis={1}}}}
+        """)
 
     def test_a_flipbook_that_fails_leaves_its_slot_and_the_animation_plays_on(self):
         # FIX(vehicle-anim-flipbooks) guard (T3BackEndServer#1070): art on art never stops the model.
