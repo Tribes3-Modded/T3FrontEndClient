@@ -4566,6 +4566,33 @@
       "in_game": "Not checked in game; needs Whiteout exported with the dressing row."
     },
     {
+      "id": "asset-pack-model-variants",
+      "issues": [
+        824
+      ],
+      "summary": "T3BackEndServer#1124: a placement naming one of its role's model variants (T2's SolarPanel on generator) builds that variant's collision through the shared placement_shapes and pack_actors, as the host does, and draws the variant's own model with its own team looks, never the role's. A variant this Starter has no model for keeps the retail look, reported once.",
+      "code": [
+        "lua/client.lua",
+        "asset_packs.py",
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared asset_pack_shapes.placement_shapes and variant_row (byte for byte the host's) answering variant_missing, never the role's shapes.",
+        "T3BackEndServer's validator checking model.variants and network.lua passing the same variant."
+      ],
+      "guards": [
+        "test_asset_pack_model_variants.VariantModelRowsTest.test_each_variant_is_drawn_as_its_own_model",
+        "test_asset_pack_model_variants.VariantModelRowsTest.test_a_variant_never_inherits_the_roles_team_looks",
+        "test_asset_pack_model_variants.VariantModelRowsTest.test_a_variant_out_of_shape_is_left_out",
+        "test_asset_pack_model_variants.VariantClientTest.test_every_placement_builds_the_variants_collision",
+        "test_asset_pack_model_variants.VariantClientTest.test_every_model_draws_the_placements_variant",
+        "test_asset_pack_model_variants.VariantClientTest.test_a_missing_variant_keeps_the_retail_look"
+      ],
+      "in_game": "Not checked in game; needs a T2 pack with model.variants and a map exported with `variant`."
+    },
+    {
       "id": "vehicle-held-prediction",
       "issues": [
         775

@@ -209,11 +209,34 @@ local function host_pose(placement,anchor,at,horizontal)
  return 'unknown',nil
 end
 
-local function placement_shapes(rows,layout_role,placement,at)
+-- FIX(asset-pack-model-variants) #1124: a placement may name one of its role's model variants (T2's SolarPanel
+-- on generator). The variant's own shapes replace the role's; scale and pivot stay the role's. No variant is the
+-- role's own row, as before. A variant the pack doesn't carry, or one that can't be built, is never answered with the
+-- role's shapes: the caller refuses or skips the placement. A vehicle station or pad takes no variant.
+-- Depends on: asset_pack_contract.role_gameplay writing rows.roles[role].variants[id] = {shapes, players};
+-- network.lua passing each layout entry's variant to placement_shapes.
+local function variant_id(value)
+ return type(value)=='string' and #value<=32 and value:match('^[a-z][a-z0-9_]*$')~=nil and value~='default'
+end
+local function variant_row(row,variant)
+ if variant==nil then return row end
+ if type(row)~='table' or not variant_id(variant) or type(row.variants)~='table' then return nil end
+ local own=row.variants[variant]
+ if type(own)~='table' then return nil end
+ local result={}
+ for key,value in pairs(row) do if key~='variants' and key~='players' then result[key]=value end end
+ result.shapes=own.shapes
+ result.players=own.players
+ return result
+end
+
+local function placement_shapes(rows,layout_role,placement,at,variant)
  if type(rows)~='table' or type(rows.roles)~='table' then return nil,'no_asset_packs' end
  local role=LAYOUT_ROLES[layout_role]
  local row=role and rows.roles[role]
  if not row then return nil,'retail_role' end
+ row=variant_row(row,variant)
+ if not row then return nil,'variant_missing' end
  local shapes,why=world_shapes(row,placement,rows.cm_per_unit)
  if not shapes then return nil,why end
  local drift=anchor_drift(at,placement)
@@ -658,6 +681,7 @@ end
 -- tickets); asset_pack_contract.dressing_pad naming the same rule.
 local function dressing_pad(actor)
  return actor.dressing==true and actor.role=='vehicle_pad' and actor.team==NEUTRAL_TEAM and actor.linked==nil
+        and actor.variant==nil
 end
 local function actor_allowed(actor)
  if actor.dressing~=nil then return dressing_pad(actor) end
@@ -700,9 +724,10 @@ local function pack_actors(rows,actors)
   elseif PLAIN_ROLES[actor.role] then
    if actor.linked~=nil then skipped[actor.id]='linked'
    elseif not team_allowed(actor.role,actor.team) then skipped[actor.id]='team'
-   elseif not rows.roles[actor.role] then skipped[actor.id]='role_missing' end
+   elseif not rows.roles[actor.role] then skipped[actor.id]='role_missing'
+   elseif not variant_row(rows.roles[actor.role],actor.variant) then skipped[actor.id]='variant' end
   else
-   if not team_allowed(actor.role,actor.team) then return nil,'actor_'..index end
+   if actor.variant~=nil or not team_allowed(actor.role,actor.team) then return nil,'actor_'..index end
    if not rows.roles[actor.role] then return nil,'actor_role_missing='..actor.role end
   end
  end
@@ -711,7 +736,7 @@ local function pack_actors(rows,actors)
   if skipped[actor.id] then
    -- already skipped
   elseif PLAIN_ROLES[actor.role] or actor.dressing then
-   local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
+   local shapes,why=world_shapes(variant_row(rows.roles[actor.role],actor.variant),actor.source_transform,rows.cm_per_unit)
    if shapes then count=count+1 else skipped[actor.id]='shapes_'..tostring(why) end
   else
    local other=byId[actor.linked]
@@ -742,6 +767,9 @@ end
 local function place_actor(ue,rows,actor)
  local role=type(rows)=='table' and type(rows.roles)=='table' and type(actor)=='table' and rows.roles[actor.role]
  if not role or not actor_allowed(actor) then return nil,'actor_role' end
+ if actor.variant~=nil and not PLAIN_ROLES[actor.role] then return nil,'actor_variant' end
+ role=variant_row(role,actor.variant)
+ if not role then return nil,'actor_variant' end
  local shapes,why=world_shapes(role,actor.source_transform,rows.cm_per_unit)
  if not shapes then return nil,why end
  local frame=source_transform(actor.source_transform)
@@ -753,7 +781,8 @@ local function place_actor(ue,rows,actor)
   spawned:K2_DestroyActor()
   return nil,failure
  end
- ue.report('ASSET_PACK_ACTOR|id='..actor.id..'|role='..actor.role..'|team='..actor.team..'|shapes='..#made..
+ ue.report('ASSET_PACK_ACTOR|id='..actor.id..'|role='..actor.role..(actor.variant and '|variant='..actor.variant or '')..
+           '|team='..actor.team..'|shapes='..#made..
            '|object='..MEASURED[1].object..'|weapon_object='..MEASURED[2].object)
  return spawned,made
 end
@@ -763,4 +792,5 @@ return {world_shapes=world_shapes,hull_solid=hull_solid,placement_shapes=placeme
         host_pose=host_pose,POSE_SPLIT_CM=POSE_SPLIT_CM,SOURCE_MATCH_CM=SOURCE_MATCH_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
         pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,
-        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors,dressing_pad=dressing_pad}
+        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED,kept_actors=kept_actors,dressing_pad=dressing_pad,
+        variant_row=variant_row}
