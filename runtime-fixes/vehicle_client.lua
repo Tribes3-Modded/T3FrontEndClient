@@ -696,13 +696,39 @@ return function(env)
  end
  -- The map boundary sampler runs on its own timer. Resolve possession
  -- again so neither a stale passenger proxy nor a spectator borrows a hull.
+ -- FIX(vehicle-close-each-step) #1107 [MUST STAY ACTIVE]: every step of the clean-up runs on its own, the exit view
+ -- and the gun first, so one that fails leaves the others done. A failed step makes close() say so (false), which
+ -- keeps the runtime from starting the vehicles again on a partial clean-up.
+ -- Depends on: vehicle_runtime's close() treating false as not cleaned up (closed stays false, no service.failed).
+ local closeFaults={}
+ local function close()
+  closed,order,request,pending=true,nil,nil,{}
+  local failed={}
+  local function step(name,f,...)
+   local ok,why=pcall(f,...)
+   if ok then return end
+   failed[#failed+1]=name
+   if not closeFaults[name] then
+    closeFaults[name]=true
+    pcall(env.report,'VEHICLE_CLOSE_ERROR|'..name..'|'..tostring(why):sub(1,120))
+   end
+  end
+  step('view',view.close)
+  step('gun',restoreGun)
+  step('poses',function() for id,r in pairs(poses) do clearPose(id,r) end end)
+  for _,part in ipairs{{'sound',sound},{'lights',lights},{'anim',anim},{'debris',debris},{'nozzles',nozzles},{'fx',fx}} do
+   step(part[1],part[2],'close')
+  end
+  step('expire',expire)
+  step('hud',remove)
+  if #failed>0 then return false,table.concat(failed,',') end
+  return true
+ end
  local function hull(controller,p)
   if closed or not same(controller,pc) or not same(p,pc.Pawn) or not admitted() then return end
   local row=view.driverRow(pc) or view.passengerRow(pc)
   if row then return row.pawn end
  end
  return {tick=tick,hull=hull,health=health,shape=shape,spawned=spawned,wreck=wreck,pad=pad,board=board,stationReply=stationReply,shot=shot,
-         close=function()
-          for id,r in pairs(poses) do clearPose(id,r) end
-          restoreGun();closed=true;order=nil;request=nil;pending={};sound('close');lights('close');anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}
+         close=close}
 end

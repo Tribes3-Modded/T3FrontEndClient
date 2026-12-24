@@ -609,6 +609,116 @@ class VehicleClientTests(unittest.TestCase):
                 self.assertTrue(any(e.startswith('VEHICLE_UNAVAILABLE|') for e in lua.events.values()))
                 self.lua.execute("events={}")
 
+    # FIX(vehicle-close-each-step) T3BackEndServer#1107 [MUST STAY ACTIVE]: one clean-up step that fails while the
+    # vehicles stop leaves the others done: the exit view and the first-person gun still come back.
+    # BROKEN names the step that throws, CLOSING turns it on as the vehicles stop.
+    BREAKS = {
+        'vehicle_client.lua': (
+            ("local poses={}\n",
+             "local poses=setmetatable({},{__pairs=function(t) if BROKEN=='poses' and CLOSING then error('pose broke') end;return next,t,nil end})\n"),
+            ("local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')\n",
+             "local anim=cosmetic(env.pads and env.sceneryMeshes,'anim')\n do local real=anim;anim=function(...) if BROKEN=='anim' and CLOSING then error('anim broke') end;return real(...) end end\n"),
+            (" local function restoreGun()\n",
+             " local function restoreGun()\n  if BROKEN=='gun' and CLOSING then error('gun broke') end\n"),
+        ),
+        'vehicle_view.lua': (
+            (" local function close()\n",
+             " local function close()\n  if BROKEN=='view' and CLOSING then error('view broke') end\n"),
+        ),
+    }
+    BROKEN_HUD = """
+        local factory=modules.hud
+        modules.hud=function(e)
+         local hud,remove,guide=factory(e)
+         return hud,function(...) if BROKEN=='hud' and CLOSING then error('hud broke') end;return remove(...) end,guide
+        end
+    """
+
+    def broken_start(self, setup=''):
+        real = Path.read_text
+
+        def broken(path, *args, **kwargs):
+            text = real(path, *args, **kwargs)
+            for old, new in self.BREAKS.get(path.name, ()):
+                self.assertEqual(text.count(old), 1, old)
+                text = text.replace(old, new)
+            return text
+        with unittest.mock.patch.object(Path, 'read_text', broken):
+            return self.start(WEAPON_FIXTURE + self.BROKEN_HUD + setup)
+
+    def stop_with_a_broken_step(self, step):
+        run = self.broken_start()
+        run(self.EXIT_VIEW)
+        run(f"""
+            BROKEN={'nil' if step is None else repr(step)}
+            gun=object();gun.visible=true;gun.kids={{}}
+            function gun:GetNumChildrenComponents()return #self.kids end
+            function gun:GetChildComponent(n)return self.kids[n+1] end
+            function gun:IsVisible()return self.visible end
+            heavy=object();heavy.visible=true;heavy.kids={{}};heavy.parent=gun;gun.kids[1]=heavy
+            function heavy:GetAttachParent()return self.parent end
+            function heavy:GetNumChildrenComponents()return 0 end
+            function heavy:IsVisible()return self.visible end
+            function heavy:SetVisibility(v)self.visible=v end
+            function p:GetGunMesh1P()return gun end
+            tick();tick()
+            assert(not heavy.visible,'the gun effect was never hidden')
+            CLOSING=true;service.stop();possess(p)
+            pc.AcknowledgedPawn=p;ps.PawnPrivate=p
+            for _=1,6 do if scheduled or side then tick() end end
+        """)
+        lua = self.lua.globals()
+        events = list(lua.events.values())
+        return lua.changes, self.exit_view_lines(), lua.heavy.visible, events
+
+    def test_guard_one_failed_close_step_leaves_the_exit_view_and_the_gun_done(self):
+        for step in ('poses', 'anim', 'hud', 'gun', 'view'):
+            with self.subTest(step=step):
+                changes, lines, gun, events = self.stop_with_a_broken_step(step)
+                if step != 'view':
+                    self.assertEqual((changes, lines), (2, ['VEHICLE_EXIT_VIEW|restored|third=0|camera_cm=0|body_hidden=1']))
+                if step != 'gun':
+                    self.assertTrue(gun, 'the gun effect stayed hidden')
+                errors = [e for e in events if e.startswith('VEHICLE_CLOSE_ERROR|')]
+                self.assertEqual([e.split('|')[1] for e in errors], [step])
+
+    def test_guard_a_partial_close_refuses_the_restart(self):
+        for step in (None, 'hud'):
+            with self.subTest(step=step):
+                run = self.broken_start()
+                run(f"""
+                    BROKEN={'nil' if step is None else repr(step)}
+                    possess(vehicle(13,'scout_flier'));tick();tick()
+                    CLOSING=true
+                    function clock:GetTimeSeconds() error('clock broke') end
+                    tick()
+                """)
+                lua = self.lua.globals()
+                self.assertEqual(lua.service.failed, True if step is None else None)
+                self.assertTrue(any(e.startswith('VEHICLE_UNAVAILABLE|') for e in lua.events.values()))
+                self.lua.execute("events={}")
+
+    def test_close_step_guards_fail_when_one_step_stops_the_rest(self):
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        call = "         close=close}\n"
+        self.assertEqual(source.count(call), 1)
+        old = ("         close=function()\n          for id,r in pairs(poses) do clearPose(id,r) end\n"
+               "          restoreGun();closed=true;order=nil;request=nil;pending={};sound('close');lights('close');"
+               "anim('close');debris('close');nozzles('close');fx('close');expire();remove();view.close() end}\n")
+        partial = "  if #failed>0 then return false,table.concat(failed,',') end\n"
+        self.assertEqual(source.count(partial), 1)
+        real = Path.read_text
+        # The one-line close stops at its first failure; a close that hides its failure claims a full clean-up.
+        for undo, guard in (((call, old), 'test_guard_one_failed_close_step_leaves_the_exit_view_and_the_gun_done'),
+                            ((partial, ''), 'test_guard_a_partial_close_refuses_the_restart')):
+            def without(path, *args, undo=undo, **kwargs):
+                text = real(path, *args, **kwargs)
+                return text.replace(*undo) if path.name == 'vehicle_client.lua' else text
+            with unittest.mock.patch.object(Path, 'read_text', without):
+                result = unittest.TestResult()
+                VehicleClientTests(guard).run(result)
+            self.assertTrue(result.failures or result.errors, guard + ' passed without its fix')
+
     def test_exit_view_stays_quiet_while_still_seated(self):
         # FIX(vehicle-exit-view) #749: a ride that ends without an exit (still seated) is not reported.
         run = self.start()

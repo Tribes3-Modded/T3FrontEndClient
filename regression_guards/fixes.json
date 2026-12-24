@@ -3892,6 +3892,26 @@
         "test_startup_audio.StartupAudioTest.test_guard_vehicles_that_could_not_clean_up_stay_off",
         "test_vehicle_client.VehicleClientTests.test_guard_an_error_stop_says_whether_vehicles_may_start_again"
       ]
+    },
+    {
+      "id": "vehicle-close-each-step",
+      "issues": [
+        1107
+      ],
+      "summary": "Every step of the Starter's vehicle clean-up (the exit view, the first-person gun, observer poses, sound, lights, animation, debris, nozzles, shot effects, spawn effects, the HUD) runs on its own, view and gun first. One that fails no longer skips the rest, is reported once (VEHICLE_CLOSE_ERROR), and makes close() say false, so the runtime does not start vehicles again on a partial clean-up.",
+      "code": [
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "must_stay_active": true,
+      "in_game": "pending (#1107): after a vehicle stop in a match, the exit view and the gun come back; any VEHICLE_CLOSE_ERROR line names the step.",
+      "depends_on": [
+        "vehicle_runtime's close() treating a false result from service.close as not cleaned up (closed stays false, no service.failed)."
+      ],
+      "guards": [
+        "test_vehicle_client.VehicleClientTests.test_guard_one_failed_close_step_leaves_the_exit_view_and_the_gun_done",
+        "test_vehicle_client.VehicleClientTests.test_guard_a_partial_close_refuses_the_restart",
+        "test_vehicle_client.VehicleClientTests.test_close_step_guards_fail_when_one_step_stops_the_rest"
+      ]
     }
 ]
 }
