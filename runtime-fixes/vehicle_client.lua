@@ -242,6 +242,15 @@ return function(env)
   return prompt,{message=boardHint or 'Vehicle station'}
  end
  local bound,boundRow,boundState,nextConfirm=nil,nil,nil,0
+ -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit request holds back the ride's next confirmation
+ -- until EXIT_WAIT s after the latest exit, so the host reads the exit first (it keeps only the newest action per
+ -- player and reads them every 0.1 s). The hold never lasts more than EXIT_WAIT s past the time the confirmation
+ -- fell due, however many exits are pressed, so a ride the host still counts goes on being confirmed every 5 s plus
+ -- at most EXIT_WAIT s (the host ends a ride after 15 s without one).
+ -- Depends on: the host's 15 s binding deadline and 0.1 s action poll (vehicle_host.lua); exits and confirmations
+ -- going out in the order they are reported (vehicle_actions.py).
+ local EXIT_WAIT=1
+ local lastExit,heldSince
  local history,reading,expires={},nil,0
  local armedFire,nextFire,exiting=false,0,false
  -- FIX(vehicle-fire-feedback) backend #926
@@ -722,12 +731,22 @@ return function(env)
   local showFire,localWarning=fire(row,passenger,ok,seated,now)
   lastTick=now
   if row then request=nil end
+  -- FIX(vehicle-exit-confirm-wait) T3BackEndServer#1107: an exit holds a due confirmation EXIT_WAIT s after the latest
+  -- exit, at most EXIT_WAIT s past due; every press still sends its exit. A clock that went back clears the hold.
+  -- Depends on: lastExit and heldSince above; nextConfirm's 5 s cadence, which an exit no longer moves.
+  if lastExit and now<lastExit.at then lastExit=nil end
+  if heldSince and (now<heldSince or not row) then heldSince=nil end
   if row and action=='exit' then
-   nextConfirm=now+5
+   lastExit={id=row.id,at=now}
   elseif row and (ok or seated) and (not seated or now>=nextConfirm or now<nextConfirm-5) then
-   env.report('VEHICLE_BOUND|'..row.id)
-   -- A quick passenger attachment can race the board command's 250 ms rate limit.
-   bound,boundRow,boundState,nextConfirm=pc.Pawn,row,pc.PlayerState,now+(passenger and not seated and .5 or 5)
+   local hold=lastExit and lastExit.id==row.id and now<lastExit.at+EXIT_WAIT
+   if hold then heldSince=heldSince or now end
+   if not hold or now>=heldSince+EXIT_WAIT then
+    env.report('VEHICLE_BOUND|'..row.id)
+    heldSince=nil
+    -- A quick passenger attachment can race the board command's 250 ms rate limit.
+    bound,boundRow,boundState,nextConfirm=pc.Pawn,row,pc.PlayerState,now+(passenger and not seated and .5 or 5)
+   end
   end
   -- Only play a seat cue after a local binding or an actual return to
   -- infantry. A failed exit, a lost replica and periodic renewals are silent.
