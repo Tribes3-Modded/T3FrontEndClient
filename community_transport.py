@@ -237,7 +237,7 @@ def validated_gameplay_choices(value):
 # Depends on: a name or word being added here in the same change as the Lua code that reads it. The Starter sends this
 # list in CLIENT_RULES_HEADER, and the host refuses it only when the lobby changed a setting the Starter lacks.
 CLIENT_RULES_HEADER = 'X-T3-Client-Rules'
-CLIENT_RULES = {}
+CLIENT_RULES = {'vehicle.handling': ('simple', 'full')}
 MAX_CLIENT_RULES = 256
 CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')
 

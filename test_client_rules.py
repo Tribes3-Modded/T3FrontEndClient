@@ -32,6 +32,12 @@ class ClientRulesTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(CommunityError):
                 self.target(clientRules=bad)
 
+    def test_the_starter_knows_the_vehicle_handling(self):
+        client = object.__new__(CommunityClient)
+        client.authority, client.starter_release = 'host', None
+        known = read_client_rules_header([client.request_headers()[CLIENT_RULES_HEADER]])
+        self.assertEqual(known['vehicle.handling'], ('simple', 'full'))
+
     def test_the_starter_says_which_rules_it_knows(self):
         client = object.__new__(CommunityClient)
         client.authority, client.starter_release = 'host', None

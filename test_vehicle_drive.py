@@ -68,7 +68,7 @@ class VehicleDriveRuleTests(unittest.TestCase):
             lua.execute("""
             P=D.pool();now=0
             function run(key,forward,seconds) local on=0
-             for i=1,math.floor(seconds*50+.5) do now=now+.02;local a,m=P.step(key,forward,now,.02);if a then on=on+.02 end;M=m end
+             for i=1,math.floor(seconds*50+.5) do now=now+.02;if P.on then P.told(P.energy,'still') end;local a,m=P.step(key,forward,now,.02);if a then on=on+.02 end;M=m end
              return on end""")
             run = lua.globals().run
             self.assertEqual(run(True, True, 1), 0, 'nothing starts before the host has said how much there is')
@@ -101,9 +101,39 @@ class VehicleDriveRuleTests(unittest.TestCase):
         self.assertFalse(lua.eval('select(2,D.read(90))'))
 
 
+    def test_guard_the_host_answers_boost_or_it_ends(self):
+        for rules in (FULL, SHARED_OTHER):
+            lua = drive('{' + rules + '}')
+            lua.execute("""
+            function fresh() P=D.pool();now=0;P.told(D.numbers.energy_pool);D.numbers.boost_use=1 end
+            function run(key,seconds,word) local on=0
+             for i=1,math.floor(seconds*50+.5) do now=now+.02;if word~=nil then P.told(P.energy,word) end
+              if P.step(key,true,now,.02) then on=on+.02 end end
+             return on end;fresh()""")
+            run = lua.globals().run
+            self.assertAlmostEqual(run(True, 6), 1.5, delta=.05, msg='nobody answers')
+            self.assertTrue(lua.eval('P.unheard'))
+            run(False, .1)
+            self.assertAlmostEqual(run(True, 6), 1.5, delta=.05, msg='the next press tries again')
+            for word in (True, 'still'):
+                lua.execute('fresh()')
+                self.assertAlmostEqual(run(True, 1, None) + run(True, .02, word) + run(True, 6, None), 7, delta=.1)
+                self.assertFalse(lua.eval('P.unheard'))
+            lua.execute("fresh();run(true,1);P.told(4,'no')")
+            self.assertFalse(lua.eval('P.on'))
+            self.assertEqual((lua.eval('P.energy'), run(True, .2)), (4, 0), 'the host has too little: its count is taken over')
+
+
 class VehicleDriveTests(unittest.TestCase):
     def start(self, rules=FULL, planes=''):
-        return motion.VehicleMotionTests().start('grav_cycle', 95, planes, f'{{{rules}}}')
+        vm = motion.VehicleMotionTests().start('grav_cycle', 95, planes, f'{{{rules}}}')
+        # The host's word that it sees the boost, as vehicle_host.lua sends it.
+        vm.execute("""function answer()
+         local tick,D,quiet=driver.tick,hover('grav_cycle',nil,1.92).drive,false
+         driver.tick=function(...) local a,b,c=tick(...)
+          if not silent and roll>2 then driver.told(1,driver.energy()*D.numbers.energy_pool,'still') end;return a,b,c end
+        end;answer()""")
+        return vm
 
     def run_keys(self, vm, seconds, keys, rate=60):
         vm.globals().run(seconds, rate, vm.eval(keys))
@@ -125,7 +155,7 @@ class VehicleDriveTests(unittest.TestCase):
 
     def test_no_energy_known_no_boost(self):
         vm = self.start()
-        vm.execute("build('grav_cycle',{X=0,Y=0,Z=95});run(.1,60)")
+        vm.execute("build('grav_cycle',{X=0,Y=0,Z=95});answer();run(.1,60)")
         self.run_keys(vm, 4, BOOST)
         self.assertIsNone(vm.eval('driver.energy()'))
         self.assertLess(vm.eval('flat()'), 5290)
@@ -134,6 +164,33 @@ class VehicleDriveTests(unittest.TestCase):
         self.assertGreater(self.run_keys(vm, 1.5, BOOST), 7000)
         self.assertAlmostEqual(vm.eval('driver.energy()'), .1, delta=.02)
         self.assertEqual(vm.eval('roll'), 3, 'the stick and the word for boost')
+
+    def test_guard_a_boost_nobody_answers_ends(self):
+        # The host's word never comes: back at the top speed by itself, and one line in the log.
+        vm = self.start()
+        vm.execute("silent=true")
+        self.assertGreater(self.run_keys(vm, 1.4, BOOST), 5300)
+        self.assertAlmostEqual(self.run_keys(vm, 2, BOOST), 5280, delta=5)
+        self.assertLessEqual(abs(vm.eval('roll')), 1)
+        vm.execute("driver.told(1,100);silent=false")
+        self.run_keys(vm, .1, DRIVE)
+        self.assertGreater(self.run_keys(vm, 2.5, BOOST), 9000, 'the next press works')
+
+    def test_guard_the_top_speed_holds_along_a_face_too(self):
+        # Boosting along a steep face until the energy is gone: the face turns the push, and the cap comes last.
+        vm = self.start()
+        self.run_keys(vm, 4, BOOST)
+        vm.execute("""
+        local a,y=math.rad(75),math.rad(60)
+        local n=vec(-math.sin(a)*math.cos(y),-math.sin(a)*math.sin(y),math.cos(a))
+        planes={{n=n,d=n.X*(me.at.X+300)+n.Y*me.at.Y+n.Z*me.at.Z}}
+        most=0
+        for i=1,420 do
+         run(1/60,60,{W=true,LeftShift=true})
+         local top=5280*(roll>2 and 2 or 1)*(me.v.Z<-5 and 1.2 or 1)
+         most=math.max(most,math.sqrt(me.v.X^2+me.v.Y^2+me.v.Z^2)/top)
+        end""")
+        self.assertLess(vm.eval('most'), 1.01)
 
     def test_a_steep_face_as_in_the_original(self):
         # Metres up in 10 s from standstill, worked out from TA's numbers: 119, and 181 boosting without an end.
@@ -182,6 +239,9 @@ class VehicleDriveTests(unittest.TestCase):
             tick();tick();assert(not label.text:find('Boost',1,true),label.text)
             service.stationReply(pc,'boost|42|500')
             tick();tick();assert(label.text:find('Boost 5',1,true) and label.text:find('%',1,true),label.text)
+            for _,word in ipairs({'on','still','no'}) do service.stationReply(pc,'boost|42|500|'..word) end;service.stationReply(pc,'boost|42|900|maybe')
+            service.stationReply(pc,'boost|42|200|still')
+            tick();tick();assert(label.text:find('Boost 2',1,true),label.text)
             service.stationReply(pc,'boost|42|-30|off')
             tick();tick();assert(label.text:find('Boost ',1,true) and not label.text:find('-',1,true),label.text)
         """)

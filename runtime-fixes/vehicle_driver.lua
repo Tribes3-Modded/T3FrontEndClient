@@ -4,7 +4,7 @@
 -- Depends on: exact post-capsule hull clearance, unique replicated ownership and matching +Y mesh axes.
 return function(env,world,view,floor,sweep)
  local valid=env.valid
- local session,closed
+ local session,closed,unheard
  local told={} -- the host's last word on each vehicle's boost energy
  local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
  local function here(a) return valid(a) and same(a:GetWorld(),world) end
@@ -95,6 +95,7 @@ return function(env,world,view,floor,sweep)
     for _,word in ipairs(told[s.id] or {}) do s.fuel.told(word[1],word[2]) end
     told[s.id]=nil
     command.boost,command.limits=s.fuel.step(command.armed and command.key==true,command.thrust>0,now,dt)
+    if s.fuel.unheard and not unheard then unheard=true;env.report('VEHICLE_BOOST|unheard|'..s.id) end
    end
   end
   local pawn=s.pawn

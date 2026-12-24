@@ -67,6 +67,7 @@ local full={
 }
 local UNIT=1.92 -- cm in a unit
 local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
+local UNHEARD=1.5 -- seconds
 local BOOST=4   -- degrees of roll that say boost is on, on top of the stick's one
 local function driveOf(role,rules)
  local base=full[role]
@@ -121,6 +122,7 @@ local function driveOf(role,rules)
   local M={energy=n.energy_pool,on=false,m=1}
   local minimum=n.energy_pool*n.boost_minimum/100
   local off,held,refused=nil,false,false
+  local time,since=0,nil -- since: boost is on from here, and the host hasn't said that it sees it
   local past,turns={},{}
   -- What is left of the boost's higher limits, this long after it ended.
   local function rest(seconds)
@@ -132,12 +134,15 @@ local function driveOf(role,rules)
   end
   local function turn(on,now)
    if M.on and not on then off=now end
-   if M.on~=on then turns[#turns+1]={on=on,time=now,energy=M.energy} end
+   if M.on~=on then turns[#turns+1]={on=on,time=now,energy=M.energy};since=on and now or nil end
    M.on=on
   end
   -- key: the boost key is down. forward: the throttle is. A press with too little energy starts nothing until the key
-  -- is let go; boost that ran out starts again by itself.
+  -- is let go; boost that ran out starts again by itself. Boost the host has said nothing about for UNHEARD seconds
+  -- ends too, until the next press: the host holds the hull to the limits without it.
   function M.step(key,forward,now,dt)
+   time=now
+   if since and now-since>UNHEARD then refused,M.unheard=true,true;turn(false,now) end
    if not key then refused=false
    elseif not held then refused=not M.on and M.energy<minimum end
    held=key
@@ -153,10 +158,18 @@ local function driveOf(role,rules)
    return M.on,M.m
   end
   -- The host's count is as old as the connection is slow. on: it has just seen boost start (true) or end (false), and
-  -- that is compared with this count at the same moment. Otherwise only what no count of the last moments explains is
-  -- taken over.
+  -- that is compared with this count at the same moment. 'still': it goes on seeing it. 'no': it was told of boost but
+  -- its count has too little to start one, so boost ends here and its count is taken over. Otherwise only what no count
+  -- of the last moments explains is taken over.
   function M.told(energy,on)
-   if on~=nil and M.known then
+   if on==true or on=='still' then since=nil end
+   if on=='no' then
+    turn(false,time)
+    M.energy,M.known=math.min(n.energy_pool,energy),true
+    past,turns={},{}
+    return
+   end
+   if type(on)=='boolean' and M.known then
     local best
     for i,t in ipairs(turns) do
      if t.on==on and (not best or math.abs(energy-t.energy)<math.abs(energy-turns[best].energy)) then best=i end

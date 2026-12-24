@@ -174,17 +174,16 @@ return function(env)
   weapon_error='Vehicle weapon unavailable'
  }
  local refusal,untilTime
+ local boostWords={['']={},['|on']={true},['|off']={false},['|still']={'still'},['|no']={'no'}}
  local function stationReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
   -- FIX(vehicle-full-drive) T3BackEndServer#1037
-  -- Depends on: the host's boost|<vehicle>|<tenths of energy>, twice a second to the driver only, and with |on or |off
-  -- when it has just seen boost start or end.
+  -- Depends on: the host's boost|<vehicle>|<tenths of energy>, twice a second to the driver only. With |on or |off
+  -- it has just seen boost start or end, with |still it goes on seeing it, with |no it has too little energy for one.
   local craft,tenths,turn=text:match('^boost|([1-9]%d*)|(%-?%d+)(|?%l*)$')
   if craft then
-   if #craft<=8 and #tenths<=5 and (turn=='' or turn=='|on' or turn=='|off') and admitted() then
-    local on
-    if turn~='' then on=turn=='|on' end
-    view.boost(tonumber(craft),tonumber(tenths)/10,on)
+   if #craft<=8 and #tenths<=5 and boostWords[turn]~=nil and admitted() then
+    view.boost(tonumber(craft),tonumber(tenths)/10,boostWords[turn][1])
    end
    return
   end

@@ -3405,8 +3405,9 @@
         "runtime-fixes/vehicle_client.lua"
       ],
       "depends_on": [
-        "env.vehicle_rules holding the lobby's values (T3BackEndServer#992); the setting is not offered before that",
-        "the paired host sending the vehicle's energy"
+        "env.vehicle_rules holding the lobby's values (client-rules, T3BackEndServer#992)",
+        "the paired host sending the vehicle's energy",
+        "community_transport.CLIENT_RULES naming vehicle.handling, so that a match with full handling sends it here"
       ],
       "guards": [
         "test_vehicle_drive.VehicleDriveRuleTests.test_guard_only_the_full_setting_changes_the_drive",
@@ -3419,9 +3420,12 @@
         "test_vehicle_drive.VehicleDriveTests.test_a_steep_face_as_in_the_original",
         "test_vehicle_drive.VehicleDriveTests.test_without_the_setting_nothing_changes",
         "test_vehicle_drive.VehicleDriveTests.test_the_hosts_word_is_followed",
-        "test_vehicle_drive.VehicleDriveTests.test_the_driver_sees_the_energy"
+        "test_vehicle_drive.VehicleDriveTests.test_the_driver_sees_the_energy",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_host_answers_boost_or_it_ends",
+        "test_vehicle_drive.VehicleDriveTests.test_guard_a_boost_nobody_answers_ends",
+        "test_vehicle_drive.VehicleDriveTests.test_guard_the_top_speed_holds_along_a_face_too"
       ],
-      "in_game": "pending: needs the setting's route. Drive the Grav Cycle with full handling, hold boost until it runs out, and climb a 66 degree hill."
+      "in_game": "Pending on a test server. Drive the Grav Cycle with full handling, hold boost until it runs out, and climb a 66 degree hill."
     },
     {
       "id": "vehicle-uphill-drive",
