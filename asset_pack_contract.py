@@ -23,8 +23,45 @@ SHA256 = re.compile(r'[0-9a-f]{64}')
 ROLES = {
     'generator': 'BASE', 'sensor': 'BASE', 'base_turret': 'BASE', 'sentry_turret': 'BASE',
     'inventory_station': 'BASE', 'vehicle_station': 'BASE', 'vehicle_pad': 'BASE', 'flag_stand': 'BASE',
-    'flag': 'BASE', 'grav_cycle': 'VEH', 'assault_tank': 'VEH', 'scout_flier': 'VEH',
+    'flag': 'BASE', 'repair_station': 'BASE', 'repair_tool': 'BASE',
+    'grav_cycle': 'VEH', 'assault_tank': 'VEH', 'scout_flier': 'VEH',
 }
+# FIX(asset-pack-held-role) #1112: a held role (TA's repair tool) is carried by a player, never placed. It has a
+# model and no gameplay part, so neither the host nor the client builds shapes or an actor for it.
+# Depends on: role_gameplay returning no row for HELD_ROLES, and PLAIN_ACTOR_ROLES leaving them out.
+HELD_ROLES = frozenset({'repair_tool'})
+# FIX(asset-pack-neutral-team) #1112: team 255 is TA's neutral team ("anyone"). Only these roles have a neutral TA
+# class; every other role, and any other team number, is refused. A neutral object takes no damage, health, power or
+# team behaviour from the contract: it stands there until its behaviour is built (#1103).
+# Depends on: pack_actors and station_pairs reading TEAMS, and validate_asset_pack checking team keys by role.
+TEAMS = (1, 2)
+NEUTRAL_TEAM = 255
+NEUTRAL_ROLES = frozenset({'inventory_station', 'repair_station', 'base_turret', 'sensor'})
+# Roles a map may place as unlinked plain pack actors (no retail actor carries them). Team-1/2 inventory stations,
+# turrets and sensors stay on the retail layout path, so those three are plain actors only with the neutral team and
+# the two paths never overlap (Map Tool, Dec 24). Retail TRIBES 3 has no repair station: it takes any team.
+PLAIN_ACTOR_ROLES = frozenset({'inventory_station', 'repair_station', 'base_turret', 'sensor'})
+NEUTRAL_ONLY_ACTOR_ROLES = frozenset({'inventory_station', 'base_turret', 'sensor'})
+LINKED_ACTOR_ROLES = {'vehicle_station': 'vehicle_pad', 'vehicle_pad': 'vehicle_station'}
+MAX_PACK_ACTORS = 64
+
+
+def actor_team_allowed(role, team):
+    """Whether a plain pack actor of this role may carry this team (1, 2 or the neutral 255)."""
+    if type(team) is not int:
+        return False
+    if role in LINKED_ACTOR_ROLES:
+        return team in TEAMS
+    if role not in PLAIN_ACTOR_ROLES:
+        return False
+    if role in NEUTRAL_ONLY_ACTOR_ROLES:
+        return team == NEUTRAL_TEAM
+    return team in TEAMS or team == NEUTRAL_TEAM
+
+
+def team_keys(role):
+    """The team keys a role's team_materials and team_variants may use."""
+    return {'1', '2', str(NEUTRAL_TEAM)} if role in NEUTRAL_ROLES else {'1', '2'}
 TURRET_ROLES = frozenset({'base_turret', 'sentry_turret'})
 SHAPE_KINDS = ('box', 'capsule', 'cylinder', 'sphere', 'convex')
 # Shapes host and client can build at runtime today. A role with any other shape stays retail.
@@ -133,7 +170,7 @@ _STATION_TABLE = re.compile(r'\["pack_actors"\]\s*=\s*\{')
 _LAYOUT_FIELD = re.compile(r'\["layout"\]\s*=\s*\{')
 _LAYOUT_TOKENS = re.compile(r'"(?:[^"\\\r\n]|\\.)*"|[{}"\r\n]|--')
 _STATION_FIELD = re.compile(r'\s*\["([a-z_]+)"\]\s*=\s*')
-_STATION_VALUE = re.compile(r'"[A-Za-z0-9_:-]{1,64}"|[12](?![.\d])|\{[-+.,eE0-9\s]{1,160}\}')
+_STATION_VALUE = re.compile(r'"[A-Za-z0-9_:-]{1,64}"|(?:255|[12])(?![.\d])|\{[-+.,eE0-9\s]{1,160}\}')
 
 
 def _station_fields(text, start, transform=False):
@@ -163,7 +200,9 @@ def _station_fields(text, start, transform=False):
 
 
 def station_pairs(text):
-    """Recognize 1 to 8 reciprocal pairs in a generated editor layout, including asymmetric maps."""
+    """Recognize 1 to 8 reciprocal pairs in a generated editor layout, including asymmetric maps.
+
+    Unlinked plain actors (stations, neutral turrets and sensors, #1112) may sit beside the pairs."""
     if not isinstance(text, str):
         return False
     editor = re.search(r'(?m)^[ \t]*editor_layout\s*=\s*\{', text)
@@ -191,11 +230,12 @@ def station_pairs(text):
             return False
     actors, at = {}, table.end()
     try:
-        for _ in range(16):
+        for _ in range(MAX_PACK_ACTORS):
             row, at = _station_fields(text, at)
             name, frame = row['id'], row['source_transform']
-            if (not isinstance(name, str) or name in actors or row['team'] not in (1, 2)
-                    or not isinstance(row['linked'], str) or row['role'] not in ('vehicle_station', 'vehicle_pad')
+            linked = row['role'] in LINKED_ACTOR_ROLES
+            if (not isinstance(name, str) or name in actors or not actor_team_allowed(row['role'], row['team'])
+                    or (linked and not isinstance(row['linked'], str)) or (not linked and 'linked' in row)
                     or not isinstance(frame, dict) or not vector(frame['position_cm'])):
                 return False
             q, scale = frame['rotation_xyzw'], frame.get('scale', [1, 1, 1])
@@ -210,13 +250,18 @@ def station_pairs(text):
             at += 1
         else:
             return False
+        pairs = 0
         for name, row in actors.items():
+            if row['role'] not in LINKED_ACTOR_ROLES:
+                continue
             peer = actors[row['linked']]
-            if peer['linked'] != name or peer['team'] != row['team'] or peer['role'] == row['role']:
+            if (peer['linked'] != name or peer['team'] != row['team']
+                    or peer['role'] != LINKED_ACTOR_ROLES[row['role']]):
                 return False
+            pairs += 1
     except (KeyError, TypeError, ValueError):
         return False
-    return True
+    return pairs > 0
 
 
 def resolve(style, map_packs, source_game=None, *, objectives_text=None):
@@ -332,6 +377,8 @@ def role_gameplay(role, entry):
     """(runtime row, None) for a role whose gameplay data host and client can build, else (None, reason)."""
     if role not in ROLES:
         return None, 'unknown role'
+    if role in HELD_ROLES:
+        return None, 'held item, never placed'
     if role in TURRET_ROLES and role not in BUILT_TURRET_ROLES:
         return None, 'turret gameplay is not built yet'
     if not isinstance(entry, dict) or not isinstance(entry.get('gameplay'), dict):

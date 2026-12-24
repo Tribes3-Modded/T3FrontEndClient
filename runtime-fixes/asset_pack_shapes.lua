@@ -531,7 +531,21 @@ end
 -- measured values (DeadManWalking, Dec 19: decision 1a). Nothing on it takes damage, power or team yet; purchase
 -- and spawn come later (#372). Host and client each build their own: the actor is never replicated.
 local ACTOR_ROLES={vehicle_station='vehicle_pad',vehicle_pad='vehicle_station'}  -- each role and the one it links
-local MAX_ACTORS=16
+-- FIX(asset-pack-neutral-team) #1112: unlinked plain actors. Repair stations (team 1, 2 or the neutral 255) and
+-- neutral inventory stations, turrets and sensors (255 only; team ones stay retail placements) carry only the pack's
+-- shapes: no damage, health,
+-- power or team behaviour until #1103 builds it, and nothing binds an objective bar to them.
+-- Depends on: asset_pack_contract.PLAIN_ACTOR_ROLES, NEUTRAL_ONLY_ACTOR_ROLES and NEUTRAL_TEAM naming the same.
+local NEUTRAL_TEAM=255
+local PLAIN_ROLES={inventory_station='neutral',repair_station='any',base_turret='neutral',sensor='neutral'}
+local MAX_ACTORS=64
+local function team_allowed(role,team)
+ if math.type(team)~='integer' then return false end
+ if ACTOR_ROLES[role] then return team==1 or team==2 end
+ local rule=PLAIN_ROLES[role]
+ if rule=='neutral' then return team==NEUTRAL_TEAM end
+ return rule=='any' and (team==1 or team==2 or team==NEUTRAL_TEAM)
+end
 local function measured(object,enabled,base)
  local responses={}
  for channel=0,CHANNELS-1 do responses[channel]=tonumber(base:sub(channel+1,channel+1)) end
@@ -540,10 +554,11 @@ end
 local MEASURED={measured(0,QUERY_AND_PHYSICS,'22222222022222222022202200222222'),   -- ActorMesh
                 measured(16,QUERY_ONLY,'00002000022222120002201200222222')}       -- BoxCollision
 
--- A map's pack actors (editor_layout pack_actors), checked against its rows: the count, or nil and why. Each is
--- {id, role, team, source_transform, linked}: a station and its pad name each other and share a team.
+-- A map's pack actors (editor_layout pack_actors), checked against its rows: the count, or nil and why, then the
+-- number of vehicle station and pad pairs. Each is {id, role, team, source_transform, linked}: a station and its pad
+-- name each other and share a team. A plain actor (PLAIN_ROLES) names no link.
 local function pack_actors(rows,actors)
- if actors==nil then return 0,nil end
+ if actors==nil then return 0,nil,0 end
  if type(rows)~='table' or type(rows.roles)~='table' then return nil,'actors_without_asset_packs' end
  if type(actors)~='table' or #actors<1 or #actors>MAX_ACTORS then return nil,'actors' end
  for key in pairs(actors) do
@@ -552,21 +567,26 @@ local function pack_actors(rows,actors)
  local byId={}
  for index,actor in ipairs(actors) do
   if type(actor)~='table' or type(actor.id)~='string' or not actor.id:match('^[%w_:-]+$') or #actor.id>64
-     or byId[actor.id] or not ACTOR_ROLES[actor.role] or (actor.team~=1 and actor.team~=2) then
+     or byId[actor.id] or not team_allowed(actor.role,actor.team)
+     or (not ACTOR_ROLES[actor.role] and actor.linked~=nil) then
    return nil,'actor_'..index
   end
   if not rows.roles[actor.role] then return nil,'actor_role_missing='..actor.role end
   byId[actor.id]=actor
  end
+ local pairs_found=0
  for index,actor in ipairs(actors) do
-  local other=byId[actor.linked]
-  if not other or other.linked~=actor.id or other.role~=ACTOR_ROLES[actor.role] or other.team~=actor.team then
-   return nil,'actor_link_'..index
+  if ACTOR_ROLES[actor.role] then
+   local other=byId[actor.linked]
+   if not other or other.linked~=actor.id or other.role~=ACTOR_ROLES[actor.role] or other.team~=actor.team then
+    return nil,'actor_link_'..index
+   end
+   if actor.role=='vehicle_station' then pairs_found=pairs_found+1 end
   end
   local shapes,why=world_shapes(rows.roles[actor.role],actor.source_transform,rows.cm_per_unit)
   if not shapes then return nil,'actor_'..index..'_'..tostring(why) end
  end
- return #actors,nil
+ return #actors,nil,pairs_found
 end
 
 -- Spawn one pack actor and give it its shapes. ue = {valid, report, load_class(path), spawn(transform)}, spawn
@@ -574,7 +594,7 @@ end
 -- failure nothing is left in the world.
 local function place_actor(ue,rows,actor)
  local role=type(rows)=='table' and type(rows.roles)=='table' and type(actor)=='table' and rows.roles[actor.role]
- if not role or not ACTOR_ROLES[actor.role] then return nil,'actor_role' end
+ if not role or not team_allowed(actor.role,actor.team) then return nil,'actor_role' end
  local shapes,why=world_shapes(role,actor.source_transform,rows.cm_per_unit)
  if not shapes then return nil,why end
  local frame=source_transform(actor.source_transform)
@@ -594,4 +614,5 @@ end
 return {world_shapes=world_shapes,placement_shapes=placement_shapes,apply=apply,LAYOUT_ROLES=LAYOUT_ROLES,rotator_quat=rotator_quat,quat_mul=quat_mul,rotate=rotate,
         source_transform=source_transform,anchor_drift=anchor_drift,pack_placements=pack_placements,ANCHOR_TOLERANCE_CM=ANCHOR_TOLERANCE_CM,
         MAX_SHAPES=MAX_SHAPES,native_element=native_element,
-        pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED}
+        pack_actors=pack_actors,place_actor=place_actor,ACTOR_ROLES=ACTOR_ROLES,PLAIN_ROLES=PLAIN_ROLES,
+        NEUTRAL_TEAM=NEUTRAL_TEAM,MAX_ACTORS=MAX_ACTORS,MEASURED=MEASURED}

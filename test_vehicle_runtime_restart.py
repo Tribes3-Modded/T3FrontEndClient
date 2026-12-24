@@ -44,7 +44,7 @@ function start(side)
   rows={vehicles={choices={}},cm_per_unit=1.92},
   actors={{id='s',role='vehicle_station',team=1,linked='p',source_transform={position_cm={0,0,0}}},
           {id='p',role='vehicle_pad',team=1,source_transform={}}},
-  shapes={pack_actors=function() return 2 end,source_transform=function() return {} end}}
+  shapes={pack_actors=function() return 2,nil,1 end,source_transform=function() return {} end}}
  return factory(env)
 end
 function step()

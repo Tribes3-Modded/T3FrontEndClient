@@ -502,7 +502,70 @@ def _model(document, role, asset_root):
     loop = _loop(model.get('animation'), asset_root) if kind == 'skeletal' else None
     if loop is not None:
         drawn['loop'] = loop
+    teams = _team_looks(role, entry, model, asset_root)
+    if teams:
+        drawn['teams'] = teams
     return drawn
+
+
+# FIX(asset-pack-team-looks) #817: each team's look, the neutral 255 included, as T3BackEndServer's validator checks
+# it: team_variants[team].model with its own mesh (drawn instead of the role's), or only material rows, and
+# model.team_materials[team] rows on the role's mesh. Each row is {team, mesh?, kind?, materials=[{slot, asset}]}.
+# A team whose look is out of shape draws the role's model, as before; the others keep theirs.
+# Depends on: T3BackEndServer asset-pack-team-looks (the row form); lua/client.lua draw_model reading teams.
+TEAM_KEYS = {'1': 1, '2': 2, str(apc.NEUTRAL_TEAM): apc.NEUTRAL_TEAM}
+
+
+def _material_rows(rows, root):
+    if not isinstance(rows, list) or not rows:
+        return None
+    found = {}
+    for row in rows:
+        asset = object_path(row.get('instance')) if isinstance(row, dict) else None
+        if (asset is None or not asset.startswith(root) or type(row.get('slot')) is not int
+                or not 0 <= row['slot'] < 64 or row['slot'] in found):
+            return None
+        found[row['slot']] = asset
+    return [{'slot': slot, 'asset': found[slot]} for slot in sorted(found)]
+
+
+def _team_looks(role, entry, model, asset_root):
+    if not isinstance(asset_root, str):
+        return []
+    root = asset_root.rstrip('/') + '/'
+    variants = entry.get('team_variants') if isinstance(entry.get('team_variants'), dict) else {}
+    materials = model.get('team_materials') if isinstance(model.get('team_materials'), dict) else {}
+    looks = []
+    for key in sorted(set(variants) | set(materials), key=lambda name: TEAM_KEYS.get(name, 1 << 20)):
+        team = TEAM_KEYS.get(key)
+        if team is None or key not in apc.team_keys(role):
+            continue
+        variant = variants.get(key)
+        look = variant.get('model') if isinstance(variant, dict) else None
+        row = {'team': team}
+        if isinstance(look, dict) and 'mesh' in look:
+            mesh, kind = object_path(look.get('mesh')), look.get('mesh_kind')
+            if mesh is None or not mesh.startswith(root) or kind not in MODEL_KINDS:
+                continue
+            row.update(mesh=mesh, kind=kind)
+            slots = []
+        else:
+            slots = []
+            if isinstance(look, dict):
+                slots = _material_rows(look.get('materials'), root)
+                if slots is None:
+                    continue
+            if key in materials:
+                extra = _material_rows(materials[key], root)
+                if extra is None:
+                    continue
+                taken = {item['slot'] for item in extra}
+                slots = sorted([item for item in slots if item['slot'] not in taken] + extra, key=lambda item: item['slot'])
+            if not slots:
+                continue
+        row['materials'] = slots
+        looks.append(row)
+    return looks
 
 
 # Conditions a looping objective's play rate waits on: alive (not destroyed) and powered (its team's power).

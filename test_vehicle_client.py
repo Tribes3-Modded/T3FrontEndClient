@@ -199,7 +199,7 @@ end
 env={infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
  player=true,live=function()return live end,scope=function()return sys end,report=report,signature=function()end,
  directory='fixture/',rows={cm_per_unit=1.92,vehicles={choices={}}},
- shapes={pack_actors=function()return 4 end,source_transform=function(frame)return frame end},
+ shapes={pack_actors=function()return 4,nil,2 end,source_transform=function(frame)return frame end},
  actors={{id='west',team=1,linked='a',role='vehicle_station',source_transform={position_cm={0,0,0}}},
          {id='b',team=2,linked='east',role='vehicle_pad',source_transform={}},
          {id='east',team=2,linked='b',role='vehicle_station',source_transform={position_cm={-1210,9000,210}}},
