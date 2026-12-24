@@ -322,6 +322,15 @@ return function(env)
    end
    return nil,nil,nil,boost
   end
+  -- FIX(vehicle-full-drive) T3BackEndServer#1037
+  -- Depends on: vehicle_driver.lua's told() and energy(); a word before the first ride is kept for it.
+  local early
+  function view.boost(id,energy,on)
+   if id then early={id,energy,on} end
+   if not driver then return end
+   if early then driver.told(early[1],early[2],early[3]);early=nil end
+   return driver.energy()
+  end
   return view
  end
 end

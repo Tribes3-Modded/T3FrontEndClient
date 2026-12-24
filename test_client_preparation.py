@@ -118,15 +118,25 @@ class ClientPreparationTest(unittest.TestCase):
         patch('client_preparation.lock_stable_game', return_value=nullcontext()),
         patch('local_http_proxy.loopback_http_failure_preflight'),
         redirect_stdout(io.StringIO())):
-   for caps in ({'light': 210, 'medium': 0, 'heavy': 135}, None):
+   for caps, rules in (({'light': 210, 'medium': 0, 'heavy': 135}, None), (None, None),
+                       (None, {'vehicle': {'tilt_control': 'throttle', 'tilt_damping': 0.15, 'tilt_free': True}}),
+                       (None, {'vehicle': {'tilt_control': 'mouse', 'tilt_damping': 2, 'tilt_free': False}})):
     descriptor = self.prepare()
     argv = ['--endpoint', '127.0.0.1:7777', '--expected-map', 'Stonehenge',
             '--expected-content-hash', 'a'*64, '--prepared', descriptor['path'],
             '--prepared-sha256', descriptor['sha256']]
     if caps:
      argv += ['--speed-caps', json.dumps(caps)]
+    if rules:
+     argv += ['--client-rules', json.dumps(rules)]
     code = client_entry.main(argv, retail_join=menu)
     LuaRuntime().compile(code)
+    # client-rules (T3BackEndServer#992): run the script's own lines, up to the table the vehicle files get.
+    start = code.index('local clientRules=')
+    lines = code[start:code.index('\n', code.index('vehicle_rules=', start))]
+    lines = 'local current,gs,pc,valid,scope,signature\n' + lines + '}\nreturn vehicleEnv.vehicle_rules'
+    received = LuaRuntime().execute(lines)
+    self.assertEqual(dict(received) if received else None, rules and rules['vehicle'])
     self.assertIn('local externalTravel=true', code)
     self.assertIn('local minimapCenterFile=' + json.dumps(
         (self.root/'radar profile/minimap-center.txt').as_posix(), ensure_ascii=False), code)

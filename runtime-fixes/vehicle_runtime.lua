@@ -52,7 +52,11 @@ return function(env)
   return best
  end
  env.fleet=module('fleet')(env,choices,module('model'))
- env.spawnFactory,env.groundFactory,env.hoverFactory=module('spawn'),module('ground'),module('hover')
+ env.spawnFactory,env.groundFactory=module('spawn'),module('ground')
+ -- FIX(vehicle-full-drive) #1037
+ -- Depends on: env.vehicle_rules holding the same values on the host and the Starter; none keeps the simple drive.
+ local hover=module('hover')
+ env.hoverFactory=function(role,floor,cmPerUnit,rule,lean) return hover(role,floor,cmPerUnit,rule,lean,env.vehicle_rules) end
  env.motion=module('motion')
  if env.host then
   env.seatFactory,env.poseFactory=module('seat'),module('pose')

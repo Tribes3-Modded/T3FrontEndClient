@@ -67,7 +67,7 @@ local function sweep(_,_,_,delta)
  return false
 end
 function build(role,at)
- now,keys,yaw=0,{},0
+ now,keys,yaw,roll=0,{},0,0
  me={v=vec(0,0,0),at=at or vec(0,0,0)}
  limits(me,role)
  host={v=me.v,at=me.at};limits(host,role)
@@ -80,7 +80,8 @@ function build(role,at)
  function pc:IsLocalPlayerController()return true end
  function pc:IsInputKeyDown(k)return keys[k.KeyName]==true end
  function pc:GetInputAnalogKeyState()return 0 end
- function pc:SetControlRotation(r)yaw=r.Yaw end
+ function pc:SetControlRotation(r)yaw,roll=r.Yaw,r.Roll end
+ function pc:GetControlRotation()return {Pitch=0,Yaw=yaw,Roll=roll} end
  function pawn:K2_GetActorRotation()return {Yaw=yaw} end
  function pawn:K2_GetActorLocation()return me.at end
  function pawn:GetVelocity()return me.v end
@@ -124,7 +125,7 @@ ROLES = (('grav_cycle', 95, 3910, 5865), ('assault_tank', 130, 2415, 3450), ('sc
 
 
 class VehicleMotionTests(unittest.TestCase):
-    def start(self, role, height, planes=''):
+    def start(self, role, height, planes='', rules=None):
         vm = LuaRuntime(unpack_returned_tuples=True)
         names = {'controls': 'controls', 'hover': 'hover', 'driver': 'driverFactory', 'motion': 'motion'}
         for name, key in names.items():
@@ -137,7 +138,13 @@ class VehicleMotionTests(unittest.TestCase):
         vm.execute(FIXTURE)
         vm.execute("function limits(m,role) local pawn,env={},{hoverFactory=hover,motion=motion,rows={cm_per_unit=1.92}}\n"
                    + body + "\nend")
-        vm.execute(f"build('{role}',{{X=0,Y=0,Z={height}}});{planes};run(.1,60)")
+        if rules:
+            # As vehicle_runtime.lua hands the lobby's values to every hover.
+            vm.execute(f"rules={rules};local real=hover;hover=function(a,b,c,d,e) return real(a,b,c,d,e,rules) end")
+        vm.execute(f"build('{role}',{{X=0,Y=0,Z={height}}});{planes}")
+        if rules:
+            vm.execute(f"driver.told(1,hover('{role}',nil,1.92).drive.numbers.energy_pool)")
+        vm.execute("run(.1,60)")
         return vm
 
     def test_top_speed_is_the_speed_asked_for_at_every_frame_rate(self):

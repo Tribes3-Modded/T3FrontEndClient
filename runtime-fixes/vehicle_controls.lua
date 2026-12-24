@@ -86,7 +86,7 @@ return function(pc,motion)
   bank=bank+(turn*25-bank)*mix
   lift=lift+(climb*14-lift)*mix
   local mag=math.max(1,math.sqrt(thrust^2+climb^2))
-  return {armed=armed,heading=heading,bank=bank,pitch=lift,thrust=thrust,boost=held('LeftShift') and thrust>0,
+  return {armed=armed,heading=heading,bank=bank,pitch=lift,thrust=thrust,boost=held('LeftShift') and thrust>0,key=held('LeftShift'),
           direction={X=thrust*math.cos(yaw)/mag,Y=thrust*math.sin(yaw)/mag,Z=climb/mag},
           moving=thrust~=0 or climb~=0}
  end

@@ -174,8 +174,19 @@ return function(env)
   weapon_error='Vehicle weapon unavailable'
  }
  local refusal,untilTime
+ local boostWords={['']={},['|on']={true},['|off']={false},['|still']={'still'},['|no']={'no'}}
  local function stationReply(controller,text)
   if closed or type(text)~='string' or #text>32 or not same(controller,pc) then return end
+  -- FIX(vehicle-full-drive) T3BackEndServer#1037
+  -- Depends on: the host's boost|<vehicle>|<tenths of energy>, twice a second to the driver only. With |on or |off
+  -- it has just seen boost start or end, with |still it goes on seeing it, with |no it has too little energy for one.
+  local craft,tenths,turn=text:match('^boost|([1-9]%d*)|(%-?%d+)(|?%l*)$')
+  if craft then
+   if #craft<=8 and #tenths<=5 and boostWords[turn]~=nil and admitted() then
+    view.boost(tonumber(craft),tonumber(tenths)/10,boostWords[turn][1])
+   end
+   return
+  end
   local id,code=text:match('^fire|([1-9]%d*)|([a-z_]+)$')
   if not id then return orderReply(controller,text) end
   if not fireMessages[code] or not boundRow or boundRow.id~=tonumber(id) or exiting
@@ -654,6 +665,8 @@ return function(env)
     text=status..'\nHull destroyed    •    Exiting vehicle'
    else
     if reading then status=status..('    •    Hull %d/%d'):format(reading.hp,reading.max) end
+    local energy=not passenger and view.boost and view.boost()
+    if energy then status=status..('    •    Boost %.0f%%'):format(energy*100) end
     local warning=not weapons and (not passenger or row.role=='assault_tank') and fireMessages.no_mounts or refusal or localWarning
     -- FIX(vehicle-fire-feedback) backend #926
     -- Depends on: the local trigger deadline and ready seat. Never mask host refusals.

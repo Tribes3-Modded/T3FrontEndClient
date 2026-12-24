@@ -3370,6 +3370,64 @@
       ]
     },
     {
+      "id": "vehicle-attitude",
+      "issues": [
+        1037
+      ],
+      "summary": "W and S tilt the Grav Cycle in the air as in TA, at up to 10.3 degrees per second within 25 degrees; the Beowulf has no tilt control. The numbers are data, so another game's (mouse, levelling out) fit the same rule.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "in_game": "pending: jump a hill with the Grav Cycle and tilt it with W and S.",
+      "depends_on": [
+        "the paired host reading the stick from the control rotation (T3BackEndServer vehicle_pose.lua)"
+      ],
+      "guards": [
+        "test_vehicle_attitude.VehicleAttitudeTests.test_w_and_s_tilt_the_grav_cycle_and_letting_go_holds_it",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_the_beowulf_has_no_tilt_control",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_the_mouse_tilts_where_the_numbers_say_so",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_a_tilt_without_room_is_refused_but_the_vehicle_still_drives",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_the_players_view_never_keeps_the_stick"
+      ]
+    },
+    {
+      "id": "vehicle-full-drive",
+      "issues": [
+        1037
+      ],
+      "summary": "With the vehicle handling set to full the Grav Cycle drives with the original game's own push, drag, top speed, gravity and boost energy, all replaceable numbers. The status line shows the energy. Without the setting nothing changes.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_runtime.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_station.lua",
+        "runtime-fixes/vehicle_client.lua"
+      ],
+      "depends_on": [
+        "env.vehicle_rules holding the lobby's values (client-rules, T3BackEndServer#992)",
+        "the paired host sending the vehicle's energy",
+        "community_transport.CLIENT_RULES naming vehicle.handling, so that a match with full handling sends it here"
+      ],
+      "guards": [
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_only_the_full_setting_changes_the_drive",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_forces_are_the_originals",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_speed_above_the_cap_is_gone_at_once",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_energy_is_the_originals",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_stick_and_the_boost_do_not_mix",
+        "test_vehicle_drive.VehicleDriveTests.test_top_speed_and_boost_at_every_frame_rate",
+        "test_vehicle_drive.VehicleDriveTests.test_no_energy_known_no_boost",
+        "test_vehicle_drive.VehicleDriveTests.test_a_steep_face_as_in_the_original",
+        "test_vehicle_drive.VehicleDriveTests.test_without_the_setting_nothing_changes",
+        "test_vehicle_drive.VehicleDriveTests.test_the_hosts_word_is_followed",
+        "test_vehicle_drive.VehicleDriveTests.test_the_driver_sees_the_energy",
+        "test_vehicle_drive.VehicleDriveRuleTests.test_guard_the_host_answers_boost_or_it_ends",
+        "test_vehicle_drive.VehicleDriveTests.test_guard_a_boost_nobody_answers_ends",
+        "test_vehicle_drive.VehicleDriveTests.test_guard_the_top_speed_holds_along_a_face_too"
+      ],
+      "in_game": "Pending on a test server. Drive the Grav Cycle with full handling, hold boost until it runs out, and climb a 66 degree hill."
+    },
+    {
       "id": "vehicle-uphill-drive",
       "issues": [
         1037
@@ -3418,6 +3476,34 @@
         "test_release_listing_pages.LinuxListingPages.test_a_stable_release_without_a_linux_record_does_not_end_the_lookup",
         "test_release_listing_pages.LinuxListingPages.test_linux_switch_reads_the_paged_listing_by_default"
       ]
+    },
+    {
+      "id": "client-rules",
+      "issues": [
+        992
+      ],
+      "summary": "A lobby setting the player's own game must know (a vehicle's handling) reaches the Starter's game script with the host's value. A default match passes nothing, and a value that is not a plain number, true/false or word stops the join.",
+      "code": [
+        "community_transport.py",
+        "community_game.py",
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The host sending clientRules in the match reply (T3BackEndServer client-rules).",
+        "community_transport.CLIENT_RULES naming what the vehicle files read from env.vehicle_rules.",
+        "lua/client.lua keeping its one 'local clientRules=nil' line."
+      ],
+      "guards": [
+        "test_client_rules.ClientRulesTests.test_a_player_gets_the_rules_and_a_spectator_does_not",
+        "test_client_rules.ClientRulesTests.test_a_value_that_is_not_plain_refuses_the_match",
+        "test_client_rules.ClientRulesTests.test_the_starter_says_which_rules_it_knows",
+        "test_client_rules.ClientRulesTests.test_only_a_private_player_match_may_carry_them",
+        "test_client_preparation.ClientPreparationTest.test_retail_menu_travel_uses_only_current_match_caps",
+        "test_community_game.CommunityGameTest.test_a_private_match_passes_the_settings_its_game_script_needs",
+        "test_community_game.CommunityGameTest.test_a_default_match_passes_no_settings_to_the_game_script"
+      ],
+      "in_game": "No setting is marked yet. With the first one: change it in a private lobby, drive that vehicle, and check that the driver sees no corrections; a Starter from before it is told to update when the match starts."
     },
     {
       "id": "map-sounds-optional",

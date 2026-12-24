@@ -98,3 +98,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: T3BackEndServer#1070: a flipbook's last entry survives the 6-decimal rounding of start + duration (T2 plasma barrel Fire ended on frame 0 at its end). Local, on fb1070.
 - 2026-12-23: T3FrontEndClient#798 (T3BackEndServer#1086): vehicle_anim.lua shows and hides a model's parts through their bones; contract copy. Local, on fb1070.
 - 2026-12-23: T3FrontEndClient#798: review fix (a hide that fails halfway leaves no bone hidden) and visibility_jump (a 0-1 jump switches halfway, T2 tsAnimate.cc:648-655). Local, on fb1070.
+- 2026-12-23: #774 (backend #1037), dev/aoakeley: W and S tilt the Grav Cycle in the air as in TA, up to 25 degrees; the Beowulf has no tilt control. Local commit, not pushed; offline tests only, not run in game.
+- 2026-12-23: #774 (backend #1037), dev/aoakeley: the Grav Cycle can drive with TA's own push, top speed, gravity and boost energy when the lobby sets full vehicle handling; the status line shows the energy. Today's drive stays the default, and no lobby offers the setting yet. Offline tests only, local commit, not run in game.
+- 2026-12-23: T3BackEndServer#1037, #774: the Starter knows the vehicle handling setting, follows the host's word on its boost energy (on, still on, off, too little) and ends a boost the host doesn't answer.

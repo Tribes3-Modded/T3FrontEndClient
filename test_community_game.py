@@ -155,6 +155,26 @@ class CommunityGameTest(unittest.TestCase):
         self.assertIn('100.80.168.96:18819', argv)
         self.assertEqual(json.loads(argv[argv.index('--speed-caps')+1]), caps)
 
+    def private_match_rules(self, **extra):
+        game, argv = self.game, []
+        (game.package/'package-manifest.json').write_text(json.dumps({'startup_contract': 'prepared-client-v1'}))
+        target = dict(self.lobby.match_target(), **extra)
+        game._prepared_for_join = lambda revision: {'path': 'prepared', 'sha256': 'a'*64}
+        game._run = lambda args, artifacts: argv.extend(args)
+        with patch.object(self.lobby, 'match_target', return_value=target):
+            self.assertEqual(game.start(), 'starting')
+            game.thread.join(3)
+        self.assertIn('--expected-map', argv)
+        return json.loads(argv[argv.index('--client-rules')+1]) if '--client-rules' in argv else None
+
+    def test_a_private_match_passes_the_settings_its_game_script_needs(self):
+        # client-rules (T3BackEndServer#992)
+        rules = {'vehicle': {'tilt_control': 'mouse', 'tilt_damping': 0.15}}
+        self.assertEqual(self.private_match_rules(clientRules=rules), rules)
+
+    def test_a_default_match_passes_no_settings_to_the_game_script(self):
+        self.assertIsNone(self.private_match_rules())
+
     def test_vehicle_pins_replace_ordinary_preparation_even_on_the_same_map_revision(self):
         from unittest.mock import Mock
         from vehicle_assets import BASE_PACK, PACK
