@@ -232,6 +232,54 @@ def validated_gameplay_choices(value):
     return dict(value)
 
 
+# FIX(client-rules) T3BackEndServer#992: match settings the Starter's own in-game script reads, such as how a vehicle
+# the player drives handles. {'<group>.<name>': the words it understands, () for a number or true/false}.
+# Depends on: a name or word being added here in the same change as the Lua code that reads it. The Starter sends this
+# list in CLIENT_RULES_HEADER, and the host refuses it only when the lobby changed a setting the Starter lacks.
+CLIENT_RULES_HEADER = 'X-T3-Client-Rules'
+CLIENT_RULES = {}
+MAX_CLIENT_RULES = 256
+CLIENT_RULE_WORD = re.compile('[a-z][a-z0-9_]{0,31}')
+
+
+def client_rules_header(known):
+    """The rules a Starter knows as one header value: 'vehicle.drag,vehicle.control=none|mouse'."""
+    return ','.join(name + ('=' + '|'.join(words) if words else '') for name, words in sorted(known.items()))
+
+
+def read_client_rules_header(values):
+    """The rules a Starter says it knows. Nothing when the header is missing, repeated or malformed."""
+    if not isinstance(values, (list, tuple)) or len(values) != 1 or not values[0]:
+        return {}
+    known = {}
+    for part in values[0].split(','):
+        name, marked, words = part.partition('=')
+        group, dot, rule = name.partition('.')
+        words = tuple(words.split('|')) if marked else ()
+        if (not dot or GAMEPLAY_KEY.fullmatch(group) is None or GAMEPLAY_KEY.fullmatch(rule) is None or name in known
+                or any(CLIENT_RULE_WORD.fullmatch(word) is None for word in words)
+                or len(known) == MAX_CLIENT_RULES):
+            return {}
+        known[name] = words
+    return known
+
+
+def validated_client_rules(value):
+    """Check a match's clientRules ({group: {name: number, true/false or one word}}) and return a copy.
+
+    The values go into the game script, so nothing but these plain kinds may pass."""
+    if (not isinstance(value, dict) or not value
+            or any(not isinstance(group, str) or GAMEPLAY_KEY.fullmatch(group) is None
+                   or not isinstance(rules, dict) or not rules for group, rules in value.items())
+            or sum(map(len, value.values())) > MAX_CLIENT_RULES
+            or any(not isinstance(name, str) or GAMEPLAY_KEY.fullmatch(name) is None
+                   or type(item) is not bool and not (type(item) in (int, float) and abs(item) <= 1_000_000)
+                   and not (isinstance(item, str) and CLIENT_RULE_WORD.fullmatch(item))
+                   for rules in value.values() for name, item in rules.items())):
+        raise ValueError('Invalid match settings for the game script.')
+    return {group: dict(rules) for group, rules in value.items()}
+
+
 def validated_match_rule_preset(value):
     fields = {'rules', 'matchLimits', 'weather', 'boundary', 'waitForAllPlayers', 'teamBalanceLimit', 'speedCaps', 'gameplay'}
     if (not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1
@@ -399,6 +447,7 @@ class CommunityClient:
                 MATCH_ROSTER_HEADER: '1', SETUP_LOBBIES_HEADER: '1',
                 SESSION_HEADER: str(SESSION_VERSION), MINIMAP_HEADER: MINIMAP_VERSION, SOUNDS_HEADER: SOUNDS_VERSION,
                 WEATHER_HEADER: '1',
+                **({CLIENT_RULES_HEADER: client_rules_header(CLIENT_RULES)} if CLIENT_RULES else {}),
                 **({STARTER_RELEASE_HEADER: self.starter_release} if self.starter_release else {})}
 
     def _request(self, path, data=None, *, spectator_token=None, use_lobby_token=True, lobby_token=None, on_sent=None):
@@ -696,6 +745,12 @@ class CommunityClient:
                 target['speedCaps'] = validated_speed_caps(match['speedCaps'])
             except ValueError as exc:
                 raise CommunityError('Invalid match speed caps.') from exc
+        if not spectator and 'clientRules' in match:
+            # A bad value refuses the match: dropping it would make this player and the host disagree (#992).
+            try:
+                target['clientRules'] = validated_client_rules(match['clientRules'])
+            except ValueError as exc:
+                raise CommunityError('Invalid match settings for the game script.') from exc
         if not spectator and 'projectileSettings' in match:
             if type(match['projectileSettings']) is not bool:
                 raise CommunityError('Invalid projectile settings capability.')

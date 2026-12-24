@@ -276,3 +276,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-23: #773: the Gameplay settings window takes decimals, scrolls, and keeps advanced settings behind their own view. Offline tests only.
 - 2026-12-23: #773: a full set of changed gameplay settings fits in one request; a lobby without the field is on its defaults. Offline tests only.
 - 2026-12-23: #773 review: the Gameplay settings row and window say which settings a lobby doesn't use and why; leader and setup checks have tests. Offline tests only.
+- 2026-12-23: T3BackEndServer#992: the Starter checks the match settings its game script reads and hands them to the vehicle files. No setting uses this yet. Offline tests only; not checked in a match.

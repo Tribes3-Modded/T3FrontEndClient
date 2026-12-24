@@ -1011,6 +1011,7 @@ def main(argv=None, *, retail_join=None):
     parser.add_argument('--match-server-label', help=argparse.SUPPRESS)
     parser.add_argument('--projectile-inheritance', help=argparse.SUPPRESS)
     parser.add_argument('--speed-caps', help=argparse.SUPPRESS)
+    parser.add_argument('--client-rules', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-loadout', help=argparse.SUPPRESS)
     parser.add_argument('--weapon-library', type=Path, action='append', default=[], help=argparse.SUPPRESS)
     parser.add_argument('--champion-weapon-library', type=Path, help=argparse.SUPPRESS)
@@ -1080,6 +1081,11 @@ def main(argv=None, *, retail_join=None):
         if args.spectate or args.prepare_only or args.check or args.public_session or not args.expected_map:
             raise ValueError('Speed caps require a verified private player match.')
         args.speed_caps = validated_speed_caps(json.loads(args.speed_caps))
+    if args.client_rules is not None:
+        from community_transport import validated_client_rules
+        if args.spectate or args.prepare_only or args.check or args.public_session or not args.expected_map:
+            raise ValueError('Match settings for the game script require a verified private player match.')
+        args.client_rules = validated_client_rules(json.loads(args.client_rules))
     if args.no_weather and (args.public_session or not args.expected_map):
         raise ValueError('The weather override requires a verified private match map.')
     if args.public_session and (args.spectate or args.prepare_only or args.check or not args.expected_map):
@@ -1433,6 +1439,13 @@ def prepare_or_join(args, source, workspace, startup, stable, *, projectile_sett
             if template.count(marker) != 1:
                 raise ValueError('Update the community client to play with armor speed caps.')
             template = template.replace(marker, 'local speedCaps=' + pack_lua(args.speed_caps))
+        # FIX(client-rules) T3BackEndServer#992
+        # Depends on: lua/client.lua keeping its one 'local clientRules=nil' line.
+        if args.client_rules:
+            marker = 'local clientRules=nil'
+            if template.count(marker) != 1:
+                raise ValueError("Update the community client to play with this match's settings.")
+            template = template.replace(marker, 'local clientRules=' + pack_lua(args.client_rules))
         if args.boundary_wall is not None:
             marker = 'local blockPerimeter=nil'
             assert template.count(marker) == 1, 'boundary wall switch missing'

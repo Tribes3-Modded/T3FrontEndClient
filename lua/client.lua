@@ -605,8 +605,13 @@ local asset_pack_runtime=function(env)
     if not vehicles and valid(pc.PlayerState) then
      owner,vehicleState=pc,gs
      local start=assert(loadfile(directory()..'vehicle_runtime.lua'))()
+     -- FIX(client-rules) T3BackEndServer#992: the host's values for the vehicle settings this game reads itself; nil
+     -- means a lobby on its defaults. The vehicle files read them from env.vehicle_rules, as on the host.
+     -- Depends on: client_entry writing --client-rules into this line.
+     local clientRules=nil
      local vehicleEnv
      vehicleEnv={world=current,gs=gs,pc=pc,host=false,valid=valid,scope=scope,signature=signature,
+      vehicle_rules=(clientRules or {}).vehicle,
       -- FIX(vehicle-force-field-pass) T3BackEndServer#995: the fields this client's prediction sweep leaves out, for
       -- the vehicle's own team as its fleet record holds it (as the host). No record, or a failure, leaves out none;
       -- a failure is reported once.

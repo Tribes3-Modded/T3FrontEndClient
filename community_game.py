@@ -396,7 +396,13 @@ class CommunityGame:
                       and any(target.get('speedCaps', {}).values()))
             if capped:
                 argv += ['--speed-caps', json.dumps(target['speedCaps'], separators=(',', ':'))]
-            if startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off or capped:
+            # FIX(client-rules) T3BackEndServer#992: the settings this match's own game script needs.
+            # Depends on: community_transport checking them, and client_entry writing them into the match script.
+            ruled = watch_id is None and public_name is None and pug_target is None and bool(target.get('clientRules'))
+            if ruled:
+                argv += ['--client-rules', json.dumps(target['clientRules'], separators=(',', ':'), sort_keys=True)]
+            if (startup_contract in ('verified-child-map-v1','prepared-client-v1') or watch_id is not None or weather_off
+                    or capped or ruled):
                 argv += ['--expected-map', target['map'], '--expected-content-hash', target['contentHash']]
             self._weapon_options(argv, target, watch_id)
             if watch_id is None and target.get('projectileSettings') is True:

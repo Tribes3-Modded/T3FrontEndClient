@@ -3420,6 +3420,34 @@
       ]
     },
     {
+      "id": "client-rules",
+      "issues": [
+        992
+      ],
+      "summary": "A lobby setting the player's own game must know (a vehicle's handling) reaches the Starter's game script with the host's value. A default match passes nothing, and a value that is not a plain number, true/false or word stops the join.",
+      "code": [
+        "community_transport.py",
+        "community_game.py",
+        "client_entry.py",
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The host sending clientRules in the match reply (T3BackEndServer client-rules).",
+        "community_transport.CLIENT_RULES naming what the vehicle files read from env.vehicle_rules.",
+        "lua/client.lua keeping its one 'local clientRules=nil' line."
+      ],
+      "guards": [
+        "test_client_rules.ClientRulesTests.test_a_player_gets_the_rules_and_a_spectator_does_not",
+        "test_client_rules.ClientRulesTests.test_a_value_that_is_not_plain_refuses_the_match",
+        "test_client_rules.ClientRulesTests.test_the_starter_says_which_rules_it_knows",
+        "test_client_rules.ClientRulesTests.test_only_a_private_player_match_may_carry_them",
+        "test_client_preparation.ClientPreparationTest.test_retail_menu_travel_uses_only_current_match_caps",
+        "test_community_game.CommunityGameTest.test_a_private_match_passes_the_settings_its_game_script_needs",
+        "test_community_game.CommunityGameTest.test_a_default_match_passes_no_settings_to_the_game_script"
+      ],
+      "in_game": "No setting is marked yet. With the first one: change it in a private lobby, drive that vehicle, and check that the driver sees no corrections; a Starter from before it is told to update when the match starts."
+    },
+    {
       "id": "map-sounds-optional",
       "issues": [
         657
