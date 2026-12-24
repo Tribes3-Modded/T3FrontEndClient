@@ -41,7 +41,7 @@ These bind everyone who changes this repository: people and AI tools. "Blocked" 
    | When | What it needs |
    |---|---|
    | **Every change into `test`** | A simulation of the fix, its own tests, the guards it touches, the required checks and one review by somebody else. This takes minutes. |
-   | **The `test` branch, weekly** (nightly where CI can run it alone) | The full suite, started by whoever coordinates the work. It blocks nothing. Each new failure becomes an issue for the author of the change. |
+   | **The `test` branch, weekly** | The full suite, started by CI where it can, otherwise by whoever coordinates the work. It blocks nothing. Each new failure becomes an issue for the author of the change. |
    | **A stable release** | The full suite passes on the exact commits, with known failures listed with their issues, and the release was played on the test servers. |
 
    - **Simulate the fix:** author and reviewer each walk through every step failing, every way in and out, and the real log of the reported case. Fix and guard what that finds in the same pull request.
@@ -154,6 +154,18 @@ A developer branch belongs to one developer. If several agents work for the same
 - An agent that doesn't know whether another one holds the branch asks the person it works for.
 
 A developer working alone needs none of this beyond "one pull request at a time".
+<!-- shared: end -->
+
+<!-- shared: start one-session-per-module -->
+## One session per module
+
+These rules bind every AI tool. A module is one part of the project that is worked on as a whole, such as vehicles, the Map Tool or releases. This section is the same in all five repositories and rests on every agent; no check enforces it.
+
+1. **One session owns a module.** Before you start, look for the owner: read the open `in progress` issues and their claim comments, and ask whoever coordinates. If the module has an owner, the work goes to that session, by a comment on the issue. If it has none, claim the issue and add this line to the comment, so others can search for it: `Module: <name>; session: <tool and session name>`. A module changes hands by a comment on the issue, from the old owner or whoever coordinates, that names the new session.
+2. **Extra or parallel work goes to sub agents** of the owning session. They report back to it and end. A session doesn't start other sessions; if a module has no owner, only whoever coordinates starts one. The review stays with another session ("Working rules" 4), because a sub agent of the author isn't a second reader.
+3. **One window for the person.** A person talks to whoever coordinates and never has to give the same answer in another session. Whoever coordinates passes on what the person decided, such as which work, which wording or which order. This section changes nothing about approvals.
+4. **Close a finished session.** First put its open points on the issue, and commit its work or leave it as a patch, so that nothing exists only in that session. Then close it (archive, end or exit, whatever your tool calls it), once the person agrees.
+5. Blocked (your tool has no sub agents): do the parts one after another in the same session. Blocked (the owner doesn't answer): tell whoever coordinates; don't start a second session on the module.
 <!-- shared: end -->
 
 ## Harness parity

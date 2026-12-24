@@ -10,6 +10,11 @@ import re
 import tkinter as tk
 from tkinter import ttk
 
+from community_transport import (
+    CommunityConnectionError, CommunityError, DEFAULT_LOBBY_RULES, DEFAULT_MATCH_LIMITS, DEFAULT_SPEED_CAPS,
+    validated_match_rule_preset,
+)
+
 try:
     from community_maps import validated_boundary
 except ImportError:  # Starter updates do not replace community_maps.py; the host validates instead.
@@ -469,3 +474,204 @@ class GameplayDialog:
             return
         self.window.destroy()
         self.apply({**self.kept, **values})
+
+
+# What a player chose for their lobbies (#826). Every choice is kept until the player changes it, whatever this server, map or
+# mode takes, and is put back wherever it works. A choice that can't be used is named in a window, never dropped silently.
+# FIX(lobby-choices-kept) #826
+# Depends on: desktop_launcher.lobby_values naming every setting a room takes, and every lobby control sending its change
+# through Desktop.call_action, which saves it.
+CHOICE_LABELS = {
+    'flagIndicators': 'Flag indicators', 'botCount': 'Bots', 'retailCapturePoint': 'Outposts', 'fallDamage': 'Fall damage',
+    'weather': 'Weather', 'boundary': 'Boundary', 'matchLimits': 'Score and time limit',
+    'teamBalanceLimit': 'Max team size difference', 'waitForAllPlayers': 'Wait for all players to load',
+    'speedCaps': 'Speed caps', 'stationVehicles': 'Vehicle stations', 'allowSpectators': 'Allow spectators',
+    'blueSide': 'Blue team side'}
+# Where a setting is missing, a choice equal to these changes nothing, so there is nothing to tell the player.
+CHOICE_DEFAULTS = {
+    **DEFAULT_LOBBY_RULES, 'weather': None, 'boundary': None, 'matchLimits': DEFAULT_MATCH_LIMITS, 'teamBalanceLimit': 1,
+    'waitForAllPlayers': False, 'speedCaps': DEFAULT_SPEED_CAPS, 'stationVehicles': True, 'allowSpectators': True, 'blueSide': 'A'}
+GAMEPLAY = 'gameplay.'
+same_choice = _same
+NOT_CONFIRMED = 'The connection was lost, so the server did not confirm it.'
+KEPT_ANOTHER = 'The server kept another value.'
+
+
+def saved_choices(saved, access, limits, all_limits):
+    """The saved files as {name: value}. ``limits`` is the key of this mode's limits among ``all_limits``."""
+    chosen = {}
+    if type(saved.get('version')) is int and saved['version'] == 1:
+        for group, prefix in (('rules', ''), ('gameplay', GAMEPLAY)):
+            if isinstance(saved.get(group), dict):
+                chosen.update((prefix + key, value) for key, value in saved[group].items())
+        chosen.update((key, value) for key, value in saved.items()
+                      if key not in ('version', 'rules', 'gameplay', *all_limits))
+        if saved.get(limits) is not None:
+            chosen['matchLimits'] = saved[limits]
+    if 'allowSpectators' in access:
+        chosen['allowSpectators'] = access['allowSpectators']
+    return chosen
+
+
+def _choice_row(name, rows):
+    return next((row for row in rows if GAMEPLAY + row['key'] == name), None)
+
+
+def choice_label(name, rows=()):
+    row = _choice_row(name, rows)
+    return row['label'] if row else CHOICE_LABELS.get(name) or name.removeprefix(GAMEPLAY).replace('_', ' ')[:60]
+
+
+def choice_text(name, value, rows=()):
+    """A value as the lobby shows it."""
+    row = _choice_row(name, rows)
+    if row is not None:
+        return gameplay_text(row, value)
+    if type(value) is bool:
+        return 'On' if value else 'Off'
+    if name == 'boundary' and (value is None or isinstance(value, dict)):
+        return summary(value) if value else 'Map default'
+    if name == 'matchLimits' and isinstance(value, dict):
+        score, minutes = value.get('scoreLimit'), value.get('matchMinutes')
+        return (f"Score: {'Map default' if score is None else 'Unlimited' if score == 0 else score}, "
+                f"time: {'Map default' if minutes is None else f'{minutes} min'}")
+    if name == 'speedCaps' and isinstance(value, dict):
+        return ', '.join(f"{armor.title()} {f'{speed} km/h' if speed else 'Off'}" for armor, speed in value.items())
+    if name == 'botCount' and value == 0:
+        return 'Off'
+    if name == 'blueSide':
+        return f'Side {value}'
+    return 'Map default' if value is None else str(value)[:60]
+
+
+def _choice_preset(choices, gameplay=None):
+    """The rule set that sends these choices. The host replaces all gameplay changes at once, so the others go along."""
+    preset = {'version': 1}
+    for name, value in choices.items():
+        if name in DEFAULT_LOBBY_RULES:
+            preset.setdefault('rules', {})[name] = value
+        elif name.startswith(GAMEPLAY):
+            preset.setdefault('gameplay', dict(gameplay or {}))[name.removeprefix(GAMEPLAY)] = value
+        else:
+            preset[name] = value
+    return preset
+
+
+def _choice_fits(name, value, rows):
+    row = _choice_row(name, rows)
+    if row is not None:
+        return gameplay_accepts(row, value)
+    if name in ('stationVehicles', 'allowSpectators'):
+        return type(value) is bool
+    if name == 'blueSide':
+        return value in ('A', 'B')
+    try:
+        validated_match_rule_preset(_choice_preset({name: value}))
+    except ValueError:
+        return False
+    return True
+
+
+def plan_choices(chosen, current, rows, *, flags=True, rules=True):
+    """Split the choices for a room whose settings are ``current`` into ({name: value} to send, {name: why not}).
+
+    ``flags``: the mode is played with flags. ``rules``: the server takes lobby rules at all."""
+    todo, unused = {}, {}
+    for name, value in chosen.items():
+        if name in current:
+            if not _choice_fits(name, value, rows):
+                unused[name] = 'This server does not take this value any more.'
+            elif not _same(value, current[name]):
+                todo[name] = value
+        elif name in CHOICE_DEFAULTS and _same(value, CHOICE_DEFAULTS[name]):
+            continue
+        elif name.startswith(GAMEPLAY):
+            unused[name] = 'This server does not have this setting.'
+        elif name not in CHOICE_LABELS:
+            unused[name] = 'This Starter does not have this setting.'
+        elif name == 'stationVehicles' or name in ('flagIndicators', 'retailCapturePoint') and rules:
+            continue  # Turned off, and this map or mode has none: that is what the player chose.
+        elif name == 'boundary':
+            unused[name] = ('This server does not take boundary changes on this map.' if flags
+                            else 'This match mode has no flags, so it has no boundary rules.')
+        elif name == 'weather':
+            unused[name] = 'This map has no weather to change.'
+        else:
+            unused[name] = 'This server does not have this setting.'
+    return todo, unused
+
+
+def send_choices(act, room, todo):
+    """Send the choices and return (the last confirmed room, {name: why the server refused it}).
+
+    They go together. When the server refuses, each half goes on its own, so one refusal costs one setting."""
+    refused, lost = {}, False
+
+    def send(names, operation, **data):
+        nonlocal room, lost
+        if lost:
+            refused.update(dict.fromkeys(names, NOT_CONFIRMED))
+            return
+        try:
+            room = act(operation, **data)
+        except CommunityConnectionError:
+            lost = True
+            refused.update(dict.fromkeys(names, NOT_CONFIRMED))
+        except CommunityError as error:
+            if error.code in ('lobby_missing', 'session_invalid'):
+                raise
+            if len(names) == 1:
+                refused[names[0]] = str(error)
+                return
+            middle = len(names) // 2
+            together(names[:middle])
+            together(names[middle:])
+
+    def together(names):
+        send(names, 'rules', preset=_choice_preset({name: todo[name] for name in names}, room.get('gameplay')))
+
+    alone = [name for name in todo if name in ('stationVehicles', 'blueSide', 'allowSpectators')]
+    if grouped := [name for name in todo if name not in alone]:
+        together(grouped)
+    for name in alone:
+        if name == 'allowSpectators':
+            send([name], 'spectators', allow=todo[name])
+        else:
+            send([name], 'rules', **{name: todo[name]})
+    return room, refused
+
+
+class ChoicesNotice:
+    """The window that names each choice that isn't in use: the setting, the old value, the new value and why."""
+
+    def __init__(self, parent, entries):
+        from desktop_launcher import ACCENT, MUTED, PANEL, show_over, themed_button, themed_label, themed_window
+        self.entries = entries
+        self.window = window = themed_window(parent, 'Lobby settings changed')
+        themed_label(window, 'Some of your lobby settings are not in use', 16, bold=True).pack(anchor='w')
+        themed_label(window, 'Your choices stay saved and come back where they can be used.', color=MUTED).pack(
+            anchor='w', pady=(4, 12))
+        view = tk.Frame(window, bg=PANEL, padx=14, pady=12)
+        view.pack(fill='both', expand=True)
+        canvas = tk.Canvas(view, bg=PANEL, highlightthickness=0, borderwidth=0)
+        scroll = ttk.Scrollbar(view, orient='vertical', command=canvas.yview, style='Mutators.Vertical.TScrollbar')
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.pack(side='left', fill='both', expand=True)
+        body = tk.Frame(canvas, bg=PANEL)
+        canvas.create_window(0, 0, window=body, anchor='nw')
+        for column, title in enumerate(('Setting', 'You chose', 'Now', 'Why')):
+            themed_label(body, title, bold=True, color=ACCENT).grid(row=0, column=column, sticky='w', padx=(0, 18), pady=(0, 6))
+        for line, entry in enumerate(entries, 1):
+            for column, text in enumerate(entry):
+                themed_label(body, text, wraplength=(170, 170, 170, 260)[column]).grid(
+                    row=line, column=column, sticky='nw', padx=(0, 18), pady=3)
+        body.update_idletasks()
+        width, height = body.winfo_reqwidth(), body.winfo_reqheight()
+        limit = max(200, window.winfo_screenheight() - 360)
+        canvas.configure(width=width, height=min(height, limit), scrollregion=(0, 0, width, height))
+        if height > limit:
+            scroll.pack(side='right', fill='y')
+            window.bind('<MouseWheel>', lambda event: canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units'))
+        themed_button(window, 'OK', window.destroy).pack(anchor='e', pady=(14, 0))
+        window.bind('<Escape>', lambda _event: window.destroy())
+        show_over(window, parent)

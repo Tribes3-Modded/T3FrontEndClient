@@ -4244,6 +4244,33 @@
         "test_hidden_windows.HiddenDesktopTests.test_guard_a_window_that_cannot_be_hidden_is_refused"
       ],
       "in_game": "Not a game change. A full local test run with no window on the screen confirms it."
+    },
+    {
+      "id": "lobby-choices-kept",
+      "issues": [
+        826,
+        243
+      ],
+      "summary": "A player's lobby settings stay until the player changes them: they come back in a new lobby, on another map or mode, after a restart and on a host with defaults of its own. A choice that can't be used is named in a window and stays saved.",
+      "code": [
+        "desktop_launcher.py",
+        "boundary_controls.py",
+        "tools/build_starter_update.py"
+      ],
+      "depends_on": [
+        "desktop_launcher.lobby_values naming every setting a room takes, and every lobby control sending its change through Desktop.call_action.",
+        "The new lobby, mode and map replies each calling want_lobby_choices, and poll calling flush_lobby_choices.",
+        "The host listing each gameplay setting with its default in gameplaySettings."
+      ],
+      "guards": [
+        "test_lobby_choices.LogicTests.test_guard_every_control_is_a_setting_that_comes_back",
+        "test_lobby_choices.LogicTests.test_guard_one_refusal_costs_one_setting",
+        "test_lobby_choices.LobbyTests.test_guard_every_choice_survives_restart_map_and_mode_on_a_host_with_its_own_defaults",
+        "test_lobby_choices.LobbyTests.test_guard_a_host_default_reaches_only_settings_never_chosen",
+        "test_lobby_choices.LobbyTests.test_guard_a_refused_or_missing_choice_is_named_and_stays_saved",
+        "test_desktop_launcher.DesktopTest.test_fullscreen_remembers_applies_and_resets_mutators_after_restart"
+      ],
+      "in_game": "Not confirmed yet: choose settings, then create a new lobby, change the map and the mode, and restart the Starter."
     }
 ]
 }
