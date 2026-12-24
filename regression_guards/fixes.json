@@ -3885,7 +3885,8 @@
       ],
       "guards": [
         "test_vehicle_client.VehicleClientTests.test_guard_the_starter_logs_the_hosts_ride_end_reason",
-        "test_vehicle_client.VehicleClientTests.test_guard_an_older_starter_ignores_the_ride_end_message"
+        "test_vehicle_client.VehicleClientTests.test_guard_an_older_starter_ignores_the_ride_end_message",
+        "test_vehicle_client.VehicleClientTests.test_guard_the_starter_knows_exactly_the_hosts_reasons"
       ]
     },
     {

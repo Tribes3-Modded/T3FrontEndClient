@@ -943,6 +943,14 @@ class VehicleClientTests(unittest.TestCase):
         self.assertEqual(lines, ['VEHICLE_RIDE_END|13|' + t.split('|')[2] + '|seen=host' for t in self.ENDS])
         run("assert(camera and not camera.dead and pc.Pawn==car)")
 
+    def test_guard_the_starter_knows_exactly_the_hosts_reasons(self):
+        # The host's list (T3BackEndServer vehicle_host.lua, VehicleRideEndReasonsTests). A new reason changes both.
+        import re
+        source = (RUNTIME / 'vehicle_client.lua').read_text('utf-8')
+        table = source[source.index(' local endReasons={'):source.index(' local boostWords=')]
+        self.assertEqual(set(re.findall(r"([a-z_]+)=true", table)), {t.split('|')[2] for t in self.ENDS})
+        self.assertEqual(len(self.ENDS), 8)
+
     def test_guard_an_older_starter_ignores_the_ride_end_message(self):
         # The Starter before this message (client 53a0eea): its stationReply and orderReply are today's without the
         # end branch. Every reason, during a ride and at a station order, changes nothing and reports nothing.
