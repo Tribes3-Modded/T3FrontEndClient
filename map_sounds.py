@@ -1,0 +1,313 @@
+"""Map sounds: lua/<id>/sounds.json beside a map's map.json (T3BackEndServer#657, Tribes3MapTool#556).
+
+Where a converted map's sounds are placed and how each one plays, as the source game set them: placed emitters,
+reverb and interior zones, and the triggers that start, stop or toggle emitters. The file holds data only, never
+audio. Every sound is named by its source id (a cue or wave object path, or a Tribes 2 audio path), which the
+map's game pack resolves to its own asset (docs/SOUND_PACKS.md), so a pack can be rebuilt without re-exporting
+maps. docs/MAP_SOUNDS.md describes every field.
+
+Compatibility:
+
+* The file is optional. A map without it is valid, and ``load_optional`` returns None for it.
+* Hosts serve ``lua/<id>/*.json`` as owned map files and play nothing. A Starter that does not know the file never
+  opens it, so maps with the file stay playable on every released host and Starter.
+* ``validate`` rejects unknown fields. A new field means a new contract on both sides first, and the Map Tool
+  writes it only after that.
+
+Shared by the host and the client (shared-contracts.json); the Map Tool writes the file to these rules.
+"""
+import json
+import math
+import re
+from pathlib import Path
+
+FORMAT = 1
+FILE_NAME = 'sounds.json'
+MAX_BYTES = 4 * 1024 * 1024
+MAX_EMITTERS = 8192
+MAX_ZONES = 512
+MAX_TRIGGERS = 4096
+MAX_NOT_CARRIED = 8192
+MAX_CHOICES = 32
+MAX_PIECES = 64
+MAX_POINTS = 256
+MAX_TARGETS = 512
+MAX_CM = 1e8  # 1,000 km: far beyond any map, but finite
+SETS = {'T1': 'tribes1', 'T2': 'tribes2', 'TV': 'vengeance', 'TA': 'ascend', 'T3': 'tribes3', 'CW': 'custom'}
+DISTANCE_MODELS = ('linear', 'logarithmic', 'inverse', 'log_reverse', 'natural_sound')
+PLAY_MODES = ('continuous', 'repeat', 'once', 'event')
+STARTS = ('on', 'off')
+ACTIONS = ('play', 'stop', 'toggle', 'one_shot')
+ZONE_KINDS = ('reverb',)
+INTERIOR = ('exterior_volume', 'exterior_time_s', 'exterior_lpf', 'exterior_lpf_time_s',
+            'interior_volume', 'interior_time_s', 'interior_lpf', 'interior_lpf_time_s')
+SOURCE_ID = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:/ -]{0,255}')
+CLIP = re.compile(r'[a-z0-9_ .-]+(?:/[a-z0-9_ .-]+)*\.wav')
+PRESET = re.compile(r'[A-Za-z0-9_]{1,40}')
+TEXT = re.compile(r'[^\x00-\x1f\x7f]{1,240}')
+
+TOP = {'format', 'set', 'source_game', 'emitters', 'zones', 'triggers', 'not_carried'}
+EMITTER_REQUIRED = {'id', 'position_cm', 'sound', 'volume', 'pitch', 'distance', 'play', 'start'}
+EMITTER_OPTIONAL = {'kind', 'level', 'rotation', 'sound_class', 'high_frequency_gain', 'fade', 'attached_to',
+                    'relative_cm', 'relative_rotation', 'cone', 'outside_only'}
+DISTANCE_KEYS = {'attenuate', 'spatial', 'model', 'inner_cm', 'outer_cm', 'lpf'}
+ZONE_KEYS = {'id', 'kind', 'enabled', 'priority', 'hull', 'reverb', 'interior'}
+
+
+class MapSoundsError(ValueError):
+    pass
+
+
+def fail(where, what):
+    raise MapSoundsError(f'{where}: {what}')
+
+
+def number(value, low, high):
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
+
+def vector(value, low=-MAX_CM, high=MAX_CM):
+    return isinstance(value, list) and len(value) == 3 and all(number(part, low, high) for part in value)
+
+
+def span(value, low, high):
+    return isinstance(value, list) and len(value) == 2 and all(number(part, low, high) for part in value) \
+        and value[0] <= value[1]
+
+
+def text(value, pattern=TEXT):
+    return isinstance(value, str) and bool(pattern.fullmatch(value))
+
+
+def keys(where, value, required, optional=frozenset()):
+    if not isinstance(value, dict):
+        fail(where, 'must be an object')
+    missing, unknown = required - value.keys(), value.keys() - required - optional
+    if missing:
+        fail(where, 'missing ' + ', '.join(sorted(missing)))
+    if unknown:
+        fail(where, 'unknown ' + ', '.join(sorted(unknown)))
+
+
+def check_sound(where, sound):
+    if not isinstance(sound, dict) or len(sound) != 1:
+        fail(where, 'sound names exactly one of event, choices or clip')
+    (kind, value), = sound.items()
+    if kind == 'event':
+        if not text(value, SOURCE_ID):
+            fail(where, 'invalid event id')
+    elif kind == 'clip':
+        if not text(value, CLIP) or '..' in value.split('/'):
+            fail(where, 'invalid clip path')
+    elif kind == 'choices':
+        if not isinstance(value, list) or not 1 <= len(value) <= MAX_CHOICES:
+            fail(where, f'choices needs 1 to {MAX_CHOICES} entries')
+        for choice in value:
+            keys(where + ' choice', choice, {'wave', 'weight', 'volume', 'pitch'})
+            if (not text(choice['wave'], SOURCE_ID) or not number(choice['weight'], 0, 1e6)
+                    or not number(choice['volume'], 0, 16) or not number(choice['pitch'], 0.01, 16)):
+                fail(where, 'invalid choice')
+        if not any(choice['weight'] > 0 for choice in value):
+            fail(where, 'choices needs a positive weight')
+    else:
+        fail(where, 'sound names exactly one of event, choices or clip')
+
+
+def check_distance(where, distance):
+    if distance is None:
+        return  # the event's own attenuation decides
+    keys(where + ' distance', distance, DISTANCE_KEYS, {'db_at_max'})
+    if (type(distance['attenuate']) is not bool or type(distance['spatial']) is not bool
+            or distance['model'] not in DISTANCE_MODELS
+            or not number(distance['inner_cm'], 0, MAX_CM) or not number(distance['outer_cm'], 0, MAX_CM)
+            or distance['inner_cm'] > distance['outer_cm']
+            or 'db_at_max' in distance and not number(distance['db_at_max'], -200, 0)):
+        fail(where, 'invalid distance')
+    lpf = distance['lpf']
+    if lpf is not None:
+        keys(where + ' lpf', lpf, {'inner_cm', 'outer_cm'})
+        if not number(lpf['inner_cm'], 0, MAX_CM) or not number(lpf['outer_cm'], 0, MAX_CM) \
+                or lpf['inner_cm'] > lpf['outer_cm']:
+            fail(where, 'invalid lpf')
+
+
+def check_play(where, play):
+    if not isinstance(play, dict) or play.get('mode') not in PLAY_MODES:
+        fail(where, 'invalid play mode')
+    if play['mode'] == 'repeat':
+        keys(where + ' play', play, {'mode', 'count', 'gap_s'})
+        if type(play['count']) is not int or not -1 <= play['count'] <= 10000 or play['count'] == 0 \
+                or not span(play['gap_s'], 0, 3600):
+            fail(where, 'invalid repeat')
+    else:
+        keys(where + ' play', play, {'mode'})
+
+
+def check_emitter(row, index):
+    where = f'emitters[{index}]'
+    keys(where, row, EMITTER_REQUIRED, EMITTER_OPTIONAL)
+    if not text(row['id'], SOURCE_ID) or not vector(row['position_cm']):
+        fail(where, 'invalid id or position_cm')
+    check_sound(where, row['sound'])
+    if not span(row['volume'], 0, 16) or not span(row['pitch'], 0.01, 16):
+        fail(where, 'invalid volume or pitch range')
+    check_distance(where, row['distance'])
+    check_play(where, row['play'])
+    if row['start'] not in STARTS:
+        fail(where, 'invalid start')
+    for name in ('rotation', 'relative_rotation'):
+        if name in row and not vector(row[name], -360000, 360000):
+            fail(where, 'invalid ' + name)
+    if 'relative_cm' in row and not vector(row['relative_cm']):
+        fail(where, 'invalid relative_cm')
+    if ('relative_cm' in row or 'relative_rotation' in row) and 'attached_to' not in row:
+        fail(where, 'a relative placement needs attached_to')
+    for name in ('kind', 'level', 'sound_class', 'attached_to'):
+        if name in row and not text(row[name], SOURCE_ID):
+            fail(where, 'invalid ' + name)
+    if 'high_frequency_gain' in row and not number(row['high_frequency_gain'], 0, 16):
+        fail(where, 'invalid high_frequency_gain')
+    if 'outside_only' in row and type(row['outside_only']) is not bool:
+        fail(where, 'invalid outside_only')
+    if 'fade' in row:
+        keys(where + ' fade', row['fade'], {'in_s', 'in_volume', 'out_s', 'out_volume'})
+        if not all(number(row['fade'][name], 0, 600) for name in ('in_s', 'out_s')) \
+                or not all(number(row['fade'][name], 0, 16) for name in ('in_volume', 'out_volume')):
+            fail(where, 'invalid fade')
+    if 'cone' in row:
+        cone = row['cone']
+        keys(where + ' cone', cone, {'inside_degrees', 'outside_degrees', 'outside_volume', 'direction'})
+        if (not number(cone['inside_degrees'], 0, 360) or not number(cone['outside_degrees'], 0, 360)
+                or cone['inside_degrees'] > cone['outside_degrees'] or not number(cone['outside_volume'], 0, 1)
+                or not vector(cone['direction'], -1.0001, 1.0001)):
+            fail(where, 'invalid cone')
+
+
+def check_zone(row, index):
+    where = f'zones[{index}]'
+    keys(where, row, ZONE_KEYS)
+    if not text(row['id'], SOURCE_ID) or row['kind'] not in ZONE_KINDS or type(row['enabled']) is not bool \
+            or not number(row['priority'], -1e6, 1e6):
+        fail(where, 'invalid id, kind, enabled or priority')
+    keys(where + ' hull', row['hull'], {'pieces'})
+    pieces = row['hull']['pieces']
+    if not isinstance(pieces, list) or not 1 <= len(pieces) <= MAX_PIECES or any(
+            not isinstance(piece, list) or not 4 <= len(piece) <= MAX_POINTS or not all(map(vector, piece))
+            for piece in pieces):
+        fail(where, f'hull needs 1 to {MAX_PIECES} pieces of 4 to {MAX_POINTS} points')
+    reverb = row['reverb']
+    keys(where + ' reverb', reverb, {'apply', 'preset', 'volume', 'fade_s'})
+    if type(reverb['apply']) is not bool or not text(reverb['preset'], PRESET) \
+            or not number(reverb['volume'], 0, 16) or not number(reverb['fade_s'], 0, 600):
+        fail(where, 'invalid reverb')
+    keys(where + ' interior', row['interior'], set(INTERIOR))
+    if not all(number(row['interior'][name], 0, 600) for name in INTERIOR):
+        fail(where, 'invalid interior')
+
+
+def check_trigger(row, index, emitters):
+    where = f'triggers[{index}]'
+    keys(where, row, {'id', 'on', 'action', 'targets'})
+    if not text(row['id'], SOURCE_ID) or row['action'] not in ACTIONS:
+        fail(where, 'invalid id or action')
+    on = row['on']
+    event = on.get('event') if isinstance(on, dict) else None
+    if event == 'level_loaded':
+        keys(where + ' on', on, {'event'})
+    elif event == 'generator':
+        keys(where + ' on', on, {'event', 'generator', 'state'})
+        if not text(on['generator'], SOURCE_ID) or on['state'] not in STARTS:
+            fail(where, 'invalid generator event')
+    elif event == 'sequence':
+        keys(where + ' on', on, {'event', 'sequence', 'time_s'})
+        if not text(on['sequence'], SOURCE_ID) or not number(on['time_s'], 0, 86400):
+            fail(where, 'invalid sequence event')
+    else:
+        fail(where, 'on.event must be level_loaded, generator or sequence')
+    targets = row['targets']
+    if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_TARGETS:
+        fail(where, f'targets needs 1 to {MAX_TARGETS} entries')
+    for target in targets:
+        if row['action'] == 'one_shot':
+            keys(where + ' target', target, {'sound'}, {'position_cm', 'emitter'})
+            check_sound(where, target['sound'])
+            if ('position_cm' in target) == ('emitter' in target):
+                fail(where, 'a one-shot plays at exactly one of position_cm or emitter')
+            if 'position_cm' in target and not vector(target['position_cm']):
+                fail(where, 'invalid one-shot position')
+            if 'emitter' in target and target['emitter'] not in emitters:
+                fail(where, 'one-shot names an unknown emitter')
+        elif target not in emitters:
+            fail(where, 'targets name an unknown emitter')
+
+
+def validate(doc):
+    """Return doc after checking every rule; raise MapSoundsError otherwise."""
+    if not isinstance(doc, dict) or type(doc.get('format')) is not int or doc['format'] != FORMAT:
+        raise MapSoundsError('Map sounds need "format": 1.')
+    keys('map sounds', doc, TOP)
+    if SETS.get(doc['set']) != doc['source_game']:
+        fail('map sounds', 'set and source_game do not match')
+    for name, cap in (('emitters', MAX_EMITTERS), ('zones', MAX_ZONES), ('triggers', MAX_TRIGGERS),
+                      ('not_carried', MAX_NOT_CARRIED)):
+        if not isinstance(doc[name], list) or len(doc[name]) > cap:
+            fail('map sounds', f'{name} must be a list of at most {cap}')
+    ids = set()
+    for index, row in enumerate(doc['emitters']):
+        check_emitter(row, index)
+        if row['id'] in ids:
+            fail(f'emitters[{index}]', 'duplicate id')
+        ids.add(row['id'])
+    zone_ids = set()
+    for index, row in enumerate(doc['zones']):
+        check_zone(row, index)
+        if row['id'] in zone_ids:
+            fail(f'zones[{index}]', 'duplicate id')
+        zone_ids.add(row['id'])
+    trigger_ids = set()
+    for index, row in enumerate(doc['triggers']):
+        check_trigger(row, index, ids)
+        if row['id'] in trigger_ids:
+            fail(f'triggers[{index}]', 'duplicate id')
+        trigger_ids.add(row['id'])
+    for index, row in enumerate(doc['not_carried']):
+        keys(f'not_carried[{index}]', row, {'object', 'property', 'reason'})
+        if not all(text(row[name]) for name in ('object', 'property', 'reason')):
+            fail(f'not_carried[{index}]', 'invalid text')
+    return doc
+
+
+def load(raw):
+    """Parse and validate the bytes of a sounds.json."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw or len(raw) > MAX_BYTES:
+        raise MapSoundsError('Map sounds are empty or larger than 4 MiB.')
+
+    def pairs(items):
+        result = dict(items)
+        if len(result) != len(items):
+            raise MapSoundsError('Duplicate key in map sounds.')
+        return result
+
+    def constant(name):
+        raise MapSoundsError(f'Map sounds contain {name}.')
+    try:
+        doc = json.loads(bytes(raw).decode('utf-8'), object_pairs_hook=pairs, parse_constant=constant)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MapSoundsError('Map sounds are not valid UTF-8 JSON.') from exc
+    return validate(doc)
+
+
+def map_path(map_id):
+    """The file's path inside a map package."""
+    return f'lua/{map_id}/{FILE_NAME}'
+
+
+# FIX(map-sounds-optional) #657
+# Depends on: hosts serving lua/<id>/*.json as owned map files (portable_maps.owned_path) and Starters ignoring
+# lua files they do not read, so a map with or without sounds.json loads on every released host and Starter.
+def load_optional(folder):
+    """The validated sounds of a map folder (``lua/<id>``), or None when the map has no sounds.json."""
+    path = Path(folder) / FILE_NAME
+    if not path.is_file():
+        return None
+    return load(path.read_bytes())

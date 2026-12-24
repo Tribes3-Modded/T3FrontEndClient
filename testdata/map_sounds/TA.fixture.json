@@ -1,0 +1,329 @@
+{
+ "format": 1,
+ "set": "TA",
+ "source_game": "ascend",
+ "emitters": [
+  {
+   "id": "Katabatic:TheWorld.PersistentLevel.AmbientSoundSimple_0",
+   "kind": "AmbientSoundSimple",
+   "position_cm": [
+    15124.212,
+    33237.382,
+    15737.124
+   ],
+   "sound": {
+    "choices": [
+     {
+      "wave": "AUD_ENV_Katabatic.Water.ENV_Katabatic_WallWater_03",
+      "weight": 1.0,
+      "volume": 0.6000000238418579,
+      "pitch": 1.0
+     }
+    ]
+   },
+   "volume": [
+    0.75,
+    0.75
+   ],
+   "pitch": [
+    0.8999999761581421,
+    1.0
+   ],
+   "distance": {
+    "attenuate": true,
+    "spatial": true,
+    "model": "logarithmic",
+    "db_at_max": -60.0,
+    "inner_cm": 192.0,
+    "outer_cm": 2880.0,
+    "lpf": {
+     "inner_cm": 960.0,
+     "outer_cm": 5760.0
+    }
+   },
+   "play": {
+    "mode": "continuous"
+   },
+   "sound_class": "Ambient",
+   "start": "on",
+   "level": "Katabatic_Sound.fmap"
+  },
+  {
+   "id": "Katabatic:TheWorld.PersistentLevel.AmbientSoundNonLoop_0",
+   "kind": "AmbientSoundNonLoop",
+   "position_cm": [
+    9606.004,
+    228982.14,
+    21667.62
+   ],
+   "sound": {
+    "choices": [
+     {
+      "wave": "AUD_ENV_Katabatic.debris.ENV_Katabatic_Glacier_01",
+      "weight": 1.0,
+      "volume": 1.0,
+      "pitch": 1.0
+     },
+     {
+      "wave": "AUD_ENV_Katabatic.debris.ENV_Katabatic_Glacier_02",
+      "weight": 1.0,
+      "volume": 1.0,
+      "pitch": 1.0
+     },
+     {
+      "wave": "AUD_ENV_Katabatic.debris.ENV_Katabatic_Glacier_03",
+      "weight": 1.0,
+      "volume": 1.0,
+      "pitch": 1.0
+     },
+     {
+      "wave": "AUD_ENV_Katabatic.debris.ENV_Katabatic_Glacier_04",
+      "weight": 1.0,
+      "volume": 1.0,
+      "pitch": 1.0
+     }
+    ]
+   },
+   "volume": [
+    0.375,
+    0.75
+   ],
+   "pitch": [
+    0.699999988079071,
+    1.0
+   ],
+   "distance": {
+    "attenuate": true,
+    "spatial": true,
+    "model": "natural_sound",
+    "db_at_max": -60.0,
+    "inner_cm": 144000.0,
+    "outer_cm": 480000.0,
+    "lpf": {
+     "inner_cm": 48000.0,
+     "outer_cm": 288000.0
+    }
+   },
+   "play": {
+    "mode": "repeat",
+    "count": -1,
+    "gap_s": [
+     0.0,
+     10.0
+    ]
+   },
+   "start": "on",
+   "level": "Katabatic_Sound.fmap"
+  },
+  {
+   "id": "Katabatic:TheWorld.PersistentLevel.AmbientSound_0",
+   "kind": "AmbientSound",
+   "position_cm": [
+    39175.744,
+    27969.195,
+    27302.511
+   ],
+   "sound": {
+    "event": "AUD_ENV_Katabatic.Wind.A_CUE_ENV_Katabatic_Wind_Gust"
+   },
+   "volume": [
+    0.30000001192092896,
+    0.30000001192092896
+   ],
+   "pitch": [
+    1.0,
+    1.0
+   ],
+   "distance": null,
+   "play": {
+    "mode": "event"
+   },
+   "start": "on",
+   "level": "Katabatic_Sound.fmap"
+  },
+  {
+   "id": "Drydock:TheWorld.PersistentLevel.AmbientSoundMovable_0",
+   "kind": "AmbientSoundMovable",
+   "position_cm": [
+    -19802.471,
+    370652.85,
+    51151.204
+   ],
+   "sound": {
+    "event": "AUD_ENV_Shared_Ship.Exterior.A_CUE_Ship_Small_Engine_02"
+   },
+   "volume": [
+    1.5,
+    1.5
+   ],
+   "pitch": [
+    1.0,
+    1.0
+   ],
+   "distance": null,
+   "play": {
+    "mode": "event"
+   },
+   "high_frequency_gain": 2.0,
+   "start": "on",
+   "attached_to": "Drydock:TheWorld.PersistentLevel.InterpActor_4",
+   "relative_cm": [
+    16481.749,
+    -8980.05,
+    -17922.716
+   ],
+   "level": "Drydock_Ter.fmap"
+  },
+  {
+   "id": "Drydock:TheWorld.PersistentLevel.AmbientSound_100",
+   "kind": "AmbientSound",
+   "position_cm": [
+    48121.234,
+    -6521.61,
+    16829.394
+   ],
+   "sound": {
+    "event": "AUD_ENV_DryDock.debris.A_CUE_Drydock_Orbital_Debris_Rock"
+   },
+   "volume": [
+    1.0,
+    1.0
+   ],
+   "pitch": [
+    1.0,
+    1.0
+   ],
+   "distance": null,
+   "play": {
+    "mode": "event"
+   },
+   "start": "off",
+   "level": "Drydock_Sound.fmap"
+  },
+  {
+   "id": "Walledin:TheWorld.PersistentLevel.AmbientSoundSimple_0",
+   "kind": "AmbientSoundSimple",
+   "position_cm": [
+    -1.495,
+    7.327,
+    17893.267
+   ],
+   "sound": {
+    "choices": [
+     {
+      "wave": "AUD_ENV_Walled_In.Laser_Prop.AUD_ENV_WalledIn_LaserProp_LP_1",
+      "weight": 1.0,
+      "volume": 1.0,
+      "pitch": 1.0
+     }
+    ]
+   },
+   "volume": [
+    0.8250000178813934,
+    0.8250000178813934
+   ],
+   "pitch": [
+    1.7999999523162842,
+    1.7999999523162842
+   ],
+   "distance": {
+    "attenuate": true,
+    "spatial": true,
+    "model": "natural_sound",
+    "db_at_max": -60.0,
+    "inner_cm": 192.0,
+    "outer_cm": 6720.0,
+    "lpf": null
+   },
+   "play": {
+    "mode": "continuous"
+   },
+   "sound_class": "Ambient",
+   "start": "on",
+   "level": "TrArena-Walledin_Sound.fmap"
+  }
+ ],
+ "zones": [
+  {
+   "id": "Walledin:TheWorld.PersistentLevel.ReverbVolume_0",
+   "kind": "reverb",
+   "enabled": true,
+   "priority": 0.0,
+   "hull": {
+    "pieces": [
+     [
+      [
+       6973.441,
+       -952.317,
+       16834.56
+      ],
+      [
+       6973.438,
+       952.322,
+       16834.56
+      ],
+      [
+       3962.879,
+       952.318,
+       16834.56
+      ],
+      [
+       6512.641,
+       -952.318,
+       17909.76
+      ],
+      [
+       3962.882,
+       -952.321,
+       16834.56
+      ],
+      [
+       3962.879,
+       952.318,
+       17909.76
+      ],
+      [
+       3962.882,
+       -952.321,
+       17909.76
+      ],
+      [
+       6512.638,
+       952.321,
+       17909.76
+      ]
+     ]
+    ]
+   },
+   "reverb": {
+    "apply": true,
+    "preset": "StoneRoom",
+    "volume": 0.25,
+    "fade_s": 0.5
+   },
+   "interior": {
+    "exterior_volume": 1.0,
+    "exterior_time_s": 0.5,
+    "exterior_lpf": 1.0,
+    "exterior_lpf_time_s": 0.5,
+    "interior_volume": 1.0,
+    "interior_time_s": 0.5,
+    "interior_lpf": 1.0,
+    "interior_lpf_time_s": 0.5
+   }
+  }
+ ],
+ "triggers": [],
+ "not_carried": [
+  {
+   "object": "Katabatic:TheWorld.PersistentLevel.AmbientSoundSimple_0",
+   "property": "bIsPlaying",
+   "reason": "saved play state; UE3 sets it at level start"
+  },
+  {
+   "object": "(map)",
+   "property": "Kismet and Matinee",
+   "reason": "trigger rows come with #556 part C, after #488"
+  }
+ ]
+}

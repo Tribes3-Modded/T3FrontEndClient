@@ -1,7 +1,7 @@
 # M5: Map platform, audio and environment (client side)
 
 - Status: in progress
-- Updated: 2026-12-22
+- Updated: 2026-12-23
 - Target: not set
 - Repos: client, backend
 
@@ -166,3 +166,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-22: Client velocity zones (#760) merged with current test (fca3147); no conflicts, #766 touched no launcher or zone code. Targeted tests, the fix registry (141) and check_source pass. Local only until the push slot; zones stay off until the jet limit is read (T3BackEndServer#1009).
 - 2026-12-22: Client velocity zones (#760, PR #768): an error in a zone's part of a tick (the clock, GetGravityZ, MaxAcceleration) turns only the zones off and the local pawn's launchers keep running; shared launchers.lua and its contract hash updated with the backend's. Guard test_a_zone_error_leaves_the_launchers_running. Not run in game.
 - 2026-12-22: Launchers never read the pawn's velocity: only the zone step reads it and a zone scale reuses that reading; an unreadable velocity turns only the zones off and a launcher in the same tick still fires. Guards and revert proofs added; every test module that loads launchers.lua passes (dev/aoakeley, #1020/#768). Not verified in game. (client)
+- 2026-12-23: T3BackEndServer#657: shared copy of the map sound file contract (map_sounds.py and fixtures), pinned in shared-contracts.json. Validation only; the Starter does not read the file yet. Contract tests pass; branch dev/aoakeley; not released.

@@ -3184,6 +3184,25 @@
         "test_release_listing_pages.LinuxListingPages.test_a_stable_release_without_a_linux_record_does_not_end_the_lookup",
         "test_release_listing_pages.LinuxListingPages.test_linux_switch_reads_the_paged_listing_by_default"
       ]
+    },
+    {
+      "id": "map-sounds-optional",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657: lua/<id>/sounds.json is optional. A map without it loads as before, and the file sits where hosts already serve owned map files and Starters ignore files they do not read, so maps with or without it stay playable on every released host and Starter.",
+      "code": [
+        "map_sounds.py"
+      ],
+      "depends_on": [
+        "Starters reading only the lua files they know.",
+        "Hosts serving lua/<id>/*.json as owned map files."
+      ],
+      "guards": [
+        "test_map_sounds.CompatibilityTests.test_a_map_without_sounds_json_loads_as_none",
+        "test_map_sounds.CompatibilityTests.test_a_map_with_sounds_json_loads_it"
+      ],
+      "in_game": "No playback yet; placement data and validation only."
     }
   ]
 }

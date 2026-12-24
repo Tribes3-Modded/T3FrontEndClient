@@ -1,0 +1,81 @@
+{
+ "format": 1,
+ "set": "T2",
+ "source_game": "tribes2",
+ "emitters": [
+  {
+   "id": "Katabatic.mis:AudioEmitter.1",
+   "kind": "AudioEmitter",
+   "position_cm": [
+    30425.01,
+    -21967.47,
+    18236.085
+   ],
+   "sound": {
+    "clip": "fx/environment/moaningwind1.wav"
+   },
+   "volume": [
+    1.0,
+    1.0
+   ],
+   "pitch": [
+    1.0,
+    1.0
+   ],
+   "distance": {
+    "attenuate": false,
+    "spatial": false,
+    "model": "linear",
+    "inner_cm": 2100.0,
+    "outer_cm": 134400.0,
+    "lpf": null
+   },
+   "play": {
+    "mode": "continuous"
+   },
+   "start": "on",
+   "outside_only": true
+  },
+  {
+   "id": "Training2.mis:AudioEmitter.1",
+   "kind": "AudioEmitter",
+   "position_cm": [
+    35038.71,
+    16964.955,
+    7568.4
+   ],
+   "sound": {
+    "clip": "fx/environment/sandpatter1.wav"
+   },
+   "volume": [
+    1.0,
+    1.0
+   ],
+   "pitch": [
+    1.0,
+    1.0
+   ],
+   "distance": {
+    "attenuate": true,
+    "spatial": true,
+    "model": "linear",
+    "inner_cm": 2100.0,
+    "outer_cm": 10500.0,
+    "lpf": null
+   },
+   "play": {
+    "mode": "repeat",
+    "count": -1,
+    "gap_s": [
+     10.0,
+     30.0
+    ]
+   },
+   "start": "on",
+   "outside_only": false
+  }
+ ],
+ "zones": [],
+ "triggers": [],
+ "not_carried": []
+}
