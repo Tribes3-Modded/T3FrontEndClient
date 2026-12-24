@@ -273,6 +273,9 @@ class ExtensionTests(unittest.TestCase):
     def test_bad_cues_are_refused(self):
         for edit in (lambda c: c.update(delay={'speed_m_s': 0, 'horizontal': True}),
                      lambda c: c.update(delay={'speed_m_s': 330}),
+                     lambda c: c.update(delay={'speed_m_s': 330, 'horizontal': 1}),
+                     lambda c: c.update(volume=[1, 17]),
+                     lambda c: c.update(pitch=[0, 1]),
                      lambda c: c.update(position_cm=[0, 0, 0]),
                      lambda c: c['sound']['choices'][0].update(wave='AUD.Thunder'),
                      lambda c: c['sound']['choices'][0].pop('clip'),
@@ -306,13 +309,18 @@ class ExtensionTests(unittest.TestCase):
 
     def test_hull_planes_match_their_pieces(self):
         for planes in ([], [BOX_PLANES, BOX_PLANES], [BOX_PLANES[:3]], [[[0, 0, 2, 1]] + BOX_PLANES[1:]],
-                       [[[0, 0, 1]] + BOX_PLANES[1:]]):
+                       [[[0, 0, 1]] + BOX_PLANES[1:]], [[BOX_PLANES[0], [0.5, 0, 0, 200]] + BOX_PLANES[2:]],
+                       [[[1, 0, 0, -10]] + BOX_PLANES[1:]]):
             bad = extended()
             bad['zones'][-1]['hull']['planes'] = planes
             self.assertRejected(bad)
+        doc = extended()
+        doc['zones'][-1]['hull']['planes'][0][1][3] = 400.9  # within 1 cm of its corner
+        self.assertIs(validate(doc), doc)
         bad = extended()
         bad['zones'][-1]['interior'] = {'exterior_volume': 1}
         self.assertRejected(bad)
+
 
 if __name__ == '__main__':
     unittest.main()

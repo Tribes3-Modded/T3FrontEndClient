@@ -33,7 +33,7 @@ MAX_NOT_CARRIED = 8192
 MAX_CHOICES = 32
 MAX_PIECES = 64
 MAX_POINTS = 256
-MAX_PLANES = 256
+MAX_PLANES = 2 * MAX_POINTS - 4  # the most faces a convex hull of MAX_POINTS points can have
 MAX_TARGETS = 512
 MAX_CM = 1e8  # 1,000 km: far beyond any map, but finite
 SETS = {'T1': 'tribes1', 'T2': 'tribes2', 'TV': 'vengeance', 'TA': 'ascend', 'T3': 'tribes3', 'CW': 'custom'}
@@ -233,6 +233,10 @@ def check_zone(row, index):
                 not isinstance(piece, list) or not 4 <= len(piece) <= MAX_PLANES or not all(map(plane, piece))
                 for piece in planes):
             fail(where, f'hull planes need one list of 4 to {MAX_PLANES} unit planes per piece')
+        # The planes are the piece's own: every corner is inside them, within 1 cm, or the zone could never match.
+        for piece, faces in zip(pieces, planes):
+            if any(nx * x + ny * y + nz * z > d + 1 for x, y, z in piece for nx, ny, nz, d in faces):
+                fail(where, 'hull planes leave out a corner of their piece')
     reverb = row['reverb']
     keys(where + ' reverb', reverb, {'apply', 'preset', 'volume', 'fade_s'})
     if type(reverb['apply']) is not bool or not text(reverb['preset'], PRESET) \
