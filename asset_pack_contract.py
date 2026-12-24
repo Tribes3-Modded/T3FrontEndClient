@@ -384,6 +384,97 @@ VEHICLE_SEATS = {'grav_cycle': ('Seat_Driver', 'Seat_Rear'),
                  'assault_tank': ('Seat_Driver', 'Seat_Top'), 'scout_flier': ('Seat_Driver',)}
 
 
+# FIX(asset-pack-flipbooks) #1070: the player gets each played flipbook's entry end times and frame textures, and
+# each played sequence's flipbooks and thread, only when the pack carries them. The runtime re-checks every field the
+# validator checks: a bad flipbook, flipbook row or thread drops that row alone, never the animation or the others.
+# frames[k] is a 1-based index into textures (a Lua list).
+# Depends on: validate_asset_pack.check_flipbooks having checked materials[].ifl and sequences before publishing.
+FLIPBOOK_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}')
+FLIPBOOK_ASSET = re.compile(r'/Game/Community/AssetPacks/[A-Za-z0-9_/.-]{1,400}')
+FLIPBOOK_FPS = 120
+FLIPBOOK_SECONDS = 600
+FLIPBOOK_PARAMETERS = 8
+THREAD_PRIORITY_RANGE = (-(1 << 31), (1 << 31) - 1)
+SCENERY_ERRORS = (TypeError, ValueError, AttributeError, KeyError, IndexError, ArithmeticError)
+
+
+def _flipbook(row, root):
+    """One material slot's flipbook for the player, or None when anything in it is out of shape."""
+    try:
+        ifl = row['ifl']
+        fps = ifl['fps']
+        if (type(row['slot']) is not int or type(fps) is not int or not 1 <= fps <= FLIPBOOK_FPS
+                or ifl.get('missing_frames') or not isinstance(ifl['parameter'], list)
+                or not 1 <= len(ifl['parameter']) <= FLIPBOOK_PARAMETERS
+                or len(set(map(repr, ifl['parameter']))) != len(ifl['parameter'])
+                or not all(isinstance(name, str) and FLIPBOOK_NAME.fullmatch(name) for name in ifl['parameter'])):
+            return None
+        assets = {}
+        for frame in ifl['unique_frames']:
+            asset = frame['asset']
+            if (not isinstance(asset, str) or not FLIPBOOK_ASSET.fullmatch(asset) or '..' in asset
+                    or not asset.startswith(root + '/')):
+                return None
+            assets[frame['texture']] = asset
+        textures = list(dict.fromkeys(assets.values()))
+        tick, ends, frames = 0, [], []
+        for frame in ifl['frames']:
+            hold = frame['duration_frames']
+            if type(hold) is not int or hold < 1:
+                return None
+            tick += hold
+            # Checked before dividing, so the end times stay small; ArithmeticError is the backstop.
+            if tick > fps * FLIPBOOK_SECONDS:
+                return None
+            ends.append(tick / fps)
+            frames.append(textures.index(assets[frame['texture']]) + 1)
+        if not frames or tick != ifl['total_ticks']:
+            return None
+        return dict(slot=row['slot'], parameters=list(ifl['parameter']), textures=textures, ends=ends,
+                    frames=frames, total=tick / fps)
+    except SCENERY_ERRORS:
+        return None
+
+
+def _scenery_flipbooks(model, played, sequences):
+    """The player's flipbooks: one per material slot that a played sequence's flipbooks list.
+
+    A list with a missing frame image isn't animated: its slot keeps entry 0."""
+    wanted = {slot for name in played for slot in (_scenery_sequence(sequences[name]).get('flipbooks') or {})
+              .get('slots', ())}
+    mesh = model.get('mesh')
+    root = '/'.join(mesh.split('/')[:6]) if isinstance(mesh, str) and FLIPBOOK_ASSET.fullmatch(mesh) else None
+    out = []
+    for row in model.get('materials') or ():
+        if not root or not isinstance(row, dict) or 'ifl' not in row or row.get('slot') not in wanted:
+            continue
+        book = _flipbook(row, root)
+        if book:
+            out.append(book)
+    return sorted(out, key=lambda row: row['slot'])
+
+
+def _scenery_sequence(row):
+    out = dict(name=row['name'], asset=row['asset'], length=float(row['length']), rate=float(row.get('rate', 1.0)))
+    flipbooks, thread = row.get('flipbooks'), row.get('thread')
+    try:
+        slots, start = flipbooks['slots'], flipbooks['start']
+        if (isinstance(slots, list) and slots and all(type(slot) is int for slot in slots)
+                and type(start) in (int, float) and math.isfinite(start) and 0 <= start <= FLIPBOOK_SECONDS):
+            out['flipbooks'] = dict(slots=list(slots), start=float(start))
+    except SCENERY_ERRORS:
+        pass
+    try:
+        if (type(thread['priority']) is int
+                and THREAD_PRIORITY_RANGE[0] <= thread['priority'] <= THREAD_PRIORITY_RANGE[1]
+                and type(thread['blend']) is bool and isinstance(thread['name'], str)
+                and FLIPBOOK_NAME.fullmatch(thread['name'])):
+            out['thread'] = dict(name=thread['name'], priority=thread['priority'], blend=thread['blend'])
+    except SCENERY_ERRORS:
+        pass
+    return out
+
+
 def _scenery_animation(entry):
     """The client player's part of a station or pad's model.animation (#889, T3FrontEndClient#638), or None.
 
@@ -419,6 +510,19 @@ def _scenery_animation(entry):
                 or not all(vector(row['axis']) for row in out['spins'])):
             return None
         lua_value(out)
+        try:
+            timed = [_scenery_sequence(sequences[name]) for name in sorted(played)]
+            flipbooks = _scenery_flipbooks(entry['model'], played, sequences)
+            extra = dict(sequences=timed, **({'flipbooks': flipbooks} if flipbooks else {}))
+            # FIX(asset-pack-scenery-loop) #1083: a rest the source loops for as long as the object exists (T2's
+            # cyclic Power) reaches the player as loop, only when the pack says so.
+            # Depends on: validate_asset_pack.check_animation checking states.loop and refusing to reverse it.
+            if animation['states'].get('loop') is True:
+                extra['loop'] = True
+            lua_value(extra)
+            out.update(extra)
+        except SCENERY_ERRORS + (AssetPackError,):
+            pass
         return out
     except (TypeError, ValueError, AttributeError, KeyError, StopIteration, AssetPackError):
         return None

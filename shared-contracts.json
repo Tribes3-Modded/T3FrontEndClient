@@ -27,7 +27,7 @@
     "store_transfer.py": "f425b6374f4161a55c8df804b0592885834df154fa1022603af7edad37a821fa",
     "map_info.py": "fdab65806726ac2f9ce447b1746d1e42d46ded6ce993493817f79e5a7b3d4746",
     "skin_contract.py": "eb8eb709352c3cedf8bcc414c446a2da12b5a90c5de6ee0f4c7b72af0d142514",
-    "asset_pack_contract.py": "2b58e16f149afe1f2a77b5adfdd92a4f2933028e93fe03736d7b79f4fb24bb38",
+    "asset_pack_contract.py": "8feff9de1968802279921156a602794804ed3c497ced2638d9edf2fa5f2f08a1",
     "runtime-fixes/asset_pack_shapes.lua": "97f8606a3093d57dda4cd603efbd1c470bb2ff2123e52862cbfbeada2ecd1af4",
     "testdata/asset_packs/TA-BASE.fixture.json": "3196a4799acec43a566dcc87e97ae7567abebdfae2ecefb38408104f15be44a0",
     "runtime-fixes/vehicle_fleet.lua": "e478d188dadc48a1ca57f7d3427b5688421882357df5a3c5de2eabd71c531f8a",

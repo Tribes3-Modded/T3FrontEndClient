@@ -30,6 +30,40 @@ return function(env)
   assert(valid(obj) and obj:GetFullName()=='AnimSequence '..full,'anim_asset='..path)
   return obj
  end
+ -- FIX(vehicle-anim-threads) T3BackEndServer#1070: each thread keeps its own clock (position, rate, start time), so a
+ -- trigger replaces only the clip on its own thread. The mesh shows the clip started last; when that clip ends, the
+ -- clip it replaced is shown again at its own thread's position, as T2's two threads keep running side by side.
+ -- Depends on: asset_pack_contract._scenery_sequence passing thread only when the pack carries it; a pack without
+ -- threads keeping one thread ('main'), which plays exactly as before.
+ -- FIX(vehicle-anim-loop) T3FrontEndClient#795: a rest the pack marks looping (T2's cyclic Power) loops for as long
+ -- as the model lives: its clock wraps, so it never ends and the flipbooks it drives keep cycling.
+ -- Depends on: asset_pack_contract passing loop only when states.loop is true; the validator refusing to reverse a
+ -- looping rest, so a looping clock only ever runs forward.
+ local function clock(th,now)
+  local p=th.pos+th.rate*(now-th.at)
+  if th.loop and th.length>0 then return p%th.length end
+  return math.min(math.max(p,0),th.length)
+ end
+ -- A looping clock wraps below its length, so a looping clip never ends.
+ local function ended(th,now)
+  local p=clock(th,now)
+  return (th.rate>0 and p>=th.length) or (th.rate<0 and p<=0)
+ end
+ local function show(item,key,th,now,pos)
+  local c=item.source
+  -- FIX(vehicle-anim-mode-arguments) #664: UE 5.3's SetAnimationMode(mode, bForceInitAnimScriptInstance) through
+  -- UE4SS needs every parameter (no defaults); with one, every station and pad went static on .010.
+  -- Depends on: UE4SS refusing a UFunction call that omits a parameter; EAnimationMode 1 = AnimationSingleNode.
+  -- Only the playing sequence is held by the component. A Lua reference
+  -- to a previous sequence can outlive the asset after garbage collection.
+  local asset=load(th.anim.path)
+  c:SetAnimationMode(SINGLE_NODE,true)
+  c:SetAnimation(asset)
+  c:SetPlayRate(th.rate)
+  c:SetPosition(pos,false)
+  c:Play(th.loop==true)
+  item.playing,item.started,item.shown=th.name,now,key
+ end
  -- FIX(vehicle-anim-reverse) T3BackEndServer#1070: a trigger row may play its child in reverse (last frame back to
  -- the first, then hold it) and may resume from where that child is, as T2's setThreadDir does.
  -- Depends on: asset_pack_contract._scenery_animation passing direction and resume only when the pack carries them;
@@ -38,24 +72,103 @@ return function(env)
   local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
   local c=item.source
   local reverse=row~=nil and row.direction=='reverse'
-  if row~=nil and row.resume==true and item.playing==name then
-   c:SetPlayRate(reverse and -anim.rate or anim.rate)
-   c:Play(false)
-   item.started=now
+  local key=anim.thread
+  local was=item.threads[key]
+  local resume=row~=nil and row.resume==true and was~=nil and was.name==name
+  local th={name=name,anim=anim,length=anim.length,rate=reverse and -anim.rate or anim.rate,at=now,
+            pos=resume and clock(was,now) or (reverse and anim.length or 0),
+            loop=item.spec.loop==true and name==item.spec.rest and not reverse}
+  item.threads[key]=th
+  if resume and item.playing==name then
+   c:SetPlayRate(th.rate)
+   c:Play(th.loop==true)
+   item.started,item.shown=now,key
    return
   end
-  -- FIX(vehicle-anim-mode-arguments) #664: UE 5.3's SetAnimationMode(mode, bForceInitAnimScriptInstance) through
-  -- UE4SS needs every parameter (no defaults); with one, every station and pad went static on .010.
-  -- Depends on: UE4SS refusing a UFunction call that omits a parameter; EAnimationMode 1 = AnimationSingleNode.
-  -- Only the playing sequence is held by the component. A Lua reference
-  -- to a previous sequence can outlive the asset after garbage collection.
-  local asset=load(anim.path)
-  c:SetAnimationMode(SINGLE_NODE,true)
-  c:SetAnimation(asset)
-  c:SetPlayRate(reverse and -anim.rate or anim.rate)
-  c:SetPosition(reverse and anim.length or 0,false)
-  c:Play(false)
-  item.playing,item.started=name,now
+  show(item,key,th,now,th.pos)
+ end
+ -- The clip shown has ended: show the latest-started other thread's clip at its own position. An end is handled
+ -- once, and a clip shown already ended counts as handled, so the mesh never switches back and forth.
+ local function uncover(item,now)
+  local shown=item.threads[item.shown]
+  if not shown or shown.done or not ended(shown,now) then return end
+  shown.done=true
+  local best,bestKey
+  for _,row in ipairs(item.spec.sequences) do
+   local key=item.anims[row.name].thread
+   local th=item.threads[key]
+   if key~=item.shown and th and th.name==row.name and (not best or th.at>best.at) then best,bestKey=th,key end
+  end
+  if best then
+   show(item,bestKey,best,now,clock(best,now))
+   best.done=ended(best,now)
+  end
+ end
+ -- FIX(vehicle-anim-flipbooks) T3BackEndServer#1070: a flipbook has no clock of its own. It shows the entry for its
+ -- driving thread's time (the clip's position plus that sequence's start on the flipbook timeline), so it pauses,
+ -- wraps, reverses and resumes with the clip; with no driving thread it shows entry 0. The driving thread is the
+ -- first whose clip lists the slot: non-blend before blend, then higher priority, then sequence name (T2's order
+ -- between equal threads is unstable, so the pack marks such a shape open). A frame is a texture swap on a
+ -- dynamic instance of the slot's material, only when the entry changes, on every parameter the slot binds its texture
+ -- to (a self-illuminating slot binds it as diffuse and emissive, so the glow changes with it).
+ -- Depends on: asset_pack_contract._scenery_flipbooks passing ends, frames (1-based texture indices), total,
+ -- parameters and textures; the dynamic instances being made before the spin copy takes the component's materials.
+ local function entryAt(f,time)
+  -- Only a time past the total wraps (T2 truncates toward zero), so a time before the list shows entry 0.
+  if f.total>0 and time>f.total then time=time-f.total*math.floor(time/f.total) end
+  for k,e in ipairs(f.ends) do if time<=e+1e-6 then return k end end
+  return #f.ends
+ end
+ local function flipbook(row,c)
+   local f={slot=row.slot,parameters={},ends=row.ends,frames=row.frames,total=row.total,textures={}}
+   for i,name in ipairs(row.parameters) do f.parameters[i]=FName(name) end
+   assert(#f.parameters>0,'flipbook_parameters')
+   for i,path in ipairs(row.textures) do
+    local full=path..'.'..assert(path:match('([^/]+)$'),'flipbook_texture_path')
+    local t=StaticFindObject(full)
+    if not valid(t) then t=env.load(full) end
+    assert(valid(t) and t:GetFullName()=='Texture2D '..full,'flipbook_texture='..path)
+    f.textures[i]=t
+   end
+   f.mid=c:CreateDynamicMaterialInstance(row.slot,nil,FName('None'))
+   assert(valid(f.mid),'flipbook_material='..tostring(row.slot))
+   return f
+ end
+ -- Art on art: a flipbook that can't be set up leaves its own slot as cooked, never the others or the model.
+ local function flipbooks(item,c)
+  local list={}
+  for _,row in ipairs(item.spec.flipbooks) do
+   local ok,f=pcall(flipbook,row,c)
+   if ok then list[#list+1]=f
+   else
+    report(item,'ASSET_PACK_FLIPBOOK_STATIC','|reason='..tostring(f):gsub('[\r\n|]',' '):sub(1,120)..'|slot='..tostring(row.slot))
+   end
+  end
+  return #list>0 and list or nil
+ end
+ local function flip(item,now)
+  for _,f in ipairs(item.flips) do
+   local best,rank,start
+   for index,row in ipairs(item.spec.sequences) do
+    local th=item.threads[item.anims[row.name].thread]
+    if th and th.name==row.name and row.flipbooks then
+     for _,slot in ipairs(row.flipbooks.slots) do
+      if slot==f.slot then
+       local t=row.thread or {}
+       local r={t.blend and 1 or 0,-(t.priority or 0),index}
+       if not rank or r[1]<rank[1] or (r[1]==rank[1] and (r[2]<rank[2] or (r[2]==rank[2] and r[3]<rank[3]))) then
+        best,rank,start=th,r,row.flipbooks.start
+       end
+      end
+     end
+    end
+   end
+   local entry=best and entryAt(f,clock(best,now)+start) or 1
+   if entry~=f.entry then
+    for _,name in ipairs(f.parameters) do f.mid:SetTextureParameterValue(name,f.textures[f.frames[entry]]) end
+    f.entry=entry
+   end
+  end
  end
  -- The poseable copy that carries TA's spin controls on top of the played sequence.
  local function dropSpin(item)
@@ -82,11 +195,13 @@ return function(env)
  local function bind(item,c,now)
   item.source,item.owner=c,c:GetOwner()
   assert(valid(item.owner) and item.owner.bReplicates==false and c:GetCollisionEnabled()==0,'anim_owner')
-  item.anims={}
+  item.anims,item.threads={},{}
   for _,row in ipairs(item.spec.sequences) do
    load(row.asset) -- validate every sequence before enabling the station
-   item.anims[row.name]={path=row.asset,length=row.length,rate=row.rate}
+   item.anims[row.name]={path=row.asset,length=row.length,rate=row.rate,thread=row.thread and row.thread.name or 'main'}
+   item.threaded=item.threaded or row.thread~=nil
   end
+  if item.spec.flipbooks then item.flips=flipbooks(item,c) end
   pcall(function() c.bForceRefpose=false end)
   play(item,item.spec.rest,now)
   item.checks=0
@@ -242,6 +357,14 @@ return function(env)
       end
      end
      if item.waiting and now>=item.waiting then guarded(item,fire,item,'boarded',now) end
+     if item.threaded then guarded(item,uncover,item,now) end
+     if item.flips then
+      local ok,why=pcall(flip,item,now)
+      if not ok then
+       item.flips=nil
+       report(item,'ASSET_PACK_FLIPBOOK_STATIC','|reason='..tostring(why):gsub('[\r\n|]',' '):sub(1,120))
+      end
+     end
     end
    end
   end
