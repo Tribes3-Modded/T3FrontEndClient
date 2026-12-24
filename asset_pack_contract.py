@@ -394,8 +394,15 @@ def _scenery_animation(entry):
         animation = entry['model']['animation']
         rest = animation['states']['rest']
         sequences = {row['name']: row for row in animation['sequences']}
-        triggers = [dict(event=row['event'], play=row['play'], **({'spin': row['spin']} if 'spin' in row else {}))
+        # FIX(asset-pack-trigger-reverse) #1070: direction and resume reach the client player only when the pack
+        # carries them, so a pack without them plays exactly as before.
+        # Depends on: validate_asset_pack.check_animation having checked both before publishing.
+        triggers = [dict(event=row['event'], play=row['play'],
+                         **{key: row[key] for key in ('spin', 'direction', 'resume') if key in row})
                     for row in animation['triggers']]
+        if any(row.get('direction', 'forward') not in ('forward', 'reverse')
+               or type(row.get('resume', False)) is not bool for row in triggers):
+            raise AssetPackError('A trigger plays forward or reverse, and resume is true or false.')
         played = {rest, *(row['play'] for row in triggers)}
         out = dict(bones=list(animation['bones']), rest=rest, rest_pose=sequences[rest]['poses']['first'],
                    sequences=[dict(name=name, asset=sequences[name]['asset'], length=float(sequences[name]['length']),

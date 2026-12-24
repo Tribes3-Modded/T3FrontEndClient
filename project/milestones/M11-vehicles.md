@@ -18,6 +18,7 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 
 - [ ] #258 Starter vehicle client, controls and presentation
 - [ ] #638 Asset pack animation player: TA station and pad first
+- [ ] #790 Play asset pack animations in reverse when a trigger asks (backend #1070)
 - [ ] #664 TA station and pad never animate: SetAnimationMode called without its second argument
 - [x] #644 Vehicle station and pad stay drawn and solid with stations off (TA behaviour kept)
 - [ ] #667 Vehicle order before the match starts closes the client (backend #907)
@@ -88,3 +89,5 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: #774 (backend #1037), dev/aoakeley: vehicles hold a steady speed and slide along walls instead of stopping, the same way on the host. New shared vehicle_motion.lua. Offline tests only, not run in game.
 - 2026-12-23: #774: the Shrike's no-throttle slowing moved into the shared vehicle_motion.lua, unchanged; the shared vehicle station file follows the host's empty vehicles (T3BackEndServer#1035). Local, offline tests only.
 - 2026-12-23: #774 (backend #1037): the Grav Cycle and the Beowulf drive uphill as in TA. The Grav Cycle slows down as a face gets steeper and stops at about 71 degrees, the Beowulf at about 45. At 66 degrees the Grav Cycle climbs 99 m in 10 s, 136 m boosting (TA: 119 and 181, planned with backend #1037 PR 2). Offline tests only.
+- 2026-12-23: T3FrontEndClient#790 (backend #1070), local branch rev1070, not pushed: vehicle_anim.lua plays a trigger row in reverse and resumes a playing sequence by turning its direction; the shared asset_pack_contract.py passes direction and resume. Fake-component tests only; not checked in game.
+- 2026-12-23: T3FrontEndClient#790 review (Server manager, approved): dropped an unused field in vehicle_anim.lua. Only the station and pad events fire today; the T2 flag stand case needs flag_taken and flag_home wiring first. Local, not pushed.

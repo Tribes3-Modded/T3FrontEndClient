@@ -1509,6 +1509,23 @@
       "in_game": "pending: needs the animated TA-BASE pinned on the host and client"
     },
     {
+      "id": "asset-pack-trigger-reverse",
+      "issues": [1070],
+      "summary": "The client's copy of the shared contract passes a trigger row's direction (forward or reverse) and resume to the player only when the pack carries them, and leaves the animation out (static model) when either is malformed (T3BackEndServer#1070).",
+      "code": [
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "asset_pack_contract.py staying byte-identical with the backend copy (shared-contracts.json pin).",
+        "vehicle_anim.lua reading direction and resume (vehicle-anim-reverse)."
+      ],
+      "guards": [
+        "test_asset_packs.SceneryAnimationTest.test_a_reverse_row_reaches_the_player_only_when_the_pack_carries_it",
+        "test_asset_packs.SceneryAnimationTest.test_the_station_row_carries_its_rest_pose_triggers_and_touch_cylinder"
+      ],
+      "in_game": "pending: no published pack uses the fields yet; only use_enter, use_leave, request and boarded fire (station and pad), so the T2 flag stand case needs its event wiring first"
+    },
+    {
       "id": "vehicle-station-missing-pawn",
       "issues": [638],
       "summary": "Skip teammates with missing or invalid pawns so the station still deploys for a later teammate and folds when the last occupant loses their pawn.",
@@ -1541,6 +1558,23 @@
         "test_vehicle_client.VehicleClientTests.test_the_pad_spin_belongs_to_the_animation_player_not_the_lamps"
       ],
       "in_game": "pending: needs the cooked AnimSequences (Tribes3MapTool#419) and a native check"
+    },
+    {
+      "id": "vehicle-anim-reverse",
+      "issues": [1070],
+      "summary": "A trigger row may play its child in reverse (from the last frame back to the first, holding it) and may resume: when the row's child is the one playing it keeps the position and only turns the direction, as T2's setThreadDir does (exterior flag stand, vehicle station); on another child it starts from the end (reverse) or the start. Rows without the fields play exactly as before (T3BackEndServer#1070).",
+      "code": [
+        "runtime-fixes/vehicle_anim.lua"
+      ],
+      "depends_on": [
+        "asset_pack_contract._scenery_animation passing direction and resume (asset-pack-trigger-reverse).",
+        "UE's single node instance playing a negative rate backwards and holding the first frame when not looping."
+      ],
+      "guards": [
+        "test_vehicle_anim.VehicleAnimationTests.test_a_reverse_row_plays_back_from_the_end_and_resume_only_turns_it",
+        "test_vehicle_anim.VehicleAnimationTests.test_a_resume_row_on_another_sequence_starts_it_from_its_end"
+      ],
+      "in_game": "pending: no published pack uses the fields yet; only the station and pad events fire, so the T2 flag stand case (flag_taken, flag_home) needs its event wiring first; a native check that a negative play rate plays back and holds the first frame"
     },
     {
       "id": "vehicle-picker-fallback",

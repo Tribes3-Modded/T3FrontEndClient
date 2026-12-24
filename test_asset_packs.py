@@ -861,6 +861,20 @@ class SceneryAnimationTest(unittest.TestCase):
         entry['gameplay']['collision'] = []
         self.assertIsNone(apc._scenery_animation(entry))
 
+    def test_a_reverse_row_reaches_the_player_only_when_the_pack_carries_it(self):
+        # FIX(asset-pack-trigger-reverse) guard (T3BackEndServer#1070).
+        entry = self.entry()
+        entry['model']['animation']['triggers'][1].update(play='Deploy', direction='reverse', resume=True)
+        spec = apc._scenery_animation(entry)
+        self.assertEqual(spec['triggers'], [{'event': 'use_enter', 'play': 'Deploy'},
+                                            {'event': 'use_leave', 'play': 'Deploy', 'direction': 'reverse',
+                                             'resume': True}])
+        for change in ({'direction': 'backward'}, {'resume': 'yes'}):
+            broken = self.entry()
+            broken['model']['animation']['triggers'][1].update(change)
+            with self.subTest(change=change):
+                self.assertIsNone(apc._scenery_animation(broken))
+
 
 class CylinderContractTest(unittest.TestCase):
     """T3FrontEndClient#616 and #620 (T3BackEndServer#859, #866): the client's contract copy carries cylinders."""
