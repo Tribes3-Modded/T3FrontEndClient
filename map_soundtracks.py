@@ -316,8 +316,13 @@ def _play_soundtracks(run, routes, stop, device):
 
 def local_tracks(root, included):
     """{track: path} for the tracks the package holds, under their own name or a former one."""
-    return {track: root / 'music' / name for track in TRACKS
-            for name in (track, FORMER_NAMES.get(track)) if name and 'music/' + name in included}
+    found = {}
+    for track in TRACKS:
+        # The track's own name wins over a former one when a package holds both.
+        name = next((name for name in (track, FORMER_NAMES.get(track)) if name and 'music/' + name in included), None)
+        if name:
+            found[track] = root / 'music' / name
+    return found
 
 
 @contextmanager

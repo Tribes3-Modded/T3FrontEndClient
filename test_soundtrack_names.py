@@ -25,6 +25,9 @@ class SoundtrackNameTests(unittest.TestCase):
                                  't2-lush.mp3': root / 'music' / 't2-lush.mp3'})
         self.assertEqual(local_tracks(root, {'music/t2-volcanic.mp3'}),
                          {'t2-volcanic.mp3': root / 'music' / 't2-volcanic.mp3'})
+        # A package holding both names plays the track's own (review of ae7fe05).
+        self.assertEqual(local_tracks(root, {'music/t2-volcano.mp3', 'music/t2-volcanic.mp3'}),
+                         {'t2-volcanic.mp3': root / 'music' / 't2-volcanic.mp3'})
 
 
 if __name__ == '__main__':
