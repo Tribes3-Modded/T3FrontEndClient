@@ -260,3 +260,4 @@ Players set up, browse, join and control matches from the Starter, with per-lobb
 - 2026-12-21: #650 on dev/t24085. The fullscreen lobby groups phase, connection, preparation, downloads and status in one fixed-height scrollable report. A 960 by 700 Tk test caught a 170-pixel roster shift before the fix and verifies stable controls during updates and clearing. Native gameplay remains unverified.
 - 2026-12-21: #650 keeps the report in phoenix_menu_panels so the signed desktop launcher stays below the 300 KiB updater guard. The original packaging test passes without changing its limit.
 - 2026-12-21: Add Health recovery lobby mutator control and rule preset support (T3BackEndServer#658)
+- 2026-12-24: The Health recovery control from #702 (Refs Tribes3-Modded/T3BackEndServer#658) is taken out of dev/prof1xavier. It never reached test: #778 draws the gameplay settings from the host's list instead. Source checks only; nothing was checked in a game.
