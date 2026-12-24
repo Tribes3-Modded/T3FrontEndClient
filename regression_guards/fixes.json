@@ -2464,15 +2464,24 @@
         "runtime-fixes/objective_bars.lua"
       ],
       "depends_on": [
-        "The retail objective's TopOverlayComponent holding the game's widget in OverlayWidget or as the WidgetComponent's user widget, that widget naming its bar HealthWidget (or FocusedGroup) for UserWidget.GetWidgetFromName, and UWidget.GetParent reaching the widget's root."
+        "The retail objective's TopOverlayComponent holding the game's widget in OverlayWidget or as the WidgetComponent's user widget, that widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName, UWidget.GetParent reaching the root of the widget tree, and the component's location projecting where the widget is drawn."
       ],
       "guards": [
         "test_objective_bars.YieldToGameTest.test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back",
-        "test_objective_bars.YieldToGameTest.test_never_both_over_a_scripted_run",
+        "test_objective_bars.YieldToGameTest.test_never_both_and_never_neither_over_a_scripted_run",
         "test_objective_bars.YieldToGameTest.test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen",
+        "test_objective_bars.YieldToGameTest.test_any_part_of_the_bar_group_on_screen_hides_ours",
+        "test_objective_bars.YieldToGameTest.test_a_hidden_component_or_widget_leaves_ours_drawing",
+        "test_objective_bars.YieldToGameTest.test_a_see_through_group_is_not_on_screen",
+        "test_objective_bars.YieldToGameTest.test_a_game_widget_off_the_screen_leaves_ours_drawing",
+        "test_objective_bars.YieldToGameTest.test_the_widget_of_a_plain_widget_component_counts",
         "test_objective_bars.YieldToGameTest.test_an_overlay_without_a_widget_or_node_leaves_ours_drawing",
-        "test_objective_bars.YieldToGameTest.test_a_hidden_component_or_no_overlay_leaves_ours_drawing",
+        "test_objective_bars.YieldToGameTest.test_an_overlay_that_appears_or_is_replaced_later_is_found_within_one_aim_poll",
+        "test_objective_bars.YieldToGameTest.test_the_overlay_class_itself_is_used_when_the_game_has_it",
+        "test_objective_bars.YieldToGameTest.test_the_remote_params_are_unwrapped",
         "test_objective_bars.YieldToGameTest.test_a_read_error_leaves_ours_drawing_and_logs_once",
+        "test_objective_bars.YieldToGameTest.test_one_components_read_error_does_not_hide_the_next",
+        "test_objective_bars.YieldToGameTest.test_an_objective_destroyed_while_aimed_drops_ours_at_once",
         "test_objective_bars.YieldToGameTest.test_on_screen_needs_every_parent_visible"
       ],
       "in_game": "not checked in game"

@@ -526,52 +526,89 @@ class FrameLoopTest(unittest.TestCase):
 
 
 
-# The game's own objective widget (#780, probe run 2): TopOverlayComponent -> BP_OverlayWidget_*_C, whose
-# HealthWidget sits in HealthGroup < FocusedGroup < DisplayGroup < CachedContainer < CanvasPanel < the widget.
+# The game's own objective widget (#780, probe run 2): TopOverlayComponent -> BP_OverlayWidget_*_C. Its tree root
+# CanvasPanel (GetParent nil, as UMG's tree root) < CachedContainer < DisplayGroup < FocusedGroup < HealthGroup, which
+# holds ShieldWidget and HealthWidget; PercentageText sits in FocusedGroup. The widget itself is not a parent.
 GAME = r"""
 FName=function(s) return s end
 local plainFind=StaticFindObject
 actorComponent={name='ActorComponent'}
+topazOverlay=nil  -- set to a class to answer '/Script/Topaz.TopOverlayComponent'
 function StaticFindObject(p)
  if p=='/Script/Engine.ActorComponent' then return actorComponent end
- return plainFind(p)
+ if p=='/Script/Topaz.TopOverlayComponent' then return topazOverlay end
+ local found=plainFind(p)
+ if p=='/Script/UMG.Default__WidgetLayoutLibrary' and found then
+  found.GetViewportSize=function() return {X=3840,Y=2160} end
+ end
+ return found
 end
 local function node(name,parent)
- local n={name=name,parent=parent,vis=true}
+ local n={name=name,parent=parent,vis=true,opacity=1}
  function n:IsVisible() if self.fail then error('read failed') end return self.vis end
+ function n:GetRenderOpacity() return self.opacity end
  function n:GetParent() return self.parent end
  return n
 end
 function game_widget(withHealth)
  local root=node('BP_OverlayWidget_Turret_C',nil)
  local nodes={}
- local parent=root
- for _,name in ipairs({'CanvasPanel','CachedContainer','DisplayGroup','FocusedGroup','HealthGroup','HealthWidget'}) do
-  if name~='HealthWidget' or withHealth~=false then parent=node(name,parent);nodes[name]=parent end
+ local parent=nil
+ for _,name in ipairs({'CanvasPanel','CachedContainer','DisplayGroup','FocusedGroup','HealthGroup'}) do
+  parent=node(name,parent);nodes[name]=parent
  end
+ nodes.ShieldWidget=node('ShieldWidget',nodes.HealthGroup)
+ if withHealth~=false then nodes.HealthWidget=node('HealthWidget',nodes.HealthGroup) end
+ nodes.PercentageText=node('PercentageText',nodes.FocusedGroup)
  function root:GetWidgetFromName(n) return nodes[n] end
  root.nodes=nodes
  return root
 end
 function overlay_component(widget)
- local c={vis=true,bHiddenInGame=false,OverlayWidget=widget}
+ local c={vis=true,bHiddenInGame=false,OverlayWidget=widget,at={X=5000,Y=0,Z=300}}
  function c:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
  function c:IsVisible() return self.vis end
  function c:GetUserWidgetObject() return nil end
+ function c:K2_GetComponentLocation() return self.at end
  return c
 end
 -- The turret the loop's tests aim at, with its game overlay; the game's bars start hidden (FocusedGroup off).
+-- K2_GetComponentsByClass hands back remote params, as UE4SS does: each element is read with :get().
 gw=game_widget()
 gw.nodes.FocusedGroup.vis=false
 gc=overlay_component(gw)
+overlays={gc}
 target=objective(2,1000,4000,500,1000)
-target.K2_GetComponentsByClass=function(self,cls) assert(cls==actorComponent);return {gc} end
+target.K2_GetComponentsByClass=function(self,cls)
+ assert(cls==actorComponent or (topazOverlay and cls==topazOverlay))
+ local out={}
+ for i,c in ipairs(overlays) do out[i]={get=function() return c end} end
+ return out
+end
 bars.bind('t','base_turret',target,{component(5000,0,0)},frame(5000),2.5)
-both=0
-function game_on() local n=gw.nodes.HealthWidget or gw.nodes.FocusedGroup
- while n do if not n.vis then return false end n=n.parent end
- return gw.vis and gc.vis and not gc.bHiddenInGame end
-function step() pump();if game_on() and #shown()>0 then both=both+1 end end
+both=0;neither=0
+local function chain(n) while n do if not n.vis or n.opacity<=0.01 then return false end n=n.parent end return true end
+-- The game's bar is on screen when its component, widget and some part of the bar group are visible and the
+-- component projects into the view.
+function game_on()
+ local c,w=nil,nil
+ for _,o in ipairs(overlays) do if not rawget(o,"invalid") then c=o end end
+ if not c then return false end
+ w=c.OverlayWidget or c:GetUserWidgetObject()
+ if not w or not c.vis or c.bHiddenInGame or not w.vis or w.opacity<=0.01 then return false end
+ local inside=view(c.at)
+ if not inside or inside.X<0 or inside.X>1920 or inside.Y<0 or inside.Y>1080 then return false end
+ for _,k in ipairs({'HealthWidget','ShieldWidget','PercentageText'}) do
+  if w.nodes[k] and chain(w.nodes[k]) then return true end
+ end
+ return false
+end
+function step()
+ pump()
+ local ours=#shown()>0
+ if game_on() and ours then both=both+1 end
+ if not game_on() and not ours then neither=neither+1 end
+end
 """
 
 
@@ -586,67 +623,148 @@ class YieldToGameTest(unittest.TestCase):
     """FIX(objective-bars-yield-to-game) guard (#780): ours never shows while the game's own bar for that objective
     is really on screen; anything missing or unreadable leaves ours drawing."""
 
+    def drawn(self, lua):
+        return len(lua.eval('shown()'))
+
     def test_the_game_bar_on_screen_hides_ours_on_the_next_frame_and_back(self):
         lua = game_loop()
         lua.execute('for i=1,5 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 5)  # the game's bars are off: ours draws
+        self.assertEqual(self.drawn(lua), 5)  # the game's bars are off: ours draws
         # The game's FocusedGroup turns on between two aim polls: ours is gone on the very next frame.
         lua.execute('gw.nodes.FocusedGroup.vis=true;step()')
-        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertEqual(self.drawn(lua), 0)
         lua.execute('for i=1,40 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertEqual(self.drawn(lua), 0)
         self.assertIn('OBJECTIVE_BAR_GAME_SHOWN|role=base_turret', list(lua.eval('log').values()))
         lua.execute('gw.nodes.FocusedGroup.vis=false;for i=1,10 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 5)
+        self.assertEqual(self.drawn(lua), 5)
         self.assertEqual(lua.eval('both'), 0)
 
-    def test_never_both_over_a_scripted_run(self):
+    def test_never_both_and_never_neither_over_a_scripted_run(self):
         lua = game_loop()
         lua.execute("""
 for i=1,600 do
  if i%37==0 then gw.nodes.FocusedGroup.vis=not gw.nodes.FocusedGroup.vis end
  if i%53==0 then gw.nodes.DisplayGroup.vis=not gw.nodes.DisplayGroup.vis end
  if i%71==0 then gc.vis=not gc.vis end
+ if i%89==0 then gw.vis=not gw.vis end
+ if i%97==0 then gw.nodes.HealthWidget.vis=not gw.nodes.HealthWidget.vis end
+ if i%60==0 then bars.tick(pc,2.5) end  -- client_tick keeps the loop alive once a second
  step()
 end
 """)
         self.assertEqual(lua.eval('both'), 0)
+        self.assertEqual(lua.eval('neither'), 0)
 
     def test_bars_flagged_visible_under_a_hidden_group_are_not_on_screen(self):
         # Run 2's mistake: HealthWidget and FocusedGroup visible, but DisplayGroup hidden. Nothing is on screen.
         lua = game_loop()
         lua.execute('gw.nodes.FocusedGroup.vis=true;gw.nodes.DisplayGroup.vis=false;for i=1,10 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 5)
+        self.assertEqual(self.drawn(lua), 5)
+
+    def test_any_part_of_the_bar_group_on_screen_hides_ours(self):
+        # Review point 3: HealthWidget hidden, the shield and percentage shown: the game's bar is on screen.
+        lua = game_loop()
+        lua.execute('gw.nodes.FocusedGroup.vis=true;gw.nodes.HealthWidget.vis=false;for i=1,10 do step() end')
+        self.assertEqual(self.drawn(lua), 0)
+        self.assertEqual(lua.eval('both'), 0)
+
+    def test_a_hidden_component_or_widget_leaves_ours_drawing(self):
+        for hide in ('gc.vis=false', 'gc.bHiddenInGame=true', 'gw.vis=false', 'gw.opacity=0'):
+            lua = game_loop()
+            lua.execute('gw.nodes.FocusedGroup.vis=true;' + hide + ';for i=1,10 do step() end')
+            self.assertEqual(self.drawn(lua), 5, hide)  # e.g. the vehicle station's radar overlay is off (#947)
+
+    def test_a_see_through_group_is_not_on_screen(self):
+        # Review point 5: IsVisible says yes, but the group's render opacity is 0.
+        lua = game_loop()
+        lua.execute('gw.nodes.FocusedGroup.vis=true;gw.nodes.DisplayGroup.opacity=0;for i=1,10 do step() end')
+        self.assertEqual(self.drawn(lua), 5)
+        self.assertEqual(lua.eval('neither'), 0)
+
+    def test_a_game_widget_off_the_screen_leaves_ours_drawing(self):
+        # Review point 6: the component's point projects above the screen; the game's widget is clipped there.
+        lua = game_loop()
+        lua.execute('gw.nodes.FocusedGroup.vis=true;gc.at={X=5000,Y=0,Z=4000};for i=1,10 do step() end')
+        self.assertEqual(self.drawn(lua), 5)
+        lua.execute('gc.at={X=5000,Y=0,Z=300};step()')
+        self.assertEqual(self.drawn(lua), 0)
+
+    def test_the_widget_of_a_plain_widget_component_counts(self):
+        lua = game_loop()
+        lua.execute("""gc.OverlayWidget=nil;gc.GetUserWidgetObject=function() return gw end
+gw.nodes.FocusedGroup.vis=true;for i=1,10 do step() end""")
+        self.assertEqual(self.drawn(lua), 0)
 
     def test_an_overlay_without_a_widget_or_node_leaves_ours_drawing(self):
         lua = game_loop()
         lua.execute('gc.OverlayWidget=nil;for i=1,10 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 5)
-        lua = game_loop()  # no HealthWidget: FocusedGroup decides
-        lua.execute("""
-gw=game_widget(false);gc.OverlayWidget=gw;gw.nodes.FocusedGroup.vis=false
-for i=1,10 do step() end
-""")
-        self.assertEqual(len(lua.eval('shown()')), 5)
-        lua.execute('gw.nodes.FocusedGroup.vis=true;step()')
-        self.assertEqual(len(lua.eval('shown()')), 0)
+        self.assertEqual(self.drawn(lua), 5)
+        lua = game_loop()  # no FocusedGroup: HealthWidget decides
+        lua.execute("""gw.nodes.FocusedGroup.vis=true;gw.nodes.HealthWidget.vis=false
+local fg=gw.nodes.FocusedGroup;gw.nodes.FocusedGroup=nil;gw.nodes.FocusedGroup_=fg
+for i=1,10 do step() end""")
+        self.assertEqual(self.drawn(lua), 5)
+        lua.execute('gw.nodes.HealthWidget.vis=true;step()')
+        self.assertEqual(self.drawn(lua), 0)
 
-    def test_a_hidden_component_or_no_overlay_leaves_ours_drawing(self):
+    def test_an_overlay_that_appears_or_is_replaced_later_is_found_within_one_aim_poll(self):
+        # Review points 1 and 2: none at first, then one appears; later it is replaced by a new component.
         lua = game_loop()
-        lua.execute('gw.nodes.FocusedGroup.vis=true;gc.bHiddenInGame=true;for i=1,10 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 5)  # the vehicle station's radar overlay is off (#947)
+        lua.execute("""overlays={}
+for i=1,10 do step() end
+gw.nodes.FocusedGroup.vis=true;overlays={gc}
+for i=1,7 do step() end""")  # one aim poll is 100 ms, about 6 frames here
+        self.assertEqual(self.drawn(lua), 0)
+        lua.execute("""gc.invalid=true;gw2=game_widget();gc2=overlay_component(gw2);overlays={gc2}
+for i=1,7 do step() end""")
+        self.assertEqual(self.drawn(lua), 0)
+        lua.execute('gw2.nodes.FocusedGroup.vis=false;for i=1,3 do step() end')
+        self.assertEqual(self.drawn(lua), 5)
+        lua.execute('for i=1,30 do step() end')
+        self.assertLess(lua.eval('both'), 8)  # at most one aim poll each time, never 5 s
+
+    def test_the_overlay_class_itself_is_used_when_the_game_has_it(self):
         lua = game_loop()
-        lua.execute("target.K2_GetComponentsByClass=function() return {} end;gw.nodes.FocusedGroup.vis=true")
-        lua.execute("bars.bind('t','base_turret',target,{component(5000,0,0)},frame(5000),2.5);for i=1,10 do step() end")
-        self.assertEqual(len(lua.eval('shown()')), 5)
+        lua.execute("""topazOverlay={name='TopOverlayComponent'};overlays={}
+for i=1,7 do step() end
+gw.nodes.FocusedGroup.vis=true;overlays={gc};for i=1,7 do step() end""")
+        self.assertEqual(self.drawn(lua), 0)
+
+    def test_the_remote_params_are_unwrapped(self):
+        # UE4SS returns K2_GetComponentsByClass as remote params; a plain element read would find no overlay.
+        lua = game_loop()
+        lua.execute('gw.nodes.FocusedGroup.vis=true;for i=1,10 do step() end')
+        self.assertEqual(self.drawn(lua), 0)
+        source = (ROOT / 'runtime-fixes/objective_bars.lua').read_text(encoding='utf-8')
+        self.assertIn('local c=element(found[i])', source)
 
     def test_a_read_error_leaves_ours_drawing_and_logs_once(self):
         lua = game_loop()
-        lua.execute('gw.nodes.HealthGroup.fail=true;for i=1,30 do step() end')
-        self.assertEqual(len(lua.eval('shown()')), 5)
+        lua.execute('gw.nodes.DisplayGroup.fail=true;gw.nodes.FocusedGroup.vis=true;for i=1,30 do step() end')
+        self.assertEqual(self.drawn(lua), 5)
         lines = [l for l in lua.eval('log').values() if l.startswith('OBJECTIVE_BAR_GAME_UNREADABLE')]
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('OBJECTIVE_BAR_GAME_UNREADABLE|role=base_turret|reason='))
+
+    def test_one_components_read_error_does_not_hide_the_next(self):
+        # Review point 4: the first component fails every read, the second shows the game's bar.
+        lua = game_loop()
+        lua.execute("""local bad=setmetatable({},{__index=function(_,k)
+ if k=="GetClass" then return gc.GetClass end
+ if k=="invalid" then return nil end
+ error('read failed')
+end})
+overlays={bad,gc};gw.nodes.FocusedGroup.vis=true
+for i=1,20 do step() end""")
+        self.assertEqual(self.drawn(lua), 0)
+
+    def test_an_objective_destroyed_while_aimed_drops_ours_at_once(self):
+        lua = game_loop()
+        lua.execute('for i=1,5 do step() end')
+        self.assertEqual(self.drawn(lua), 5)
+        lua.execute('target.invalid=true;step()')
+        self.assertEqual(self.drawn(lua), 0)
 
     def test_on_screen_needs_every_parent_visible(self):
         lua = runtime()
