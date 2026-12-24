@@ -308,11 +308,216 @@ local function configure_drawn(descriptor,world,context,pc,env)
  tick()
 end
 
+-- TA's camera weather (weather_camera in the map's objectives, T3FrontEndClient#786, Tribes3MapTool#558): the
+-- snow, rain, ashes or leaves TA spawns in front of each player's camera (TrMapInfo.m_WeatherEffect), its weather
+-- zones (TrWeatherVolume) and the emitters those zones switch. The Map Tool cooks one hidden actor per layer and
+-- per zone emitter, with materials that draw only the sprites born between "Effect since" and "Effect until"
+-- (game seconds) and carry world-space sprites back by "Effect carry" (cm/s) times their age. The client shows
+-- them, keeps the layers distance_cm in front of the camera, and switches them as TA's Touch and UnTouch did: while
+-- the local pawn's cylinder touches a zone, the weather stops (weather_off) and the zone's emitters start, for this
+-- player only. Live sprites finish their lives either way, as UE3's DeactivateSystem let them.
+-- FIX(ta-camera-weather) T3FrontEndClient#786: the camera weather is shown and moved by this client only, and a
+-- zone's doorway snow starts only for a player inside it, never on a timer for everyone.
+-- Depends on: the Map Tool naming the actors in weather_camera and giving their materials Effect since, until and
+-- carry (Tribes3MapTool#558); the export never sending weather_camera beside weather or weather_drawn.
+local FOREVER=1e9
+local function camera_areas(values)
+ local areas={}
+ if values==nil then return areas end
+ local count=ordered_count(values,256,'weather_camera_area_contract')
+ local seen={}
+ for i=1,count do
+  local row=values[i]
+  assert(type(row)=='table' and type(row.id)=='string' and #row.id<=128 and row.id:match('^[%w_.-]+$')
+         and not seen[row.id],'weather_camera_area_identity')
+  seen[row.id]=true
+  assert(type(row.weather_off)=='boolean','weather_camera_area_switch_requires_boolean')
+  local emitters={}
+  for n=1,ordered_count(row.emitters,64,'weather_camera_area_emitters')do
+   local name=row.emitters[n]
+   assert(type(name)=='string' and name:match('^[%w_]+$') and #name<=128,'weather_camera_area_emitters')
+   emitters[n]=name
+  end
+  local pieces={}
+  local pieceCount=ordered_count(row.pieces,16,'weather_camera_area_requires_pieces')
+  assert(pieceCount>=1,'weather_camera_area_requires_pieces')
+  for p=1,pieceCount do
+   local item=row.pieces[p]
+   assert(type(item)=='table','weather_camera_area_piece')
+   local planes={}
+   local planeCount=ordered_count(item.planes,64,'weather_camera_area_piece')
+   assert(planeCount>=4,'weather_camera_area_piece')
+   for k=1,planeCount do
+    local plane=item.planes[k]
+    assert(ordered_count(plane,4,'weather_camera_area_piece')==4,'weather_camera_area_piece')
+    local nx,ny,nz,d=plane[1],plane[2],plane[3],plane[4]
+    assert(finite(nx) and finite(ny) and finite(nz) and finite(d)
+           and math.abs(math.sqrt(nx*nx+ny*ny+nz*nz)-1)<=1e-3,'weather_camera_area_piece')
+    planes[k]={nx,ny,nz,d,math.sqrt(nx*nx+ny*ny),math.abs(nz)}
+   end
+   pieces[p]=planes
+  end
+  areas[i]={id=row.id,weather_off=row.weather_off,emitters=emitters,pieces=pieces}
+ end
+ return areas
+end
+
+-- Whether the pawn's cylinder (radius r, half height h about p) touches the area: inside every plane of one piece,
+-- each plane pushed out by the cylinder's reach along its normal. The Map Tool's weather_areas.inside is the same.
+local function touches(area,p,r,h)
+ for _,planes in ipairs(area.pieces)do
+  local all=true
+  for _,q in ipairs(planes)do
+   if q[1]*p.X+q[2]*p.Y+q[3]*p.Z>q[4]+r*q[5]+h*q[6] then all=false;break end
+  end
+  if all then return true end
+ end
+ return false
+end
+
+local function configure_camera(descriptor,world,context,pc,env)
+ local valid,report=env.valid,env.report
+ local camera=descriptor.weather_camera
+ assert(type(camera)=='table','weather_camera_invalid_descriptor')
+ assert(type(camera.kind)=='string' and #camera.kind>=1 and #camera.kind<=32 and camera.kind:match('^[a-z]+$'),
+        'weather_camera_requires_its_kind')
+ local distance=number(camera.distance_cm,0,20000)
+ assert(distance~=nil,'weather_camera_requires_distance')
+ assert(type(camera.follow_rotation)=='boolean','weather_camera_rotation_requires_boolean')
+ local count=ordered_count(camera.actors,8,'weather_camera_actor_contract')
+ assert(count>=1,'weather_camera_actor_contract')
+ local areas=camera_areas(camera.areas)
+ local prefix='StaticMeshActor '..descriptor.world..'PersistentLevel.'
+ local wanted,found,zone={},{},{}
+ for n,row in ipairs(camera.actors)do
+  assert(type(row)=='table' and type(row.actor)=='string' and row.actor:match('^[%w_]+$')
+         and row.index==n-1,'weather_camera_actor_identity')
+  assert(not wanted[prefix..row.actor],'weather_camera_repeated_actor')
+  wanted[prefix..row.actor]=row.actor
+ end
+ for _,area in ipairs(areas)do
+  for _,name in ipairs(area.emitters)do
+   assert(wanted[prefix..name]==nil or zone[name],'weather_camera_area_emitter_is_a_layer')
+   wanted[prefix..name]=name;zone[name]=true
+  end
+ end
+ local total=0
+ for _ in pairs(wanted)do total=total+1 end
+ for _,actor in ipairs(FindAllOf('StaticMeshActor')or{})do
+  if valid(actor)and actor:GetWorld():GetAddress()==world:GetAddress()then
+   local name=wanted[actor:GetFullName()]
+   if name then
+    assert(not actor.bReplicates and valid(actor.StaticMeshComponent)
+           and actor.StaticMeshComponent:GetCollisionEnabled()==0,'weather_camera_requires_nonreplicated_cosmetic_actor')
+    found[name]=actor
+   end
+  end
+ end
+ local present=0
+ for _ in pairs(found)do present=present+1 end
+ if present~=total then
+  -- Map downloads can replace a level before the next Starter package supplies its matching descriptor.
+  report('WEATHER_CAMERA_UNAVAILABLE|map='..descriptor.name..'|reason=missing_cooked_actors')
+  return
+ end
+ local since,untilName,carry=FName('Effect since'),FName('Effect until'),FName('Effect carry')
+ local function switch(actor,from,to)
+  local mesh=actor.StaticMeshComponent
+  mesh:SetScalarParameterValueOnMaterials(since,from)
+  mesh:SetScalarParameterValueOnMaterials(untilName,to)
+ end
+ local layers,emitters={},{}
+ for _,row in ipairs(camera.actors)do layers[#layers+1]=found[row.actor] end
+ for _,area in ipairs(areas)do
+  for _,name in ipairs(area.emitters)do
+   if not emitters[name] then emitters[name]={actor=found[name],on=false,since=FOREVER};emitters[#emitters+1]=name end
+  end
+ end
+ -- Nothing is drawn until the first tick decides where the player is.
+ for _,actor in ipairs(layers)do switch(actor,FOREVER,FOREVER);actor:SetActorHiddenInGame(false) end
+ for _,name in ipairs(emitters)do switch(emitters[name].actor,FOREVER,FOREVER);emitters[name].actor:SetActorHiddenInGame(false) end
+ local statics=StaticFindObject('/Script/Engine.Default__GameplayStatics');assert(valid(statics))
+ local weatherOn,weatherSince,last,lastTime=nil,FOREVER,nil,nil
+ local function place(manager)
+  -- TA: EmitterCameraLensEffectBase.UpdateLocation puts the emitter DistFromCamera along the view; m_bUpdateRotation
+  -- off keeps its own rotation.
+  local p,r=manager:GetCameraLocation(),manager:GetCameraRotation()
+  local pitch,yaw=math.rad(r.Pitch),math.rad(r.Yaw)
+  local at={X=p.X+distance*math.cos(pitch)*math.cos(yaw),Y=p.Y+distance*math.cos(pitch)*math.sin(yaw),
+            Z=p.Z+distance*math.sin(pitch)}
+  local turn=camera.follow_rotation and {Pitch=r.Pitch,Yaw=r.Yaw,Roll=r.Roll} or {Pitch=0,Yaw=0,Roll=0}
+  for _,actor in ipairs(layers)do
+   assert(valid(actor),'weather_camera_owned_actor_lost')
+   assert(actor:K2_TeleportTo(at,turn),'weather_camera_move_failed')
+  end
+  return at
+ end
+ local function tick()
+  ExecuteInGameThreadWithDelay(16,function()
+   if not valid(context)or not valid(pc)or not valid(world)then return end
+   if context:GetWorld():GetAddress()~=world:GetAddress()or pc:GetWorld():GetAddress()~=world:GetAddress()then return end
+   local ok,why=pcall(function()
+    env.scope()
+    local manager=pc.PlayerCameraManager;if not valid(manager)then return end
+    local now=statics:GetTimeSeconds(context)
+    local at=place(manager)
+    -- The pawn's own cylinder, as TA's Touch used it; with no pawn (dead, spectating) the player is in no zone.
+    local pawn=pc.Pawn
+    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
+    local inside={}
+    local off=false
+    if valid(capsule)then
+     local p=pawn:K2_GetActorLocation()
+     local r,h=capsule:GetScaledCapsuleRadius(),capsule:GetScaledCapsuleHalfHeight()
+     for _,area in ipairs(areas)do
+      if touches(area,p,r,h)then
+       off=off or area.weather_off
+       for _,name in ipairs(area.emitters)do inside[name]=true end
+      end
+     end
+    end
+    local jump=false
+    local v={X=0,Y=0,Z=0}
+    if last and now>lastTime then
+     local dt=now-lastTime
+     v={X=(at.X-last.X)/dt,Y=(at.Y-last.Y)/dt,Z=(at.Z-last.Z)/dt}
+     -- A respawn or teleport: the old sprites are far behind, so the weather starts afresh where the camera is.
+     jump=(at.X-last.X)^2+(at.Y-last.Y)^2+(at.Z-last.Z)^2>5000*5000
+     if jump then v={X=0,Y=0,Z=0} end
+    end
+    last,lastTime=at,now
+    for _,actor in ipairs(layers)do actor.StaticMeshComponent:SetVectorParameterValueOnMaterials(carry,v) end
+    if weatherOn~=(not off) or (jump and not off) then
+     -- Sprites born before the weather last started stay hidden; stopping keeps those born until now.
+     if not off then weatherSince=now end
+     for _,actor in ipairs(layers)do
+      if off then switch(actor,weatherSince,weatherOn==nil and FOREVER or now) else switch(actor,now,FOREVER) end
+     end
+     weatherOn=not off
+    end
+    for _,name in ipairs(emitters)do
+     local row=emitters[name]
+     if row.on~=(inside[name]==true) then
+      row.on=inside[name]==true
+      if row.on then row.since=now;switch(row.actor,now,FOREVER) else switch(row.actor,row.since,now) end
+     end
+    end
+   end)
+   if not ok then report('WEATHER_CAMERA_ERROR|'..tostring(why));return end
+   tick()
+  end)
+ end
+ report('WEATHER_CAMERA_READY|kind='..camera.kind..'|layers='..count..'|areas='..#areas..'|emitters='..#emitters
+        ..'|local_cosmetic=true')
+ tick()
+end
+
 return function(env)
  local valid,report=assert(env.valid),assert(env.report)
  local descriptors=assert(env.descriptors)
  local states={}
  local drawnStates={}
+ local cameraStates={}
  local clear=suppress_weather(env)
  return function(context,pc)
   clear(context,pc)
@@ -321,7 +526,7 @@ return function(env)
   if not valid(world) or pc:GetWorld():GetAddress()~=world:GetAddress() then return end
   local descriptor=nil
   for _,row in pairs(descriptors)do
-   if (row.weather or row.weather_drawn~=nil) and context:GetFullName():find(row.world,1,true)then
+   if (row.weather or row.weather_drawn~=nil or row.weather_camera~=nil) and context:GetFullName():find(row.world,1,true)then
     assert(not descriptor,'weather_2026_ambiguous_world');descriptor=row
    end
   end
@@ -329,6 +534,14 @@ return function(env)
   local weather=descriptor.weather
   if descriptor.weather_off then return end
   local key=descriptor.world..'|'..string.format('%x',world:GetAddress())
+  local camera=descriptor.weather_camera
+  if camera~=nil and not cameraStates[key] then
+   cameraStates[key]=true
+   -- A map shows one kind of weather: the export never sends weather_camera beside the others.
+   local ok,why=true,'weather_camera_beside_other_weather'
+   if weather==nil and descriptor.weather_drawn==nil then ok,why=pcall(configure_camera,descriptor,world,context,pc,env) else ok=false end
+   if not ok then report('WEATHER_CAMERA_ERROR|'..tostring(why)) end
+  end
   if descriptor.weather_drawn~=nil and not drawnStates[key] then
    drawnStates[key]=true
    local ok,why=pcall(configure_drawn,descriptor,world,context,pc,env)

@@ -3413,6 +3413,28 @@
         "test_map_music_cues.MusicCuesTest.test_unknown_names_inside_a_block_keep_the_rest"
       ],
       "in_game": "Not played; nothing plays music_cues yet (validator only)."
+    },
+    {
+      "id": "ta-camera-weather",
+      "issues": [
+        786
+      ],
+      "summary": "T3FrontEndClient#786, Tribes3MapTool#558: TA's camera weather (weather_camera) is shown and kept in front of the camera by this client only. While the local pawn's cylinder touches one of the map's weather zones the weather stops and that zone's emitters (Katabatic's doorway snow) start for this player only, never on a timer for everyone. A map never shows it beside weather or weather_drawn.",
+      "code": [
+        "lua/weather.lua",
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "The Map Tool naming the cooked actors in weather_camera and giving their materials Effect since, until and carry (Tribes3MapTool#558).",
+        "The Map Tool export refusing weather_camera beside weather or weather_drawn."
+      ],
+      "guards": [
+        "test_camera_weather.CameraWeatherTest.test_a_zone_stops_the_weather_and_starts_its_doorway_snow_for_this_player_only",
+        "test_camera_weather.CameraWeatherTest.test_camera_weather_follows_the_camera_and_starts_when_the_map_does",
+        "test_camera_weather.CameraWeatherTest.test_a_map_never_shows_two_kinds_of_weather",
+        "test_camera_weather.CatalogTest.test_a_map_tool_export_passes_its_camera_weather_to_the_game"
+      ],
+      "in_game": "Not played: needs a TA map rebuilt with camera weather (Katabatic)."
     }
 ]
 }

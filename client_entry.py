@@ -909,7 +909,7 @@ local function apply_weather(id,path)
          and authored.world==row.world,'weather_catalog_map_identity')
   layout=authored.base_layout
  elseif adapter.format==1 and (adapter.music~=nil or adapter.music_cues~=nil or adapter.sound_set~=nil or adapter.weather~=nil
-     or adapter.weather_drawn~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
+     or adapter.weather_drawn~=nil or adapter.weather_camera~=nil or draft~=nil or adapter.liquids~=nil or adapter.lift_zones~=nil or adapter.launchers~=nil or adapter.velocity_zones~=nil or adapter.force_fields~=nil or adapter.emergency_lighting~=nil or adapter.hide_minimap~=nil
      or (type(adapter.layout)=='table' and (adapter.layout.radars_per_team~=nil
          or (export and (adapter.layout.turrets_per_team~=nil or adapter.layout.powered_interiors~=nil))))) then
   assert(adapter.map_id==id and adapter.package==row.package and adapter.world==row.world,
@@ -919,7 +919,7 @@ local function apply_weather(id,path)
  else return end
  if draft then
   for _,key in ipairs({'sound_set','liquids','liquid_profile_packs','music','music_cues','lift_zones','launchers','velocity_zones',
-                   'force_field_source','force_fields','weather','weather_drawn','emergency_lighting',
+                   'force_field_source','force_fields','weather','weather_drawn','weather_camera','emergency_lighting',
                    'hide_minimap'}) do
    if authored[key]==nil then authored[key]=draft[key] end
   end
@@ -944,6 +944,9 @@ local function apply_weather(id,path)
  -- Weather the map draws itself, under its own name (lua/weather.lua checks it in game). A map may have this,
  -- the weather above, or both.
  row.weather_drawn=authored.weather_drawn
+ -- FIX(ta-camera-weather) #786: TA's camera weather and weather zones reach the game; lua/weather.lua checks them.
+ -- Depends on: the Map Tool export writing weather_camera at the top level of a format 1 export.
+ row.weather_camera=authored.weather_camera
  if authored.liquids~=nil then
   if type(authored.liquids)=='table' then
    row.liquids=authored.liquids
