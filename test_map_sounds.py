@@ -217,5 +217,83 @@ class TriggerTests(unittest.TestCase):
                                'targets': [fixture('TA')['emitters'][0]['id']]}))
 
 
+# The rows the #657 extension adds (Dec 23): a sound heard everywhere, cues an effect plays at a point it chooses,
+# a box zone with its planes and no interior values. Shapes only; the Map Tool's readers supply the real values.
+BOX_PLANES = [[-1, 0, 0, 0], [1, 0, 0, 400], [0, -1, 0, 0], [0, 1, 0, 200], [0, 0, -1, 0], [0, 0, 1, 300]]
+BOX = [[x, y, z] for x in (0, 400) for y in (0, 200) for z in (0, 300)]
+
+
+def extended():
+    doc = fixture('T2')
+    doc['emitters'].append(dict(id='Precipitation', position_cm=None, sound={'clip': 'fx/environment/rain_light_1.wav'},
+                                volume=[1, 1], pitch=[1, 1], distance=None, play={'mode': 'continuous'}, start='on',
+                                with_weather=True))
+    doc['cues'] = [
+        dict(id='lightning.thunder', volume=[1, 1], pitch=[1, 1], distance=None,
+             sound={'choices': [dict(clip=f'fx/environment/ctmelody{n}.wav', weight=2, volume=1, pitch=1)
+                                for n in range(1, 5)]},
+             delay={'speed_m_s': 330, 'horizontal': True}),
+        dict(id='lightning.strike', volume=[1, 1], pitch=[1, 1], sound={'clip': 'fx/misc/lightning_impact.wav'},
+             distance=dict(attenuate=True, spatial=True, model='linear', inner_cm=1000, outer_cm=60000, lpf=None)),
+    ]
+    doc['zones'].append(dict(id='WaterBlock_1', kind='reverb', enabled=True, priority=0,
+                             hull={'pieces': [BOX], 'planes': [BOX_PLANES]},
+                             reverb=dict(apply=True, preset='Underwater', volume=0.6, fade_s=0)))
+    return doc
+
+
+class ExtensionTests(unittest.TestCase):
+    """Rain without a position, thunder and strike cues, underwater boxes and hull planes (#657, Dec 23)."""
+
+    def assertRejected(self, doc):
+        with self.assertRaises(MapSoundsError):
+            validate(doc)
+
+    def test_the_new_rows_validate_and_old_files_stay_valid(self):
+        doc = load(raw(extended()))
+        self.assertEqual([row['id'] for row in doc['cues']], ['lightning.thunder', 'lightning.strike'])
+        self.assertIsNone(doc['emitters'][-1]['position_cm'])
+        for game in ('TA', 'T2'):
+            self.assertNotIn('cues', load(raw(fixture(game))))
+
+    def test_a_sound_heard_everywhere_has_no_place(self):
+        for change in (dict(distance=dict(attenuate=True, spatial=True, model='linear', inner_cm=0, outer_cm=1,
+                                          lpf=None)),
+                       dict(cone=dict(inside_degrees=0, outside_degrees=0, outside_volume=0, direction=[1, 0, 0])),
+                       dict(attached_to='Mover_1'), dict(rotation=[0, 0, 0]), dict(with_weather=1)):
+            bad = extended()
+            bad['emitters'][-1].update(change)
+            self.assertRejected(bad)
+
+    def test_a_placed_clip_still_needs_its_distance(self):
+        bad = extended()
+        bad['emitters'][0]['distance'] = None
+        self.assertRejected(bad)
+
+    def test_bad_cues_are_refused(self):
+        for edit in (lambda c: c.update(delay={'speed_m_s': 0, 'horizontal': True}),
+                     lambda c: c.update(delay={'speed_m_s': 330}),
+                     lambda c: c.update(position_cm=[0, 0, 0]),
+                     lambda c: c['sound']['choices'][0].update(wave='AUD.Thunder'),
+                     lambda c: c['sound']['choices'][0].pop('clip'),
+                     lambda c: c['sound']['choices'][0].update(clip='fx/Environment/x.wav')):
+            bad = extended()
+            edit(bad['cues'][0])
+            self.assertRejected(bad)
+        bad = extended()
+        bad['cues'].append(copy.deepcopy(bad['cues'][0]))
+        self.assertRejected(bad)
+        self.assertRejected(dict(extended(), cues={}))
+
+    def test_hull_planes_match_their_pieces(self):
+        for planes in ([], [BOX_PLANES, BOX_PLANES], [BOX_PLANES[:3]], [[[0, 0, 2, 1]] + BOX_PLANES[1:]],
+                       [[[0, 0, 1]] + BOX_PLANES[1:]]):
+            bad = extended()
+            bad['zones'][-1]['hull']['planes'] = planes
+            self.assertRejected(bad)
+        bad = extended()
+        bad['zones'][-1]['interior'] = {'exterior_volume': 1}
+        self.assertRejected(bad)
+
 if __name__ == '__main__':
     unittest.main()
