@@ -425,6 +425,17 @@ function radar(team,x,y,z)
  function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
  function self:SetActorEnableCollision(v) self.collision=v end
  function self:SetActorHiddenInGame(v) self.hidden=v end
+ -- Its own overlay (the game's radar icon and bars, #780): hiding the actor leaves the component's flag visible.
+ self.overlay={visible=true}
+ function self.overlay:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
+ function self.overlay:IsVisible() return self.visible end
+ function self.overlay:SetVisibility(v) self.visible=v end
+ self.mesh={visible=true}
+ function self.mesh:GetClass() return {GetFName=function() return {ToString=function() return 'StaticMeshComponent' end} end} end
+ function self.mesh:SetVisibility(v) self.visible=v end
+ function self:K2_GetComponentsByClass()
+  return {{get=function() return self.mesh end},{get=function() return self.overlay end}}
+ end
  return self
 end
 local function valid(o) return o~=nil and (type(o)~='table' or o.IsValid==nil or o:IsValid()) end
@@ -485,9 +496,33 @@ local function generator(team,x,y,z)
  function self:GetClass() return {GetFullName=function() return 'BlueprintGeneratedClass /Game/Topaz/Game/Objectives/BP_Objective_Generator.BP_Objective_Generator_C' end} end
  function self:K2_GetActorLocation() return {X=x,Y=y,Z=z} end
  -- As UE4SS returns it: a 1-based table of remote params, each read with :get().
- function self:K2_GetComponentsByClass() return {{get=function() return retail end},{get=function() return hitbox end}} end
+ function self:K2_GetComponentsByClass()
+  local list={{get=function() return retail end},{get=function() return hitbox end}}
+  if self.overlay then list[3]={get=function() return self.overlay end} end
+  return list
+ end
  function self:AddComponentByClass(class) local made=component(class,0);self.added[#self.added+1]=made;return made end
+ -- OVERLAY: the retail generator's own TopOverlayComponent (the game's icon and bars, #780), 120 cm above the actor.
+ if OVERLAY then
+  local o=component('overlay',0)
+  o.at={X=x+7,Y=y-3,Z=z+120}  -- off the model's X and Y: the lift keeps them
+  function hitbox:GetClass() return {GetFName=function() return {ToString=function() return 'BoxComponent' end} end} end
+  function o:GetClass() return {GetFName=function() return {ToString=function() return 'TopOverlayComponent' end} end} end
+  function o:K2_GetComponentLocation() return self.at end
+  function o:K2_SetWorldLocation(at) self.at=at end
+  self.overlay=o
+ end
  return self
+end
+-- The drawn model's bounds: 400 cm tall above its placed point (BOUNDS='bad' answers nothing usable).
+function StaticFindObject(path)
+ if path~='/Script/Engine.Default__KismetSystemLibrary' then return nil end
+ return {GetComponentBounds=function(_,c,origin,extent)
+  if BOUNDS=='bad' then return end
+  local p=c.transform and c.transform.Translation or {X=0,Y=0,Z=0}
+  origin.Origin={X=p.X,Y=p.Y,Z=BOUNDS=='inf' and math.huge or p.Z+200}
+  extent.BoxExtent={X=100,Y=100,Z=BOUNDS=='flat' and 0 or 200}
+ end}
 end
 -- BP_Objective_Generator_C's parts in the order and with the settings the second Blueshift match logged (Dec 19):
 -- the retail weapon hit box (ignores Pawn), the mesh (QueryAndPhysics, blocks all), an overlay, the defender volume.
@@ -521,7 +556,7 @@ class ClientLuaTest(unittest.TestCase):
     """lua/client.lua builds the host's shapes on the replicated generator, or stops the game."""
 
     def run_lua(self, rows, layout, models='{}', generators='{generator(1,1000,2000,250)}', actors='nil',
-                ticks=4, pose='ref', flag='ok', radars='{}'):
+                ticks=4, pose='ref', flag='ok', radars='{}', overlay=False, bounds='ok'):
         source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
         start = source.index('local asset_pack_runtime=function(env)')
         factory = source[start:source.index('local assetPacks=', start)]
@@ -529,6 +564,8 @@ class ClientLuaTest(unittest.TestCase):
         lua.globals().shapes_file = SHAPES.as_posix()
         lua.globals().POSE = pose
         lua.globals().FLAG = flag
+        lua.globals().OVERLAY = overlay
+        lua.globals().BOUNDS = bounds
         self.lua = lua
         return lua.execute(RUNTIME_FAKES + factory + f'''
 local descriptors={{B={{world='/Game/Maps/Community/B/B.B:',asset_pack_gameplay={rows},asset_pack_layout={layout},
@@ -695,6 +732,58 @@ return log,generators
                          ('/Script/Engine.SkeletalMeshComponent', '/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G', 0))
         self.assertFalse(generator.retail.visible)
         self.assertIn('ASSET_PACK_MODEL|id=g1|role=generator|pack=TA-BASE|version=v', lines)
+
+    # FIX(objective-overlay-kept) guards (#780): the pack model hides the retail parts but keeps the game's overlay,
+    # lifted above the model, for static and skeletal models alike.
+    def test_the_game_overlay_stays_and_sits_above_a_static_model(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True)
+        generator = generators[1]
+        self.assertFalse(generator.retail.visible)  # the retail model and hit box are still hidden
+        self.assertFalse(generator.hitbox.visible)
+        self.assertTrue(generator.overlay.visible)
+        model = generator.added[18].transform.Translation
+        self.assertEqual(generator.overlay.at.Z, model.Z + 400 + 50)
+        self.assertEqual((generator.overlay.at.X, generator.overlay.at.Y), (1007, 1997))  # X and Y as they were
+        self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', list(log.values()))
+
+    def test_the_game_overlay_stays_and_sits_above_a_skeletal_model(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True)
+        generator = generators[1]
+        self.assertFalse(generator.retail.visible)
+        self.assertTrue(generator.overlay.visible)
+        self.assertEqual(generator.overlay.at.Z, generator.added[18].transform.Translation.Z + 450)
+        self.assertIn('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=1', list(log.values()))
+
+    def test_an_overlay_that_cannot_be_lifted_is_hidden_as_before(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds='bad')
+        self.assertFalse(generators[1].overlay.visible)
+        self.assertFalse(generators[1].retail.visible)
+        lines = [l for l in log.values() if l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY')]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('ASSET_PACK_OBJECTIVE_OVERLAY|role=generator|kept=0|reason='), lines)
+
+    def test_bounds_with_no_height_or_no_end_hide_the_overlay(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SM_G.SM_G",kind="static",pack="TA-BASE",version="v"}}'
+        for bounds in ('flat', 'inf'):
+            with self.subTest(bounds=bounds):
+                _, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, bounds=bounds)
+                self.assertFalse(generators[1].overlay.visible)
+
+    def test_a_skeletal_model_that_fails_its_pose_leaves_the_overlay_where_it_was(self):
+        models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_G.SK_G",kind="skeletal",pack="TA-BASE",version="v"}}'
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, models=models, overlay=True, pose='scattered', ticks=50)
+        self.assertTrue(any(l.startswith('ASSET_PACK_MODEL_RETAIL|') for l in log.values()))
+        self.assertTrue(generators[1].overlay.visible)
+        self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
+
+    def test_no_model_leaves_the_overlay_untouched(self):
+        log, generators = self.run_lua(self.rows(), self.LAYOUT, overlay=True)
+        self.assertTrue(generators[1].overlay.visible)
+        self.assertEqual(generators[1].overlay.at.Z, 250 + 120)
+        self.assertFalse([l for l in log.values() if l.startswith('ASSET_PACK_OBJECTIVE_OVERLAY')])
 
     def test_a_model_that_fails_keeps_the_retail_look_and_the_collision(self):
         models = '{generator={mesh="/Game/Community/AssetPacks/TA/BASE/SK_Missing.SK_Missing",kind="skeletal",pack="TA-BASE",version="v"}}'

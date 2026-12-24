@@ -318,8 +318,9 @@ return function(env)
  -- Anything missing or unreadable counts as not on screen, so ours draws and no objective is left without a bar.
  -- Depends on: the objective's TopOverlayComponent holding the widget (OverlayWidget, or the WidgetComponent's own),
  -- the widget naming its bar group FocusedGroup (or its HealthWidget) for UserWidget.GetWidgetFromName,
- -- UWidget.GetParent reaching the root of the widget tree, and the component's location projecting where the
- -- widget is drawn (probe run 2, local Katabatic, Dec 23; Lobby mutators review, Dec 23).
+ -- UWidget.GetParent reaching the root of the widget tree, the owner actor's bHidden (station-radar-overlay-off),
+ -- and the component's location projecting where the widget is drawn (probe run 2, local Katabatic, Dec 23; Lobby
+ -- mutators reviews, Dec 23).
  M.GAME_NODES={'FocusedGroup','HealthWidget'}  -- FocusedGroup holds the shield, health, offline and percentage parts
  M.GAME_OPACITY=0.01  -- at or below this a node is see-through: hidden
  -- True only when node and every parent above it answers visible(node)==true (bounded walk).
@@ -378,6 +379,11 @@ return function(env)
  end
  local function component_shows(component,view)
   if not valid(component) or component:IsVisible()~=true or component.bHiddenInGame==true then return false end
+  -- FIX(station-radar-overlay-off) #780: a hidden owner actor (the vehicle station's radar, #947) draws none of its
+  -- components, whatever their own flags say; its overlay is not on screen, so ours stays.
+  -- Depends on: AActor.bHidden being set by SetActorHiddenInGame (client.lua hide_station_radar).
+  local read,owner=pcall(function() return component:GetOwner() end)
+  if read and valid(owner) and owner.bHidden==true then return false end
   local widget=component.OverlayWidget
   if not valid(widget) then widget=component:GetUserWidgetObject() end
   if not valid(widget) or not visible(widget) then return false end
