@@ -22,6 +22,22 @@ local uphill={
  grav_cycle={level=true,push=1100/18.17*.96,gravity=1040*.0192},
  assault_tank={walkable=.7}
 }
+-- FIX(vehicle-attitude) #1037: how the driver tilts a hull in the air. One law for every game, only the numbers differ:
+--   turn = (force*stick - damping*spin - level*sin(pitch))/inertia   radians and seconds; stick -1 nose down, 1 nose up
+--   control  what moves the stick: 'throttle' (forward is nose down), 'mouse', or nothing.
+--   range    degrees the hull may lean before it is pulled back; nothing where levelling alone limits it.
+--   mouse    how far the mouse moves the stick from the middle to its end, in radians.
+--   ground   how much of the stick stays near the ground, against what lines the hull up with it (sine of the angle).
+-- TA (TribesAscend.exe 0xdb1c50, 0xdf0250): torque 18 against damping .1 per rad/s x 1000, so 10.3 degrees per second at
+-- most; it holds its angle within 25 degrees. The inertia is computed from its collision boxes and only says how soon
+-- that rate is reached. The Beowulf has no tilt control and holds its angle within 5 degrees.
+-- Another game's or preset's numbers go in through the factory's last argument.
+-- Depends on: vehicle_driver.lua sending the stick as the roll of the control rotation; vehicle_pose.lua reading it there
+-- and working out the attitude itself with this law.
+local attitude={
+ grav_cycle={control='throttle',force=18,damping=100,level=0,inertia=10.76,range=25},
+ assault_tank={range=5}
+}
 local FALL=980 -- cm/s2, what this drive falls with
 local function clamp(v,n) return math.max(-n,math.min(n,v)) end
 
@@ -58,9 +74,10 @@ local function support(p,floor,pawn,x,y,z,yaw)
          grade=nz>0 and -(nx*c+ny*s)/nz or 0}
 end
 
-return function(role,floor,cmPerUnit,rule)
+return function(role,floor,cmPerUnit,rule,lean)
  local profile=assert(profiles[role],'unknown hover role')
  rule=rule or uphill[role]
+ lean=lean or attitude[role]
  local scale=cmPerUnit==nil and 1 or cmPerUnit/1.92
  assert(scale>0 and scale<math.huge,'invalid hover scale')
  local p=setmetatable({rails={}},{__index=profile})
@@ -68,6 +85,8 @@ return function(role,floor,cmPerUnit,rule)
   p.rails[i]={r[1]*scale,r[2]*scale,r[3]*scale}
  end
  local pitch,roll,nextScan,ground=0,0,-1,nil
+ local spin=0 -- radians per second, nose up
+ local before={0,0}
  -- The most a hull may gain up a face (cm/s2, along it): flat and up are the parts of the face's slope, share how much of
  -- the push goes into the face, speed what the hull has up it, top its speed on the level. Its own top speed up the
  -- face is where push, weight and TA's speed limiter (the square of the speed) balance. nil: this rule has no say.
@@ -79,6 +98,7 @@ return function(role,floor,cmPerUnit,rule)
   return math.max(p.accel*(left-(speed/top)^2),math.min(2*(top*math.sqrt(math.max(0,left))-speed),p.accel*left))
  end
  local function update(pawn,at,v,heading,command,time,dt)
+  before[1],before[2]=pitch,roll
   if time>=nextScan then
    ground=support(p,floor,pawn,at.X,at.Y,at.Z,heading)
    nextScan=time+1/40
@@ -90,9 +110,10 @@ return function(role,floor,cmPerUnit,rule)
   local fx=clamp((target-forward)*(command.thrust==0 and 2.6 or 2),p.accel)
   local fy=clamp(-side*3,p.accel)
   local up,tilt,bank=-FALL,0,0
+  local stick=clamp(command.stick or 0,1)
   local gap=ground and at.Z-ground.z+p.clearance or nil
   if gap and gap<p.clearance+240 then
-   tilt=math.deg(math.atan(ground.slope))
+   tilt=math.deg(math.atan(ground.slope))+math.deg(math.asin(clamp(stick*(lean.ground or 0),1)))
    bank=-math.deg(math.atan(ground.cross))
    local vz=clamp(ground.slope*forward+ground.cross*side,2400)
    local way=command.thrust<0 and -1 or 1
@@ -105,8 +126,26 @@ return function(role,floor,cmPerUnit,rule)
    end
    up=clamp((ground.z-at.Z)*(role=="grav_cycle" and 145 or 90)+(vz-v.Z)*16,5600)
   end
-  local alpha=1-math.exp(-math.max(0,math.min(dt,.1))*10)
-  pitch=pitch+(tilt-pitch)*alpha
+  dt=math.max(0,math.min(dt,.1))
+  local alpha=1-math.exp(-dt*10)
+  if gap and gap<p.clearance+240 then
+   spin,pitch=0,pitch+(tilt-pitch)*alpha
+  else
+   -- In short steps, so every frame rate gets the same turn.
+   local steps=math.ceil(dt/.005)
+   for _=1,lean.damping and steps or 0 do
+    local h=dt/steps
+    local fade=math.exp(-lean.damping/lean.inertia*h)
+    local push=(lean.force*stick-lean.level*math.sin(math.rad(pitch)))/lean.damping
+    spin=push+(spin-push)*fade
+    pitch=pitch+math.deg(spin)*h
+   end
+   local out=pitch-clamp(pitch,lean.range or 180)
+   if out~=0 then
+    pitch=pitch-out*alpha
+    if out*spin>0 then spin=0 end
+   end
+  end
   roll=roll+(bank-roll)*alpha
   -- Mesh +Y faces forward. Positive roll in mesh space raises the nose when negated.
   return {X=fx*c-fy*s,Y=fx*s+fy*c,Z=up},
@@ -137,5 +176,14 @@ return function(role,floor,cmPerUnit,rule)
  end
  return {update=update,face=face,
          climb=function(n,speed) return climb(n.Z,math.sqrt(n.X^2+n.Y^2),1,speed,p.boost) end,
-         turn=p.turn,maxSpeed=p.boost+1800,clearance=p.clearance}
+         -- Goes on from an attitude the hull already has.
+         start=function(rot) pitch,roll=-rot.Roll,rot.Pitch end,
+         -- The last attitude had no room: the hull stays as it was and stops turning.
+         keep=function() pitch,roll,spin=before[1],before[2],0 end,
+         -- The most it ever leans, in degrees: along the steepest ground it follows, plus what the driver adds there.
+         most=math.max(lean.range or 0,32+math.deg(math.asin(clamp(lean.ground or 0,1)))),
+         mouse=lean.mouse,
+         -- Whether the hull is in the air for this rule, by the gap update() returns.
+         airborne=function(gap) return not gap or gap>=p.clearance+240 end,
+         control=lean.control,turn=p.turn,maxSpeed=p.boost+1800,clearance=p.clearance}
 end

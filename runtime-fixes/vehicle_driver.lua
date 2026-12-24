@@ -27,8 +27,23 @@ return function(env,world,view,floor,sweep)
       and valid(pawn.CharacterMovement) and pawn.CharacterMovement.MovementMode==5) then return end
   return row
  end
+ -- FIX(vehicle-attitude) T3BackEndServer#1037: the stick that tilts a hover (-1 nose down, 1 nose up) goes to the host
+ -- as the roll of the control rotation, one degree at most. The player's own view never keeps it.
+ -- Depends on: vehicle_pose.lua on the host reading it there; vehicle_hover.lua's control, airborne() and keep().
+ local function settle(s)
+  if s.sent==0 or not valid(s.pc) then return end
+  local r=s.pc:GetControlRotation()
+  s.pc:SetControlRotation({Pitch=r.Pitch,Yaw=r.Yaw,Roll=0})
+  s.sent=0
+ end
+ local function release()
+  local s=session
+  session=nil
+  if s then settle(s) end
+ end
  local function start(pc,row,now)
   env.signature('/Script/Engine.Controller:SetControlRotation',{{'NewRotation','StructProperty',0}})
+  env.signature('/Script/Engine.Controller:GetControlRotation',{{'ReturnValue','StructProperty',0}})
   env.signature('/Script/Engine.Pawn:AddMovementInput',{{'WorldDirection','StructProperty',0},
       {'ScaleValue','FloatProperty',24},{'bForce','BoolProperty',28}})
   local read,step,mouse,accelerate=env.controlsFactory(pc,env.motion)
@@ -37,7 +52,7 @@ return function(env,world,view,floor,sweep)
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
   end
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
-          role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,
+          role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
           yaw=row.pawn:K2_GetActorRotation().Yaw}
  end
  local function matches(s,pc,row)
@@ -48,9 +63,9 @@ return function(env,world,view,floor,sweep)
  local function tick(pc,now,enabled)
   if closed then return end
   env.scope()
-  if enabled~=true or not finite(now) or now<0 then session=nil;return end
+  if enabled~=true or not finite(now) or now<0 then release();return end
   local row=current(pc)
-  if not row then session=nil;return end
+  if not row then release();return end
   -- Start with fresh key edges and terrain samples even for two identical models.
   if not matches(session,pc,row) or now<session.last then
    session=start(pc,row,now)
@@ -59,38 +74,55 @@ return function(env,world,view,floor,sweep)
   local dt=math.min(now-s.last,.1)
   s.last=now
   local dx,dy=0,0
-  if not s.hover and s.mouse and dt>0 then
+  if (not s.hover or s.hover.control=='mouse') and s.mouse and dt>0 then
    local ok,x,y=pcall(s.mouse)
    if ok and finite(x) and finite(y) then dx,dy=x,y
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
   local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy)
+  if s.hover then
+   if not command.armed then s.stick=0
+   elseif s.hover.control=='throttle' then s.stick=-command.thrust
+   elseif s.hover.control=='mouse' then
+    -- As much turn per count as the Shrike's nose gets.
+    s.stick=math.max(-1,math.min(1,s.stick+math.rad(math.max(-140,math.min(140,dy))*.145)/s.hover.mouse))
+   end
+   command.stick=s.stick
+  end
   local pawn=s.pawn
   if command.action then
-   session=nil
+   release()
    return 'exit',pawn
   end
   -- Still handle exit while a wreck is waiting for an open route.
-  if not command.armed or (view.destroyed and view.destroyed(row)) then return end
+  if not command.armed or (view.destroyed and view.destroyed(row)) then settle(s);return end
   local move=pawn.CharacterMovement
   local limit=move.MaxAcceleration
-  if not finite(limit) or limit<=0 then session=nil;return end
+  if not finite(limit) or limit<=0 then release();return end
   local v=pawn:GetVelocity()
   local a,tilt
   if s.hover then
-   a,tilt=s.hover.update(pawn,pawn:K2_GetActorLocation(),v,command.heading,command,now,dt)
+   local gap
+   a,tilt,gap=s.hover.update(pawn,pawn:K2_GetActorLocation(),v,command.heading,command,now,dt)
+   -- As on the host: in the air a tilt needs room.
+   if s.hover.airborne(gap) then
+    local d={X=0,Y=0,Z=.5,tilt={from=s.body.RelativeRotation,to=tilt}}
+    local obstructed=sweep(pawn,pawn,row.hull.boxes,d)
+    if not matches(s,pc,current(pc)) then release();return end
+    if obstructed~=false then s.hover.keep();tilt=nil end
+   end
    -- The query hull belongs to this viewer. The replicated visual belongs to the server.
-   s.body:K2_SetRelativeRotation(tilt,false,{},true)
+   if tilt then s.body:K2_SetRelativeRotation(tilt,false,{},true) end
   else
    a=s.accelerate(command,v)
   end
-  if not (finite(a.X) and finite(a.Y) and finite(a.Z)) then session=nil;return end
+  if not (finite(a.X) and finite(a.Y) and finite(a.Z)) then release();return end
   local yaw=pawn:K2_GetActorRotation().Yaw
   local turn=(command.heading-yaw+180)%360-180
   -- Check the turn on its own: a refused turn keeps the old heading but never the vehicle's speed.
   if turn~=0 then
    local stuck=sweep(pawn,pawn,row.hull.boxes,{X=0,Y=0,Z=.5,yaw=turn})
-   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then session=nil;return end
+   if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
    if stuck~=false then
     if s.yaw~=yaw then pc:SetControlRotation({Pitch=0,Yaw=yaw,Roll=0}) end
     command.heading,turn=yaw,0
@@ -109,7 +141,7 @@ return function(env,world,view,floor,sweep)
   -- FIX(vehicle-uphill-drive) #1037
   -- Depends on: vehicle_hover.lua's face().
   end,s.hover and command.thrust~=0 and s.hover.face(command) or nil)
-  if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then session=nil;return end
+  if not pilot(pc,pawn) or move.MovementMode~=5 or pc.PlayerState.r_TeamId~=s.team then release();return end
   if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
   s.blocked=touched
   -- FIX(vehicle-steady-speed) #1037
@@ -130,7 +162,7 @@ return function(env,world,view,floor,sweep)
     -- A rejected local tilt must not suppress clear movement away from a wall.
     local d={X=0,Y=0,Z=.5,tilt={from=s.body.RelativeRotation,to=tilt}}
     local obstructed=sweep(pawn,pawn,row.hull.boxes,d)
-    if not matches(s,pc,current(pc)) then session=nil;return end
+    if not matches(s,pc,current(pc)) then release();return end
     if obstructed==false then
      s.body:K2_SetRelativeRotation(tilt,false,{},true)
     else
@@ -141,9 +173,10 @@ return function(env,world,view,floor,sweep)
   end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
-  pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=0})
+  pc:SetControlRotation({Pitch=0,Yaw=s.yaw,Roll=s.stick})
+  s.sent=s.stick
   if a.X~=0 or a.Y~=0 or a.Z~=0 then pawn:AddMovementInput(input,1,false) end
   return nil,nil,command.boost
  end
- return {tick=tick,current=current,close=function()closed=true;session=nil end}
+ return {tick=tick,current=current,close=function()closed=true;release() end}
 end

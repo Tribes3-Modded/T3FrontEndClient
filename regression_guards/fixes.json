@@ -3370,6 +3370,28 @@
       ]
     },
     {
+      "id": "vehicle-attitude",
+      "issues": [
+        1037
+      ],
+      "summary": "W and S tilt the Grav Cycle in the air as in TA, at up to 10.3 degrees per second within 25 degrees; the Beowulf has no tilt control. The numbers are data, so another game's (mouse, levelling out) fit the same rule.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_driver.lua"
+      ],
+      "in_game": "pending: jump a hill with the Grav Cycle and tilt it with W and S.",
+      "depends_on": [
+        "the paired host reading the stick from the control rotation (T3BackEndServer vehicle_pose.lua)"
+      ],
+      "guards": [
+        "test_vehicle_attitude.VehicleAttitudeTests.test_w_and_s_tilt_the_grav_cycle_and_letting_go_holds_it",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_the_beowulf_has_no_tilt_control",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_the_mouse_tilts_where_the_numbers_say_so",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_a_tilt_without_room_is_refused_but_the_vehicle_still_drives",
+        "test_vehicle_attitude.VehicleAttitudeTests.test_the_players_view_never_keeps_the_stick"
+      ]
+    },
+    {
       "id": "vehicle-uphill-drive",
       "issues": [
         1037
