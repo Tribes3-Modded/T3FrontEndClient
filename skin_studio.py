@@ -199,7 +199,7 @@ def _preview_model(panel, name, libraries):
 
 def open_studio(panel, equip_options, *, package=None, refresh=None):
     """Open or focus the one editor belonging to this Armor panel."""
-    from tkinter import messagebox
+    from desktop_launcher import show_message
     active = getattr(panel, 'skin_studio', None)
     if active is not None and active.window.winfo_exists():
         active.window.deiconify()
@@ -210,8 +210,8 @@ def open_studio(panel, equip_options, *, package=None, refresh=None):
             raise ValueError('No profile available.')
         library = SkinLibrary(panel.weapons.state)
     except (OSError, ValueError, RecursionError):
-        messagebox.showerror('Skin Studio', 'The local skin library could not be read. '
-                             'Your saved file has been left untouched.', parent=panel.panel)
+        show_message('Skin Studio', 'The local skin library could not be read. '
+                     'Your saved file has been left untouched.', parent=panel.panel)
         return None
     panel.skin_studio = SkinStudio(panel, library, equip_options, package, refresh)
     return panel.skin_studio.window
@@ -556,7 +556,7 @@ class SkinStudio:
         self.caption.set('Flat sample · 3D lighting unavailable. Metallic and glow are still saved.')
 
     def save(self, equip):
-        from tkinter import messagebox
+        from desktop_launcher import show_message
         self.update_access()
         if self.locked or (equip and self.blocked):
             return
@@ -570,7 +570,7 @@ class SkinStudio:
         try:
             key = self.library.put(name, design, shared=self.shared.get(), equip=equip)
         except (OSError, ValueError, RecursionError) as exc:
-            messagebox.showerror('Could not save design', str(exc), parent=self.window)
+            show_message('Could not save design', str(exc), parent=self.window)
             return
         self.update_list(key)
         self.select()
@@ -592,9 +592,9 @@ class SkinStudio:
         self.message.set('Studio design removed from this item. Saved designs are unchanged.')
 
     def remove(self):
-        from tkinter import messagebox
-        if not messagebox.askyesno('Delete design', 'Delete this saved design from this device?',
-                                   default='no', parent=self.window):
+        from desktop_launcher import ask_yes_no
+        if not ask_yes_no('Delete design', 'Delete this saved design from this device?',
+                          default='no', parent=self.window):
             return
         try:
             self.library.remove(self.key)

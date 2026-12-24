@@ -3006,6 +3006,31 @@
       "in_game": "pending (host side)"
     },
     {
+      "id": "starter-window-look",
+      "issues": [
+        811
+      ],
+      "summary": "Windows, questions and messages opened beside the running Starter share the Lobby mutators look, an empty message line takes no space, and the lobby names the sections behind Gameplay settings.",
+      "code": [
+        "desktop_launcher.py",
+        "boundary_controls.py",
+        "ubuntu_starter.py",
+        "experimental/direct-hosting/src/direct_client.py"
+      ],
+      "depends_on": [
+        "skin_widget_mapped recolouring the base colours for the chosen skin, and _phoenix_embedded on the root.",
+        "desktop_launcher's themed_window, themed_label, themed_button, show_over and Mutators styles."
+      ],
+      "guards": [
+        "test_starter_windows.WindowLookTests.test_the_settings_windows_are_dark_and_hold_no_empty_line",
+        "test_starter_windows.WindowLookTests.test_questions_and_messages_share_the_look_and_closing_means_no",
+        "test_starter_windows.WindowLookTests.test_the_push_to_talk_window_is_dark",
+        "test_starter_windows.WindowLookTests.test_no_running_window_goes_back_to_the_plain_look",
+        "test_starter_windows.SectionTests.test_the_lobby_names_the_hosts_sections"
+      ],
+      "in_game": "not gameplay: Starter windows on Windows and Linux"
+    },
+    {
       "id": "gameplay-field",
       "issues": [
         773
@@ -3032,6 +3057,7 @@
         "test_gameplay_controls.LauncherTests.test_only_the_leader_changes_settings_and_only_during_setup",
         "test_gameplay_controls.UnusedTests.test_a_setting_that_does_nothing_here_says_so",
         "test_gameplay_controls.UnusedTests.test_the_window_says_so_and_follows_the_choices",
+        "test_gameplay_controls.UnusedTests.test_scrolling_over_a_field_never_changes_it",
         "test_gameplay_controls.LauncherTests.test_a_choice_is_saved_restored_and_left_out_where_unknown",
         "test_starter_update.StarterUpdateTest.test_signed_launcher_includes_boundary_controls_without_a_new_update_path"
       ],

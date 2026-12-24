@@ -730,7 +730,7 @@ class DesktopTest(unittest.TestCase):
                 app.show_panel('live')
                 app.release_needed = 'test-v2026.12.01.002'
                 app.release_server_id = 'b' * 64
-                with patch('desktop_launcher.messagebox.askyesno', return_value=True), \
+                with patch('desktop_launcher.ask_yes_no', return_value=True), \
                         patch('release_installs.switch_release', side_effect=switch):
                     app.offer_release_switch('The server is running a newer release.')
                     wait(lambda: shown('1 of 3 files'), 'Release progress is hidden in Server Browser.')
@@ -742,7 +742,7 @@ class DesktopTest(unittest.TestCase):
                 def launch(_folder, *, reconnect_server):
                     self.assertTrue(shown('Starting test 2026.12.01.002'))
 
-                with (patch('desktop_launcher.messagebox.askyesno', return_value=True),
+                with (patch('desktop_launcher.ask_yes_no', return_value=True),
                       patch('release_installs.switch_release', return_value=Path(profile)),
                       patch('release_installs.launch_install', side_effect=launch) as start):
                     app.offer_release_switch('The server is running a newer release.')
@@ -785,7 +785,7 @@ class DesktopTest(unittest.TestCase):
             app.release_needed = latest
             return True
 
-        with patch('desktop_launcher.messagebox.askyesno', side_effect=confirm):
+        with patch('desktop_launcher.ask_yes_no', side_effect=confirm):
             Desktop.offer_release_switch(app, 'Server release changed.')
 
         app.run_async.assert_not_called()
@@ -1464,7 +1464,7 @@ class DesktopTest(unittest.TestCase):
             room['players'][0]['team'] = 'blue'
             app.render(room)
             self.assertEqual(app.restart_button.cget('state'), 'normal')
-            with patch('desktop_launcher.simpledialog.askstring', return_value='Connection lost'), patch.object(app, 'call_action') as action:
+            with patch('desktop_launcher.ask_text', return_value='Connection lost'), patch.object(app, 'call_action') as action:
                 app.restart_button.invoke()
                 action.assert_called_once_with('restart', matchId=original, reason='Connection lost')
             restart = {'stage': 'countdown', 'matchId': original, 'reason': 'Connection lost', 'seconds': 8}
@@ -1513,7 +1513,7 @@ class DesktopTest(unittest.TestCase):
                     room.update(phase=phase, match={'id': match_id, 'status': phase})
                     app.render(room)
                     self.assertEqual(app.restart_button.cget('state'), 'normal')
-                    with patch('desktop_launcher.simpledialog.askstring') as ask, \
+                    with patch('desktop_launcher.ask_text') as ask, \
                             patch.object(app, 'call_action') as action:
                         app.restart_button.invoke()
                         ask.assert_not_called()
@@ -1542,12 +1542,12 @@ class DesktopTest(unittest.TestCase):
                 with self.subTest(phase=phase):
                     room.update(phase=phase, match={'id': match_id, 'status': phase})
                     app.render(room)
-                    with patch('desktop_launcher.simpledialog.askstring', return_value=None) as ask, \
+                    with patch('desktop_launcher.ask_text', return_value=None) as ask, \
                             patch.object(app, 'call_action') as action:
                         app.restart_button.invoke()
                         ask.assert_called_once()
                         action.assert_not_called()
-                    with patch('desktop_launcher.simpledialog.askstring', return_value=' Lag '), \
+                    with patch('desktop_launcher.ask_text', return_value=' Lag '), \
                             patch.object(app, 'call_action') as action:
                         app.restart_button.invoke()
                         action.assert_called_once_with('restart', matchId=match_id, reason='Lag')
@@ -3239,7 +3239,7 @@ class DesktopTest(unittest.TestCase):
             room['kickEnabled'] = True
             app.render(room)
             self.assertEqual(app.kick_button.winfo_manager(), 'grid')
-            with patch.object(app, 'call_action') as send, patch('desktop_launcher.messagebox.askyesno') as confirm:
+            with patch.object(app, 'call_action') as send, patch('desktop_launcher.ask_yes_no') as confirm:
                 app.rosters[None].selection_set(0)
                 app.kick_selected()
                 confirm.assert_not_called()

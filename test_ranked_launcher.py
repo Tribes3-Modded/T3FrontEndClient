@@ -540,7 +540,7 @@ class RankedLauncherTests(unittest.TestCase):
         panel = RankedPugPanel(tk, desktop, lobby)
         panel.submit = lambda kind, job: job()
         panel.action = lambda action, **data: requests.append((action, data))
-        with patch('tkinter.simpledialog.askstring', return_value=' one-time-code '):
+        with patch('desktop_launcher.ask_text', return_value=' one-time-code '):
             panel.discord_link.invoke()
         self.assertEqual(requests.pop(), ('discord-link', {'code': 'one-time-code'}))
         panel.poll()

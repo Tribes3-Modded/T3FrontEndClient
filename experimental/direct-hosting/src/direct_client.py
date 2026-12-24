@@ -85,14 +85,13 @@ def read_proximity_settings(path):
 
 def choose_proximity_key(parent, save):
     import tkinter as tk
-    from tkinter import ttk
+    # FIX(starter-window-look) #811
+    # Depends on: desktop_launcher's themed_window, themed_label, themed_button and show_over.
+    from desktop_launcher import BG, show_over, themed_button, themed_label, themed_window
 
-    dialog = tk.Toplevel(parent)
-    dialog.title('Push-to-talk binding')
-    dialog.transient(parent)
-    dialog.resizable(False, False)
+    dialog = themed_window(parent, 'Push-to-talk binding')
     prompt = tk.StringVar(dialog, 'Press a keyboard key or choose a mouse button. Esc cancels.')
-    ttk.Label(dialog, textvariable=prompt, wraplength=300, padding=16).pack()
+    themed_label(dialog, textvariable=prompt, wraplength=300).pack(anchor='w', pady=(0, 14))
 
     def apply_binding(key):
         try:
@@ -111,12 +110,13 @@ def choose_proximity_key(parent, save):
             apply_binding(event.keycode)
         return 'break'
 
-    mouse_buttons = ttk.Frame(dialog, padding=(16, 0, 16, 16))
-    mouse_buttons.pack()
+    mouse_buttons = tk.Frame(dialog, bg=BG)
+    mouse_buttons.pack(anchor='w')
     for key, label in PTT_MOUSE_NAMES.items():
-        ttk.Button(mouse_buttons, text=label, width=8, command=lambda key=key: apply_binding(key)).pack(side='left')
+        themed_button(mouse_buttons, label, lambda key=key: apply_binding(key), False).pack(side='left', padx=(0, 8))
 
     dialog.bind('<KeyPress>', capture)
+    show_over(dialog, parent)
     dialog.wait_visibility()
     dialog.grab_set()
     dialog.focus_set()
@@ -3435,13 +3435,12 @@ class RankedPugPanel:
         self.submit('poll', lambda: self.lobby.pug('state', **discord_ready))
 
     def link_discord(self):
-        from tkinter import simpledialog
+        from desktop_launcher import ask_text
 
         if self.discord_linked:
             self.action('discord-unlink')
             return
-        code = simpledialog.askstring('Link Discord', 'Enter your code from /pug link in Discord.',
-                                      parent=self.ui.root)
+        code = ask_text('Link Discord', 'Enter your code from /pug link in Discord.', parent=self.ui.root)
         if code and code.strip():
             self.action('discord-link', code=code.strip())
 
@@ -4181,8 +4180,8 @@ OPEN_LOBBY_MAX_AGE_SECONDS = 36
 
 
 def ask_dev_link(parent):
-    from tkinter import simpledialog
-    return simpledialog.askstring('Direct join · Dev only',
+    from desktop_launcher import ask_text
+    return ask_text('Direct join · Dev only',
         'Paste a phoenix-test:// link from a host you trust.\n'
         'Unlisted servers are outside the approved directory.\n'
         'Use the same Dev version. Shared stats are unavailable.', parent=parent)
@@ -5487,7 +5486,7 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
             if window is previous or not lobby.proximity_supported:
                 return
             window = getattr(window, '_phoenix_game_settings', window)
-            from desktop_launcher import BG, MUTED, TEXT
+            from desktop_launcher import BG, MUTED, TEXT, show_message
             self.label(window, 'Proximity voice', 16, True).pack(anchor='w', pady=(14, 4))
             row = tk.Frame(window, bg=BG)
             row.pack(anchor='w')
@@ -5499,8 +5498,8 @@ def show_direct_starter(root, *, primary=None, selected=None, on_ready=None, win
                     lobby.set_proximity_voice(enabled.get())
                 except OSError:
                     enabled.set(lobby.proximity_enabled.is_set())
-                    messagebox.showwarning('Proximity voice', 'Voice is muted for this session. '
-                                           'Could not save the setting. Check it after reconnecting.', parent=window)
+                    show_message('Proximity voice', 'Voice is muted for this session. '
+                                 'Could not save the setting. Check it after reconnecting.', parent=window)
                 self.refresh_voice_notice()
                 if hasattr(self, 'tool_tips'):
                     self.tool_tips.event('setting_changed', 'proximity_voice')
