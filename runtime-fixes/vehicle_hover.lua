@@ -65,6 +65,45 @@ local full={
              air_speed=2750,max_speed=2750,limiter=1.03,limiter_most=2,dive_multiplier=1.2,
              boost_multiplier=2,energy_pool=100,boost_use=20,energy_recharge=15,boost_minimum=15,boost_fade=0}
 }
+-- FIX(vehicle-view-steering) #1037: in the original the hull turns toward where the driver looks; A and D don't turn it.
+-- TA's law (TribesAscend.exe 0xdb1c50) and numbers (TribesGame.u):
+--   turn = (min(limit, gain*angle/pi) - 1000*damping*spin)/inertia   angle: from the hull to the view, radians and seconds
+-- The inertia is computed from its collision boxes, so it is an estimate. It only says how soon the hull follows.
+-- vehicle_rules replaces any number as <role>_turn_<name>. Without <role>_turn_control 'view', A and D turn the hull.
+-- Depends on: env.vehicle_rules holding the same values on the host and the Starter; vehicle_controls.lua turning the
+-- wheel; vehicle_host.lua taking turn below as the hull's fastest turn.
+local steering={
+ grav_cycle={gain=7000,limit=2000,damping=.4,inertia=11.1}
+}
+local function steeringOf(role,rules)
+ local base=steering[role]
+ if not base or not rules or rules.handling~='full' or rules[role..'_turn_control']~='view' then return end
+ local n={}
+ for k,v in pairs(base) do n[k]=tonumber(rules[role..'_turn_'..k]) or v end
+ local drag=1000*n.damping
+ local S={rate=math.deg(n.limit/drag)} -- degrees per second at most
+ function S.wheel(heading)
+  local w={heading=heading,look=heading}
+  local spin=0
+  local function wrap(a) return (a+180)%360-180 end
+  -- moved: how far the view turned, in degrees. In short steps, so every frame rate gets the same turn.
+  function w.step(moved,dt)
+   w.look=wrap(w.look+moved)
+   local steps=math.ceil(dt/.005)
+   for _=1,steps do
+    local h=dt/steps
+    local want=clamp(n.gain*math.rad(wrap(w.look-w.heading))/math.pi,n.limit)/drag
+    spin=want+(spin-want)*math.exp(-drag/n.inertia*h)
+    w.heading=wrap(w.heading+math.deg(spin)*h)
+   end
+   return w.heading
+  end
+  -- The hull couldn't turn: it stays at this heading, and the view goes on.
+  function w.keep(at) w.heading,spin=at,0 end
+  return w
+ end
+ return S
+end
 local UNIT=1.92 -- cm in a unit
 local METRE=50  -- units in the physics engine's metre: force and damping over mass count in those
 local UNHEARD=1.5 -- seconds
@@ -236,6 +275,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules)
  rule=rule or uphill[role]
  lean=lean or attitude[role]
  local drive=driveOf(role,rules)
+ local steer=steeringOf(role,rules)
  local scale=cmPerUnit==nil and 1 or cmPerUnit/1.92
  assert(scale>0 and scale<math.huge,'invalid hover scale')
  local p=setmetatable({rails={}},{__index=profile})
@@ -382,5 +422,7 @@ return function(role,floor,cmPerUnit,rule,lean,rules)
          mouse=lean.mouse,
          -- Whether the hull is in the air for this rule, by the gap update() returns.
          airborne=function(gap) return not gap or gap>=p.clearance+240 end,
-         control=lean.control,turn=p.turn,maxSpeed=p.boost+1800,clearance=p.clearance}
+         control=lean.control,
+         -- The hull's fastest turn, in degrees per second, and what steers it by the view (nil: A and D do).
+         turn=steer and steer.rate or p.turn,wheel=steer and steer.wheel,maxSpeed=p.boost+1800,clearance=p.clearance}
 end

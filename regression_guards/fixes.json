@@ -3450,6 +3450,32 @@
       ]
     },
     {
+      "id": "vehicle-view-steering",
+      "issues": [
+        1037
+      ],
+      "summary": "With the original physics the Grav Cycle turns toward where the driver looks, as in Tribes: Ascend, and the camera looks there at once. The lobby can choose A and D instead. Simple handling is unchanged.",
+      "code": [
+        "runtime-fixes/vehicle_hover.lua",
+        "runtime-fixes/vehicle_controls.lua",
+        "runtime-fixes/vehicle_driver.lua",
+        "runtime-fixes/vehicle_view.lua"
+      ],
+      "depends_on": [
+        "env.vehicle_rules holding the lobby's values (client-rules, T3BackEndServer#992)",
+        "vehicle_view.lua's camera being attached to the hull, straight behind it when a ride starts"
+      ],
+      "guards": [
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_the_hull_turns_toward_the_view_at_every_frame_rate",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_a_and_d_turn_it_only_with_their_setting",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_a_turn_without_room_waits_and_starts_from_rest",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_no_keys_yet_no_turn",
+        "test_vehicle_steering.VehicleSteeringDriverTests.test_guard_a_turn_waits_while_a_player_holds_the_hull",
+        "test_vehicle_steering.VehicleSteeringViewTests.test_guard_the_camera_looks_where_the_driver_looks"
+      ],
+      "in_game": "Pending: steer the Grav Cycle with the mouse, slowly and with a flick, at speed and beside a wall; the camera follows without shaking; with the lobby set to A and D it drives as before."
+    },
+    {
       "id": "vehicle-full-drive",
       "issues": [
         1037

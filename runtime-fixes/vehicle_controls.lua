@@ -45,7 +45,8 @@ return function(pc,motion)
   end
   return down
  end
- local function step(down,enabled,dt,heading,hoverTurn,dx,dy)
+ -- wheel: vehicle_hover.lua's, for a hull that turns toward the view.
+ local function step(down,enabled,dt,heading,hoverTurn,dx,dy,wheel)
   local neutral=true
   for _,value in pairs(down) do if value then neutral=false;break end end
   if not enabled then armed=false elseif neutral then armed=true end
@@ -80,6 +81,12 @@ return function(pc,motion)
            forward=f,boost=held('LeftShift') and thrust>0,moving=thrust~=0 or climb~=0}
   end
   if hoverTurn then climb=0 end
+  -- FIX(vehicle-view-steering) T3BackEndServer#1037: the view moves as far per count as the Shrike's nose.
+  -- Depends on: vehicle_hover.lua's wheel; vehicle_driver.lua reading the mouse for it.
+  if wheel then
+   turn=0
+   heading=armed and wheel.step((dx or 0)*.16,dt) or heading
+  end
   heading=(heading+turn*dt*(hoverTurn or 100)+180)%360-180
   local yaw=math.rad(heading)
   local mix=1-math.exp(-dt*6)

@@ -107,10 +107,24 @@ return function(env,world,view,probe)
   active.camera.RootComponent:K2_SetRelativeRotation(
     {Pitch=boom.pitch+pitch,Yaw=0,Roll=bank*.22},false,{},true)
  end
+ -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera goes around the hull to look this many degrees beside its
+ -- heading. It keeps its distance and height.
+ -- Depends on: clearance() probing that way; a new ride's camera starting straight behind the hull.
+ local function place(s,x,z)
+  local a=math.rad(s.look or 0)
+  s.camera.RootComponent:K2_SetRelativeLocation({X=x*math.cos(a),Y=x*math.sin(a),Z=z},false,{},true)
+ end
+ function view.look(pc,r,degrees)
+  if not view.chaseActive(pc,r) or degrees==(active.look or 0) then return end
+  local s,boom=active,env.boomFor[r.role]
+  s.look=degrees
+  place(s,s.x or boom.position.X,s.z or boom.position.Z)
+  s.camera.RootComponent:K2_SetRelativeRotation({Pitch=boom.pitch,Yaw=degrees,Roll=0},false,{},true)
+ end
  local function clearance(s,now)
   local boom=s.boom or env.boomFor[s.role].position
   local at=s.car:K2_GetActorLocation()
-  local yaw=math.rad(s.car:K2_GetActorRotation().Yaw)
+  local yaw=math.rad(s.car:K2_GetActorRotation().Yaw+(s.look or 0))
   local function cast(x,z)
    local t=probe(s.car,at,{X=at.X+math.cos(yaw)*x,Y=at.Y+math.sin(yaw)*x,Z=at.Z+z})
    assert(type(t)=='number' and t>=0 and t<=1,'bad view clearance')
@@ -140,7 +154,7 @@ return function(env,world,view,probe)
   end
   local boom=env.boomFor[s.role].position
   if (s.x or boom.X)~=x or (s.z or boom.Z)~=z then
-   s.camera.RootComponent:K2_SetRelativeLocation({X=x,Y=0,Z=z},false,{},true)
+   place(s,x,z)
   end
   s.fraction,s.time,s.x,s.z=t,now,x,z
  end

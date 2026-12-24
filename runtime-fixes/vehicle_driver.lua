@@ -104,9 +104,10 @@ return function(env,world,view,floor,sweep,crowd,evict)
   if row.role~='scout_flier' then
    hover=env.hoverFactory(row.role,floor,env.rows.cm_per_unit)
   end
+  local yaw=row.pawn:K2_GetActorRotation().Yaw
   return {pc=pc,ps=pc.PlayerState,pawn=row.pawn,actor=row.actor,id=row.id,body=row.hull.body,
-          fuel=hover and hover.drive and hover.drive.pool(),role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
-          yaw=row.pawn:K2_GetActorRotation().Yaw}
+          wheel=hover and hover.wheel and hover.wheel(yaw),fuel=hover and hover.drive and hover.drive.pool(),role=row.role,team=row.team,mouse=mouse,accelerate=accelerate,read=read,step=step,hover=hover,last=now,stick=0,sent=0,
+          yaw=yaw}
  end
  local function matches(s,pc,row)
   return s and row and s.id==row.id and s.role==row.role and s.team==row.team
@@ -127,12 +128,12 @@ return function(env,world,view,floor,sweep,crowd,evict)
   local dt=math.min(now-s.last,.1)
   s.last=now
   local dx,dy=0,0
-  if (not s.hover or s.hover.control=='mouse') and s.mouse and dt>0 then
+  if (not s.hover or s.wheel or s.hover.control=='mouse') and s.mouse and dt>0 then
    local ok,x,y=pcall(s.mouse)
    if ok and finite(x) and finite(y) then dx,dy=x,y
    elseif not s.warned then s.warned=true;env.report('SHRIKE_MOUSE_UNAVAILABLE') end
   end
-  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy)
+  local command=s.step(s.read(),true,dt,s.yaw,s.hover and s.hover.turn,dx,dy,s.wheel)
   if s.hover then
    if not command.armed then s.stick=0
    elseif s.hover.control=='throttle' then s.stick=-command.thrust
@@ -187,6 +188,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    if stuck~=false then
     if s.yaw~=yaw then pc:SetControlRotation({Pitch=0,Yaw=yaw,Roll=0}) end
     command.heading,turn=yaw,0
+    if s.wheel then s.wheel.keep(yaw) end
    end
   end
   -- FIX(vehicle-contact-slide) #1037
@@ -221,6 +223,7 @@ return function(env,world,view,floor,sweep,crowd,evict)
    end
    a={X=(go.X-v.X)/frame,Y=(go.Y-v.Y)/frame,Z=(go.Z-v.Z)/frame}
    command.heading=yaw
+   if s.wheel then s.wheel.keep(yaw) end
    if not s.held then s.held=true;env.report('VEHICLE_DRIVER|held|'..s.id) end
   end
   if touched and not s.blocked then env.report('VEHICLE_DRIVER|contact|'..s.id) end
@@ -257,6 +260,9 @@ return function(env,world,view,floor,sweep,crowd,evict)
    end
    if tilt then row.pilotPose(pawn,tilt) end
   end
+  -- FIX(vehicle-view-steering) T3BackEndServer#1037: the camera looks where the driver looks, not where the hull points.
+  -- Depends on: vehicle_view.lua's look(); vehicle_hover.lua's wheel.
+  if s.wheel and view.look then view.look(pc,row,(s.wheel.look-command.heading+180)%360-180) end
   if not s.hover and view.flight then view.flight(pc,row,command.pitch,command.bank) end
   s.yaw=command.heading
   -- A frame too short to take all of the speed above the cap is the end of the boost too, not a drive without it.
