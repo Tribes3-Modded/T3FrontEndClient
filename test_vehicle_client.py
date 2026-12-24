@@ -54,11 +54,22 @@ p.bInitialized,p.PlayerState,p.Controller=true,ps,pc
 p.pos={X=-1210,Y=9000,Z=210}
 -- The infantry body as it is once settled after a ride (#1107): detached, walking, collision on.
 p.RootComponent=object();function p.RootComponent:GetAttachParent() return self.parent end
-p.CharacterMovement={MovementMode=1};p.collision=true
+p.CharacterMovement={MovementMode=1,Velocity={X=0,Y=0,Z=0}};p.collision=true
+function p.CharacterMovement:StopMovementImmediately() self.stops=(self.stops or 0)+1;self.Velocity={X=0,Y=0,Z=0} end
+-- The body's capsule, as a TA medium's: the station's touch cylinder (vehicle_runtime env.touching) reaches it.
+p.CapsuleComponent=object()
+function p.CapsuleComponent:GetScaledCapsuleRadius() return 42 end
+function p.CapsuleComponent:GetScaledCapsuleHalfHeight() return 96 end
+-- Teammates on the server's list (vehicle_client taken()); this player alone unless a test adds more.
+teammates={ps}
+function ps:GetPawn() return pc.Pawn end
+gs.PlayerArray={ForEach=function(_,fn) for i,s in ipairs(teammates) do fn(i,{get=function() return s end}) end end}
 function p:GetActorEnableCollision() return self.collision end
 function p:K2_GetActorLocation() return self.pos end
 function pc:IsLocalPlayerController() return not self.remote end
-function pc:IsMoveInputIgnored() return self.ignoreMove end
+-- UE counts move-input holds: each true adds one, each false takes one away.
+function pc:IsMoveInputIgnored() return self.ignoreMove or (self.moveHolds or 0)>0 end
+function pc:SetIgnoreMoveInput(on) self.moveHolds=math.max((self.moveHolds or 0)+(on and 1 or -1),0) end
 function pc:IsLookInputIgnored() return self.ignoreLook end
 function pc:IsInputKeyDown(key) return keys[key.KeyName]==true end
 function pc:WasInputKeyJustPressed(key) return false end
@@ -202,8 +213,13 @@ function loadfile(path)
 end
 env={infantry=function(pawn)return pawn==p end,valid=function(o)return type(o)=='table' and not o.dead end,host=false,world=world,gs=gs,pc=pc,
  player=true,live=function()return live end,scope=function()return sys end,report=report,signature=function()end,
- directory='fixture/',rows={cm_per_unit=1.92,vehicles={choices={}}},
- shapes={pack_actors=function()return 4,nil,2 end,source_transform=function(frame)return frame end},
+ directory='fixture/',rows={cm_per_unit=1.92,vehicles={choices={},touch={}}},
+ shapes={pack_actors=function()return 4,nil,2 end,source_transform=function(frame)return frame end,
+  -- Each station's touch cylinder: 60 cm round and 10 cm each way about the station's own point.
+  world_shapes=function(role,placement)
+   local at=placement.position_cm
+   return {{kind='cylinder',location={X=at[1],Y=at[2],Z=at[3]},radius=60,half_height=10}}
+  end},
  actors={{id='west',team=1,linked='a',role='vehicle_station',source_transform={position_cm={0,0,0}}},
          {id='b',team=2,linked='east',role='vehicle_pad',source_transform={}},
          {id='east',team=2,linked='b',role='vehicle_station',source_transform={position_cm={-1210,9000,210}}},
@@ -2073,8 +2089,9 @@ class VehicleClientTests(unittest.TestCase):
         run = self.start('p.pos={X=0,Y=0,Z=0}')
         run("""
             assert(not label);tick({F6=true})
-            p.pos={X=-1210,Y=9000,Z=661};tick();tick({F6=true})
-            p.pos.Z=660;tick({F6=true});assert(label.parent and #actions==0)
+            -- The station's touch cylinder (10 cm half height about Z=210) and the 96 cm capsule meet up to Z=316.
+            p.pos={X=-1210,Y=9000,Z=317};tick();tick({F6=true})
+            p.pos.Z=316;tick({F6=true});assert(label.parent and #actions==0)
             p.world=object();tick();tick({F6=true});assert(not label.parent)
             p.world=nil;tick();tick({F7=true})
         """)
@@ -2121,6 +2138,93 @@ class VehicleClientTests(unittest.TestCase):
             assert(label.text:find('Vehicle station locked'))
             ended=true;tick(nil,3);tick({F7=true});assert(#actions==2)
         """)
+
+    def stops(self):
+        return [e for e in self.lua.globals().events.values() if e.startswith('VEHICLE_STATION_STOP')]
+
+    def test_guard_stepping_onto_a_station_stops_and_holds_then_frees(self):
+        """FIX(vehicle-station-stop) T3BackEndServer#991: TA's stop on entering, 1 s held, the view and menu free."""
+        run = self.start('p.pos={X=15000,Y=0,Z=0}')
+        run("""
+            tick();assert(not p.CharacterMovement.stops and not pc:IsMoveInputIgnored())
+            p.pos={X=-1210+100,Y=9000,Z=210};p.CharacterMovement.Velocity={X=-500,Y=0,Z=0}
+            tick();assert(p.CharacterMovement.stops==1 and pc:IsMoveInputIgnored())
+            assert(label.text:find('F5  Grav Cycle'),'the menu opens while held')
+            tick();tick();tick();tick();assert(pc:IsMoveInputIgnored(),'held for 1 s')
+            tick();assert(not pc:IsMoveInputIgnored() and p.CharacterMovement.stops==1,'free, and only on entering')
+            p.pos={X=15000,Y=0,Z=0};tick();p.pos={X=-1210,Y=9000,Z=210};tick()
+            assert(p.CharacterMovement.stops==2 and pc:IsMoveInputIgnored(),'stepping back on stops again')
+            p.pos={X=-1210,Y=9000,Z=210+96+11};tick();tick(nil,1);assert(not pc:IsMoveInputIgnored())
+            p.pos={X=15000,Y=0,Z=0};tick();p.pos={X=-1210,Y=9000,Z=210+96+9};tick()
+            assert(p.CharacterMovement.stops==3,'its top reaches the body')
+            -- Round: the 60 cm cylinder and the 42 cm capsule meet within 102 cm, never past it.
+            p.pos={X=15000,Y=0,Z=0};tick();tick(nil,1);p.pos={X=-1210+103,Y=9000,Z=210};tick()
+            assert(p.CharacterMovement.stops==3,'past its edge nothing stops')
+            p.pos={X=-1210+101,Y=9000,Z=210};tick();assert(p.CharacterMovement.stops==4,'its edge reaches the body')
+        """)
+        self.assertEqual(self.stops(), ['VEHICLE_STATION_STOP|east|hold_ms=1000'] * 4)
+
+    def test_guard_the_station_stop_follows_the_lobby(self):
+        """FIX(vehicle-station-stop): station_stop_speed (source units/s, 0 any) and station_hold_ms, two games' values."""
+        for rules, speed, stops, held in (('{}', 5000, 1, True),
+                                          ('{station_stop_speed=22,station_hold_ms=0}', 22 * 1.92 - 1, 1, False),
+                                          ('{station_stop_speed=22,station_hold_ms=0}', 22 * 1.92 + 1, None, False),
+                                          ('{station_stop_speed=-1,station_hold_ms=0/0}', 5000, 1, True)):
+            with self.subTest(rules=rules, speed=speed):
+                run = self.start(f'p.pos={{X=15000,Y=0,Z=0}};env.vehicle_rules={rules}')
+                run(f"""
+                    tick();p.pos={{X=-1210,Y=9000,Z=210}};p.CharacterMovement.Velocity={{X=0,Y={speed},Z=0}}
+                    tick();assert(p.CharacterMovement.stops=={stops or 'nil'},tostring(p.CharacterMovement.stops))
+                    assert(pc:IsMoveInputIgnored()=={'true' if held else 'false'})
+                """)
+
+    def test_guard_a_station_in_use_or_unpowered_does_not_stop(self):
+        """FIX(vehicle-station-stop): the host's one user and its power, seen in the player's own game."""
+        for setup in ("local mate,ms=object(),object();ms.r_TeamId,ms.r_bDead=2,false;mate.pos={X=-1210,Y=9000,Z=210}"
+                      ";mate.CapsuleComponent=p.CapsuleComponent;function mate:K2_GetActorLocation() return self.pos end"
+                      ";function ms:GetPawn() return mate end;teammates={ps,ms};local infantry=env.infantry"
+                      ";env.infantry=function(b) return b==mate or infantry(b) end",
+                      "env.powered=function() return false end"):
+            with self.subTest(setup=setup):
+                run = self.start('p.pos={X=15000,Y=0,Z=0};' + setup)
+                run("""
+                    tick();p.pos={X=-1210,Y=9000,Z=210};tick()
+                    assert(not p.CharacterMovement.stops and not pc:IsMoveInputIgnored())
+                    assert(label.text:find('F5  Grav Cycle'),'the menu still opens')
+                """)
+                self.assertEqual(self.stops(), [])
+
+    def test_guard_the_hold_always_ends(self):
+        """FIX(vehicle-station-stop): a new body, the end of the runtime or a failing stop hands movement back."""
+        for leave in ("p2=object();pc.Pawn=p2;tick()", "service.stop()", "now=now-.3;tick()"):
+            with self.subTest(leave=leave):
+                run = self.start()
+                run(f"""
+                    tick();assert(pc:IsMoveInputIgnored())
+                    {leave}
+                    assert(not pc:IsMoveInputIgnored())
+                """)
+        # A failure after the hold began (here its report) hands movement back and says so.
+        run = self.start("""
+            local plain=env.report
+            env.report=function(m) if m:find('^VEHICLE_STATION_STOP|') then error('report') end plain(m) end
+        """)
+        run("tick();assert(p.CharacterMovement.stops==1 and not pc:IsMoveInputIgnored())")
+        self.assertTrue([e for e in self.lua.globals().events.values()
+                         if e.startswith('VEHICLE_STATION_STOP_FAILED|')])
+
+    def test_guard_after_the_pick_the_player_goes_anywhere(self):
+        """vehicle-order-anywhere (host FIX) seen in the Starter: the order's line stays with the player off the station."""
+        run = self.start()
+        run("""
+            tick();tick({F7=true});assert(label.text:find('Requesting Shrike'))
+            service.stationReply(pc,'scout_flier|deploy')
+            p.pos={X=15000,Y=0,Z=0};tick()
+            assert(label.text:find('Deploying Shrike') and label.text:find('moved into it when it'))
+            service.stationReply(pc,'scout_flier|unseated');tick()
+            assert(label.text:find('Your vehicle waits on its pad'))
+        """)
+        self.assertEqual(self.actions(), ['VEHICLE_ACTION|scout_flier|0'])
 
     def test_station_progress_and_denial_follow_only_the_current_order(self):
         run = self.start()
