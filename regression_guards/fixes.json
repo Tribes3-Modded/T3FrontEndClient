@@ -3599,6 +3599,43 @@
       "in_game": "Not played; no published map has sounds.json yet."
     },
     {
+      "id": "map-sounds-stop-on-map-change",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657 step 2: the Starter's map sound player stops every voice and clears its rows when the world changes, the controller is lost or the map has no sounds.json rows, so nothing keeps playing after a map change.",
+      "code": [
+        "lua/damnation_water.lua"
+      ],
+      "depends_on": [
+        "The water runtime's factory calling the player every tick with the current game state, and once with none on leaving."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundPlayerTests.test_nothing_keeps_playing_after_a_map_change"
+      ],
+      "in_game": "Not played; no published map has sounds.json yet."
+    },
+    {
+      "id": "map-sounds-play-guarded",
+      "issues": [
+        657
+      ],
+      "summary": "T3BackEndServer#657 step 2: a staged sounds.json that changed, fails the shared contract or cannot be read leaves the map with today's sounds, named once as MAP_SOUNDS_SKIPPED; it never stops the join. A file with no playable row (a missing pack, say) keeps the override's ambients; a played file replaces them, so no placed sound plays twice.",
+      "code": [
+        "client_entry.py"
+      ],
+      "depends_on": [
+        "client_preparation staging the file as map-sounds.json (map-sounds-staged-apart).",
+        "map_sounds.load raising only MapSoundsError for a bad file."
+      ],
+      "guards": [
+        "test_map_sound_player.MapSoundRowsTests.test_a_good_file_replaces_the_override_ambients_and_a_bad_one_drops_only_the_sounds",
+        "test_map_sound_player.MapSoundRowsTests.test_rows_carry_their_sound_place_and_rule_and_name_what_they_leave_out",
+        "test_map_sound_player.MapSoundRowsTests.test_a_file_with_no_playable_row_keeps_todays_sounds"
+      ],
+      "in_game": "Not played; no published map has sounds.json yet."
+    },
+    {
       "id": "map-sounds-extension-rules",
       "issues": [
         657
