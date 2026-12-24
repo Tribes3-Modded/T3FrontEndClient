@@ -18,7 +18,7 @@ class MapFieldCompatTest(PackagedMapWeatherTest):
         self.definitions[draft.id] = draft
         world = draft.package + '.' + draft.level + ':'
         source = f'''return setmetatable({{format=1,map_id={draft.id!r},package={draft.package!r},
-          world={world!r},sound_set="T2",{music}{extra}
+          world={world!r},sound_set={map_id[5:7]!r},{music}{extra}
           liquids={{{{id="liquid1",splash_pool_tag="T3HazardSplash"}}}},
           editor_layout={{format=1,map_id={draft.id!r},package={draft.package!r},world={world!r},
             layout={{turrets_per_team=2}}}} }}, {{__call=function() return nil end}})'''
@@ -26,9 +26,13 @@ class MapFieldCompatTest(PackagedMapWeatherTest):
         self.run.mkdir()
         row = self.add_adapter(source, draft)
         path = write_map_definitions(self.root, self.run, self.definitions, draft, {'files': [row]})
+        printed = []
+        self.lua.globals().print = lambda *parts: printed.append(' '.join(map(str, parts)))
         data = self.lua.execute(path.read_text(encoding='utf-8'))[draft.id]
+        # What the Starter said about the map: a refused block, and which sound pack it asked for.
+        said = sorted(line.replace(map_id, '<map>') for line in printed)
         return dict(sound_set=data.sound_set, music_route=data.music_route, turrets=data.turrets_per_team,
-                    liquid=data.liquids and data.liquids[1].id)
+                    liquid=data.liquids and data.liquids[1].id, said=said)
 
     def test_an_unknown_top_level_field_leaves_the_map_its_sound_pack_and_music(self):
         before = self.row('DraftT2047', 'music={track="t2-lush"},', '')
@@ -36,11 +40,19 @@ class MapFieldCompatTest(PackagedMapWeatherTest):
         self.assertEqual(before, after)
         self.assertEqual(after['music_route'], 't2_lush')
         self.assertEqual(after['liquid'], 'liquid1')
+        # A TA draft is read from its top-level table, where music_cues sits.
+        before = self.row('DraftTA053', '', '')
+        after = self.row('DraftTA053', '', MUSIC_CUES + 'future_field={1,2},')
+        self.assertEqual(before, after)
+        self.assertEqual(after['liquid'], 'liquid1')
 
     def test_a_key_inside_music_is_what_a_starter_refuses(self):
         # Why the TA data is not music.cues: the refused block costs the map its music and its pack request.
         refused = self.row('DraftT2048', 'music={track="t2-lush",cues={flag="F"}},', '')
         self.assertIsNone(refused['music_route'])
+        refused = self.row('DraftTA055', 'music={cues={flag="F"}},', '')
+        self.assertTrue(any('map_music_contract' in line for line in refused['said']), refused['said'])
+        self.assertTrue(any('requested=none' in line for line in refused['said']), refused['said'])
 
 
 def load_tests(loader, tests, pattern):
