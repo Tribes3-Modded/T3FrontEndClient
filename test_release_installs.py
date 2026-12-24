@@ -1,4 +1,5 @@
 """Side-by-side Starter releases share one file store and start the right one (T3BackEndServer#190)."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import gzip
 import hashlib
 import json

@@ -252,8 +252,20 @@ def gameplay_rows(caps):
                 not isinstance(rule, list) or len(rule) != 3 or not _setting_text(rule[0]) or not _setting_text(rule[2])
                 or not isinstance(rule[1], list) or not all(_setting_value(value) for value in rule[1]) for rule in applies):
             continue
+        offered = row.get('offered', [])
+        if not isinstance(offered, list) or len(offered) > 8 or any(
+                not isinstance(rule, list) or len(rule) != 2 or not _setting_text(rule[0])
+                or not isinstance(rule[1], list) or not all(_setting_value(value) for value in rule[1]) for rule in offered):
+            continue
         result.append(row)
     return result
+
+
+# FIX(gameplay-offered) #821: a setting that belongs to certain maps shows only there.
+# Depends on: the host's 'offered' ([[lobby field, values]]) naming fields of the room it sends.
+def _offered(rows, room):
+    return [row for row in rows if all(any(_same((room or {}).get(field), item) for item in accepted)
+                                       for field, accepted in row.get('offered', []))]
 
 
 def gameplay_unused(row, room, choices, rows):
@@ -301,15 +313,16 @@ def _short_list(items):
 
 def gameplay_summary(choices, rows, room=None):
     """What the leader changed, e.g. 'Changed: Empty vehicle stays: 15 s', and which settings do nothing here."""
+    rows = _offered(rows, room)
     changed = [f"{row['label']}: {gameplay_text(row, choices[row['key']])}" for row in rows if row['key'] in choices]
     text = 'Changed: ' + ' · '.join(_short_list(changed)) if changed else 'Every setting is on its default.'
     unused = [f"{row['label']} ({reason})" for row in rows if (reason := gameplay_unused(row, room, choices, rows))]
     return text + ('\nNot used in this lobby: ' + ' · '.join(_short_list(unused)) if unused else '')
 
 
-def gameplay_sections(rows):
+def gameplay_sections(rows, room=None):
     """What waits behind the button, in the host's own names, e.g. 'Settings for: Vehicles'."""
-    sections = list(dict.fromkeys(row['section'] for row in rows))
+    sections = list(dict.fromkeys(row['section'] for row in _offered(rows, room)))
     more = [f'and {len(sections) - 8} more'] if len(sections) > 8 else []
     return 'Settings for: ' + ', '.join(sections[:8] + more) if sections else ''
 
@@ -344,7 +357,10 @@ class GameplayDialog:
 
     def __init__(self, parent, rows, choices, apply, room=None):
         from desktop_launcher import ACCENT, BG, NOTE_COLOR, PANEL, TEXT, show_over, themed_label, themed_window
+        rows = _offered(rows, room)
         self.rows, self.apply, self.room = rows, apply, room
+        shown = {row['key'] for row in rows}
+        self.kept = {key: value for key, value in choices.items() if key not in shown}  # for another map
         self.notes = {}  # key -> the line that says a setting does nothing in this lobby
         self.window = window = themed_window(parent, 'Gameplay settings')
         window.bind('<Escape>', lambda _event: window.destroy())
@@ -428,6 +444,7 @@ class GameplayDialog:
     def reset(self):
         for row in self.rows:
             self.fields[row['key']].set(gameplay_default(row))
+        self.kept = {}
         self.show()
 
     def values(self, *, strict=True):
@@ -451,4 +468,4 @@ class GameplayDialog:
             self.error.set(str(error))
             return
         self.window.destroy()
-        self.apply(values)
+        self.apply({**self.kept, **values})

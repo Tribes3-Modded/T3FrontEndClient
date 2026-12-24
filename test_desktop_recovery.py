@@ -1,4 +1,5 @@
 """Real Tk control state with delayed lobby replies; no native game or live server."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import copy,gc,threading,time,tkinter as tk,unittest
 from unittest.mock import Mock
 from desktop_launcher import Desktop

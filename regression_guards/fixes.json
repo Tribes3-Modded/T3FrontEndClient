@@ -4055,6 +4055,30 @@
       "in_game": "Not checked in game; needs the full TA-BASE build placing these objects."
     },
     {
+      "id": "asset-pack-dressing-pad",
+      "issues": [
+        822
+      ],
+      "summary": "T3BackEndServer#1125: a vehicle pad with no station, marked dressing by the Map Tool (TA's Whiteout pad), is accepted by the shared check only with the exact mark (vehicle_pad, team 255, dressing=true, no linked), placed with the pack's shapes and drawn as it stands; it never joins the vehicle scenery or the vehicle pads (lights, debris, shots, spawn), and an engine failure spawning one is a skip, as for a plain actor.",
+      "code": [
+        "runtime-fixes/asset_pack_shapes.lua",
+        "lua/asset_pack_shapes.lua",
+        "lua/client.lua",
+        "asset_pack_contract.py"
+      ],
+      "depends_on": [
+        "The shared asset_pack_shapes.pack_actors accepting dressing only on an exact neutral vehicle_pad (byte for byte the host's).",
+        "vehiclePads and padMeshes filled only for actors that take the vehicle scenery."
+      ],
+      "guards": [
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_an_exact_dressing_pad_is_kept_and_is_no_pair",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_any_other_mark_and_an_unmarked_lone_pad_are_refused",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_it_is_drawn_as_it_stands_and_never_joins_the_vehicle_pads",
+        "test_asset_pack_dressing_pad.DressingPadStarterTest.test_the_guard_fails_without_the_rule"
+      ],
+      "in_game": "Not checked in game; needs Whiteout exported with the dressing row."
+    },
+    {
       "id": "vehicle-held-prediction",
       "issues": [
         775
@@ -4163,6 +4187,63 @@
         "test_vehicle_pawn_team.PawnTeamTest.test_every_player_pawn_team_read_goes_through_pawn_team"
       ],
       "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
+    },
+    {
+      "id": "gameplay-offered",
+      "issues": [
+        821
+      ],
+      "summary": "A match setting that belongs to certain maps shows only there; a choice for it is kept for the next such map.",
+      "code": [
+        "boundary_controls.py"
+      ],
+      "depends_on": [
+        "The host's 'offered' naming fields of the room it sends."
+      ],
+      "guards": [
+        "test_gameplay_controls.OfferedTests.test_a_setting_shows_only_where_the_map_has_it",
+        "test_gameplay_controls.OfferedTests.test_a_choice_for_another_map_is_kept_until_everything_is_reset",
+        "test_gameplay_controls.OfferedTests.test_teleports_say_why_they_are_not_used"
+      ],
+      "in_game": "Not checked in a lobby yet; no host lists such a setting so far."
+    },
+    {
+      "id": "outposts-toggle",
+      "issues": [
+        821
+      ],
+      "summary": "Outposts and the flag rules show where the host says the room has them; the mode's name counts only for a host that doesn't say.",
+      "code": [
+        "desktop_launcher.py"
+      ],
+      "depends_on": [
+        "The host sending boundaryDefault only for a mode with flags, and outposts only where they apply."
+      ],
+      "guards": [
+        "test_desktop_launcher.DesktopTest.test_match_rules_controls_respect_map_and_leader",
+        "test_gameplay_controls.RoomRuleTests.test_the_host_decides_which_rules_a_room_has"
+      ],
+      "in_game": "Not checked in a lobby yet."
+    },
+    {
+      "id": "test-windows-hidden",
+      "issues": [
+        825
+      ],
+      "summary": "No unit test opens a window on the screen: on Windows the test process makes its windows on a desktop of its own that is never shown.",
+      "code": [
+        "hidden_windows.py"
+      ],
+      "depends_on": [
+        "Every test module that can build a window importing hidden_windows at its top, and tkinter.Tk being the only way tests make a first window."
+      ],
+      "guards": [
+        "test_hidden_windows.EveryModuleTests.test_guard_every_module_that_can_build_a_window_hides_it",
+        "test_hidden_windows.HiddenDesktopTests.test_guard_an_open_window_and_its_dialog_never_reach_the_screen",
+        "test_hidden_windows.HiddenDesktopTests.test_guard_a_window_of_another_thread_is_hidden_too",
+        "test_hidden_windows.HiddenDesktopTests.test_guard_a_window_that_cannot_be_hidden_is_refused"
+      ],
+      "in_game": "Not a game change. A full local test run with no window on the screen confirms it."
     }
 ]
 }

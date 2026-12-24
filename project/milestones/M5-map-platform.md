@@ -50,6 +50,7 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - [ ] #816 Asset pack contract: repair station, repair tool and the neutral team (host + client, backend #1112)
 - [ ] #817 Asset packs: draw each team's look, including the neutral team (host + client)
 - [ ] T3BackEndServer#1117 Skip a plain pack actor that fails to build instead of stopping the match (host + client)
+- [ ] #822 Asset packs: draw a vehicle pad with no station as dressing (TA Whiteout) (host + client, backend #1125)
 
 ## Progress log
 
@@ -184,3 +185,4 @@ Maps, their audio, music and environment rules work on the client as the map dec
 - 2026-12-24: Dec 24: this Starter skips the same bad plain pack actor the host skips (ASSET_PACK_ACTOR_SKIPPED), places the rest, and needs a real station pair for vehicles (T3BackEndServer#1117, branch dev/aoakeley after #818); targeted tests pass, nothing native checked.
 - 2026-12-24: Dec 24: a Starter-only spawn failure of a plain pack actor now draws its model on a bare actor without collision, so the player sees what the host blocks (T3BackEndServer#1117); targeted tests pass, nothing native checked.
 - 2026-12-24: Dec 24: as on the host, pack_placements counts the map's whole actor list, so a map whose only pack objects are skipped plays on (T3BackEndServer#1117).
+- 2026-12-24: Dec 24: a vehicle pad with no station, marked dressing (TA Whiteout), is placed and drawn as it stands and never joins the vehicle pads; same shared check as the host, #822 (backend #1125), branch dev/aoakeley; targeted tests pass, nothing native checked.

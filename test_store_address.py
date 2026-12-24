@@ -1,4 +1,5 @@
 """The Starter reads the store through its cached custom domain and falls back to r2.dev (T3BackEndServer#277)."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import sys
 import unittest
 import urllib.error

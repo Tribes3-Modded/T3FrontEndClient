@@ -231,7 +231,7 @@ class PlainActorSkipClientTest(unittest.TestCase):
                       client)
         self.assertIn('module().pack_placements(row.asset_pack_gameplay,roles,row.asset_pack_actors)', client)
         self.assertIn('for _,packActor in ipairs(module().kept_actors(row.asset_pack_actors,skipped)) do', client)
-        self.assertIn("if not actor and module().PLAIN_ROLES[packActor.role] then", client)
+        self.assertIn("if not actor and (module().PLAIN_ROLES[packActor.role] or packActor.dressing==true) then", client)
         self.assertIn("assert(actor,'actor_failed='", client)
 
 

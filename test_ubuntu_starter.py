@@ -1,4 +1,5 @@
 """Verify the native Starter does not run Steam during startup."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from pathlib import Path
 from hashlib import sha256
 import json

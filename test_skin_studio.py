@@ -1,4 +1,5 @@
 """Local-first editing and opt-in publishing, without requiring a running game or network."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import json
 from pathlib import Path
 import sys

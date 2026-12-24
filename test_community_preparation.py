@@ -1,4 +1,5 @@
 """Owned preparer handoff and cancellation without starting a game."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 import hashlib
 import json
 from pathlib import Path

@@ -1,4 +1,5 @@
 """Offline migration with disposable keys, never a player profile."""
+import hidden_windows  # noqa: F401  Keeps test windows off the screen (#825).
 from pathlib import Path
 import tempfile
 import tkinter as tk
