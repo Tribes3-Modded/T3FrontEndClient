@@ -120,6 +120,8 @@ local spectatorRuntime = {tick=noop}
 local sys = {IsStandalone=function() return true end}
 local assetPacks
 local fleet={starts=0,stops=0}
+clockNow=0
+os.clock=function() return clockNow end
 do
     local function loadfile(path)
         if path=='fixture/shapes.lua' then return function()return {} end end
@@ -127,10 +129,11 @@ do
         return function()return function(env)
             assert(env.pc==pc and env.gs==gs and env.live() and not fleet.owner)
             fleet.starts,fleet.owner=fleet.starts+1,pc
-            return {stop=function()
+            fleet.current={stop=function()
                 assert(fleet.owner==env.pc)
                 fleet.stops,fleet.owner=fleet.stops+1,nil
             end}
+            return fleet.current
         end end
     end
 ''' + packs + '''
@@ -151,6 +154,9 @@ return {
     end,
     spectator_ready=function() pc.PlayerState=object(world) end,
     fleet=fleet,
+    -- The vehicle runtime stopped on an error (#1107); cleaned says whether its close completed.
+    fail=function(cleaned) fleet.owner=nil;if cleaned then fleet.current.failed=true end end,
+    wait=function(seconds) clockNow=clockNow+seconds end,
     vehicle_map=function() gs.GetFullName=function()return '/Game/Maps/Community/VehicleFixture' end end,
     lose_state=function() pc.PlayerState=nil end,
     foreign_state=function() pc.PlayerState=object(bootstrap:GetWorld()) end,
@@ -160,6 +166,49 @@ return {
     observed=observations
 }
 ''')
+
+    def restart_lines(self):
+        return [e for e in self.runtime.observed.events.values() if e.startswith('VEHICLE_RESTART')]
+
+    def test_guard_vehicles_start_again_after_an_error_that_cleaned_up(self):
+        # FIX(vehicle-runtime-restart) T3BackEndServer#1107
+        runtime = self.runtime
+        runtime.vehicle_map()
+        runtime.tick()
+        runtime.spectator_ready()
+        runtime.tick()
+        self.assertEqual(runtime.fleet.starts, 1)
+        for n in (2, 3, 4):
+            runtime.fail(True)
+            runtime.tick()
+            runtime.wait(1.9)
+            runtime.tick()
+            self.assertEqual(runtime.fleet.starts, n - 1, 'started again before 2 s')
+            runtime.wait(0.2)
+            runtime.tick()
+            runtime.tick()
+            self.assertEqual(runtime.fleet.starts, n)
+        runtime.fail(True)
+        for _ in range(3):
+            runtime.wait(3)
+            runtime.tick()
+        self.assertEqual(runtime.fleet.starts, 4)
+        self.assertEqual(self.restart_lines(), ['VEHICLE_RESTART|1', 'VEHICLE_RESTART|2', 'VEHICLE_RESTART|3',
+                                                'VEHICLE_RESTART_REFUSED|limit'])
+        self.assertEqual(runtime.fleet.stops, 0)
+
+    def test_guard_vehicles_that_could_not_clean_up_stay_off(self):
+        # FIX(vehicle-runtime-restart) T3BackEndServer#1107
+        runtime = self.runtime
+        runtime.vehicle_map()
+        runtime.tick()
+        runtime.spectator_ready()
+        runtime.tick()
+        runtime.fail(False)
+        for _ in range(3):
+            runtime.wait(3)
+            runtime.tick()
+        self.assertEqual((runtime.fleet.starts, self.restart_lines()), (1, []))
 
     def test_vehicle_late_join_keeps_the_fleet_only_for_the_same_controller(self):
         runtime = self.runtime

@@ -320,11 +320,44 @@ return function(env,world,view,probe)
    env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
   end
  end
+ -- FIX(vehicle-exit-view-after-stop) #1107 [MUST STAY ACTIVE]: a ride that ends as the vehicles stop (an error, the
+ -- match, leaving) still gets its exit view: the restore already armed runs on its own timer to the end, under the
+ -- same checks and time limits as before. Dropping it left the camera in the body (GS01, Dec 24).
+ -- Depends on: release() arming the restore for our own view; restoreEyes() and checkEyes() ending it themselves;
+ -- env.live() saying when this world is gone.
+ local function finish()
+  local clock=StaticFindObject('/Script/Engine.Default__GameplayStatics')
+  local function step()
+   local s=returning or checking and checking.s
+   if not s then return end
+   local ok,why=pcall(function()
+    env.scope()
+    if not env.live() then
+     returning,checking=nil,nil
+     return note(s,'skipped|world')
+    end
+    local now=clock:GetTimeSeconds(world)
+    assert(type(now)=='number' and now>=0 and now<math.huge,'vehicle clock unavailable')
+    clockNow=now
+    if returning then restoreEyes(s.pc,possessed(s.pc),now) end
+    if checking then checkEyes(checking.pc,now) end
+   end)
+   if not ok then
+    returning,checking=nil,nil
+    note(s,'skipped|error')
+    env.report('VEHICLE_VIEW_ERROR|'..tostring(why):sub(1,160))
+   elseif returning or checking then
+    ExecuteInGameThreadWithDelay(16,step)
+   end
+  end
+  step()
+ end
  local function close()
   if closed then return end
   env.scope()
   release()
-  closed,resume,returning,checking=true,nil,nil,nil
+  closed,resume=true,nil
+  finish()
  end
  return {tick=tick,close=close}
 end

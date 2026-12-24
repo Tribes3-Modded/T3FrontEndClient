@@ -31,6 +31,8 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - [ ] #748 Vehicles: the infantry disc effect stays on screen in vehicle view
 - [ ] #749 Vehicles: first-person view is inside the player's chest after exiting (again)
 - [ ] #751 Vehicle station works like TA: menu on touch, free to move, seated by teleport (host + client, backend #991) - tracking, after the view fixes
+- [ ] #813 Vehicles: view and animations after the vehicle is destroyed under its driver (host + client, backend #1107)
+- [ ] #814 Vehicle station and pad: smooth movement while standing on them (host + client)
 
 ## Progress log
 
@@ -102,3 +104,6 @@ Players see replicated vehicles, request one at a friendly terminal and drive it
 - 2026-12-23: #774 (backend #1037), dev/aoakeley: the Grav Cycle can drive with TA's own push, top speed, gravity and boost energy when the lobby sets full vehicle handling; the status line shows the energy. Today's drive stays the default, and no lobby offers the setting yet. Offline tests only, local commit, not run in game.
 - 2026-12-23: T3BackEndServer#1037, #774: the Starter knows the vehicle handling setting, follows the host's word on its boost energy (on, still on, off, too little) and ends a boost the host doesn't answer.
 - 2026-12-24: #806: the scenery player holds a clip at a random frame for a trigger's seconds, and a held rest at its first frame (T3BackEndServer#1096). Local, on hold806.
+- 2026-12-24: #813 (branch w1107c, local commit, not pushed; backend #1107): the Starter lets go of a vehicle the engine has deleted without touching its parts, the exit view finishes on its own timer after the vehicles stop, and vehicles that stopped on an error with a full clean-up start again 2 s later (at most 3 times a match). Guards with undo proofs; offline tests only, no match run.
+- 2026-12-24: #813 / backend #1107 review (Game modes, must-fix): the Starter's vehicle close runs each clean-up step on its own, exit view and gun first; a failed step is reported once (VEHICLE_CLOSE_ERROR) and refuses the restart. Guards break each step in turn; proven to fail without the fix. Offline tests only.
+- 2026-12-24: #814 (branch w1105c, local commit, not pushed; backend #1105): placed asset pack parts are built Stationary, so standing on the station or pad is never a moving base. Collision, shots and damage unchanged. Offline tests only.

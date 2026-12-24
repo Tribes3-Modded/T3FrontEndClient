@@ -101,7 +101,12 @@ return function(env)
   guard(true)
   local key=assert(bindings[pawn],'unowned vehicle replica')
   local saved=replicas[key]
-  if not valid(pawn) then
+  -- FIX(vehicle-deleted-replica) #1107 [MUST STAY ACTIVE]: a hull the engine has deleted is gone, though its handle
+  -- still reads valid until the engine frees it. Its components go with it; touching them broke the clean-up and
+  -- stopped the vehicles for the match, the ride's exit view with them (GS01, Dec 24).
+  -- Depends on: env.destroyed, the engine's own word on an actor (client.lua and network.lua), reaching this
+  -- service through the station's ctx.
+  if not valid(pawn) or (env.destroyed and env.destroyed(pawn)) then
    if saved and rawequal(saved.pawn,pawn) then replicas[key]=nil end
    bindings[pawn]=nil
    return true

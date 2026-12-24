@@ -322,6 +322,7 @@ local function component(kind,enabled,object,base)
  function self:SetCollisionObjectType(v) self.object=v end
  function self:SetCollisionResponseToChannel(c,v) self.responses[c]=v end
  function self:SetAbsolute() end
+ function self:SetMobility(m) self.mobility=m end
  function self:K2_SetWorldTransform(t) self.transform=t end
  function self:SetBoxExtent(e) self.extent=e end
  function self:SetVisibility(v) self.visible=v end

@@ -186,6 +186,7 @@ local ECC_PAWN=2
 -- The channel TRIBES 3's explosions query (host network.lua turretExplosionCapsuleFactory, BASE_TURRET_EXPLOSION_CAPSULE).
 local ECC_EXPLOSION=15
 local RESPONSE_IGNORE,RESPONSE_OVERLAP,RESPONSE_BLOCK=0,1,2
+local STATIONARY=1  -- EComponentMobility::Stationary
 local QUERY_ONLY,QUERY_AND_PHYSICS,QUERY_AND_PROBE=1,3,5
 -- ECollisionChannel object types: a part of type WorldStatic is never found by the blast (asset-pack-findable-receiver).
 local ECC_WORLD_STATIC,ECC_WORLD_DYNAMIC=0,1
@@ -254,6 +255,13 @@ local function add_copies(ue,actor,shapes,profiles)
    if shape.kind=='box' then component:SetBoxExtent(shape.extent,true)
    elseif shape.kind=='sphere' then component:SetSphereRadius(shape.radius,true)
    elseif shape.kind=='capsule' then component:SetCapsuleSize(shape.radius,shape.half_height,true) end
+   -- FIX(asset-pack-fixed-base) #1105: a placed copy never moves, so it is never a moving base. A player standing on
+   -- a movable part had every move and correction sent relative to it, and neither side can name a part added
+   -- at run time: the Starter refused the host's corrections and the host dropped the player's moves (GS01,
+   -- Dec 24, on the vehicle station). Collision, shots and damage are untouched.
+   -- Depends on: the engine sending positions relative to a base only while it is Movable (Stationary is not);
+   -- nothing moving a copy after this (SetAbsolute above, placed where the source actor stood).
+   component:SetMobility(STATIONARY)
    component:SetCollisionObjectType(settings.object)
    for channel=0,CHANNELS-1 do component:SetCollisionResponseToChannel(channel,settings.responses[channel]) end
    component:SetCollisionEnabled(settings.enabled)
