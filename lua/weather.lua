@@ -492,11 +492,33 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
   report('WEATHER_CAMERA_EMITTERS_KEPT|map='..descriptor.name..'|reason=timer_unreadable')
   for i=#emitters,1,-1 do emitters[emitters[i]]=nil;emitters[i]=nil end
  end
- for _,name in ipairs(emitters)do
-  local row=emitters[name]
-  row.timer=timers[name]
-  for _,parameter in ipairs(untimed)do row.actor.StaticMeshComponent:SetScalarParameterValueOnMaterials(parameter,0) end
-  switch(row.actor,FOREVER,FOREVER);row.actor:SetActorHiddenInGame(false)
+ -- Back on the timer the map was cooked with, drawn always between its fires, as before this module.
+ local function restore_emitters()
+  for _,name in ipairs(emitters)do
+   local row=emitters[name]
+   if valid(row.actor)and row.timer then
+    -- Each step on its own, so one that fails never keeps the others from putting the emitter back.
+    pcall(switch,row.actor,-FOREVER,FOREVER)
+    pcall(function()row.actor:SetActorHiddenInGame(false)end)
+    for parameter,value in pairs(row.timer)do
+     pcall(function()row.actor.StaticMeshComponent:SetScalarParameterValueOnMaterials(parameter,value)end)
+    end
+   end
+  end
+ end
+ for _,name in ipairs(emitters)do emitters[name].timer=timers[name] end
+ local took,failure=pcall(function()
+  for _,name in ipairs(emitters)do
+   local row=emitters[name]
+   for _,parameter in ipairs(untimed)do row.actor.StaticMeshComponent:SetScalarParameterValueOnMaterials(parameter,0) end
+   switch(row.actor,FOREVER,FOREVER);row.actor:SetActorHiddenInGame(false)
+  end
+ end)
+ if not took then
+  -- A set-up error after the takeover began: every emitter goes back on its timer, and the caller counts the try.
+  for _,actor in ipairs(layers)do pcall(function()actor:SetActorHiddenInGame(true)end) end
+  restore_emitters()
+  error(failure,0)
  end
  local weatherOn,weatherSince=nil,FOREVER
  local lastX,lastY,lastZ,lastTime=nil,nil,nil,nil
@@ -521,16 +543,7 @@ local function configure_camera(descriptor,world,context,pc,env,stopped)
  -- Depends on: the caller's stopped() clearing its configured state for this world.
  local function stop(why)
   for _,actor in ipairs(layers)do pcall(function()if valid(actor)then actor:SetActorHiddenInGame(true)end end) end
-  for _,name in ipairs(emitters)do
-   local row=emitters[name]
-   -- Back on the timer the map was cooked with, drawn always between its fires, as before this module.
-   pcall(function()
-    if not valid(row.actor)then return end
-    local mesh=row.actor.StaticMeshComponent
-    for parameter,value in pairs(row.timer)do mesh:SetScalarParameterValueOnMaterials(parameter,value) end
-    switch(row.actor,-FOREVER,FOREVER)
-   end)
-  end
+  restore_emitters()
   report('WEATHER_CAMERA_ERROR|'..tostring(why))
   stopped()
  end
@@ -645,6 +658,8 @@ return function(env)
      if cameraFailures[key]<3 then cameraStates[key]=nil end
     end
     ok,why=pcall(configure_camera,descriptor,world,context,pc,env,stopped)
+    -- A set-up error is a failed try too: the next scan sets it up again, at most three times.
+    if not ok then stopped() end
    else ok=false end
    if not ok then report('WEATHER_CAMERA_ERROR|'..tostring(why)) end
   end

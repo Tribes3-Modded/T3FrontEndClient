@@ -164,6 +164,28 @@ class CameraWeatherTest(unittest.TestCase):
           back_on_timer()
         ''')
 
+    def test_a_set_up_error_after_the_takeover_puts_the_timer_back_and_counts_a_try(self):
+        # Tribes Ascend review of 785a97b: an error inside the set-up after the emitters' timer was stopped must
+        # restore it, and be retried like any other failure.
+        self.scene()
+        self.lua.execute('''
+          local mesh=actors.TAZoneEffect_emitter_64_0.StaticMeshComponent
+          local set=mesh.SetScalarParameterValueOnMaterials
+          local fail=true
+          mesh.SetScalarParameterValueOnMaterials=function(self,name,value)
+            if fail and name=='Effect first fire' and value==0 and not mesh.broke then
+              mesh.broke=true;error('set-up broke') end
+            return set(self,name,value)
+          end
+          scan(gs,pc)
+          assert(lines[1]:find('WEATHER_CAMERA_ERROR|',1,true) and lines[1]:find('set-up broke',1,true),lines[1])
+          back_on_timer()
+          assert(actors.TACameraWeather_0.hidden)
+          fail=false
+          scan(gs,pc)
+          assert(lines[2]:find('WEATHER_CAMERA_READY',1,true),lines[2])
+        ''')
+
     def test_an_unreadable_timer_leaves_the_doorway_snow_alone(self):
         self.scene()
         self.lua.execute('''
@@ -175,7 +197,7 @@ class CameraWeatherTest(unittest.TestCase):
           cooked_unreadable=nil
         ''')
 
-    def test_an_error_mid_match_hides_everything_and_the_next_scan_sets_it_up_again(self):
+    def test_an_error_mid_match_hides_the_weather_puts_the_doorway_snow_on_its_timer_and_sets_it_up_again(self):
         # Review of bf820c4: a failure once left the layers hanging in the air and the weather off for the match.
         self.scene()
         self.lua.execute('''

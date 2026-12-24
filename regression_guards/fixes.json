@@ -3449,7 +3449,7 @@
         "The weather module's scan clearing cameraStates for the world through the stopped() callback."
       ],
       "guards": [
-        "test_camera_weather.CameraWeatherTest.test_an_error_mid_match_hides_everything_and_the_next_scan_sets_it_up_again",
+        "test_camera_weather.CameraWeatherTest.test_an_error_mid_match_hides_the_weather_puts_the_doorway_snow_on_its_timer_and_sets_it_up_again",
         "test_camera_weather.CameraWeatherTest.test_a_failing_setup_stops_retrying_after_three_tries",
         "test_camera_weather.CameraWeatherTest.test_a_replaced_controller_in_the_same_world_hides_the_weather",
         "test_camera_weather.CameraWeatherTest.test_a_vehicle_pawn_switches_the_zones_by_its_own_cylinder",
@@ -3473,7 +3473,8 @@
       "guards": [
         "test_camera_weather.CameraWeatherTest.test_the_doorway_snow_leaves_its_timer_when_this_starter_takes_it_over",
         "test_camera_weather.CameraWeatherTest.test_after_the_last_failed_try_the_doorway_snow_plays_on_its_timer",
-        "test_camera_weather.CameraWeatherTest.test_an_unreadable_timer_leaves_the_doorway_snow_alone"
+        "test_camera_weather.CameraWeatherTest.test_an_unreadable_timer_leaves_the_doorway_snow_alone",
+        "test_camera_weather.CameraWeatherTest.test_a_set_up_error_after_the_takeover_puts_the_timer_back_and_counts_a_try"
       ],
       "in_game": "Not played: needs a rebuilt TA map with zones."
     }
