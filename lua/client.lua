@@ -18,6 +18,19 @@ local records={}
 local recordCount=0
 local written=0
 local function valid(o) return o~=nil and o:IsValid() end
+-- FIX(vehicle-pawn-team) T3BackEndServer#1120, #820: the team of a player's pawn. While a player drives or rides, their
+-- pawn is the hull, a plain Character with no GetTeamId; it answers with the PlayerState that possesses it (its
+-- driver's). Calling GetTeamId on it broke the minimap and score-bar player refresh for the whole ride (the arrow stayed
+-- where the player boarded) and would switch force-field access off for the match.
+-- Depends on: the hull's replicated PlayerState being its driver's, as the host's possession gives it.
+local valCharacterClass
+local function pawn_team(pawn)
+ if not valid(pawn) then return nil end
+ if not valid(valCharacterClass) then valCharacterClass=StaticFindObject('/Script/Valhalla.ValCharacter') end
+ if valid(valCharacterClass) and pawn:IsA(valCharacterClass) then return pawn:GetTeamId() end
+ local state=pawn.PlayerState
+ if valid(state) then return state.r_TeamId end
+end
 local function report(text)
     text=tostring(text):gsub("[\r\n]"," "):sub(1,2048)
     written=written+#text+1;assert(written<=1048576,"launcher_runtime_output_bound")
@@ -2631,7 +2644,7 @@ local ctfFlagHud=(function()
             local pawn=state.PawnPrivate
             if not valid(pawn) then return end
             if not same_object(pawn.PlayerState,state) or not same_object(pawn:GetWorld(),world)
-                or pawn:GetTeamId()~=team then settled=false;return end
+                or pawn_team(pawn)~=team then settled=false;return end
             local key=state:GetAddress()
             members[key]={state=key,team=team,pawn=pawn:GetAddress(),actor=pawn}
             count=count+1
@@ -2746,7 +2759,7 @@ local ctfFlagHud=(function()
         if #mapWidgets==0 and #overlayWidgets==0 then return end
         local state,pawn=pc.PlayerState,pc.Pawn
         if not valid(state) or not valid(pawn) or not same_object(pawn,state.PawnPrivate)
-            or not same_object(pawn.PlayerState,state) or pawn:GetTeamId()~=viewer then return end
+            or not same_object(pawn.PlayerState,state) or pawn_team(pawn)~=viewer then return end
         local roster=player_snapshot(gs,world,viewer)
         for _,widget in ipairs(mapWidgets) do
             if roster.settled and valid(widget) and widget:GetVisibility()~=1 and widget:GetVisibility()~=2 then
@@ -4428,7 +4441,7 @@ local force_field_access=function(env)
    if type(gates)~='table' then slowing={} return end
    local pawn=valid(pc) and pc.Pawn or nil
    local capsule=valid(pawn) and pawn.CapsuleComponent or nil
-   local team=valid(pawn) and pawn:GetTeamId() or nil
+   local team=pawn_team(pawn)
    local present,nextSlowing={},{}
    local key=tostring(rules.players)..'|'..tostring(rules.shots)..'|'..tostring(rules.flags)
    if key~=applied then

@@ -46,8 +46,11 @@ local function respawn(team,name)
   IgnoreActorWhenMoving=function(self,actor,on)
    log[#log+1]=('ignore %s %s %s'):format(name,actor:GetAddress(),tostring(on)) end})
  pawn=object({CapsuleComponent=capsule,CharacterMovement=movement,GetAddress=function() return 'pawn-'..name end,
-  GetTeamId=function() return team end,K2_GetActorLocation=function() return where end})
+  GetTeamId=function() return team end,K2_GetActorLocation=function() return where end,
+  IsA=function() return true end})
 end
+-- pawn_team (vehicle-pawn-team) asks whether the pawn is a ValCharacter; this one is.
+StaticFindObject=StaticFindObject or function() return object({}) end
 respawn(1,'c1')
 local pc=object({})
 setmetatable(pc,{__index=function(t,k) if k=='Pawn' then return pawn end end})
@@ -90,7 +93,9 @@ def gate(ident, team, passable, x, slow=None, depth=None):
 
 def module():
     source = (ROOT / 'lua/client.lua').read_text(encoding='utf-8')
-    return re.search(r'-- FORCE_FIELD_ACCESS_BEGIN\n(.*?)-- FORCE_FIELD_ACCESS_END', source, re.S).group(1)
+    # The module reads a pawn's team through the file's pawn_team (vehicle-pawn-team), defined near the top.
+    team = re.search(r'\nlocal function valid\(o\) .*?\n', source).group() + re.search(r'\nlocal valCharacterClass\nlocal function pawn_team\(pawn\)\n.*?\nend\n', source, re.S).group()
+    return team + re.search(r'-- FORCE_FIELD_ACCESS_BEGIN\n(.*?)-- FORCE_FIELD_ACCESS_END', source, re.S).group(1)
 
 
 def blocker(name, enabled):

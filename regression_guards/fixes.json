@@ -4114,6 +4114,25 @@
         "test_vehicle_hold.VehicleHoldTests.test_guard_fails_when_a_player_is_read_from_the_player_state"
       ],
       "in_game": "pending: as the host's entry."
+    },
+    {
+      "id": "vehicle-pawn-team",
+      "issues": [
+        820
+      ],
+      "summary": "T3BackEndServer#1120, #820: while a player drives or rides, their pawn is the hull, a plain Character with no GetTeamId. The minimap and score-bar player refresh (player_snapshot, runtime.players) called GetTeamId on it and stopped for the whole ride (CTF_SCORE_BAR_ERROR|players; the own arrow stayed where the player boarded), and force-field access would have switched itself off for the match. pawn_team answers a ValCharacter with GetTeamId and any other pawn with the PlayerState that possesses it, its driver's.",
+      "code": [
+        "lua/client.lua"
+      ],
+      "depends_on": [
+        "The hull's replicated PlayerState being its driver's, as the host's possession gives it.",
+        "Every read of a player's pawn team going through pawn_team (the roster snapshot, the viewer check, force-field access)."
+      ],
+      "guards": [
+        "test_vehicle_pawn_team.PawnTeamTest.test_a_hull_answers_with_its_drivers_team",
+        "test_vehicle_pawn_team.PawnTeamTest.test_every_player_pawn_team_read_goes_through_pawn_team"
+      ],
+      "in_game": "pending: whether the native minimap arrow then follows the hull is seen on GS01."
     }
 ]
 }
