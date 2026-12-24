@@ -68,17 +68,28 @@ return function(env)
  -- the first, then hold it) and may resume from where that child is, as T2's setThreadDir does.
  -- Depends on: asset_pack_contract._scenery_animation passing direction and resume only when the pack carries them;
  -- the single node instance playing a negative rate backwards and holding the first frame when not looping.
- local function play(item,name,now,row)
+ -- FIX(vehicle-anim-hold) #806: a clip may be held still, as T2's image threads hold a sequence at time scale 0. A
+ -- trigger's hold puts its clip at a random position until the next trigger on its thread or for its seconds, then
+ -- the thread goes back to the rest; a held rest shows its first frame, stopped.
+ -- Depends on: asset_pack_contract._scenery_animation passing a trigger's hold {at, seconds} and rest_hold only when
+ -- the pack carries them (T3BackEndServer#1096); a clip at rate 0 never ending, so uncover leaves it shown.
+ -- quiet sets the thread's clip without showing it: uncover shows it when the clip on screen ends.
+ local function play(item,name,now,row,quiet)
   local anim=assert(item.anims[name],'anim_sequence='..tostring(name))
   local c=item.source
-  local reverse=row~=nil and row.direction=='reverse'
+  local hold=row~=nil and row.hold or nil
+  local held=hold~=nil or (row==nil and name==item.spec.rest and item.spec.rest_hold=='first')
+  local reverse=not held and row~=nil and row.direction=='reverse'
   local key=anim.thread
   local was=item.threads[key]
-  local resume=row~=nil and row.resume==true and was~=nil and was.name==name
-  local th={name=name,anim=anim,length=anim.length,rate=reverse and -anim.rate or anim.rate,at=now,
-            pos=resume and clock(was,now) or (reverse and anim.length or 0),
-            loop=item.spec.loop==true and name==item.spec.rest and not reverse}
+  local resume=not held and row~=nil and row.resume==true and was~=nil and was.name==name
+  local th={name=name,anim=anim,length=anim.length,rate=held and 0 or (reverse and -anim.rate or anim.rate),at=now,
+            pos=hold and math.random()*anim.length or resume and clock(was,now) or (reverse and anim.length or 0),
+            loop=item.spec.loop==true and name==item.spec.rest and not reverse,
+            until_=hold and now+hold.seconds or nil}
+  if hold then item.holding=true end
   item.threads[key]=th
+  if quiet then return end
   if resume and item.playing==name then
    c:SetPlayRate(th.rate)
    c:Play(th.loop==true)
@@ -89,10 +100,7 @@ return function(env)
  end
  -- The clip shown has ended: show the latest-started other thread's clip at its own position. An end is handled
  -- once, and a clip shown already ended counts as handled, so the mesh never switches back and forth.
- local function uncover(item,now)
-  local shown=item.threads[item.shown]
-  if not shown or shown.done or not ended(shown,now) then return end
-  shown.done=true
+ local function showLatest(item,now)
   local best,bestKey
   for _,row in ipairs(item.spec.sequences) do
    local key=item.anims[row.name].thread
@@ -103,6 +111,32 @@ return function(env)
    show(item,bestKey,best,now,clock(best,now))
    best.done=ended(best,now)
   end
+ end
+ local function uncover(item,now)
+  local shown=item.threads[item.shown]
+  if not shown or shown.done or not ended(shown,now) then return end
+  shown.done=true
+  showLatest(item,now)
+ end
+ -- A held trigger clip whose seconds have passed: its thread goes back to the rest, or, on a thread the rest does
+ -- not use, ends and the latest other thread's clip shows.
+ local function release(item,now)
+  local restKey=item.anims[item.spec.rest].thread
+  local any=false
+  for key,th in pairs(item.threads) do
+   if th.until_ then
+    if now>=th.until_ then
+     th.until_=nil
+     -- Another thread's newer clip keeps the mesh until it ends.
+     if key==restKey then play(item,item.spec.rest,now,nil,item.shown~=key)
+     else
+      item.threads[key]=nil
+      if item.shown==key then showLatest(item,now) end
+     end
+    else any=true end
+   end
+  end
+  item.holding=any or nil
  end
  -- FIX(vehicle-anim-flipbooks) T3BackEndServer#1070: a flipbook has no clock of its own. It shows the entry for its
  -- driving thread's time (the clip's position plus that sequence's start on the flipbook timeline), so it pauses,
@@ -410,7 +444,8 @@ return function(env)
     if row.spin~=nil and item.target then
      for i,spinRow in ipairs(item.spec.spins) do item.target[i]=row.spin and spinRow.degrees_per_second or 0 end
     end
-    report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play..(row.direction=='reverse' and '|reverse' or ''))
+    report(item,'ASSET_PACK_ANIM','|event='..event..'|play='..row.play..(row.hold and '|hold'
+     or row.direction=='reverse' and '|reverse' or ''))
    end
   end
   -- A pad whose driver never boards still folds, as the host ends that order.
@@ -484,6 +519,7 @@ return function(env)
       end
      end
      if item.waiting and now>=item.waiting then guarded(item,fire,item,'boarded',now) end
+     if item.holding then guarded(item,release,item,now) end
      if item.threaded then guarded(item,uncover,item,now) end
      if item.parts then partsTick(item,now) end
      if item.flips then
